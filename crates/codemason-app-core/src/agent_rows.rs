@@ -294,13 +294,6 @@ pub fn toggle_of(app: &App, target: &AgentTarget) -> Toggle {
     }
 }
 
-/// The toggle of the row at `index` of [`build_rows`], or `None` when it
-/// is not an agent row.
-#[must_use]
-pub fn toggle_of_row(app: &App, row: &SidebarRow) -> Option<Toggle> {
-    target_of(row).map(|target| toggle_of(app, &target))
-}
-
 /// Whether shell task `task_id` is still running.
 fn shell_running(app: &App, task_id: &str) -> bool {
     app.bg_tasks
