@@ -567,22 +567,6 @@ impl TeamStore {
         self.task_store()
     }
 
-    /// Generate the next available task ID in the form `task-NNN`.
-    ///
-    /// Only a snapshot: a concurrent creator can take the same id before it
-    /// is used. Creators allocate through [`TeamStore::add_task_with_next_id`].
-    pub fn next_task_id(&self) -> Result<String> {
-        let store = self.task_store()?;
-        let list = store.read()?;
-        Ok(crate::team::task::next_task_id_in(&list))
-    }
-
-    /// Generate the next available agent ID in the form `tm-NNN`.
-    #[must_use]
-    pub fn next_agent_id(&self) -> String {
-        self.config.next_agent_id()
-    }
-
     /// Stamp the config with a UTC creation time (used internally by `create`).
     pub fn timestamp(&mut self) {
         self.config.created_at = Utc::now();

@@ -570,7 +570,8 @@ async fn seed_task(
 
 /// Run the blueprint's `spawn-prompts.json`, if present: each entry is turned
 /// into spawn-tool arguments and dispatched through the permission gate.
-/// `store` is refreshed after each spawn so `next_agent_id()` stays accurate.
+/// `store` is refreshed after each spawn so the reported member count stays
+/// accurate.
 ///
 /// Returns one record per spawn that failed (M8-T2), so the lead is told which
 /// teammates are missing.
@@ -614,24 +615,16 @@ async fn run_spawn_prompts(
                 tracing::debug!(tool = %tool_name, "Spawn tool executed");
                 if let Some(meta) = out.metadata
                     && let Some(status) = meta.get("status").and_then(|v| v.as_str())
+                    && status == "spawned"
                 {
-                    if status == "pending_manager" {
-                        tracing::warn!(tool = %tool_name, team = %name, "Spawn returned pending_manager; recording spawning member in team config");
-                        record_spawning_member(&args, name, ctx);
-                        // Keep local store in sync for next_agent_id() calculations.
-                        if let Ok(fresh) = TeamStore::load_by_name(name, &ctx.working_dir) {
-                            *store = fresh;
-                        }
-                    } else if status == "spawned" {
-                        // spawn_teammate_internal already persisted the member with the
-                        // correct session_id and Working status.  Adding a new TeamMember
-                        // record here (with default Spawning status and no session_id)
-                        // would overwrite that correct state and leave the member stuck in
-                        // "spawning" forever.  Just refresh the local store reference so
-                        // next_agent_id() stays accurate.
-                        if let Ok(fresh) = TeamStore::load_by_name(name, &ctx.working_dir) {
-                            *store = fresh;
-                        }
+                    // spawn_teammate_internal already persisted the member with the
+                    // correct session_id and Working status.  Adding a new TeamMember
+                    // record here (with default Spawning status and no session_id)
+                    // would overwrite that correct state and leave the member stuck in
+                    // "spawning" forever.  Just refresh the local store reference so
+                    // the reported member count stays accurate.
+                    if let Ok(fresh) = TeamStore::load_by_name(name, &ctx.working_dir) {
+                        *store = fresh;
                     }
                 }
             }
@@ -732,52 +725,6 @@ fn spawn_prompt_args(
             .map(|m| m.insert("prompt".to_string(), serde_json::Value::String(combined)));
     }
     args
-}
-
-/// Record a `Spawning` member for a spawn that returned `pending_manager`, so
-/// the team config reflects the queued teammate. The store is reloaded fresh
-/// before mutating so state written by previous tool calls is not clobbered,
-/// and an existing member of the same name is left alone (idempotency).
-fn record_spawning_member(args: &serde_json::Value, name: &str, ctx: &ToolContext) {
-    let teammate_name = args
-        .get("teammate_name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("auto")
-        .to_string();
-    let agent_type_str = args
-        .get("agent_type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("general")
-        .to_string();
-    let prompt_str = args
-        .get("prompt")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let model_override = args
-        .get("model")
-        .and_then(|v| v.as_str())
-        .and_then(crate::agent::ModelRef::split_slash_or_colon);
-    let memory_scope = match args.get("memory").and_then(|v| v.as_str()) {
-        Some("user") => crate::team::MemoryScope::User,
-        Some("project") => crate::team::MemoryScope::Project,
-        _ => crate::team::MemoryScope::None,
-    };
-    if let Ok(mut fresh_store) = TeamStore::load_by_name(name, &ctx.working_dir) {
-        // Only add if not already present (idempotency).
-        if fresh_store.config.member_by_name(&teammate_name).is_none() {
-            let agent_id = fresh_store.next_agent_id();
-            let mut member =
-                crate::team::config::TeamMember::new(&teammate_name, &agent_id, &agent_type_str);
-            if !prompt_str.is_empty() {
-                member.spawn_prompt = Some(prompt_str);
-            }
-            member.model_override = model_override;
-            member.memory_scope = memory_scope;
-            // INTENTIONAL: best-effort store rebuild
-            let _ = fresh_store.add_member(member);
-        }
-    }
 }
 
 /// The roster line `team_create` reports: every member with its agent id and

@@ -443,12 +443,16 @@ async fn add_task_and_next_task_id_increment() {
     let (manager, _tmp, _bus) = team_manager("nextid-team", "lead-1", true);
     let store = TeamStore::load(&manager.team_dir).expect("load");
 
-    assert_eq!(store.next_task_id().expect("first id"), "task-001");
-    store
-        .add_task(Task::new("task-001", "first"))
+    let (first, _) = store
+        .add_task_with_next_id(|id| Task::new(&id, "first"))
         .await
-        .expect("add task");
-    assert_eq!(store.next_task_id().expect("second id"), "task-002");
+        .expect("first id");
+    assert_eq!(first.id, "task-001");
+    let (second, _) = store
+        .add_task_with_next_id(|id| Task::new(&id, "second"))
+        .await
+        .expect("second id");
+    assert_eq!(second.id, "task-002");
 }
 
 /// Concurrent creators never collide on the same `task-NNN` id: the id is

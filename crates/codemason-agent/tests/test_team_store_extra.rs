@@ -132,13 +132,13 @@ fn next_agent_id_increments_from_existing_members() {
     std::fs::create_dir_all(workspace.join(".codemason")).expect(".codemason");
     let mut store = TeamStore::create("id-team", "lead", &workspace, true).expect("create");
 
-    assert_eq!(store.next_agent_id(), "tm-001");
+    assert_eq!(store.config.next_agent_id(), "tm-001");
     store
         .add_member(codemason_agent::team::TeamMember::new(
             "a", "tm-003", "general",
         ))
         .expect("add");
-    assert_eq!(store.next_agent_id(), "tm-004", "max numeric id + 1");
+    assert_eq!(store.config.next_agent_id(), "tm-004", "max numeric id + 1");
 }
 
 #[test]
