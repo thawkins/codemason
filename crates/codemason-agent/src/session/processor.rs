@@ -5559,6 +5559,9 @@ mod tool_phase {
                         team_context_cache: self.team_context_cache.clone(),
                         security_analyzer: security_analyzer.clone(),
                         agent_is_subagent: agent.mode == crate::agent::AgentMode::Subagent,
+                        agent_deny_rules: tool_ctx.config.as_deref().and_then(|config| {
+                            crate::session::permissions::agent_deny_checker(config, &agent.name)
+                        }),
                         // The automatic sub-agent YOLO scope's membership test,
                         // resolved once from the surface this turn was offered. A
                         // read-only run yields an empty set, so an `explore`

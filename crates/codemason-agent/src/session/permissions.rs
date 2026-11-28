@@ -24,6 +24,54 @@ use uuid::Uuid;
 use crate::event::{Event, EventBus};
 use crate::permission::{PermissionAction, PermissionChecker};
 
+/// Compile the deny rules of `agent.<agent_name>.permission` (CO-19).
+///
+/// Only `deny` rules are enforced: an agent entry can narrow what its run may
+/// do but never widen the session policy, so a project file cannot use it to
+/// grant itself a tool. Allow and ask rules still shape the prompt's
+/// capability hints, as before.
+///
+/// # Returns
+/// `None` when the agent has no config entry or the entry has no deny rule.
+pub fn agent_deny_checker(
+    config: &codemason_config::Config,
+    agent_name: &str,
+) -> Option<Arc<PermissionChecker>> {
+    let rules: Vec<_> = config
+        .agent
+        .get(agent_name)?
+        .permission
+        .iter()
+        .filter(|rule| rule.action == PermissionAction::Deny)
+        .cloned()
+        .collect();
+    (!rules.is_empty()).then(|| Arc::new(PermissionChecker::new(rules)))
+}
+
+/// Whether an agent's deny rules refuse this call (CO-19).
+///
+/// The resource is resolved as the session checker resolves it: the input's
+/// path/command/url field, and for `Bash` the name of each sub-command, so a
+/// rule denying `rm` refuses `ls && rm -rf x`.
+pub fn agent_rules_deny(
+    rules: &PermissionChecker,
+    permission: &str,
+    tool_name: &str,
+    input: &Value,
+) -> bool {
+    if permission.is_empty() || permission == "none" {
+        return false;
+    }
+    let resource = extract_resource_from_input(input, tool_name);
+    if tool_name == "Bash" {
+        split_bash_command(&resource).iter().any(|cmd| {
+            rules.check(permission, &extract_command_name(cmd)) == PermissionAction::Deny
+        })
+    } else {
+        rules.check(permission, &resource) == PermissionAction::Deny
+    }
+}
+
 /// Extract a resource identifier from tool input JSON for permission checks.
 ///
 /// Tries common parameter names (`path`, `command`, `url`, `pattern`, `query`)

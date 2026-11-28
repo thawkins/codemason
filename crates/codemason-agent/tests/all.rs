@@ -881,5 +881,7 @@ mod test_session_worktree;
 /// Redirects the user-profile variables before any test runs.
 #[path = "../../../tests/common/profile_isolation.rs"]
 mod profile_isolation;
+#[path = "test_agent_permission_deny.rs"]
+mod test_agent_permission_deny;
 #[path = "test_team_create_leader_gate.rs"]
 mod test_team_create_leader_gate;

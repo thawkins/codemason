@@ -1299,9 +1299,11 @@ pub struct AgentConfig {
     #[serde(default)]
     pub hidden: bool,
     /// Permission rules specific to this agent. They replace the agent's
-    /// ruleset, which shapes only the prompt's capability hints (whether it is
-    /// told it may write files or run commands); tool calls are gated by the
-    /// session permission checker, not by these rules (CO-19).
+    /// ruleset, which shapes the prompt's capability hints (whether it is told
+    /// it may write files or run commands). Their `deny` rules are also
+    /// enforced: a matching tool call is refused before any prompt,
+    /// auto-approve or YOLO path. `allow` and `ask` rules never widen the
+    /// session permission checker (CO-19).
     #[serde(default)]
     pub permission: Vec<crate::permission::PermissionRule>,
     /// Maximum agentic loop iterations.
