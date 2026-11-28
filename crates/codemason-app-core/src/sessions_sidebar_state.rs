@@ -1184,6 +1184,8 @@ fn resolve_leader_agents(app: &mut App) {
 /// has since been cleaned up.
 fn refresh_teams(app: &mut App) {
     app.sidebar.teams_dirty = false;
+    // The teammates' message counts and live statuses, from their stores.
+    app.refresh_team_member_session_ids();
     let active = active_teams(app);
     resolve_leader_agents(app);
     let mut leaders = std::mem::take(&mut app.sidebar.leaders);

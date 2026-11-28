@@ -26,7 +26,6 @@ use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_agent::event::{Event, FinishReason};
 use codemason_agent::mcp::{McpServer, McpStatus};
 use codemason_agent::message::{Message, MessagePart, Role};
-use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 use codemason_agent::team::{Mailbox, MemberStatus, SwarmState, TeamConfig, TeamMember, TeamStore};
 use codemason_app_core::app::App;
 use codemason_app_core::app::{ProviderSetupStep, SpecImplState};
@@ -83,28 +82,6 @@ fn key(code: KeyCode) -> KeyEvent {
 
 fn alt_key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::ALT)
-}
-
-fn task_entry(id: &str, status: TaskStatus) -> TaskEntry {
-    TaskEntry {
-        id: id.to_string(),
-        parent_session_id: "s1".to_string(),
-        child_session_id: format!("child-{id}"),
-        agent_name: "explore".to_string(),
-        task_prompt: "do work".to_string(),
-        background: true,
-        detached: false,
-        status,
-        result: None,
-        error: None,
-        created_at: chrono::Utc::now(),
-        completed_at: None,
-        reported: false,
-        waiter_count: 0,
-        output_file: None,
-        report_status: ReportStatus::default(),
-        time_bound_secs: None,
-    }
 }
 
 fn member(name: &str, agent_id: &str) -> TeamMember {
@@ -1097,31 +1074,6 @@ async fn focused_message_for_a_missing_team_store_reports_the_load_failure() {
         "got: {}",
         app.status
     );
-}
-
-// ===========================================================================
-// Agents panel keyboard + mouse task control
-// ===========================================================================
-
-#[tokio::test]
-async fn space_on_a_running_task_suspends_and_on_a_suspended_task_resumes() {
-    let mut app = new_app("s1");
-    app.show_agents_window = true;
-    app.active_tasks = vec![
-        task_entry("t-running", TaskStatus::Running),
-        task_entry("t-suspended", TaskStatus::Suspended),
-    ];
-
-    // Cursor ordinal 0 = t-running.
-    app.move_agents_cursor(1);
-    app.handle_key_event(key(KeyCode::Char(' '))).await;
-    assert_eq!(app.active_tasks.len(), 2, "suspend is fire-and-forget");
-
-    // Cursor ordinal 1 = t-suspended.
-    app.move_agents_cursor(1);
-    app.handle_key_event(key(KeyCode::Char(' '))).await;
-    assert!(app.show_agents_window, "the panel stays open");
-    assert_eq!(app.active_tasks.len(), 2);
 }
 
 // ===========================================================================

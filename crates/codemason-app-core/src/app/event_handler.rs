@@ -2154,7 +2154,6 @@ impl App {
             status,
             output_file.as_deref(),
         );
-        self.close_agents_window_when_empty();
         let report_status = recorded.unwrap_or_else(|| {
             codemason_agent::task::ReportStatus::from_finish_reason_label(finish_reason)
         });
@@ -2213,9 +2212,6 @@ impl App {
                 );
             }
         }
-        // The list may have just emptied: drop the Agents window with
-        // it (FR-063).
-        self.close_agents_window_when_empty();
     }
 
     /// Handle [`Event::SubagentKilled`] for the focused session.
@@ -2230,9 +2226,6 @@ impl App {
             None,
             Some(child_session_id.to_string()),
         );
-        // The list may have just emptied: drop the Agents window with
-        // it (FR-063).
-        self.close_agents_window_when_empty();
     }
 
     /// Handle [`Event::BackgroundTaskSpawned`] for the focused session.
@@ -2300,9 +2293,6 @@ impl App {
             excess -= 1;
             false
         });
-        // The list may have just emptied: drop the Agents window with
-        // it (FR-063).
-        self.close_agents_window_when_empty();
     }
 
     /// Handle [`Event::TeammateSpawned`] for the focused session.
@@ -3015,24 +3005,6 @@ impl App {
         }
     }
 
-    /// Dispatch a graceful shutdown request for team member `agent_id` on the
-    /// async runtime (FR-040, FR-068). Attribution and failure logging match
-    /// [`App::dispatch_suspend_teammate`].
-    pub fn dispatch_shutdown_teammate(&mut self, team_name: &str, agent_id: &str) {
-        self.log_teammate_action(team_name, agent_id, "[stop]", "shutdown");
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let tm = self.session_processor.team_managers.get(team_name);
-            let id = agent_id.to_string();
-            handle.spawn(async move {
-                if let Some(tm) = tm {
-                    if let Err(e) = tm.shutdown_teammate(&id, true).await {
-                        tracing::warn!("failed to shutdown teammate {id}: {e}");
-                    }
-                }
-            });
-        }
-    }
-
     /// Shut team member `agent_id` down at once and remove it from its
     /// team's roster, on the async runtime (the Sessions pane's Delete on a
     /// teammate row). The request is logged like the other teammate
@@ -3089,7 +3061,7 @@ impl App {
         }
     }
 
-    /// Emit the attributed request line shared by the three teammate
+    /// Emit the attributed request line shared by the teammate
     /// dispatchers (NFR-008): the line names the teammate id and the action,
     /// and is stamped with the member's session id when known so the log
     /// panel and the teammate's output view agree on ownership. The team name
@@ -3322,9 +3294,6 @@ impl App {
         managers.prune_stale();
         let teams_remain = self.session.active_team.is_some() || !managers.all().is_empty();
         self.show_teams = teams_remain;
-        if !teams_remain {
-            self.show_teams_window = false;
-        }
     }
 
     /// Whether `team_name` is the team the session's member list mirrors, or

@@ -109,23 +109,23 @@ fn test_dock_load_layout_invalid_file_falls_back_to_default() {
 fn test_dock_sync_visibility_hides_and_restores_in_place() {
     let mut layout = default_layout();
     let mut hidden = HiddenPanes::new();
-    let before = layout.location(&PaneId::Teams).expect("teams is docked");
+    let before = layout.location(&PaneId::Diff).expect("diff is docked");
 
-    let changed = sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Teams)
-        .expect("hide teams");
+    let changed =
+        sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Diff).expect("hide diff");
     assert!(changed);
-    assert!(!layout.contains(&PaneId::Teams));
-    let unchanged = sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Teams)
+    assert!(!layout.contains(&PaneId::Diff));
+    let unchanged = sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Diff)
         .expect("nothing to do");
     assert!(!unchanged, "a synced layout is left alone");
 
-    sync_visibility(&mut layout, &mut hidden, |_| true).expect("show teams");
+    sync_visibility(&mut layout, &mut hidden, |_| true).expect("show diff");
     assert_eq!(
-        layout.location(&PaneId::Teams).expect("docked again"),
+        layout.location(&PaneId::Diff).expect("docked again"),
         before
     );
     assert_eq!(
-        layout.panel_state(&PaneId::Teams),
+        layout.panel_state(&PaneId::Diff),
         PanelState::Front,
         "a pane shown again is its group's active tab"
     );
@@ -149,13 +149,13 @@ fn old_layout() -> craft_ui::docking::Layout<PaneId> {
     layout
         .apply(craft_ui::docking::Action::Move {
             panel: PaneId::Context,
-            anchor: PaneId::ActiveAgents,
+            anchor: PaneId::Queue,
             placement: craft_ui::docking::Placement::Tab { before: None },
         })
         .expect("move Context to the right column");
     layout
         .apply(craft_ui::docking::Action::Activate {
-            panel: PaneId::ActiveAgents,
+            panel: PaneId::Queue,
         })
         .expect("front the right column's first tab");
     layout
@@ -199,13 +199,8 @@ fn test_dock_log_and_tasks_leave_the_right_column() {
     let layout = default_layout();
     let root = layout.root.as_ref().expect("root");
     assert_eq!(
-        group_of(root, PaneId::ActiveAgents),
-        Some(vec![
-            PaneId::ActiveAgents,
-            PaneId::Teams,
-            PaneId::Queue,
-            PaneId::Diff,
-        ])
+        group_of(root, PaneId::Queue),
+        Some(vec![PaneId::Queue, PaneId::Diff])
     );
     for pane in [PaneId::Log, PaneId::Tasks] {
         assert_eq!(
@@ -214,7 +209,7 @@ fn test_dock_log_and_tasks_leave_the_right_column() {
             "{pane:?} is in the sidebar's group"
         );
         assert!(
-            !group_of(root, PaneId::ActiveAgents)
+            !group_of(root, PaneId::Queue)
                 .expect("right group")
                 .contains(&pane),
             "{pane:?} left the right column"
@@ -261,7 +256,7 @@ fn test_dock_pin_left_tabs_moves_a_stranded_log_and_tasks() {
         layout
             .apply(craft_ui::docking::Action::Move {
                 panel: pane,
-                anchor: PaneId::ActiveAgents,
+                anchor: PaneId::Queue,
                 placement: craft_ui::docking::Placement::Tab { before: None },
             })
             .expect("move to the right column");
@@ -281,13 +276,8 @@ fn test_dock_pin_left_tabs_moves_a_stranded_log_and_tasks() {
         "both are pulled back left, in tab order"
     );
     assert_eq!(
-        group_of(root, PaneId::ActiveAgents),
-        Some(vec![
-            PaneId::ActiveAgents,
-            PaneId::Teams,
-            PaneId::Queue,
-            PaneId::Diff,
-        ]),
+        group_of(root, PaneId::Queue),
+        Some(vec![PaneId::Queue, PaneId::Diff]),
         "the right column keeps only its own panes"
     );
     assert_eq!(
@@ -295,4 +285,40 @@ fn test_dock_pin_left_tabs_moves_a_stranded_log_and_tasks() {
         PanelState::Front,
         "the migration does not drop the user onto another pane"
     );
+}
+
+#[test]
+fn test_dock_agents_and_teams_panes_are_gone() {
+    // Their rows and actions live in the Sessions pane now.
+    for pane in PaneId::ALL {
+        assert!(
+            !matches!(pane.label(), "Teams" | "Active agents"),
+            "{pane:?} is still registered"
+        );
+    }
+}
+
+#[test]
+fn test_dock_layout_saved_with_removed_panes_still_loads() {
+    let dir = scratch_dir("removed_panes");
+    let path = dir.join("gui-layout.json");
+    // The default layout as earlier versions saved it, with the Active
+    // agents and Teams panes in the right column (Teams in front) and
+    // hidden.
+    let current = serde_json::to_string(&default_layout()).expect("encode layout");
+    let right = r#"{"Tabs":{"panels":["Queue","Diff"],"active":0}}"#;
+    assert!(current.contains(right), "right column: {current}");
+    let old = current.replace(
+        right,
+        r#"{"Tabs":{"panels":["ActiveAgents","Teams","Queue","Diff"],"active":3}}"#,
+    );
+    let value = format!(r#"{{"layout":{old},"hidden":{{"Teams":{{"Tab":"x"}}}}}}"#);
+    std::fs::write(&path, value).expect("write layout");
+    let (layout, _) = codemason_gui::dock::load_dock(&path);
+    let root = layout.root.as_ref().expect("root");
+    assert_eq!(
+        group_of(root, PaneId::Queue),
+        Some(vec![PaneId::Queue, PaneId::Diff])
+    );
+    assert_eq!(layout.panel_state(&PaneId::Diff), PanelState::Front);
 }

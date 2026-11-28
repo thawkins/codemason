@@ -102,7 +102,9 @@ fn team_panel_render_syncs_member_session_ids() {
     app.session
         .team_members
         .push(TeamMember::new("writer", "tm-001", "general"));
-    app.show_teams_window = true;
+    // The Sessions pane re-reads the team when it rebuilds its rows.
+    app.sidebar.visible = true;
+    app.sidebar.dirty = true;
 
     render(&mut app, 120, 40);
 
@@ -120,7 +122,9 @@ fn team_panel_render_syncs_member_session_ids() {
 fn team_panel_render_tolerates_a_missing_team_store() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.session.active_team = Some(TeamConfig::new("missing-team", "slash-support"));
-    app.show_teams_window = true;
+    // The Sessions pane re-reads the team when it rebuilds its rows.
+    app.sidebar.visible = true;
+    app.sidebar.dirty = true;
 
     render(&mut app, 120, 40);
 

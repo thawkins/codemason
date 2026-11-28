@@ -1595,8 +1595,8 @@ fn needs_periodic_redraw_tracks_every_live_elapsed_source() {
     let mut app = support::make_app();
     assert!(!app.needs_periodic_redraw());
 
-    // A running agent task in a visible Agents panel.
-    app.show_agents_window = true;
+    // A running agent task in the shown Sessions pane.
+    app.sidebar.visible = true;
     app.active_tasks.push(TaskEntry {
         id: "t1".to_string(),
         parent_session_id: "s1".to_string(),
@@ -1634,10 +1634,8 @@ fn needs_periodic_redraw_tracks_every_live_elapsed_source() {
     });
     assert!(app.needs_periodic_redraw());
     app.bg_tasks.clear();
-    app.show_agents_window = false;
 
-    // A working teammate in a visible Teams panel does.
-    app.show_teams_window = true;
+    // A working teammate in the shown Sessions pane does.
     app.session.active_team = Some(TeamConfig::new("alpha", "s1"));
     let mut member = TeamMember::new("writer", "tm-001", "general");
     member.status = MemberStatus::Working;

@@ -79,7 +79,7 @@
 //! Dependencies: `codemason-app-core` (the App state), `craft-ui` (the IME
 //! composer), this crate's Material components, and `egui`.
 
-use codemason_app_core::app::{App, KeyWindow, SelectionPane};
+use codemason_app_core::app::{App, SelectionPane};
 use craft_ui::ime::Composer;
 use egui::text::{CCursor, CCursorRange};
 use egui::{Event, Id};
@@ -154,20 +154,16 @@ const THUMBNAIL_STRIP_HEIGHT: f32 = material::thumbnail::SIZE + crate::metrics::
 /// Placeholder shown in an empty prompt.
 const HINT: &str = "Ask codemason...";
 
-/// A focus under which every key [`is_prompt_app_key`] can match does (with
-/// the shown popup `window`'s own keys), for the conservative frame split in
-/// [`app_key_after_edit`].
-const fn any_app_key(window: Option<KeyWindow>) -> Focus {
-    Focus::Prompt {
-        has_selection: false,
-        completion_open: true,
-        up_to_app: true,
-        down_to_app: true,
-        delete_to_app: true,
-        window,
-        question_opens_shortcuts: true,
-    }
-}
+/// A focus under which every key [`is_prompt_app_key`] can match does, for
+/// the conservative frame split in [`app_key_after_edit`].
+const ANY_APP_KEY: Focus = Focus::Prompt {
+    has_selection: false,
+    completion_open: true,
+    up_to_app: true,
+    down_to_app: true,
+    delete_to_app: true,
+    question_opens_shortcuts: true,
+};
 
 /// Rows of a completion list shown at once (the TUI's
 /// `FILE_MENU_VISIBLE_ROWS`; the App keeps the file menu's `scroll_offset`
@@ -286,10 +282,9 @@ impl PromptInput {
         }
         let composer = &mut self.composer;
         let deferred = &mut self.deferred;
-        let window = app.key_window();
         ctx.input_mut(|input| {
             strip_carriage_returns(&mut input.events);
-            if let Some(at) = app_key_after_edit(&input.events, window) {
+            if let Some(at) = app_key_after_edit(&input.events) {
                 *deferred = input.events.split_off(at);
             }
             let processed = composer.process(&input.events, input.time);
@@ -308,7 +303,6 @@ impl PromptInput {
             up_to_app,
             down_to_app,
             delete_to_app: app.show_memory && app.session.input.is_empty(),
-            window: app.key_window(),
             question_opens_shortcuts: app.shortcuts_panel_enabled && app.session.input.is_empty(),
         }
     }
@@ -472,11 +466,11 @@ fn strip_carriage_returns(events: &mut [Event]) {
 /// it before the text typed ahead of it; it waits for the next frame
 /// instead. Every completion-menu key counts, since a menu can open from the
 /// text typed ahead of it.
-fn app_key_after_edit(events: &[Event], window: Option<KeyWindow>) -> Option<usize> {
+fn app_key_after_edit(events: &[Event]) -> Option<usize> {
     let mut edited = false;
     for (i, event) in events.iter().enumerate() {
         if let Some(key) = to_key_input(event) {
-            if edited && is_prompt_app_key(key, any_app_key(window)) {
+            if edited && is_prompt_app_key(key, ANY_APP_KEY) {
                 return Some(i);
             }
             edited = true;

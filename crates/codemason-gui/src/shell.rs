@@ -65,7 +65,6 @@ use crate::dock::{self, HiddenPanes, PaneId};
 use crate::keys::{Focus, KeyRouter, default_keymap};
 use crate::page::{PageStyle, page_ui};
 use crate::palette::Palette;
-use crate::panels::agents::agents_ui;
 use crate::panels::context::context_ui;
 use crate::panels::log::log_ui;
 use crate::panels::memory::memory_ui;
@@ -77,7 +76,6 @@ use crate::panels::research::research_ui;
 use crate::panels::sessions::SessionsView;
 use crate::panels::status_bar::status_bar_ui;
 use crate::panels::tasks::tasks_ui;
-use crate::panels::teams::teams_ui;
 use crate::platform::clipboard;
 use crate::platform::files::{self, FileDialogs};
 use crate::platform::menu::{self, MenuAction};
@@ -899,8 +897,6 @@ impl Shell {
                     PaneId::Tasks => tasks_ui(ui, app, palette),
                     PaneId::Memory => memory_ui(ui, app, palette),
                     PaneId::Context => context_ui(ui, app, palette),
-                    PaneId::ActiveAgents => agents_ui(ui, app, palette),
-                    PaneId::Teams => teams_ui(ui, app, palette),
                     PaneId::Queue => placeholder(ui, *pane),
                     PaneId::Diff => crate::panels::diff::diff_pane_ui(ui, app, palette),
                 }

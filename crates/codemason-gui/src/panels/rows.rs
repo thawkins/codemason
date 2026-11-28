@@ -1,5 +1,4 @@
-//! Shared drawing for the line-based side panels (Profile, Tasks, Memory,
-//! Active agents, Teams).
+//! Shared drawing for the line-based side panels (Profile, Tasks, Memory).
 //!
 //! Each of those panels shows what the TUI paints as a list of coloured
 //! monospace lines. A panel builds its lines as [`Line`]s and draws them
@@ -232,28 +231,6 @@ pub fn show_lines(
         rect: output.inner_rect,
         clicked,
     }
-}
-
-/// The height a key legend drawn with `ui.weak(text)` under a list takes,
-/// wrapped to the pane's width, plus the gap above it: the room the list
-/// leaves so no legend line is pushed below the pane.
-///
-/// # Arguments
-///
-/// * `ui` - the pane's body, whose available width the legend wraps to.
-/// * `text` - the legend.
-///
-/// # Returns
-///
-/// The legend's height in points.
-pub fn legend_height(ui: &egui::Ui, text: &str) -> f32 {
-    let galley = egui::WidgetText::from(text).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Wrap),
-        ui.available_width(),
-        egui::TextStyle::Body,
-    );
-    galley.size().y + ui.spacing().item_spacing.y
 }
 
 /// Give the list drawn in `rect` its accessible `role` and `label`.

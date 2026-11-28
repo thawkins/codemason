@@ -588,9 +588,14 @@ fn open_session_menu(app: &mut App) -> String {
 /// The destructive row-action confirmation.
 fn open_row_action(app: &mut App) -> String {
     app.row_action_confirm = Some(PendingRowAction {
-        action: RowAction::KillSubagent {
-            task_id: "task-sweep".to_string(),
-            agent_name: "builder".to_string(),
+        action: RowAction::Agent {
+            verb: codemason_app_core::agent_rows::AgentVerb::Delete,
+            target: codemason_app_core::agent_rows::AgentTarget::SubAgent {
+                task_id: "task-sweep".to_string(),
+                session_id: "task-sweep-session".to_string(),
+            },
+            name: "builder".to_string(),
+            members: 0,
         },
         selected: ROW_ACTION_CONFIRM_NO,
     });
