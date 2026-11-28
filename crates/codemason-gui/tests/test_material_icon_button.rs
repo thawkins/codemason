@@ -6,7 +6,8 @@ mod support_material;
 
 use codemason_gui::icons::Icon;
 use codemason_gui::material::icon_button::{
-    DENSE_SIZE, IconButtonKind, SIZE, icon_button, icon_button_dense,
+    DENSE_SIZE, IconButtonKind, PaintedIcon, SIZE, icon_button, icon_button_dense,
+    painted_icon_button, painted_icon_shapes,
 };
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -78,4 +79,64 @@ fn test_material_dense_icon_button_is_one_text_row() {
     // Dense is smaller than the standard target, so a text row does not grow.
     let dense_is_smaller = DENSE_SIZE < SIZE;
     assert!(dense_is_smaller, "dense {DENSE_SIZE} vs standard {SIZE}");
+}
+
+#[test]
+fn test_material_painted_icons_stay_inside_their_square() {
+    let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(16.0, 16.0));
+    for icon in PaintedIcon::ALL {
+        let shapes = painted_icon_shapes(rect, icon, egui::Color32::WHITE);
+        assert!(!shapes.is_empty(), "{icon:?} paints something");
+        for shape in &shapes {
+            assert!(
+                rect.expand(1.0).contains_rect(shape.visual_bounding_rect()),
+                "{icon:?} stays in its square"
+            );
+        }
+    }
+    // Pause is two bars; Play one filled triangle.
+    assert_eq!(
+        painted_icon_shapes(rect, PaintedIcon::Pause, egui::Color32::WHITE).len(),
+        2
+    );
+    assert_eq!(
+        painted_icon_shapes(rect, PaintedIcon::Play, egui::Color32::WHITE).len(),
+        1
+    );
+}
+
+#[test]
+fn test_material_painted_icon_button_clicks_only_when_enabled() {
+    let palette = support_material::palette();
+    for enabled in [true, false] {
+        let mut harness = support_material::builder().build_ui_state(
+            move |ui, clicks: &mut u32| {
+                let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(20.0, 20.0));
+                ui.allocate_rect(rect, egui::Sense::hover());
+                let response = painted_icon_button(
+                    ui,
+                    egui::Id::unique("trash"),
+                    rect,
+                    &palette,
+                    PaintedIcon::Trash,
+                    "Delete",
+                    enabled,
+                );
+                if response.clicked() {
+                    *clicks += 1;
+                }
+            },
+            0,
+        );
+        assert_eq!(
+            harness
+                .get_by_label("Delete")
+                .accesskit_node()
+                .is_disabled(),
+            !enabled
+        );
+        harness.get_by_label("Delete").click();
+        harness.run();
+        assert_eq!(*harness.state(), u32::from(enabled), "enabled: {enabled}");
+    }
 }

@@ -1,8 +1,9 @@
 //! Team rows in the Sessions pane (`codemason_gui::panels::sessions`): a
 //! team leader is drawn under its parent session as `team-leader: <team>`
 //! with a disclosure triangle (greyed with a hint once it is not running),
-//! its teammates under it with their status; the triangle shows and hides
-//! the teammates, and a click elsewhere on the row opens the leader.
+//! its teammates under it like sub-agent rows (agent icon, name, task); the
+//! triangle shows and hides the teammates, and a click elsewhere on the row
+//! opens the leader.
 //!
 //! The team is written under the git-ignored `target/temp/` tree only.
 
@@ -101,7 +102,7 @@ fn test_sessions_team_rows_gui_leader_and_teammate_drawn() {
         .harness
         .get_by_label_contains("team-leader: alpha (stopped)")
         .rect();
-    let mate = rig.harness.get_by_label_contains("rev-1 idle").rect();
+    let mate = rig.harness.get_by_label_contains("rev-1").rect();
     assert!(
         mate.top() > leader.top(),
         "the teammate is under its leader"
@@ -116,12 +117,12 @@ fn test_sessions_team_rows_gui_triangle_toggles_and_row_opens() {
         .harness
         .get_by_label_contains("team-leader: alpha")
         .rect();
-    rig.harness.get_by_label_contains("rev-1 idle");
+    rig.harness.get_by_label_contains("rev-1");
     // The triangle sits after the row's indent, at its left end.
     let triangle = egui::pos2(row.left() + 24.0, row.center().y);
     click_at(&mut rig.harness, triangle);
     assert!(
-        rig.harness.query_by_label_contains("rev-1 idle").is_none(),
+        rig.harness.query_by_label_contains("rev-1").is_none(),
         "the triangle hides the teammates"
     );
     assert_ne!(
@@ -130,7 +131,8 @@ fn test_sessions_team_rows_gui_triangle_toggles_and_row_opens() {
         "the triangle does not open the leader"
     );
 
-    click_at(&mut rig.harness, row.right_center() - egui::vec2(40.0, 0.0));
+    // The middle of the row: clear of the triangle and of the row icons.
+    click_at(&mut rig.harness, row.center());
     rig.harness.run();
     assert_eq!(
         rig.harness.state().app().session.session_id.as_deref(),
@@ -140,12 +142,31 @@ fn test_sessions_team_rows_gui_triangle_toggles_and_row_opens() {
 
 #[test]
 fn test_sessions_team_rows_gui_blocked_tooltip_says_blocked() {
-    let tip = codemason_gui::panels::sessions::teammate_tooltip(
-        "swarm-s3",
-        MemberStatus::Blocked,
-        &["swarm-s1".to_string(), "swarm-s2".to_string()],
-        true,
-    );
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let row = |status, waiting_for: Vec<String>, session_id: Option<String>| {
+        codemason_app_core::sessions_sidebar_state::SidebarRow::Teammate {
+            session_id,
+            team_name: "alpha".to_string(),
+            agent_id: "tm-003".to_string(),
+            name: "swarm-s3".to_string(),
+            status,
+            waiting_for,
+            task: String::new(),
+        }
+    };
+    let tip = codemason_app_core::agent_rows::tooltip(
+        &app,
+        &row(
+            MemberStatus::Blocked,
+            vec!["swarm-s1".to_string(), "swarm-s2".to_string()],
+            None,
+        ),
+    )
+    .join("\n");
     assert!(tip.contains("Waiting for: swarm-s1, swarm-s2"), "{tip}");
     assert!(
         tip.contains("Blocked: waiting for the subtasks it depends on to finish"),
@@ -153,12 +174,11 @@ fn test_sessions_team_rows_gui_blocked_tooltip_says_blocked() {
     );
     assert!(tip.contains("cannot be opened"), "{tip}");
 
-    let working = codemason_gui::panels::sessions::teammate_tooltip(
-        "swarm-s1",
-        MemberStatus::Working,
-        &[],
-        false,
-    );
+    let working = codemason_app_core::agent_rows::tooltip(
+        &app,
+        &row(MemberStatus::Working, Vec::new(), Some("s".to_string())),
+    )
+    .join("\n");
     assert!(!working.contains("Waiting for"), "{working}");
     assert!(working.contains("Status: working"), "{working}");
     assert!(working.contains("Open to watch it"), "{working}");

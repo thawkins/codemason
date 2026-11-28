@@ -16,12 +16,22 @@
 //! the multi-selection carry an accent bar on their left edge. Team leaders
 //! are drawn under their parent session with a disclosure triangle (a click
 //! on it hides or shows the teammates, a click elsewhere opens the leader),
-//! greyed in the Material disabled colour once not running; teammates under
-//! them show their status.
+//! greyed in the Material disabled colour once not running; teammates,
+//! running and finished sub-agents are drawn alike under their parent: the
+//! agent icon, the name and the first line of the task, dimmed. Background
+//! shell tasks are listed under the session that started them with the
+//! terminal icon and a `shell:` label.
+//!
+//! Every agent row (and shell task row) ends in two controls
+//! ([`row_controls`], [`painted_icon_button`]): a run/pause toggle (two bars
+//! while the agent runs, a play arrow otherwise, disabled where neither
+//! applies) and a trash can. A click on either opens app-core's yes/no
+//! confirmation (`agent_rows::request`); nothing acts before `Yes`. Each
+//! row's tooltip is its `agent_rows::tooltip`.
 //!
 //! The row icons are painted (like the disclosure triangle) rather than
 //! drawn from the icon font, whose bundled subset has no pull-request,
-//! container or cloud glyphs.
+//! container, cloud, trash or pause glyphs.
 //!
 //! Resting the pointer on a row with requests opens the request popup
 //! beside it (in place of the tooltip): each request's title, then its
@@ -54,11 +64,16 @@
 //! [`crate::palette`].
 
 use codemason_agent::team::MemberStatus;
+use codemason_app_core::agent_rows::{
+    AgentTarget, AgentVerb, RowRequest, Toggle, confirm_label, finished_hint, request, target_of,
+    toggle_of, tooltip,
+};
 use codemason_app_core::app::{App, Attention};
 use codemason_app_core::geometry::Area;
 use codemason_app_core::sessions_sidebar_state::{
     LeaderState, PINNED_KEY, SidebarRow, attention_of, backend_of, build_rows, click_row,
-    leader_label, open_row_menu, refresh_if_dirty, relative_age, selectable, toggle_leader,
+    leader_label, open_row_menu, refresh_if_dirty, relative_age, selectable, shell_label,
+    toggle_leader,
 };
 use codemason_app_core::styled::ThemeColor;
 use codemason_config::ExecutionBackendKind;
@@ -71,6 +86,7 @@ use egui::{
 use crate::dialogs::session_menu;
 use crate::icons::{Icon, icon_label};
 use crate::material::DISABLED_CONTENT_OPACITY;
+use crate::material::icon_button::{PaintedIcon, painted_icon_button};
 use crate::material::menu::menu_frame;
 use crate::palette::{Palette, rgb};
 use crate::styled_text::drawable;
@@ -555,16 +571,123 @@ fn row_text(ui: &egui::Ui, app: &App, row: &SidebarRow, palette: &Palette) -> At
             suspended,
             ..
         } => subagent_atoms(ui, &shown(agent), &shown(task), *depth, *suspended, palette),
+        SidebarRow::FinishedSubAgent {
+            agent,
+            task,
+            status,
+            depth,
+            ..
+        } => finished_atoms(ui, &shown(agent), &shown(task), status, *depth, palette),
+        SidebarRow::ShellTask {
+            command,
+            status,
+            depth,
+            ..
+        } => shell_atoms(ui, &shown(&shell_label(command)), status, *depth, palette),
         SidebarRow::TeamLeader {
-            team_name, state, ..
-        } => leader_atoms(ui, &shown(&leader_label(team_name)), *state, palette),
+            team_name,
+            task,
+            state,
+            suspended,
+            ..
+        } => leader_atoms(
+            ui,
+            &shown(&leader_label(team_name)),
+            &shown(task),
+            *state,
+            *suspended,
+            palette,
+        ),
         SidebarRow::Teammate {
             name,
             status,
             session_id,
+            task,
             ..
-        } => teammate_atoms(ui, &shown(name), *status, session_id.is_some(), palette),
+        } => teammate_atoms(
+            ui,
+            &shown(name),
+            &shown(task),
+            *status,
+            session_id.is_some(),
+            palette,
+        ),
     }
+}
+
+/// The id of an agent row's run/pause toggle slot.
+fn toggle_id() -> IdSalt {
+    IdSalt::new("sessions_toggle")
+}
+
+/// The id of an agent row's Delete slot.
+fn delete_id() -> IdSalt {
+    IdSalt::new("sessions_delete")
+}
+
+/// Push an agent row's right-hand controls: room for the run/pause toggle
+/// and the trash can, painted and made clickable by [`row_controls`].
+fn push_controls(atoms: &mut Atoms<'static>, size: f32) {
+    atoms.push_right(Atom::custom(toggle_id(), egui::Vec2::splat(size)));
+    atoms.push_right(Atom::custom(delete_id(), egui::Vec2::splat(size)));
+}
+
+/// The painted icon of a run/pause toggle: two bars while the agent runs
+/// (it pauses it), a play arrow otherwise.
+#[must_use]
+pub fn toggle_icon(toggle: Toggle) -> PaintedIcon {
+    match toggle.verb {
+        AgentVerb::Pause => PaintedIcon::Pause,
+        AgentVerb::Run | AgentVerb::Delete => PaintedIcon::Play,
+    }
+}
+
+/// The accessible name of a run/pause toggle.
+fn toggle_label(toggle: Toggle) -> &'static str {
+    match (toggle.verb, toggle.enabled) {
+        (_, false) => "Run (not available)",
+        (AgentVerb::Pause, true) => "Pause",
+        (AgentVerb::Run | AgentVerb::Delete, true) => "Run",
+    }
+}
+
+/// Draw the two controls of agent row `row` into the slots its atoms
+/// reserved, and say which was clicked.
+fn row_controls(
+    ui: &egui::Ui,
+    app: &App,
+    response: &egui::WidgetAtomResponse,
+    row: &SidebarRow,
+    index: usize,
+    palette: &Palette,
+) -> Option<(AgentTarget, RowRequest)> {
+    let target = target_of(row)?;
+    let toggle = toggle_of(app, &target);
+    let mut asked = None;
+    if let Some(slot) = response.rect(toggle_id()) {
+        let id = ui.scope_id().with(("sessions_toggle", index));
+        let clicked = painted_icon_button(
+            ui,
+            id,
+            slot,
+            palette,
+            toggle_icon(toggle),
+            toggle_label(toggle),
+            toggle.enabled,
+        )
+        .clicked();
+        if clicked {
+            asked = Some((target.clone(), RowRequest::Toggle));
+        }
+    }
+    if let Some(slot) = response.rect(delete_id()) {
+        let id = ui.scope_id().with(("sessions_delete", index));
+        let label = confirm_label(AgentVerb::Delete, &target);
+        if painted_icon_button(ui, id, slot, palette, PaintedIcon::Trash, label, true).clicked() {
+            asked = Some((target, RowRequest::Delete));
+        }
+    }
+    asked
 }
 
 /// The Material disabled content colour (`on_surface` at the disabled
@@ -589,13 +712,16 @@ fn leader_hint(state: LeaderState) -> &'static str {
 fn leader_atoms(
     ui: &egui::Ui,
     label: &str,
+    task: &str,
     state: LeaderState,
+    suspended: bool,
     palette: &Palette,
 ) -> Atoms<'static> {
     let size = egui::TextStyle::Button.resolve(ui.style()).size;
-    let colour = match state {
-        LeaderState::Running => palette.text,
-        LeaderState::Crashed | LeaderState::Done => disabled_colour(palette),
+    let colour = match (state, suspended) {
+        (LeaderState::Running, false) => palette.text,
+        (LeaderState::Running, true) => palette.muted,
+        (LeaderState::Crashed | LeaderState::Done, _) => disabled_colour(palette),
     };
     let mut atoms = (
         Atom::custom(row_indent_id(), vec2(SESSION_INDENT, size)),
@@ -604,18 +730,29 @@ fn leader_atoms(
         RichText::new(label.to_string()).color(colour),
     )
         .into_atoms();
-    let hint = leader_hint(state);
+    let hint = if suspended {
+        "(paused)"
+    } else {
+        leader_hint(state)
+    };
     if !hint.is_empty() {
         atoms.push_right(RichText::new(hint).color(colour));
     }
+    if !task.is_empty() {
+        atoms.push_right(RichText::new(format!(" {task}")).color(palette.muted));
+    }
+    atoms.push_right(Atom::grow());
+    push_controls(&mut atoms, size);
     atoms
 }
 
-/// A teammate row, indented under its leader: the teammate's name, then
-/// its status, dimmed.
+/// A teammate row, indented under its leader like a sub-agent row: the
+/// agent icon, the teammate's name and the first line of its work, dimmed.
+/// A plan awaiting approval shows `(plan)` after the name.
 fn teammate_atoms(
     ui: &egui::Ui,
     name: &str,
+    task: &str,
     status: MemberStatus,
     started: bool,
     palette: &Palette,
@@ -625,56 +762,104 @@ fn teammate_atoms(
     // dependencies) is a dimmed placeholder, as is one that has ended.
     let colour = if !started || status.is_terminal() {
         disabled_colour(palette)
+    } else if status == MemberStatus::Suspended {
+        palette.muted
     } else {
         palette.text
     };
-    (
+    let mut atoms = (
         Atom::custom(
             row_indent_id(),
             vec2(size.mul_add(2.0, SESSION_INDENT), size),
         ),
+        icon_label(ui.ctx(), Icon::Agent, size, colour),
         RichText::new(name.to_string()).color(colour),
-        RichText::new(status.display_label()).color(palette.muted),
     )
-        .into_atoms()
+        .into_atoms();
+    if let Some(hint) = teammate_hint(status) {
+        atoms.push_right(RichText::new(hint).color(colour));
+    }
+    if !task.is_empty() {
+        atoms.push_right(RichText::new(format!(" {task}")).color(palette.muted));
+    }
+    atoms.push_right(Atom::grow());
+    push_controls(&mut atoms, size);
+    atoms
 }
 
-/// The tooltip of a teammate row: its name and status, then what the row
-/// does. A blocked teammate says it is blocked and why; one with no session
-/// yet says it cannot be opened until it starts.
-///
-/// # Arguments
-/// * `name` - the teammate's name.
-/// * `status` - the teammate's lifecycle state.
-/// * `waiting_for` - the teammates its task waits on; shown as a
-///   `Waiting for:` line when not empty.
-/// * `unstarted` - whether the teammate has no session yet.
-///
-/// # Returns
-/// The tooltip text.
+/// The hint after a teammate's name: what is notable about its state.
 #[must_use]
-pub fn teammate_tooltip(
-    name: &str,
-    status: MemberStatus,
-    waiting_for: &[String],
-    unstarted: bool,
-) -> String {
-    let state = if matches!(status, MemberStatus::Blocked) {
-        "Blocked: waiting for the subtasks it depends on to finish".to_string()
+pub fn teammate_hint(status: MemberStatus) -> Option<&'static str> {
+    match status {
+        MemberStatus::PlanPending => Some("(plan)"),
+        MemberStatus::Suspended => Some("(paused)"),
+        MemberStatus::Blocked => Some("(blocked)"),
+        MemberStatus::Failed => Some("(failed)"),
+        MemberStatus::Stopped => Some("(done)"),
+        MemberStatus::Spawning
+        | MemberStatus::Working
+        | MemberStatus::Idle
+        | MemberStatus::ShuttingDown => None,
+    }
+}
+
+/// A finished sub-agent row: greyed like a finished leader, with its
+/// `(done)` / `(failed)` / `(cancelled)` hint and its task's first line.
+fn finished_atoms(
+    ui: &egui::Ui,
+    agent: &str,
+    task: &str,
+    status: &codemason_agent::task::TaskStatus,
+    depth: usize,
+    palette: &Palette,
+) -> Atoms<'static> {
+    let size = egui::TextStyle::Button.resolve(ui.style()).size;
+    let colour = disabled_colour(palette);
+    let mut atoms = (
+        Atom::custom(
+            row_indent_id(),
+            vec2(size.mul_add(depth as f32, SESSION_INDENT), size),
+        ),
+        icon_label(ui.ctx(), Icon::Agent, size, colour),
+        RichText::new(format!("{agent} {}", finished_hint(status))).color(colour),
+        RichText::new(format!(" {task}")).color(colour),
+    )
+        .into_atoms();
+    atoms.push_right(Atom::grow());
+    push_controls(&mut atoms, size);
+    atoms
+}
+
+/// A background shell task row: the terminal icon (never the agent icon)
+/// and `shell: <command>`, greyed once the task has finished.
+fn shell_atoms(
+    ui: &egui::Ui,
+    label: &str,
+    status: &str,
+    depth: usize,
+    palette: &Palette,
+) -> Atoms<'static> {
+    let size = egui::TextStyle::Button.resolve(ui.style()).size;
+    let colour = if status == "running" {
+        palette.text
     } else {
-        format!("Status: {}", status.display_label())
+        disabled_colour(palette)
     };
-    let hint = if unstarted {
-        "Not started yet, so it cannot be opened; it starts when it is unblocked"
-    } else {
-        "Open to watch it and message it"
-    };
-    let waits = if waiting_for.is_empty() {
-        String::new()
-    } else {
-        format!("\nWaiting for: {}", waiting_for.join(", "))
-    };
-    format!("Teammate {name}\n{state}{waits}\n{hint}")
+    let mut atoms = (
+        Atom::custom(
+            row_indent_id(),
+            vec2(size.mul_add(depth as f32, SESSION_INDENT), size),
+        ),
+        icon_label(ui.ctx(), Icon::Command, size, colour),
+        RichText::new(label.to_string()).color(colour),
+    )
+        .into_atoms();
+    if status != "running" {
+        atoms.push_right(RichText::new(format!(" ({status})")).color(colour));
+    }
+    atoms.push_right(Atom::grow());
+    push_controls(&mut atoms, size);
+    atoms
 }
 
 /// A running sub-agent row, indented under the session that spawned it:
@@ -694,7 +879,7 @@ fn subagent_atoms(
         palette.text
     };
     let state = if suspended { " (paused)" } else { "" };
-    (
+    let mut atoms = (
         Atom::custom(
             row_indent_id(),
             vec2(size.mul_add(depth as f32, SESSION_INDENT), size),
@@ -703,7 +888,10 @@ fn subagent_atoms(
         RichText::new(format!("{agent}{state}")).color(colour),
         RichText::new(format!(" {task}")).color(palette.muted),
     )
-        .into_atoms()
+        .into_atoms();
+    atoms.push_right(Atom::grow());
+    push_controls(&mut atoms, size);
+    atoms
 }
 
 /// How far session rows sit in from their project heading, in points, so
@@ -747,6 +935,7 @@ fn session_atoms(
     atoms.push_right(Atom::grow());
     atoms.push_right(Atom::custom(pr_id(), vec2(size + 2.0 + digits, size)));
     atoms.push_right(Atom::custom(backend_id(), vec2(size, size)));
+    push_controls(&mut atoms, size);
     atoms
 }
 
@@ -1095,6 +1284,8 @@ impl SessionsView {
         // The leader whose disclosure triangle was clicked.
         let mut toggled_leader = None;
         let mut menu = None;
+        // The row control clicked (run/pause or Delete), and its row.
+        let mut asked = None;
         // The session row under the pointer that has requests, and its rect.
         let mut hovered_requests = None;
         let output = scroll.show_viewport(ui, |ui, viewport| {
@@ -1123,6 +1314,7 @@ impl SessionsView {
                     row,
                     SidebarRow::Session { id, .. }
                         | SidebarRow::SubAgent { id, .. }
+                        | SidebarRow::FinishedSubAgent { id, .. }
                         | SidebarRow::TeamLeader { session_id: id, .. }
                         | SidebarRow::Teammate {
                             session_id: Some(id),
@@ -1167,8 +1359,14 @@ impl SessionsView {
                 } = row
                 {
                     paint_session_row(ui, app, &response, id, palette);
-                    let details =
-                        session_details(app, id, updated_at, branch.as_deref(), *requests);
+                    let mut details = tooltip(app, row);
+                    details.extend(session_details(
+                        app,
+                        id,
+                        updated_at,
+                        branch.as_deref(),
+                        *requests,
+                    ));
                     // The badges are only painted: give assistive
                     // technology what they say.
                     let description = details.join(", ");
@@ -1185,17 +1383,27 @@ impl SessionsView {
                         response.response.clone().on_hover_text(details.join("\n"));
                     }
                 }
-                if let SidebarRow::SubAgent { agent, task, .. } = row {
-                    response.response.clone().on_hover_text(format!(
-                        "Sub-agent {agent}: {task}\nOpen to watch it and message it"
-                    ));
+                // Every other agent row (and a shell task) has the status
+                // tooltip of `agent_rows`, which is also its description.
+                if !matches!(row, SidebarRow::Session { .. }) {
+                    let lines = tooltip(app, row);
+                    if !lines.is_empty() {
+                        let description = lines.join(", ");
+                        ui.ctx().accesskit_node_builder(response.id, |node| {
+                            node.set_description(description);
+                        });
+                        response.response.clone().on_hover_text(lines.join("\n"));
+                    }
+                }
+                if let Some(control) = row_controls(ui, app, &response, row, index, palette) {
+                    asked = Some(control);
                 }
                 let mut on_triangle = false;
                 if let SidebarRow::TeamLeader {
                     session_id,
-                    team_name,
                     state,
                     collapsed,
+                    ..
                 } = row
                 {
                     let colour = match state {
@@ -1209,11 +1417,6 @@ impl SessionsView {
                     ui.ctx().accesskit_node_builder(response.id, |node| {
                         node.set_expanded(!*collapsed);
                     });
-                    response.response.clone().on_hover_text(format!(
-                        "{} {}\nOpen to watch it and message it",
-                        leader_label(team_name),
-                        leader_hint(*state)
-                    ));
                     // A click on the triangle (or the indent left of it)
                     // shows or hides the teammates; anywhere else on the row
                     // opens the leader.
@@ -1226,7 +1429,7 @@ impl SessionsView {
                     }
                 }
                 // A teammate with no session yet cannot be opened: it ignores
-                // clicks and its context menu until it starts.
+                // clicks until it starts (its menu still offers Delete).
                 let unstarted = matches!(
                     row,
                     SidebarRow::Teammate {
@@ -1234,20 +1437,6 @@ impl SessionsView {
                         ..
                     }
                 );
-                if let SidebarRow::Teammate {
-                    name,
-                    status,
-                    waiting_for,
-                    ..
-                } = row
-                {
-                    response.response.clone().on_hover_text(teammate_tooltip(
-                        name,
-                        *status,
-                        waiting_for,
-                        unstarted,
-                    ));
-                }
                 if response.clicked() && !on_triangle && !unstarted {
                     let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.mac_cmd);
                     clicked = Some((index, ctrl));
@@ -1255,7 +1444,7 @@ impl SessionsView {
                 if index == cursor {
                     session_menu::note_cursor_row(ui.ctx(), response.rect);
                 }
-                if response.secondary_clicked() && !unstarted {
+                if response.secondary_clicked() {
                     if let Some(pos) = response.interact_pointer_pos() {
                         session_menu::note_pointer(ui.ctx(), pos);
                     }
@@ -1280,6 +1469,10 @@ impl SessionsView {
         }
         if let Some(index) = menu {
             open_row_menu(app, index);
+            ui.ctx().request_repaint();
+        }
+        if let Some((target, req)) = asked {
+            request(app, target, req);
             ui.ctx().request_repaint();
         }
     }

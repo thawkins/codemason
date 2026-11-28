@@ -189,3 +189,131 @@ fn draw(
     }
     response.on_hover_text(label)
 }
+
+/// An icon the bundled icon font subset has no glyph for, painted as
+/// shapes instead: the row controls of the Sessions pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaintedIcon {
+    /// A trash can: delete.
+    Trash,
+    /// Two vertical bars: pause.
+    Pause,
+    /// A right-facing filled triangle: run / play.
+    Play,
+}
+
+impl PaintedIcon {
+    /// Every painted icon.
+    pub const ALL: [Self; 3] = [Self::Trash, Self::Pause, Self::Play];
+}
+
+/// The shapes of `icon` in the square `rect`, in `colour`. Points are
+/// fractions of the square, so the icon scales with it.
+///
+/// # Arguments
+///
+/// * `rect` - the square to draw in.
+/// * `icon` - the icon.
+/// * `colour` - its colour.
+///
+/// # Returns
+///
+/// The shapes, for a painter (or a test) to take.
+#[must_use]
+pub fn painted_icon_shapes(
+    rect: egui::Rect,
+    icon: PaintedIcon,
+    colour: egui::Color32,
+) -> Vec<egui::Shape> {
+    let at = |x: f32, y: f32| rect.lerp_inside(egui::vec2(x, y));
+    let stroke = egui::Stroke::new((rect.width() / 12.0).max(1.0), colour);
+    match icon {
+        PaintedIcon::Trash => {
+            let body = vec![at(0.25, 0.3), at(0.75, 0.3), at(0.7, 0.9), at(0.3, 0.9)];
+            vec![
+                egui::Shape::closed_line(body, stroke),
+                egui::Shape::line_segment([at(0.15, 0.22), at(0.85, 0.22)], stroke),
+                egui::Shape::line(
+                    vec![at(0.4, 0.22), at(0.4, 0.1), at(0.6, 0.1), at(0.6, 0.22)],
+                    stroke,
+                ),
+                egui::Shape::line_segment([at(0.43, 0.42), at(0.43, 0.78)], stroke),
+                egui::Shape::line_segment([at(0.57, 0.42), at(0.57, 0.78)], stroke),
+            ]
+        }
+        PaintedIcon::Pause => [0.28, 0.58]
+            .into_iter()
+            .map(|x| {
+                egui::Shape::rect_filled(
+                    egui::Rect::from_min_max(at(x, 0.2), at(x + 0.14, 0.8)),
+                    1.0,
+                    colour,
+                )
+            })
+            .collect(),
+        PaintedIcon::Play => vec![egui::Shape::convex_polygon(
+            vec![at(0.3, 0.18), at(0.82, 0.5), at(0.3, 0.82)],
+            colour,
+            egui::Stroke::NONE,
+        )],
+    }
+}
+
+/// Draw a small standard icon button over `rect` holding a painted icon
+/// (see [`PaintedIcon`]): no container, the icon in `on_surface_variant`,
+/// the Material state layer while hovered or pressed, and the disabled
+/// content colour when `enabled` is false (a disabled button takes no
+/// clicks).
+///
+/// Unlike [`icon_button`] it does not allocate its own space: it is laid
+/// over a slot another widget reserved (a list row's trailing controls), and
+/// registered after that widget, so it takes the clicks on its slot.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `id` - a unique id for the button.
+/// * `rect` - where it goes.
+/// * `palette` - the colours.
+/// * `icon` - the painted icon.
+/// * `label` - the accessible name and hover text.
+/// * `enabled` - whether it can be clicked.
+///
+/// # Returns
+///
+/// The button's response; `clicked()` is only ever true when `enabled`.
+pub fn painted_icon_button(
+    ui: &egui::Ui,
+    id: egui::Id,
+    rect: egui::Rect,
+    palette: &Palette,
+    icon: PaintedIcon,
+    label: &str,
+    enabled: bool,
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    let content = if enabled {
+        rgb(palette.m3.on_surface_variant)
+    } else {
+        rgb(palette.m3.on_surface).gamma_multiply(super::DISABLED_CONTENT_OPACITY)
+    };
+    if ui.is_rect_visible(rect) {
+        let radius = CornerRadius::same((rect.height() / 2.0) as u8);
+        if enabled {
+            paint_state_layer(ui, &response, radius, content);
+        }
+        let square = egui::Rect::from_center_size(
+            rect.center(),
+            Vec2::splat(rect.width().min(rect.height()) * 0.8),
+        );
+        ui.painter()
+            .extend(painted_icon_shapes(square, icon, content));
+    }
+    response.on_hover_text(label)
+}
