@@ -231,6 +231,8 @@ pub struct BgTaskView {
     pub created_at: chrono::DateTime<chrono::Utc>,
     /// When the task completed, if finished.
     pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The process exit code once it has exited, if it reported one.
+    pub exit_code: Option<i32>,
 }
 
 /// One retained entry of the Agents window's completed-history section
@@ -251,8 +253,13 @@ pub struct CompletedTaskRow {
     pub id: String,
     /// Child session id of the run (the agent instance).
     pub child_session_id: String,
+    /// The session that spawned the run; the Sessions pane lists the
+    /// finished row under it.
+    pub parent_session_id: String,
     /// Agent definition name the run used.
     pub agent_name: String,
+    /// The prompt the run was given; its first line is shown on the row.
+    pub task_prompt: String,
     /// Terminal status the run finished with: `completed`, `failed`,
     /// `cancelled` or `timed_out` (FR-021).
     pub status: codemason_agent::task::TaskStatus,
@@ -1372,6 +1379,18 @@ pub enum RowAction {
         /// Where they come from (a project name, `the selection`).
         label: String,
     },
+    /// Pause, run or delete an agent row of the Sessions pane (its row
+    /// icons, its menu, `Space` / `Delete`); see [`crate::agent_rows`].
+    Agent {
+        /// What the answer does.
+        verb: crate::agent_rows::AgentVerb,
+        /// The row it does it to.
+        target: crate::agent_rows::AgentTarget,
+        /// The row's name, for the question (`team-leader: alpha`).
+        name: String,
+        /// How many teammates the action cascades to (leaders only).
+        members: usize,
+    },
 }
 
 /// The footer hints for the modal row-action dialog (spec `teamssetup` FR-028,
@@ -1431,6 +1450,12 @@ impl RowAction {
             Self::DeleteSessions { session_ids, .. } => {
                 format!(" Delete {} sessions? ", session_ids.len())
             }
+            Self::Agent {
+                verb,
+                target,
+                name,
+                members,
+            } => crate::agent_rows::question(*verb, target, name, *members),
         }
     }
 
@@ -1451,6 +1476,7 @@ impl RowAction {
             Self::ShutdownTeammate { .. } => "Shut down",
             Self::ResumeTeammate { .. } => "Resume",
             Self::DeleteSession { .. } | Self::DeleteSessions { .. } => "Delete",
+            Self::Agent { verb, target, .. } => crate::agent_rows::confirm_label(*verb, target),
         }
     }
 
@@ -1497,6 +1523,7 @@ impl RowAction {
                 session_ids.len(),
                 short_suffix(label, 30)
             ),
+            Self::Agent { verb, target, .. } => crate::agent_rows::consequence(*verb, target),
         }
     }
 }
@@ -3887,6 +3914,10 @@ pub struct App {
     /// `agents.completed_history` at startup (spec `agentssetup` FR-036,
     /// NFR-004).
     pub agents_history_cap: usize,
+    /// Child sessions of sub-agents deleted from the Sessions pane while
+    /// their task was still stopping; each is deleted once its task has
+    /// left [`App::active_tasks`] ([`crate::agent_rows::poll_pending_deletes`]).
+    pub pending_agent_deletes: Vec<String>,
     /// Shared lag counter incremented by the TUI's event-bus bridge task
     /// whenever the broadcast channel reports `Lagged` (events dropped).
     /// `poll_active_tasks_reconcile` watches this for changes to trigger a
@@ -5264,6 +5295,7 @@ impl App {
         self.poll_run_cost_banner_expiry();
         self.poll_question_expiry();
         self.poll_leader_resumes();
+        crate::agent_rows::poll_pending_deletes(self);
     }
 
     /// How long until the next timer [`Self::poll_timers`] runs is due, so

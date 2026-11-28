@@ -115,6 +115,8 @@ mod test_active_tasks_reconcile;
 mod test_activity;
 #[path = "test_agent_notice_separation.rs"]
 mod test_agent_notice_separation;
+#[path = "test_agent_row_actions.rs"]
+mod test_agent_row_actions;
 #[path = "test_agent_switching.rs"]
 mod test_agent_switching;
 #[path = "test_agents_window_refusals.rs"]

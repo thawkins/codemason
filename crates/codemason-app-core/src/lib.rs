@@ -10,6 +10,7 @@
 #![deny(unsafe_code)]
 
 pub mod activity;
+pub mod agent_rows;
 pub mod app;
 pub mod branch_names;
 pub mod clipboard;

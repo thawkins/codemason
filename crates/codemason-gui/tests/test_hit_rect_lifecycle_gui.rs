@@ -118,6 +118,7 @@ fn test_agents_row_maps_stay_index_aligned_with_the_painted_rows() {
             status: "running".to_string(),
             created_at: chrono::Utc::now(),
             completed_at: None,
+            exit_code: None,
         },
         codemason_app_core::app::BgTaskView {
             id: "bg-done".to_string(),
@@ -126,6 +127,7 @@ fn test_agents_row_maps_stay_index_aligned_with_the_painted_rows() {
             status: "completed".to_string(),
             created_at: chrono::Utc::now(),
             completed_at: Some(chrono::Utc::now()),
+            exit_code: None,
         },
     ];
 

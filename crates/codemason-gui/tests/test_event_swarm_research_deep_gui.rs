@@ -142,6 +142,7 @@ async fn agents_panel_background_task_survives_the_key_surface() {
         status: "running".to_string(),
         created_at: chrono::Utc::now(),
         completed_at: None,
+        exit_code: None,
     }];
     render_window(&mut app);
 

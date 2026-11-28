@@ -419,6 +419,8 @@ fn test_agents_panel_cursor_stops_at_the_last_sub_agent() {
                 completed_at: now,
                 report_status: ReportStatus::default(),
                 output_file: None,
+                parent_session_id: String::new(),
+                task_prompt: String::new(),
             });
     });
     focus_prompt(&mut rig);

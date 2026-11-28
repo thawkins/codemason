@@ -1630,6 +1630,7 @@ fn needs_periodic_redraw_tracks_every_live_elapsed_source() {
         status: "running".to_string(),
         created_at: chrono::Utc::now(),
         completed_at: None,
+        exit_code: None,
     });
     assert!(app.needs_periodic_redraw());
     app.bg_tasks.clear();

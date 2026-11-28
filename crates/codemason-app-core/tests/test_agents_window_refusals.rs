@@ -69,6 +69,8 @@ fn history_row(id: &str, output_file: Option<&str>) -> CompletedTaskRow {
         completed_at: created_at + chrono::Duration::seconds(7),
         report_status: ReportStatus::default(),
         output_file: output_file.map(std::path::PathBuf::from),
+        parent_session_id: String::new(),
+        task_prompt: String::new(),
     }
 }
 

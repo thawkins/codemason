@@ -620,9 +620,9 @@ impl App {
                 ref session_id,
                 ref task_id,
                 ref status,
-                ..
+                exit_code,
             } if self.is_current_session(session_id) => {
-                self.on_background_task_completed(task_id, status);
+                self.on_background_task_completed(task_id, status, exit_code);
             }
             Event::TeammateSpawned {
                 ref session_id,
@@ -2244,6 +2244,7 @@ impl App {
             status: "running".to_string(),
             created_at: chrono::Utc::now(),
             completed_at: None,
+            exit_code: None,
         });
         self.push_log_no_agent(
             LogLevel::Info,
@@ -2256,10 +2257,16 @@ impl App {
     }
 
     /// Handle [`Event::BackgroundTaskCompleted`] for the focused session.
-    fn on_background_task_completed(&mut self, task_id: &str, status: &str) {
+    fn on_background_task_completed(
+        &mut self,
+        task_id: &str,
+        status: &str,
+        exit_code: Option<i32>,
+    ) {
         if let Some(task) = self.bg_tasks.iter_mut().find(|t| t.id == *task_id) {
             task.status = status.to_string();
             task.completed_at = Some(chrono::Utc::now());
+            task.exit_code = exit_code;
         }
         let icon = if status == "completed" {
             "[ok]"
@@ -2275,9 +2282,24 @@ impl App {
                 status
             ),
         );
-        // Remove the background task from the Agents panel once it
-        // reaches a terminal state.
-        self.bg_tasks.retain(|t| t.id != *task_id);
+        // A finished task stays listed in the Sessions pane (greyed, with
+        // its exit code) until it is deleted there; only the newest
+        // `agents_history_cap` finished ones are kept.
+        let cap = self.agents_history_cap;
+        let finished = self
+            .bg_tasks
+            .iter()
+            .filter(|t| t.status != "running")
+            .count();
+        let mut excess = finished.saturating_sub(cap);
+        // Oldest first: drop the oldest finished tasks over the cap.
+        self.bg_tasks.retain(|t| {
+            if t.status == "running" || excess == 0 {
+                return true;
+            }
+            excess -= 1;
+            false
+        });
         // The list may have just emptied: drop the Agents window with
         // it (FR-063).
         self.close_agents_window_when_empty();
@@ -3006,6 +3028,41 @@ impl App {
                     if let Err(e) = tm.shutdown_teammate(&id, true).await {
                         tracing::warn!("failed to shutdown teammate {id}: {e}");
                     }
+                }
+            });
+        }
+    }
+
+    /// Shut team member `agent_id` down at once and remove it from its
+    /// team's roster, on the async runtime (the Sessions pane's Delete on a
+    /// teammate row). The request is logged like the other teammate
+    /// dispatchers; a failure logs a warn-level trace naming the teammate.
+    pub fn dispatch_remove_teammate(&mut self, team_name: &str, agent_id: &str) {
+        self.log_teammate_action(team_name, agent_id, "[del]", "removal");
+        let active = self
+            .session
+            .active_team
+            .as_ref()
+            .is_some_and(|t| t.name == team_name);
+        if active {
+            self.session.team_members.retain(|m| m.agent_id != agent_id);
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let tm = self.session_processor.team_managers.get(team_name);
+            let id = agent_id.to_string();
+            handle.spawn(async move {
+                let Some(tm) = tm else {
+                    return;
+                };
+                if let Err(e) = tm.shutdown_teammate(&id, false).await {
+                    tracing::warn!("failed to shut down teammate {id}: {e}");
+                }
+                let removed = codemason_agent::team::TeamStore::update(&tm.team_dir, |config| {
+                    config.members.retain(|m| m.agent_id != id);
+                    Ok(())
+                });
+                if let Err(e) = removed {
+                    tracing::warn!("failed to remove teammate {id} from its team: {e}");
                 }
             });
         }

@@ -71,6 +71,7 @@ fn bg_task(id: &str, command: &str, status: &str) -> codemason_app_core::app::Bg
         status: status.to_string(),
         created_at: chrono::Utc::now(),
         completed_at: None,
+        exit_code: None,
     }
 }
 

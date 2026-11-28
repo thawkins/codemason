@@ -160,6 +160,7 @@ fn app_with_agent_tree() -> App {
         status: "running".to_string(),
         created_at: Utc::now(),
         completed_at: None,
+        exit_code: None,
     });
     app.bg_tasks.push(codemason_app_core::app::BgTaskView {
         id: "bg-2".to_string(),
@@ -168,6 +169,7 @@ fn app_with_agent_tree() -> App {
         status: "completed".to_string(),
         created_at: Utc::now(),
         completed_at: Some(Utc::now()),
+        exit_code: None,
     });
     app
 }
