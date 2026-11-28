@@ -5,7 +5,7 @@
 //! and launches a DETACHED background sub-agent through
 //! `AgentManager::spawn_detached`. A detached task runs in the background
 //! and publishes the usual `SubagentStart`/`SubagentComplete` events (so the
-//! Agents panel and log panel show it), but it is excluded from
+//! Sessions pane and log panel show it), but it is excluded from
 //! `list_agents`, cannot be awaited via `wait_agents` (explicit or
 //! omit-`task_ids`), is never injected into the parent session's message
 //! stream, and is out of scope of `team_wait` (teams live on the separate
@@ -41,7 +41,7 @@ impl App {
                  The spawned task is **fire-and-forget**: it never appears in \
                  `list_agents`, cannot be awaited via `wait_agents` or any team \
                  tool, and its result is not injected back into this session. \
-                 Use `/cancel <id-prefix>` or the Agents panel to stop it. \
+                 Use `/cancel <id-prefix>` or its Delete icon in the Sessions pane to stop it. \
                  Example: `/spawn general Summarise the src/ directory layout`.",
             );
             self.status = "spawn: help".to_string();

@@ -7,15 +7,15 @@
 `/cancel` asks a running task to stop, resolved by ID prefix. It targets two
 places: the active benchmark task (cancelling it raises the bench cancel flag
 and asks the benchmark loop to stop cooperatively) and the sub-agent tasks the
-Agents window is tracking.
+Sessions pane lists.
 
 For a sub-agent task the command **delegates to the task registry**: it resolves
 the prefix, then calls `AgentManager::cancel_agent` - the same method behind the
 `cancel_agent` tool - and reports the *request*. It does not remove the row. The
 task's entry stays `running` until its agent loop observes the cooperative
-cancel flag at the next step boundary, and the Agents window retires the row when
+cancel flag at the next step boundary, and the Sessions pane retires the row when
 the `SubagentCancelled` event (or the registry reconciliation) reports the
-transition. That is deliberate: the window mirrors the registry, so a row removed
+transition. That is deliberate: the pane mirrors the registry, so a row removed
 before the registry confirms would reappear on the next sweep and would make a
 real cancellation indistinguishable from a cosmetic one.
 
@@ -43,8 +43,8 @@ Notes:
 - Benchmark tasks take precedence: when the prefix matches
   `active_bench_task_id`, the bench cancellation flag is set and the status bar
   shows a wait marker; the benchmark stops between steps, not mid-step.
-- Sub-agent tasks: the prefix is matched against every task the Agents window is
-  tracking. Exactly one match is forwarded to the registry; more than one is
+- Sub-agent tasks: the prefix is matched against every running task the Sessions
+  pane lists. Exactly one match is forwarded to the registry; more than one is
   refused; none lists the live ids.
 - "Live" means `running`, `suspended` or `terminating`. A `completed`, `failed`,
   `cancelled` or `timed_out` task is never offered as a cancel target.
@@ -113,7 +113,7 @@ Already finished:
   Info log `[stop] Cancel requested for task <8-char id> (<agent>)` attributed to
   the child session, and an assistant bubble `From: /cancel <8-char id>` stating
   that the task keeps running until its next step boundary. The row is **not**
-  removed; the Agents window updates when the registry reports the transition.
+  removed; the Sessions pane updates when the registry reports the transition.
 - On an ambiguous prefix: status bar `Ambiguous task prefix '<prefix>'`, a Warn
   log naming every match, and an assistant bubble listing them as
   `<short id> (<agent>, <status>)` asking for a longer prefix. Nothing is
@@ -128,6 +128,7 @@ Already finished:
 ## Related
 
 - `/bench`  -  run benchmarks that produce the cancellable bench task
-- Background sub-agents are spawned with `new_agent` and listed in the Agents
-  window (`Alt+A`); `cancel_agent` is the tool-side equivalent of this command
+- Background sub-agents are spawned with `new_agent` and listed under their
+  parent session in the Sessions pane, whose row Delete icon also cancels them;
+  `cancel_agent` is the tool-side equivalent of this command
 - `/help`  -  list all available slash commands

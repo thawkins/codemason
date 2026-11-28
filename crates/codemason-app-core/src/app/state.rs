@@ -17,7 +17,6 @@ use codemason_agent::mcp::{McpServer, discovery::DiscoveredMcpServer};
 use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
-use codemason_agent::team::MemberStatus;
 use codemason_agent::trigger::TriggerRuntime;
 use codemason_config::OtelProtocol;
 use codemason_connectors::{ALL_CATEGORY, CatalogueBrowser, CategoryFilter, CategoryFilterState};
@@ -231,6 +230,8 @@ pub struct BgTaskView {
     pub created_at: chrono::DateTime<chrono::Utc>,
     /// When the task completed, if finished.
     pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The process exit code once it has exited, if it reported one.
+    pub exit_code: Option<i32>,
 }
 
 /// One retained entry of the Agents window's completed-history section
@@ -251,8 +252,13 @@ pub struct CompletedTaskRow {
     pub id: String,
     /// Child session id of the run (the agent instance).
     pub child_session_id: String,
+    /// The session that spawned the run; the Sessions pane lists the
+    /// finished row under it.
+    pub parent_session_id: String,
     /// Agent definition name the run used.
     pub agent_name: String,
+    /// The prompt the run was given; its first line is shown on the row.
+    pub task_prompt: String,
     /// Terminal status the run finished with: `completed`, `failed`,
     /// `cancelled` or `timed_out` (FR-021).
     pub status: codemason_agent::task::TaskStatus,
@@ -1294,66 +1300,11 @@ pub struct PendingForceCleanup {
     pub active_members: Vec<String>,
 }
 
-/// The destructive row action a confirmation dialog is asking about (spec
-/// `agentui` T-009, FR-036, FR-037, FR-040).
-///
-/// The dialog opens on the row controls that terminate or suspend a running
-/// subject: `[x]` on a sub-agent row, `[stop]`/`[x]` on a background shell
-/// row, `[stop]` on a non-suspended teammate row and `[x]` on a teammate row.
-/// A sub-agent or teammate `[stop]` that would resume an already-suspended
-/// subject opens no dialog (FR-035: only the destructive direction is
-/// confirmed).
+/// The row action a confirmation dialog is asking about (spec `agentui`
+/// T-009): a Sessions pane agent row's Pause, Run or Delete, or a session
+/// delete. Nothing runs until the user answers with the action's verb.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowAction {
-    /// Terminate a sub-agent task (`[x]` on a sub-agent row, FR-036).
-    KillSubagent {
-        /// The task id the answer dispatches to.
-        task_id: String,
-        /// The agent name shown by the row, for the dialog body.
-        agent_name: String,
-    },
-    /// Cancel a background shell task (`[stop]`/`[x]` on a background shell
-    /// row, FR-037).
-    CancelBackground {
-        /// The task id the answer dispatches to.
-        task_id: String,
-        /// The shell command shown by the row, for the dialog body.
-        command: String,
-    },
-    /// Suspend a teammate whose status is not suspended (`[stop]` on a
-    /// non-suspended teammate row, FR-040).
-    SuspendTeammate {
-        /// The team the member belongs to.
-        team_name: String,
-        /// The member id the answer dispatches to.
-        agent_id: String,
-        /// The member name shown by the row, for the dialog body.
-        name: String,
-    },
-    /// Shut a teammate down gracefully (`[x]` on a teammate row, FR-040).
-    ShutdownTeammate {
-        /// The team the member belongs to.
-        team_name: String,
-        /// The member id the answer dispatches to.
-        agent_id: String,
-        /// The member name shown by the row, for the dialog body.
-        name: String,
-    },
-    /// Resume a `Blocked` teammate (`Del` on a blocked teammate row, spec
-    /// `teamssetup` FR-029).
-    ///
-    /// A `Blocked` member is parked by a dependency it cannot clear itself, so
-    /// resume is its only operator escape (FR-010, F-22). `Del` carries that
-    /// exit behind a confirmation so the key keeps one meaning per status and
-    /// a mistyped `Del` cannot silently restart work.
-    ResumeTeammate {
-        /// The team the member belongs to.
-        team_name: String,
-        /// The member id the answer dispatches to.
-        agent_id: String,
-        /// The member name shown by the row, for the dialog body.
-        name: String,
-    },
     /// Permanently delete a session and its sub-agent sessions (spec
     /// SESSIONMENU FR-13).
     DeleteSession {
@@ -1371,6 +1322,18 @@ pub enum RowAction {
         session_ids: Vec<String>,
         /// Where they come from (a project name, `the selection`).
         label: String,
+    },
+    /// Pause, run or delete an agent row of the Sessions pane (its row
+    /// icons, its menu, `Space` / `Delete`); see [`crate::agent_rows`].
+    Agent {
+        /// What the answer does.
+        verb: crate::agent_rows::AgentVerb,
+        /// The row it does it to.
+        target: crate::agent_rows::AgentTarget,
+        /// The row's name, for the question (`team-leader: alpha`).
+        name: String,
+        /// How many teammates the action cascades to (leaders only).
+        members: usize,
     },
 }
 
@@ -1422,15 +1385,16 @@ impl RowAction {
     #[must_use]
     pub fn title(&self) -> String {
         match self {
-            Self::KillSubagent { .. } => " Kill sub-agent? ".to_string(),
-            Self::CancelBackground { .. } => " Cancel background task? ".to_string(),
-            Self::SuspendTeammate { .. } => " Suspend teammate? ".to_string(),
-            Self::ShutdownTeammate { .. } => " Shut down teammate? ".to_string(),
-            Self::ResumeTeammate { name, .. } => format!(" Resume {name}? "),
             Self::DeleteSession { .. } => " Delete session? ".to_string(),
             Self::DeleteSessions { session_ids, .. } => {
                 format!(" Delete {} sessions? ", session_ids.len())
             }
+            Self::Agent {
+                verb,
+                target,
+                name,
+                members,
+            } => crate::agent_rows::question(*verb, target, name, *members),
         }
     }
 
@@ -1445,12 +1409,8 @@ impl RowAction {
     #[must_use]
     pub fn confirm_label(&self) -> &'static str {
         match self {
-            Self::KillSubagent { .. } => "Kill",
-            Self::CancelBackground { .. } => "Cancel task",
-            Self::SuspendTeammate { .. } => "Suspend",
-            Self::ShutdownTeammate { .. } => "Shut down",
-            Self::ResumeTeammate { .. } => "Resume",
             Self::DeleteSession { .. } | Self::DeleteSessions { .. } => "Delete",
+            Self::Agent { verb, target, .. } => crate::agent_rows::confirm_label(*verb, target),
         }
     }
 
@@ -1459,29 +1419,6 @@ impl RowAction {
     #[must_use]
     pub fn body(&self) -> String {
         match self {
-            Self::KillSubagent {
-                task_id,
-                agent_name,
-            } => {
-                format!("{agent_name} [{}]", short_suffix(task_id, 8))
-            }
-            Self::CancelBackground { task_id, command } => {
-                format!(
-                    "background task {} [{}]",
-                    short_suffix(command, 24),
-                    short_suffix(task_id, 8)
-                )
-            }
-            Self::SuspendTeammate { agent_id, name, .. }
-            | Self::ShutdownTeammate { agent_id, name, .. } => {
-                format!("{name} ({agent_id})")
-            }
-            // The body has to say what confirmation buys, not only who it is
-            // about: the parked member's state is the reason the dialog exists
-            // (spec `teamssetup` FR-029, FR-032).
-            Self::ResumeTeammate { agent_id, name, .. } => {
-                format!("{name} ({agent_id}) blocked -> resume")
-            }
             Self::DeleteSession {
                 title, children, ..
             } => {
@@ -1497,6 +1434,7 @@ impl RowAction {
                 session_ids.len(),
                 short_suffix(label, 30)
             ),
+            Self::Agent { verb, target, .. } => crate::agent_rows::consequence(*verb, target),
         }
     }
 }
@@ -1634,11 +1572,6 @@ pub enum ScrollbarDragPane {
     Telemetry,
     /// Dragging the Context pane scrollbar.
     ContextPanel,
-    /// Dragging the Agents popup table scrollbar (keyboard-cursor counterpart:
-    /// the popup's own top-anchored offset, FR-059).
-    AgentsWindow,
-    /// Dragging the Teams popup table scrollbar (same top-anchored contract).
-    TeamsWindow,
 }
 
 /// Identifies which pane a text selection lives in.
@@ -1734,13 +1667,6 @@ pub struct ContextMenuState {
 /// Target represented by the output overlay.
 #[derive(Debug, Clone)]
 pub enum OutputViewTarget {
-    /// Show output for a concrete session.
-    Session {
-        /// Session id to display.
-        session_id: String,
-        /// Human-friendly label shown in the title.
-        label: String,
-    },
     /// Show output for a team member (with optional linked session).
     TeamMember {
         /// Team name used in log prefixes.
@@ -3668,31 +3594,6 @@ pub struct App {
     pub context_panel_max_scroll: u16,
     /// Scroll offset for the Context panel (lines from top).
     pub context_scroll_offset: u16,
-    /// Scroll offset for the active-agents subpanel (lines from top).
-    pub active_agents_scroll_offset: u16,
-    /// Maximum scroll value for the active-agents subpanel (set during render).
-    pub active_agents_max_scroll: u16,
-    /// Cursor row for the Agents window, as an ordinal over the painted
-    /// sub-agent tree rows only (0 = the first sub-agent in DFS order; the
-    /// primary row, header, background heading and background rows are never
-    /// addressable). `None` = no row selected. Moved by `Up`/`Down`/`PgUp`/
-    /// `PgDn`; `Space`, `Del` and `Enter` act on the row it selects.
-    pub agents_cursor_subagent: Option<usize>,
-    /// Sub-agent task ids in painted DFS order, recorded by the renderer every
-    /// frame so the cursor ordinal, `Space`/`Del`/`Enter` and scroll-sync all
-    /// resolve to the same rows the table paints (replaces the mouse row map).
-    pub agents_subagent_task_ids: Vec<String>,
-    /// Cached area of the active-agents subpanel.
-    pub active_agents_area: Area,
-    /// Painted-row -> click key for the Agents table (spec `agentui` T-008).
-    ///
-    /// Index equals the painted content row (0 = header, 1 = primary, then the
-    /// sub-agent tree and the background section). An empty string marks a row
-    /// that opens nothing (header, background heading and background rows),
-    /// `"primary"` is the primary row, and a task id is a sub-agent row.
-    /// Recorded by the renderer every frame; kept for diagnostics and for the
-    /// cursor's painted-row -> scroll sync.
-    pub agents_row_task_ids: Vec<String>,
     /// Active scrollbar drag, if any.
     pub scrollbar_drag: Option<ScrollbarDragPane>,
     /// Active text selection, if any.
@@ -3736,29 +3637,10 @@ pub struct App {
     pub context_content_lines: Vec<String>,
     /// Cached area of the chat-screen input widget (set during render).
     pub input_area: Area,
-    /// Cached area of the teams subpanel (frame content geometry, FR-008).
-    pub teams_area: Area,
-    /// The painted-rows rectangle inside the Teams table: the bordered
-    /// table block's inner area, recorded by the renderer every frame.
-    ///
-    /// The row-click mapping `(screen row - rows area.y) + scroll offset`
-    /// indexes the painted rows, so a click always resolves to the
-    /// identifier of the row it was painted on (spec `agentui` FR-056,
-    /// NFR-011). Reset to the empty rect wherever the frame content area is
-    /// reset, so a hidden surface cannot receive a click (FR-057).
-    pub teams_rows_area: Area,
     /// Cached area of the output overlay.
     pub output_view_area: Area,
     /// Cached area of the research markdown viewer overlay.
     pub research_view_area: Area,
-    /// Cached area of the Agents button beside chat input.
-    pub agents_button_area: Area,
-    /// Cached area of the Teams button beside chat input.
-    pub teams_button_area: Area,
-    /// Whether the Agents popup window is visible.
-    pub show_agents_window: bool,
-    /// Whether the Teams popup window is visible.
-    pub show_teams_window: bool,
     /// MCP server display list for `/mcp` and `/plugins list`: the configured
     /// `mcp` section plus every server an enabled plugin bridges (ids
     /// `<plugin-id>.<server>`), with the live status and tool list adopted from
@@ -3887,6 +3769,15 @@ pub struct App {
     /// `agents.completed_history` at startup (spec `agentssetup` FR-036,
     /// NFR-004).
     pub agents_history_cap: usize,
+    /// Child sessions of sub-agents deleted from the Sessions pane while
+    /// their task was still stopping; each is deleted once its task has
+    /// left [`App::active_tasks`] ([`crate::agent_rows::poll_pending_deletes`]).
+    pub pending_agent_deletes: Vec<String>,
+    /// Failures of Sessions pane agent actions that ran on the runtime
+    /// (a teammate suspend the manager refused, a team directory that could
+    /// not be removed), shown on the status line by
+    /// [`crate::agent_rows::poll_row_action_errors`].
+    pub row_action_errors: crate::agent_rows::RowActionErrors,
     /// Shared lag counter incremented by the TUI's event-bus bridge task
     /// whenever the broadcast channel reports `Lagged` (events dropped).
     /// `poll_active_tasks_reconcile` watches this for changes to trigger a
@@ -3960,32 +3851,6 @@ pub struct App {
     pub custom_agent_diagnostics: Vec<String>,
     /// Whether the Teams panel is visible in the sidebar.
     pub show_teams: bool,
-    /// Scroll offset for the Teams panel.
-    pub teams_scroll_offset: u16,
-    /// Max scroll for the Teams panel.
-    pub teams_max_scroll: u16,
-    /// Cursor row for the Teams window, as an ordinal over the painted
-    /// teammate rows only (0 = the first teammate; the header, lead row and
-    /// empty-state hint are never addressable). `None` = no row selected.
-    /// Moved by `Up`/`Down`/`PgUp`/`PgDn`; `Space`, `Del` and `Enter` act on
-    /// the row it selects.
-    pub teams_cursor_teammate: Option<usize>,
-    /// Teammates as `(team_name, agent_id)` in painted row order across every
-    /// team section, recorded by the renderer every frame so the cursor
-    /// ordinal, `Space`/`Del`/`Enter` and scroll-sync all resolve to the same
-    /// rows the table paints (replaces the mouse row map). The team name is
-    /// part of the key because agent ids (`tm-001`) repeat across teams.
-    pub teams_teammate_agent_ids: Vec<(String, String)>,
-    /// Painted-row -> click key for the Teams table (spec `agentui` T-008).
-    ///
-    /// Index equals the painted content row (per team: title, header, lead, then the
-    /// teammate rows or the empty-state hint). An empty string marks a row
-    /// that opens nothing, `"lead"` is a team's lead row, and a member agent
-    /// id is a teammate row. Each key is paired with its team name, because
-    /// one pane paints a section per team. Recorded by the renderer every
-    /// frame; kept for diagnostics and the cursor's painted-row -> scroll
-    /// sync.
-    pub teams_row_agent_ids: Vec<(String, String)>,
     /// In-flight sub-agent launches on the shared launch set
     /// (spec `agentssetup` D3).
     ///
@@ -5047,9 +4912,10 @@ impl App {
     ///
     /// Painting an unchanged frame is pure waste, so a periodic stale-frame
     /// redraw should be a no-op unless one of the self-advancing displays below
-    /// is live: a permission countdown, a web-phase countdown, a visible
-    /// Agents/Teams panel with a ticking elapsed column, or an active
-    /// spinner/progress latch. Each of these advances with wall-clock time
+    /// is live: a permission countdown, a web-phase countdown, or an active
+    /// spinner/progress latch. (The Sessions pane's agent rows show elapsed
+    /// time only in hover tooltips and animate their own activity
+    /// indicators, so the GUI schedules those frames itself.) Each of these advances with wall-clock time
     /// rather than an event.
     ///
     /// No front-end main loop calls this today; only tests do.
@@ -5059,41 +4925,7 @@ impl App {
                 .research_progress
                 .iter()
                 .any(|p| !p.done && p.web_phase_deadline.is_some())
-            || self.live_elapsed_panel_visible()
             || self.periodic_animation_active()
-    }
-
-    /// PERF-044: whether a visible panel renders a per-second elapsed clock.
-    ///
-    /// The Agents panel shows `format_elapsed(created_at)` for live tasks and
-    /// the Teams panel for live members; both tick with wall-clock time and
-    /// emit no events, so the safety redraw must keep painting while such a
-    /// panel is on screen.
-    pub(crate) fn live_elapsed_panel_visible(&self) -> bool {
-        use codemason_agent::task::TaskStatus;
-        if self.show_agents_window {
-            let task_live = self.active_tasks.iter().any(|t| {
-                matches!(
-                    t.status,
-                    TaskStatus::Running | TaskStatus::Suspended | TaskStatus::Terminating
-                )
-            });
-            let bg_live = self.bg_tasks.iter().any(|t| t.status == "running");
-            if task_live || bg_live {
-                return true;
-            }
-        }
-        if self.show_teams_window && self.session.active_team.is_some() {
-            let member_live = self
-                .session
-                .team_members
-                .iter()
-                .any(|m| !matches!(m.status, MemberStatus::Stopped | MemberStatus::Failed));
-            if member_live {
-                return true;
-            }
-        }
-        false
     }
 
     /// PERF-044: the wall-clock-driven animation latches shared by the redraw
@@ -5264,6 +5096,8 @@ impl App {
         self.poll_run_cost_banner_expiry();
         self.poll_question_expiry();
         self.poll_leader_resumes();
+        crate::agent_rows::poll_pending_deletes(self);
+        crate::agent_rows::poll_row_action_errors(self);
     }
 
     /// How long until the next timer [`Self::poll_timers`] runs is due, so
@@ -5581,13 +5415,6 @@ impl App {
                 None,
                 Some(entry.child_session_id.clone()),
             );
-        }
-
-        // The registry merge is the safety net for dropped lifecycle events
-        // (FR-054); when it removes a ghost the window may already be able to
-        // empty, so the auto-close runs on the merge too (FR-063).
-        if !removed_ghosts.is_empty() {
-            self.close_agents_window_when_empty();
         }
     }
 }

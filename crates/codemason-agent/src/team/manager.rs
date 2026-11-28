@@ -1608,6 +1608,19 @@ impl TeamManager {
         })
     }
 
+    /// Whether the mailbox poll loop of `agent_id` is paused, or `None` when
+    /// the member has no runtime handle.
+    ///
+    /// Exposed so a test can check that a refused [`Self::suspend_teammate`]
+    /// left the poll loop running.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn mail_polling_paused(&self, agent_id: &str) -> Option<bool> {
+        self.handles
+            .get(agent_id)
+            .map(|handle| handle.poll_cancel.load(Ordering::Relaxed))
+    }
+
     /// Record that `agent_id` has a live agent loop (or clear it).
     ///
     /// The spawn loop is the only writer of this handle in production. It is
@@ -2705,6 +2718,30 @@ impl TeamManager {
     /// has no edge to `Suspended` (it is already `ShuttingDown`, or terminal) is
     /// refused by the writer with the transition table's explanation.
     pub async fn suspend_teammate(&self, agent_id: &str) -> Result<()> {
+        // Validate before any side effect: a refused suspend must leave the
+        // poll loop running, or a member the table cannot park (one waiting
+        // on plan approval, say) would never be woken by its mail again.
+        let store = TeamStore::load(&self.team_dir)?;
+        let current = store
+            .config
+            .member_by_id(agent_id)
+            .map(|m| m.status)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "team '{}' has no teammate '{agent_id}'; nothing to suspend",
+                    self.team_name
+                )
+            })?;
+        if current != MemberStatus::Suspended && !current.can_transition_to(MemberStatus::Suspended)
+        {
+            anyhow::bail!(
+                "teammate '{agent_id}' in team '{}' is {} and cannot be suspended",
+                self.team_name,
+                current.as_str()
+            );
+        }
+        drop(store);
+
         // Pause the poll loop so no new messages wake the agent.
         // PERF-025: DashMap - `.get()` returns a short-lived shard guard.
         if let Some(handle) = self.handles.get(agent_id) {

@@ -739,7 +739,7 @@ async fn test_is_current_or_descendant_session_recognises_nested_tasks() {
 }
 
 #[tokio::test]
-async fn test_background_task_removed_on_completion() {
+async fn test_background_task_kept_with_exit_code_on_completion() {
     use codemason_agent::event::Event;
 
     let mut app = test_app();
@@ -764,10 +764,11 @@ async fn test_background_task_removed_on_completion() {
     })
     .await;
 
-    assert!(
-        app.bg_tasks.is_empty(),
-        "terminal bg tasks should be removed from the agents panel"
-    );
+    // A finished task stays listed (greyed in the Sessions pane) with its
+    // exit code until it is removed there.
+    assert_eq!(app.bg_tasks.len(), 1);
+    assert_eq!(app.bg_tasks[0].status, "completed");
+    assert_eq!(app.bg_tasks[0].exit_code, Some(0));
     // Completion log line is preserved in the transcript.
     assert!(
         app.log_entries

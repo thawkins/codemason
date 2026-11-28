@@ -121,20 +121,6 @@ const ACTIONS: &[ActionSpec] = &[
         chord('s', Modifiers::ALT),
     ),
     keyed(
-        "panel.agents",
-        "Toggle Agents Window",
-        "Alt+A",
-        "Cmd+Shift+A",
-        chord('a', Modifiers::ALT),
-    ),
-    keyed(
-        "panel.teams",
-        "Toggle Teams Window",
-        "Alt+T",
-        "Cmd+Shift+T",
-        chord('t', Modifiers::ALT),
-    ),
-    keyed(
         "queue.menu",
         "Queue Menu",
         "Alt+Q",
@@ -286,14 +272,6 @@ pub const KEYBINDINGS: &[(&str, &str)] = &[
     ("Alt+Y", "Toggle YOLO mode (bypass safety checks)"),
     ("Alt+E", "Toggle edit-log (per-edit operation logging)"),
     ("Alt+G", "Toggle GCF tool-result encoding"),
-    (
-        "Alt+A",
-        "Toggle the Agents window (same toggle as the Agents button)",
-    ),
-    (
-        "Alt+T",
-        "Toggle the Teams window (same toggle as the Teams button)",
-    ),
     // -- Sending ---------------------------------------------------------
     ("Enter", "Send message / confirm"),
     ("Ctrl+C, Ctrl+D", "Quit application (guarded sequence)"),

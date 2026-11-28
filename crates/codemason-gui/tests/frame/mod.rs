@@ -18,11 +18,9 @@
 use codemason_app_core::app::App;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_gui::palette::Palette;
-use codemason_gui::panels::agents::agents_ui;
 use codemason_gui::panels::context::context_ui;
 use codemason_gui::panels::memory::memory_ui;
 use codemason_gui::panels::sessions::SessionsView;
-use codemason_gui::panels::teams::teams_ui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::NodeT;
 
@@ -41,7 +39,7 @@ fn frame(app: &mut App, mut draw: impl FnMut(&mut egui::Ui, &mut App)) {
 ///
 /// # Arguments
 ///
-/// * `app` - the App to draw; its sidebar, Agents/Teams window, Memory and
+/// * `app` - the App to draw; its sidebar, Memory and
 ///   Context panel flags pick the panels.
 pub fn publish(app: &mut App) {
     let palette =
@@ -49,12 +47,6 @@ pub fn publish(app: &mut App) {
     if app.sidebar.visible {
         let mut view = SessionsView::default();
         frame(app, |ui, app| view.show(ui, app, &palette));
-    }
-    if app.show_agents_window {
-        frame(app, |ui, app| agents_ui(ui, app, &palette));
-    }
-    if app.show_teams_window {
-        frame(app, |ui, app| teams_ui(ui, app, &palette));
     }
     if app.show_memory {
         frame(app, |ui, app| memory_ui(ui, app, &palette));

@@ -184,6 +184,8 @@ mod test_ribbon_overflow_gui;
 mod test_runtime_context;
 #[path = "test_sessions_request_popup.rs"]
 mod test_sessions_request_popup;
+#[path = "test_sessions_row_actions_gui.rs"]
+mod test_sessions_row_actions_gui;
 #[path = "test_sessions_team_rows_gui.rs"]
 mod test_sessions_team_rows_gui;
 #[path = "test_side_panels.rs"]
@@ -233,16 +235,6 @@ pub fn scratch_tempdir(prefix: &str) -> tempfile::TempDir {
 
 #[path = "test_about_gui.rs"]
 mod test_about_gui;
-#[path = "test_agents_teams_cursor_gui.rs"]
-mod test_agents_teams_cursor_gui;
-#[path = "test_agents_window_table_gui.rs"]
-mod test_agents_window_table_gui;
-#[path = "test_agentui_t019_offline_gui.rs"]
-mod test_agentui_t019_offline_gui;
-#[path = "test_alt_a_agents_window_gui.rs"]
-mod test_alt_a_agents_window_gui;
-#[path = "test_alt_t_teams_window_gui.rs"]
-mod test_alt_t_teams_window_gui;
 #[path = "test_connector_catalogue_mouse_gui.rs"]
 mod test_connector_catalogue_mouse_gui;
 #[path = "test_connector_catalogue_panel_gui.rs"]
@@ -257,28 +249,20 @@ mod test_context_panel_t010_gui;
 mod test_context_panel_t012_gui;
 #[path = "test_context_panel_t016_gui.rs"]
 mod test_context_panel_t016_gui;
-#[path = "test_event_swarm_research_deep_gui.rs"]
-mod test_event_swarm_research_deep_gui;
 #[path = "test_gcf_indicator_gui.rs"]
 mod test_gcf_indicator_gui;
-#[path = "test_hit_rect_lifecycle_gui.rs"]
-mod test_hit_rect_lifecycle_gui;
 #[path = "test_i18n_command_gui.rs"]
 mod test_i18n_command_gui;
 #[path = "test_input_queue_geometry_gui.rs"]
 mod test_input_queue_geometry_gui;
 #[path = "test_input_queue_menu_render_gui.rs"]
 mod test_input_queue_menu_render_gui;
-#[path = "test_keyboard_control_gui.rs"]
-mod test_keyboard_control_gui;
 #[path = "test_layout_extra_gui.rs"]
 mod test_layout_extra_gui;
 #[path = "test_memory_clear_confirm_gui.rs"]
 mod test_memory_clear_confirm_gui;
 #[path = "test_memory_panel_gui.rs"]
 mod test_memory_panel_gui;
-#[path = "test_misc_modules_deep_gui.rs"]
-mod test_misc_modules_deep_gui;
 #[path = "test_output_view_footer_gui.rs"]
 mod test_output_view_footer_gui;
 #[path = "test_plugin_store_category_acceptance_gui.rs"]
@@ -299,12 +283,6 @@ mod test_ribbon;
 mod test_router_dialog_material_gui;
 #[path = "test_router_setup_gui.rs"]
 mod test_router_setup_gui;
-#[path = "test_row_action_confirm_gui.rs"]
-mod test_row_action_confirm_gui;
-#[path = "test_row_action_dispatch_gui.rs"]
-mod test_row_action_dispatch_gui;
-#[path = "test_row_click_destinations_gui.rs"]
-mod test_row_click_destinations_gui;
 #[path = "test_session_menu_gui.rs"]
 mod test_session_menu_gui;
 #[path = "test_session_models_state_deep_gui.rs"]
@@ -319,19 +297,7 @@ mod test_slash_commands_gui;
 mod test_swarm_gui;
 #[path = "test_tasks_panel_gui.rs"]
 mod test_tasks_panel_gui;
-#[path = "test_teams_multi_gui.rs"]
-mod test_teams_multi_gui;
 #[path = "test_teams_tui_gui.rs"]
 mod test_teams_tui_gui;
-#[path = "test_teams_window_frame_gui.rs"]
-mod test_teams_window_frame_gui;
-#[path = "test_text_selection_gui.rs"]
-mod test_text_selection_gui;
 #[path = "test_title_bar.rs"]
 mod test_title_bar;
-#[path = "test_window_lifecycle_gui.rs"]
-mod test_window_lifecycle_gui;
-#[path = "test_window_routing_gui.rs"]
-mod test_window_routing_gui;
-#[path = "test_window_scroll_wheel_gui.rs"]
-mod test_window_scroll_wheel_gui;

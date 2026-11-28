@@ -35,6 +35,9 @@ pub enum MenuTarget {
     Project(String),
     /// The sessions in the sidebar's multi-selection.
     Selection,
+    /// An agent row other than a session: a sub-agent, leader, teammate
+    /// or shell task.
+    Agent(crate::agent_rows::AgentTarget),
 }
 
 /// What a menu item does to its session.
@@ -98,6 +101,15 @@ pub enum MenuAction {
     CollapseAll,
     /// Expand every sidebar section.
     ExpandAll,
+    /// Pause or run the agent, after a confirmation (the row's run/pause
+    /// toggle, `Space`).
+    ToggleRun,
+    /// Open the agent row's session (as a click on the row does).
+    OpenAgent,
+    /// Approve the plan a teammate is waiting on.
+    ApprovePlan,
+    /// Reject the plan a teammate is waiting on.
+    RejectPlan,
 }
 
 impl MenuAction {
@@ -231,7 +243,7 @@ fn target_directory(app: &App, target: &MenuTarget) -> Option<PathBuf> {
             .iter()
             .find(|g| g.project_id == *id)
             .map(|g| PathBuf::from(&g.project.worktree)),
-        MenuTarget::Selection => None,
+        MenuTarget::Selection | MenuTarget::Agent(_) => None,
     }
 }
 
@@ -298,7 +310,7 @@ const REQUEST_TITLE_WIDTH: usize = 48;
 fn move_to_items(app: &App, target: &MenuTarget) -> Vec<MenuItem> {
     let current = match target {
         MenuTarget::Session(id) => Some(app.sidebar.session_section.get(id)),
-        MenuTarget::Project(_) | MenuTarget::Selection => None,
+        MenuTarget::Project(_) | MenuTarget::Selection | MenuTarget::Agent(_) => None,
     };
     let mark = |here: bool, name: &str| format!("{} {name}", if here { "*" } else { " " });
     let mut items = vec![item(
@@ -380,6 +392,13 @@ fn build_items(app: &App, session_id: &str) -> Vec<MenuItem> {
         item("Rename", Some('r'), MenuAction::Rename, 1),
         item("Fork", Some('f'), MenuAction::Fork, 1),
         item("Move to section", None, MenuAction::MoveTo, 2),
+        toggle_item(
+            app,
+            &crate::agent_rows::AgentTarget::Session {
+                session_id: session_id.to_string(),
+            },
+            3,
+        ),
         item("Archive", Some('a'), MenuAction::Archive, 3),
         item("Delete", Some('d'), MenuAction::Delete, 3),
     ]);
@@ -410,6 +429,172 @@ pub fn open(app: &mut App, session_id: &str, row_y: u16) {
         row_y,
         items,
     );
+}
+
+/// The `Pause` / `Run` item of an agent row's menu, greyed out when the
+/// row's toggle is disabled.
+fn toggle_item(app: &App, target: &crate::agent_rows::AgentTarget, group: u8) -> MenuItem {
+    let toggle = crate::agent_rows::toggle_of(app, target);
+    let label = match toggle.verb {
+        crate::agent_rows::AgentVerb::Pause => "Pause",
+        crate::agent_rows::AgentVerb::Run | crate::agent_rows::AgentVerb::Delete => "Run",
+    };
+    item_if(
+        toggle.enabled,
+        label,
+        Some('s'),
+        MenuAction::ToggleRun,
+        group,
+    )
+}
+
+/// Builds the items of an agent row's menu: `Open` (where the row has a
+/// session), `Pause` / `Run`, `Approve plan` / `Reject plan` while a
+/// teammate waits on one, and `Delete` (`Kill` / `Remove` for a shell
+/// task).
+fn agent_items(app: &App, target: &crate::agent_rows::AgentTarget) -> Vec<MenuItem> {
+    use crate::agent_rows::AgentTarget;
+    let mut items = Vec::new();
+    let openable = match target {
+        AgentTarget::Session { .. }
+        | AgentTarget::SubAgent { .. }
+        | AgentTarget::FinishedSubAgent { .. }
+        | AgentTarget::Leader { .. } => true,
+        AgentTarget::Teammate {
+            team_name,
+            agent_id,
+        } => {
+            app.team_member_session_id(team_name, agent_id).is_some()
+                || app
+                    .sidebar
+                    .leaders
+                    .iter()
+                    .filter(|l| &l.team_name == team_name)
+                    .flat_map(|l| l.teammates.iter())
+                    .any(|m| &m.agent_id == agent_id && m.session_id.is_some())
+        }
+        AgentTarget::Shell { .. } => false,
+    };
+    if openable {
+        items.push(item("Open", Some('o'), MenuAction::OpenAgent, 0));
+    }
+    items.push(toggle_item(app, target, 1));
+    if let AgentTarget::Teammate {
+        team_name,
+        agent_id,
+    } = target
+    {
+        let pending = app
+            .sidebar
+            .leaders
+            .iter()
+            .filter(|l| &l.team_name == team_name)
+            .flat_map(|l| l.teammates.iter())
+            .any(|m| {
+                &m.agent_id == agent_id
+                    && m.status == codemason_agent::team::MemberStatus::PlanPending
+            });
+        if pending {
+            items.push(item("Approve plan", Some('a'), MenuAction::ApprovePlan, 2));
+            items.push(item("Reject plan", Some('j'), MenuAction::RejectPlan, 2));
+        }
+    }
+    let delete = crate::agent_rows::confirm_label(crate::agent_rows::AgentVerb::Delete, target);
+    items.push(item(delete, Some('d'), MenuAction::Delete, 3));
+    items
+}
+
+/// Opens the menu of an agent row (sub-agent, leader, teammate or shell
+/// task), anchored to its row painted at screen row `row_y`.
+///
+/// # Arguments
+///
+/// * `app` - the application; the menu is stored in `app.sidebar.menu`.
+/// * `target` - the row the menu acts on.
+/// * `row_y` - screen row of that row.
+pub fn open_agent(app: &mut App, target: crate::agent_rows::AgentTarget, row_y: u16) {
+    let items = agent_items(app, &target);
+    show(app, MenuTarget::Agent(target), row_y, items);
+}
+
+/// Runs an agent row menu `action` on `target`.
+fn dispatch_agent(
+    app: &mut App,
+    target: &crate::agent_rows::AgentTarget,
+    action: MenuAction,
+) -> Result<(), String> {
+    use crate::agent_rows::{AgentTarget, RowRequest};
+    match action {
+        MenuAction::ToggleRun => {
+            crate::agent_rows::request(app, target.clone(), RowRequest::Toggle)
+        }
+        MenuAction::Delete => crate::agent_rows::request(app, target.clone(), RowRequest::Delete),
+        MenuAction::ApprovePlan | MenuAction::RejectPlan => {
+            if let AgentTarget::Teammate {
+                team_name,
+                agent_id,
+            } = target
+            {
+                crate::agent_rows::answer_plan(
+                    app,
+                    team_name,
+                    agent_id,
+                    action == MenuAction::ApprovePlan,
+                );
+            }
+        }
+        MenuAction::OpenAgent => {
+            let session = match target {
+                AgentTarget::Session { session_id }
+                | AgentTarget::SubAgent { session_id, .. }
+                | AgentTarget::FinishedSubAgent { session_id, .. }
+                | AgentTarget::Leader { session_id, .. } => Some(session_id.clone()),
+                AgentTarget::Teammate {
+                    team_name,
+                    agent_id,
+                } => app.team_member_session_id(team_name, agent_id).or_else(|| {
+                    app.sidebar
+                        .leaders
+                        .iter()
+                        .filter(|l| &l.team_name == team_name)
+                        .flat_map(|l| l.teammates.iter())
+                        .find(|m| &m.agent_id == agent_id)
+                        .and_then(|m| m.session_id.clone())
+                }),
+                AgentTarget::Shell { .. } => None,
+            };
+            if let Some(id) = session {
+                app.switch_to_session(&id)?;
+                app.sidebar.focused = false;
+            }
+        }
+        MenuAction::OpenRequest
+        | MenuAction::ToggleAutofix
+        | MenuAction::Requests
+        | MenuAction::OpenUrl(_)
+        | MenuAction::OpenIn
+        | MenuAction::Terminal
+        | MenuAction::TogglePin
+        | MenuAction::ToggleUnread
+        | MenuAction::Rename
+        | MenuAction::Fork
+        | MenuAction::MoveTo
+        | MenuAction::Archive
+        | MenuAction::Launch(_)
+        | MenuAction::MoveToSection(_)
+        | MenuAction::NewSection
+        | MenuAction::NewSession
+        | MenuAction::NewSessionOnBranch
+        | MenuAction::RenameProject
+        | MenuAction::Properties
+        | MenuAction::MoveUp
+        | MenuAction::MoveDown
+        | MenuAction::SelectAll
+        | MenuAction::ClearSelection
+        | MenuAction::CollapseAll
+        | MenuAction::ExpandAll => {}
+    }
+    Ok(())
 }
 
 /// Builds the items of project `project_id`'s menu.
@@ -604,6 +789,7 @@ fn dispatch(app: &mut App, target: &MenuTarget, action: MenuAction) {
         MenuTarget::Session(id) => dispatch_session(app, id, action),
         MenuTarget::Project(id) => dispatch_project(app, id, action),
         MenuTarget::Selection => dispatch_selection(app, action),
+        MenuTarget::Agent(agent) => dispatch_agent(app, agent, action),
     };
     crate::sessions_sidebar_state::report(app, result);
 }
@@ -671,7 +857,11 @@ fn dispatch_project(app: &mut App, project_id: &str, action: MenuAction) -> Resu
         | MenuAction::Fork
         | MenuAction::MoveToSection(_)
         | MenuAction::NewSection
-        | MenuAction::ClearSelection => {}
+        | MenuAction::ClearSelection
+        | MenuAction::ToggleRun
+        | MenuAction::OpenAgent
+        | MenuAction::ApprovePlan
+        | MenuAction::RejectPlan => {}
     }
     Ok(())
 }
@@ -733,7 +923,11 @@ fn dispatch_selection(app: &mut App, action: MenuAction) -> Result<(), String> {
         | MenuAction::MoveDown
         | MenuAction::SelectAll
         | MenuAction::CollapseAll
-        | MenuAction::ExpandAll => {}
+        | MenuAction::ExpandAll
+        | MenuAction::ToggleRun
+        | MenuAction::OpenAgent
+        | MenuAction::ApprovePlan
+        | MenuAction::RejectPlan => {}
     }
     Ok(())
 }
@@ -774,7 +968,20 @@ fn dispatch_session(app: &mut App, session_id: &str, action: MenuAction) -> Resu
         | MenuAction::SelectAll
         | MenuAction::ClearSelection
         | MenuAction::CollapseAll
-        | MenuAction::ExpandAll => Ok(()),
+        | MenuAction::ExpandAll
+        | MenuAction::OpenAgent
+        | MenuAction::ApprovePlan
+        | MenuAction::RejectPlan => Ok(()),
+        MenuAction::ToggleRun => {
+            crate::agent_rows::request(
+                app,
+                crate::agent_rows::AgentTarget::Session {
+                    session_id: session_id.to_string(),
+                },
+                crate::agent_rows::RowRequest::Toggle,
+            );
+            Ok(())
+        }
     }
 }
 

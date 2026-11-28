@@ -7,7 +7,6 @@ use crate::term_events::CrosstermAppExt;
 use crate::term_events::{MouseButton, MouseEvent, MouseEventKind};
 use codemason_app_core::geometry::Area;
 
-use codemason_agent::team::TeamConfig;
 use codemason_app_core::app::App;
 use codemason_app_core::app::{ContextAction, ContextMenuState, SelectionPane, TextSelection};
 
@@ -144,9 +143,11 @@ fn test_mouse_up_preserves_selection() {
 fn test_click_outside_output_view_closes_overlay() {
     let mut app = make_app();
     app.output_view = Some(codemason_app_core::app::OutputViewState {
-        target: codemason_app_core::app::OutputViewTarget::Session {
-            session_id: "s1".to_string(),
-            label: "primary".to_string(),
+        target: codemason_app_core::app::OutputViewTarget::TeamMember {
+            team_name: "alpha".to_string(),
+            agent_id: "tm-001".to_string(),
+            teammate_name: "primary".to_string(),
+            session_id: Some("s1".to_string()),
         },
         scroll_offset: 0,
         max_scroll: 0,
@@ -162,68 +163,6 @@ fn test_click_outside_output_view_closes_overlay() {
 
     app.handle_mouse_event(mouse_down(1, 1));
     assert!(app.output_view.is_none());
-}
-
-#[test]
-fn test_clicking_agents_button_toggles_agents_window() {
-    let mut app = make_app();
-    app.active_tasks.push(codemason_agent::task::TaskEntry {
-        id: "task-1".to_string(),
-        parent_session_id: "lead-s1".to_string(),
-        child_session_id: "child-s1".to_string(),
-        agent_name: "explore".to_string(),
-        task_prompt: "x".to_string(),
-        background: true,
-        detached: false,
-        status: codemason_agent::task::TaskStatus::Running,
-        result: None,
-        error: None,
-        created_at: chrono::Utc::now(),
-        completed_at: None,
-        reported: false,
-        waiter_count: 0,
-        output_file: None,
-        report_status: codemason_agent::task::ReportStatus::default(),
-        time_bound_secs: None,
-    });
-    app.agents_button_area = Area::new(2, 30, 9, 3);
-
-    app.handle_mouse_event(mouse_down(3, 31));
-    assert!(app.show_agents_window);
-
-    app.handle_mouse_event(mouse_down(3, 31));
-    assert!(!app.show_agents_window);
-}
-
-#[test]
-fn test_clicking_teams_button_toggles_teams_window() {
-    let mut app = make_app();
-    app.session.active_team = Some(TeamConfig::new("alpha", "lead-s1"));
-    app.teams_button_area = Area::new(12, 30, 9, 3);
-
-    app.handle_mouse_event(mouse_down(13, 31));
-    assert!(app.show_teams_window);
-
-    app.handle_mouse_event(mouse_down(13, 31));
-    assert!(!app.show_teams_window);
-}
-
-#[test]
-fn test_clicking_dimmed_buttons_still_opens_windows() {
-    // The dimmed style marks an empty panel, it does not disable the button:
-    // the window opens and paints its empty state (FR-026), so the operator can
-    // always reach the roster.
-    let mut app = make_app();
-    app.agents_button_area = Area::new(2, 30, 9, 3);
-    app.teams_button_area = Area::new(12, 30, 9, 3);
-
-    app.handle_mouse_event(mouse_down(3, 31));
-    assert!(app.show_agents_window, "a dimmed Agents button still opens");
-    assert!(!app.show_teams_window);
-
-    app.handle_mouse_event(mouse_down(13, 31));
-    assert!(app.show_teams_window, "a dimmed Teams button still opens");
-    assert!(!app.show_agents_window);
 }
 
 #[test]

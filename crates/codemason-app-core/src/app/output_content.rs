@@ -52,9 +52,6 @@ impl App {
     pub fn output_view_content(&self) -> Option<OutputViewContent<'_>> {
         let view = self.output_view.as_ref()?;
         let (title, session_id) = match &view.target {
-            OutputViewTarget::Session { session_id, label } => {
-                (format!("Output: {label}"), Some(session_id.clone()))
-            }
             OutputViewTarget::TeamMember {
                 teammate_name,
                 agent_id,

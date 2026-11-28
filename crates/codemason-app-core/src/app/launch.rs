@@ -133,7 +133,7 @@ impl App {
                      Task **{task_id}** is running in the background.\n\n\
                      It is detached: nothing will wait for it, it will not appear \
                      in `list_agents`, and its output will not be injected into \
-                     this chat. Track it in the Agents panel or stop it with \
+                     this chat. Track it in the Sessions pane or stop it with \
                      `/cancel {}`.\n",
                     short_id(&task_id)
                 ));

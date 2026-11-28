@@ -74,10 +74,6 @@ pub enum PaneId {
     /// The context-window breakdown: a pinned tab beside the sessions
     /// sidebar (`Alt+C` brings it to the front).
     Context,
-    /// The running agents.
-    ActiveAgents,
-    /// The agent teams.
-    Teams,
     /// The queued prompts.
     Queue,
     /// The diff of an edit, opened from the transcript.
@@ -86,7 +82,7 @@ pub enum PaneId {
 
 impl PaneId {
     /// Every pane, in declaration order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 10] = [
         Self::Messages,
         Self::Prompt,
         Self::Sessions,
@@ -95,8 +91,6 @@ impl PaneId {
         Self::Tasks,
         Self::Memory,
         Self::Context,
-        Self::ActiveAgents,
-        Self::Teams,
         Self::Queue,
         Self::Diff,
     ];
@@ -117,8 +111,6 @@ impl PaneId {
             Self::Tasks => "Tasks",
             Self::Memory => "Memory",
             Self::Context => "Context",
-            Self::ActiveAgents => "Active agents",
-            Self::Teams => "Teams",
             Self::Queue => "Queue",
             Self::Diff => "Diff",
         }
@@ -150,9 +142,7 @@ impl PaneId {
                 accepts_tabs: true,
                 accepts_splits: true,
             },
-            Self::Sessions | Self::ActiveAgents | Self::Teams | Self::Queue | Self::Diff => {
-                Permissions::default()
-            }
+            Self::Sessions | Self::Queue | Self::Diff => Permissions::default(),
         }
     }
 
@@ -214,8 +204,6 @@ pub fn pane_wanted(app: &App, pane: PaneId) -> bool {
         PaneId::Tasks => app.sidebar.visible || app.show_tasks_panel,
         PaneId::Memory => app.sidebar.visible || app.show_memory,
         PaneId::Sessions => app.sidebar.visible,
-        PaneId::ActiveAgents => app.show_agents_window,
-        PaneId::Teams => app.show_teams_window,
         PaneId::Queue => false,
         PaneId::Diff => app.diff_pane.shown,
     }
@@ -258,13 +246,9 @@ pub fn pane_is_flag_set(app: &App, pane: PaneId) -> bool {
         PaneId::Profile => app.show_profile,
         PaneId::Tasks => app.show_tasks_panel,
         PaneId::Memory => app.show_memory,
-        PaneId::Messages
-        | PaneId::Prompt
-        | PaneId::Sessions
-        | PaneId::ActiveAgents
-        | PaneId::Teams
-        | PaneId::Queue
-        | PaneId::Diff => false,
+        PaneId::Messages | PaneId::Prompt | PaneId::Sessions | PaneId::Queue | PaneId::Diff => {
+            false
+        }
     }
 }
 
@@ -274,9 +258,8 @@ pub fn pane_is_flag_set(app: &App, pane: PaneId) -> bool {
 /// says so, the sidebar preference is saved). The next
 /// [`sync_visibility`] then hides the pane, keeping its place.
 ///
-/// The sessions sidebar, the agents window and the teams window are hidden
-/// by app-core's own actions here (`sessions_sidebar_state::hide`,
-/// `App::close_agents_window`, `App::close_teams_window`). The log, profile,
+/// The sessions sidebar is hidden by app-core's own action here
+/// (`sessions_sidebar_state::hide`). The log, profile,
 /// tasks and memory panels are hidden by their toggle chord, which the
 /// caller sends through `App::handle_key` exactly as the keyboard shortcut
 /// does: this function returns it. The Diff pane has no toggle chord (the
@@ -302,14 +285,6 @@ pub fn close_in_app(app: &mut App, pane: PaneId) -> Option<KeyInput> {
         PaneId::Messages | PaneId::Prompt | PaneId::Queue | PaneId::Context => return None,
         PaneId::Sessions => {
             codemason_app_core::sessions_sidebar_state::hide(app);
-            return None;
-        }
-        PaneId::ActiveAgents => {
-            app.close_agents_window();
-            return None;
-        }
-        PaneId::Teams => {
-            app.close_teams_window();
             return None;
         }
         PaneId::Diff => {
@@ -340,19 +315,12 @@ pub const fn panel_command(pane: PaneId) -> Option<&'static str> {
         PaneId::Profile => Some("panel.profile"),
         PaneId::Tasks => Some("panel.tasks"),
         PaneId::Memory => Some("panel.memory"),
-        PaneId::Messages
-        | PaneId::Prompt
-        | PaneId::Sessions
-        | PaneId::ActiveAgents
-        | PaneId::Teams
-        | PaneId::Queue
-        | PaneId::Diff => None,
+        PaneId::Messages | PaneId::Prompt | PaneId::Sessions | PaneId::Queue | PaneId::Diff => None,
     }
 }
 
 /// Whether app-core sends the keyboard to `pane` now: the focused sessions
-/// sidebar, the shown Memory panel (Up/Down move its cursor), and the
-/// shown agents or teams window (while no output view covers it).
+/// sidebar and the shown Memory panel (Up/Down move its cursor).
 ///
 /// # Arguments
 ///
@@ -367,8 +335,6 @@ pub fn pane_takes_keys(app: &App, pane: PaneId) -> bool {
     match pane {
         PaneId::Sessions => app.sidebar.focused && app.sidebar.visible,
         PaneId::Memory => app.show_memory,
-        PaneId::ActiveAgents => app.show_agents_window && app.output_view.is_none(),
-        PaneId::Teams => app.show_teams_window && app.output_view.is_none(),
         PaneId::Messages
         | PaneId::Prompt
         | PaneId::Log
@@ -463,8 +429,7 @@ fn split(
 /// The sessions sidebar and the five fixed tabs beside it
 /// ([`PaneId::LEFT_TABS`]) form the left column, sized wide enough for six
 /// tabs at craft-ui's minimum width; the transcript sits above the prompt in
-/// the centre; the agents, teams, queue and diff panes share the right
-/// column. Every [`PaneId`] is placed; [`sync_visibility`] then hides the ones
+/// the centre; the queue and diff panes share the right column. Every [`PaneId`] is placed; [`sync_visibility`] then hides the ones
 /// the App does not want, keeping their place.
 ///
 /// # Returns
@@ -480,12 +445,7 @@ pub fn default_layout() -> Layout<PaneId> {
         tabs(vec![PaneId::Messages]),
         tabs(vec![PaneId::Prompt]),
     );
-    let right = tabs(vec![
-        PaneId::ActiveAgents,
-        PaneId::Teams,
-        PaneId::Queue,
-        PaneId::Diff,
-    ]);
+    let right = tabs(vec![PaneId::Queue, PaneId::Diff]);
     let main = split(SplitAxis::Horizontal, SplitSize::Ratio(0.75), centre, right);
     Layout {
         root: Some(split(
@@ -728,6 +688,52 @@ enum StoredDock {
     Bare(Layout<PaneId>),
 }
 
+/// Panes earlier versions had and this one does not: the Active agents and
+/// Teams panes, whose rows and actions moved into the Sessions pane.
+const REMOVED_PANES: [&str; 2] = ["ActiveAgents", "Teams"];
+
+/// `value`, a stored layout file, without the [`REMOVED_PANES`]: they are
+/// taken out of every tab group (its `active` index kept in range) and out
+/// of the hidden places, so a layout saved before they were removed still
+/// loads instead of falling back to the default.
+///
+/// # Arguments
+///
+/// * `value` - the parsed layout file.
+///
+/// # Returns
+///
+/// The file without the removed panes.
+#[must_use]
+pub fn drop_removed_panes(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    let removed = |v: &Value| v.as_str().is_some_and(|name| REMOVED_PANES.contains(&name));
+    match value {
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .filter(|item| !removed(item))
+                .map(drop_removed_panes)
+                .collect(),
+        ),
+        Value::Object(map) => {
+            let mut map: serde_json::Map<String, Value> = map
+                .into_iter()
+                .filter(|(key, _)| !REMOVED_PANES.contains(&key.as_str()))
+                .map(|(key, item)| (key, drop_removed_panes(item)))
+                .collect();
+            let len = map.get("panels").and_then(Value::as_array).map(Vec::len);
+            if let (Some(len), Some(active)) = (len, map.get_mut("active"))
+                && active.as_u64().is_some_and(|at| at as usize >= len)
+            {
+                *active = Value::from(len.saturating_sub(1));
+            }
+            Value::Object(map)
+        }
+        other => other,
+    }
+}
+
 /// Read the layout and the hidden panes' places persisted at `path` (see
 /// [`save_dock`]); a file holding only a layout (the older format, or
 /// [`save_layout`]) loads with no hidden places.
@@ -754,7 +760,9 @@ pub fn load_dock(path: &Path) -> (Layout<PaneId>, HiddenPanes) {
             return (default_layout(), HiddenPanes::new());
         }
     };
-    let parsed = serde_json::from_str::<StoredDock>(&text)
+    let parsed = serde_json::from_str::<serde_json::Value>(&text)
+        .map(drop_removed_panes)
+        .and_then(serde_json::from_value::<StoredDock>)
         .map_err(|err| err.to_string())
         .map(|stored| match stored {
             StoredDock::Full { layout, hidden } => (layout, hidden),
