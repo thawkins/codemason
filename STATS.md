@@ -2,6 +2,18 @@
 
 **Version:** 1.0.185
 
+> **Sessions pane row actions; Teams and Active agents panes removed
+> (unreleased).** No crate is added or removed. Every agent row in the Sessions
+> pane gains an activity indicator, a run/pause toggle and a Delete icon (with
+> confirmations, cascade on leaders and a status tooltip); finished sub-agents
+> and background shell tasks become Sessions rows. The crates gain 1 source
+> file and lose 2 (`panels/teams.rs`, `panels/agents.rs`), a net **247** source
+> lines; tests gain 3 files and lose 27 window-only ones (**54** test attributes
+> added, **131** removed). Across the branch: 105 files changed, 5,399
+> insertions, 9,872 deletions. `cargo nextest run --workspace` runs **16,478**,
+> all passing in 279 s with 16 skipped; `cargo fmt --check` and
+> `cargo clippy --workspace --all-targets -- -D warnings` are clean.
+
 > **Team-leader agents and concurrent teams (unreleased).** No crate is added
 > or removed. A per-team `TeamManagers` registry replaces the single
 > `TeamManagerSlot`, a built-in `team-leader` agent (`AgentRole::TeamLeader`)
