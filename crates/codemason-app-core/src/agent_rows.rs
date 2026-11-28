@@ -918,8 +918,8 @@ pub type RowActionErrors = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 /// Called from the timer pass.
 pub fn poll_row_action_errors(app: &mut App) {
     let newest = match app.row_action_errors.lock() {
-        Ok(mut errors) => errors.drain(..).last(),
-        Err(poisoned) => poisoned.into_inner().drain(..).last(),
+        Ok(mut errors) => errors.drain(..).next_back(),
+        Err(poisoned) => poisoned.into_inner().drain(..).next_back(),
     };
     if let Some(message) = newest {
         error(app, &message);

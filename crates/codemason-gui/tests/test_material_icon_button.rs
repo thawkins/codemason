@@ -147,7 +147,7 @@ fn test_material_painted_refresh_icon_turns_inside_its_square() {
     let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(16.0, 16.0));
     let bounds = |angle: f32| {
         let shapes = refresh_icon_shapes(rect, egui::Color32::WHITE, angle);
-        assert!(!shapes.is_empty());
+        assert_ne!(shapes.len(), 0);
         let mut all = egui::Rect::NOTHING;
         for shape in &shapes {
             let b = shape.visual_bounding_rect();
@@ -178,7 +178,14 @@ fn test_material_activity_indicator_is_labelled_and_inert() {
         let harness = support_material::builder().build_ui(move |ui| {
             let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(20.0, 20.0));
             ui.allocate_rect(rect, egui::Sense::hover());
-            activity_indicator(ui, egui::Id::new("activity"), rect, &palette, activity, 0.3);
+            activity_indicator(
+                ui,
+                egui::Id::unique("activity"),
+                rect,
+                &palette,
+                activity,
+                0.3,
+            );
         });
         harness.get_by_label(label);
     }

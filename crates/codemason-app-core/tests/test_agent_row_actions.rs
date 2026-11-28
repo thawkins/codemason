@@ -1178,7 +1178,7 @@ async fn test_agent_row_actions_cancel_runs_nothing_for_every_row_kind() {
     assert!(app.storage.get_session(&done).expect("read").is_some());
     assert!(dir.exists());
     assert_eq!(disk_status(&dir, "tm-001"), MemberStatus::Idle);
-    assert!(app.pending_agent_deletes.is_empty());
+    assert_eq!(app.pending_agent_deletes, Vec::<String>::new());
     assert_eq!(app.log_entries.len(), before_log, "no action was requested");
 }
 
