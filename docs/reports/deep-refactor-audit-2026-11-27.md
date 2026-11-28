@@ -111,7 +111,7 @@ Evidence:
 | TL-05, TL-10, TL-11, TL-13, TL-16 | Unbounded reads that cost memory only. Every tool result is cut to 12k chars before the model (`agent/src/session/history.rs` `MAX_TOOL_RESULT_CHARS_FOR_LLM`), so "floods the model" is refuted. |
 | TL-15 | A poisoned containment-cache lock fails open (practically unreachable). |
 | UI-02 | (Open part) Two windows still overwrite each other's input history: a merge needs the process to know which entries it added since loading. The crash-truncation part is fixed (batch 7). |
-| UI-03 | `/websearch` results go through one shared slot, so the result is lost or lands in the wrong session. **Blocked by pins:** `test_housekeeping.rs` and `test_session_events_deep.rs` write the slot as `Option<String>` and assert the status text; the fix (a queue of origin-tagged results) belongs in the structural batch. |
+| UI-03 | `/websearch` results go through one shared slot, so the result is lost or lands in the wrong session. **Blocked by pins:** `test_housekeeping.rs` and `test_session_events_deep.rs` write the slot as `Option<String>` and assert the status text; the fix (a queue of origin-tagged results) belongs in the structural batch. **Fixed** in car 25 (`a54f664`). |
 
 **Refuted:**
 - AG-09: the racy `pending_manager` branch in `team_create.rs` cannot run, because nothing emits that state. It becomes a dead-code row instead.
@@ -183,7 +183,7 @@ Re-derive function lengths by brace counting from the `fn` line, for example `aw
 | TL-21 | Three `ToolRegistry` types used only as a list. | test_lib_registry, test_lib_surface, test_vcs_registry_coverage, doctest |
 | CO-23 | Split `storage::migrate`. | **Superseded** by batch 17 (`ce49e83`): split without a test edit; the helpers sit outside the pinned window |
 
-### 6a. Structural car: sanctioned test edits (proposed, awaiting approval)
+### 6a. Structural car: sanctioned test edits (approved 2026-11-28, done in car 25)
 
 Counts re-derived at `b445f2d` (2026-11-28). Tests are named by function; line numbers drift.
 
@@ -243,7 +243,7 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 | 4. LLM stream correctness | CO-05, CO-06, CO-12 | Same events for valid streams | An `event: error` frame yields Error+Finish; parallel tool calls without `index` stay separate | **Done** (commit "fix(llm): batch 4 stream frame handling") |
 | 5. Tool correctness | TL-02, TL-03, TL-04, TL-09, TL-12, TL-14, TL-01, TL-25 | In-root paths still accepted; the same output format | `test_glob_tool`, `test_git_tools` (strict path asserts), `test_multiedit`, `test_github_client_coverage` (cross-origin raw URL case) | **Done** (`6a71107` + commit "fix(tools): batch 5 git and fetch correctness") |
 | 6. Network/SSRF + caps | TL-07 (trailing dot, CGNAT, NAT64), TL-08, TL-11, AG-11, RS-04, RS-05, RS-07 | The same messages for allowed URLs and archives | `test_mf_security*`, `test_add`, `test_connector_install`, `test_automation_surface` | **Done** (`8589d4a`) |
-| 7. Research / plugins / server / UI bugs | RS-01, RS-02, RS-03, RS-06, RS-08, RS-09, RS-14, UI-02, UI-03, UI-04, UI-06 | LF / ASCII behaviour unchanged; 429 text unchanged | CRLF fixtures per parser; rate-window test; spinner test | **Done** except UI-03 (blocked by pins) and the UI-02 cross-window merge |
+| 7. Research / plugins / server / UI bugs | RS-01, RS-02, RS-03, RS-06, RS-08, RS-09, RS-14, UI-02, UI-03, UI-04, UI-06 | LF / ASCII behaviour unchanged; 429 text unchanged | CRLF fixtures per parser; rate-window test; spinner test | **Done** except the UI-02 cross-window merge; UI-03 done in the structural car (`a54f664`) |
 | 8. Perf | RS-16, RS-17, RS-18, TL-16 | Same results | connectors 379, plugins 502, research 716+788 (`cargo test -p <crate>` at `301f33b`) | **Done** (`301f33b`) for RS-16, RS-17, RS-18; TL-16 **Rejected**: a fix needs a field on `ScannedFile` (built as a literal in `test_store.rs`, `test_m6_data_layer.rs`, `test_types_display.rs`) or every scanned body held in memory; the second read hits the page cache |
 | 9. Infra | RS-22, RS-23, RS-24, RS-25, CO-17 | Same build | `cargo clippy --workspace --all-targets -- -D warnings` (CI flags) clean; `Cargo.lock` unchanged; each edited crate `cargo check -p <crate> --all-targets`; llm 354; `check-vcs-duplication.sh --self-test` plus a seeded nested file (at `f2634ac`) | **Done** (`4822443`, `f2634ac`). The two Python guard edits (root `src/`, root `tests/`) were verified once Python was available: each guard flags a seeded violation in its new scope and passes the clean tree (`47d1514` fixes a Windows-only path bug in `check_shared_guards.py`). Bench `@stable` kept: it matches `rust-toolchain.toml` |
 | 10. Small duplicates | TL-17, TL-19, RS-19, AG-12 | The suites pass unchanged; no test edits | tools-core 469, research 1,510, agent lib 372 and `all` (only the W-15 races remain), app-core (8 W-15 races; each passes alone), at `8f51b44` | **Done** (`8f51b44`). TL-19 **Superseded** (already a re-export). AG-12 re-derived: 9 inline copies, not 6, plus 2 colon-only config readers, which are a different format and stay. Found on the way: agent lib-target Windows failures (`d84aaff`; its test edit is portability only, `/tmp` replaced by `temp_dir()`) |
@@ -262,7 +262,7 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 | 23. Monster: research `ResearchSession::run` | Decomposition | Same stages, events, files and errors | research 716 + 788 + 6 doc unchanged, clippy, gates OK | **Done** (`b06ae34`). Down from 970 lines to 123: about 18 stage helpers and 3 state structs. No text pins (`session_tests` compiles inside the module; no private name it uses changed) |
 | 24. Monsters: `handle_focused_event`, `App::new`, `async_main` | Decomposition | Same events, startup order, output and shutdown | app-core 3376 + 6 W-15 races, gui 742, root 65, decoder pin 7, clippy, gates OK | **Done** (`0112a3f`). 689 -> 646 (now about 75 one-line arms of one exhaustive match; going further needs forbidden `_ =>` arms), 469 -> 338 (mostly the struct literal), 497 -> 162 |
 | 10..n. Refactors | Section 5, one car per row group; monster functions one car each | The suite passes unchanged; no test edits | `cargo test -p <crate> --test all` | Approved |
-| Last. Structural | Section 6 | Each sanctioned test edit enumerated in its ticket; non-vacuity proof per rewritten guard | per row | Blocked: needs test-edit sanction |
+| 25. Structural | Section 6 (UI-08/09, UI-10/11, CO-08, AG-09, AG-21, TL-21, UI-03) | Every sanctioned test edit enumerated in 6a (`81b3cc5`) and approved first; no remaining assertion weakened | clippy and the dead-code lint clean workspace-wide; all 7 gates OK; config 464, surface 70, tools-core 394, tools-extended 1,796, tools-vcs 428, agent 372 + 2,481, gui 676, app-core 3,293 + 7 W-15 races (each passes alone), at `a54f664` | **Done**: CO-08 `f0a0819`, AG-09/AG-21 `c367d95`, TL-21 `8a6df3b`, UI-08/09 `b3e748b`, UI-10/11 `91863d4`, UI-03 `a54f664`. About 5,400 lines removed. Kept on purpose: `ProjectProperties.area` (two GUI struct literals outside 6a set it), `scrollbar_drag`, and the suspected GUI context-menu Enter defect (behaviour unchanged). CO-08: the `--config` write-target test was rewritten to `set_source_value`, not deleted, to keep that coverage |
 | - | Section 7 | - | - | Blocked: owner decision |
 | - | Section 8 | - | - | Deliberate |
 
@@ -280,11 +280,13 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 - **Car 14:** Guard added. `test_material_small_button_*` locks the size, the click-only focus rule and the toggle state.
 - **Car 16:** Guard added. Exhaustive destructuring of the overlay in `merge_inner` (CO-24): a new `Config` field is a compile error until it is merged.
 - **Lying comments:** No guard justified.
+- **Car 25:** Guard added: `test_multisession_websearch_reports_land_in_their_own_sessions` locks UI-03 (it fails when the origin routing is removed). The deletions need no guard: the dead-code lint fails on any reintroduced unused item.
 
 ---
 
 ## 10. Lessons for the next audit
 
+- **Merge the base before a deletion car, not after.** `main` deleted the Agents and Teams windows while the structural car was deleting the mouse layer; both sides removed overlapping fields and functions, giving 9 conflicted files whose correct resolution was the union of both deletions.
 - **Run the suite on the platform you are on before auditing.** On Windows, three test binaries failed or did not compile, and one leaked into the real profile. A test-isolation guard (`check-test-env-isolation.sh`) that checks a lock is held says nothing about whether the variable it sets is honoured on this OS.
 - **`dirs::*` honours XDG and `HOME` only on Linux.** Every `set_var("XDG_*" | "HOME")` isolation is a no-op on Windows and macOS unless the resolver reads the variable itself.
 - **Enumerate struct fields against merge functions.** CO-01 was invisible to tests that build `Config` directly.
