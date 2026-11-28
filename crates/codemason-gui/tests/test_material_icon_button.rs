@@ -6,7 +6,8 @@ mod support_material;
 
 use codemason_gui::icons::Icon;
 use codemason_gui::material::icon_button::{
-    DENSE_SIZE, IconButtonKind, SIZE, icon_button, icon_button_dense,
+    DENSE_SIZE, IconButtonKind, PaintedIcon, SIZE, icon_button, icon_button_dense,
+    painted_icon_button, painted_icon_shapes,
 };
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -78,4 +79,114 @@ fn test_material_dense_icon_button_is_one_text_row() {
     // Dense is smaller than the standard target, so a text row does not grow.
     let dense_is_smaller = DENSE_SIZE < SIZE;
     assert!(dense_is_smaller, "dense {DENSE_SIZE} vs standard {SIZE}");
+}
+
+#[test]
+fn test_material_painted_icons_stay_inside_their_square() {
+    let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(16.0, 16.0));
+    for icon in PaintedIcon::ALL {
+        let shapes = painted_icon_shapes(rect, icon, egui::Color32::WHITE);
+        assert!(!shapes.is_empty(), "{icon:?} paints something");
+        for shape in &shapes {
+            assert!(
+                rect.expand(1.0).contains_rect(shape.visual_bounding_rect()),
+                "{icon:?} stays in its square"
+            );
+        }
+    }
+    // Pause is two bars; Play one filled triangle.
+    assert_eq!(
+        painted_icon_shapes(rect, PaintedIcon::Pause, egui::Color32::WHITE).len(),
+        2
+    );
+    assert_eq!(
+        painted_icon_shapes(rect, PaintedIcon::Play, egui::Color32::WHITE).len(),
+        1
+    );
+}
+
+#[test]
+fn test_material_painted_icon_button_clicks_only_when_enabled() {
+    let palette = support_material::palette();
+    for enabled in [true, false] {
+        let mut harness = support_material::builder().build_ui_state(
+            move |ui, clicks: &mut u32| {
+                let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(20.0, 20.0));
+                ui.allocate_rect(rect, egui::Sense::hover());
+                let response = painted_icon_button(
+                    ui,
+                    egui::Id::unique("trash"),
+                    rect,
+                    &palette,
+                    PaintedIcon::Trash,
+                    "Delete",
+                    enabled,
+                );
+                if response.clicked() {
+                    *clicks += 1;
+                }
+            },
+            0,
+        );
+        assert_eq!(
+            harness
+                .get_by_label("Delete")
+                .accesskit_node()
+                .is_disabled(),
+            !enabled
+        );
+        harness.get_by_label("Delete").click();
+        harness.run();
+        assert_eq!(*harness.state(), u32::from(enabled), "enabled: {enabled}");
+    }
+}
+
+#[test]
+fn test_material_painted_refresh_icon_turns_inside_its_square() {
+    use codemason_gui::material::icon_button::refresh_icon_shapes;
+    let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(16.0, 16.0));
+    let bounds = |angle: f32| {
+        let shapes = refresh_icon_shapes(rect, egui::Color32::WHITE, angle);
+        assert_ne!(shapes.len(), 0);
+        let mut all = egui::Rect::NOTHING;
+        for shape in &shapes {
+            let b = shape.visual_bounding_rect();
+            assert!(rect.expand(1.0).contains_rect(b), "stays in its square");
+            all = all.union(b);
+        }
+        all
+    };
+    let still = bounds(0.0);
+    let turned = bounds(std::f32::consts::FRAC_PI_2);
+    assert_ne!(still, turned, "the arrow turns with the angle");
+    assert_eq!(
+        still,
+        bounds(std::f32::consts::TAU),
+        "a full turn comes back"
+    );
+}
+
+#[test]
+fn test_material_activity_indicator_is_labelled_and_inert() {
+    use codemason_gui::material::icon_button::{Activity, activity_indicator};
+    let palette = support_material::palette();
+    for (activity, label) in [
+        (Activity::Active, "Active"),
+        (Activity::Idle, "Idle"),
+        (Activity::Inert, "Idle"),
+    ] {
+        let harness = support_material::builder().build_ui(move |ui| {
+            let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(20.0, 20.0));
+            ui.allocate_rect(rect, egui::Sense::hover());
+            activity_indicator(
+                ui,
+                egui::Id::unique("activity"),
+                rect,
+                &palette,
+                activity,
+                0.3,
+            );
+        });
+        harness.get_by_label(label);
+    }
 }

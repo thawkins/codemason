@@ -75,6 +75,12 @@ impl SessionRegistry {
             .count()
     }
 
+    /// Iterates mutably over background sessions, most recently focused
+    /// first.
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut SessionView> {
+        self.views.iter_mut()
+    }
+
     /// Mutable access to the view at `index`, for swapping it into focus.
     pub(crate) fn view_mut(&mut self, index: usize) -> Option<&mut SessionView> {
         self.views.get_mut(index)

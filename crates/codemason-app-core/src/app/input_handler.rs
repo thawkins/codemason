@@ -482,24 +482,6 @@ impl App {
             self.route_row_action_confirm_key(key);
             return Some("key-row-action-confirm");
         }
-        // Agent / Teams dialog keyboard shortcuts. The popup owns the keyboard
-        // for its navigation keys only (FR-055): unmapped keys still reach the
-        // input editor, and while the output overlay sits on top of the popup
-        // its own keys (Esc close, PgUp/PgDn scroll) keep working.
-        if self.show_agents_window
-            && self.output_view.is_none()
-            && super::window_owns_key(super::KeyWindow::Agents, key)
-            && self.route_agents_window_key(key) == KeyRoute::Handled
-        {
-            return Some("key-agents-window");
-        }
-        if self.show_teams_window
-            && self.output_view.is_none()
-            && super::window_owns_key(super::KeyWindow::Teams, key)
-            && self.route_teams_window_key(key) == KeyRoute::Handled
-        {
-            return Some("key-teams-window");
-        }
         None
     }
 
@@ -522,60 +504,6 @@ impl App {
             Key::Esc => self.row_action_confirm_cancel(),
             _ => {}
         }
-    }
-
-    /// Apply an Agents-window navigation key.
-    ///
-    /// # Arguments
-    /// * `key` - the key press being dispatched.
-    ///
-    /// # Returns
-    /// [`KeyRoute::Handled`] when the window consumed the key, otherwise
-    /// [`KeyRoute::NotHandled`] so it falls through to the next region.
-    fn route_agents_window_key(&mut self, key: KeyInput) -> KeyRoute {
-        match key.key {
-            Key::Up => self.move_agents_cursor(-1),
-            Key::Down => self.move_agents_cursor(1),
-            Key::PageUp => self.page_agents_cursor(-1),
-            Key::PageDown => self.page_agents_cursor(1),
-            Key::Char(' ') => self.agents_cursor_toggle_stop_resume(),
-            Key::Delete => self.agents_cursor_kill(),
-            Key::Enter => self.agents_cursor_open_output(),
-            Key::Char('K') if key.mods.contains(Modifiers::SHIFT) => {
-                self.agents_cursor_kill();
-            }
-            // `Esc` is the window's only dismissal: the modal carries no
-            // Close button, so the footer legend ends with `Esc close`.
-            Key::Esc => self.close_agents_window(),
-            _ => return KeyRoute::NotHandled,
-        }
-        KeyRoute::Handled
-    }
-
-    /// Apply a Teams-window navigation key.
-    ///
-    /// # Arguments
-    /// * `key` - the key press being dispatched.
-    ///
-    /// # Returns
-    /// [`KeyRoute::Handled`] when the window consumed the key, otherwise
-    /// [`KeyRoute::NotHandled`] so it falls through to the input editor.
-    fn route_teams_window_key(&mut self, key: KeyInput) -> KeyRoute {
-        match key.key {
-            Key::Up => self.move_teams_cursor(-1),
-            Key::Down => self.move_teams_cursor(1),
-            Key::PageUp => self.page_teams_cursor(-1),
-            Key::PageDown => self.page_teams_cursor(1),
-            Key::Char(' ') => self.teams_cursor_toggle_stop_resume(),
-            Key::Delete => self.teams_cursor_shutdown(),
-            Key::Enter => self.teams_cursor_focus(),
-            Key::Char('K') | Key::Char('k') => self.teams_cursor_shutdown(),
-            // Mirror the Agents window: `Esc` dismisses, since there is no
-            // Close button to click.
-            Key::Esc => self.close_teams_window(),
-            _ => return KeyRoute::NotHandled,
-        }
-        KeyRoute::Handled
     }
 
     /// Apply one input-editor action produced by [`input::handle_key`].
@@ -656,29 +584,6 @@ impl App {
             }
             InputAction::ToggleEditLog => self.toggle_edit_log_from_key(),
             InputAction::ToggleGcf => self.toggle_gcf_from_key(),
-            InputAction::ToggleAgentsWindow => {
-                // Alt+A: toggle the Agents window (spec `agentssetup`
-                // FR-022). This calls the very same
-                // `App::toggle_agents_window` the Agents button's left
-                // click calls, so the keyboard and the mouse share one
-                // visibility path - including the named refusal when the
-                // window has no subject to open on, and the Teams-window
-                // exclusion. Nothing else is touched:
-                // the input buffer, staged attachments and a running turn
-                // are left as they were.
-                self.toggle_agents_window();
-            }
-            InputAction::ToggleTeamsWindow => {
-                // Alt+T: toggle the Teams window (spec `agentssetup`
-                // FR-045). The exact mirror of the Alt+A arm above - it
-                // calls the same `App::toggle_teams_window` the Teams
-                // button's click calls, so the keyboard and the mouse share
-                // one visibility path: an open window always closes, an
-                // open with no team is refused and named, and a successful
-                // open closes the Agents window. The input buffer, staged
-                // attachments and a running turn are left untouched.
-                self.toggle_teams_window();
-            }
             // Alt+Q opens the queue-control menu overlay (spec `inputqueue`
             // FR-021). Opening it only flips the menu flag and resets the
             // selection; the input buffer, staged attachments, and running

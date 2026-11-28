@@ -171,7 +171,7 @@ tracks `new_agent` sub-agents (leaders included), never teammates directly.
 
 ### View teammate output
 
-In the Teams panel, click the `[T]` button next to a teammate to open their output view. This shows all tool calls, results, and messages in the same rich format as the primary Messages panel — including inline diffs, result summaries, and reasoning blocks.
+In the Sessions pane, click a teammate's row to open its session. This shows all tool calls, results, and messages in the same rich format as the primary Messages panel — including inline diffs, result summaries, and reasoning blocks.
 
 ### Message teammates
 
@@ -253,7 +253,7 @@ team already exists, so it skips `team_create`, goes straight to `team_wait`, an
 `team_cleanup` once it has its summary. `/team close`, `/team delete` and
 `/team forcecleanup` cancel the team's running leader. The leader's `team_cleanup` reports
 the leader's own session; the session that launched the leader still clears the team from
-its Teams pane and its swarm state.
+its Sessions pane rows and its swarm state.
 
 ### 6.2 Wait for teammates
 
@@ -462,49 +462,37 @@ Perform a focused security review of the assigned code...
 
 ---
 
-## 8) Team panel (GUI)
+## 8) Teams in the Sessions pane (GUI)
 
-The Teams panel displays the active team in a table format:
+There is no separate Teams pane: a team's leader and teammates are listed in
+the Sessions pane under the session that started the team.
 
 ```text
-Team: code-review-20260329-13-10-25  (lead + 3 teammates)
-  id         name                                status      elapsed  steps  claimed  done
-  b729b590   general                             active      6m41s    14     -        -
-  tm-001     security-reviewer                   idle        6m27s    22     0        0    [T]
-  tm-002     test-reviewer                       idle        6m27s    25     0        0    [T]
-  tm-003     performance-reviewer                idle        6m27s    7      0        0    [T]
+    Fix auth flow
+      v team-leader: code-review  review the PR          [||] [trash]
+          security-reviewer  check the auth code          [||] [trash]
+          test-reviewer (plan)  cover the parser          [||] [trash]
+          performance-reviewer (paused)  profile it       [>]  [trash]
 ```
 
-Columns:
-
-- **id**: Short agent ID (last 8 chars of session UUID for lead, tm-NNN for teammates)
-- **name**: Teammate name (35 chars max) or agent type for lead
-- **status**: `active`, `working`, `idle`, `failed`, `spawning` (a
-  `stopped` state also exists on disk for shutdown teammates and is
-  filtered from the panel)
-- **elapsed**: Time since teammate was created
-- **steps**: Number of tool calls executed. This count reflects individual
-  tool invocations, not agent loop iterations. A single loop step may contain
-  zero or multiple tool calls (for example, when parallel tool calls are
-  enabled), so the displayed number may differ from the loop-step counter used
-  internally for log tagging. Since v1.0.73, the GUI step log also shows these
-  tracked sub-agent/teammate tool calls with an `[agent-tag]` prefix.
-- **claimed**: Number of tasks claimed from the shared task list
-- **done**: Number of tasks completed
-- **[T]**: Click to open teammate's output view
-
-### Teammate output view
-
-Clicking `[T]` opens a scrollable overlay showing the teammate's full execution history — all tool calls, read results, write operations, and assistant messages. The output uses the same rich format as the primary Messages panel:
-
-- Colored status dots (green = success, red = error)
-- Inline diff stats for edit/patch operations
-- Line counts for read/write operations
-- File tree rendering for list operations
-
-The output view updates incrementally during execution — you can watch a teammate's progress in real-time without waiting for completion.
-
----
+- The leader row reads `team-leader: <team>` with the first line of its
+  task; its triangle hides or shows the teammates. A stopped leader is
+  greyed with `(stopped)`, a finished one with `(done)`.
+- A teammate row shows the agent icon, its name (with `(plan)`, `(paused)`
+  or `(blocked)`) and the first line of its work. A teammate that has not
+  started is a dimmed placeholder.
+- Click a row to open that agent's session and watch its full output (tool
+  calls, results, messages); a prompt typed there goes to that agent.
+- Each row ends in a run/pause toggle and a trash can, both asking first.
+  On the leader they cascade: Pause/Run reach every teammate, and Delete
+  cancels the leader, shuts the teammates down and deletes the team. On a
+  teammate, Delete shuts it down and removes it from the team.
+- Right-click a teammate whose plan waits for approval for `Approve plan`
+  and `Reject plan` (the `/team approve` / `/team reject` verdict; a
+  rejection from the menu asks the teammate to revise and resubmit).
+- Hover a row for its status: agent type, status (a blocked teammate names
+  what it waits for), model or `(inherited)`, elapsed time, steps, tasks
+  claimed and done, and messages sent and received.
 
 ## 9) Example operation playbooks
 

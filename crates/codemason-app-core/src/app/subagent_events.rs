@@ -249,7 +249,9 @@ impl App {
         self.agents_history.push_front(CompletedTaskRow {
             id: entry.id.clone(),
             child_session_id: entry.child_session_id.clone(),
+            parent_session_id: entry.parent_session_id.clone(),
             agent_name: entry.agent_name.clone(),
+            task_prompt: entry.task_prompt.clone(),
             status: entry.status.clone(),
             background: entry.background,
             detached: entry.detached,

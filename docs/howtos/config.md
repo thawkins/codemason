@@ -1950,7 +1950,7 @@ defaults, so a `codemason.json` that has never set them round-trips byte-identic
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `completed_history` | `usize` | `20` | Cap on the Agents panel's completed-history section (`DEFAULT_AGENTS_COMPLETED_HISTORY`). Clamped `1..=200`. |
+| `completed_history` | `usize` | `20` | Cap on the finished sub-agent rows the Sessions pane keeps (and on the finished shell task rows) (`DEFAULT_AGENTS_COMPLETED_HISTORY`). Clamped `1..=200`. |
 | `max_launching` | `usize` | `4` | Cap on concurrently launching sub-agent tasks across every GUI launch path (`DEFAULT_AGENTS_MAX_LAUNCHING`). Clamped `1..=64`. |
 
 **Why `completed_history` exists.** The panel's completed section keeps finished

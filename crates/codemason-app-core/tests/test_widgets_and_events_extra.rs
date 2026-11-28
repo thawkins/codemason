@@ -1217,7 +1217,11 @@ async fn event_background_task_lifecycle() {
         exit_code: Some(0),
     })
     .await;
-    assert!(app.bg_tasks.is_empty());
+    // A finished task stays listed (greyed in the Sessions pane) with its
+    // exit code until it is removed there.
+    assert_eq!(app.bg_tasks.len(), 1);
+    assert_eq!(app.bg_tasks[0].status, "completed");
+    assert_eq!(app.bg_tasks[0].exit_code, Some(0));
 }
 
 #[tokio::test]
@@ -1276,8 +1280,6 @@ async fn event_teammate_lifecycle_updates_members() {
         Some("crashed")
     );
 
-    // FR-053: cleanup also hides the Teams popup window.
-    app.show_teams_window = true;
     app.handle_event(Event::TeamCleanedUp {
         session_id: "sess-1".to_string(),
         team_name: "alpha".to_string(),
@@ -1285,7 +1287,6 @@ async fn event_teammate_lifecycle_updates_members() {
     .await;
     assert!(app.session.team_members.is_empty());
     assert!(!app.show_teams);
-    assert!(!app.show_teams_window);
     assert!(app.session.team_message_counts.is_empty());
     assert!(app.session.focused_teammate.is_none());
 }

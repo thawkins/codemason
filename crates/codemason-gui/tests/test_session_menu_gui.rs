@@ -91,6 +91,8 @@ async fn test_session_menu_m_opens_menu_with_accelerators_and_rules() {
         MenuAction::Rename,
         MenuAction::Fork,
         MenuAction::MoveTo,
+        // The row's run/pause toggle, greyed while nothing runs.
+        MenuAction::ToggleRun,
         MenuAction::Archive,
         MenuAction::Delete,
     ]);

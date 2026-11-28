@@ -1035,7 +1035,7 @@ Between steps the loop also runs two gates:
 `agent_complete` takes **only** `summary`. `team_task_complete` takes `team_name` + `task_id`.
 
 **`/cancel <prefix>` delegates to the same registry.** The slash command is not a
-separate cancellation path: it resolves the prefix against the Agents window's
+separate cancellation path: it resolves the prefix against the Sessions pane's
 `active_tasks` projection, then routes a single match to
 `AgentManager::cancel_agent` - the method behind `cancel_agent` - and reports the
 *request*, never an outcome it has not seen (FR-023). It does not remove the row:
@@ -2381,8 +2381,7 @@ key press that runs it, if any). The actions and their default keys
 `panel.profile` (`Alt+P` | `Cmd+Shift+P`), `panel.tasks` (`Alt+I` |
 `Cmd+Shift+I`), `panel.memory` (`Alt+M` | `Cmd+Shift+M`), `panel.context`
 (`Alt+C` | `Cmd+Shift+C`), `panel.sessions` (`Alt+S` | `Cmd+Shift+S`),
-`panel.agents` (`Alt+A` | `Cmd+Shift+A`), `panel.teams` (`Alt+T` |
-`Cmd+Shift+T`), `queue.menu` (`Alt+Q` | `Cmd+Alt+Q`), `mode.autopilot`
+`queue.menu` (`Alt+Q` | `Cmd+Alt+Q`), `mode.autopilot`
 (`Alt+O` | `Cmd+Shift+O`), `mode.yolo` (`Alt+Y` | `Cmd+Shift+Y`),
 `mode.edit_log` (`Alt+E` | `Cmd+Shift+E`), `mode.gcf` (`Alt+G` |
 `Cmd+Shift+G`), `attach.image` (`Alt+V` | `Cmd+Shift+V`), `session.new`
@@ -2506,7 +2505,7 @@ one, cancelling a running agent.
 ### 6.1 GUI Layout
 
 The GUI is a set of dockable panes (Messages, Prompt, Sessions, Log, Profile,
-Tasks, Memory, Context, Active agents, Teams, Queue): drag a tab to move or
+Tasks, Memory, Context, Queue, Diff): drag a tab to move or
 float a pane; the layout persists. The panels below are those panes and the
 modal dialogs:
 
@@ -2520,9 +2519,8 @@ as the request carries it: tool results as their text cut to the agent's
 tool-result budget (`session::history::tool_result_bytes_for_llm`), and
 reasoning only when the provider's wire profile replays it (`echo_reasoning`). A row opens to list its items largest first (`ContextPartitionSnapshot::items`: each tool, MCP tools as `server: tool`, each skill, memory entry and the loaded instruction file, and the history by role with tool calls and results apart). Display-only: `codemason_app_core::context_items` builds the items, `codemason_app_core::context_panel::context_view` the view model, and `crates/codemason-gui/src/panels/context.rs` draws it; percentages read `unknown` when the provider advertises no context window. A layout saved before the tab was pinned has it moved beside Sessions on load (`dock::pin_context_tab`) |
 | Status bar | One row (it wraps only when the window is too narrow, in the width left of the interface controls at the right, which keep their places). In the bar: a spinner while the focused session's turn is running, the status text, the Auto-fix summary, compaction state, provider health dot, model, thinking level, agent, and the share of the context window the last request used. Shown only while they apply: the quota from 80%, a non-default execution backend, the `AUTO` chip with its countdown, `BUSY:cdx-idx` / `BUSY:cdx-graph`, and the `N need you` badge. A `Details` button opens a popup with the version, project directory, branch, last prompt, backend, quota, and one chip per service (`GCF`, `CDX`, `LOG`, `EDIT`, `TELE`, `AUTO`, `YOLO`). Every service indicator, in the bar and in the popup, is a dense (20 pt) Material status chip: a green check (filled) while the service is on and a red cross (outlined) while it is off; `AUTO` and `YOLO` use the caution tone (`error_container`). Clicking a chip in the summary or the popup runs the service's own `/<command> on` or `off` (`/gcf`, `/codeindex`, `/alog`, `/editlog`, `/telemetry`, `/autopilot`, `/yolo`), so it persists like the slash command, keeps the prompt's draft, and leaves the popup open so several services can be flipped in one visit; the chips never take the keyboard focus, so Enter stays with the prompt. The bar is always one chip high. The right end holds the interface controls, laid out right to left: the interface-scale slider (`Zoom`, 50%-200%, bound to egui's zoom factor; Ctrl+Plus / Ctrl+Minus / Ctrl+0 also change it, and the factor is saved in `gui-window.json` and restored before the first frame, so a chosen scale survives a restart) and, to its left, the always-visible `YOLO` toggle - the same caution status chip, whose click calls the `App::toggle_yolo` path `Alt+Y` and `/yolo` take (persisting the user-global config); the summary therefore has no YOLO chip of its own. Message-window tool categories use ASCII marker prefixes (`[file]`, `[dir]`, `[search]`, `[exec]`, `[git]`, `[team]`, ...) |
-| Teammate strip | Not implemented in the GUI. Teammates are listed in the Teams pane (spec `agentui` FR-027 described a row of pills under the status bar) |
-| Agents window | The `Active agents` dock pane, listing the primary agent and an ancestor-indented sub-agent tree with status, elapsed time, step count, muted `stop`/`resume` and `kill` key hints under `space`/`del` headers (plain words, not button-like brackets: Space and Delete act, a click only selects the row), full id/name/command on row hover, and a background-shell section; openable from the keyboard with `Alt+A` (the chord resolves to `InputAction::ToggleAgentsWindow` and calls the same `App::toggle_agents_window` the button click does, so both share one visibility path, one no-subject no-op and one redraw flag - spec `agentssetup` FR-022); keyboard-first: a block cursor (`Up`/`Down`/`PgUp`/`PgDn`) selects a row, `Space` toggles suspend/resume, `Del` arms the kill confirmation, `Enter` opens the row's output view, and clicking a row selects it; the FR-077 key legend sits in the footer (spec `agentui` FR-006..FR-016) |
-| Teams window | The `Teams` dock pane, listing the lead plus every teammate with focus markers, status words from `MemberStatus::display_label()`, model column (inherited global model suppressed), and claimed/done/sent/recv counters; the block cursor plus `Enter`/`Space`/`Del` drive focus, suspend and shutdown; clicking a teammate selects it (spec `agentui` FR-017..FR-026) |
+| Teammate strip | Not implemented in the GUI. Teammates are listed in the Sessions pane under their leader (spec `agentui` FR-027 described a row of pills under the status bar) |
+| Agent rows (Sessions pane) | The Agents and Teams panes were removed; their rows and actions live in the Sessions pane (`codemason_app_core::agent_rows`). Every agent row - principal session, running sub-agent, finished sub-agent (greyed with `(done)`/`(failed)`/`(cancelled)`, from `App::agents_history`), team or swarm leader, teammate - and every background shell task row (terminal icon, `shell: <command>`, from `App::bg_tasks`; a finished one stays listed with its exit code) ends in a run/pause toggle (two bars while running, a play arrow while paused or halted, disabled where neither applies) and a trash can (`material::icon_button::painted_icon_button`). Both, the row menu (`Pause`/`Run`, `Delete`, `Open`; `Approve plan`/`Reject plan` while a teammate's plan is pending) and `Space`/`Delete` on the focused row open the yes/no confirmation (`RowAction::Agent`), whose button carries the verb. Semantics: a session pauses its turn (the halt path) and runs again through `/resume`'s continuation, and deletes through the session delete; a sub-agent suspends/resumes its task and Delete kills it and deletes its child session once the task has stopped; a teammate suspends/resumes (Pause only while `Working`/`Idle`, Run only while `Suspended`, matching `TeamManager::suspend_teammate`/`resume_teammate`; a `Spawning`, `PlanPending` or `Blocked` teammate shows a disabled Pause) and Delete shuts it down at once, removes it from the roster (on disk directly when no manager is bound), returns its claimed tasks to `Pending` unassigned and hides its row at once (`SidebarState::dismissed_teammates`); a leader cascades Pause to its pausable members and Run to its `Suspended` ones (a blocked member keeps its block), and Delete cancels the leader, shuts every member down, removes the team directory and drops the leader's row and `team.leaders` record - the directory is resolved from the leader's own session (project `.codemason/teams/` or the global teams dir, inside that root, with the leader as `lead_session_id`), and when that is not unambiguous nothing is removed and the status line reports `[error]`; a deleted leader is never listed again, not even as a sub-agent or finished row; a running shell task is killed, a finished one removed. Every agent row's tooltip (`agent_rows::tooltip`) gives what applies of name, agent type, status (a blocked teammate's `Waiting for:`), model, elapsed time, steps, contract, waiters, claimed/done task counts, messages sent/received and a pending plan; fields that do not apply are left out. Runtime failures of these actions reach the status line as `[error] <reason>` (`App::row_action_errors`, drained by `poll_timers`). `Space` on a session with nothing to pause or run opens it; a disabled row icon still takes its click so the row under it does not open; a session row with requests shows its status lines at the top of the request popup; shell tasks started by a leader or teammate are listed under it. Left of the toggle, in a fixed slot, every agent row has an activity indicator (`material::icon_button::activity_indicator`, the painted circular arrow `PaintedIcon::Refresh` / `refresh_icon_shapes`): it turns about once a second (`panels::sessions::activity_angle`) in `m3.primary` while `agent_rows::is_active` holds (a session view whose attention is `Running`; a `Running` sub-agent or leader task whose session is not waiting on the user; a `Working` started teammate; a running shell task) and is still in `on_surface_variant` otherwise (greyed on a finished sub-agent or unstarted teammate); its accesskit label is `Active`/`Idle` and the tooltip carries `Activity: Active`/`Activity: Idle`. The pane asks for a frame every 33 ms only while a turning indicator is drawn in a visible row, and a frame a second while the pointer rests on an agent row; nothing else in it repaints continuously |
 | Session sidebar | Left-hand list of every session; the dock tab shows the session count (`Sessions (N)`): `New session` and `Search` (each with an icon and its key right-aligned), `Pinned`, then one section per project (launch project first; projects with no sessions are listed too). A project heading is muted and drawn **20% larger than the session rows' own title size** (`panels::sessions::heading_size`, a fifth over `TextStyle::Button`): the project name, `[github]` / `[gitlab]` when the remote is known, then a painted solid disclosure triangle (down open, right collapsed) that takes its slot from the same size. `Pinned` is always listed, even when nothing is pinned, and dragging a session row onto it pins that session. A blank, non-selectable line sits above `Pinned` and above each project heading (the cursor skips it); it is **40% shorter than a session row** (`section_gap_height`), so a section does not open a hole before the next project's name. User sections (by name) follow `Pinned`. A session row shows the title, a coloured attention dot (amber waiting, accent running, red failed, blue unread, including a persisted unread mark; none when idle), then two right-aligned fixed-width columns: a painted pull-request icon with the number of pull/merge requests the session has had, always shown with `0` when it has none (grey none, blue past, green while one is bound, amber when Auto-fix is paused waiting on the user; history in `session_request_history`, schema 12; a request still recorded as open is re-read from the forge at most once per 5 minutes, so the `PR/MRs` submenu shows `[merged]`/`[closed]` without Auto-fix), and a painted icon of the session's execution backend (monitor local, slatted container Docker, three boxes Podman, cloud remote; the session's own `sessions.execution_backend`, else the global `execution_backend`). A `/backend` switch marks the sidebar dirty, so the icons redraw at once. The row's tooltip and accessible description give its age, attention, backend, branch (with the count of pull/merge requests from it) and requests. The open or cursor row has a rounded selection fill. Resting the pointer on a row with requests (tooltip delay; at once while another row's list is open) opens the request popup beside the row in place of the tooltip: one two-line entry per request, newest first: title, then state glyph and word, `owner/repo #N` (`!N` on GitLab) and, right-aligned, `+added -removed` when known (`session_request_history.additions`/`deletions`, schema 14); an eye on the title line marks a request in the Auto-fix watch list (on, not paused, open, session live). The popup scrolls after 7 entries, stays open while the pointer is on it or crossing to it, and a click opens the request in the browser. It follows its row's current rectangle whenever the pointer is on that row, so scrolling or resizing the sidebar moves it with the row; each session's popup keeps its own scroll state (`id_salt` salted with the session id), so a long history scrolled in one session does not open another's part-way down; and an entry highlights under the keyboard focus as well as the pointer, so `Tab` shows which request `Enter` opens. A merged request takes the theme's fifth categorical colour (its magenta), not a fixed purple. The history refresh also reads the diff size of each open request, once for any GitHub request without one, and publishes `SessionUpdated` for each row it changes so the sidebar reloads; GitLab reports no line counts. Because the rows are not all the same height, the list is virtualised with `ScrollArea::show_viewport` over a per-row height table (`panels::sessions::RowLayout`, which gives each row's top, height and the exact content height) instead of `ScrollArea::show_rows`, which assumes one height for every row; each row is laid out at its own position, so the scrollbar, the content height and the cursor's scroll-into-view stay exact. Filter, per-project collapse, drag resize, `Alt+S` toggle, per-session, project-heading and multi-selection context menus (`m`, `Shift+F10`, right-click; section 6.1c); `v` or `Ctrl`+click selects sessions (marked with an accent bar on the row's left edge), `Esc` clears the selection; a project with no sessions whose directory no longer exists is not listed, nor is a parent folder (not a git repository, containing another project) with no open session unless codemason was launched in it; a project's remote is detected in the background the first time the sidebar is shown, without a session being opened in it(specs `MULTISESSION` M5, `projects`, `SESSIONMENU`) |
 | About dialog | The ribbon's **Help** tab has an **About** entry, and the macOS app menu's About opens the same dialog (`dialogs::about`). It shows the CodeMason primary lockup (the dark-on-light PNG on a light theme, the light-on-dark one on a dark theme), the workspace version and a link to the GitHub repository. It is drawn with the shared Material modal sizing (`dialogs::material_modal_response`), so it narrows to the window, the logo scales with it and the content scrolls past the window's height. Close, `Esc` or a click outside dismisses it. While it is open the shell routes no keys to the App and gates the native menu as modal (`dialogs::locks_prompt` gains `about::is_open`), so a shortcut cannot act on the session behind it. Whether it is open is egui memory, not App state |
 | Swarm dialog | The ribbon's **Agent** tab has a **Swarm** entry after **Loop** (`MenuAction::Swarm`), which opens a Material dialog (`dialogs::swarm`) with one outlined text field for the prompt and **Cancel** / **Ok** actions. Ok, or Enter in the field, runs `/swarm <prompt>` (trimmed) through `App::execute_slash_command`; Ok is disabled for a blank prompt. Cancel, `Esc` or a click outside closes it without running anything. While it is open the shell routes no keys to the App and gates the native menu as modal. Whether it is open, and the prompt so far, are egui memory, not App state |
@@ -2800,7 +2798,7 @@ repository and does not use ETags.
 | `/undo` / `/redo` | `/undo` removes the last turn from the conversation and the session database and restores the work tree to the snapshot taken before that turn's first tool call; `/redo` puts the messages and files back while nothing has been sent since (section 3.10) |
 | `/stats` | Usage and cost per model across sessions, from the persisted run-cost summaries: `/stats [--days N] [--project] [--json]`, `/stats help`; `/cost` covers the current session only. CLI parity via `cdmn stats` |
 | `/yolo` | Toggle YOLO mode (`on`/`off` set and persist the state, `status` reports it, a bare `/yolo` toggles; the toggle writes the user-global config, or the `--config` file when one was loaded) |
-| `/task` | Toggle the TASKS side panel (also Alt+T); `/task list`, `/task help` |
+| `/task` | Toggle the TASKS side panel (also Alt+I); `/task list`, `/task help` |
 | `/team create <name>` | Create a team |
 | `/team close` | Close current team |
 | `/team clear` | Reset current team state |
@@ -2848,7 +2846,7 @@ graph LR
     App --> Log[Log Widget]
     App --> Input[Input Widget]
     App --> Status[Status Bar]
-    App --> Windows[Agents / Teams Windows + Output View Legend]
+    App --> Windows[Row-action Confirmation + Output View Legend]
     App --> Dialogs[Permission / Question Dialogs]
     EventBus --> App
 ```
@@ -4554,7 +4552,7 @@ completion report shows the first line of each task's result.
 ### 15.4 Swarm State
 
 Swarm state is tracked in memory and via the team store when teammates are
-used. The GUI active-agents panel shows per-agent status and progress.
+used. The GUI Sessions pane lists the swarm leader and its members with their status (row tooltips).
 
 ### 15.5 Limitations
 
@@ -4634,13 +4632,13 @@ with an error naming both parameters and the two legal combinations: there is
 no detached-foreground contract. A detached task is excluded from
 `list_agents` and `running_background_count`,
 cannot be awaited with `wait_agents`, and its completion is reaped without a
-chat injection while remaining visible in the Agents panel and
+chat injection while remaining visible in the Sessions pane and
 `tasks_snapshot`.
 
-The Agents panel paints that contract per row (spec `agentssetup` FR-020). The
+The Sessions pane gives that contract per row in its tooltip (spec `agentssetup` FR-020). The
 `Event::SubagentStart` variant carries `detached` alongside `background`, the
 task registry fills both from the entry it actually spawned, and the GUI stores
-them on the painted row, so the panel's type column reads `fg`, `bg` or
+them on the painted row, so the row's tooltip reads `fg`, `bg` or
 `detached` from the registry instead of inferring it from `background` (which a
 detached run also sets). The flag travels to remote consumers in the SSE
 `subagent_start` payload for the same reason.
@@ -4854,7 +4852,7 @@ and in the detail metadata (`waiter_count`), and on the matching Agents-panel ro
 as a `[wN]` suffix. It is reported **only when greater than zero** and only for a
 task that has not finished, so a task nobody awaits never paints a `0` that reads
 as a defect and a completed task's leftover tally is not mistaken for a live
-queue. The Agents panel takes the count from the registry snapshot it already
+queue. The Sessions pane's row tooltip takes the count from the registry snapshot it already
 merges, so a suspended task keeps showing its queued waiters. Covered by
 `test_list_agents_tool::detail_mode_reports_the_waiter_count_of_an_awaited_live_task`,
 `::detail_mode_omits_the_waiter_count_when_nobody_is_waiting`,
@@ -4894,7 +4892,7 @@ failed rather than silently vanishing from the count. Covered by
 **One definition of "finished" (`TaskStatus::is_terminal`).** `Completed`,
 `Failed`, `Cancelled` and `TimedOut` are terminal; `Running`, `Suspended` and
 `Terminating` are not. Reaping (`drain_completed`), result injection, kill
-refusal, both wait tools and the GUI Agents panel all consult that one predicate,
+refusal, both wait tools and the GUI Sessions pane all consult that one predicate,
 so a new status cannot be classified as finished on one path and live on another
 (`codemason_agent::tool::wait_agents::is_settled` is a thin delegate to it).
 `drain_completed` previously treated anything that was not `Running` as settled,
@@ -4921,7 +4919,7 @@ success.
 
 **A settled task keeps its result across a reaping race.** `Event::SubagentComplete`
 carries the terminal `status` and `output_file` alongside `success`, so the
-Agents panel renders the real outcome and the durable report path without a
+Sessions pane renders the real outcome and the durable report path without a
 second registry lookup that could race with the drain having removed the entry.
 A failed run logs `[err] Task failed`.
 
@@ -4977,8 +4975,7 @@ literals so a regression cannot agree with itself.
 
 ### 16.4.2 Live sub-agent output overlay
 
-The GUI output-view overlay (click a row in the Agents panel, or `Alt+A` /
-the Agents popup) renders the target session's persisted transcript from
+The GUI output-view overlay (opened with `/team focus`) renders the target session's persisted transcript from
 SQLite, so a running sub-agent's steps are visible mid-run, not only after
 completion. Two mechanisms keep the overlay in step with the run:
 
@@ -4987,7 +4984,7 @@ completion. Two mechanisms keep the overlay in step with the run:
   M-008 save gate is a total-parts count, so a tool-only step still saves;
   FTS stays untouched until the final save), and
 - the overlay's line-cache generation key mixes in the same per-session
-  step / tool-call counters the Agents panel shows, so the cache rebuilds
+  step / tool-call counters the Sessions pane's tooltips show, so the cache rebuilds
   whenever the agent advances and otherwise reuses the rendered rows
   (PERF-048 invariant).
 

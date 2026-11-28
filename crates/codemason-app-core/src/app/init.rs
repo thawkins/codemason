@@ -6,8 +6,6 @@ use std::time::Instant;
 
 use lru::LruCache;
 
-use crate::geometry::Area;
-
 use codemason_agent::{
     StartupTimings, agent::AgentInfo, event::EventBus, provider::ProviderRegistry,
     session::processor::SessionProcessor, storage::Storage,
@@ -237,12 +235,6 @@ impl App {
             memory_scroll_offset: 0,
             telemetry_scroll_offset: 0,
             context_scroll_offset: 0,
-            active_agents_scroll_offset: 0,
-            active_agents_max_scroll: 0,
-            active_agents_area: Area::default(),
-            agents_cursor_subagent: None,
-            agents_subagent_task_ids: Vec::new(),
-            agents_row_task_ids: Vec::new(),
             scrollbar_drag: None,
             text_selection: None,
             log_content_lines: Vec::new(),
@@ -260,9 +252,6 @@ impl App {
             pending_memory_delete: None,
             telemetry_content_lines: Vec::new(),
             context_content_lines: Vec::new(),
-            teams_rows_area: Area::default(),
-            show_agents_window: false,
-            show_teams_window: false,
             mcp_servers: crate::app::slash::mcp_display_servers(
                 &[],
                 &app_config.mcp,
@@ -288,6 +277,8 @@ impl App {
             leader_resume_outcomes: Default::default(),
             agents_history: VecDeque::new(),
             agents_history_cap: app_config.effective_agents_completed_history(),
+            pending_agent_deletes: Vec::new(),
+            row_action_errors: Default::default(),
             tui_event_lag: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             seen_event_lag: 0,
             active_tasks_reconcile_result: Arc::new(std::sync::Mutex::new(None)),
@@ -314,11 +305,6 @@ impl App {
             custom_agent_defs: custom_defs,
             custom_agent_diagnostics: all_diagnostics,
             show_teams: false,
-            teams_scroll_offset: 0,
-            teams_max_scroll: 0,
-            teams_cursor_teammate: None,
-            teams_teammate_agent_ids: Vec::new(),
-            teams_row_agent_ids: Vec::new(),
             subagent_launches: Vec::new(),
             subagent_launch_results: Arc::new(std::sync::Mutex::new(Vec::new())),
             startup_notices: Arc::new(std::sync::Mutex::new(Vec::new())),

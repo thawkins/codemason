@@ -28,9 +28,9 @@ use codemason_tools_core::{Tool, ToolContext};
 use crate::app::state::{
     App, ConnectorCatalogueInstallResult, ContextAction, ContextItem, ContextItems,
     ContextMenuState, ContextPartitionSnapshot, FileMenuEntry, FileMenuState, LlmRequestStat,
-    LlmStatsSummary, LogEntry, LogLevel, OutputViewState, OutputViewTarget, PluginStoreBrowser,
-    PluginStoreInstallResult, ProviderSetupStep, QueuedInput, SelectionPane, StorePane,
-    atomic_config_update, is_image_path, percent_decode_path, save_clipboard_image_to_temp,
+    LlmStatsSummary, LogEntry, LogLevel, PluginStoreBrowser, PluginStoreInstallResult,
+    ProviderSetupStep, QueuedInput, SelectionPane, StorePane, atomic_config_update, is_image_path,
+    percent_decode_path, save_clipboard_image_to_temp,
 };
 
 use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
@@ -4927,16 +4927,17 @@ impl App {
     /// authoritative persisted state. Also registers session_id -> teammate
     /// name mappings for log display.
     ///
-    /// Called from the Teams subpanel render (`layout_teams::render_teams_subpanel`)
-    /// so a freshly-opened team reflects on-disk state before the event
-    /// handlers have had a chance to fire.
+    /// Called whenever the Sessions pane rebuilds its team rows
+    /// (`sessions_sidebar_state::refresh_if_dirty`), so a freshly-opened team
+    /// and its teammates' message counts reflect on-disk state before the
+    /// event handlers have had a chance to fire.
     ///
     /// Also recounts the message counters from the mailbox files - see
     /// [`App::recount_team_messages`]. Exposed `pub` for the consolidated test
     /// target; not part of the crate's public API surface.
     #[doc(hidden)]
     pub fn refresh_team_member_session_ids(&mut self) {
-        // The Teams pane lists every bound team, so each team's counters are
+        // The Sessions pane lists every bound team, so each team's counters are
         // recounted from its own mailboxes, not only the active team's.
         let active = self.session.active_team.as_ref().map(|t| t.name.clone());
         for manager in self.session_processor.team_managers.all() {
@@ -4990,8 +4991,8 @@ impl App {
         // sent/received counters. They are drained by whichever process reads
         // them (the teammate's own `team_read_messages`, the manager's poll
         // loop, a server-side reader), so an event-driven counter misses
-        // nearly every message in a running team and the Teams panel paints
-        // `-` for all of them. Read every mailbox once per frame and recount.
+        // nearly every message in a running team and the Sessions pane's
+        // teammate tooltips would say none. Read every mailbox and recount.
         self.recount_team_messages(&store);
     }
 
@@ -6230,22 +6231,6 @@ impl App {
     /// panel and out of the collector.
     pub(crate) fn push_log_no_agent(&mut self, level: LogLevel, message: String) {
         self.push_log_exported(level, message, None, None);
-    }
-
-    pub(crate) fn open_output_view_session(&mut self, session_id: String, label: String) {
-        self.session.selected_agent_session_id = Some(session_id.clone());
-        self.output_view = Some(OutputViewState {
-            target: OutputViewTarget::Session { session_id, label },
-            scroll_offset: 0,
-            max_scroll: 0,
-            line_cache: crate::app::OutputViewLineCache {
-                wrapped_lines: Vec::new(),
-                content_lines: Vec::new(),
-                wrapped_count: 0,
-                cache_width: 0,
-                source_generation: 0,
-            },
-        });
     }
 
     /// Number of lines the assistant has produced in this session.

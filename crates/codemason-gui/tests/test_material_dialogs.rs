@@ -528,15 +528,17 @@ fn open_plan_approval(app: &mut App) -> String {
 /// The tool-output overlay.
 fn open_output_view(app: &mut App) -> String {
     app.output_view = Some(OutputViewState {
-        target: OutputViewTarget::Session {
-            session_id: SESSION.to_string(),
-            label: "build".to_string(),
+        target: OutputViewTarget::TeamMember {
+            team_name: "alpha".to_string(),
+            agent_id: "tm-001".to_string(),
+            teammate_name: "build".to_string(),
+            session_id: Some(SESSION.to_string()),
         },
         scroll_offset: 0,
         max_scroll: 0,
         line_cache: OutputViewLineCache::default(),
     });
-    "Output: build".to_string()
+    "Output: build [tm-001]".to_string()
 }
 
 /// The project properties dialog.
@@ -588,9 +590,14 @@ fn open_session_menu(app: &mut App) -> String {
 /// The destructive row-action confirmation.
 fn open_row_action(app: &mut App) -> String {
     app.row_action_confirm = Some(PendingRowAction {
-        action: RowAction::KillSubagent {
-            task_id: "task-sweep".to_string(),
-            agent_name: "builder".to_string(),
+        action: RowAction::Agent {
+            verb: codemason_app_core::agent_rows::AgentVerb::Delete,
+            target: codemason_app_core::agent_rows::AgentTarget::SubAgent {
+                task_id: "task-sweep".to_string(),
+                session_id: "task-sweep-session".to_string(),
+            },
+            name: "builder".to_string(),
+            members: 0,
         },
         selected: ROW_ACTION_CONFIRM_NO,
     });
