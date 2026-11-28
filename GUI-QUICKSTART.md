@@ -1160,30 +1160,41 @@ and every shell task row ends in two icons:
   play arrow while it is paused or halted (click to run it again). It is
   greyed out where neither applies: a finished agent, a shell task, a
   teammate that has not started, a session with nothing running or to
-  resume. Pausing a session stops its running turn; running it resumes the
-  halted turn.
+  resume. A teammate that is starting, waiting for plan approval or blocked
+  on the tasks it depends on shows a greyed pause: it cannot be paused, and
+  a blocked teammate stays blocked until its dependencies finish. Pausing a
+  session stops its running turn; running it resumes the halted turn.
+  Clicking a greyed icon does nothing (it does not open the row).
 - **Trash can**: delete. A session is deleted with its sub-agent sessions; a
   sub-agent is cancelled and its session deleted; a teammate is shut down
-  and removed from its team; a running shell task is killed (`Kill`) and a
+  and removed from its team, and the tasks it had claimed go back to the
+  team as unassigned; a running shell task is killed (`Kill`) and a
   finished one removed from the list (`Remove`).
 
 Both ask first, in a dialog whose buttons name the action (`Pause` /
 `Cancel`, `Delete` / `Cancel`). On a team or swarm leader the action
-cascades: Pause and Run reach every teammate, and Delete cancels the leader,
-shuts down its teammates and deletes the team, after asking
-`Delete team-leader: alpha and its 3 teammates?`.
+cascades: Pause reaches every teammate that can be paused and Run every paused one
+(starting, plan-waiting and blocked teammates are left as they are), and
+Delete cancels the leader, shuts down its teammates and deletes the team,
+after asking `Delete team-leader: alpha and its 3 teammates?`. The team's
+folder is found next to the leader's own session, whichever session you
+have open; if it cannot be found for certain, nothing is deleted on disk
+and the status line says `[error] ...`. A failed action is always reported
+there as `[error] <reason>`.
 
 The same actions are in the row's right-click menu (`Pause` / `Run`,
 `Delete`, plus `Open`), and while a teammate's plan waits for approval its
 menu offers `Approve plan` and `Reject plan`. With the sidebar focused,
-`Space` pauses or runs the cursor row and `Delete` deletes it.
+`Space` pauses or runs the cursor row (on a session with nothing to pause
+or run it opens the session) and `Delete` deletes it. Shell tasks started
+by a team leader or a teammate are listed under that leader or teammate.
 
 Hover any agent row for its status: name, agent type, status (a blocked
 teammate says what it is waiting for), model, elapsed time, steps, task
 counts and messages where they apply, and `Plan awaiting approval`.
 
 Rest the pointer on a row with requests to open its request list beside
-it, newest first. Each entry shows the title, then the state, repository
+it, newest first, under the row's status lines. Each entry shows the title, then the state, repository
 and number (`thawkins/codemason #58`) and, for GitHub, the lines added and
 removed (`+1797 -1579`). An eye marks the request Auto-fix is watching.
 Move onto the list to scroll it; click an entry to open it in your browser.

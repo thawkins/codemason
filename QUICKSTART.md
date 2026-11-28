@@ -1330,7 +1330,7 @@ Agent uses:
 **Via GUI Commands:**
 
 ```
-/agents     # Open the Agents panel to see running background tasks
+/agents     # List the built-in and custom agents (running ones are rows in the Sessions pane)
 /cancel abc # Request cancellation of a sub-agent by task-id prefix
 /task list  # List session tasks (the task-service equivalent of old todos)
 /spawn explore "Find every call site of resolve_agent"   # detached, fire-and-forget
@@ -1343,7 +1343,7 @@ than one live task is refused and every match is listed, so re-run it with a lon
 prefix; a prefix that matches nothing lists the live task ids.
 
 `/spawn <agent> <prompt...>` launches a **detached** sub-agent straight from the
-input line. It runs concurrently and appears in the Agents panel, but nothing ever
+input line. It runs concurrently and appears in the Sessions pane, but nothing ever
 waits on it: it is absent from `list_agents`, cannot be awaited with `wait_agents`,
 and its result is never injected back into the chat. Use it for side-effect-only
 work (writing a file, refreshing the index). Because nothing reads the reply body,

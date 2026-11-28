@@ -167,7 +167,7 @@ per-project state lives in `.codemason/`. Start with
   the offending key (`Unknown parameter(s): \`backgound\``) instead of silently
   running with the default. One `TaskStatus::is_terminal()` predicate decides
   "finished" for the completion drain, result injection, kill refusal, both wait
-  tools and the Agents panel, so a suspended or terminating task is never reaped
+  tools and the Sessions pane's agent rows, so a suspended or terminating task is never reaped
   as an empty completion and `wait_agents` with `task_ids` omitted waits on
   running background tasks again
 - **Spec** (5) — spec_list, spec_read, spec_search, spec_task_update, spec_coverage
@@ -421,7 +421,7 @@ per-project state lives in `.codemason/`. Start with
   also writes its FULL output to `log/subagents/<task-id>.md`, and the
   completion event carries the real loop `finish_reason` (`stop` /
   `truncation` / `length` / `cancelled` / `error`) so a provider-side cut is
-  flagged in the Agents panel instead of looking like a healthy finish.
+  flagged in the Sessions pane instead of looking like a healthy finish.
   `new_agent` takes an optional `model` override in `provider/model`
   (preferred) or `provider:model` form, e.g.
   `anthropic/claude-sonnet-4-20250514` or `openai:gpt-4o`; omit it and the

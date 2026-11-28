@@ -6,7 +6,7 @@
 
 `/spawn` starts a background sub-agent directly from the chat input — no
 need to first ask the primary agent to call `new_agent`. The task is
-**detached**: it runs concurrently, appears in the Agents panel, and logs
+**detached**: it runs concurrently, is listed under its session in the Sessions pane, and logs
 its completion, but nothing ever waits on it. It is not shown by
 `list_agents`, cannot be awaited via `wait_agents` (with or without
 `task_ids`), is untouched by `team_wait` (it lives on the sub-agent
@@ -38,7 +38,7 @@ want its reply body back in the conversation.
 | Property                          | Detached (`/spawn`) | Standard background (`new_agent` with `background: true`) |
 |-----------------------------------|---------------------|-----------------------------------------------------------|
 | Runs concurrently                 | yes                 | yes                                                       |
-| Agents panel entry during run     | yes                 | yes                                                       |
+| Sessions pane row during run      | yes                 | yes                                                       |
 | Appears in `list_agents`          | **no**              | yes                                                       |
 | Awaitable via `wait_agents`       | **no**              | yes                                                       |
 | Result injected into chat         | **no**              | yes                                                       |
