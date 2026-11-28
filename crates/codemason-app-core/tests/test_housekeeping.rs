@@ -26,7 +26,14 @@ fn deposit_background_results(app: &mut codemason_app_core::app::App) {
     app.session.compact_in_progress = true;
     *app.session.compact_result.lock().expect("compact slot") = Some(Err("boom".to_string()));
     *app.session.rollback_result.lock().expect("rollback slot") = Some(Ok(true));
-    *app.websearch_test_result.lock().expect("websearch slot") = Some("engine ok".to_string());
+    app.websearch_test_result
+        .lock()
+        .expect("websearch slot")
+        .push(codemason_app_core::app::WebsearchReport {
+            origin_session: None,
+            status: "websearch: engine test complete",
+            report: "engine ok".to_string(),
+        });
 }
 
 #[tokio::test]
@@ -43,7 +50,7 @@ async fn test_housekeeping_runs_the_gated_polls_when_due() {
     assert!(!app.session.compact_in_progress);
     assert!(app.session.compact_result.lock().expect("slot").is_none());
     assert!(app.session.rollback_result.lock().expect("slot").is_none());
-    assert!(app.websearch_test_result.lock().expect("slot").is_none());
+    assert!(app.websearch_test_result.lock().expect("slot").is_empty());
     // The websearch poll runs before the compaction poll, whose failure
     // status is the last one written.
     assert_eq!(app.status, "[warn] compact failed: boom");
@@ -63,7 +70,7 @@ async fn test_housekeeping_skips_the_gated_polls_until_due() {
     assert!(app.session.compact_in_progress);
     assert!(app.session.compact_result.lock().expect("slot").is_some());
     assert!(app.session.rollback_result.lock().expect("slot").is_some());
-    assert!(app.websearch_test_result.lock().expect("slot").is_some());
+    assert!(!app.websearch_test_result.lock().expect("slot").is_empty());
 }
 
 #[tokio::test]

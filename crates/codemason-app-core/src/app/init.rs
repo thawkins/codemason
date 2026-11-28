@@ -325,7 +325,7 @@ impl App {
             govcreate_result: Arc::new(std::sync::Mutex::new(None)),
             govcreate_running: false,
             govcreate_cancel: Arc::new(std::sync::Mutex::new(None)),
-            websearch_test_result: Arc::new(std::sync::Mutex::new(None)),
+            websearch_test_result: Arc::new(std::sync::Mutex::new(Vec::new())),
             db_path,
             history_dirty: false,
             history_save_deadline: None,

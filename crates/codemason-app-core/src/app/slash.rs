@@ -554,26 +554,33 @@ async fn websearch_diag_and_render() -> String {
     output
 }
 
-/// Run a panicking websearch render future off the UI thread and deposit the
-/// rendered string into `slot` for `poll_websearch_test_result` to drain.
+/// Run a panicking websearch render future off the UI thread and queue the
+/// rendered report on `queue` for `poll_websearch_test_result` to drain.
 ///
-/// A task that dies before its normal `Ok`/`Err` paths would otherwise leave
-/// the slot unwritten and the status line stuck forever, so a panic is caught
-/// and replaced with `fallback`.
+/// The report carries `origin_session` so it lands in the session that ran
+/// the command, and `status` for the status line. A task that dies before its
+/// normal `Ok`/`Err` paths would otherwise never report and leave the status
+/// line stuck forever, so a panic is caught and replaced with `fallback`.
 fn spawn_websearch_render<F>(
-    slot: Arc<std::sync::Mutex<Option<String>>>,
+    queue: Arc<std::sync::Mutex<Vec<super::WebsearchReport>>>,
+    origin_session: Option<String>,
+    status: &'static str,
     fallback: &'static str,
     fut: F,
 ) where
     F: std::future::Future<Output = String> + Send + 'static,
 {
     tokio::spawn(async move {
-        let rendered = match std::panic::AssertUnwindSafe(fut).catch_unwind().await {
+        let report = match std::panic::AssertUnwindSafe(fut).catch_unwind().await {
             Ok(rendered) => rendered,
             Err(_) => fallback.to_string(),
         };
-        if let Ok(mut guard) = slot.lock() {
-            *guard = Some(rendered);
+        if let Ok(mut guard) = queue.lock() {
+            guard.push(super::WebsearchReport {
+                origin_session,
+                status,
+                report,
+            });
         } else {
             tracing::warn!("websearch_test_result mutex poisoned, result dropped");
         }
@@ -12665,10 +12672,12 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 // Run the live engine probe off the UI thread: the
                 // acknowledgement above must render before the network
                 // round-trips complete, so the rendered table is
-                // deposited into `websearch_test_result` and drained by
+                // queued on `websearch_test_result` and drained by
                 // `poll_websearch_test_result` on a later frame.
                 spawn_websearch_render(
                     Arc::clone(&self.websearch_test_result),
+                    self.session.session_id.clone(),
+                    "websearch: engine test complete",
                     "From: /websearch test\n\n\
                              [err] engine test task panicked - see the application log",
                     websearch_diag_and_render(),
@@ -12687,11 +12696,13 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.status = "websearch: searching...".to_string();
                 self.append_assistant_text(&format!("Starting web search for \"{query}\"...\n"));
                 // Same off-UI-thread pattern as the `test` arm above:
-                // deposit the rendered report into
+                // queue the rendered report on
                 // `websearch_test_result` for `poll_websearch_test_result`.
                 let query_owned = query.to_string();
                 spawn_websearch_render(
                     Arc::clone(&self.websearch_test_result),
+                    self.session.session_id.clone(),
+                    "websearch: search complete",
                     "From: /websearch search\n\n\
                              [err] search task panicked - see the application log",
                     async move { websearch_search_query(&query_owned).await },

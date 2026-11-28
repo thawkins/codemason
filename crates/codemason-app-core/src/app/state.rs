@@ -195,6 +195,17 @@ pub enum LogLevel {
     Error,
 }
 
+/// One finished `/websearch` report waiting for the UI thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebsearchReport {
+    /// The session that ran the command; `None` for the focused session.
+    pub origin_session: Option<String>,
+    /// The status line shown once the report is surfaced.
+    pub status: &'static str,
+    /// The rendered report markdown.
+    pub report: String,
+}
+
 /// A single entry in the log panel.
 #[derive(Debug, Clone)]
 pub struct LogEntry {
@@ -3815,12 +3826,13 @@ pub struct App {
     pub govcreate_cancel: std::sync::Arc<
         std::sync::Mutex<Option<codemason_tools_extended::archdoc::CancellationToken>>,
     >,
-    /// Pending result from the async `/websearch test` engine diagnostic:
-    /// the fully rendered result-table markdown. Deposited by the spawned
-    /// test task and drained by `poll_websearch_test_result` on the UI
-    /// thread, so the "Starting Websearch test..." acknowledgement renders
-    /// immediately instead of after the whole network probe finishes.
-    pub websearch_test_result: Arc<std::sync::Mutex<Option<String>>>,
+    /// Finished `/websearch test` and `/websearch search` reports, in the
+    /// order they completed. Each spawned task pushes one entry and
+    /// `poll_websearch_test_result` drains them all on the UI thread, so the
+    /// acknowledgement renders immediately, two runs that finish between
+    /// polls are both shown, and each report lands in the session that
+    /// asked for it (UI-03).
+    pub websearch_test_result: Arc<std::sync::Mutex<Vec<WebsearchReport>>>,
     /// Whether input history has been modified since last save.
     pub history_dirty: bool,
     /// Deadline after which a dirty history should be flushed to disk.

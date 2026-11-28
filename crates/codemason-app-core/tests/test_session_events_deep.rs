@@ -703,8 +703,13 @@ fn poll_rollback_result_recovers_a_poisoned_slot_and_applies_it() {
 #[test]
 fn poll_websearch_test_result_appends_report_and_sets_status() {
     let mut app = app_with_session("s1");
-    *app.websearch_test_result.lock().expect("slot") =
-        Some("websearch engine report body".to_string());
+    app.websearch_test_result.lock().expect("slot").push(
+        codemason_app_core::app::WebsearchReport {
+            origin_session: None,
+            status: "websearch: engine test complete",
+            report: "websearch engine report body".to_string(),
+        },
+    );
     app.poll_websearch_test_result();
     assert_eq!(app.status, "websearch: engine test complete");
     let text = app

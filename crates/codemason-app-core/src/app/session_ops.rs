@@ -4693,24 +4693,26 @@ impl App {
         }
     }
 
-    /// Drain the `/websearch test` engine-diagnostic result deposited by the
-    /// spawned test task and surface it in the message window. Without this
-    /// poll the command would have to block the UI thread for the whole
-    /// multi-engine network probe, deferring the "Starting Websearch
-    /// test..." acknowledgement until after the test had already finished.
+    /// Drain every finished `/websearch test` / `/websearch search` report
+    /// queued by the spawned tasks and surface each one in the session that
+    /// ran the command, in completion order. Without this poll the command
+    /// would have to block the UI thread for the whole multi-engine network
+    /// round trip, deferring the "Starting ..." acknowledgement until after
+    /// the run had already finished.
     pub fn poll_websearch_test_result(&mut self) {
-        let outcome = {
+        let reports = {
             let mut guard = match self.websearch_test_result.lock() {
                 Ok(g) => g,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            guard.take()
+            std::mem::take(&mut *guard)
         };
-        let Some(output) = outcome else {
-            return;
-        };
-        self.append_assistant_text(&output);
-        self.status = "websearch: engine test complete".to_string();
+        for report in reports {
+            self.with_origin_session(report.origin_session.as_deref(), |app| {
+                app.append_assistant_text(&report.report);
+                app.status = report.status.to_string();
+            });
+        }
     }
 
     /// Test hook: exposes the crate-internal stats refresh to integration
