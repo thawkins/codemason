@@ -1118,11 +1118,14 @@ them (by `/team create`, `/swarm`, or the agent spawning a `team-leader`):
 
 ```text
 v codemason
-    Fix auth flow
-      v team-leader: code-review
-          reviewer-security  working
-          reviewer-perf      idle
-      > team-leader: docs-sweep
+    Fix auth flow                                       [||] [trash]
+      v team-leader: code-review  review the PR         [||] [trash]
+          reviewer-security  check the auth code        [||] [trash]
+          reviewer-perf (paused)  profile the parser    [>]  [trash]
+      > team-leader: docs-sweep (done)                  [>]  [trash]
+      explore  map the crate                            [||] [trash]
+      explore (done)  scan the docs                     [>]  [trash]
+      shell: cargo build --release                      [>]  [trash]
 ```
 
 - A leader row reads `team-leader: <team>`. Click its triangle (or press
@@ -1131,7 +1134,15 @@ v codemason
   `(stopped)`; once its team is cleaned up its teammates go and the leader
   stays, greyed with `(done)`, until its parent session is archived or
   deleted, also after codemason restarts.
-- A teammate row shows the teammate's name and its status.
+- A teammate row is drawn like a sub-agent row: the agent icon, the
+  teammate's name (with `(plan)`, `(paused)` or `(blocked)` when that
+  applies) and the first line of its work, dimmed. A teammate that has not
+  started yet (a swarm subtask waiting on its dependencies) is a dimmed
+  placeholder that cannot be opened.
+- A finished sub-agent stays listed under its session, greyed with
+  `(done)`, `(failed)` or `(cancelled)`; click it to read its output.
+- A background shell task is listed under the session that started it with
+  a terminal icon and `shell: <command>`, greyed once it has finished.
 - Click a leader or teammate row (or press `Enter` on it) to open that
   agent's session and watch its output live. A prompt typed there goes to
   that agent as a direct user turn, not to your primary session: a busy
@@ -1139,6 +1150,37 @@ v codemason
   its own session (its reply stays there). If the agent cannot take it
   (for example the teammate has exited, or its team has ended), the status
   line shows the error and your text stays in the input.
+
+### Row controls: run/pause and delete
+
+Every agent row (a session, a sub-agent, a team or swarm leader, a teammate)
+and every shell task row ends in two icons:
+
+- **Run/pause**: two bars while the agent is running (click to pause it), a
+  play arrow while it is paused or halted (click to run it again). It is
+  greyed out where neither applies: a finished agent, a shell task, a
+  teammate that has not started, a session with nothing running or to
+  resume. Pausing a session stops its running turn; running it resumes the
+  halted turn.
+- **Trash can**: delete. A session is deleted with its sub-agent sessions; a
+  sub-agent is cancelled and its session deleted; a teammate is shut down
+  and removed from its team; a running shell task is killed (`Kill`) and a
+  finished one removed from the list (`Remove`).
+
+Both ask first, in a dialog whose buttons name the action (`Pause` /
+`Cancel`, `Delete` / `Cancel`). On a team or swarm leader the action
+cascades: Pause and Run reach every teammate, and Delete cancels the leader,
+shuts down its teammates and deletes the team, after asking
+`Delete team-leader: alpha and its 3 teammates?`.
+
+The same actions are in the row's right-click menu (`Pause` / `Run`,
+`Delete`, plus `Open`), and while a teammate's plan waits for approval its
+menu offers `Approve plan` and `Reject plan`. With the sidebar focused,
+`Space` pauses or runs the cursor row and `Delete` deletes it.
+
+Hover any agent row for its status: name, agent type, status (a blocked
+teammate says what it is waiting for), model, elapsed time, steps, task
+counts and messages where they apply, and `Plan awaiting approval`.
 
 Rest the pointer on a row with requests to open its request list beside
 it, newest first. Each entry shows the title, then the state, repository
@@ -1164,6 +1206,7 @@ Keys:
 | `Ctrl+Up` / `Ctrl+Down` | Previous / next session |
 | `Alt+R` | The session you were in last (Linux/Windows chord) |
 | `Up`/`Down`, `Enter` | (sidebar focused) move, open the row |
+| `Space` / `Delete` | (sidebar focused, on an agent row) pause or run it / delete it (asks first) |
 | `Left`/`Right` | (sidebar focused) collapse / expand a project, or a team leader's teammates |
 | `p` / `a` / `F2` | (sidebar focused) pin, archive, rename |
 | `u` / `f` / `D` | (sidebar focused) mark unread/read, fork, delete (asks first) |
@@ -1265,7 +1308,7 @@ project's), with the token in `GH_ENTERPRISE_TOKEN`:
 ## Panes and layout
 
 Every panel is a dockable pane: Messages, Prompt, Sessions, Log, Profile,
-Tasks, Memory, Context, Active agents, and Teams. The Messages and Prompt panes are
+Tasks, Memory, Context, Queue and Diff. The Messages and Prompt panes are
 the window's canvas: they cannot be closed or tabbed, but other panes can be
 split beside them.
 
@@ -1286,8 +1329,6 @@ The panes and their shortcuts:
 | `Alt+M`       | `Cmd+Shift+M` | Memory    | Project/user memory and structured-memory summary |
 | `Alt+C`       | -             | Context   | What fills the model's context window             |
 | `Alt+S`       | -             | Sessions  | Session sidebar                                   |
-| `Alt+A`       | -             | Active agents | Running sub-agents                            |
-| `Alt+T`       | -             | Teams     | Agent teams                                       |
 
 The macOS View menu holds the four panel toggles. `Alt+O` toggles autopilot.
 
@@ -1351,7 +1392,7 @@ codemason config directory, by its id, for example:
 ```
 
 The ids are `panel.log`, `panel.profile`, `panel.tasks`, `panel.memory`,
-`panel.context`, `panel.sessions`, `panel.agents`, `panel.teams`, `queue.menu`,
+`panel.context`, `panel.sessions`, `queue.menu`,
 `mode.autopilot`, `mode.yolo`, `mode.edit_log`, `mode.gcf`, `attach.image`,
 `session.new`, `teammate.next`, `teammate.prev`, `app.quit`, `palette.show`,
 `model.cycle_recent`, `picker.model`, `picker.agent`, `picker.session`,

@@ -426,18 +426,12 @@ per-project state lives in `.codemason/`. Start with
   (preferred) or `provider:model` form, e.g.
   `anthropic/claude-sonnet-4-20250514` or `openai:gpt-4o`; omit it and the
   sub-agent inherits the session's model
-- **Agent and Team Member panel** — the `Agents` and `Teams` buttons beside the
-  message input open live control popups: the Agents window lists the primary
-  agent and an ancestor-indented sub-agent tree with status, elapsed time,
-  and step count plus a background-shell section; the Teams window lists the
-  lead and every teammate with focus markers, live status, and counters. Both windows are
-  keyboard-first: a block cursor moves with `Up`/`Down`/`PgUp`/`PgDn`,
-  `Space` toggles suspend/resume, `Del`/`Shift+K` arms the kill/shutdown
-  confirmation modal, `Enter` opens the row's output view, and clicking a row
-  selects it (the `[stop]`/`[x]` glyphs are status indicators only); windows
-  scroll with the wheel, re-status live from sub-agent and team events, and
-  closure is `Esc` (no window carries a Close button - the footer legend names
-  the key);
+- **Agent rows in the Sessions pane** — every agent (session, sub-agent,
+  team or swarm leader, teammate), finished sub-agent and background shell
+  task is a row under its session, each with a run/pause toggle and a trash
+  can that ask before acting; a leader's Pause, Run and Delete cascade to its
+  team, a teammate's menu approves or rejects a pending plan, and hovering a
+  row shows its status, model, elapsed time, steps, task counts and messages;
   suspension is cooperative - the parked sub-agent finishes its in-flight
   LLM call or tool before idling (spec `agentui`)
 - **Prompt inspector** — `/prompt` renders the assembled system prompt an agent
