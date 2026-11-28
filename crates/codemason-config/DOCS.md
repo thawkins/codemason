@@ -78,7 +78,7 @@ allowlists, and feature toggles for codemason. Loaded with layered precedence
 
 ### Module: config
 
-- **Config** (struct) — Top-level config; methods: `load`, `save`, `save_to_source`, `global_config_dir`, `global_config_path`, `backup_global_config`, `restore_global_config`, `merge`, `thinking_config_for_model`.
+- **Config** (struct) — Top-level config; methods: `load`, `global_config_dir`, `global_config_path`, `backup_global_config`, `restore_global_config`, `merge`, `thinking_config_for_model`.
 - Supporting structs: `AgentPerfConfig`, `StreamConfig`, `CodeIndexConfig`, `CodeIndexSpecified`, `ProviderConfig`, `ApiConfig`, `ModelConfig`, `Cost`, `Capabilities`, `AgentConfig`, `BashConfig`, `DirsConfig`, `CommandDef`, `McpServerConfig`, `PriceEntry`, `McpTransport`, `ExperimentalFlags`, `MemoryConfig`, `StructuredMemoryConfig`, `RetrievalConfig`, `AutoExtractConfig`, `DecayConfig`, `CrossProjectConfig`, `GitLabIntegrationConfig`, `SddConfig`, `PieGapConfig`, `ResearchConfig`.
 
 ### Module: dir_lists

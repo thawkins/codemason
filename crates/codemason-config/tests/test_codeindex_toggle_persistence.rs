@@ -98,10 +98,10 @@ fn test_codeindex_on_persists_when_global_has_it_disabled() {
         "codeindex should start disabled (global + project both off)"
     );
 
-    // Mimic the `/codeindex on` handler: set enabled=true and save.
-    let mut cfg = Config::load().expect("load for toggle");
-    cfg.code_index.set_enabled(true);
-    cfg.save_to_source().expect("save after toggle");
+    // Mimic the `/codeindex on` handler: edit `code_index.enabled` in the source file.
+    let cfg = Config::load().expect("load for toggle");
+    cfg.set_source_value(&["code_index", "enabled"], serde_json::json!(true))
+        .expect("save after toggle");
 
     // Reload (simulate restart).
     let reloaded = Config::load().expect("reload");
@@ -137,9 +137,9 @@ fn test_codeindex_off_persists_when_original_config_omitted_enabled() {
     assert!(cfg.code_index.enabled, "should default to enabled");
 
     // Mimic `/codeindex off`.
-    let mut cfg = Config::load().expect("load for toggle");
-    cfg.code_index.set_enabled(false);
-    cfg.save_to_source().expect("save after toggle");
+    let cfg = Config::load().expect("load for toggle");
+    cfg.set_source_value(&["code_index", "enabled"], serde_json::json!(false))
+        .expect("save after toggle");
 
     let reloaded = Config::load().expect("reload");
     assert!(

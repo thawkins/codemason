@@ -277,7 +277,7 @@ following precedence, each later layer merged over the previous:
 Per-provider blocks and per-model entries are deep-merged, so partial
 overrides preserve lower layers. Resolved config is cached keyed on the
 mtime + size of every contributing file plus the cwd (`CachedConfigFile`);
-every `Config::save()` invalidates that cache so same-process writes are
+every config write invalidates that cache so same-process writes are
 immediately visible to subsequent loads.
 
 ### Core loop knobs

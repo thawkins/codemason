@@ -142,10 +142,10 @@ fn test_clearing_the_write_target_restores_the_global_file() {
 
 #[test]
 #[serial_test::serial]
-fn test_save_to_source_targets_the_explicit_config_file() {
-    // The `/tools`, `/codeindex`, and `/telemetry` writers all go through
-    // `save_to_source`; in `--config` mode that must land in the explicit file
-    // too, not the (never-read) user-global one.
+fn test_set_source_value_targets_the_explicit_config_file() {
+    // The `/codeindex` and runtime-flag writers go through `set_source_value`;
+    // in `--config` mode that must land in the explicit file too, not the
+    // (never-read) user-global one.
     let _guard = EnvGuard::new();
     let temp = tempfile::tempdir().expect("temp dir");
     unsafe { std::env::set_var("XDG_CONFIG_HOME", temp.path().join("global")) };
@@ -176,14 +176,13 @@ fn test_save_to_source_targets_the_explicit_config_file() {
         serde_json::from_str(&std::fs::read_to_string(&explicit).expect("read explicit config"))
             .expect("seed JSON");
 
-    let mut config = Config::load().expect("load config");
-    config.yolo = true;
-    config.save_to_source().expect("save to source");
+    let config = Config::load().expect("load config");
+    config
+        .set_source_value(&["yolo"], serde_json::json!(true))
+        .expect("save to source");
 
     let on_disk = std::fs::read_to_string(&explicit).expect("read explicit config");
-    // `save_to_source` re-serialises the modelled config (hand-written unknown
-    // keys are only preserved by the single-key runtime-flag writer), so assert
-    // the write landed on the explicit file and carries the changed value.
+    // Assert the write landed on the explicit file and carries the changed value.
     let written: serde_json::Value =
         serde_json::from_str(&on_disk).expect("explicit config must stay valid JSON");
     assert_ne!(
@@ -193,7 +192,7 @@ fn test_save_to_source_targets_the_explicit_config_file() {
     assert_eq!(written["yolo"], serde_json::json!(true));
     assert!(
         !Config::global_config_path().expect("global path").exists(),
-        "save_to_source must not fall back to the user-global file"
+        "set_source_value must not fall back to the user-global file"
     );
 
     // The project file must not be rewritten either (it is not the loaded source).

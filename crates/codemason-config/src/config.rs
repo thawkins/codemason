@@ -2276,88 +2276,6 @@ impl Config {
         Err(anyhow::anyhow!(message))
     }
 
-    /// Save the config back to a file.
-    ///
-    /// Writes the current config as pretty-printed JSON. The path is the
-    /// project-local config file (`.codemason/codemason.json`) when
-    /// `prefer_project` is true, creating the `.codemason` directory if needed;
-    /// otherwise the global config file (`~/.config/codemason/codemason.json`).
-    ///
-    /// The file is only touched when the serialised JSON differs from the
-    /// existing content, avoiding unnecessary writes and timestamp churn.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the file cannot be written.
-    pub fn save(&self, prefer_project: bool) -> anyhow::Result<()> {
-        let path = if prefer_project {
-            let project = PathBuf::from(".codemason/codemason.json");
-            // Ensure the project config directory exists so project-local saves
-            // do not silently fall back to the global file.
-            if let Some(parent) = project.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            project
-        } else {
-            Self::global_config_path()
-                .ok_or_else(|| anyhow::anyhow!("no config directory found"))?
-        };
-
-        let json = serde_json::to_string_pretty(self)
-            .map_err(|e| anyhow::anyhow!("Failed to serialise config: {}", e))?;
-
-        let result = Self::write_config_if_changed(&path, &json);
-        // Any on-disk write can change the files the M-025 load cache is keyed
-        // on (in particular, a first-ever save creates a file that was absent
-        // from the cached mtime snapshot). Invalidate so the next `load`
-        // re-reads from disk instead of serving the pre-save config.
-        if result.is_ok() {
-            Self::invalidate_load_cache();
-        }
-        result
-    }
-
-    /// Save the config back to its original source file.
-    ///
-    /// If a project-local config (`.codemason/codemason.json`) was loaded during
-    /// [`Config::load`], this writes back to that path. Otherwise it writes
-    /// to the global config file (`~/.config/codemason/codemason.json`), or to the
-    /// explicit `--config <file>` when one was registered with
-    /// [`Config::set_config_write_target`] - that file is the only loaded source
-    /// in `--config` mode, so it is the only file whose write round-trips.
-    ///
-    /// The file is only touched when the serialised JSON differs from the
-    /// existing content, avoiding unnecessary writes and timestamp churn.
-    ///
-    /// **This writes the whole merged config**, including values that came
-    /// from other layers (user-global secrets into a project file, project
-    /// values into the global file). A toggle that changes one setting must
-    /// use [`Config::set_source_value`] / [`Config::edit_source_config`]
-    /// instead, which edit only that key.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the file cannot be written.
-    pub fn save_to_source(&self) -> anyhow::Result<()> {
-        let path = self.source_path()?;
-
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-
-        let json = serde_json::to_string_pretty(self)
-            .map_err(|e| anyhow::anyhow!("Failed to serialise config: {}", e))?;
-
-        let result = Self::write_config_if_changed(&path, &json);
-        // Same M-025 cache discipline as [`Config::save`]: the write may have
-        // created or changed a file in the cache key, so drop the cached
-        // config and let the next `load` re-read from disk.
-        if result.is_ok() {
-            Self::invalidate_load_cache();
-        }
-        result
-    }
-
     /// Drop the M-025 on-disk load cache, forcing the next [`Config::load`]
     /// to re-read and re-parse every contributing config file.
     ///
@@ -2397,7 +2315,7 @@ impl Config {
     }
 
     /// Resolve the global config directory (`<config_dir>/codemason`) using the
-    /// same platform-aware logic as [`Config::load`] and [`Config::save`].
+    /// same platform-aware logic as [`Config::load`] and the config writers.
     ///
     /// An absolute `XDG_CONFIG_HOME` selects the base directory on every
     /// platform. `dirs::config_dir()` honours it only on Linux, so without this
@@ -2437,7 +2355,7 @@ impl Config {
 
     /// Resolve the path to the global `codemason.json` file.
     ///
-    /// This is the canonical path used by [`Config::load`], [`Config::save`],
+    /// This is the canonical path used by [`Config::load`], the config writers,
     /// and the `/config show` / `/config save` / `/config list` slash commands,
     /// satisfying FR-001 (single, consistent path resolution).
     #[must_use]
@@ -2725,13 +2643,12 @@ impl Config {
     /// Atomically set one top-level boolean key in the **user-global** config
     /// file, preserving every other key exactly as written.
     ///
-    /// Unlike a full [`Config::save`], which serialises the *merged* config and
-    /// can therefore drop unknown keys or rewrite unrelated values, this reads
-    /// the global file as raw JSON, sets the single key, and writes it back
-    /// through the same atomic helper as [`Config::save`]. It is the persistence
-    /// path for the privileged runtime-flag toggles (`yolo`, `edit_log`,
-    /// `activity_log`, `gcf`), whose values must round-trip without disturbing
-    /// anything else in the file.
+    /// Rather than serialising the *merged* config, which could drop unknown
+    /// keys or rewrite unrelated values, this reads the global file as raw
+    /// JSON, sets the single key, and writes it back through the shared atomic
+    /// write helper. It is the persistence path for the privileged
+    /// runtime-flag toggles (`yolo`, `edit_log`, `activity_log`, `gcf`), whose
+    /// values must round-trip without disturbing anything else in the file.
     ///
     /// When the process was started with an explicit `--config <file>`, that
     /// file - not the user-global one - is the loaded source, so it is the write
@@ -2798,9 +2715,8 @@ impl Config {
     /// The target is the explicit `--config <file>` in that mode, else the
     /// project-local `.codemason/codemason.json` recorded in
     /// [`Config::config_paths`] (the loaded path itself, not one relative to
-    /// the process cwd), else the user-global file. Unlike
-    /// [`Config::save_to_source`], nothing from the merged config is written:
-    /// a user-global secret never lands in a project file.
+    /// the process cwd), else the user-global file. Nothing from the merged
+    /// config is written: a user-global secret never lands in a project file.
     ///
     /// The editor returns `Ok(true)` when it changed something; `Ok(false)`
     /// writes nothing. Returns the path that was edited.
@@ -2856,8 +2772,7 @@ impl Config {
         })
     }
 
-    /// The file [`Config::save_to_source`] and [`Config::edit_source_config`]
-    /// write: the explicit `--config` target, else the loaded project file,
+    /// The file [`Config::edit_source_config`] writes: the explicit `--config` target, else the loaded project file,
     /// else the user-global file.
     fn source_path(&self) -> anyhow::Result<PathBuf> {
         if let Some(explicit) = Self::config_write_target() {
@@ -3812,7 +3727,7 @@ impl Config {
     ///
     /// The overlay takes precedence only for explicitly set fields. The
     /// `specified` flags from the overlay are propagated onto the base so that
-    /// a subsequent serialise (e.g. save_to_source) writes the field
+    /// a subsequent serialise writes the field
     /// explicitly and the value survives a reload even when a global config
     /// disagrees.
     fn merge_code_index(base: &mut Self, code_index: CodeIndexConfig) {

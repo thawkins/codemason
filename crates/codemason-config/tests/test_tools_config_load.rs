@@ -2,17 +2,12 @@
 //! T-020, FR-015, FR-017).
 //!
 //! `test_tools_config.rs` pins the section as a pure value: parsing, defaults,
-//! merge arithmetic and the serialised shape. This file pins the two things a
-//! pure value cannot show, because both need the filesystem:
-//!
-//! - that [`Config::load`] actually consults the section from the global and
-//!   project layers and merges them per FR-015's merge rule (an overlay that
-//!   adds one spelling must not discard the table it inherits, and an explicit
-//!   `aliases: false` in the project file must switch the inherited table off);
-//! - that a save/reload through `save_to_source` keeps the section, and that a
-//!   build which never configured it writes no `tools` key at all - the
-//!   byte-identical-`codemason.json` promise is about the file on disk, not about
-//!   `serde_json::to_string` in isolation.
+//! merge arithmetic and the serialised shape. This file pins what a
+//! pure value cannot show, because it needs the filesystem: that
+//! [`Config::load`] actually consults the section from the global and project
+//! layers and merges them per FR-015's merge rule (an overlay that adds one
+//! spelling must not discard the table it inherits, and an explicit
+//! `aliases: false` in the project file must switch the inherited table off).
 //!
 //! Every case redirects `XDG_CONFIG_HOME`, the current directory and both
 //! config-selecting environment variables into a private temp tree, so the real
@@ -83,13 +78,6 @@ impl LayerSandbox {
     /// `XDG_CONFIG_HOME`.
     fn write_global(&self, contents: &str) {
         write_config_file(&self.temp.path().join("config").join("codemason"), contents);
-    }
-
-    /// The project-local config file's text, for a case that must inspect what
-    /// was written rather than what was loaded.
-    fn project_text(&self) -> String {
-        std::fs::read_to_string(self.project_dir().join(".codemason").join("codemason.json"))
-            .expect("read project config")
     }
 }
 
@@ -203,64 +191,6 @@ fn test_a_project_explicit_false_switches_the_global_table_off() {
     assert!(
         !config.tools.aliases.is_unspecified(),
         "the merged value is the explicit `false`, not an absent key"
-    );
-}
-
-// ---------------------------------------------------------------------------
-// Save / reload round trips and the default's silence on disk
-// ---------------------------------------------------------------------------
-
-#[test]
-#[serial]
-fn test_save_to_source_writes_the_section_and_it_reloads() {
-    let sandbox = LayerSandbox::new();
-    sandbox.write_project("{}");
-
-    let mut config = Config::load().expect("load the layered config");
-    config.tools = serde_json::from_str(
-        r#"{ "aliases": { "WebFetch": "webfetch" }, "expose_alias_names": true, "wire_trace": true }"#,
-    )
-    .expect("build a populated tools section");
-    config.save_to_source().expect("save to the loaded source");
-
-    let on_disk = sandbox.project_text();
-    assert!(
-        on_disk.contains("\"tools\""),
-        "a populated section must be written: {on_disk}"
-    );
-
-    let reloaded = Config::load().expect("reload the saved config");
-    assert_eq!(reloaded.tools, config.tools, "the section round-trips");
-    assert!(reloaded.tools.wire_trace);
-    assert!(reloaded.tools.expose_alias_names);
-    assert_eq!(
-        reloaded
-            .tools
-            .aliases
-            .entries()
-            .get("WebFetch")
-            .map(String::as_str),
-        Some("webfetch")
-    );
-}
-
-#[test]
-#[serial]
-fn test_a_never_configured_save_writes_no_tools_key() {
-    // The default must be silent on disk, not merely in `serde_json::to_string`:
-    // a user who never touched the section must not find one appear in their
-    // `codemason.json` the first time an unrelated setting is persisted.
-    let sandbox = LayerSandbox::new();
-    sandbox.write_project("{}");
-
-    let config = Config::load().expect("load the layered config");
-    assert!(config.tools.is_default());
-    config.save_to_source().expect("save to the loaded source");
-
-    let on_disk = sandbox.project_text();
-    assert!(
-        !on_disk.contains("\"tools\""),
-        "a default section must not be written: {on_disk}"
     );
 }
 
