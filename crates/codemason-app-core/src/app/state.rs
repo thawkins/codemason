@@ -1667,13 +1667,6 @@ pub struct ContextMenuState {
 /// Target represented by the output overlay.
 #[derive(Debug, Clone)]
 pub enum OutputViewTarget {
-    /// Show output for a concrete session.
-    Session {
-        /// Session id to display.
-        session_id: String,
-        /// Human-friendly label shown in the title.
-        label: String,
-    },
     /// Show output for a team member (with optional linked session).
     TeamMember {
         /// Team name used in log prefixes.

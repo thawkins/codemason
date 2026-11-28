@@ -2871,7 +2871,7 @@ impl App {
         self.append_assistant_text(&format!(
             "From: /cancel {short}\n[wait] **Cancellation requested for `{short}` ({agent}).**\n\n\
              The task keeps running until its agent loop reaches the next step boundary; the \
-             Agents window updates when it settles."
+             Sessions pane updates when it settles."
         ));
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let tm = self.session_processor.agent_manager.get().cloned();
@@ -3334,7 +3334,7 @@ impl App {
         self.status = format!("team: focused -> {}", m.name);
     }
 
-    /// Take `team_name` out of the Teams pane after it was closed, deleted or
+    /// Drop the manager of `team_name` after it was closed, deleted or
     /// cleaned up: its manager is unbound, any other stale manager is pruned,
     /// and the pane stays shown while another team is still listed. With none
     /// left the Teams popup hides too (FR-053), so a removed team cannot keep
@@ -3358,7 +3358,7 @@ impl App {
             .is_none_or(|t| t.name == team_name)
     }
 
-    /// Every team the Teams pane lists, sorted by name: one section per
+    /// Every team the app tracks, sorted by name: one section per
     /// bound `TeamManager`, plus the session's active team when it has none
     /// yet. The active team's members come from the session's live list,
     /// every other team's from its store.

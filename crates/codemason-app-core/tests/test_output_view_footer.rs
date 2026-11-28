@@ -30,9 +30,11 @@ fn app_with_output_view() -> AppT {
     let mut app = support::make_app();
     app.session.session_id = Some("s1".to_string());
     app.output_view = Some(OutputViewState {
-        target: OutputViewTarget::Session {
-            session_id: "s1".to_string(),
-            label: "primary".to_string(),
+        target: OutputViewTarget::TeamMember {
+            team_name: "alpha".to_string(),
+            agent_id: "tm-001".to_string(),
+            teammate_name: "primary".to_string(),
+            session_id: Some("s1".to_string()),
         },
         scroll_offset: 0,
         max_scroll: 0,
