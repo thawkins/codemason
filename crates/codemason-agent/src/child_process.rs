@@ -29,20 +29,20 @@ const DRAIN_GRACE: Duration = Duration::from_millis(500);
 
 /// What a deadline-bounded child produced.
 #[derive(Debug)]
-pub struct DeadlineOutput {
+pub(crate) struct DeadlineOutput {
     /// The exit status, or `None` when the deadline passed and the process
     /// tree was killed.
-    pub status: Option<ExitStatus>,
+    pub(crate) status: Option<ExitStatus>,
     /// Everything read from stdout (partial when timed out).
-    pub stdout: Vec<u8>,
+    pub(crate) stdout: Vec<u8>,
     /// Everything read from stderr (partial when timed out).
-    pub stderr: Vec<u8>,
+    pub(crate) stderr: Vec<u8>,
 }
 
 impl DeadlineOutput {
     /// As a [`std::process::Output`], or an [`std::io::ErrorKind::TimedOut`]
     /// error when the deadline passed.
-    pub fn into_output(self, timeout: Duration) -> std::io::Result<Output> {
+    pub(crate) fn into_output(self, timeout: Duration) -> std::io::Result<Output> {
         match self.status {
             Some(status) => Ok(Output {
                 status,
@@ -67,7 +67,7 @@ impl DeadlineOutput {
 /// # Errors
 ///
 /// Returns the spawn error, or a wait error (after killing the tree).
-pub fn run_with_deadline(
+pub(crate) fn run_with_deadline(
     cmd: &mut Command,
     stdin: Option<Vec<u8>>,
     timeout: Duration,
