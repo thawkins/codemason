@@ -1588,8 +1588,11 @@ async fn connector_status_refresh_publishes_from_the_live_session() {
     assert_eq!(published.len(), 0, "an empty store publishes an empty set");
 }
 
+/// The Sessions pane's agent rows show elapsed time only in their hover
+/// tooltips, and the GUI animates an active row's indicator itself, so a
+/// live row in the shown pane no longer keeps the safety redraw running.
 #[test]
-fn needs_periodic_redraw_tracks_every_live_elapsed_source() {
+fn needs_periodic_redraw_ignores_live_sessions_pane_rows() {
     use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 
     let mut app = support::make_app();
@@ -1616,13 +1619,9 @@ fn needs_periodic_redraw_tracks_every_live_elapsed_source() {
         report_status: ReportStatus::default(),
         time_bound_secs: None,
     });
-    assert!(app.needs_periodic_redraw());
-    app.active_tasks.clear();
+    assert!(!app.needs_periodic_redraw(), "a running sub-agent row");
 
-    // A finished task does not keep the clock running.
-    assert!(!app.needs_periodic_redraw());
-
-    // A running background shell task does.
+    // A running background shell task.
     app.bg_tasks.push(codemason_app_core::app::BgTaskView {
         id: "b1".to_string(),
         session_id: "s1".to_string(),
@@ -1632,23 +1631,14 @@ fn needs_periodic_redraw_tracks_every_live_elapsed_source() {
         completed_at: None,
         exit_code: None,
     });
-    assert!(app.needs_periodic_redraw());
-    app.bg_tasks.clear();
+    assert!(!app.needs_periodic_redraw(), "a running shell task row");
 
-    // A working teammate in the shown Sessions pane does.
+    // A working teammate.
     app.session.active_team = Some(TeamConfig::new("alpha", "s1"));
     let mut member = TeamMember::new("writer", "tm-001", "general");
     member.status = MemberStatus::Working;
     app.session.team_members.push(member);
-    assert!(app.needs_periodic_redraw());
-
-    // A stopped teammate does not.
-    app.session.team_members[0].status = MemberStatus::Stopped;
-    assert!(!app.needs_periodic_redraw());
-
-    // No active team means the panel is not live even when shown.
-    app.session.active_team = None;
-    assert!(!app.needs_periodic_redraw());
+    assert!(!app.needs_periodic_redraw(), "a working teammate row");
 }
 
 #[test]

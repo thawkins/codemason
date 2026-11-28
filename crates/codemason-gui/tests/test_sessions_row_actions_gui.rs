@@ -59,6 +59,12 @@ fn task(parent: &str, child: &str, agent: &str) -> TaskEntry {
 /// running shell task and a running leader of team `alpha` with an idle
 /// teammate `rev-1`: five rows with controls.
 fn rig(test: &str) -> Rig {
+    rig_with(test, |_, _| {})
+}
+
+/// [`rig`], with `extra` given the app and the primary session id before
+/// the window opens.
+fn rig_with(test: &str, extra: impl FnOnce(&mut codemason_app_core::app::App, &str)) -> Rig {
     let ws = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/temp/test_sessions_row_actions_gui")
         .join(test);
@@ -106,6 +112,7 @@ fn rig(test: &str) -> Rig {
         completed_at: None,
         exit_code: None,
     });
+    extra(&mut app, &primary);
     app.sidebar.dirty = true;
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = tui_log_channel(64);
@@ -228,4 +235,81 @@ fn test_sessions_row_actions_gui_shell_row_is_labelled_shell() {
             .query_by_label_contains("shell: cargo build")
             .is_some()
     );
+}
+
+/// Adds a finished `explore` sub-agent under `primary` to the history.
+fn add_finished(app: &mut codemason_app_core::app::App, primary: &str) {
+    let ws = app.cwd_path.clone();
+    let done = app
+        .session_processor
+        .session_manager
+        .create_child_session(ws, primary, SessionKind::Subagent)
+        .expect("finished sub-agent")
+        .id;
+    let now = chrono::Utc::now();
+    app.agents_history
+        .push_front(codemason_app_core::app::CompletedTaskRow {
+            id: format!("task-{done}"),
+            child_session_id: done,
+            parent_session_id: primary.to_string(),
+            agent_name: "finder".to_string(),
+            task_prompt: "find it".to_string(),
+            status: TaskStatus::Completed,
+            background: false,
+            detached: false,
+            created_at: now - chrono::Duration::seconds(30),
+            completed_at: now,
+            report_status: ReportStatus::default(),
+            output_file: None,
+        });
+}
+
+#[test]
+fn test_sessions_row_actions_gui_finished_subagent_has_both_controls() {
+    let rig = rig_with("finished", add_finished);
+    // Session, sub-agent, leader, teammate and the finished sub-agent.
+    assert_eq!(rig.harness.query_all_by_label("Delete").count(), 5);
+    // Idle session, shell task and finished sub-agent: disabled toggles.
+    assert_eq!(
+        rig.harness
+            .query_all_by_label("Run (not available)")
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn test_sessions_row_actions_gui_disabled_toggle_click_keeps_the_row() {
+    let mut rig = rig_with("disabled_click", add_finished);
+    let before = rig.harness.state().app().session.session_id.clone();
+    // The finished sub-agent's greyed toggle: the disabled one on its row.
+    let row = rig.harness.get_by_label_contains("finder").rect();
+    let toggle = rig
+        .harness
+        .query_all_by_label("Run (not available)")
+        .map(|n| n.rect())
+        .find(|r| row.y_range().contains(r.center().y))
+        .expect("the finished row's toggle");
+    rig.harness.hover_at(toggle.center());
+    rig.harness.run();
+    rig.harness.event(egui::Event::PointerButton {
+        pos: toggle.center(),
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    rig.harness.run();
+    rig.harness.event(egui::Event::PointerButton {
+        pos: toggle.center(),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    rig.harness.run();
+    assert_eq!(
+        rig.harness.state().app().session.session_id,
+        before,
+        "a click on a disabled icon does not open the row under it"
+    );
+    assert!(rig.harness.state().app().row_action_confirm.is_none());
 }

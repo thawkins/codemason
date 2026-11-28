@@ -217,3 +217,14 @@ fn test_sessions_request_popup_rows_are_material_list_items() {
     assert!(!older.contains("watched"), "{older}");
     assert!(older.contains("30 added, 4 removed"), "{older}");
 }
+
+#[test]
+fn test_sessions_request_popup_shows_the_status_tooltip() {
+    let mut rig = rig();
+    let row = rig.harness.get_by_label(&rig.title).rect();
+    rig.harness.hover_at(row.center());
+    rig.harness.run_steps(60);
+    // The row's status tooltip heads the popup that replaces it.
+    rig.harness.get_by_label(&format!("Session {}", rig.title));
+    rig.harness.get_by_label("Status: idle");
+}

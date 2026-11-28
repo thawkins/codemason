@@ -26,7 +26,8 @@
 //! ([`row_controls`], [`painted_icon_button`]): a run/pause toggle (two bars
 //! while the agent runs, a play arrow otherwise, disabled where neither
 //! applies) and a trash can. A click on either opens app-core's yes/no
-//! confirmation (`agent_rows::request`); nothing acts before `Yes`. Each
+//! confirmation (`agent_rows::request`); nothing acts before `Yes`. A
+//! disabled control still keeps its clicks from the row under it. Each
 //! row's tooltip is its `agent_rows::tooltip`.
 //!
 //! The row icons are painted (like the disclosure triangle) rather than
@@ -34,7 +35,8 @@
 //! container, cloud, trash or pause glyphs.
 //!
 //! Resting the pointer on a row with requests opens the request popup
-//! beside it (in place of the tooltip): each request's title, then its
+//! beside it (in place of the tooltip, whose status lines head it): each
+//! request's title, then its
 //! state, repository and number, and its diff size (`+120 -7`, GitHub only)
 //! once the history refresh has read it; an eye marks the request Auto-fix
 //! watches, and a click opens it in the browser ([`App::open_url`]). The
@@ -615,6 +617,10 @@ fn row_text(ui: &egui::Ui, app: &App, row: &SidebarRow, palette: &Palette) -> At
     }
 }
 
+/// How often a frame is asked for while the pointer rests on an agent row,
+/// so the elapsed time in its tooltip keeps up.
+const TOOLTIP_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The id of an agent row's run/pause toggle slot.
 fn toggle_id() -> IdSalt {
     IdSalt::new("sessions_toggle")
@@ -1068,6 +1074,7 @@ fn request_popup(
     ctx: &egui::Context,
     app: &mut App,
     session_id: &str,
+    status: &[String],
     requests: &[RequestEntry],
     row: Rect,
     palette: &Palette,
@@ -1080,6 +1087,12 @@ fn request_popup(
         .show(ctx, |ui| {
             menu_frame(palette).show(ui, |ui| {
                 ui.set_width(POPUP_WIDTH);
+                // The row's status tooltip heads the popup that replaces
+                // it, so a session with requests still shows its status.
+                // (Plain labels: `material` has no tooltip-text component.)
+                for line in status {
+                    ui.label(RichText::new(line).color(rgb(palette.m3.on_surface_variant)));
+                }
                 let entry = request_entry_height();
                 let list = ui.vertical(|ui| {
                     ScrollArea::vertical()
@@ -1374,7 +1387,7 @@ impl SessionsView {
                         node.set_description(description);
                     });
                     // A row with requests opens the request popup instead of
-                    // a tooltip; the tooltip is shown as a side effect.
+                    // a tooltip; the popup starts with the tooltip's lines.
                     if app.sidebar.request_history.contains_key(id) {
                         if response.hovered() {
                             hovered_requests = Some((id.clone(), response.rect));
@@ -1397,6 +1410,11 @@ impl SessionsView {
                 }
                 if let Some(control) = row_controls(ui, app, &response, row, index, palette) {
                     asked = Some(control);
+                }
+                // The elapsed time in an agent row's tooltip ticks while the
+                // pointer rests on it.
+                if response.hovered() && target_of(row).is_some() {
+                    ui.ctx().request_repaint_after(TOOLTIP_TICK);
                 }
                 let mut on_triangle = false;
                 if let SidebarRow::TeamLeader {
@@ -1658,7 +1676,14 @@ impl SessionsView {
                 }
             })
             .collect();
-        self.popup_rect = Some(request_popup(&ctx, app, &id, &entries, row, palette));
+        let status = build_rows(app)
+            .iter()
+            .find(|r| matches!(r, SidebarRow::Session { id: row_id, .. } if *row_id == id))
+            .map(|r| tooltip(app, r))
+            .unwrap_or_default();
+        self.popup_rect = Some(request_popup(
+            &ctx, app, &id, &status, &entries, row, palette,
+        ));
         self.popup = Some((id, row));
     }
 }

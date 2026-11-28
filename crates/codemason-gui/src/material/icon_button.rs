@@ -262,8 +262,8 @@ pub fn painted_icon_shapes(
 /// Draw a small standard icon button over `rect` holding a painted icon
 /// (see [`PaintedIcon`]): no container, the icon in `on_surface_variant`,
 /// the Material state layer while hovered or pressed, and the disabled
-/// content colour when `enabled` is false (a disabled button takes no
-/// clicks).
+/// content colour when `enabled` is false (a disabled button acts on no
+/// click, but still keeps clicks on its slot from the widget under it).
 ///
 /// Unlike [`icon_button`] it does not allocate its own space: it is laid
 /// over a slot another widget reserved (a list row's trailing controls), and
@@ -294,6 +294,10 @@ pub fn painted_icon_button(
     let sense = if enabled {
         Sense::click()
     } else {
+        // A disabled button still takes the clicks on its slot, so they do
+        // not reach the widget under it (the row it sits on); they do
+        // nothing here.
+        let _ = ui.interact(rect, id.with("disabled_click"), Sense::click()); // INTENTIONAL: swallows the click
         Sense::hover()
     };
     let response = ui.interact(rect, id, sense);

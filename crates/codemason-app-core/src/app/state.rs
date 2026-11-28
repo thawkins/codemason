@@ -17,7 +17,6 @@ use codemason_agent::mcp::{McpServer, discovery::DiscoveredMcpServer};
 use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
-use codemason_agent::team::MemberStatus;
 use codemason_agent::trigger::TriggerRuntime;
 use codemason_config::OtelProtocol;
 use codemason_connectors::{ALL_CATEGORY, CatalogueBrowser, CategoryFilter, CategoryFilterState};
@@ -4920,9 +4919,10 @@ impl App {
     ///
     /// Painting an unchanged frame is pure waste, so a periodic stale-frame
     /// redraw should be a no-op unless one of the self-advancing displays below
-    /// is live: a permission countdown, a web-phase countdown, a visible
-    /// Agents/Teams panel with a ticking elapsed column, or an active
-    /// spinner/progress latch. Each of these advances with wall-clock time
+    /// is live: a permission countdown, a web-phase countdown, or an active
+    /// spinner/progress latch. (The Sessions pane's agent rows show elapsed
+    /// time only in hover tooltips and animate their own activity
+    /// indicators, so the GUI schedules those frames itself.) Each of these advances with wall-clock time
     /// rather than an event.
     ///
     /// No front-end main loop calls this today; only tests do.
@@ -4932,41 +4932,7 @@ impl App {
                 .research_progress
                 .iter()
                 .any(|p| !p.done && p.web_phase_deadline.is_some())
-            || self.live_elapsed_panel_visible()
             || self.periodic_animation_active()
-    }
-
-    /// PERF-044: whether a visible panel renders a per-second elapsed clock.
-    ///
-    /// The Sessions pane's agent rows show the elapsed time of live tasks and
-    /// team members (in their tooltips); it ticks with wall-clock time and
-    /// emits no events, so the safety redraw keeps painting while the pane is
-    /// shown with such a row.
-    pub(crate) fn live_elapsed_panel_visible(&self) -> bool {
-        use codemason_agent::task::TaskStatus;
-        if self.sidebar.visible {
-            let task_live = self.active_tasks.iter().any(|t| {
-                matches!(
-                    t.status,
-                    TaskStatus::Running | TaskStatus::Suspended | TaskStatus::Terminating
-                )
-            });
-            let bg_live = self.bg_tasks.iter().any(|t| t.status == "running");
-            if task_live || bg_live {
-                return true;
-            }
-        }
-        if self.sidebar.visible && self.session.active_team.is_some() {
-            let member_live = self
-                .session
-                .team_members
-                .iter()
-                .any(|m| !matches!(m.status, MemberStatus::Stopped | MemberStatus::Failed));
-            if member_live {
-                return true;
-            }
-        }
-        false
     }
 
     /// PERF-044: the wall-clock-driven animation latches shared by the redraw
