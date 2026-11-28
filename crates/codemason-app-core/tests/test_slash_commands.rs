@@ -10,7 +10,6 @@
 //! target opts back in explicitly (env mutation is contained to the test).
 #![allow(unsafe_code)]
 use crate::term_events::CrosstermAppExt;
-use codemason_app_core::geometry::Area;
 use std::fs;
 use std::sync::{Arc, MutexGuard};
 
@@ -1881,27 +1880,6 @@ fn test_paste_text_replaces_keyboard_selection() {
     assert_eq!(app.session.input, "pasted world");
     assert_eq!(app.session.input_cursor, 6);
     assert!(app.session.kb_select_anchor.is_none());
-}
-
-#[test]
-fn test_paste_text_replaces_mouse_selection() {
-    use codemason_app_core::app::{SelectionPane, TextSelection};
-
-    let mut app = make_app();
-    app.session.input = "hello world".to_string();
-    app.session.input_cursor = 0;
-    app.session.kb_select_anchor = None;
-    app.input_area = Area::new(0, 0, 12, 10);
-    app.text_selection = Some(TextSelection {
-        pane: SelectionPane::Input,
-        anchor: (2, 1),
-        endpoint: (8, 1),
-    });
-
-    app.handle_paste_text("pasted");
-
-    assert_eq!(app.session.input, "pastedworld");
-    assert!(app.text_selection.is_none());
 }
 
 // -- unknown command -------------------------------------------------

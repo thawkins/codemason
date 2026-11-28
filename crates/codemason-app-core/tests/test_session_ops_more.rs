@@ -4,17 +4,14 @@
 //! Targets: the queue-entry panel movement/promote/delete helpers, the
 //! queue-control menu navigation helpers, `usage_display` provider branches,
 //! the context-snapshot schedule/poll cycle, the input `handle_paste_text`
-//! selection-replacement paths, the static `extract_text_from_lines` slicer,
-//! `pane_at` hit-testing, and `clear_project_memory`.
+//! selection-replacement paths, and `clear_project_memory`.
 //!
 //! Tests only - no production logic is touched.
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::{
     ConfiguredProvider, ContextPartitionSnapshot, ProviderSource, QueuedInput, RollbackOfferState,
-    SelectionPane,
 };
-use codemason_app_core::geometry::Area;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -394,7 +391,7 @@ fn context_effective_snapshot_prefers_cache_then_falls_back() {
 }
 
 // ===========================================================================
-// Input editing: paste, extract, cursor byte mapping
+// Input editing: paste, cursor byte mapping
 // ===========================================================================
 
 #[test]
@@ -474,46 +471,6 @@ fn insert_char_at_cursor_middle_inserts_and_advances() {
     app.insert_char_at_cursor('b');
     assert_eq!(app.session.input, "abc");
     assert_eq!(app.session.input_cursor, 2);
-}
-
-#[test]
-fn extract_text_from_lines_joins_multiline_selection() {
-    let lines = vec!["hello world".to_string(), "second line".to_string()];
-    // inner origin (0,0); select from (0,0) to (5,1).
-    let extracted = App::extract_text_from_lines(&lines, 0, 0, 0, 0, 5, 1);
-    assert_eq!(extracted, "hello world\nsecond");
-}
-
-#[test]
-fn extract_text_from_lines_clamps_when_row_missing() {
-    let lines = vec!["only".to_string()];
-    let extracted = App::extract_text_from_lines(&lines, 0, 0, 0, 0, 3, 3);
-    // Row 3 has no backing line: it contributes an empty line.
-    assert!(extracted.starts_with("only"), "got: {extracted:?}");
-}
-
-// ===========================================================================
-// pane_at hit-testing branches
-// ===========================================================================
-
-#[test]
-fn pane_at_reports_each_visible_panel_and_none_when_hidden() {
-    let mut app = support::make_app();
-    app.message_area = Area::new(0, 0, 10, 10);
-    app.show_log = true;
-    app.log_area = Area::new(10, 0, 10, 10);
-    app.show_telemetry = true;
-    app.telemetry_area = Area::new(20, 0, 10, 10);
-    app.input_area = Area::new(0, 20, 80, 3);
-
-    assert_eq!(app.pane_at(5, 5), Some(SelectionPane::Messages));
-    assert_eq!(app.pane_at(15, 5), Some(SelectionPane::Log));
-    assert_eq!(app.pane_at(25, 5), Some(SelectionPane::Telemetry));
-    assert_eq!(app.pane_at(5, 21), Some(SelectionPane::Input));
-
-    // A hidden panel never wins hit-testing even with a live rect.
-    app.show_log = false;
-    assert_eq!(app.pane_at(15, 5), None);
 }
 
 // ===========================================================================

@@ -1,8 +1,8 @@
 //! Deep coverage for `codemason_app_core::input` key handling and the
-//! `App` keyboard/mouse dispatch in `src/app/input_handler.rs`.
+//! `App` keyboard dispatch in `src/app/input_handler.rs`.
 //!
 //! Everything here drives the public entry points only -
-//! `App::handle_key_event`, `App::handle_mouse_event`,
+//! `App::handle_key_event`,
 //! `codemason_app_core::input::handle_key` - and constructs `crossterm::event` values
 //! directly, exactly as the terminal event loop does. No production logic is
 //! changed, no network call is awaited and no real TTY is used.
@@ -14,23 +14,17 @@
 //!   * the router cluster panel and its model-picker sub-dialog,
 //!   * the telemetry multi-field form (`input::telemetry_field`),
 //!   * the general editing / navigation ladder in `input::handle_key`,
-//!   * mouse routing: wheel scrolling of every side panel, drag-select, the
-//!     right-click context menu's copy/cut rows, and the plugin-store and
-//!     connector-catalogue panels' click/wheel columns,
 //!   * the history / config-save pickers and the memory-delete confirmation.
 
 mod support;
 
 use crate::term_events::CrosstermAppExt;
-use crate::term_events::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
-use codemason_app_core::geometry::Area;
+use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::term_events::handle_key;
 use codemason_app_core::app::{
-    ConfigSavePickerState, ContextAction, ContextMenuState, HistoryPickerState, ModelPickerEntry,
-    PendingMemoryDelete, ProviderSetupStep, SelectionPane, TextSelection,
+    ConfigSavePickerState, HistoryPickerState, ModelPickerEntry, PendingMemoryDelete,
+    ProviderSetupStep,
 };
 use codemason_app_core::input::InputAction;
 use codemason_app_core::input_field::InputField;
@@ -43,16 +37,6 @@ fn key(code: KeyCode) -> KeyEvent {
 /// A key press with the given modifiers.
 fn kmod(code: KeyCode, mods: KeyModifiers) -> KeyEvent {
     KeyEvent::new(code, mods)
-}
-
-/// A mouse event with no modifiers.
-const fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
-    MouseEvent {
-        kind,
-        column,
-        row,
-        modifiers: KeyModifiers::empty(),
-    }
 }
 
 /// Index of `pid` in `PROVIDER_LIST`.
@@ -1020,212 +1004,6 @@ async fn input_ladder_slash_and_bang_prefixes_select_the_action() {
 }
 
 // ===========================================================================
-// Mouse: wheel scrolling of every pane
-// ===========================================================================
-
-#[test]
-fn mouse_wheel_scrolls_the_messages_pane() {
-    let mut app = support::make_app();
-    app.message_area = Area::new(0, 1, 80, 20);
-    app.handle_mouse_event(mouse(MouseEventKind::ScrollUp, 5, 5));
-    assert_eq!(app.session.scroll_offset, 3);
-    app.handle_mouse_event(mouse(MouseEventKind::ScrollDown, 5, 5));
-    assert_eq!(app.session.scroll_offset, 0);
-}
-
-#[test]
-fn mouse_wheel_scrolls_every_side_panel() {
-    // The wheel routes to whichever side panel is visible: log, profile,
-    // tasks, memory, telemetry and the context panel each own their scroll
-    // offset. None of them may scroll the message pane.
-    let mut app = support::make_app();
-    app.show_log = true;
-    app.log_area = Area::new(60, 1, 20, 20);
-    app.show_profile = true;
-    app.profile_area = Area::new(60, 21, 20, 20);
-    app.show_tasks_panel = true;
-    app.tasks_area = Area::new(30, 1, 20, 20);
-    app.show_memory = true;
-    app.memory_area = Area::new(30, 21, 20, 20);
-    app.show_telemetry = true;
-    app.telemetry_area = Area::new(90, 1, 20, 20);
-    app.show_context_panel = true;
-    app.context_panel_area = Area::new(90, 21, 20, 20);
-
-    for (column, row) in [
-        (65_u16, 5_u16),
-        (65, 25),
-        (35, 5),
-        (35, 25),
-        (95, 5),
-        (95, 25),
-    ] {
-        app.handle_mouse_event(mouse(MouseEventKind::ScrollUp, column, row));
-        app.handle_mouse_event(mouse(MouseEventKind::ScrollDown, column, row));
-    }
-    assert_eq!(
-        app.session.scroll_offset, 0,
-        "the message pane never scrolled"
-    );
-}
-
-#[test]
-fn mouse_wheel_over_the_input_pane_is_a_noop() {
-    let mut app = support::make_app();
-    app.input_area = Area::new(0, 40, 80, 3);
-    app.handle_mouse_event(mouse(MouseEventKind::ScrollUp, 5, 41));
-    app.handle_mouse_event(mouse(MouseEventKind::ScrollDown, 5, 41));
-    assert_eq!(app.session.scroll_offset, 0);
-}
-
-// ===========================================================================
-// Mouse: drag selection, release, scrollbar drag
-// ===========================================================================
-
-#[test]
-fn mouse_drag_extends_and_release_preserves_the_selection() {
-    let mut app = support::make_app();
-    app.message_area = Area::new(0, 1, 80, 20);
-
-    app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), 4, 4));
-    app.handle_mouse_event(mouse(MouseEventKind::Drag(MouseButton::Left), 12, 6));
-    let sel = app.text_selection.as_ref().expect("selection started");
-    assert_eq!(sel.anchor, (4, 4));
-    assert_eq!(sel.endpoint, (12, 6));
-
-    app.handle_mouse_event(mouse(MouseEventKind::Up(MouseButton::Left), 12, 6));
-    assert!(
-        app.text_selection.is_some(),
-        "release keeps the selection highlighted"
-    );
-}
-
-#[test]
-fn mouse_scrollbar_drag_moves_the_log_offset() {
-    let mut app = support::make_app();
-    app.show_log = true;
-    app.log_area = Area::new(60, 1, 20, 20);
-    app.log_max_scroll = 100;
-    let gutter = app.log_area.right() - 1;
-
-    app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), gutter, 1));
-    assert_eq!(
-        app.scrollbar_drag,
-        Some(codemason_app_core::app::ScrollbarDragPane::Log)
-    );
-    // Dragging toward the top drives the offset to the maximum.
-    app.handle_mouse_event(mouse(MouseEventKind::Drag(MouseButton::Left), gutter, 2));
-    assert!(app.log_scroll_offset > 0);
-    app.handle_mouse_event(mouse(MouseEventKind::Up(MouseButton::Left), gutter, 2));
-    assert!(app.scrollbar_drag.is_none(), "release clears the drag");
-}
-
-// ===========================================================================
-// Mouse + context menu: copy and cut from a pane
-// ===========================================================================
-
-/// A log pane holding two copy-able rows.
-fn app_with_log_rows() -> codemason_app_core::app::App {
-    let mut app = support::make_app();
-    app.show_log = true;
-    app.log_area = Area::new(60, 1, 30, 20);
-    app.log_content_lines = vec!["hello world".to_string(), "second row".to_string()];
-    app
-}
-
-#[test]
-fn context_menu_copy_row_copies_the_selected_log_text() {
-    let mut app = app_with_log_rows();
-    // Inner origin of the log pane is (x + 1, y + 1) = (61, 2).
-    app.text_selection = Some(TextSelection {
-        pane: SelectionPane::Log,
-        anchor: (61, 2),
-        endpoint: (65, 2),
-    });
-    app.context_menu = Some(ContextMenuState {
-        x: 2,
-        y: 2,
-        pane: SelectionPane::Log,
-        selected: 1,
-        items: vec![
-            (ContextAction::Cut, false),
-            (ContextAction::Copy, true),
-            (ContextAction::Paste, false),
-        ],
-    });
-
-    // Rows start at y + 1: row 3 is Cut, row 4 is Copy.
-    app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), 3, 4));
-    assert!(
-        app.context_menu.is_none(),
-        "the menu closes after the action"
-    );
-    assert!(
-        app.log_entries
-            .iter()
-            .any(|e| e.message.starts_with("Copied ")),
-        "the copied character count is logged"
-    );
-    assert!(
-        app.text_selection.is_some(),
-        "Copy is non-destructive and keeps the selection"
-    );
-}
-
-#[test]
-fn context_menu_cut_row_from_the_input_pane_removes_the_range() {
-    let mut app = support::make_app();
-    app.input_area = Area::new(0, 40, 40, 3);
-    app.session.input = "abcdef".to_string();
-    app.session.input_cursor = app.session.input.chars().count();
-    // Inner origin is (1, 41); the painted prefix is "> ", so columns 5..6
-    // address "cd".
-    app.text_selection = Some(TextSelection {
-        pane: SelectionPane::Input,
-        anchor: (5, 41),
-        endpoint: (6, 41),
-    });
-    app.context_menu = Some(ContextMenuState {
-        x: 2,
-        y: 2,
-        pane: SelectionPane::Input,
-        selected: 0,
-        items: vec![(ContextAction::Cut, true)],
-    });
-
-    app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), 3, 3));
-    assert!(app.context_menu.is_none());
-    assert_eq!(app.session.input, "abef");
-    assert!(app.text_selection.is_none(), "Cut consumes the selection");
-}
-
-#[test]
-fn context_menu_paste_row_with_a_provider_setup_dialog_pastes_into_the_form() {
-    let mut app = support::make_app();
-    app.input_area = Area::new(0, 40, 40, 3);
-    app.provider_setup = Some(enter_key("anthropic", ""));
-    app.context_menu = Some(ContextMenuState {
-        x: 2,
-        y: 2,
-        pane: SelectionPane::Input,
-        selected: 2,
-        items: vec![
-            (ContextAction::Cut, false),
-            (ContextAction::Copy, false),
-            (ContextAction::Paste, true),
-        ],
-    });
-    // Row 5 is the Paste row. An empty clipboard leaves the field unchanged,
-    // but the provider-setup paste path must not panic or close the dialog.
-    app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), 3, 5));
-    assert!(app.context_menu.is_none());
-    assert!(matches!(
-        app.provider_setup,
-        Some(ProviderSetupStep::EnterKey { .. })
-    ));
-}
-
-// ===========================================================================
 // History picker and config-save picker key routing
 // ===========================================================================
 
@@ -1320,7 +1098,3 @@ async fn memory_delete_confirmation_deletes_and_reports() {
     assert!(app.pending_memory_delete.is_none());
     assert_eq!(app.status, "memory delete cancelled");
 }
-
-// ===========================================================================
-// Plugin-store and connector-catalogue mouse columns
-// ===========================================================================

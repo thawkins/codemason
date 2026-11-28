@@ -283,8 +283,6 @@ mod test_input_queue_drain;
 mod test_input_queue_enqueue;
 #[path = "test_input_queue_error_drain.rs"]
 mod test_input_queue_error_drain;
-#[path = "test_input_queue_geometry.rs"]
-mod test_input_queue_geometry;
 #[path = "test_input_queue_guard.rs"]
 mod test_input_queue_guard;
 #[path = "test_input_queue_menu_binding.rs"]
@@ -613,8 +611,6 @@ mod test_swarm_result_handoff;
 mod test_swarm_synthesis;
 #[path = "test_syntax_highlight.rs"]
 mod test_syntax_highlight;
-#[path = "test_tasks_panel.rs"]
-mod test_tasks_panel;
 #[path = "test_teams_message_counts.rs"]
 mod test_teams_message_counts;
 #[path = "test_teams_multi.rs"]
@@ -661,8 +657,6 @@ mod test_widgets_and_events_extra;
 mod test_window_lifecycle;
 #[path = "test_window_routing.rs"]
 mod test_window_routing;
-#[path = "test_window_scroll_wheel.rs"]
-mod test_window_scroll_wheel;
 
 /// A scratch config file that receives config writes (such as the theme
 /// `/theme` saves) for as long as the guard lives, so a test never edits the

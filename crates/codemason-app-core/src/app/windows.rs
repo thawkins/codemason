@@ -9,7 +9,7 @@
 //! - the renderer calls [`App::agents_window_available`] /
 //!   [`App::teams_window_available`] to pick the enabled versus dimmed button
 //!   style (spec `agentui` FR-002..FR-004);
-//! - the mouse router calls [`App::toggle_agents_window`] /
+//! - the GUI calls [`App::toggle_agents_window`] /
 //!   [`App::toggle_teams_window`] / [`App::close_agents_window`] /
 //!   [`App::close_teams_window`] for the button and Close-button clicks
 //!   (FR-028..FR-032);
@@ -291,7 +291,7 @@ impl App {
     /// Called by the `Yes` arm of the input dispatch. The subject is re-checked
     /// against the live lists first, so answering a dialog whose row vanished
     /// in the meantime mutates nothing (FR-069) - the same stale-row rule the
-    /// mouse router applies to the row controls themselves. The dispatch is
+    /// row controls themselves apply. The dispatch is
     /// spawned on the async runtime and never blocks the caller (NFR-008 path
     /// shared with T-010).
     pub fn row_action_confirm_accept(&mut self) {

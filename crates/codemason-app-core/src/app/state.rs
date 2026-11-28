@@ -3309,16 +3309,6 @@ pub struct App {
     pub git_branch: Option<String>,
     /// Provider setup dialog state, if the dialog is open.
     pub provider_setup: Option<ProviderSetupStep>,
-    /// Cached area of the open provider/model setup dialog (set during render).
-    ///
-    /// A wheel notch inside this rect moves the dialog's own cursor, so no
-    /// selector can hide its entries off the bottom edge: the provider, model,
-    /// router-model, Azure-resource, thinking-level, agent and router panes all
-    /// window around the cursor. A notch outside it is swallowed while the
-    /// dialog is open rather than scrolling the pane behind the modal. Kept in
-    /// [`Area::default`] while no dialog is showing, so a closed dialog can
-    /// never receive a wheel event.
-    pub provider_setup_area: Area,
     /// Currently configured provider, if any.
     pub configured_provider: Option<ConfiguredProvider>,
     /// Provider registry for querying available models.
@@ -3394,9 +3384,6 @@ pub struct App {
     /// every time the dialog opens so a stray `Enter` cannot empty the queue
     /// (FR-034).
     pub queue_clear_confirm_selected: usize,
-    /// Cached area of the `Clear the input queue?` confirmation dialog (set
-    /// during render). Kept in [`Area::default`] while the dialog is closed.
-    pub queue_clear_confirm_area: Area,
     /// Whether the single-button notice dialog is displayed.
     ///
     /// The dialog reports something that has no decision to make and offers one
@@ -3501,41 +3488,6 @@ pub struct App {
     /// [`App::set_manifest_source`], so the enrichment path can be exercised with no
     /// network access (NFR-003).
     pub store_manifest_source: Arc<dyn codemason_plugins::ManifestSource>,
-    /// Cached area of the plugin-store browse panel (set during render). Kept in
-    /// [`Area::default`] while no panel is open (spec `pluginstores` FR-018).
-    ///
-    /// Recomputed from `Frame::area` every frame, so a terminal resize re-derives
-    /// a centred, fully visible modal without any stored size to go stale
-    /// (FR-018); tests read it back to locate the painted panel.
-    pub plugin_store_area: Area,
-    /// Cached area of the plugin-store panel's left category-navigator column
-    /// (set during render; spec `catnav` FR-001, FR-020).
-    ///
-    /// Recomputed from the panel body every frame so a terminal resize re-derives
-    /// it (FR-020); tests and mouse hit-testing read it back to locate the
-    /// navigator. [`Area::default`] while no plugin-store panel is open.
-    pub plugin_store_nav_area: Area,
-    /// Cached area of the plugin-store panel's marketplace-navigator pane (set
-    /// during render; spec `pluginstores` FR-052).
-    ///
-    /// The left column is split vertically: the category navigator occupies the top
-    /// half ([`Self::plugin_store_nav_area`]) and the marketplace navigator the bottom
-    /// half. Recomputed from the panel body every frame; [`Area::default`] while no
-    /// plugin-store panel is open.
-    pub plugin_store_marketplace_area: Area,
-    /// Cached area of the plugin-store panel's result-list column (set during
-    /// render; spec `catnav` FR-020).
-    ///
-    /// Recomputed from the panel body every frame alongside the navigator;
-    /// [`Area::default`] while no plugin-store panel is open.
-    pub plugin_store_result_area: Area,
-    /// Cached area of the plugin-store panel's search-box clear button (set during
-    /// render; spec `pluginstores` FR-004).
-    ///
-    /// Recomputed from the search box's area every frame and painted at
-    /// the search box's right edge; a left-click inside it clears the search filter.
-    /// [`Area::default`] while no plugin-store panel is open.
-    pub plugin_store_clear_area: Area,
     /// Active connector-catalogue browser, present while the `/connectors claude`
     /// browse panel is open. `None` when no panel is showing.
     ///
@@ -3564,37 +3516,6 @@ pub struct App {
     /// [`App::set_catalogue_manifest_source`], so the enrichment path can be
     /// exercised with no network access (NFR-003).
     pub catalogue_manifest_source: Arc<dyn codemason_connectors::catalogue_enrich::ManifestSource>,
-    /// Cached area of the connector-catalogue panel's left category-navigator
-    /// column (set during render).
-    ///
-    /// Recomputed from the panel body every frame so a terminal resize re-derives
-    /// it; tests and mouse hit-testing read it back to locate the navigator. The
-    /// area is the rows *below* the navigator's reversed-video title band, so a
-    /// click or wheel on the band is inert. Kept in [`Area::default`] while no
-    /// panel is open.
-    pub connector_store_nav_area: Area,
-    /// Cached area of the connector-catalogue panel's marketplace-navigator rows
-    /// in the lower half of the left column (set during render).
-    ///
-    /// Recomputed from the panel body every frame; like
-    /// [`Self::connector_store_nav_area`] it excludes the title band above it.
-    /// Kept in [`Area::default`] while no panel is open.
-    pub connector_store_marketplace_area: Area,
-    /// Cached area of the connector-catalogue panel's result-list column (set
-    /// during render).
-    ///
-    /// Recomputed from the panel body every frame alongside the navigators; kept
-    /// in [`Area::default`] while no panel is open. Anchored on the scrolling
-    /// list *below* the pinned column-heading row, so mouse hit-testing treats a
-    /// click or wheel on the heading as inert.
-    pub connector_store_result_area: Area,
-    /// Cached area of the connector-catalogue panel's search-box clear button (set
-    /// during render).
-    ///
-    /// Recomputed from the search box's area every frame and
-    /// painted at the search box's right edge; a left-click inside it clears the
-    /// search filter. [`Area::default`] while no panel is open.
-    pub connector_store_clear_area: Area,
     /// The `/backend` switcher panel state, present while it is open
     /// (spec `openhands` FR-008). `None` when no panel is showing; while it is
     /// `Some` the panel swallows every keystroke and locks the input field.
@@ -3640,32 +3561,6 @@ pub struct App {
     pub memory_scroll_offset: u16,
     /// Scroll offset for the Telemetry panel (lines from top).
     pub telemetry_scroll_offset: u16,
-    /// Cached area of the messages pane (set during render for mouse hit-testing).
-    pub message_area: Area,
-    /// Cached area of the log panel (set during render for mouse hit-testing).
-    pub log_area: Area,
-    /// Cached area of the profiler panel.
-    pub profile_area: Area,
-    /// Cached area of the TODO panel (set during render for mouse hit-testing).
-    pub tasks_area: Area,
-    /// Cached area of the Memory panel (set during render for mouse hit-testing).
-    pub memory_area: Area,
-    /// Cached area of the Telemetry panel (set during render for mouse hit-testing).
-    pub telemetry_area: Area,
-    /// Cached area of the Context panel (set during render for mouse hit-testing).
-    pub context_panel_area: Area,
-    /// Maximum scroll value for the log pane (set during render).
-    pub log_max_scroll: u16,
-    /// Maximum scroll value for the profile pane (set during render).
-    pub profile_max_scroll: u16,
-    /// Maximum scroll value for the TODO pane (set during render).
-    pub tasks_max_scroll: u16,
-    /// Maximum scroll value for the Memory pane (set during render).
-    pub memory_max_scroll: u16,
-    /// Maximum scroll value for the Telemetry pane (set during render).
-    pub telemetry_max_scroll: u16,
-    /// Maximum scroll value for the Context panel (set during render).
-    pub context_panel_max_scroll: u16,
     /// Scroll offset for the Context panel (lines from top).
     pub context_scroll_offset: u16,
     /// Scroll offset for the active-agents subpanel (lines from top).
@@ -3734,10 +3629,6 @@ pub struct App {
     pub telemetry_content_lines: Vec<String>,
     /// Plain-text lines from the last Context pane render (for copy).
     pub context_content_lines: Vec<String>,
-    /// Cached area of the chat-screen input widget (set during render).
-    pub input_area: Area,
-    /// Cached area of the teams subpanel (frame content geometry, FR-008).
-    pub teams_area: Area,
     /// The painted-rows rectangle inside the Teams table: the bordered
     /// table block's inner area, recorded by the renderer every frame.
     ///
@@ -3747,14 +3638,6 @@ pub struct App {
     /// NFR-011). Reset to the empty rect wherever the frame content area is
     /// reset, so a hidden surface cannot receive a click (FR-057).
     pub teams_rows_area: Area,
-    /// Cached area of the output overlay.
-    pub output_view_area: Area,
-    /// Cached area of the research markdown viewer overlay.
-    pub research_view_area: Area,
-    /// Cached area of the Agents button beside chat input.
-    pub agents_button_area: Area,
-    /// Cached area of the Teams button beside chat input.
-    pub teams_button_area: Area,
     /// Whether the Agents popup window is visible.
     pub show_agents_window: bool,
     /// Whether the Teams popup window is visible.
@@ -4180,10 +4063,6 @@ pub struct App {
     /// `Yes`; `No` / `Esc` (or clicking `No`) dismiss and leave the row
     /// untouched (FR-069).
     pub row_action_confirm: Option<PendingRowAction>,
-    /// Cached area of the destructive row-action confirmation dialog (spec
-    /// `agentui` NFR-010). Set during render so the mouse router can answer
-    /// the dialog with a click; kept in [`Area::default`] while closed.
-    pub row_action_confirm_area: Area,
 
     // -- Research progress (`/research create`) -------------------------------
     /// Live progress trackers for all running/completed `/research create`

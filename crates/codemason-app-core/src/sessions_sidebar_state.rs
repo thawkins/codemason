@@ -38,7 +38,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use crate::geometry::Area;
-use crate::input_event::{Key, KeyInput, Modifiers, MouseButton, MouseInput, MouseKind};
+use crate::input_event::{Key, KeyInput, Modifiers};
 use codemason_agent::team::{MemberStatus, Task, TaskStore, TeamConfig, TeamStatus, TeamStore};
 use codemason_config::ExecutionBackendKind;
 use codemason_storage::{
@@ -124,11 +124,6 @@ pub struct SidebarState {
     pub checkouts: HashMap<String, SessionCheckout>,
     /// Area painted last frame; zero-sized when hidden.
     pub area: Area,
-    /// Whether the right border is being dragged to resize.
-    pub dragging: bool,
-    /// The session whose row the left button went down on; releasing it
-    /// over the `Pinned` heading pins that session.
-    pub drag_session: Option<String>,
     /// The open session context menu, if any (spec SESSIONMENU).
     pub menu: Option<crate::session_menu::SessionMenu>,
     /// The open project `Properties` dialog, if any.
@@ -242,8 +237,6 @@ impl Default for SidebarState {
             hidden: HashSet::new(),
             checkouts: HashMap::new(),
             area: Area::default(),
-            dragging: false,
-            drag_session: None,
             menu: None,
             properties: None,
             selected: BTreeSet::new(),
@@ -1399,25 +1392,6 @@ fn activate_row(app: &mut App, index: usize) {
     }
 }
 
-/// Drops session `id` on the row painted at screen row `row`: on the
-/// `Pinned` heading it pins the session (an already pinned one is left as
-/// is); anywhere else nothing happens.
-fn drop_session(app: &mut App, id: &str, area: Area, row: u16) {
-    let top = area.y + 1;
-    if row < top || row >= area.y + area.height.saturating_sub(1) {
-        return;
-    }
-    let index = app.sidebar.scroll + usize::from(row - top);
-    let on_pinned = matches!(
-        build_rows(app).get(index),
-        Some(SidebarRow::Header { key, .. }) if key == PINNED_KEY
-    );
-    if on_pinned && !app.sidebar.pinned.contains(id) {
-        let result = app.toggle_session_pin(id);
-        report(app, result);
-    }
-}
-
 /// The nearest selectable row to `index`, moving `forward` (down) or back
 /// past [`SidebarRow::Spacer`] rows, and the other way when that runs off
 /// the end.
@@ -1977,8 +1951,7 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
 /// a session row joins or leaves the selection instead. A spacer row, or an
 /// index past the last row, only takes the focus.
 ///
-/// Frontends that hit-test rows themselves (the GUI) call this; the
-/// terminal's [`handle_mouse`] maps a screen row to `index` and calls it.
+/// Frontends that hit-test rows themselves (the GUI) call this.
 ///
 /// # Arguments
 ///
@@ -2031,93 +2004,4 @@ pub fn open_row_menu(app: &mut App, index: usize) -> bool {
         app.sidebar.cursor = index;
     }
     opened
-}
-
-/// Handles a mouse event.
-///
-/// # Arguments
-///
-/// * `app` - the application.
-/// * `event` - the mouse event (after modal overlays had their chance).
-///
-/// # Returns
-///
-/// `true` when the sidebar consumed the event.
-pub fn handle_mouse(app: &mut App, event: MouseInput) -> bool {
-    if crate::project_properties::handle_mouse(app, event) {
-        return true;
-    }
-    if crate::session_menu::handle_mouse(app, event) {
-        return true;
-    }
-    let area = app.sidebar.area;
-    if app.sidebar.dragging {
-        match event.kind {
-            MouseKind::Drag(MouseButton::Left) => {
-                app.sidebar.width = (event.column.saturating_sub(area.x) + 1).max(MIN_WIDTH);
-            }
-            MouseKind::Up(MouseButton::Left) => {
-                app.sidebar.dragging = false;
-                app.sidebar.save(&app.storage);
-            }
-            _ => {}
-        }
-        return true;
-    }
-    let inside = area.width > 0 && area.contains((event.column, event.row));
-    if !inside {
-        match event.kind {
-            MouseKind::Down(_) => unfocus(app),
-            // A drag that ends outside the sidebar drops nothing.
-            MouseKind::Up(MouseButton::Left) => app.sidebar.drag_session = None,
-            _ => {}
-        }
-        return false;
-    }
-    let border_x = area.x + area.width - 1;
-    match event.kind {
-        MouseKind::Down(MouseButton::Left) if event.column == border_x => {
-            app.sidebar.dragging = true;
-        }
-        MouseKind::Down(MouseButton::Left) => {
-            app.sidebar.focused = true;
-            let top = area.y + 1;
-            if event.row >= top && event.row < area.y + area.height - 1 {
-                let index = app.sidebar.scroll + usize::from(event.row - top);
-                let ctrl = event.mods.contains(Modifiers::CTRL);
-                // A plain press on a session row may start dragging it.
-                if !ctrl && let Some(SidebarRow::Session { id, .. }) = build_rows(app).get(index) {
-                    app.sidebar.drag_session = Some(id.clone());
-                }
-                click_row(app, index, ctrl);
-            }
-        }
-        MouseKind::Up(MouseButton::Left) => {
-            if let Some(id) = app.sidebar.drag_session.take() {
-                drop_session(app, &id, area, event.row);
-            }
-        }
-        MouseKind::Down(MouseButton::Right) => {
-            app.sidebar.focused = true;
-            let top = area.y + 1;
-            if event.row >= top && event.row < area.y + area.height - 1 {
-                let index = app.sidebar.scroll + usize::from(event.row - top);
-                if open_menu_for_row(app, index, event.row) {
-                    app.sidebar.cursor = index;
-                }
-            }
-        }
-        MouseKind::ScrollUp => {
-            let rows = build_rows(app);
-            app.sidebar.scroll = app.sidebar.scroll.saturating_sub(1);
-            app.sidebar.cursor = selectable(&rows, app.sidebar.cursor.saturating_sub(1), false);
-        }
-        MouseKind::ScrollDown => {
-            let rows = build_rows(app);
-            let last = rows.len().saturating_sub(1);
-            app.sidebar.cursor = selectable(&rows, (app.sidebar.cursor + 1).min(last), true);
-        }
-        _ => {}
-    }
-    true
 }

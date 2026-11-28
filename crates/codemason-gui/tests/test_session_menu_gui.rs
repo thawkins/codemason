@@ -1,7 +1,7 @@
 //! Session context menu (spec SESSIONMENU, milestone M1).
 //!
 //! Renders the full layout into a `TestBackend`, opens the menu on a sidebar
-//! row with keys or the mouse, and checks the painted menu and the actions it
+//! row with keys, and checks the painted menu and the actions it
 //! dispatches.
 //!
 //! Ported to codemason-gui when the terminal UI was removed: these tests of
@@ -12,20 +12,12 @@
 //! assertions that read the drawn terminal frame were dropped with it.
 
 use crate::term_events::CrosstermAppExt;
-use crate::term_events::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_app_core::app::App;
 use codemason_app_core::session_menu::{MenuAction, MenuTarget};
 
 #[path = "../../codemason-app-core/tests/support/mod.rs"]
 mod support;
-
-const WIDTH: u16 = 120;
-/// Tall enough that the session sidebar still shows every fixture row below
-/// the full-width status band, which now spans the top of the frame and so
-/// costs the sidebar its two rows: at 30 the second session fell off the list.
-const HEIGHT: u16 = 32;
 
 /// An app with the sidebar on and two sessions: `(app, a, b)`, `b` focused.
 async fn app_with_sidebar() -> (App, String, String) {
@@ -55,15 +47,6 @@ fn row_of_session_effects(app: &mut App, id: &str) {
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
-}
-
-fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
-    MouseEvent {
-        kind,
-        column,
-        row,
-        modifiers: KeyModifiers::NONE,
-    }
 }
 
 /// Focuses the sidebar with its cursor on session `id`'s row.
@@ -170,21 +153,6 @@ async fn test_session_menu_shift_f10_opens_and_esc_closes() {
 }
 
 #[tokio::test]
-async fn test_session_menu_not_opened_on_header_rows() {
-    let (mut app, _a, _b) = app_with_sidebar().await;
-    draw_effects(&mut app);
-    app.sidebar.focused = true;
-    app.sidebar.cursor = 0; // `+ New session`
-
-    app.handle_key_event(key(KeyCode::Char('m'))).await;
-    assert!(app.sidebar.menu.is_none());
-
-    // Right-click on the `+ New session` row (screen row 1) opens nothing.
-    app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Right), 5, 1));
-    assert!(app.sidebar.menu.is_none());
-}
-
-#[tokio::test]
 async fn test_session_menu_accelerator_pins_like_p() {
     let (mut app, a, _b) = app_with_sidebar().await;
     put_cursor_on(&mut app, &a);
@@ -238,31 +206,6 @@ async fn test_session_menu_enter_on_archive_archives_background_session() {
     let row = app.storage.get_session(&a).expect("read").expect("row A");
     assert!(row.archived_at.is_some(), "A is archived");
     assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
-}
-
-#[tokio::test]
-async fn test_session_menu_click_outside_closes_without_acting() {
-    let (mut app, a, b) = app_with_sidebar().await;
-    put_cursor_on(&mut app, &a);
-    app.handle_key_event(key(KeyCode::Char('m'))).await;
-    draw_effects(&mut app);
-
-    app.handle_mouse_event(mouse(
-        MouseEventKind::Down(MouseButton::Left),
-        WIDTH - 2,
-        HEIGHT - 2,
-    ));
-
-    assert!(app.sidebar.menu.is_none());
-    assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
-    assert!(
-        app.storage
-            .get_session(&a)
-            .expect("read")
-            .expect("row A")
-            .archived_at
-            .is_none()
-    );
 }
 
 #[tokio::test]

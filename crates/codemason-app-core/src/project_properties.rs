@@ -15,7 +15,7 @@
 //! that cannot run here (no runtime, no remote configured) is greyed out.
 
 use crate::geometry::Area;
-use crate::input_event::{Key, KeyInput, Modifiers, MouseButton, MouseInput, MouseKind};
+use crate::input_event::{Key, KeyInput, Modifiers};
 
 use codemason_agent::project::{MAX_DESCRIPTION_CHARS, parse_model_ref};
 use codemason_config::ExecutionBackendKind;
@@ -84,7 +84,8 @@ pub struct ProjectProperties {
     pub list: Option<usize>,
     /// Why the last save failed, shown at the bottom.
     pub error: Option<String>,
-    /// Area painted last frame, for mouse hit-testing.
+    /// Area painted last frame. Nothing reads it since the terminal mouse
+    /// layer was removed; it stays for the GUI tests that build the struct.
     pub area: Area,
 }
 
@@ -425,27 +426,6 @@ pub fn handle_paste(app: &mut App, text: &str) -> bool {
             .map_or(dialog.description.len(), |(i, _)| i);
         dialog.description.insert_str(at, &pasted);
         dialog.caret += pasted.chars().count();
-    }
-    true
-}
-
-/// Handles a mouse event while the dialog is open: it consumes every event,
-/// and a click outside it closes it.
-///
-/// # Returns
-///
-/// `true` when the dialog is open, `false` otherwise.
-pub fn handle_mouse(app: &mut App, event: MouseInput) -> bool {
-    let Some(dialog) = app.sidebar.properties.as_ref() else {
-        return false;
-    };
-    let area = dialog.area;
-    let inside = event.column >= area.x
-        && event.column < area.x + area.width
-        && event.row >= area.y
-        && event.row < area.y + area.height;
-    if matches!(event.kind, MouseKind::Down(MouseButton::Left)) && !inside {
-        app.sidebar.properties = None;
     }
     true
 }

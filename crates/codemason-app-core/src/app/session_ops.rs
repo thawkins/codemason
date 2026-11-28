@@ -4,7 +4,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, LockResult, MutexGuard};
 
 use crate::context_items::{self, bytes_to_tokens};
-use crate::geometry::Area;
 use crate::palette::PaletteScope;
 
 use codemason_agent::team::{Mailbox, MessageType, TeamStore};
@@ -30,9 +29,8 @@ use crate::app::state::{
     App, ConnectorCatalogueInstallResult, ContextAction, ContextItem, ContextItems,
     ContextMenuState, ContextPartitionSnapshot, FileMenuEntry, FileMenuState, LlmRequestStat,
     LlmStatsSummary, LogEntry, LogLevel, OutputViewState, OutputViewTarget, PluginStoreBrowser,
-    PluginStoreInstallResult, ProviderSetupStep, QueuedInput, ScrollbarDragPane, SelectionPane,
-    StorePane, TextSelection, atomic_config_update, is_image_path, percent_decode_path,
-    save_clipboard_image_to_temp,
+    PluginStoreInstallResult, ProviderSetupStep, QueuedInput, SelectionPane, StorePane,
+    atomic_config_update, is_image_path, percent_decode_path, save_clipboard_image_to_temp,
 };
 
 use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
@@ -3882,62 +3880,19 @@ impl App {
         debug_assert!(self.session.input_cursor <= self.input_len_chars());
     }
 
-    pub(crate) fn pane_area(&self, pane: SelectionPane) -> Area {
-        match pane {
-            SelectionPane::Messages => self.message_area,
-            SelectionPane::Log => self.log_area,
-            SelectionPane::Profile => self.profile_area,
-            SelectionPane::Tasks => self.tasks_area,
-            SelectionPane::Memory => self.memory_area,
-            SelectionPane::Telemetry => self.telemetry_area,
-            SelectionPane::Input => self.input_area,
-            SelectionPane::ContextPanel => self.context_panel_area,
-        }
-    }
-
-    /// Clear any text selection or context menu anchored on a pane whose
-    /// layout area has collapsed to zero (e.g. a side panel that was just
-    /// dismissed by a toggle such as Alt+I). The render pass zeroes the
-    /// `*_area` of hidden panels, but the `text_selection`/`context_menu`
-    /// state may still reference that pane - left stale, the next
-    /// [`Self::assert_ui_invariants`] call would panic. This self-heals
-    /// that state whenever input arrives.
+    /// Drop any text selection and any open context menu when a key arrives.
+    ///
+    /// No frontend keeps the selection or the menu across a key press: the
+    /// GUI opens its context menu on a right click and closes it by sending
+    /// Esc, so every key press ends both.
     ///
     /// # Returns
     ///
     /// `true` when an open context menu was dropped, so the caller can treat
     /// the key that triggered the prune as aimed at that menu.
     pub(crate) fn prune_stale_selection(&mut self) -> bool {
-        if let Some(sel) = &self.text_selection {
-            if self.pane_area(sel.pane).area() == 0 {
-                self.text_selection = None;
-            }
-        }
-        if let Some(menu) = &self.context_menu {
-            if self.pane_area(menu.pane).area() == 0 {
-                self.context_menu = None;
-                return true;
-            }
-        }
-        false
-    }
-
-    pub(crate) fn assert_ui_invariants(&self) {
-        self.assert_input_cursor_invariant();
-        if let Some(sel) = &self.text_selection {
-            debug_assert!(
-                self.pane_area(sel.pane).area() > 0,
-                "selection pane {:?} has no active area",
-                sel.pane
-            );
-        }
-        if let Some(menu) = &self.context_menu {
-            debug_assert!(
-                self.pane_area(menu.pane).area() > 0,
-                "context menu pane {:?} has no active area",
-                menu.pane
-            );
-        }
+        self.text_selection = None;
+        self.context_menu.take().is_some()
     }
 
     #[allow(unused_variables)]
@@ -4199,50 +4154,6 @@ impl App {
         self.assert_input_cursor_invariant();
     }
 
-    pub(crate) fn input_selection_char_range(&self, sel: &TextSelection) -> Option<(usize, usize)> {
-        if !matches!(sel.pane, SelectionPane::Input) {
-            return None;
-        }
-        let area = self.input_area;
-        if area.width < 2 || area.height < 2 {
-            return None;
-        }
-        let inner_x = area.x + 1;
-        let inner_y = area.y + 1;
-        let inner_w = area.width.saturating_sub(2).max(1) as usize;
-        let ((start_col, start_row), (end_col, end_row)) = sel.normalized();
-        let start_disp = start_row.saturating_sub(inner_y) as usize * inner_w
-            + start_col.saturating_sub(inner_x) as usize;
-        let end_disp_exclusive = end_row.saturating_sub(inner_y) as usize * inner_w
-            + end_col.saturating_sub(inner_x) as usize
-            + 1;
-        // The prompt prefix widens by two columns while the queue counter is
-        // shown, so selection columns only line up with the input text when the
-        // counter width is subtracted too (spec `inputqueue` NFR-002, FR-020).
-        let prefix_len = crate::input_prompt::input_prompt_prefix_len(self.input_queue_len());
-        let display_len = self.input_len_chars() + prefix_len;
-        let start_disp = start_disp.min(display_len);
-        let end_disp_exclusive = end_disp_exclusive.min(display_len);
-        if end_disp_exclusive <= start_disp {
-            return None;
-        }
-        let start_input = start_disp
-            .saturating_sub(prefix_len)
-            .min(self.input_len_chars());
-        let end_input = end_disp_exclusive
-            .saturating_sub(prefix_len)
-            .min(self.input_len_chars());
-        if end_input <= start_input {
-            None
-        } else {
-            Some((start_input, end_input))
-        }
-    }
-
-    pub(crate) fn active_input_widget_area(&self) -> Area {
-        self.input_area
-    }
-
     /// Return the byte offset in `self.input` corresponding to the current
     /// cursor character index.
     pub(crate) fn cursor_byte_pos(&self) -> usize {
@@ -4469,7 +4380,7 @@ impl App {
     }
 
     /// Insert pasted text at the cursor, stripping `\r` and replacing any
-    /// active keyboard or mouse selection.
+    /// active keyboard selection.
     pub fn handle_paste_text(&mut self, text: &str) {
         // The project `Properties` dialog takes the paste; the chat draft
         // behind it is left alone.
@@ -4481,13 +4392,8 @@ impl App {
             return;
         }
 
-        // Replace a mouse-driven selection first.
-        if let Some(sel) = self.text_selection.clone() {
-            if let Some((start, end)) = self.input_selection_char_range(&sel) {
-                self.remove_input_char_range(start, end);
-            }
-            self.text_selection = None;
-        }
+        // A paste ends any text selection.
+        self.text_selection = None;
 
         // Replace the keyboard-driven selection, if any.
         if let Some((start, end)) = self.kb_selection_char_range() {
@@ -5559,92 +5465,6 @@ impl App {
             .copied()
     }
 
-    /// Map a screen coordinate to the side-panel pane it lands in.
-    ///
-    /// Returns the [`SelectionPane`] (Messages / Profile / Log / Todo /
-    /// Memory / Input) whose cached area contains `(col, row)`, or `None`
-    /// when the coordinate is outside every active pane. Side-panel panes
-    /// (Profile / Log / Todo / Memory) are only reported when their
-    /// corresponding `show_*` flag is true, so hidden panels never win
-    /// hit-testing even if their cached rect is stale. This is the single
-    /// mouse hit-testing entry point used by `handle_mouse` for
-    /// left-click selection start, right-click context-menu open, and
-    /// scrollbar-gutter detection (FR-013).
-    pub fn pane_at(&self, col: u16, row: u16) -> Option<SelectionPane> {
-        let pos = (col, row);
-        if self.message_area.area() > 0 && self.message_area.contains(pos) {
-            Some(SelectionPane::Messages)
-        } else if self.show_profile
-            && self.profile_area.area() > 0
-            && self.profile_area.contains(pos)
-        {
-            Some(SelectionPane::Profile)
-        } else if self.show_log && self.log_area.area() > 0 && self.log_area.contains(pos) {
-            Some(SelectionPane::Log)
-        } else if self.show_tasks_panel
-            && self.tasks_area.area() > 0
-            && self.tasks_area.contains(pos)
-        {
-            Some(SelectionPane::Tasks)
-        } else if self.show_memory && self.memory_area.area() > 0 && self.memory_area.contains(pos)
-        {
-            Some(SelectionPane::Memory)
-        } else if self.show_telemetry
-            && self.telemetry_area.area() > 0
-            && self.telemetry_area.contains(pos)
-        {
-            Some(SelectionPane::Telemetry)
-        } else if self.show_context_panel
-            && self.context_panel_area.area() > 0
-            && self.context_panel_area.contains(pos)
-        {
-            Some(SelectionPane::ContextPanel)
-        } else if self.input_area.area() > 0 && self.input_area.contains(pos) {
-            Some(SelectionPane::Input)
-        } else {
-            None
-        }
-    }
-
-    /// Extract a text selection spanning `[start_col, start_row]` to
-    /// `[end_col, end_row]` from `lines`, which are positioned at the inner
-    /// origin `(inner_x, inner_y)`. Joins multi-line selections with `\n`.
-    pub fn extract_text_from_lines(
-        lines: &[String],
-        inner_x: u16,
-        inner_y: u16,
-        start_col: u16,
-        start_row: u16,
-        end_col: u16,
-        end_row: u16,
-    ) -> String {
-        let mut result = String::new();
-        for screen_row in start_row..=end_row {
-            let line_idx = screen_row.saturating_sub(inner_y) as usize;
-            let line = lines.get(line_idx).map(|s| s.as_str()).unwrap_or("");
-            let line_start = if screen_row == start_row {
-                start_col.saturating_sub(inner_x) as usize
-            } else {
-                0
-            };
-            let line_end = if screen_row == end_row {
-                end_col.saturating_sub(inner_x) as usize + 1
-            } else {
-                line.chars().count()
-            };
-            let line_char_count = line.chars().count();
-            let start = line_start.min(line_char_count);
-            let end = line_end.min(line_char_count);
-            if start < end {
-                result.extend(line.chars().skip(start).take(end - start));
-            }
-            if screen_row < end_row {
-                result.push('\n');
-            }
-        }
-        result
-    }
-
     pub(crate) fn set_clipboard(text: &str) {
         crate::clipboard::set_clipboard_text(text);
     }
@@ -6019,29 +5839,18 @@ impl App {
         self.input_edited(end);
     }
 
-    /// Execute a context-menu action (copy/cut/paste/etc.) against the current
-    /// text selection, dismissing the menu afterwards.
+    /// Execute a context-menu action (paste, copy as Markdown, quote in
+    /// reply), dismissing the menu first.
     pub fn execute_context_action(&mut self, action: ContextAction) {
         let pane = self.context_menu.as_ref().map(|m| m.pane);
-        let selection = self.text_selection.clone();
         let message = self.context_menu_message.take();
         self.context_menu = None;
 
         match action {
-            ContextAction::Copy => {
-                self.copy_selection(false);
-            }
-            ContextAction::Cut => {
-                // Copy selected text then remove only the selected span in input pane.
-                self.copy_selection(true);
-                if matches!(pane, Some(SelectionPane::Input)) {
-                    if let Some(sel) = selection.as_ref()
-                        && let Some((start, end)) = self.input_selection_char_range(sel)
-                    {
-                        self.remove_input_char_range(start, end);
-                    }
-                }
-            }
+            // The frontend owns the selection these act on: the GUI hands its
+            // prompt editor (or transcript) the matching copy or cut itself,
+            // so app-core only closes the menu.
+            ContextAction::Copy | ContextAction::Cut => {}
             ContextAction::Paste => {
                 if matches!(
                     self.provider_setup,
@@ -6067,74 +5876,6 @@ impl App {
                     self.quote_in_reply(&text);
                 }
             }
-        }
-    }
-
-    pub(crate) fn apply_scrollbar_drag(&mut self, mouse_y: u16, pane: ScrollbarDragPane) {
-        let (area, max_scroll) = match pane {
-            ScrollbarDragPane::Messages => (self.message_area, self.session.message_max_scroll),
-            ScrollbarDragPane::Log => (self.log_area, self.log_max_scroll),
-            ScrollbarDragPane::Profile => (self.profile_area, self.profile_max_scroll),
-            ScrollbarDragPane::Tasks => (self.tasks_area, self.tasks_max_scroll),
-            ScrollbarDragPane::Memory => (self.memory_area, self.memory_max_scroll),
-            ScrollbarDragPane::Telemetry => (self.telemetry_area, self.telemetry_max_scroll),
-            ScrollbarDragPane::ContextPanel => {
-                (self.context_panel_area, self.context_panel_max_scroll)
-            }
-            ScrollbarDragPane::AgentsWindow => {
-                (self.active_agents_area, self.active_agents_max_scroll)
-            }
-            ScrollbarDragPane::TeamsWindow => (self.teams_area, self.teams_max_scroll),
-        };
-        if area.height <= 1 || max_scroll == 0 {
-            return;
-        }
-
-        // Clamp mouse_y to the pane area
-        let y = mouse_y.clamp(area.y, area.bottom().saturating_sub(1));
-        let relative = y.saturating_sub(area.y) as f32;
-        let track_height = (area.height.saturating_sub(1)) as f32;
-        let fraction = (relative / track_height).clamp(0.0, 1.0);
-
-        // fraction 0.0 = top of scrollbar track, 1.0 = bottom.
-        // Messages, Log, Profile, and Tasks use "lines from bottom"
-        // semantics (scroll_offset = 0 -> bottom of content, max_scroll
-        // -> top; render_tasks_panel maps the stored offset via
-        // max_scroll - scroll), so dragging to the top of the track must
-        // produce offset = max_scroll: offset = (1.0 - fraction) *
-        // max_scroll.  Memory and Telemetry use "lines from top"
-        // semantics (scroll_offset = 0 -> top of content, max_scroll ->
-        // bottom), so dragging to the top must produce offset = 0 and
-        // dragging to the bottom must produce offset = max_scroll:
-        // offset = fraction * max_scroll.  Using a single formula for all
-        // panels inverts the drag direction for one of the two families,
-        // which is the erratic-scrollbar bug.
-        let offset = match pane {
-            ScrollbarDragPane::Messages
-            | ScrollbarDragPane::Log
-            | ScrollbarDragPane::Profile
-            | ScrollbarDragPane::Tasks => ((1.0 - fraction) * max_scroll as f32).round() as u16,
-            ScrollbarDragPane::Memory
-            | ScrollbarDragPane::Telemetry
-            | ScrollbarDragPane::ContextPanel
-            // The popup tables store "lines from top" like the memory family:
-            // offset 0 = top of the list (FR-059).
-            | ScrollbarDragPane::AgentsWindow
-            | ScrollbarDragPane::TeamsWindow => (fraction * max_scroll as f32).round() as u16,
-        };
-
-        match pane {
-            ScrollbarDragPane::Messages => self.session.scroll_offset = offset.min(max_scroll),
-            ScrollbarDragPane::Log => self.log_scroll_offset = offset.min(max_scroll),
-            ScrollbarDragPane::Profile => self.profile_scroll_offset = offset.min(max_scroll),
-            ScrollbarDragPane::Tasks => self.tasks_scroll_offset = offset.min(max_scroll),
-            ScrollbarDragPane::Memory => self.memory_scroll_offset = offset.min(max_scroll),
-            ScrollbarDragPane::Telemetry => self.telemetry_scroll_offset = offset.min(max_scroll),
-            ScrollbarDragPane::ContextPanel => self.context_scroll_offset = offset.min(max_scroll),
-            ScrollbarDragPane::AgentsWindow => {
-                self.active_agents_scroll_offset = offset.min(max_scroll)
-            }
-            ScrollbarDragPane::TeamsWindow => self.teams_scroll_offset = offset.min(max_scroll),
         }
     }
 

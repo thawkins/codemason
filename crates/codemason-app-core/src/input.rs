@@ -1555,11 +1555,9 @@ fn prompt_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
 
 /// Handle key events inside the provider setup dialog.
 ///
-/// `pub(crate)` so the mouse router can drive the same cursor movement from a
-/// wheel notch: every list-bearing setup selector (provider, model, router
-/// model, Azure resource, thinking level, agent, router panes) then scrolls
-/// through exactly one code path, so the wheel and `Up`/`Down` can never
-/// disagree about the cursor or the clamped window.
+/// Every list-bearing setup selector (provider, model, router model, Azure
+/// resource, thinking level, agent, router panes) scrolls through this one
+/// code path.
 pub(crate) fn handle_provider_setup_key(app: &mut App, key: KeyInput) {
     // Escape always closes non-router setup dialogs. Router dialogs handle Esc
     // internally so that the model picker can cancel back to the cluster panel

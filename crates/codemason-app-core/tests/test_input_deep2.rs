@@ -4,8 +4,8 @@
 //! `test_router_setup.rs`, ...) do not exercise.
 //!
 //! This file drives the real public dispatch entry points only -
-//! `codemason_app_core::input::handle_key`, `App::handle_key_event`,
-//! `App::handle_mouse_event` and `App::handle_config_save_picker_key` - and
+//! `codemason_app_core::input::handle_key`, `App::handle_key_event` and
+//! `App::handle_config_save_picker_key` - and
 //! constructs `crossterm::event` values directly. No production logic is
 //! touched and no network or real TTY is used.
 //!
@@ -16,23 +16,16 @@
 //!     / `ShowProviderConfig` / `ResetProvider` / `GitLabSetup` /
 //!     `GitLabValidating` / `TelemetrySetup` / `LoadingModels`),
 //!   * the router-save / forcecleanup / rollback confirmation modals,
-//!   * the `mcp_discover` and `plugins_list` panel key routing,
-//!   * connector-catalogue + plugin-store mouse wheel routing,
-//!   * provider-setup / input-pane right-click context-menu construction,
-//!   * side-panel scrollbar drag hit-testing and the drag/up arms.
+//!   * the `mcp_discover` and `plugins_list` panel key routing.
 
 mod support;
 
-use crate::term_events::CrosstermAppExt;
-use crate::term_events::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
-use codemason_app_core::geometry::Area;
+use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::term_events::handle_key;
 use codemason_app_core::app::{
     ConfiguredProvider, ModelPickerEntry, PendingForceCleanup, PlanApprovalState,
-    ProviderSetupStep, ProviderSource, RollbackOfferState, SelectionPane,
+    ProviderSetupStep, ProviderSource, RollbackOfferState,
 };
 use codemason_app_core::input::InputAction;
 use codemason_app_core::input_field::InputField;
@@ -41,15 +34,6 @@ use codemason_llm::providers::router_config::RouterConfig;
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
-}
-
-const fn mouse(kind: MouseEventKind, col: u16, row: u16) -> MouseEvent {
-    MouseEvent {
-        kind,
-        column: col,
-        row,
-        modifiers: KeyModifiers::empty(),
-    }
 }
 
 fn model_entry(id: &str, thinking: Vec<codemason_types::ThinkingLevel>) -> ModelPickerEntry {
@@ -1064,99 +1048,6 @@ async fn loading_models_esc_closes_other_keeps() {
     ));
     assert!(handle_key(&mut app, key(KeyCode::Esc)).await.is_none());
     assert!(app.provider_setup.is_none());
-}
-
-// ===========================================================================
-// input_handler: connector-catalogue + plugin-store mouse wheel routing
-// ===========================================================================
-
-// ===========================================================================
-// input_handler: right-click context-menu construction in the input pane
-// ===========================================================================
-
-#[test]
-fn right_click_in_input_pane_builds_context_menu() {
-    let mut app = support::make_app();
-    app.input_area = Area::new(0, 40, 80, 3);
-    // A right-click inside the input pane opens a context menu with Cut/Copy/Paste.
-    app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Right), 5, 41));
-    let menu = app.context_menu.as_ref().expect("context menu opened");
-    assert_eq!(menu.pane, SelectionPane::Input);
-    assert_eq!(menu.items.len(), 3);
-}
-
-#[test]
-fn right_click_with_provider_setup_input_enables_paste() {
-    let mut app = support::make_app();
-    app.input_area = Area::new(0, 40, 80, 3);
-    app.provider_setup = Some(enter_key("anthropic", "k"));
-    app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Right), 5, 41));
-    let menu = app.context_menu.as_ref().expect("context menu opened");
-    // With a provider-setup input active, Paste is enabled regardless of clipboard.
-    let paste = menu
-        .items
-        .iter()
-        .find(|(a, _)| matches!(a, codemason_app_core::app::ContextAction::Paste))
-        .expect("paste row");
-    assert!(
-        paste.1,
-        "paste is enabled while a provider-setup input is active"
-    );
-}
-
-#[test]
-fn right_click_outside_any_pane_leaves_no_menu() {
-    let mut app = support::make_app();
-    // No pane areas set -> pane_at returns None.
-    app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Right), 5, 5));
-    assert!(app.context_menu.is_none());
-}
-
-// ===========================================================================
-// input_handler: side-panel scrollbar drag hit-testing (drag + up arms)
-// ===========================================================================
-
-#[test]
-fn messages_scrollbar_gutter_click_starts_a_drag() {
-    let mut app = support::make_app();
-    app.message_area = Area::new(0, 1, 80, 20);
-    app.session.message_max_scroll = 100;
-    app.session.scroll_offset = 40;
-    // Click the rightmost column (scrollbar gutter) inside the messages pane.
-    app.handle_mouse_event(mouse(
-        MouseEventKind::Down(MouseButton::Left),
-        app.message_area.right() - 1,
-        5,
-    ));
-    assert!(app.scrollbar_drag.is_some(), "gutter click starts a drag");
-}
-
-#[test]
-fn tasks_panel_scrollbar_gutter_click_starts_a_drag() {
-    let mut app = support::make_app();
-    app.show_tasks_panel = true;
-    app.tasks_area = Area::new(60, 1, 20, 20);
-    app.tasks_max_scroll = 100;
-    app.handle_mouse_event(mouse(
-        MouseEventKind::Down(MouseButton::Left),
-        app.tasks_area.right() - 1,
-        5,
-    ));
-    assert!(app.scrollbar_drag.is_some());
-}
-
-#[test]
-fn memory_panel_scrollbar_gutter_click_starts_a_drag() {
-    let mut app = support::make_app();
-    app.show_memory = true;
-    app.memory_area = Area::new(60, 1, 20, 20);
-    app.memory_max_scroll = 100;
-    app.handle_mouse_event(mouse(
-        MouseEventKind::Down(MouseButton::Left),
-        app.memory_area.right() - 1,
-        5,
-    ));
-    assert!(app.scrollbar_drag.is_some());
 }
 
 /// Toggling the protocol follows a default OTLP port (4318 HTTP / 4317 gRPC)

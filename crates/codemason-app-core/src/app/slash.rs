@@ -4326,7 +4326,7 @@ Usage: `/telemetry help|on|off|setup|counters|logs [<level>]`",
         self.slash_menu = None;
         self.session.scroll_offset = 0;
         self.session.force_new_message = true;
-        self.assert_ui_invariants();
+        self.assert_input_cursor_invariant();
 
         // Split into command and optional argument text.
         let (cmd, args) = stripped
@@ -4692,7 +4692,7 @@ Usage: `/telemetry help|on|off|setup|counters|logs [<level>]`",
                 }
             }
         }
-        self.assert_ui_invariants();
+        self.assert_input_cursor_invariant();
     }
 
     /// Run the `/about` slash command.

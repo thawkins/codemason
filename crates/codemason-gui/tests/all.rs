@@ -283,8 +283,6 @@ mod test_misc_modules_deep_gui;
 mod test_output_view_footer_gui;
 #[path = "test_plugin_store_category_acceptance_gui.rs"]
 mod test_plugin_store_category_acceptance_gui;
-#[path = "test_plugin_store_category_mouse_gui.rs"]
-mod test_plugin_store_category_mouse_gui;
 #[path = "test_plugin_store_failure_gui.rs"]
 mod test_plugin_store_failure_gui;
 #[path = "test_plugins_list_panel_gui.rs"]

@@ -5,8 +5,7 @@
 //! (FR-069), the render that paints the title/target and caches the three
 //! hit-rect areas (NFR-010), the keyboard answer path (`Enter` selects the
 //! highlighted option, `Esc` dismisses, every other key is swallowed so
-//! nothing reaches the input buffer), the mouse answer path (a click on the
-//! painted `[ Yes ]` / `[ No ]` span answers that option), the destructive
+//! nothing reaches the input buffer), the destructive
 //! trigger points routing through the dialog (sub-agent Shift+K with the
 //! documented task id and agent name; background `[x]` cancel; teammate
 //! `[stop]` suspend with the direct resume exemption, FR-040; teammate `[x]`
@@ -14,9 +13,7 @@
 //! that mutates nothing (FR-069), and the redraw flag every mutating path
 //! sets (NFR-005).
 //!
-//! The keyboard-only confirmations mirror `test_stop_confirm_dialog.rs` and
-//! the mouse cases drive the real `App::handle_mouse_event` router with the
-//! rects the renderer records.
+//! The keyboard-only confirmations mirror `test_stop_confirm_dialog.rs`.
 //!
 //! Ported to codemason-gui when the terminal UI was removed: these tests of
 //! the original `crates/codemason-tui/tests/test_row_action_confirm.rs` check App state that
@@ -29,9 +26,7 @@
 mod support;
 
 use crate::term_events::CrosstermAppExt;
-use crate::term_events::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 
 use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 use codemason_agent::team::{MemberStatus, TeamConfig, TeamMember};
@@ -48,16 +43,6 @@ const TEAM_NAME: &str = "row-action-confirm";
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
     KeyEvent::new(code, modifiers)
-}
-
-/// A left-button press at `(col, row)`.
-const fn click(col: u16, row: u16) -> MouseEvent {
-    MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: col,
-        row,
-        modifiers: KeyModifiers::empty(),
-    }
 }
 
 /// A live sub-agent task.
@@ -129,35 +114,6 @@ fn app_with_team(app_status: MemberStatus) -> App {
 // ---------------------------------------------------------------------------
 // Keyboard answering (FR-069, NFR-005)
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Mouse answering (T-009: "with keyboard and mouse answering")
-// ---------------------------------------------------------------------------
-
-/// With the dialog open a click that lands outside it is swallowed so nothing
-/// on the surface beneath it reacts (FR-070: the modal owns the mouse).
-#[tokio::test]
-async fn mouse_click_outside_the_dialog_is_swallowed() {
-    let mut app = app_with_team(MemberStatus::Working);
-    app.open_row_action(RowAction::ShutdownTeammate {
-        team_name: String::new(),
-        agent_id: "tm-001".to_string(),
-        name: "reviewer".to_string(),
-    });
-    render(&mut app);
-    let area = app.row_action_confirm_area;
-    app.status = "sentinel".to_string();
-
-    // The input-area left edge is far from the centred dialog at a
-    // 120-column terminal.
-    app.handle_mouse_event(click(2, 43));
-
-    assert!(
-        app.row_action_confirm_open(),
-        "a click outside the dialog (area {area:?}) must not alter it"
-    );
-    assert_eq!(app.status, "sentinel", "nothing beneath reacts (FR-070)");
-}
 
 // ---------------------------------------------------------------------------
 // Destructive trigger points route through the dialog
@@ -344,8 +300,7 @@ async fn shared_yes_no_dialog_footer_states_the_outcomes() {
         "precondition: selecting Clear on a non-empty queue arms the dialog"
     );
 
-    // Paint the dialog first: its cached area is only known after a render.
+    // Paint the dialog first.
     render(&mut app);
-    let _area = app.queue_clear_confirm_area;
     crate::frame::publish(&mut app);
 }
