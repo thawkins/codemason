@@ -516,8 +516,10 @@ async fn test_task_get_in_progress_status() {
 /// `TaskGet` should be registered in the extended registry.
 #[test]
 fn test_task_get_registered() {
-    let registry = codemason_tools_extended::create_extended_registry();
-    assert!(registry.contains("TaskGet"), "TaskGet should be registered");
+    assert!(
+        crate::extended_tool("TaskGet").is_some(),
+        "TaskGet should be registered"
+    );
 }
 
 // -- Empty session ---------------------------------------------------

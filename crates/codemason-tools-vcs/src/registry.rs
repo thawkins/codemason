@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::ToolRegistry;
+use crate::Tool;
 use crate::git::{
     GitAddTool, GitBranchTool, GitCheckoutTool, GitCherryPickTool, GitCloneTool, GitCommitTool,
     GitDiffTool, GitFetchTool, GitLogTool, GitMergeTool, GitPullTool, GitPushTool, GitRemoteTool,
@@ -21,19 +21,21 @@ use crate::gitlab::{
     GitLabMergeMrTool, GitLabRetryJobTool, GitLabRetryPipelineTool,
 };
 
-/// Register each listed tool type on `$registry` as an `Arc<dyn Tool>`.
-macro_rules! register_tools {
-    ($registry:expr; $($tool:path),+ $(,)?) => {
-        $( $registry.register(Arc::new($tool)); )+
+/// Build a `Vec<Arc<dyn Tool>>` holding one instance of each listed tool type.
+macro_rules! tool_list {
+    ($($tool:path),+ $(,)?) => {
+        vec![$( Arc::new($tool) as Arc<dyn Tool> ),+]
     };
 }
 
-/// Create a registry with all extracted VCS tools registered.
+/// Build the list of all extracted VCS tools, in registration order.
+///
+/// # Returns
+///
+/// One `Arc<dyn Tool>` per VCS tool; tool names are unique.
 #[must_use]
-pub fn create_vcs_registry() -> ToolRegistry {
-    let registry = ToolRegistry::new();
-
-    register_tools! { registry;
+pub fn create_vcs_registry() -> Vec<Arc<dyn Tool>> {
+    tool_list! {
         GitHubListIssuesTool,
         GitHubGetIssueTool,
         GitHubCreateIssueTool,
@@ -87,6 +89,4 @@ pub fn create_vcs_registry() -> ToolRegistry {
         GitLabRetryPipelineTool,
         GitLabCancelPipelineTool,
     }
-
-    registry
 }

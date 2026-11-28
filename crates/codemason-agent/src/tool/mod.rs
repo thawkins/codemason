@@ -960,10 +960,12 @@ impl Tool for LegacyMultiEditAlias {
 
 fn register_extracted_core_tools(registry: &ToolRegistry) {
     let extracted = codemason_tools_core::create_core_registry();
-    for name in extracted.list() {
-        if let Some(tool) = extracted.get(&name) {
-            registry.register(Arc::new(ExtractedCoreToolAdapter::new(tool)));
-        }
+    let multi_edit = extracted
+        .iter()
+        .find(|tool| tool.name() == "multi_edit")
+        .cloned();
+    for tool in extracted {
+        registry.register(Arc::new(ExtractedCoreToolAdapter::new(tool)));
     }
     // editrenewal FR-012 - legacy `multiedit` alias for the renamed
     // `multi_edit` tool. The alias forwards calls to the same core
@@ -971,7 +973,7 @@ fn register_extracted_core_tools(registry: &ToolRegistry) {
     // legacy parameter names (path/old_str/new_str -> file_path/old_string/
     // new_string) so existing agent prompts keep working during the
     // deprecation window.
-    if let Some(multi_edit) = extracted.get("multi_edit") {
+    if let Some(multi_edit) = multi_edit {
         registry.register(Arc::new(LegacyMultiEditAlias::new(multi_edit)));
     }
 }
@@ -1373,11 +1375,8 @@ impl Tool for ExtractedExtendedToolAdapter {
 }
 
 fn register_extracted_extended_tools(registry: &ToolRegistry) {
-    let extracted = codemason_tools_extended::create_extended_registry();
-    for name in extracted.definitions().into_iter().map(|tool| tool.name) {
-        if let Some(tool) = extracted.get(&name) {
-            registry.register(Arc::new(ExtractedExtendedToolAdapter::new(tool)));
-        }
+    for tool in codemason_tools_extended::create_extended_registry() {
+        registry.register(Arc::new(ExtractedExtendedToolAdapter::new(tool)));
     }
 }
 
@@ -1501,11 +1500,8 @@ impl Tool for ExtractedVcsToolAdapter {
 }
 
 fn register_extracted_vcs_tools(registry: &ToolRegistry) {
-    let extracted = codemason_tools_vcs::registry::create_vcs_registry();
-    for name in extracted.list() {
-        if let Some(tool) = extracted.get(&name) {
-            registry.register(Arc::new(ExtractedVcsToolAdapter::new(tool)));
-        }
+    for tool in codemason_tools_vcs::registry::create_vcs_registry() {
+        registry.register(Arc::new(ExtractedVcsToolAdapter::new(tool)));
     }
 }
 

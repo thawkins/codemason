@@ -30,12 +30,10 @@ pub mod websearch;
 
 use anyhow::Result;
 use codemason_types::event::EventBus;
-use codemason_types::llm::ToolDefinition;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 /// Compatibility re-export for moved tools that still reference `crate::event`.
 pub mod event {
@@ -348,120 +346,57 @@ pub trait Tool: Send + Sync {
 
 pub use codemason_tools_core::check_path_within_root;
 
-/// Tool registry for managing available tools by name.
-pub struct ToolRegistry {
-    tools: RwLock<HashMap<String, Arc<dyn Tool>>>,
-}
-
-impl ToolRegistry {
-    /// Create an empty tool registry.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            tools: RwLock::new(HashMap::new()),
-        }
-    }
-
-    /// Register a tool, replacing any existing tool with the same name.
-    pub fn register(&self, tool: Arc<dyn Tool>) {
-        self.tools
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(tool.name().to_string(), tool);
-    }
-
-    /// Fetch a registered tool by name.
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        self.tools
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(name)
-            .cloned()
-    }
-
-    /// Return whether a tool with the given name is registered.
-    #[must_use]
-    pub fn contains(&self, name: &str) -> bool {
-        self.tools
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(name)
-    }
-
-    /// Return the definitions of all registered tools.
-    #[must_use]
-    pub fn definitions(&self) -> Vec<ToolDefinition> {
-        let tools = self
-            .tools
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut defs: Vec<ToolDefinition> = tools
-            .values()
-            .map(|tool| ToolDefinition {
-                name: tool.name().to_string(),
-                description: tool.description().to_string(),
-                parameters: tool.parameters_schema(),
-            })
-            .collect();
-        defs.sort_by(|a, b| a.name.cmp(&b.name));
-        defs
-    }
-}
-
-impl Default for ToolRegistry {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Create a registry with all extracted Milestone 5 tools registered.
+/// Build the list of all extracted Milestone 5 tools, in registration order.
+///
+/// # Returns
+///
+/// One `Arc<dyn Tool>` per tool; tool names are unique. `mf_screenshot` is
+/// included only when a headless browser engine is present.
 #[must_use]
-pub fn create_extended_registry() -> ToolRegistry {
-    let registry = ToolRegistry::new();
-
-    registry.register(Arc::new(pdf_read::PdfReadTool));
-    registry.register(Arc::new(pdf_write::PdfWriteTool));
-    registry.register(Arc::new(webfetch::WebFetchTool));
-    registry.register(Arc::new(websearch::WebSearchTool));
-    registry.register(Arc::new(http_request::HttpRequestTool));
-    // todo2tasks T-011: register all four task tools (FR-011, FR-017).
-    // TaskGetTool (T-009, FR-011, FR-014) and TaskListTool (T-010,
-    // FR-011, FR-015) are read-only; TaskCreateTool (T-007) and
-    // TaskUpdateTool (T-008/T-017) are write tools. All four use the
-    // "task" permission category and are hardwired auto-approve.
-    registry.register(Arc::new(task::TaskCreateTool));
-    registry.register(Arc::new(task::TaskUpdateTool));
-    registry.register(Arc::new(task::TaskGetTool));
-    registry.register(Arc::new(task::TaskListTool));
-    registry.register(Arc::new(codeindex_search::CodeIndexSearchTool));
-    registry.register(Arc::new(codeindex_status::CodeIndexStatusTool));
-    registry.register(Arc::new(codeindex_symbols::CodeIndexSymbolsTool));
-    registry.register(Arc::new(codeindex_references::CodeIndexReferencesTool));
-    registry.register(Arc::new(codeindex_dependencies::CodeIndexDependenciesTool));
-    registry.register(Arc::new(codeindex_reindex::CodeIndexReindexTool));
-    // graphCI T-015: codeindex_godnodes tool (FR-014, FR-017).
-    registry.register(Arc::new(codeindex_godnodes::CodeIndexGodnodesTool));
-    // graphCI T-013: codeindex_path tool (FR-012, FR-017).
-    registry.register(Arc::new(codeindex_path::CodeIndexPathTool));
-    // graphCI T-012: codeindex_explain tool (FR-011, FR-017).
-    registry.register(Arc::new(codeindex_explain::CodeIndexExplainTool));
-    // graphCI T-014: codeindex_communities tool (FR-013, FR-017).
-    registry.register(Arc::new(codeindex_communities::CodeIndexCommunitiesTool));
-
-    // MasterFetch tools (FR-020)
-    registry.register(Arc::new(masterfetch::tools::fetch::MfFetchTool));
-    registry.register(Arc::new(masterfetch::tools::crawl_tool::MfCrawlTool));
-    registry.register(Arc::new(masterfetch::tools::search_tool::MfSearchTool));
+pub fn create_extended_registry() -> Vec<Arc<dyn Tool>> {
+    let mut tools: Vec<Arc<dyn Tool>> = vec![
+        Arc::new(pdf_read::PdfReadTool),
+        Arc::new(pdf_write::PdfWriteTool),
+        Arc::new(webfetch::WebFetchTool),
+        Arc::new(websearch::WebSearchTool),
+        Arc::new(http_request::HttpRequestTool),
+        // todo2tasks T-011: register all four task tools (FR-011, FR-017).
+        // TaskGetTool (T-009, FR-011, FR-014) and TaskListTool (T-010,
+        // FR-011, FR-015) are read-only; TaskCreateTool (T-007) and
+        // TaskUpdateTool (T-008/T-017) are write tools. All four use the
+        // "task" permission category and are hardwired auto-approve.
+        Arc::new(task::TaskCreateTool),
+        Arc::new(task::TaskUpdateTool),
+        Arc::new(task::TaskGetTool),
+        Arc::new(task::TaskListTool),
+        Arc::new(codeindex_search::CodeIndexSearchTool),
+        Arc::new(codeindex_status::CodeIndexStatusTool),
+        Arc::new(codeindex_symbols::CodeIndexSymbolsTool),
+        Arc::new(codeindex_references::CodeIndexReferencesTool),
+        Arc::new(codeindex_dependencies::CodeIndexDependenciesTool),
+        Arc::new(codeindex_reindex::CodeIndexReindexTool),
+        // graphCI T-015: codeindex_godnodes tool (FR-014, FR-017).
+        Arc::new(codeindex_godnodes::CodeIndexGodnodesTool),
+        // graphCI T-013: codeindex_path tool (FR-012, FR-017).
+        Arc::new(codeindex_path::CodeIndexPathTool),
+        // graphCI T-012: codeindex_explain tool (FR-011, FR-017).
+        Arc::new(codeindex_explain::CodeIndexExplainTool),
+        // graphCI T-014: codeindex_communities tool (FR-013, FR-017).
+        Arc::new(codeindex_communities::CodeIndexCommunitiesTool),
+        // MasterFetch tools (FR-020)
+        Arc::new(masterfetch::tools::fetch::MfFetchTool),
+        Arc::new(masterfetch::tools::crawl_tool::MfCrawlTool),
+        Arc::new(masterfetch::tools::search_tool::MfSearchTool),
+    ];
     // Spec `openhands` FR-029 (T-017): the screenshot capability is registered
     // only when a headless browser engine codemason can drive is present, so the
     // tool is never advertised when it cannot work. codemason compiles no driver,
     // so `headless_engine_present()` is `false` in the default build.
     if masterfetch::tools::screenshot::headless_engine_present() {
-        registry.register(Arc::new(masterfetch::tools::screenshot::MfScreenshotTool));
+        tools.push(Arc::new(masterfetch::tools::screenshot::MfScreenshotTool));
     }
-    registry.register(Arc::new(masterfetch::tools::cache_clear::MfCacheClearTool));
-    registry.register(Arc::new(masterfetch::tools::version::MfVersionTool));
+    tools.push(Arc::new(masterfetch::tools::cache_clear::MfCacheClearTool));
+    tools.push(Arc::new(masterfetch::tools::version::MfVersionTool));
 
-    registry
+    tools
 }

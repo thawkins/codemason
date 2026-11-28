@@ -6,42 +6,36 @@
 //! codeindex_path, codeindex_communities, codeindex_godnodes) shall also
 //! be registered.
 
-use codemason_tools_extended::create_extended_registry;
-
 // -- New graph tools are registered ---------------------------------------
 
 #[test]
 fn test_codeindex_explain_registered() {
-    let registry = create_extended_registry();
     assert!(
-        registry.contains("codeindex_explain"),
+        crate::extended_tool("codeindex_explain").is_some(),
         "codeindex_explain should be registered in the extended registry"
     );
 }
 
 #[test]
 fn test_codeindex_path_registered() {
-    let registry = create_extended_registry();
     assert!(
-        registry.contains("codeindex_path"),
+        crate::extended_tool("codeindex_path").is_some(),
         "codeindex_path should be registered in the extended registry"
     );
 }
 
 #[test]
 fn test_codeindex_communities_registered() {
-    let registry = create_extended_registry();
     assert!(
-        registry.contains("codeindex_communities"),
+        crate::extended_tool("codeindex_communities").is_some(),
         "codeindex_communities should be registered in the extended registry"
     );
 }
 
 #[test]
 fn test_codeindex_godnodes_registered() {
-    let registry = create_extended_registry();
     assert!(
-        registry.contains("codeindex_godnodes"),
+        crate::extended_tool("codeindex_godnodes").is_some(),
         "codeindex_godnodes should be registered in the extended registry"
     );
 }
@@ -50,7 +44,6 @@ fn test_codeindex_godnodes_registered() {
 
 #[test]
 fn test_existing_codeindex_tools_remain_registered() {
-    let registry = create_extended_registry();
     for name in &[
         "codeindex_search",
         "codeindex_symbols",
@@ -60,7 +53,7 @@ fn test_existing_codeindex_tools_remain_registered() {
         "codeindex_reindex",
     ] {
         assert!(
-            registry.contains(name),
+            crate::extended_tool(name).is_some(),
             "Existing tool {name} should remain registered (FR-006)"
         );
     }
@@ -70,7 +63,6 @@ fn test_existing_codeindex_tools_remain_registered() {
 
 #[test]
 fn test_all_codeindex_tools_have_codeindex_read_permission() {
-    let registry = create_extended_registry();
     // Read-only tools that must have the "codeindex:read" permission category.
     for name in &[
         "codeindex_search",
@@ -83,8 +75,7 @@ fn test_all_codeindex_tools_have_codeindex_read_permission() {
         "codeindex_communities",
         "codeindex_godnodes",
     ] {
-        let tool = registry
-            .get(name)
+        let tool = crate::extended_tool(name)
             .unwrap_or_else(|| panic!("tool {name} should be registered"));
         assert_eq!(
             tool.permission_category(),
@@ -93,9 +84,8 @@ fn test_all_codeindex_tools_have_codeindex_read_permission() {
         );
     }
     // codeindex_reindex is a write operation and has its own category.
-    let reindex = registry
-        .get("codeindex_reindex")
-        .expect("codeindex_reindex should be registered");
+    let reindex =
+        crate::extended_tool("codeindex_reindex").expect("codeindex_reindex should be registered");
     assert_eq!(
         reindex.permission_category(),
         "codeindex:write",
@@ -107,7 +97,6 @@ fn test_all_codeindex_tools_have_codeindex_read_permission() {
 
 #[test]
 fn test_total_codeindex_tool_count() {
-    let registry = create_extended_registry();
     // 6 existing + 4 new = 10 codeindex tools.
     let codeindex_names: Vec<String> = [
         "codeindex_search",
@@ -122,7 +111,7 @@ fn test_total_codeindex_tool_count() {
         "codeindex_godnodes",
     ]
     .into_iter()
-    .filter(|name| registry.contains(name))
+    .filter(|name| crate::extended_tool(name).is_some())
     .map(String::from)
     .collect();
     assert_eq!(

@@ -1,5 +1,5 @@
-//! Coverage-focused tests for `lib.rs`: the tool registry, the core registry
-//! factory, and the path-containment helpers.
+//! Coverage-focused tests for `lib.rs`: the core tool-list factory and the
+//! path-containment helpers.
 //!
 //! A single registry sweep calls `name`/`description`/`parameters_schema`/
 //! `permission_category` on every registered tool, which is the shared surface
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use codemason_tools_core::{
-    CanonicalPathCache, Tool, ToolContext, ToolRegistry, check_path_within_allowed_roots_cached,
+    CanonicalPathCache, Tool, ToolContext, check_path_within_allowed_roots_cached,
     check_path_within_any_root, check_path_within_any_root_cached, check_path_within_root,
     check_path_within_root_cached, create_core_registry,
 };
@@ -34,11 +34,16 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
+/// Look up a tool in the core tool list by name.
+fn find_tool(tools: &[Arc<dyn Tool>], name: &str) -> Option<Arc<dyn Tool>> {
+    tools.iter().find(|tool| tool.name() == name).cloned()
+}
+
 /// Exercise the shared `Tool` surface of every registered tool.
 #[test]
 fn test_core_registry_tool_surface_is_complete() {
-    let registry = create_core_registry();
-    let names = registry.list();
+    let tools = create_core_registry();
+    let names: Vec<String> = tools.iter().map(|tool| tool.name().to_string()).collect();
     assert!(
         names.len() >= 20,
         "expected many tools, got {}",
@@ -74,13 +79,13 @@ fn test_core_registry_tool_surface_is_complete() {
         "agent_complete",
     ] {
         assert!(
-            registry.contains(expected),
+            names.iter().any(|name| name == expected),
             "core registry missing {expected}: {names:?}"
         );
     }
 
     for name in &names {
-        let tool: Arc<dyn Tool> = registry.get(name).expect("registered tool resolves");
+        let tool: Arc<dyn Tool> = find_tool(&tools, name).expect("registered tool resolves");
         assert_eq!(tool.name(), name.as_str(), "name() must match registry key");
         assert!(!tool.description().is_empty(), "{name} description empty");
         assert!(
@@ -96,55 +101,31 @@ fn test_core_registry_tool_surface_is_complete() {
 }
 
 #[test]
-fn test_registry_remove_and_clear_and_contains() {
-    let registry = create_core_registry();
-    assert!(registry.contains("read"));
-    let removed = registry.remove("read");
-    assert!(removed.is_some());
-    assert!(!registry.contains("read"));
-    assert!(registry.remove("read").is_none());
-
-    registry.clear();
-    assert_eq!(registry.list(), [] as [std::string::String; 0]);
-    assert!(!registry.contains("read"));
-}
-
-#[test]
 fn test_registry_definitions_lists_every_registered_tool() {
-    let registry = create_core_registry();
-    let visible = registry.definitions();
+    let visible = create_core_registry();
     assert!(visible.len() >= 20);
-    // Definitions are sorted by name.
-    let mut sorted = visible.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
+    // Tool names are unique, so each name maps to exactly one tool.
+    let mut sorted = visible
+        .iter()
+        .map(|tool| tool.name().to_string())
+        .collect::<Vec<_>>();
     sorted.sort();
-    let actual: Vec<String> = visible.iter().map(|d| d.name.clone()).collect();
-    assert_eq!(actual, sorted, "definitions must be name-sorted");
-    for def in &visible {
+    sorted.dedup();
+    assert_eq!(sorted.len(), visible.len(), "tool names must be unique");
+    for tool in &visible {
         assert!(
-            !def.description.is_empty(),
+            !tool.description().is_empty(),
             "{} has no description",
-            def.name
+            tool.name()
         );
-        assert_eq!(def.parameters["type"], "object");
+        assert_eq!(tool.parameters_schema()["type"], "object");
     }
 
-    // Every registered tool is advertised: there is no hidden set.
-    let names: Vec<&str> = visible.iter().map(|d| d.name.as_str()).collect();
+    // Every registered tool is listed: there is no hidden set.
+    let names: Vec<&str> = visible.iter().map(|tool| tool.name()).collect();
     assert!(names.contains(&"read"));
     assert!(names.contains(&"Write"));
     assert!(names.contains(&"Grep"));
-}
-
-#[test]
-fn test_registry_default_is_empty() {
-    let registry = ToolRegistry::default();
-    assert_eq!(registry.list(), [] as [std::string::String; 0]);
-}
-
-#[test]
-fn test_empty_registry_definitions_is_empty() {
-    let registry = ToolRegistry::new();
-    assert!(registry.definitions().is_empty());
 }
 
 fn ctx(dir: &Path, roots: Vec<PathBuf>) -> ToolContext {
@@ -233,9 +214,9 @@ fn test_registry_tool_roundtrip_via_dyn_dispatch() {
     // Execute a couple of tools through the `dyn Tool` handle to cover the
     // registry get + trait-object dispatch path.
     let dir = temp_dir("dyn");
-    let registry = create_core_registry();
+    let tools = create_core_registry();
 
-    let think = registry.get("think").unwrap();
+    let think = find_tool(&tools, "think").unwrap();
     let ctx = ctx(&dir, vec![dir.clone()]);
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {
@@ -248,6 +229,6 @@ fn test_registry_tool_roundtrip_via_dyn_dispatch() {
     assert_eq!(think.permission_category(), "none");
 
     // Schema validation surface is reachable from the registry too.
-    let read = registry.get("read").unwrap();
+    let read = find_tool(&tools, "read").unwrap();
     assert!(read.parameters_schema()["properties"]["path"].is_object());
 }

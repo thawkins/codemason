@@ -41,18 +41,15 @@ fn test_tool_parameters_schema_is_empty_object() {
 
 #[test]
 fn test_communities_tool_registered_in_extended_registry() {
-    let registry = codemason_tools_extended::create_extended_registry();
     assert!(
-        registry.contains("codeindex_communities"),
+        crate::extended_tool("codeindex_communities").is_some(),
         "codeindex_communities should be registered in the extended registry",
     );
 }
 
 #[test]
 fn test_communities_tool_registered_with_correct_permission_category() {
-    let registry = codemason_tools_extended::create_extended_registry();
-    let tool = registry
-        .get("codeindex_communities")
+    let tool = crate::extended_tool("codeindex_communities")
         .expect("codeindex_communities should be registered");
     assert_eq!(tool.permission_category(), "codeindex:read");
 }

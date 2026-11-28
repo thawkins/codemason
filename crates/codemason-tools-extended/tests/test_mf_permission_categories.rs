@@ -15,6 +15,7 @@
 //! below treats it as conditional. Its per-struct category (`web`) is still
 //! asserted directly.
 
+use codemason_tools_extended::Tool;
 use codemason_tools_extended::masterfetch::tools::cache_clear::MfCacheClearTool;
 use codemason_tools_extended::masterfetch::tools::crawl_tool::MfCrawlTool;
 use codemason_tools_extended::masterfetch::tools::fetch::MfFetchTool;
@@ -23,7 +24,6 @@ use codemason_tools_extended::masterfetch::tools::screenshot::{
 };
 use codemason_tools_extended::masterfetch::tools::search_tool::MfSearchTool;
 use codemason_tools_extended::masterfetch::tools::version::MfVersionTool;
-use codemason_tools_extended::{Tool, create_extended_registry};
 
 // ---------------------------------------------------------------------------
 // Per-tool permission_category() checks
@@ -191,8 +191,6 @@ fn test_exact_count_of_web_and_system_mf_tools() {
 
 #[test]
 fn test_all_six_mf_tools_registered_with_correct_categories() {
-    let registry = create_extended_registry();
-
     // Five tools are always registered (the four network tools minus the
     // engine-gated screenshot tool, plus the two system tools).
     for name in [
@@ -202,14 +200,14 @@ fn test_all_six_mf_tools_registered_with_correct_categories() {
         "mf_cache_clear",
         "mf_version",
     ] {
-        let tool = registry.get(name);
+        let tool = crate::extended_tool(name);
         assert!(
             tool.is_some(),
             "tool '{name}' should be registered in create_extended_registry()"
         );
     }
     for name in ["mf_fetch", "mf_crawl", "mf_search"] {
-        if let Some(t) = registry.get(name) {
+        if let Some(t) = crate::extended_tool(name) {
             assert_eq!(
                 t.permission_category(),
                 "web",
@@ -218,7 +216,7 @@ fn test_all_six_mf_tools_registered_with_correct_categories() {
         }
     }
     for name in SYSTEM_TOOLS {
-        if let Some(t) = registry.get(name) {
+        if let Some(t) = crate::extended_tool(name) {
             assert_eq!(
                 t.permission_category(),
                 "system",
@@ -230,7 +228,7 @@ fn test_all_six_mf_tools_registered_with_correct_categories() {
     // `mf_screenshot` is present only when a drivable engine is present
     // (FR-029): never advertised when it cannot work.
     assert_eq!(
-        registry.get("mf_screenshot").is_some(),
+        crate::extended_tool("mf_screenshot").is_some(),
         headless_engine_present(),
         "mf_screenshot registration must track headless_engine_present() (FR-029)"
     );

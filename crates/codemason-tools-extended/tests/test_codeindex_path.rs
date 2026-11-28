@@ -41,19 +41,15 @@ fn test_tool_parameters_schema_has_required_from_and_to() {
 
 #[test]
 fn test_path_tool_registered_in_extended_registry() {
-    let registry = codemason_tools_extended::create_extended_registry();
     assert!(
-        registry.contains("codeindex_path"),
+        crate::extended_tool("codeindex_path").is_some(),
         "codeindex_path should be registered in the extended registry",
     );
 }
 
 #[test]
 fn test_path_tool_registered_with_correct_permission_category() {
-    let registry = codemason_tools_extended::create_extended_registry();
-    let tool = registry
-        .get("codeindex_path")
-        .expect("codeindex_path should be registered");
+    let tool = crate::extended_tool("codeindex_path").expect("codeindex_path should be registered");
     assert_eq!(tool.permission_category(), "codeindex:read");
 }
 

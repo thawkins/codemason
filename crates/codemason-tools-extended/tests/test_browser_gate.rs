@@ -7,13 +7,12 @@
 //!
 //! - the default build compiles no drivable headless-browser driver, so
 //!   [`headless_engine_present`] is `false` and `mf_screenshot` is absent from
-//!   [`create_extended_registry`]'s advertised tool set (test-plan TC-014,
+//!   `create_extended_registry`'s advertised tool set (test-plan TC-014,
 //!   "no engine present" branch);
 //! - the always-on `mf_*` tools are unaffected (the gate removes exactly one
 //!   tool);
 //! - [`detect_headless_engine`] is a pure `PATH` probe that agrees with the host.
 
-use codemason_tools_extended::create_extended_registry;
 use codemason_tools_extended::masterfetch::tools::screenshot::{
     HEADLESS_ENGINE_BINARIES, detect_headless_engine, headless_engine_present,
 };
@@ -28,12 +27,11 @@ fn test_default_build_does_not_advertise_the_screenshot_tool() {
         "default build must not claim a drivable headless engine (FR-029)"
     );
 
-    let registry = create_extended_registry();
     assert!(
-        registry.get("mf_screenshot").is_none(),
+        crate::extended_tool("mf_screenshot").is_none(),
         "mf_screenshot must not be registered when no engine is present (FR-029)"
     );
-    let advertised: Vec<String> = registry.definitions().into_iter().map(|d| d.name).collect();
+    let advertised: Vec<String> = crate::extended_tool_names().into_iter().collect();
     assert!(
         !advertised.iter().any(|n| n == "mf_screenshot"),
         "mf_screenshot must never be advertised when it cannot work (FR-029)"
@@ -43,9 +41,8 @@ fn test_default_build_does_not_advertise_the_screenshot_tool() {
 /// Gating one capability does not remove the always-on masterfetch tools.
 #[test]
 fn test_other_masterfetch_tools_remain_advertised() {
-    let registry = create_extended_registry();
     let advertised: std::collections::HashSet<String> =
-        registry.definitions().into_iter().map(|d| d.name).collect();
+        crate::extended_tool_names().into_iter().collect();
     for name in [
         "mf_fetch",
         "mf_crawl",
