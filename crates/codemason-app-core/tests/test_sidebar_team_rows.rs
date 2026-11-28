@@ -816,3 +816,82 @@ fn test_sidebar_team_rows_waiting_for_lists_unfinished_predecessors() {
     ];
     assert_eq!(waiting_for_names(&team, &tasks, "tm-003"), vec!["task s9"]);
 }
+
+/// A child session of `parent` with no running task, like a sub-agent that
+/// finished before a restart.
+fn finished_child(app: &App, ws: &Path, parent: &str) -> String {
+    app.session_processor
+        .session_manager
+        .create_child_session(ws.to_path_buf(), parent, SessionKind::Subagent)
+        .expect("finished child session")
+        .id
+}
+
+#[tokio::test]
+async fn test_sidebar_team_rows_leader_spawned_by_finished_subagent_listed() {
+    // The user prompts a finished swarm leader's session after a restart and
+    // it spawns a new team-leader: the new leader's direct parent has no row.
+    let ws = workspace("leader_under_finished");
+    let (mut app, primary) = app_with_primary(&ws);
+    let old = finished_child(&app, &ws, &primary);
+    let leader = app
+        .session_processor
+        .session_manager
+        .create_child_session(ws.clone(), &old, SessionKind::Subagent)
+        .expect("leader session")
+        .id;
+    app.active_tasks
+        .push(running_task(&old, &leader, "team-leader"));
+
+    let rows = fresh_rows(&mut app);
+    let at = session_at(&rows, &primary);
+    let found = rows.iter().position(
+        |r| matches!(r, SidebarRow::TeamLeader { session_id, .. } if *session_id == leader),
+    );
+    assert!(
+        found.is_some_and(|i| i > at),
+        "the leader is listed under its top-level session: {rows:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_sidebar_team_rows_leader_spawned_by_running_subagent_listed() {
+    let ws = workspace("leader_under_running");
+    let (mut app, primary) = app_with_primary(&ws);
+    let mid = finished_child(&app, &ws, &primary);
+    app.active_tasks
+        .push(running_task(&primary, &mid, "explore"));
+    let leader = app
+        .session_processor
+        .session_manager
+        .create_child_session(ws.clone(), &mid, SessionKind::Subagent)
+        .expect("leader session")
+        .id;
+    app.active_tasks
+        .push(running_task(&mid, &leader, "team-leader"));
+
+    let rows = fresh_rows(&mut app);
+    assert!(
+        leader_row(&rows, &leader).is_some(),
+        "a leader spawned by a sub-agent is listed as a leader: {rows:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_sidebar_team_rows_subagent_of_finished_parent_listed_after_restart() {
+    // `subagent_parents` is in memory only; after a restart the chain comes
+    // from the stored sessions.
+    let ws = workspace("subagent_after_restart");
+    let (mut app, primary) = app_with_primary(&ws);
+    let old = finished_child(&app, &ws, &primary);
+    let child = finished_child(&app, &ws, &old);
+    app.subagent_parents.clear();
+    app.active_tasks.push(running_task(&old, &child, "explore"));
+
+    let rows = fresh_rows(&mut app);
+    assert!(
+        rows.iter()
+            .any(|r| matches!(r, SidebarRow::SubAgent { id, .. } if *id == child)),
+        "the grandchild hangs under its nearest listed ancestor: {rows:?}"
+    );
+}

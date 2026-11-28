@@ -14,6 +14,12 @@
 > all passing in 279 s with 16 skipped; `cargo fmt --check` and
 > `cargo clippy --workspace --all-targets -- -D warnings` are clean.
 
+> **Nested team leaders listed (unreleased).** No crate or file is added.
+> `sessions_sidebar_state.rs` gains about 45 lines (a leader attaches to its
+> top-level session; the sub-agent parent map is restored from storage) and
+> `test_sidebar_team_rows` 3 tests. The app-core and gui crates run **4,265**
+> tests, all passing.
+
 > **Team-leader agents and concurrent teams (unreleased).** No crate is added
 > or removed. A per-team `TeamManagers` registry replaces the single
 > `TeamManagerSlot`, a built-in `team-leader` agent (`AgentRole::TeamLeader`)
