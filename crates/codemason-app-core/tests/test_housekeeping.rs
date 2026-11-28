@@ -71,9 +71,6 @@ async fn test_housekeeping_runs_the_ungated_tail_every_call() {
     let mut app = support::make_app();
     let processor = Arc::clone(&app.session_processor);
     app.jobs_last_poll = Instant::now();
-    app.memory_entry_count = 0;
-    app.memory_entry_count_pending
-        .store(7, std::sync::atomic::Ordering::Relaxed);
     // A dirty history with no file configured is cleared by the flush.
     app.history_file_path = None;
     app.history_dirty = true;
@@ -81,7 +78,6 @@ async fn test_housekeeping_runs_the_ungated_tail_every_call() {
 
     app.housekeeping(&processor).await;
 
-    assert_eq!(app.memory_entry_count, 7);
     assert!(!app.history_dirty);
 }
 

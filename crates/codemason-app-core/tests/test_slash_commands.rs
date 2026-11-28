@@ -2459,7 +2459,6 @@ async fn test_slash_browse_refresh_updates_cache_metadata() {
     let mut app = make_app();
     app.project_files_cache = None;
     app.project_files_cache_cwd = None;
-    app.project_files_cache_refreshed_at = None;
     app.project_files_cache_count = 0;
 
     app.execute_slash_command("/browse_refresh").await;
@@ -2475,10 +2474,6 @@ async fn test_slash_browse_refresh_updates_cache_metadata() {
     assert!(
         app.project_files_cache_cwd.is_some(),
         "cache cwd should be set"
-    );
-    assert!(
-        app.project_files_cache_refreshed_at.is_some(),
-        "cache timestamp should be set"
     );
     assert_eq!(
         app.project_files_cache_count,
@@ -2683,7 +2678,6 @@ async fn test_output_view_paging_shortcuts() {
 async fn test_output_view_escape_closes_overlay() {
     let mut app = make_app();
     app.session.selected_agent_session_id = Some("s1".to_string());
-    app.selected_agent_index = Some(1);
     app.output_view = Some(OutputViewState {
         target: OutputViewTarget::TeamMember {
             team_name: "alpha".to_string(),
@@ -2706,7 +2700,6 @@ async fn test_output_view_escape_closes_overlay() {
         .await;
     assert!(app.output_view.is_none());
     assert!(app.session.selected_agent_session_id.is_none());
-    assert!(app.selected_agent_index.is_none());
 }
 
 #[tokio::test]

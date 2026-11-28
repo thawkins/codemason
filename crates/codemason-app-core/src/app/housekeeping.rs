@@ -142,9 +142,8 @@ impl App {
             // Focus sessions whose branch worktrees finished being created.
             self.poll_pending_project_sessions();
 
-            // Refresh cached stats on their throttled intervals.
+            // Refresh cached code-index stats on their throttled interval.
             self.refresh_code_index_stats();
-            self.refresh_memory_stats();
 
             // Adopt the startup MCP connect loop's client the first time it
             // appears. The frontend adopts it up front, but the loop can still
@@ -157,12 +156,6 @@ impl App {
             // bridged server the startup loop connected (FR-009).
             self.refresh_connector_statuses().await;
         }
-
-        // Copy the latest off-thread memory count into the status bar cache
-        // so it stays visible even when no events are arriving.
-        self.memory_entry_count = self
-            .memory_entry_count_pending
-            .load(std::sync::atomic::Ordering::Relaxed);
 
         // Flush dirty history to disk (non-blocking, debounced).
         self.flush_history_if_due();

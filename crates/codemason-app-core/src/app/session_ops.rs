@@ -4068,7 +4068,6 @@ impl App {
         self.project_files_cache_count = files.len();
         self.project_files_cache = Some(files);
         self.project_files_cache_cwd = Some(wd);
-        self.project_files_cache_refreshed_at = Some(std::time::SystemTime::now());
     }
 
     /// Insert a single character at the cursor and refresh autocomplete menus.
@@ -4721,23 +4720,6 @@ impl App {
         self.refresh_code_index_stats();
     }
 
-    /// Refresh cached structured-memory stats on a throttled 5s interval.
-    #[doc(hidden)]
-    pub fn refresh_memory_stats(&mut self) {
-        if self.memory_stats_last_refresh.elapsed() < std::time::Duration::from_secs(5) {
-            return;
-        }
-        self.memory_stats_last_refresh = std::time::Instant::now();
-        let storage = self.storage.clone();
-        let project_dir = self.cwd_path.clone();
-        let pending = self.memory_entry_count_pending.clone();
-        tokio::task::spawn_blocking(move || {
-            let count = storage
-                .count_memories_for_project(&project_dir)
-                .unwrap_or(0);
-            pending.store(count, std::sync::atomic::Ordering::Relaxed);
-        });
-    }
     /// Map the primary session's short id to the current agent name for log display.
     #[doc(hidden)]
     pub fn register_primary_session_mapping(&mut self) {

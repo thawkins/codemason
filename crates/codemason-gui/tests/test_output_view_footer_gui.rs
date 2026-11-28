@@ -67,7 +67,6 @@ fn app_with_output_view() -> AppT {
 async fn test_output_view_escape_closes_the_overlay() {
     let mut app = app_with_output_view();
     app.session.selected_agent_session_id = Some("s1".to_string());
-    app.selected_agent_index = Some(0);
     crate::frame::publish(&mut app);
 
     app.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()))
@@ -77,10 +76,6 @@ async fn test_output_view_escape_closes_the_overlay() {
     assert!(
         app.session.selected_agent_session_id.is_none(),
         "the selection identity clears with the view (FR-075)"
-    );
-    assert!(
-        app.selected_agent_index.is_none(),
-        "the selected index clears with the view (FR-075)"
     );
 }
 

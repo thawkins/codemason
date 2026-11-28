@@ -3270,8 +3270,6 @@ pub struct App {
     pub project_files_cache: Option<Vec<std::path::PathBuf>>,
     /// Working directory used to build `project_files_cache`.
     pub project_files_cache_cwd: Option<std::path::PathBuf>,
-    /// Last refresh timestamp for the `@` picker cache.
-    pub project_files_cache_refreshed_at: Option<std::time::SystemTime>,
     /// Number of indexed entries from the last cache refresh.
     pub project_files_cache_count: usize,
     /// Previously submitted input lines (oldest first).
@@ -3492,14 +3490,6 @@ pub struct App {
     pub scrollbar_drag: Option<ScrollbarDragPane>,
     /// Active text selection, if any.
     pub text_selection: Option<TextSelection>,
-    /// Plain-text lines from the last log pane render (for copy).
-    pub log_content_lines: Vec<String>,
-    /// Plain-text lines from the last profile pane render (for copy).
-    pub profile_content_lines: Vec<String>,
-    /// Plain-text lines from the last TODO pane render (for copy).
-    pub tasks_content_lines: Vec<String>,
-    /// Plain-text lines from the last Memory pane render (for copy).
-    pub memory_content_lines: Vec<String>,
     /// Cached memory rows for the Memory side panel so the render path
     /// does not issue N+1 SQLite queries every frame.  Refreshed only when
     /// `memory_cache_dirty` is `true`.
@@ -3515,18 +3505,12 @@ pub struct App {
     pub memory_cache_dirty: bool,
     /// Index of the currently selected memory row in the Alt+M panel (cursor).
     pub memory_cursor: usize,
-    /// Line index (into `memory_content_lines`) of each selectable memory row's
-    /// preview line, for scrolling the selection into view. Nothing fills it
-    /// since the terminal Memory panel was removed, so that scroll does nothing.
-    pub memory_row_line_indices: Vec<usize>,
     /// Number of selectable memory rows last rendered in the panel.
     pub memory_row_count: usize,
     /// Open overlay showing the full content of a selected memory.
     pub memory_view: Option<MemoryViewState>,
     /// Pending confirmation for deleting a memory from the panel.
     pub pending_memory_delete: Option<PendingMemoryDelete>,
-    /// Plain-text lines from the last Telemetry pane render (for copy).
-    pub telemetry_content_lines: Vec<String>,
     /// Plain-text lines from the last Context pane render (for copy).
     pub context_content_lines: Vec<String>,
     /// MCP server display list for `/mcp` and `/plugins list`: the configured
@@ -3729,10 +3713,6 @@ pub struct App {
     pub frontend_action: Option<String>,
     /// Active config-save picker dialog (`/config list`), if any.
     pub config_save_picker: Option<ConfigSavePickerState>,
-    /// Index of the selected agent in the agents panel (for keyboard/mouse navigation).
-    /// 0 = primary agent, 1+ = sub-agents in order.
-    /// When `None`, no agent is selected (or selection is disabled).
-    pub selected_agent_index: Option<usize>,
     /// Custom agent definitions loaded from disk at startup.
     pub custom_agent_defs: Vec<CustomAgentDef>,
     /// Diagnostics from custom agent loading (parse errors, validation failures, collisions).
@@ -3884,13 +3864,6 @@ pub struct App {
     pub webapi_token: Option<String>,
 
     // -- Memory status (M7-T3) -------------------------------------------------
-    /// Cached count of structured memories (SQLite).
-    pub memory_entry_count: u64,
-    /// Atomic cache updated by the off-thread refresh query.
-    /// `App::housekeeping` copies this into `memory_entry_count` once per pass.
-    pub memory_entry_count_pending: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    /// When the cached memory stats were last refreshed.
-    pub memory_stats_last_refresh: std::time::Instant,
     /// The theme the user picked; `/theme` changes it and the frontend
     /// restyles from it on its next frame.
     pub theme: crate::theme_tokens::ThemeSelection,
@@ -3949,10 +3922,6 @@ pub struct App {
     pub research_live_runs: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
 
     // -- Skill-registry cache (slash autocomplete hot path) ------------------
-    /// Cached skill registry, lazily populated by [`App::skill_registry`].
-    pub skill_registry_cache: Option<codemason_agent::skill::SkillRegistry>,
-    /// `skill_dirs` from the last config load, paired with the cache above.
-    pub skill_dirs_cache: Vec<String>,
 
     // -- Run-cost summary banner (FR-012) ------------------------------------
 

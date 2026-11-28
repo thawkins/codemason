@@ -1,6 +1,6 @@
 //! Dispatch-path coverage for `app/session_ops.rs`: the arms of
 //! `dispatch_user_message` / `dispatch_bang_command` and the auxiliary App
-//! methods (`refresh_memory_stats`, `paste_image_from_clipboard`,
+//! methods (`paste_image_from_clipboard`,
 //! `set_mcp_server_enabled`, `refresh_connector_statuses`) that the existing
 //! suites do not reach.
 //!
