@@ -64,3 +64,36 @@ fn test_agent_default_preserved_when_no_overrides() {
     assert_eq!(model.provider_id, "anthropic");
     assert_eq!(model.model_id, "claude-3-5-haiku-latest");
 }
+
+/// AG-14 (O-02): a custom agent that pins a model keeps it over the lead's
+/// model, as plain sub-agents do; an explicit teammate model still wins.
+#[test]
+fn test_pinned_agent_model_beats_lead_but_not_teammate_model() {
+    let pinned = ModelRef {
+        provider_id: "anthropic".to_string(),
+        model_id: "claude-3-5-haiku-latest".to_string(),
+    };
+    let lead = ModelRef {
+        provider_id: "copilot".to_string(),
+        model_id: "claude-sonnet-4.6".to_string(),
+    };
+    let teammate = ModelRef {
+        provider_id: "openai".to_string(),
+        model_id: "gpt-4o".to_string(),
+    };
+
+    let mut agent = AgentInfo::new("explore", "test");
+    agent.model = Some(pinned.clone());
+    agent.model_pinned = true;
+    apply_teammate_model_override(&mut agent, None, Some(&lead));
+    assert_eq!(
+        agent.model.as_ref().map(|m| m.model_id.as_str()),
+        Some("claude-3-5-haiku-latest")
+    );
+
+    apply_teammate_model_override(&mut agent, Some(&teammate), Some(&lead));
+    assert_eq!(
+        agent.model.as_ref().map(|m| m.model_id.as_str()),
+        Some("gpt-4o")
+    );
+}

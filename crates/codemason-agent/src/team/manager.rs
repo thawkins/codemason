@@ -241,17 +241,20 @@ pub fn teammate_agent_info(
 
 /// Resolve which model a teammate should run with.
 ///
-/// Priority order: an explicit per-teammate model override, then the lead's
-/// active model, and finally whatever model is already set on the agent
-/// definition (which is left untouched when both override inputs are `None`).
+/// Priority order: an explicit per-teammate model override, then a model the
+/// custom agent definition pins (`model_pinned`, the same rule sub-agents
+/// follow in `task::apply_model_override`), then the lead's active model, and
+/// finally whatever model is already set on the agent definition (left
+/// untouched when both override inputs are `None`).
 pub fn apply_teammate_model_override(
     agent: &mut AgentInfo,
     teammate_model: Option<&crate::agent::ModelRef>,
     lead_model: Option<&crate::agent::ModelRef>,
 ) {
-    // Priority: per-teammate model > lead's active model > agent definition default.
     if let Some(m) = teammate_model {
         agent.model = Some(m.clone());
+    } else if agent.model_pinned && agent.model.is_some() {
+        // The agent's author chose this model; the lead's does not replace it.
     } else if let Some(m) = lead_model {
         agent.model = Some(m.clone());
     }
