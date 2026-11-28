@@ -30,6 +30,15 @@
 //! disabled control still keeps its clicks from the row under it. Each
 //! row's tooltip is its `agent_rows::tooltip`.
 //!
+//! Left of the two controls, in a fixed slot, every agent row has an
+//! activity indicator (`material::icon_button::activity_indicator`, a
+//! circular arrow): it turns, about once a second in the primary colour,
+//! while `agent_rows::is_active` says the agent's loop is working, and is
+//! still otherwise (greyed on a finished sub-agent or an unstarted
+//! teammate). Its accessible name is `Active` or `Idle`. Only while a
+//! turning indicator is drawn on screen does the pane ask for frames (about
+//! 30 a second).
+//!
 //! The row icons are painted (like the disclosure triangle) rather than
 //! drawn from the icon font, whose bundled subset has no pull-request,
 //! container, cloud, trash or pause glyphs.
@@ -67,8 +76,8 @@
 
 use codemason_agent::team::MemberStatus;
 use codemason_app_core::agent_rows::{
-    AgentTarget, AgentVerb, RowRequest, Toggle, confirm_label, finished_hint, request, target_of,
-    toggle_of, tooltip,
+    AgentTarget, AgentVerb, RowRequest, Toggle, confirm_label, finished_hint, is_active, request,
+    target_of, toggle_of, tooltip,
 };
 use codemason_app_core::app::{App, Attention};
 use codemason_app_core::geometry::Area;
@@ -88,7 +97,9 @@ use egui::{
 use crate::dialogs::session_menu;
 use crate::icons::{Icon, icon_label};
 use crate::material::DISABLED_CONTENT_OPACITY;
-use crate::material::icon_button::{PaintedIcon, painted_icon_button};
+use crate::material::icon_button::{
+    Activity, PaintedIcon, activity_indicator, painted_icon_button,
+};
 use crate::material::menu::menu_frame;
 use crate::palette::{Palette, rgb};
 use crate::styled_text::drawable;
@@ -617,9 +628,29 @@ fn row_text(ui: &egui::Ui, app: &App, row: &SidebarRow, palette: &Palette) -> At
     }
 }
 
+/// The rotation of a row's activity indicator at time `time` (seconds):
+/// one full turn a second while `active`, none otherwise.
+#[must_use]
+pub fn activity_angle(time: f64, active: bool) -> f32 {
+    if active {
+        (time.rem_euclid(1.0) * std::f64::consts::TAU) as f32
+    } else {
+        0.0
+    }
+}
+
+/// How often a frame is asked for while an active indicator is on screen
+/// (about 30 frames a second).
+const ACTIVITY_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+
 /// How often a frame is asked for while the pointer rests on an agent row,
 /// so the elapsed time in its tooltip keeps up.
 const TOOLTIP_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The id of an agent row's activity indicator slot.
+fn activity_id() -> IdSalt {
+    IdSalt::new("sessions_activity")
+}
 
 /// The id of an agent row's run/pause toggle slot.
 fn toggle_id() -> IdSalt {
@@ -631,9 +662,12 @@ fn delete_id() -> IdSalt {
     IdSalt::new("sessions_delete")
 }
 
-/// Push an agent row's right-hand controls: room for the run/pause toggle
-/// and the trash can, painted and made clickable by [`row_controls`].
+/// Push an agent row's right-hand controls: room for the activity
+/// indicator, the run/pause toggle and the trash can, painted (and the last
+/// two made clickable) by [`row_controls`]. The slots are fixed, so the row
+/// text never shifts.
 fn push_controls(atoms: &mut Atoms<'static>, size: f32) {
+    atoms.push_right(Atom::custom(activity_id(), egui::Vec2::splat(size)));
     atoms.push_right(Atom::custom(toggle_id(), egui::Vec2::splat(size)));
     atoms.push_right(Atom::custom(delete_id(), egui::Vec2::splat(size)));
 }
@@ -657,8 +691,31 @@ fn toggle_label(toggle: Toggle) -> &'static str {
     }
 }
 
-/// Draw the two controls of agent row `row` into the slots its atoms
-/// reserved, and say which was clicked.
+/// The activity indicator state of `row`: turning while its agent works,
+/// greyed on a row that cannot work again (a finished sub-agent, a teammate
+/// that has not started), still otherwise.
+fn row_activity(app: &App, row: &SidebarRow) -> Activity {
+    let inert = matches!(
+        row,
+        SidebarRow::FinishedSubAgent { .. }
+            | SidebarRow::Teammate {
+                session_id: None,
+                ..
+            }
+    );
+    if inert {
+        Activity::Inert
+    } else if is_active(app, row) {
+        Activity::Active
+    } else {
+        Activity::Idle
+    }
+}
+
+/// Draw the activity indicator and the two controls of agent row `row`
+/// into the slots its atoms reserved, and say which control was clicked.
+/// `animating` is set when an active indicator was drawn on screen, so the
+/// caller asks for the next frame.
 fn row_controls(
     ui: &egui::Ui,
     app: &App,
@@ -666,10 +723,21 @@ fn row_controls(
     row: &SidebarRow,
     index: usize,
     palette: &Palette,
+    animating: &mut bool,
 ) -> Option<(AgentTarget, RowRequest)> {
     let target = target_of(row)?;
     let toggle = toggle_of(app, &target);
     let mut asked = None;
+    if let Some(slot) = response.rect(activity_id()) {
+        let activity = row_activity(app, row);
+        let active = activity == Activity::Active;
+        let angle = activity_angle(ui.input(|i| i.time), active);
+        let id = ui.scope_id().with(("sessions_activity", index));
+        activity_indicator(ui, id, slot, palette, activity, angle);
+        if active && ui.is_rect_visible(slot) {
+            *animating = true;
+        }
+    }
     if let Some(slot) = response.rect(toggle_id()) {
         let id = ui.scope_id().with(("sessions_toggle", index));
         let clicked = painted_icon_button(
@@ -1301,6 +1369,8 @@ impl SessionsView {
         let mut asked = None;
         // The session row under the pointer that has requests, and its rect.
         let mut hovered_requests = None;
+        // Whether an active indicator was drawn in a visible row.
+        let mut animating = false;
         let output = scroll.show_viewport(ui, |ui, viewport| {
             ui.set_height(layout.content_height());
             for index in layout.visible(&viewport) {
@@ -1408,7 +1478,9 @@ impl SessionsView {
                         response.response.clone().on_hover_text(lines.join("\n"));
                     }
                 }
-                if let Some(control) = row_controls(ui, app, &response, row, index, palette) {
+                if let Some(control) =
+                    row_controls(ui, app, &response, row, index, palette, &mut animating)
+                {
                     asked = Some(control);
                 }
                 // The elapsed time in an agent row's tooltip ticks while the
@@ -1476,6 +1548,10 @@ impl SessionsView {
             egui::Sense::hover(),
         );
         list.widget_info(|| WidgetInfo::labeled(Role::List, true, SESSIONS_LABEL));
+        // Only a turning indicator on screen keeps frames coming.
+        if animating {
+            ui.ctx().request_repaint_after(ACTIVITY_FRAME);
+        }
         self.show_request_popup(ui, app, hovered_requests, palette);
         if let Some((index, ctrl)) = clicked {
             click_row(app, index, ctrl);

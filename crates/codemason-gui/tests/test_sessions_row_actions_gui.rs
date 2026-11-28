@@ -313,3 +313,66 @@ fn test_sessions_row_actions_gui_disabled_toggle_click_keeps_the_row() {
     );
     assert!(rig.harness.state().app().row_action_confirm.is_none());
 }
+
+// -- activity indicator --------------------------------------------------------
+
+#[test]
+fn test_sessions_activity_gui_indicator_on_every_row_kind() {
+    let rig = rig_with("activity", add_finished);
+    // Running sub-agent, running leader and running shell task are active;
+    // the idle session, the idle teammate and the finished sub-agent not.
+    let active: Vec<_> = rig.harness.query_all_by_label("Active").collect();
+    let idle: Vec<_> = rig.harness.query_all_by_label("Idle").collect();
+    assert_eq!(active.len(), 3);
+    assert_eq!(idle.len(), 3);
+    // One fixed slot: every indicator sits at the same x, left of the
+    // row's run/pause toggle.
+    let left = active[0].rect().left();
+    for node in active.iter().chain(idle.iter()) {
+        assert!((node.rect().left() - left).abs() < 0.5, "fixed slot");
+    }
+    let toggle = rig
+        .harness
+        .query_all_by_label("Pause")
+        .next()
+        .expect("a toggle")
+        .rect();
+    assert!(active[0].rect().right() <= toggle.left() + 0.5);
+}
+
+#[test]
+fn test_sessions_activity_gui_angle_turns_only_when_active() {
+    use codemason_gui::panels::sessions::activity_angle;
+    assert_eq!(activity_angle(0.25, false), activity_angle(0.0, false));
+    let quarter = activity_angle(0.25, true) - activity_angle(0.0, true);
+    assert!(
+        (quarter - std::f32::consts::FRAC_PI_2).abs() < 1e-3,
+        "about one turn per second: {quarter}"
+    );
+}
+
+/// Whether the last frame asked for a repaint from the Sessions pane.
+fn sessions_repaint(rig: &Rig) -> bool {
+    rig.harness
+        .ctx
+        .repaint_causes()
+        .iter()
+        .any(|cause| cause.file.ends_with("panels/sessions.rs"))
+}
+
+#[test]
+fn test_sessions_activity_gui_repaints_only_while_active() {
+    let mut rig = rig("repaint_active");
+    rig.harness.run();
+    assert!(sessions_repaint(&rig), "an active row animates");
+
+    let mut rig = rig_with("repaint_idle", |app, _| {
+        app.active_tasks.clear();
+        app.bg_tasks.clear();
+    });
+    rig.harness.run();
+    assert!(
+        !sessions_repaint(&rig),
+        "nothing active: no continuous repaint"
+    );
+}

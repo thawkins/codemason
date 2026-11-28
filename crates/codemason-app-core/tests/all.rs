@@ -117,6 +117,8 @@ mod test_activity;
 mod test_agent_notice_separation;
 #[path = "test_agent_row_actions.rs"]
 mod test_agent_row_actions;
+#[path = "test_agent_row_activity.rs"]
+mod test_agent_row_activity;
 #[path = "test_agent_switching.rs"]
 mod test_agent_switching;
 #[path = "test_app_core_input.rs"]

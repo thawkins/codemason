@@ -1009,6 +1009,23 @@ fn contract_words(detached: bool, background: bool) -> &'static str {
 /// The lines; empty for a row with no tooltip.
 #[must_use]
 pub fn tooltip(app: &App, row: &SidebarRow) -> Vec<String> {
+    let mut lines = kind_tooltip(app, row);
+    if !lines.is_empty() {
+        // The activity line follows the status line (or the name), in the
+        // words of the row's activity indicator.
+        let at = lines
+            .iter()
+            .position(|l| l.starts_with("Status: "))
+            .map_or(1, |i| i + 1)
+            .min(lines.len());
+        let active = is_active(app, row);
+        lines.insert(at, format!("Activity: {}", activity_label(active)));
+    }
+    lines
+}
+
+/// The lines of [`tooltip`] before the `Activity:` line goes in.
+fn kind_tooltip(app: &App, row: &SidebarRow) -> Vec<String> {
     match row {
         SidebarRow::Session { id, title, .. } => session_tooltip(app, id, title),
         SidebarRow::SubAgent { task_id, id, .. } => subagent_tooltip(app, task_id, id),
@@ -1238,4 +1255,66 @@ fn shell_tooltip(app: &App, task_id: &str) -> Vec<String> {
         lines.push(format!("Exit code: {code}"));
     }
     lines
+}
+
+/// Whether session `id`'s open view (if any) is waiting on the user: a
+/// permission request or a question is pending.
+fn waiting_on_user(app: &App, id: &str) -> bool {
+    view_of(app, id).is_some_and(|v| v.attention() == crate::app::Attention::Waiting)
+}
+
+/// Whether the agent of `row` is active: its loop is working right now (a
+/// turn in flight, the model streaming or tools running), or, for a shell
+/// task, its process is running. Waiting on the user (a permission prompt
+/// or a question, a plan awaiting approval), blocked on dependencies,
+/// paused, idle, finished or crashed are all not active. The row's activity
+/// indicator spins only while this holds, and its tooltip's `Activity:` line
+/// says the same.
+///
+/// # Arguments
+///
+/// * `app` - for the live view, task, team and shell state.
+/// * `row` - a row from [`build_rows`].
+///
+/// # Returns
+///
+/// `true` while the row's agent is working.
+#[must_use]
+pub fn is_active(app: &App, row: &SidebarRow) -> bool {
+    match row {
+        SidebarRow::Session { id, .. } => {
+            view_of(app, id).is_some_and(|v| v.attention() == crate::app::Attention::Running)
+        }
+        SidebarRow::SubAgent { task_id, id, .. } => {
+            app.active_tasks
+                .iter()
+                .any(|t| &t.id == task_id && t.status == TaskStatus::Running)
+                && !waiting_on_user(app, id)
+        }
+        SidebarRow::TeamLeader { session_id, .. } => {
+            task_of(app, session_id).is_some_and(|t| t.status == TaskStatus::Running)
+                && !waiting_on_user(app, session_id)
+        }
+        SidebarRow::Teammate {
+            session_id, status, ..
+        } => {
+            *status == MemberStatus::Working
+                && session_id
+                    .as_deref()
+                    .is_some_and(|id| !waiting_on_user(app, id))
+        }
+        SidebarRow::ShellTask { task_id, .. } => shell_running(app, task_id),
+        SidebarRow::FinishedSubAgent { .. }
+        | SidebarRow::NewSession
+        | SidebarRow::Spacer
+        | SidebarRow::Search
+        | SidebarRow::Header { .. } => false,
+    }
+}
+
+/// The accessible name of a row's activity indicator, and the word its
+/// tooltip's `Activity:` line uses.
+#[must_use]
+pub const fn activity_label(active: bool) -> &'static str {
+    if active { "Active" } else { "Idle" }
 }

@@ -1154,7 +1154,18 @@ v codemason
 ### Row controls: run/pause and delete
 
 Every agent row (a session, a sub-agent, a team or swarm leader, a teammate)
-and every shell task row ends in two icons:
+and every shell task row ends in an activity indicator and two icons.
+
+The **activity indicator** is a circular arrow just left of the two icons.
+It turns (about once a second, in the accent colour) while the agent is
+actually working - a turn in flight, the model streaming or tools running,
+or a shell command still running - and stands still while it waits for
+you (a permission prompt or question), waits for plan approval, is blocked,
+paused, idle, finished or crashed. It is greyed on a finished sub-agent and
+on a teammate that has not started. Screen readers hear `Active` or `Idle`,
+and the row's tooltip has the same word on its `Activity:` line.
+
+The two icons:
 
 - **Run/pause**: two bars while the agent is running (click to pause it), a
   play arrow while it is paused or halted (click to run it again). It is

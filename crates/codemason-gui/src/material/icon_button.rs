@@ -200,11 +200,13 @@ pub enum PaintedIcon {
     Pause,
     /// A right-facing filled triangle: run / play.
     Play,
+    /// A circular arrow (refresh style): an agent row's activity indicator.
+    Refresh,
 }
 
 impl PaintedIcon {
     /// Every painted icon.
-    pub const ALL: [Self; 3] = [Self::Trash, Self::Pause, Self::Play];
+    pub const ALL: [Self; 4] = [Self::Trash, Self::Pause, Self::Play, Self::Refresh];
 }
 
 /// The shapes of `icon` in the square `rect`, in `colour`. Points are
@@ -256,7 +258,123 @@ pub fn painted_icon_shapes(
             colour,
             egui::Stroke::NONE,
         )],
+        PaintedIcon::Refresh => refresh_icon_shapes(rect, colour, 0.0),
     }
+}
+
+/// The shapes of [`PaintedIcon::Refresh`], the circular arrow, turned by
+/// `angle` radians (clockwise) about the square's centre: how the activity
+/// indicator spins. It is a three-quarter ring with an arrowhead at its open
+/// end; every point lies on a circle inside the square, so the icon stays in
+/// it at any angle.
+///
+/// # Arguments
+///
+/// * `rect` - the square to draw in.
+/// * `colour` - its colour.
+/// * `angle` - the turn, in radians.
+///
+/// # Returns
+///
+/// The shapes, for a painter (or a test) to take.
+#[must_use]
+pub fn refresh_icon_shapes(
+    rect: egui::Rect,
+    colour: egui::Color32,
+    angle: f32,
+) -> Vec<egui::Shape> {
+    let centre = rect.center();
+    let radius = rect.width().min(rect.height()) * 0.3;
+    let stroke = egui::Stroke::new((rect.width() / 12.0).max(1.0), colour);
+    let point = |a: f32, r: f32| centre + r * egui::vec2(a.cos(), a.sin());
+    const SEGMENTS: usize = 18;
+    let sweep = 1.5 * std::f32::consts::PI;
+    let ring: Vec<egui::Pos2> = (0..=SEGMENTS)
+        .map(|i| point(angle + sweep * i as f32 / SEGMENTS as f32, radius))
+        .collect();
+    // The arrowhead sits at the ring's end, pointing on round the circle.
+    let end = angle + sweep;
+    let head = radius * 0.55;
+    let arrow = vec![
+        point(end, radius - head),
+        point(end, radius + head),
+        point(end + 0.6, radius),
+    ];
+    vec![
+        egui::Shape::line(ring, stroke),
+        egui::Shape::convex_polygon(arrow, colour, egui::Stroke::NONE),
+    ]
+}
+
+/// What an agent row's activity indicator shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    /// The agent's loop is working: the arrow turns, in the primary colour.
+    Active,
+    /// Not working now: the arrow is still, in `on_surface_variant`.
+    Idle,
+    /// A row that cannot work again (a finished sub-agent, a teammate that
+    /// has not started): still and greyed.
+    Inert,
+}
+
+impl Activity {
+    /// The indicator's accessible name: `Active` or `Idle`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Active => "Active",
+            Self::Idle | Self::Inert => "Idle",
+        }
+    }
+}
+
+/// Draw an activity indicator over `rect`: the circular arrow
+/// ([`PaintedIcon::Refresh`]) turned by `angle` while `activity` is
+/// [`Activity::Active`], still otherwise. It is labelled for assistive
+/// technology ([`Activity::label`]) and takes no clicks. It asks for no
+/// repaint itself: the caller schedules the next frame while any indicator
+/// it drew is active.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `id` - a unique id for the indicator.
+/// * `rect` - where it goes (a slot another widget reserved).
+/// * `palette` - the colours.
+/// * `activity` - what it shows.
+/// * `angle` - the turn, in radians, used while active.
+///
+/// # Returns
+///
+/// Its response (hover only).
+pub fn activity_indicator(
+    ui: &egui::Ui,
+    id: egui::Id,
+    rect: egui::Rect,
+    palette: &Palette,
+    activity: Activity,
+    angle: f32,
+) -> Response {
+    let response = ui.interact(rect, id, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, activity.label()));
+    if ui.is_rect_visible(rect) {
+        let (colour, turn) = match activity {
+            Activity::Active => (rgb(palette.m3.primary), angle),
+            Activity::Idle => (rgb(palette.m3.on_surface_variant), 0.0),
+            Activity::Inert => (
+                rgb(palette.m3.on_surface).gamma_multiply(super::DISABLED_CONTENT_OPACITY),
+                0.0,
+            ),
+        };
+        let square = egui::Rect::from_center_size(
+            rect.center(),
+            Vec2::splat(rect.width().min(rect.height()) * 0.8),
+        );
+        ui.painter()
+            .extend(refresh_icon_shapes(square, colour, turn));
+    }
+    response
 }
 
 /// Draw a small standard icon button over `rect` holding a painted icon
