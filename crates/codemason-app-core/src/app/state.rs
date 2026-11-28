@@ -3781,6 +3781,11 @@ pub struct App {
     /// their task was still stopping; each is deleted once its task has
     /// left [`App::active_tasks`] ([`crate::agent_rows::poll_pending_deletes`]).
     pub pending_agent_deletes: Vec<String>,
+    /// Failures of Sessions pane agent actions that ran on the runtime
+    /// (a teammate suspend the manager refused, a team directory that could
+    /// not be removed), shown on the status line by
+    /// [`crate::agent_rows::poll_row_action_errors`].
+    pub row_action_errors: crate::agent_rows::RowActionErrors,
     /// Shared lag counter incremented by the TUI's event-bus bridge task
     /// whenever the broadcast channel reports `Lagged` (events dropped).
     /// `poll_active_tasks_reconcile` watches this for changes to trigger a
@@ -5133,6 +5138,7 @@ impl App {
         self.poll_question_expiry();
         self.poll_leader_resumes();
         crate::agent_rows::poll_pending_deletes(self);
+        crate::agent_rows::poll_row_action_errors(self);
     }
 
     /// How long until the next timer [`Self::poll_timers`] runs is due, so

@@ -2988,17 +2988,22 @@ impl App {
     ///
     /// The request is logged immediately as an attributed panel line (the
     /// member session id when known, NFR-008); a failure logs a warn-level
-    /// trace naming the teammate id and error, and the row keeps its current
-    /// status until the next event (spec error table).
+    /// trace naming the teammate id and error and shows it on the status
+    /// line as `[error] <reason>`; the row keeps its current status until
+    /// the next event (spec error table).
     pub fn dispatch_suspend_teammate(&mut self, team_name: &str, agent_id: &str) {
         self.log_teammate_action(team_name, agent_id, "[pause]", "suspend");
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let tm = self.session_processor.team_managers.get(team_name);
             let id = agent_id.to_string();
+            let errors = Arc::clone(&self.row_action_errors);
             handle.spawn(async move {
                 if let Some(tm) = tm {
                     if let Err(e) = tm.suspend_teammate(&id).await {
-                        tracing::warn!("failed to suspend teammate {id}: {e}");
+                        crate::agent_rows::report_error(
+                            &errors,
+                            format!("teammate {id} not paused: {e}"),
+                        );
                     }
                 }
             });
@@ -3007,9 +3012,24 @@ impl App {
 
     /// Shut team member `agent_id` down at once and remove it from its
     /// team's roster, on the async runtime (the Sessions pane's Delete on a
-    /// teammate row). The request is logged like the other teammate
-    /// dispatchers; a failure logs a warn-level trace naming the teammate.
-    pub fn dispatch_remove_teammate(&mut self, team_name: &str, agent_id: &str) {
+    /// teammate row). The tasks it had claimed go back to `Pending` and
+    /// unassigned so another member can take them. The request is logged
+    /// like the other teammate dispatchers; a failure is shown on the status
+    /// line as `[error] <reason>`.
+    ///
+    /// # Arguments
+    ///
+    /// * `team_name` - the member's team.
+    /// * `agent_id` - the member.
+    /// * `team_dir` - the team's directory, used when no manager is bound
+    ///   for the team (after a restart): the roster is then edited on disk
+    ///   directly, as nothing is running for the member.
+    pub fn dispatch_remove_teammate(
+        &mut self,
+        team_name: &str,
+        agent_id: &str,
+        team_dir: Option<std::path::PathBuf>,
+    ) {
         self.log_teammate_action(team_name, agent_id, "[del]", "removal");
         let active = self
             .session
@@ -3022,19 +3042,48 @@ impl App {
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let tm = self.session_processor.team_managers.get(team_name);
             let id = agent_id.to_string();
+            let errors = Arc::clone(&self.row_action_errors);
             handle.spawn(async move {
-                let Some(tm) = tm else {
-                    return;
+                let dir = match (&tm, team_dir) {
+                    (Some(tm), _) => {
+                        if let Err(e) = tm.shutdown_teammate(&id, false).await {
+                            tracing::warn!("failed to shut down teammate {id}: {e}");
+                        }
+                        tm.team_dir.clone()
+                    }
+                    (None, Some(dir)) => dir,
+                    (None, None) => {
+                        crate::agent_rows::report_error(
+                            &errors,
+                            format!("teammate {id} not removed: its team was not found"),
+                        );
+                        return;
+                    }
                 };
-                if let Err(e) = tm.shutdown_teammate(&id, false).await {
-                    tracing::warn!("failed to shut down teammate {id}: {e}");
-                }
-                let removed = codemason_agent::team::TeamStore::update(&tm.team_dir, |config| {
+                let removed = codemason_agent::team::TeamStore::update(&dir, |config| {
                     config.members.retain(|m| m.agent_id != id);
                     Ok(())
                 });
                 if let Err(e) = removed {
-                    tracing::warn!("failed to remove teammate {id} from its team: {e}");
+                    crate::agent_rows::report_error(
+                        &errors,
+                        format!("teammate {id} not removed from its team: {e}"),
+                    );
+                }
+                let release = |list: &mut codemason_agent::team::TaskList| {
+                    release_tasks_of(list, &id);
+                };
+                let released = match &tm {
+                    Some(tm) => tm.apply_to_task_list(release).map(drop),
+                    None => codemason_agent::team::TaskStore::open(&dir)
+                        .and_then(|store| store.write_through(release))
+                        .map(drop),
+                };
+                if let Err(e) = released {
+                    crate::agent_rows::report_error(
+                        &errors,
+                        format!("tasks of teammate {id} not released: {e}"),
+                    );
                 }
             });
         }
@@ -3051,10 +3100,14 @@ impl App {
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let tm = self.session_processor.team_managers.get(team_name);
             let id = agent_id.to_string();
+            let errors = Arc::clone(&self.row_action_errors);
             handle.spawn(async move {
                 if let Some(tm) = tm {
                     if let Err(e) = tm.resume_teammate(&id).await {
-                        tracing::warn!("failed to resume teammate {id}: {e}");
+                        crate::agent_rows::report_error(
+                            &errors,
+                            format!("teammate {id} not resumed: {e}"),
+                        );
                     }
                 }
             });
@@ -4363,5 +4416,27 @@ impl App {
             current_task_id, state.current_rank, state.total, next_task_id,
         ));
         self.dispatch_spec_impl_task(prompt, &state.spec_id, next_rank, state.total);
+    }
+}
+
+/// Hands the tasks member `agent_id` held back to the team: an `InProgress`
+/// one returns to `Pending`, and any it was assigned is unassigned, so a
+/// removed member's work does not stall the tasks that depend on it.
+fn release_tasks_of(list: &mut codemason_agent::team::TaskList, agent_id: &str) {
+    use codemason_agent::team::TaskStatus;
+    for task in list
+        .tasks
+        .iter_mut()
+        .filter(|t| t.assigned_to.as_deref() == Some(agent_id))
+    {
+        match task.status {
+            TaskStatus::InProgress => {
+                task.status = TaskStatus::Pending;
+                task.assigned_to = None;
+                task.claimed_at = None;
+            }
+            TaskStatus::Pending => task.assigned_to = None,
+            TaskStatus::Completed | TaskStatus::Cancelled => {}
+        }
     }
 }

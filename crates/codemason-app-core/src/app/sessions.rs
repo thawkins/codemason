@@ -474,7 +474,10 @@ impl App {
                 | Event::TeammateSuspended { .. }
                 | Event::TeammateResumed { .. }
                 | Event::TeammateStatusChanged { .. }
+                | Event::TeammateMessage { .. }
+                | Event::TeammateP2PMessage { .. }
                 | Event::TeamTaskClaimed { .. }
+                | Event::TeamTaskCompleted { .. }
                 | Event::TeamAdopted { .. }
                 | Event::TeamCleanedUp { .. }
         ) {

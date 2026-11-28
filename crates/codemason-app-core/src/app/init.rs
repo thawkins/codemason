@@ -409,6 +409,7 @@ impl App {
             agents_history: VecDeque::new(),
             agents_history_cap: app_config.effective_agents_completed_history(),
             pending_agent_deletes: Vec::new(),
+            row_action_errors: Default::default(),
             tui_event_lag: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             seen_event_lag: 0,
             active_tasks_reconcile_result: Arc::new(std::sync::Mutex::new(None)),

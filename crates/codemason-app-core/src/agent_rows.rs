@@ -114,6 +114,14 @@ impl Toggle {
         enabled: false,
     };
 
+    /// A disabled toggle drawn as Pause: an agent that is alive but cannot
+    /// be paused now (it is starting, waiting on plan approval or blocked
+    /// on dependencies).
+    const NO_PAUSE: Self = Self {
+        verb: AgentVerb::Pause,
+        enabled: false,
+    };
+
     /// An enabled toggle doing `verb`.
     const fn on(verb: AgentVerb) -> Self {
         Self {
@@ -229,16 +237,24 @@ fn member_started(app: &App, team_name: &str, agent_id: &str) -> bool {
 }
 
 /// The toggle of a member in `status`.
+///
+/// Pause is offered only where `TeamManager::suspend_teammate` accepts it
+/// (`Working`, `Idle`) and Run only where `resume_teammate` restores a
+/// paused member (`Suspended`). A `Blocked` member is accepted by both, but
+/// pausing it would lose its block and resuming it would clear the block
+/// before its dependencies finish, so neither is offered: the toggle is a
+/// disabled Pause, as for a member that is starting or waiting on plan
+/// approval.
 fn member_toggle(status: MemberStatus, started: bool) -> Toggle {
     if !started {
         return Toggle::DISABLED;
     }
     match status {
-        MemberStatus::Spawning
-        | MemberStatus::Working
-        | MemberStatus::Idle
-        | MemberStatus::PlanPending => Toggle::on(AgentVerb::Pause),
-        MemberStatus::Suspended | MemberStatus::Blocked => Toggle::on(AgentVerb::Run),
+        MemberStatus::Working | MemberStatus::Idle => Toggle::on(AgentVerb::Pause),
+        MemberStatus::Suspended => Toggle::on(AgentVerb::Run),
+        MemberStatus::Spawning | MemberStatus::PlanPending | MemberStatus::Blocked => {
+            Toggle::NO_PAUSE
+        }
         MemberStatus::ShuttingDown | MemberStatus::Stopped | MemberStatus::Failed => {
             Toggle::DISABLED
         }
@@ -611,7 +627,22 @@ pub fn perform(app: &mut App, verb: AgentVerb, target: &AgentTarget) {
                 agent_id,
             },
         ) => {
-            app.dispatch_remove_teammate(team_name, agent_id);
+            // With no manager bound (after a restart) the roster is edited on
+            // disk, in the directory of the team's own leader.
+            let team_dir = if app.session_processor.team_managers.get(team_name).is_some() {
+                None
+            } else {
+                app.sidebar
+                    .leaders
+                    .iter()
+                    .find(|l| &l.team_name == team_name)
+                    .map(|l| l.session_id.clone())
+                    .and_then(|lead| leader_team_dir(app, &lead, team_name).ok())
+            };
+            app.dispatch_remove_teammate(team_name, agent_id, team_dir);
+            app.sidebar
+                .dismissed_teammates
+                .insert((team_name.clone(), agent_id.clone()));
             for leader in &mut app.sidebar.leaders {
                 if &leader.team_name == team_name {
                     leader.teammates.retain(|m| &m.agent_id != agent_id);
@@ -633,7 +664,10 @@ pub fn perform(app: &mut App, verb: AgentVerb, target: &AgentTarget) {
 }
 
 /// The members of leader `session_id`'s team a cascading `verb` reaches:
-/// for Pause the started members that run, for Run the paused ones.
+/// for Pause the started members the manager can suspend (`Working`,
+/// `Idle`), for Run the `Suspended` ones. Members it cannot act on (starting,
+/// waiting on plan approval, dependency-blocked, finished) are skipped and
+/// keep their state.
 fn members_with(app: &App, session_id: &str, verb: AgentVerb) -> Vec<String> {
     leader_of(app, session_id)
         .map(|leader| {
@@ -677,9 +711,13 @@ fn run_session(app: &mut App, session_id: &str) {
     let Some(index) = app.background.position(session_id) else {
         return;
     };
+    // The resume reports "processing" on the status line, which belongs to
+    // the focused session: keep the focused line as it was.
+    let status = app.status.clone();
     swap_in(app, index);
     let resumed = app.dispatch_resume_continuation();
     swap_in(app, index);
+    app.status = status;
     if !resumed {
         error(app, "no active session");
     }
@@ -692,48 +730,118 @@ fn swap_in(app: &mut App, index: usize) {
     }
 }
 
+/// The directory of team `team_name` led by `session_id`, resolved from the
+/// leader's own session, never from the focused one.
+///
+/// The candidates are the bound manager's directory (when that manager is
+/// this leader's), the team under the leader session's project
+/// `.codemason/teams/` and the user-global one. A candidate counts only when
+/// it exists, sits directly inside one of those teams roots under its own
+/// name, and its `config.json` names `session_id` as the lead.
+///
+/// # Errors
+///
+/// A message when no candidate, or more than one, qualifies.
+fn leader_team_dir(
+    app: &App,
+    session_id: &str,
+    team_name: &str,
+) -> Result<std::path::PathBuf, String> {
+    use codemason_agent::team::{
+        TeamStore, find_project_teams_dir, global_teams_dir, validate_team_name,
+    };
+    validate_team_name(team_name).map_err(|e| e.to_string())?;
+    let directory = app
+        .session_directory(session_id)
+        .or_else(|| leader_of(app, session_id).and_then(|l| app.session_directory(&l.parent_id)));
+    let roots: Vec<std::path::PathBuf> = directory
+        .as_deref()
+        .and_then(find_project_teams_dir)
+        .into_iter()
+        .chain(global_teams_dir())
+        .filter_map(|root| root.canonicalize().ok())
+        .collect();
+    let mut candidates: Vec<std::path::PathBuf> =
+        roots.iter().map(|root| root.join(team_name)).collect();
+    if let Some(manager) = app.session_processor.team_managers.get(team_name)
+        && manager.lead_session_id == session_id
+    {
+        candidates.push(manager.team_dir.clone());
+    }
+    let mut found: Vec<std::path::PathBuf> = Vec::new();
+    for candidate in candidates {
+        let Ok(dir) = candidate.canonicalize() else {
+            continue;
+        };
+        let in_root = dir.file_name().is_some_and(|n| n == team_name)
+            && dir.parent().is_some_and(|p| roots.iter().any(|r| r == p));
+        let led_here = TeamStore::load(&dir).is_ok_and(|s| s.config.lead_session_id == session_id);
+        if in_root && led_here && !found.contains(&dir) {
+            found.push(dir);
+        }
+    }
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => Err(format!(
+            "team {team_name}: its directory was not found next to its leader's session; \
+             nothing deleted on disk"
+        )),
+        _ => Err(format!(
+            "team {team_name}: more than one directory matches its leader; nothing deleted on disk"
+        )),
+    }
+}
+
 /// Deletes leader `session_id` and its team `team_name`: the row and its
 /// record go at once; on the runtime the swarm job stops, the leader is
 /// cancelled (the `/team close` path), every member is shut down and the
 /// team directory removed (the `/team delete` path).
+///
+/// The directory comes from [`leader_team_dir`]; when it cannot be
+/// resolved unambiguously nothing is deleted on disk and the status line
+/// says so.
 fn delete_leader(app: &mut App, session_id: &str, team_name: &str) {
     app.sidebar.dismissed_leaders.insert(session_id.to_string());
     app.sidebar.leaders.retain(|l| l.session_id != session_id);
+    app.agents_history
+        .retain(|row| row.child_session_id != session_id);
     crate::sessions_sidebar_state::forget_leader(app, session_id);
     let mut team_dir = None;
+    let mut dir_error = None;
     if !team_name.is_empty() {
-        team_dir = app
-            .session_processor
-            .team_managers
-            .get(team_name)
-            .map(|m| m.team_dir.clone())
-            .or_else(|| {
-                codemason_agent::team::TeamStore::load_by_name(team_name, &app.cwd_path)
-                    .ok()
-                    .map(|store| store.dir)
-            });
-        if app
-            .session
-            .active_team
-            .as_ref()
-            .is_some_and(|t| t.name == team_name)
-        {
-            app.session.active_team = None;
-            app.session.team_members.clear();
-            app.session.focused_teammate = None;
+        match leader_team_dir(app, session_id, team_name) {
+            Ok(dir) => team_dir = Some(dir),
+            Err(e) => dir_error = Some(e),
         }
-        app.session
-            .team_message_counts
-            .retain(|(team, _), _| team != team_name);
+        for view in std::iter::once(&mut app.session).chain(app.background.iter_mut()) {
+            if view
+                .active_team
+                .as_ref()
+                .is_some_and(|t| t.name == team_name)
+            {
+                view.active_team = None;
+                view.team_members.clear();
+                view.focused_teammate = None;
+            }
+            view.team_message_counts
+                .retain(|(team, _), _| team != team_name);
+        }
     }
-    let manager = app.session_processor.team_managers.get(team_name);
+    // Only this leader's own manager is shut down and dropped: a manager of
+    // a same-named team in another project is left alone.
+    let manager = app
+        .session_processor
+        .team_managers
+        .get(team_name)
+        .filter(|m| m.lead_session_id == session_id);
     let stop_jobs = app.detach_swarm_autocomplete(team_name);
-    if !team_name.is_empty() {
+    if manager.is_some() {
         app.drop_team_from_pane(team_name);
     }
     let agents = app.session_processor.agent_manager.get().cloned();
     let lead = session_id.to_string();
     let name = team_name.to_string();
+    let errors = std::sync::Arc::clone(&app.row_action_errors);
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
         handle.spawn(async move {
             stop_jobs.await;
@@ -748,11 +856,17 @@ fn delete_leader(app: &mut App, session_id: &str, team_name: &str) {
             if let Some(dir) = team_dir
                 && let Err(e) = std::fs::remove_dir_all(&dir)
             {
-                tracing::warn!("team {name}: directory {} not removed: {e}", dir.display());
+                report_error(
+                    &errors,
+                    format!("team {name}: directory {} not removed: {e}", dir.display()),
+                );
             }
         });
     }
-    app.status = format!("deleted {}", leader_label(team_name));
+    match dir_error {
+        Some(e) => error(app, &e),
+        None => app.status = format!("deleted {}", leader_label(team_name)),
+    }
 }
 
 /// Approves or rejects the plan teammate `agent_id` of `team_name` is
@@ -783,6 +897,33 @@ pub fn answer_plan(app: &mut App, team_name: &str, agent_id: &str, approve: bool
         Err(e) => error(app, &e.to_string()),
     }
     app.sidebar.teams_dirty = true;
+}
+
+/// Records `message` as a failure of an agent action that ran on the
+/// runtime, for [`poll_row_action_errors`] to show on the status line.
+pub(crate) fn report_error(errors: &RowActionErrors, message: String) {
+    tracing::warn!("{message}");
+    match errors.lock() {
+        Ok(mut list) => list.push(message),
+        Err(poisoned) => poisoned.into_inner().push(message),
+    }
+}
+
+/// Failures of agent actions that ran on the runtime, waiting to be shown
+/// on the status line.
+pub type RowActionErrors = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+/// Shows the newest failure an agent action reported from the runtime
+/// ([`App::row_action_errors`]) on the status line as `[error] <reason>`.
+/// Called from the timer pass.
+pub fn poll_row_action_errors(app: &mut App) {
+    let newest = match app.row_action_errors.lock() {
+        Ok(mut errors) => errors.drain(..).last(),
+        Err(poisoned) => poisoned.into_inner().drain(..).last(),
+    };
+    if let Some(message) = newest {
+        error(app, &message);
+    }
 }
 
 /// Deletes the child sessions of sub-agents deleted while their task was

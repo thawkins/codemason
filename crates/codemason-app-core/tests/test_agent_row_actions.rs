@@ -230,7 +230,7 @@ async fn test_agent_row_actions_toggle_state_per_row_kind() {
     fresh_rows(&mut app);
     assert_eq!(toggle_of(&app, &mate("tm-001")), PAUSE);
     assert_eq!(toggle_of(&app, &mate("tm-002")), RUN);
-    assert_eq!(toggle_of(&app, &mate("tm-003")), RUN);
+    assert_eq!(toggle_of(&app, &mate("tm-003")), NO_PAUSE);
     assert_eq!(toggle_of(&app, &mate("tm-004")), OFF);
     let lead = AgentTarget::Leader {
         session_id: leader.clone(),
@@ -867,4 +867,498 @@ async fn test_agent_row_actions_space_and_delete_keys() {
         press(Key::Delete)
     ));
     assert_eq!(pending_agent(&app).0, AgentVerb::Delete);
+}
+
+// -- review fixes --------------------------------------------------------------
+
+/// A disabled toggle drawn as Pause: an agent that is alive but cannot be
+/// paused now.
+const NO_PAUSE: Toggle = Toggle {
+    verb: AgentVerb::Pause,
+    enabled: false,
+};
+
+#[tokio::test]
+async fn test_agent_row_actions_unpausable_teammates_toggle_disabled() {
+    let ws = workspace("unpausable");
+    let (mut app, primary) = app_with_primary(&ws);
+    add_leader(
+        &mut app,
+        &ws,
+        &primary,
+        "alpha",
+        &[
+            ("spawning", MemberStatus::Spawning),
+            ("planner", MemberStatus::PlanPending),
+            ("blocked", MemberStatus::Blocked),
+        ],
+    );
+    fresh_rows(&mut app);
+    for id in ["tm-001", "tm-002", "tm-003"] {
+        let target = AgentTarget::Teammate {
+            team_name: "alpha".to_string(),
+            agent_id: id.to_string(),
+        };
+        assert_eq!(toggle_of(&app, &target), NO_PAUSE, "{id}");
+    }
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_leader_cascade_skips_unpausable_members() {
+    let ws = workspace("cascade_skip");
+    let (mut app, primary) = app_with_primary(&ws);
+    let (leader, dir) = add_leader(
+        &mut app,
+        &ws,
+        &primary,
+        "alpha",
+        &[
+            ("a", MemberStatus::Idle),
+            ("planner", MemberStatus::PlanPending),
+            ("blocked", MemberStatus::Blocked),
+        ],
+    );
+    let manager = bind(&app, "alpha", &leader, &dir);
+    manager.register_handle_for_test("tm-002");
+    let rows = fresh_rows(&mut app);
+    let at = row_at(&rows, |r| matches!(r, SidebarRow::TeamLeader { .. }));
+    assert!(request_row(&mut app, at, RowRequest::Toggle));
+    app.row_action_confirm_accept();
+    eventually(|| disk_status(&dir, "tm-001") == MemberStatus::Suspended).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(disk_status(&dir, "tm-002"), MemberStatus::PlanPending);
+    assert_eq!(manager.mail_polling_paused("tm-002"), Some(false));
+    assert_eq!(disk_status(&dir, "tm-003"), MemberStatus::Blocked);
+
+    app.active_tasks[0].status = TaskStatus::Suspended;
+    let rows = fresh_rows(&mut app);
+    let at = row_at(&rows, |r| matches!(r, SidebarRow::TeamLeader { .. }));
+    assert!(request_row(&mut app, at, RowRequest::Toggle));
+    assert_eq!(pending_agent(&app).0, AgentVerb::Run);
+    app.row_action_confirm_accept();
+    eventually(|| disk_status(&dir, "tm-001") == MemberStatus::Idle).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(
+        disk_status(&dir, "tm-003"),
+        MemberStatus::Blocked,
+        "Run keeps a dependency-blocked member blocked"
+    );
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_failed_teammate_action_shows_error() {
+    let ws = workspace("action_error");
+    let (mut app, primary) = app_with_primary(&ws);
+    let (leader, dir) = add_leader(
+        &mut app,
+        &ws,
+        &primary,
+        "alpha",
+        &[("planner", MemberStatus::PlanPending)],
+    );
+    bind(&app, "alpha", &leader, &dir);
+    app.dispatch_suspend_teammate("alpha", "tm-001");
+    eventually(|| {
+        app.poll_timers();
+        app.status.starts_with("[error] ")
+    })
+    .await;
+    assert!(app.status.contains("cannot be suspended"), "{}", app.status);
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_deleted_leader_leaves_no_subagent_row() {
+    let ws = workspace("leader_gone");
+    let (mut app, primary) = app_with_primary(&ws);
+    let (leader, dir) = add_leader(
+        &mut app,
+        &ws,
+        &primary,
+        "alpha",
+        &[("a", MemberStatus::Idle)],
+    );
+    bind(&app, "alpha", &leader, &dir);
+    let rows = fresh_rows(&mut app);
+    let at = row_at(&rows, |r| matches!(r, SidebarRow::TeamLeader { .. }));
+    assert!(request_row(&mut app, at, RowRequest::Delete));
+    app.row_action_confirm_accept();
+    let mentions_leader = |rows: &[SidebarRow]| {
+        rows.iter().any(|r| match r {
+            SidebarRow::SubAgent { id, .. } | SidebarRow::FinishedSubAgent { id, .. } => {
+                *id == leader
+            }
+            SidebarRow::TeamLeader { session_id, .. } => *session_id == leader,
+            _ => false,
+        })
+    };
+    let rows = fresh_rows(&mut app);
+    assert!(
+        !mentions_leader(&rows),
+        "no row while its task winds down: {rows:?}"
+    );
+    // The task finishes and lands in the history.
+    app.active_tasks.retain(|t| t.child_session_id != leader);
+    app.agents_history
+        .push_front(history(&primary, &leader, TaskStatus::Cancelled));
+    let rows = fresh_rows(&mut app);
+    assert!(!mentions_leader(&rows), "no row once finished: {rows:?}");
+}
+
+/// A second project with a session in it and a finished leader of team
+/// `team` under that session: `(project, parent session, leader session,
+/// team dir)`.
+fn finished_leader_in(app: &mut App, test: &str, team: &str) -> (PathBuf, String, PathBuf) {
+    let ws = workspace(test);
+    let parent = app
+        .session_processor
+        .session_manager
+        .create_session(ws.clone())
+        .expect("session")
+        .id;
+    let leader = child(app, &ws, &parent, SessionKind::Subagent);
+    let store = TeamStore::create(team, &leader, &ws, true).expect("create team");
+    store.save().expect("save team");
+    let known = format!(r#"{{"{leader}":{{"agent_name":"team-leader","team_name":"{team}"}}}}"#);
+    app.storage
+        .set_setting("team.leaders", &known)
+        .expect("record leader");
+    (ws, leader, store.dir.clone())
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_leader_delete_uses_its_own_project() {
+    let focused_ws = workspace("own_project_focused");
+    let (mut app, _primary) = app_with_primary(&focused_ws);
+    // The focused project has a team of the same name, led by someone else.
+    let focused_team = TeamStore::create("alpha", "other-lead", &focused_ws, true)
+        .expect("create focused team")
+        .dir
+        .clone();
+    let (_ws, leader, team_dir) = finished_leader_in(&mut app, "own_project_row", "alpha");
+    let rows = fresh_rows(&mut app);
+    let at = row_at(
+        &rows,
+        |r| matches!(r, SidebarRow::TeamLeader { session_id, .. } if *session_id == leader),
+    );
+    assert!(request_row(&mut app, at, RowRequest::Delete));
+    app.row_action_confirm_accept();
+    eventually(|| !team_dir.exists()).await;
+    assert!(
+        focused_team.exists(),
+        "the focused project's same-named team is left alone"
+    );
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_leader_delete_unresolved_dir_reports_error() {
+    let focused_ws = workspace("unresolved_focused");
+    let (mut app, _primary) = app_with_primary(&focused_ws);
+    let focused_team = TeamStore::create("alpha", "other-lead", &focused_ws, true)
+        .expect("create focused team")
+        .dir
+        .clone();
+    let (_ws, leader, team_dir) = finished_leader_in(&mut app, "unresolved_row", "alpha");
+    // The row's team is not on disk where its session lives.
+    std::fs::remove_dir_all(&team_dir).expect("remove row team");
+    let rows = fresh_rows(&mut app);
+    let at = row_at(
+        &rows,
+        |r| matches!(r, SidebarRow::TeamLeader { session_id, .. } if *session_id == leader),
+    );
+    assert!(request_row(&mut app, at, RowRequest::Delete));
+    app.row_action_confirm_accept();
+    assert!(app.status.starts_with("[error] "), "{}", app.status);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(focused_team.exists(), "nothing else is deleted");
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_space_on_idle_session_opens_it() {
+    let ws = workspace("space_idle");
+    let (mut app, primary) = app_with_primary(&ws);
+    let other = app
+        .session_processor
+        .session_manager
+        .create_session(ws.clone())
+        .expect("other session")
+        .id;
+    let rows = fresh_rows(&mut app);
+    app.sidebar.focused = true;
+    app.sidebar.cursor = row_at(
+        &rows,
+        |r| matches!(r, SidebarRow::Session { id, .. } if *id == other),
+    );
+    assert!(codemason_app_core::sessions_sidebar_state::handle_key(
+        &mut app,
+        KeyInput {
+            key: Key::Char(' '),
+            mods: Modifiers::NONE,
+        }
+    ));
+    assert!(app.row_action_confirm.is_none(), "nothing to confirm");
+    assert!(!app.status.starts_with("[error]"), "{}", app.status);
+    assert_eq!(app.session.session_id.as_deref(), Some(other.as_str()));
+    assert_ne!(other, primary);
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_run_background_session_keeps_status() {
+    let ws = workspace("run_background");
+    let (mut app, primary) = app_with_primary(&ws);
+    let other = app
+        .session_processor
+        .session_manager
+        .create_session(ws.clone())
+        .expect("other session")
+        .id;
+    let mut view = codemason_app_core::app::SessionView::new(
+        app.session.agent_name.clone(),
+        app.session.agent_info.clone(),
+        app.session.current_agent_index,
+    );
+    view.session_id = Some(other.clone());
+    view.agent_halted = true;
+    app.background.insert_front(view);
+    app.status = "ready".to_string();
+    request(
+        &mut app,
+        AgentTarget::Session {
+            session_id: other.clone(),
+        },
+        RowRequest::Toggle,
+    );
+    assert_eq!(pending_agent(&app).0, AgentVerb::Run);
+    app.row_action_confirm_accept();
+    assert_eq!(app.session.session_id.as_deref(), Some(primary.as_str()));
+    assert!(
+        !app.status.contains("processing"),
+        "the focused status line is not left on processing: {}",
+        app.status
+    );
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_cancel_runs_nothing_for_every_row_kind() {
+    let ws = workspace("cancel_all");
+    let (mut app, primary) = app_with_primary(&ws);
+    app.session.agent_halted = true;
+    let sub = child(&app, &ws, &primary, SessionKind::Subagent);
+    app.active_tasks
+        .push(task(&primary, &sub, "explore", TaskStatus::Running));
+    let done = child(&app, &ws, &primary, SessionKind::Subagent);
+    app.agents_history
+        .push_front(history(&primary, &done, TaskStatus::Completed));
+    app.bg_tasks
+        .push(bg(&primary, "bg-1", "cargo build", "running"));
+    let (leader, dir) = add_leader(
+        &mut app,
+        &ws,
+        &primary,
+        "alpha",
+        &[("a", MemberStatus::Idle)],
+    );
+    bind(&app, "alpha", &leader, &dir);
+    let rows = fresh_rows(&mut app);
+    let before_log = app.log_entries.len();
+    for (index, row) in rows.iter().enumerate() {
+        if target_of(row).is_none() {
+            continue;
+        }
+        for req in [RowRequest::Toggle, RowRequest::Delete] {
+            let _ = request_row(&mut app, index, req); // INTENTIONAL: some toggles are disabled
+            app.row_action_confirm_cancel();
+            app.status.clear();
+        }
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(app.session.agent_halted, "the session was not resumed");
+    assert_eq!(app.active_tasks[0].status, TaskStatus::Running);
+    assert_eq!(app.agents_history.len(), 1);
+    assert_eq!(app.bg_tasks.len(), 1);
+    assert!(app.storage.get_session(&done).expect("read").is_some());
+    assert!(dir.exists());
+    assert_eq!(disk_status(&dir, "tm-001"), MemberStatus::Idle);
+    assert!(app.pending_agent_deletes.is_empty());
+    assert_eq!(app.log_entries.len(), before_log, "no action was requested");
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_removed_teammate_releases_its_tasks() {
+    use codemason_agent::team::{TaskStatus as TeamTaskStatus, TaskStore, task::Task};
+    let ws = workspace("release_tasks");
+    let (mut app, primary) = app_with_primary(&ws);
+    let (leader, dir) = add_leader(
+        &mut app,
+        &ws,
+        &primary,
+        "alpha",
+        &[("rev", MemberStatus::Working)],
+    );
+    bind(&app, "alpha", &leader, &dir);
+    let tasks = TaskStore::open(&dir).expect("task store");
+    let mut claimed = Task::new("t1", "review it");
+    claimed.status = TeamTaskStatus::InProgress;
+    claimed.assigned_to = Some("tm-001".to_string());
+    tasks.add_task(claimed).await.expect("add task");
+    let rows = fresh_rows(&mut app);
+    let at = row_at(&rows, |r| matches!(r, SidebarRow::Teammate { .. }));
+    assert!(request_row(&mut app, at, RowRequest::Delete));
+    app.row_action_confirm_accept();
+    eventually(|| {
+        TaskStore::open(&dir)
+            .and_then(|s| s.read())
+            .is_ok_and(|list| {
+                list.tasks.iter().any(|t| {
+                    t.id == "t1" && t.status == TeamTaskStatus::Pending && t.assigned_to.is_none()
+                })
+            })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_deleted_teammate_does_not_reappear() {
+    let ws = workspace("teammate_gone");
+    let (mut app, primary) = app_with_primary(&ws);
+    let (leader, dir) = add_leader(
+        &mut app,
+        &ws,
+        &primary,
+        "alpha",
+        &[("rev", MemberStatus::Idle), ("other", MemberStatus::Idle)],
+    );
+    bind(&app, "alpha", &leader, &dir);
+    let listed = |rows: &[SidebarRow]| {
+        rows.iter()
+            .any(|r| matches!(r, SidebarRow::Teammate { name, .. } if name == "rev"))
+    };
+    let rows = fresh_rows(&mut app);
+    let at = row_at(
+        &rows,
+        |r| matches!(r, SidebarRow::Teammate { name, .. } if name == "rev"),
+    );
+    assert!(request_row(&mut app, at, RowRequest::Delete));
+    app.row_action_confirm_accept();
+    // Before the runtime has removed it from the roster on disk.
+    let rows = fresh_rows(&mut app);
+    assert!(!listed(&rows), "not listed while it shuts down: {rows:?}");
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_teammate_delete_without_manager() {
+    let ws = workspace("teammate_no_manager");
+    let (mut app, primary) = app_with_primary(&ws);
+    let (_leader, dir) = add_leader(
+        &mut app,
+        &ws,
+        &primary,
+        "alpha",
+        &[("rev", MemberStatus::Idle), ("other", MemberStatus::Idle)],
+    );
+    let rows = fresh_rows(&mut app);
+    let at = row_at(
+        &rows,
+        |r| matches!(r, SidebarRow::Teammate { name, .. } if name == "rev"),
+    );
+    assert!(request_row(&mut app, at, RowRequest::Delete));
+    app.row_action_confirm_accept();
+    eventually(|| {
+        TeamStore::load(&dir)
+            .expect("load")
+            .config
+            .member_by_id("tm-001")
+            .is_none()
+    })
+    .await;
+    let rows = fresh_rows(&mut app);
+    assert!(
+        !rows
+            .iter()
+            .any(|r| matches!(r, SidebarRow::Teammate { name, .. } if name == "rev")),
+        "{rows:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_message_events_refresh_team_rows() {
+    let ws = workspace("message_counts");
+    let (mut app, _primary) = app_with_primary(&ws);
+    app.sidebar.teams_dirty = false;
+    app.handle_event(codemason_types::event::Event::TeammateMessage {
+        session_id: "some-other-lead".to_string(),
+        team_name: "alpha".to_string(),
+        from: "tm-001".to_string(),
+        to: "tm-002".to_string(),
+        message_type: "message".to_string(),
+        preview: "hi".to_string(),
+    })
+    .await;
+    assert!(
+        app.sidebar.teams_dirty,
+        "a message refreshes the tooltip counts"
+    );
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_leader_and_teammate_shell_tasks_listed() {
+    let ws = workspace("team_shells");
+    let (mut app, primary) = app_with_primary(&ws);
+    let (leader, dir) = add_leader(
+        &mut app,
+        &ws,
+        &primary,
+        "alpha",
+        &[("a", MemberStatus::Idle)],
+    );
+    let mate = TeamStore::load(&dir)
+        .expect("load")
+        .config
+        .member_by_id("tm-001")
+        .and_then(|m| m.session_id.clone())
+        .expect("teammate session");
+    app.bg_tasks
+        .push(bg(&leader, "bg-l", "make lead", "running"));
+    app.bg_tasks.push(bg(&mate, "bg-m", "make mate", "running"));
+    let rows = fresh_rows(&mut app);
+    for id in ["bg-l", "bg-m"] {
+        assert!(
+            rows.iter()
+                .any(|r| matches!(r, SidebarRow::ShellTask { task_id, .. } if task_id == id)),
+            "{id} listed: {rows:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_leader_delete_clears_background_active_team() {
+    let ws = workspace("background_team");
+    let (mut app, primary) = app_with_primary(&ws);
+    let (leader, dir) = add_leader(
+        &mut app,
+        &ws,
+        &primary,
+        "alpha",
+        &[("a", MemberStatus::Idle)],
+    );
+    bind(&app, "alpha", &leader, &dir);
+    let mut view = codemason_app_core::app::SessionView::new(
+        app.session.agent_name.clone(),
+        app.session.agent_info.clone(),
+        app.session.current_agent_index,
+    );
+    view.session_id = Some("background".to_string());
+    view.active_team = Some(TeamStore::load(&dir).expect("load").config);
+    app.background.insert_front(view);
+    let rows = fresh_rows(&mut app);
+    let at = row_at(&rows, |r| matches!(r, SidebarRow::TeamLeader { .. }));
+    assert!(request_row(&mut app, at, RowRequest::Delete));
+    app.row_action_confirm_accept();
+    assert!(
+        app.background
+            .iter()
+            .find(|v| v.session_id.as_deref() == Some("background"))
+            .expect("view")
+            .active_team
+            .is_none()
+    );
 }
