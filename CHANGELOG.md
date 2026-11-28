@@ -59,7 +59,8 @@ A deep-refactor train from a fresh audit
 (`docs/reports/deep-refactor-audit-2026-11-27.md`): defects first, then
 infrastructure, then behaviour-preserving refactors, with the test suite as
 the proof. Every test edit was a sanctioned, listed portability or
-fixture change. The report records each batch, its evidence and what stayed
+fixture change, or one of the edits listed in advance for the last,
+structural batch. The report records each batch, its evidence and what stayed
 blocked.
 
 ### Security
@@ -97,6 +98,8 @@ blocked.
 - Fixed: the project teams walk stops at the home folder, and team temp files are opened for write before they are synced.
 - Fixed: a live process is reported alive on Windows; Windows path, `npm` discovery and worktree path handling.
 - Fixed: the silent-error, unwrap, shared-guards and tool-rename gate scripts compare POSIX paths on Windows.
+- Fixed: `/websearch test` and `/websearch` searches queue their reports (`WebsearchReport`), so a second search no longer overwrites the first, and each report is shown in the session that ran it, not the one in focus (UI-03).
+- Fixed: `test_sessions_row_actions_gui` matches the repaint cause's file on Windows paths too.
 
 ### Changed
 
@@ -120,6 +123,14 @@ blocked.
   - `handle_focused_event` 689 -> 646.
 - Refactored: one Anthropic Messages stream parser for Anthropic and Azure. One first-byte timeout helper (`send_within_first_byte_timeout`). `ModelRef` owns its three parse rules. The uncached path check wraps the cached one.
 
+### Removed (structural batch)
+
+- Removed: `Config::save`, `Config::save_to_source` and `RuntimeFlag::persist_to_source` (CO-08). Nothing called them, and `save_to_source` could write global settings, secrets included, into the project file. Config writes go through `Config::set_source_value`.
+- Removed: the `ToolRegistry` types in `codemason-tools-core`, `codemason-tools-extended` and `codemason-tools-vcs` (TL-21). Their factories return `Vec<Arc<dyn Tool>>`; the agent's own `ToolRegistry` is unchanged.
+- Removed: the dead TUI mouse layer (UI-08/09): `MouseInput`, `MouseKind`, `MouseButton`, the mouse handler chain, the painted `Area` and `*_max_scroll` fields, and the sidebar drag state.
+- Removed: never-read `App` state (UI-10/11): the `*_content_lines` buffers, the skill caches, and the memory-stats refresh that counted database rows every 5 seconds.
+- Removed: the unreachable `pending_manager` branch of `team_create`, and `TeamStore::next_task_id` / `next_agent_id` (AG-09, AG-21).
+
 ### Build and CI
 
 - CI: clippy and the Linux check run with `--all-targets`. The benchmark workflow no longer ends in `|| true`. The shared-guard and redaction suites stop running a third time.
@@ -131,6 +142,7 @@ blocked.
 
 - Tests: every test binary redirects `XDG_CONFIG_HOME`, `HOME` and `XDG_DATA_HOME` to `target/temp/test-profile/` through a `ctor`, so a run never touches the real profile.
 - Tests: every workspace test target builds and passes on Windows except the known in-process races (W-15). The portability edits are listed per commit (`/tmp` -> `temp_dir()`, Unix-only gates, and similar).
+- Tests: the structural batch's test edits are the ones listed in advance in section 6a of the report: tests of deleted code are deleted, and tests that used a removed wrapper call its replacement. `test_multisession_websearch_reports_land_in_their_own_sessions` locks UI-03.
 - Tests: new locking tests cover each fixed defect, for example `test_credential_prefixes`, `test_first_byte_timeout`, `test_surface_archive`, `test_hook_process_limits` and `test_merge_six_sections`.
 
 ## [1.0.186] - 2026-11-26

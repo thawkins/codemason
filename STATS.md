@@ -56,6 +56,11 @@
 >
 >   The test-file count includes `tests/support` and `tests/inline` files, so it is
 >   not directly comparable with the 1.0.185 figure.
+> - **Structural batch (car 25), measured at `f12d4880` with the same commands:**
+>   **2,288** crate `.rs` files, **840,216** crate lines, **1,449** crate test files
+>   and **16,380** test attributes (**2,313 / 849,578 / 1,464 / 16,469** with the
+>   root package). `git diff --shortstat 2878f3c f12d4880`: 78 files, 565
+>   insertions, 5,404 deletions.
 
 > **Material contrast, verb-labelled confirmations (1.0.185).** No crate is
 > added or removed. `codemason-gui` gains 6 files and 5,192 lines over the

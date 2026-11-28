@@ -2783,7 +2783,7 @@ repository and does not use ETags.
 | `/agents` | List loaded agents and diagnostics |
 | `/websearch show` | Show web-search engine diagnostics (enabled / in-use / failed) |
 | `/websearch help` | Show `/websearch` subcommand help |
-| `/websearch test` | Test configured web-search backends |
+| `/websearch test` | Test configured web-search backends; the report (like a `/websearch` search's) is queued and shown in the session that ran it |
 | `/webapi enable\|disable\|help` | Manage the HTTP REST API |
 | `/tools` | List every registered tool: `/tools list` (alias `show`) prints the registry with each tool's source and description, `/tools help` prints help |
 | `/codeindex on\|off` | Enable/disable code index |
