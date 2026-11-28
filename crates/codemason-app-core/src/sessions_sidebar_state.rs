@@ -1208,6 +1208,7 @@ fn refresh_teams(app: &mut App) {
     app.sidebar.teams_dirty = false;
     // The teammates' message counts and live statuses, from their stores.
     app.refresh_team_member_session_ids();
+    restore_subagent_parents(app);
     let active = active_teams(app);
     resolve_leader_agents(app);
     let mut leaders = std::mem::take(&mut app.sidebar.leaders);
@@ -1220,7 +1221,7 @@ fn refresh_teams(app: &mut App) {
         if let Some(parent_id) = parent_of(app, session_id) {
             leaders.push(SidebarLeader {
                 session_id: session_id.clone(),
-                parent_id,
+                parent_id: top_level_of(app, &parent_id),
                 agent_name: Some(record.agent_name.clone()),
                 team_name: record.team_name.clone(),
                 task: String::new(),
@@ -1252,7 +1253,7 @@ fn refresh_teams(app: &mut App) {
             }
             None => leaders.push(SidebarLeader {
                 session_id: task.child_session_id.clone(),
-                parent_id: task.parent_session_id.clone(),
+                parent_id: top_level_of(app, &task.parent_session_id),
                 agent_name: Some(task.agent_name.clone()),
                 team_name: String::new(),
                 task: first_line(&task.task_prompt),
@@ -1268,7 +1269,7 @@ fn refresh_teams(app: &mut App) {
         if let Some(parent_id) = parent_of(app, &team.lead_session_id) {
             leaders.push(SidebarLeader {
                 session_id: team.lead_session_id.clone(),
-                parent_id,
+                parent_id: top_level_of(app, &parent_id),
                 agent_name: None,
                 team_name: team.name.clone(),
                 task: String::new(),
@@ -1388,6 +1389,52 @@ pub(crate) fn forget_leader(app: &App, session_id: &str) {
 }
 
 /// The parent of session `session_id`, from storage.
+/// Fills [`App::subagent_parents`] from the stored sessions for every running
+/// task's ancestors it lacks. The map is kept in memory only, so after a
+/// restart a sub-agent spawned by a session that is no longer running (a
+/// finished sub-agent the user prompted again) would otherwise have no
+/// listed ancestor and no row.
+fn restore_subagent_parents(app: &mut App) {
+    let starts: Vec<String> = app
+        .active_tasks
+        .iter()
+        .map(|task| task.parent_session_id.clone())
+        .collect();
+    for start in starts {
+        let mut session = start;
+        for _ in 0..MAX_SUBAGENT_DEPTH {
+            if let Some(up) = app.subagent_parents.get(&session) {
+                session = up.clone();
+                continue;
+            }
+            let Some(up) = parent_of(app, &session) else {
+                break;
+            };
+            app.subagent_parents.insert(session, up.clone());
+            session = up;
+        }
+    }
+}
+
+/// The top-level session `session_id` descends from (itself when it has no
+/// parent), by [`App::subagent_parents`] and then the stored sessions. A team
+/// leader is listed under this session, whichever sub-agent spawned it.
+fn top_level_of(app: &App, session_id: &str) -> String {
+    let mut session = session_id.to_string();
+    for _ in 0..MAX_SUBAGENT_DEPTH {
+        let up = app
+            .subagent_parents
+            .get(&session)
+            .cloned()
+            .or_else(|| parent_of(app, &session));
+        match up {
+            Some(up) => session = up,
+            None => break,
+        }
+    }
+    session
+}
+
 fn parent_of(app: &App, session_id: &str) -> Option<String> {
     match app.storage.get_session(session_id) {
         Ok(row) => row.and_then(|row| row.parent_id),
