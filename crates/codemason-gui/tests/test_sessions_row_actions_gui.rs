@@ -1,0 +1,378 @@
+//! The row controls of the Sessions pane (`codemason_gui::panels::sessions`):
+//! every agent row - principal session, sub-agent, leader, teammate - and
+//! every shell task row draws a run/pause toggle and a trash can at its
+//! right edge; the toggle shows Pause while the agent runs and Run
+//! otherwise, is disabled where neither applies, and a click on either
+//! opens the yes/no confirmation instead of acting.
+//!
+//! The team is written under the git-ignored `target/temp/` tree only.
+
+#[path = "support/mod.rs"]
+mod support;
+
+use std::path::PathBuf;
+
+use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
+use codemason_agent::team::{MemberStatus, TeamMember, TeamStore};
+use codemason_app_core::agent_rows::{AgentVerb, Toggle};
+use codemason_app_core::app::{BgTaskView, RowAction};
+use codemason_app_core::log_channel::tui_log_channel;
+use codemason_gui::Shell;
+use codemason_gui::keys::default_keymap;
+use codemason_gui::material::icon_button::PaintedIcon;
+use codemason_gui::panels::sessions::toggle_icon;
+use codemason_storage::SessionKind;
+use craft_keymap::Platform;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+/// A running window and its runtime.
+struct Rig {
+    _runtime: tokio::runtime::Runtime,
+    harness: Harness<'static, Shell>,
+}
+
+/// A running task of `agent` in `child` under `parent`.
+fn task(parent: &str, child: &str, agent: &str) -> TaskEntry {
+    TaskEntry {
+        id: format!("task-{child}"),
+        parent_session_id: parent.to_string(),
+        child_session_id: child.to_string(),
+        agent_name: agent.to_string(),
+        task_prompt: "scan the docs".to_string(),
+        background: true,
+        detached: false,
+        status: TaskStatus::Running,
+        result: None,
+        error: None,
+        created_at: chrono::Utc::now(),
+        completed_at: None,
+        reported: false,
+        waiter_count: 0,
+        output_file: None,
+        report_status: ReportStatus::default(),
+        time_bound_secs: None,
+    }
+}
+
+/// A window whose idle open session has a running `explore` sub-agent, a
+/// running shell task and a running leader of team `alpha` with an idle
+/// teammate `rev-1`: five rows with controls.
+fn rig(test: &str) -> Rig {
+    rig_with(test, |_, _| {})
+}
+
+/// [`rig`], with `extra` given the app and the primary session id before
+/// the window opens.
+fn rig_with(test: &str, extra: impl FnOnce(&mut codemason_app_core::app::App, &str)) -> Rig {
+    let ws = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/test_sessions_row_actions_gui")
+        .join(test);
+    let _ = std::fs::remove_dir_all(&ws); // INTENTIONAL: may not exist yet
+    std::fs::create_dir_all(ws.join(".codemason")).expect("workspace");
+    let ws = ws.canonicalize().expect("canonical workspace");
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    app.cwd_path = ws.clone();
+    app.cwd = ws.display().to_string();
+    app.sidebar.visible = true;
+    let sessions = &app.session_processor.session_manager;
+    let primary = sessions.create_session(ws.clone()).expect("primary").id;
+    let sub = sessions
+        .create_child_session(ws.clone(), &primary, SessionKind::Subagent)
+        .expect("sub-agent")
+        .id;
+    let leader = sessions
+        .create_child_session(ws.clone(), &primary, SessionKind::Subagent)
+        .expect("leader")
+        .id;
+    let mate = sessions
+        .create_child_session(ws.clone(), &leader, SessionKind::Teammate)
+        .expect("teammate")
+        .id;
+    let mut store = TeamStore::create("alpha", &leader, &ws, true).expect("team");
+    let mut member = TeamMember::new("rev-1", "tm-001", "general");
+    member.session_id = Some(mate);
+    member.status = MemberStatus::Idle;
+    store.config.members.push(member);
+    store.save().expect("save team");
+    app.switch_to_session(&primary).expect("open the primary");
+    app.active_tasks.push(task(&primary, &sub, "explore"));
+    app.active_tasks
+        .push(task(&primary, &leader, "team-leader"));
+    app.bg_tasks.push(BgTaskView {
+        id: "bg-1".to_string(),
+        session_id: primary.clone(),
+        command: "cargo build".to_string(),
+        status: "running".to_string(),
+        created_at: chrono::Utc::now(),
+        completed_at: None,
+        exit_code: None,
+    });
+    extra(&mut app, &primary);
+    app.sidebar.dirty = true;
+    let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let (_logs_tx, logs) = tui_log_channel(64);
+    let shell = Shell::new(app)
+        .with_keymap(default_keymap(Platform::Linux))
+        .with_sources(events, logs, runtime.handle().clone());
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1400.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
+    harness.run();
+    Rig {
+        _runtime: runtime,
+        harness,
+    }
+}
+
+#[test]
+fn test_sessions_row_actions_gui_every_row_has_both_controls() {
+    let rig = rig("both");
+    // Session, sub-agent, leader, teammate: a trash can each; the shell
+    // task's reads Kill.
+    assert_eq!(rig.harness.query_all_by_label("Delete").count(), 4);
+    assert_eq!(rig.harness.query_all_by_label("Kill").count(), 1);
+    // Running sub-agent, leader and teammate pause; the idle session and the
+    // shell task cannot be paused or run.
+    assert_eq!(rig.harness.query_all_by_label("Pause").count(), 3);
+    let disabled: Vec<_> = rig
+        .harness
+        .query_all_by_label("Run (not available)")
+        .collect();
+    assert_eq!(disabled.len(), 2);
+    assert!(disabled.iter().all(|n| n.accesskit_node().is_disabled()));
+}
+
+#[test]
+fn test_sessions_row_actions_gui_toggle_glyph_follows_state() {
+    let pause = Toggle {
+        verb: AgentVerb::Pause,
+        enabled: true,
+    };
+    let run = Toggle {
+        verb: AgentVerb::Run,
+        enabled: true,
+    };
+    let off = Toggle {
+        verb: AgentVerb::Run,
+        enabled: false,
+    };
+    assert_eq!(toggle_icon(pause), PaintedIcon::Pause);
+    assert_eq!(toggle_icon(run), PaintedIcon::Play);
+    assert_eq!(toggle_icon(off), PaintedIcon::Play);
+}
+
+#[test]
+fn test_sessions_row_actions_gui_icon_click_opens_confirmation() {
+    let mut rig = rig("click");
+    rig.harness.get_by_label("Kill").click();
+    rig.harness.run();
+    let pending = rig
+        .harness
+        .state()
+        .app()
+        .row_action_confirm
+        .as_ref()
+        .map(|p| p.action.clone());
+    assert!(
+        matches!(
+            pending,
+            Some(RowAction::Agent {
+                verb: AgentVerb::Delete,
+                ..
+            })
+        ),
+        "{pending:?}"
+    );
+    assert_eq!(
+        rig.harness.state().app().bg_tasks.len(),
+        1,
+        "nothing runs before Yes"
+    );
+    // The confirmation is drawn, titled with the question.
+    assert!(
+        rig.harness
+            .query_all_by_label_contains("Kill shell: cargo build?")
+            .next()
+            .is_some()
+    );
+
+    rig.harness
+        .state_mut()
+        .app_mut()
+        .row_action_confirm_cancel();
+    rig.harness.run();
+    rig.harness
+        .query_all_by_label("Pause")
+        .next()
+        .expect("a Pause control")
+        .click();
+    rig.harness.run();
+    assert!(matches!(
+        rig.harness
+            .state()
+            .app()
+            .row_action_confirm
+            .as_ref()
+            .map(|p| &p.action),
+        Some(RowAction::Agent {
+            verb: AgentVerb::Pause,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn test_sessions_row_actions_gui_shell_row_is_labelled_shell() {
+    let rig = rig("shell");
+    assert!(
+        rig.harness
+            .query_by_label_contains("shell: cargo build")
+            .is_some()
+    );
+}
+
+/// Adds a finished `explore` sub-agent under `primary` to the history.
+fn add_finished(app: &mut codemason_app_core::app::App, primary: &str) {
+    let ws = app.cwd_path.clone();
+    let done = app
+        .session_processor
+        .session_manager
+        .create_child_session(ws, primary, SessionKind::Subagent)
+        .expect("finished sub-agent")
+        .id;
+    let now = chrono::Utc::now();
+    app.agents_history
+        .push_front(codemason_app_core::app::CompletedTaskRow {
+            id: format!("task-{done}"),
+            child_session_id: done,
+            parent_session_id: primary.to_string(),
+            agent_name: "finder".to_string(),
+            task_prompt: "find it".to_string(),
+            status: TaskStatus::Completed,
+            background: false,
+            detached: false,
+            created_at: now - chrono::Duration::seconds(30),
+            completed_at: now,
+            report_status: ReportStatus::default(),
+            output_file: None,
+        });
+}
+
+#[test]
+fn test_sessions_row_actions_gui_finished_subagent_has_both_controls() {
+    let rig = rig_with("finished", add_finished);
+    // Session, sub-agent, leader, teammate and the finished sub-agent.
+    assert_eq!(rig.harness.query_all_by_label("Delete").count(), 5);
+    // Idle session, shell task and finished sub-agent: disabled toggles.
+    assert_eq!(
+        rig.harness
+            .query_all_by_label("Run (not available)")
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn test_sessions_row_actions_gui_disabled_toggle_click_keeps_the_row() {
+    let mut rig = rig_with("disabled_click", add_finished);
+    let before = rig.harness.state().app().session.session_id.clone();
+    // The finished sub-agent's greyed toggle: the disabled one on its row.
+    let row = rig.harness.get_by_label_contains("finder").rect();
+    let toggle = rig
+        .harness
+        .query_all_by_label("Run (not available)")
+        .map(|n| n.rect())
+        .find(|r| row.y_range().contains(r.center().y))
+        .expect("the finished row's toggle");
+    rig.harness.hover_at(toggle.center());
+    rig.harness.run();
+    rig.harness.event(egui::Event::PointerButton {
+        pos: toggle.center(),
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    rig.harness.run();
+    rig.harness.event(egui::Event::PointerButton {
+        pos: toggle.center(),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    rig.harness.run();
+    assert_eq!(
+        rig.harness.state().app().session.session_id,
+        before,
+        "a click on a disabled icon does not open the row under it"
+    );
+    assert!(rig.harness.state().app().row_action_confirm.is_none());
+}
+
+// -- activity indicator --------------------------------------------------------
+
+#[test]
+fn test_sessions_activity_gui_indicator_on_every_row_kind() {
+    let rig = rig_with("activity", add_finished);
+    // Running sub-agent, running leader and running shell task are active;
+    // the idle session, the idle teammate and the finished sub-agent not.
+    let active: Vec<_> = rig.harness.query_all_by_label("Active").collect();
+    let idle: Vec<_> = rig.harness.query_all_by_label("Idle").collect();
+    assert_eq!(active.len(), 3);
+    assert_eq!(idle.len(), 3);
+    // One fixed slot: every indicator sits at the same x, left of the
+    // row's run/pause toggle.
+    let left = active[0].rect().left();
+    for node in active.iter().chain(idle.iter()) {
+        assert!((node.rect().left() - left).abs() < 0.5, "fixed slot");
+    }
+    let toggle = rig
+        .harness
+        .query_all_by_label("Pause")
+        .next()
+        .expect("a toggle")
+        .rect();
+    assert!(active[0].rect().right() <= toggle.left() + 0.5);
+}
+
+#[test]
+fn test_sessions_activity_gui_angle_turns_only_when_active() {
+    use codemason_gui::panels::sessions::activity_angle;
+    assert_eq!(activity_angle(0.25, false), activity_angle(0.0, false));
+    let quarter = activity_angle(0.25, true) - activity_angle(0.0, true);
+    assert!(
+        (quarter - std::f32::consts::FRAC_PI_2).abs() < 1e-3,
+        "about one turn per second: {quarter}"
+    );
+}
+
+/// Whether the last frame asked for a repaint from the Sessions pane.
+fn sessions_repaint(rig: &Rig) -> bool {
+    rig.harness
+        .ctx
+        .repaint_causes()
+        .iter()
+        .any(|cause| cause.file.ends_with("panels/sessions.rs"))
+}
+
+#[test]
+fn test_sessions_activity_gui_repaints_only_while_active() {
+    let mut rig = rig("repaint_active");
+    rig.harness.run();
+    assert!(sessions_repaint(&rig), "an active row animates");
+
+    let mut rig = rig_with("repaint_idle", |app, _| {
+        app.active_tasks.clear();
+        app.bg_tasks.clear();
+    });
+    rig.harness.run();
+    assert!(
+        !sessions_repaint(&rig),
+        "nothing active: no continuous repaint"
+    );
+}

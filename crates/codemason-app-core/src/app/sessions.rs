@@ -474,7 +474,10 @@ impl App {
                 | Event::TeammateSuspended { .. }
                 | Event::TeammateResumed { .. }
                 | Event::TeammateStatusChanged { .. }
+                | Event::TeammateMessage { .. }
+                | Event::TeammateP2PMessage { .. }
                 | Event::TeamTaskClaimed { .. }
+                | Event::TeamTaskCompleted { .. }
                 | Event::TeamAdopted { .. }
                 | Event::TeamCleanedUp { .. }
         ) {
@@ -1204,7 +1207,7 @@ impl App {
     }
 
     /// Stored title of a session, or an empty string.
-    fn session_title(&self, session_id: &str) -> String {
+    pub(crate) fn session_title(&self, session_id: &str) -> String {
         self.storage
             .get_session(session_id)
             .ok()

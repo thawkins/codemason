@@ -70,7 +70,7 @@ Codemason is ahead on multi-agent coordination, knowledge systems (code index, m
 | Goal with reviewer confirmation | Partial (`/loop` goal-driven loop; `/goal` is a stub that does not persist the goal) | Yes (`/goal` runs until a reviewer confirms) | Codemason |
 | Plan mode | Yes (`EnterPlanMode` / `ExitPlanMode`, `plan` agent) | Yes (`plan` agent) | None |
 | Durable initiatives (milestones) | Yes (`initiative`) | No | opencode |
-| Agent suspend / resume / kill UI | Yes (Agents window) | UNVERIFIED | Unknown |
+| Agent suspend / resume / kill UI | Yes (Sessions pane row icons) | UNVERIFIED | Unknown |
 
 ## 3. Built-in tools
 

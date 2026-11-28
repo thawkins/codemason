@@ -132,7 +132,7 @@ against the limit - suspending does not free a slot, only cancelling does (see
 *Occupancy* below).
 
 A **detached** task (`background: true, detached: true`) runs and shows in the
-Agents panel but is invisible to the delegation surface: `list_agents` omits it,
+Sessions pane but is invisible to the delegation surface: `list_agents` omits it,
 `wait_agents` (with or without `task_ids`) never returns it, and its completion
 is reaped without a chat injection while still appearing in `tasks_snapshot`.
 Because nothing reads its reply body, a detached prompt whose deliverable is a
@@ -243,7 +243,7 @@ lifecycle shares:
 | `terminating` | no | A kill is in flight |
 
 Reaping (`drain_completed`), result injection, kill refusal, `wait_agents`,
-`team_wait` and the Agents panel all consult it, so a new status cannot be
+`team_wait` and the Sessions pane's agent rows all consult it, so a new status cannot be
 classified as finished on one path and live on another. Before 1.0.165 the drain
 treated anything that was not `running` as settled: it injected a *suspended* or
 *terminating* task as an empty completion and then removed it, so a later
@@ -262,7 +262,7 @@ The same predicate closes three adjacent holes:
   successful run into "vanished after completion".
 
 `Event::SubagentComplete` carries the terminal `status` and `output_file`
-alongside `success`, so the Agents panel renders the outcome and the durable
+alongside `success`, so the Sessions pane renders the outcome and the durable
 report path without a second registry lookup that could race the drain.
 
 ---

@@ -448,9 +448,11 @@ fn test_output_view_renders_scrolls_with_keys_and_esc_closes() {
             .map(|i| Message::user_text(SESSION, format!("output line {i}")))
             .collect();
         app.output_view = Some(OutputViewState {
-            target: OutputViewTarget::Session {
-                session_id: SESSION.to_string(),
-                label: "build".to_string(),
+            target: OutputViewTarget::TeamMember {
+                team_name: "alpha".to_string(),
+                agent_id: "tm-001".to_string(),
+                teammate_name: "build".to_string(),
+                session_id: Some(SESSION.to_string()),
             },
             scroll_offset: 0,
             max_scroll: 0,
@@ -458,7 +460,7 @@ fn test_output_view_renders_scrolls_with_keys_and_esc_closes() {
         });
     });
     harness.run();
-    assert!(dialog_shown(&harness, "Output: build"));
+    assert!(dialog_shown(&harness, "Output: build [tm-001]"));
     assert!(
         harness
             .query_by_role_and_label(Role::Log, OUTPUT_LABEL)
@@ -509,7 +511,7 @@ fn test_output_view_renders_scrolls_with_keys_and_esc_closes() {
 
     type_key(&mut harness, egui::Key::Escape, None);
     assert!(harness.state().app().output_view.is_none());
-    assert!(!dialog_shown(&harness, "Output: build"));
+    assert!(!dialog_shown(&harness, "Output: build [tm-001]"));
 }
 
 #[test]
@@ -517,9 +519,11 @@ fn test_output_view_is_a_material_dialog_with_one_filled_close() {
     let (_rt, _events, mut harness) = rig(|app| {
         app.session.messages = vec![Message::user_text(SESSION, "one line of output")];
         app.output_view = Some(OutputViewState {
-            target: OutputViewTarget::Session {
-                session_id: SESSION.to_string(),
-                label: "build".to_string(),
+            target: OutputViewTarget::TeamMember {
+                team_name: "alpha".to_string(),
+                agent_id: "tm-001".to_string(),
+                teammate_name: "build".to_string(),
+                session_id: Some(SESSION.to_string()),
             },
             scroll_offset: 0,
             max_scroll: 0,
@@ -531,7 +535,7 @@ fn test_output_view_is_a_material_dialog_with_one_filled_close() {
     // The overlay is a Material dialog (`Role::Dialog` carrying its title)
     // holding the transcript, with one action: the filled Close, which sends
     // Esc through app-core.
-    harness.get_by_role_and_label(Role::Dialog, "Output: build");
+    harness.get_by_role_and_label(Role::Dialog, "Output: build [tm-001]");
     harness
         .get_by_role_and_label(Role::Button, VIEW_CLOSE)
         .click();
@@ -546,9 +550,11 @@ fn test_output_view_is_a_material_dialog_with_one_filled_close() {
 fn test_output_view_footer_names_the_keys() {
     let (_rt, _events, mut harness) = rig(|app| {
         app.output_view = Some(OutputViewState {
-            target: OutputViewTarget::Session {
-                session_id: SESSION.to_string(),
-                label: "build".to_string(),
+            target: OutputViewTarget::TeamMember {
+                team_name: "alpha".to_string(),
+                agent_id: "tm-001".to_string(),
+                teammate_name: "build".to_string(),
+                session_id: Some(SESSION.to_string()),
             },
             scroll_offset: 0,
             max_scroll: 0,
@@ -654,9 +660,11 @@ fn test_overlay_dispatch_follows_app_core_key_priority() {
         app.plugin_store = Some(PluginStoreBrowser::new(StoreKind::Claude, "", false));
         app.show_shortcuts = true;
         app.output_view = Some(OutputViewState {
-            target: OutputViewTarget::Session {
-                session_id: SESSION.to_string(),
-                label: "build".to_string(),
+            target: OutputViewTarget::TeamMember {
+                team_name: "alpha".to_string(),
+                agent_id: "tm-001".to_string(),
+                teammate_name: "build".to_string(),
+                session_id: Some(SESSION.to_string()),
             },
             scroll_offset: 0,
             max_scroll: 0,
@@ -670,7 +678,7 @@ fn test_overlay_dispatch_follows_app_core_key_priority() {
         Some(ActiveDialog::PluginStore)
     );
     assert!(dialog_shown(&harness, PLUGIN_STORE_TITLE));
-    assert!(!dialog_shown(&harness, "Output: build"));
+    assert!(!dialog_shown(&harness, "Output: build [tm-001]"));
 
     // Esc on the empty query closes the store; the shortcuts panel is next.
     type_key_animated(&mut harness, egui::Key::Escape, None);
@@ -681,7 +689,7 @@ fn test_overlay_dispatch_follows_app_core_key_priority() {
         active(harness.state().app()),
         Some(ActiveDialog::OutputView)
     );
-    assert!(dialog_shown(&harness, "Output: build"));
+    assert!(dialog_shown(&harness, "Output: build [tm-001]"));
 }
 
 /// The stored (non-focused) session the tail tests show.
@@ -711,9 +719,11 @@ fn stored_output_rig(
             store_line(app, i);
         }
         app.output_view = Some(OutputViewState {
-            target: OutputViewTarget::Session {
-                session_id: STORED.to_string(),
-                label: "sub-agent".to_string(),
+            target: OutputViewTarget::TeamMember {
+                team_name: "alpha".to_string(),
+                agent_id: "tm-001".to_string(),
+                teammate_name: "sub-agent".to_string(),
+                session_id: Some(STORED.to_string()),
             },
             scroll_offset: 0,
             max_scroll: 0,
@@ -736,7 +746,7 @@ fn output_offsets(harness: &Harness<'static, Shell>) -> Option<(u16, u16)> {
 fn test_output_view_follows_the_tail_of_a_growing_stored_session() {
     let (_rt, _events, mut harness) = stored_output_rig(80);
     harness.run();
-    assert!(dialog_shown(&harness, "Output: sub-agent"));
+    assert!(dialog_shown(&harness, "Output: sub-agent [tm-001]"));
     harness.get_by_label("stored line 79");
     assert!(output_offsets(&harness).is_some_and(|(offset, max)| offset == 0 && max > 0));
 

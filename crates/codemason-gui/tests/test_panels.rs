@@ -845,7 +845,7 @@ fn test_dock_old_format_layout_file_loads() {
     let path = scratch_file("old-format");
     let mut old = default_layout();
     let mut hidden = codemason_gui::dock::HiddenPanes::new();
-    codemason_gui::dock::toggle_pane(&mut old, &mut hidden, PaneId::Teams).expect("hide teams");
+    codemason_gui::dock::toggle_pane(&mut old, &mut hidden, PaneId::Diff).expect("hide diff");
     // The format before hidden places were saved: the bare layout.
     save_layout(&path, &old).expect("write old format");
 
@@ -853,7 +853,7 @@ fn test_dock_old_format_layout_file_loads() {
     assert_eq!(layout, old);
     assert!(hidden.is_empty());
     let rig = rig_with(|_, _| {}, Some(path));
-    assert!(!rig.harness.state().layout().contains(&PaneId::Teams));
+    assert!(!rig.harness.state().layout().contains(&PaneId::Diff));
 }
 
 #[test]

@@ -158,7 +158,7 @@ first-class session navigation (tabs, timeline, child sessions, undo/redo).
 | Undo | `/undo` drops last turn pair | `/undo` reverts files too, prompt returns to composer for editing | Partial |
 | Redo | No | `/redo`, `<leader>r` | Codemason |
 | Timeline / jump to message | No | `<leader>g` timeline; desktop Cmd/Ctrl+Alt+G | Codemason |
-| Child (subagent) sessions | Active agents pane | Navigate into children with arrows, back to parent | Partial |
+| Child (subagent) sessions | Sessions pane (sub-agent rows) | Navigate into children with arrows, back to parent | Partial |
 | Quick switch | No | `<leader>1..9` slots | Codemason |
 | Share / export transcript | No | Share UI ? (share page 404) | ? |
 | Read/unread | Yes | Yes (v2.2.7) | Level |

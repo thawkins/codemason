@@ -1,5 +1,5 @@
 //! Tests for the remaining dock panels (`codemason_gui::panels`): Profile,
-//! Tasks, Memory, Active agents and Teams.
+//! Tasks and Memory.
 //!
 //! Every test drives the whole [`Shell`] frame, so the dock, the key router
 //! and app-core's key handling are exercised together: each panel is found
@@ -12,25 +12,18 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
-use codemason_agent::team::{MemberStatus, TeamMember};
 use codemason_app_core::app::App;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::confirm::{
     MEMORY_CLEAR_ACTION, MEMORY_CLEAR_TITLE, MEMORY_DELETE_TITLE, NO, memory_view_title,
-    row_action_title,
 };
 use codemason_gui::dialogs::output_view::CLOSE as VIEW_CLOSE;
-use codemason_gui::dock::PaneId;
 use codemason_gui::keys::default_keymap;
-use codemason_gui::panels::agents::AGENTS_LABEL;
 use codemason_gui::panels::memory::MEMORY_LABEL;
 use codemason_gui::panels::profile::PROFILE_LABEL;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::tasks::TASKS_LABEL;
-use codemason_gui::panels::teams::TEAMS_LABEL;
 use craft_keymap::Platform;
-use craft_ui::docking::PanelState;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -126,29 +119,6 @@ fn focus_prompt(rig: &mut Rig) {
 /// Whether the node with `role` and `label` is drawn.
 fn shown(rig: &Rig, role: Role, label: &str) -> bool {
     rig.harness.query_by_role_and_label(role, label).is_some()
-}
-
-/// A live sub-agent task under `parent`.
-fn task(id: &str, parent: &str) -> TaskEntry {
-    TaskEntry {
-        id: id.to_string(),
-        parent_session_id: parent.to_string(),
-        child_session_id: format!("{id}-session"),
-        agent_name: "explore".to_string(),
-        task_prompt: "prompt".to_string(),
-        background: true,
-        detached: false,
-        status: TaskStatus::Running,
-        result: None,
-        error: None,
-        created_at: chrono::Utc::now(),
-        completed_at: None,
-        reported: false,
-        waiter_count: 0,
-        output_file: None,
-        report_status: ReportStatus::default(),
-        time_bound_secs: None,
-    }
 }
 
 /// Store a memory of `category` for the App's project.
@@ -314,170 +284,4 @@ fn test_memory_panel_enter_opens_the_memory() {
     rig.harness.run();
     assert!(rig.harness.state().app().memory_view.is_none());
     assert!(!shown(&rig, Role::Dialog, &title));
-}
-
-#[test]
-fn test_agents_panel_keys_select_and_kill_confirm() {
-    let mut rig = rig(|rt, app| {
-        let sid = start_session(rt, app);
-        app.active_tasks.push(task("task-alpha-0001", &sid));
-        app.active_tasks.push(task("task-beta-00002", &sid));
-    });
-    focus_prompt(&mut rig);
-
-    alt(&mut rig, egui::Key::A, "a");
-    assert!(rig.harness.state().app().show_agents_window);
-    assert!(shown(&rig, Role::Table, AGENTS_LABEL));
-    assert_eq!(
-        rig.harness
-            .state()
-            .layout()
-            .panel_state(&PaneId::ActiveAgents),
-        PanelState::Front
-    );
-    rig.harness.get_by_label_contains("task-alpha-0001");
-
-    // The window owns its keys, as the TUI's popup does: Down moves the
-    // cursor, Space does not type, Delete arms app-core's confirmation.
-    tap(&mut rig, egui::Key::ArrowDown);
-    tap(&mut rig, egui::Key::ArrowDown);
-    assert_eq!(rig.harness.state().app().agents_cursor_subagent, Some(1));
-    tap(&mut rig, egui::Key::Delete);
-    let title = row_action_title(rig.harness.state().app()).expect("confirm open");
-    assert_eq!(title, "Kill sub-agent?");
-    assert!(shown(&rig, Role::Dialog, &title));
-
-    // No (the default) cancels; the task is untouched.
-    rig.harness.get_by_label(NO).click();
-    rig.harness.run();
-    rig.harness.run();
-    assert!(rig.harness.state().app().row_action_confirm.is_none());
-    assert_eq!(rig.harness.state().app().active_tasks.len(), 2);
-    assert_eq!(rig.harness.state().app().session.input, "");
-
-    // A click on a row selects it through app-core.
-    rig.harness.get_by_label_contains("task-alpha-0001").click();
-    rig.harness.run();
-    assert_eq!(rig.harness.state().app().agents_cursor_subagent, Some(0));
-
-    // Esc closes the window.
-    tap(&mut rig, egui::Key::Escape);
-    rig.harness.run();
-    assert!(!rig.harness.state().app().show_agents_window);
-    assert!(!shown(&rig, Role::Table, AGENTS_LABEL));
-}
-
-#[test]
-fn test_teams_panel_keys_select_and_shutdown_confirm() {
-    let mut rig = rig(|rt, app| {
-        start_session(rt, app);
-        for (id, name) in [("agent-one", "ada"), ("agent-two", "bob")] {
-            let mut member = TeamMember::new(name, id, "general");
-            member.status = MemberStatus::Working;
-            app.session.team_members.push(member);
-        }
-    });
-    focus_prompt(&mut rig);
-
-    alt(&mut rig, egui::Key::T, "t");
-    assert!(shown(&rig, Role::Table, TEAMS_LABEL));
-    rig.harness.get_by_label_contains("lead + 2 teammates");
-    rig.harness.get_by_label_contains("bob-gent-two");
-
-    // A click selects a teammate through app-core; Delete arms the
-    // shutdown confirmation for it.
-    rig.harness.get_by_label_contains("bob-gent-two").click();
-    rig.harness.run();
-    assert_eq!(rig.harness.state().app().teams_cursor_teammate, Some(1));
-    tap(&mut rig, egui::Key::ArrowUp);
-    assert_eq!(rig.harness.state().app().teams_cursor_teammate, Some(0));
-    tap(&mut rig, egui::Key::Delete);
-    let title = row_action_title(rig.harness.state().app()).expect("confirm open");
-    assert_eq!(title, "Shut down teammate?");
-    assert!(shown(&rig, Role::Dialog, &title));
-    tap(&mut rig, egui::Key::Escape);
-    rig.harness.run();
-    assert!(rig.harness.state().app().row_action_confirm.is_none());
-    assert_eq!(rig.harness.state().app().session.team_members.len(), 2);
-}
-
-#[test]
-fn test_agents_panel_cursor_stops_at_the_last_sub_agent() {
-    let mut rig = rig(|rt, app| {
-        let sid = start_session(rt, app);
-        app.active_tasks.push(task("task-alpha-0001", &sid));
-        let now = chrono::Utc::now();
-        app.agents_history
-            .push_back(codemason_app_core::app::CompletedTaskRow {
-                id: "task-done-00003".to_string(),
-                child_session_id: "task-done-00003-session".to_string(),
-                agent_name: "explore".to_string(),
-                status: TaskStatus::Completed,
-                background: false,
-                detached: false,
-                created_at: now,
-                completed_at: now,
-                report_status: ReportStatus::default(),
-                output_file: None,
-            });
-    });
-    focus_prompt(&mut rig);
-    alt(&mut rig, egui::Key::A, "a");
-    rig.harness
-        .get_by_label_contains("Completed (newest first)");
-
-    // Down past the only sub-agent stays on it: the history rows are not
-    // cursor rows.
-    for _ in 0..4 {
-        tap(&mut rig, egui::Key::ArrowDown);
-    }
-    let app = rig.harness.state().app();
-    assert_eq!(app.agents_subagent_task_ids, vec!["task-alpha-0001"]);
-    assert_eq!(app.agents_cursor_subagent, Some(0));
-}
-
-#[test]
-fn test_agents_panel_shown_keeps_the_prompt_for_paste_ime_and_typing() {
-    let mut rig = rig(|rt, app| {
-        let sid = start_session(rt, app);
-        app.active_tasks.push(task("task-alpha-0001", &sid));
-        app.active_tasks.push(task("task-beta-00002", &sid));
-    });
-    focus_prompt(&mut rig);
-    alt(&mut rig, egui::Key::A, "a");
-    assert!(rig.harness.state().app().show_agents_window);
-    assert_eq!(
-        rig.harness
-            .state()
-            .layout()
-            .panel_state(&PaneId::ActiveAgents),
-        PanelState::Front
-    );
-
-    // A paste, an IME commit and plain typing each reach the prompt once,
-    // as the TUI's input editor keeps them while the popup is open.
-    rig.harness.event(egui::Event::Paste("abc".to_string()));
-    rig.harness.run();
-    assert_eq!(rig.harness.state().app().session.input, "abc");
-    rig.harness.event(egui::Event::Ime(egui::ImeEvent::Commit(
-        "\u{4f60}".to_string(),
-    )));
-    rig.harness.run();
-    assert_eq!(rig.harness.state().app().session.input, "abc\u{4f60}");
-    press(&mut rig, egui::Key::X, egui::Modifiers::NONE, Some("x"));
-    assert_eq!(rig.harness.state().app().session.input, "abc\u{4f60}x");
-
-    // The window's own keys still drive its cursor, and Space types nothing.
-    tap(&mut rig, egui::Key::ArrowDown);
-    tap(&mut rig, egui::Key::ArrowDown);
-    assert_eq!(rig.harness.state().app().agents_cursor_subagent, Some(1));
-    press(&mut rig, egui::Key::Space, egui::Modifiers::NONE, Some(" "));
-    assert_eq!(rig.harness.state().app().session.input, "abc\u{4f60}x");
-    assert_eq!(
-        rig.harness
-            .state()
-            .layout()
-            .panel_state(&PaneId::ActiveAgents),
-        PanelState::Front
-    );
 }

@@ -154,15 +154,15 @@ and a kittest test rebinds an arbitrary action.
    select.
 3. **Redo** to pair with `/undo`; undo returns the reverted prompt to the
    composer for editing.
-4. **Subagent navigation**: open a child agent's transcript from the Active
-   agents pane or its activity row, breadcrumb back to the parent.
+4. **Subagent navigation**: open a child agent's transcript from its
+   Sessions pane row or its activity row, breadcrumb back to the parent.
 5. **Toasts** (bottom-right, auto-dismiss, AccessKit live region) for
    completion, errors, background agent done; replace the cost banner.
 6. **Desktop notifications and optional sound** when the window is unfocused,
    per event type (permission, question, error, done, subagent done).
 7. **Export transcript** to Markdown/HTML.
 8. **Agent colour chips** from `categorical` tokens in tabs, activity rows and
-   the Active agents pane.
+   the Sessions pane's agent rows.
 
 ## Phase 6 — Plain mode and accessibility (about 3 days)
 

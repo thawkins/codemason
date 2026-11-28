@@ -1331,7 +1331,7 @@ Agent uses:
 **Via GUI Commands:**
 
 ```
-/agents     # Open the Agents panel to see running background tasks
+/agents     # List the built-in and custom agents (running ones are rows in the Sessions pane)
 /cancel abc # Request cancellation of a sub-agent by task-id prefix
 /task list  # List session tasks (the task-service equivalent of old todos)
 /spawn explore "Find every call site of resolve_agent"   # detached, fire-and-forget
@@ -1339,12 +1339,12 @@ Agent uses:
 
 `/cancel <prefix>` asks the task registry to cancel the matching task; it does not
 just hide the row. The task keeps running until its agent loop reaches the next step
-boundary, and the Agents window updates when it settles. A prefix that matches more
+boundary, and its row in the Sessions pane updates when it settles. A prefix that matches more
 than one live task is refused and every match is listed, so re-run it with a longer
 prefix; a prefix that matches nothing lists the live task ids.
 
 `/spawn <agent> <prompt...>` launches a **detached** sub-agent straight from the
-input line. It runs concurrently and appears in the Agents panel, but nothing ever
+input line. It runs concurrently and appears in the Sessions pane, but nothing ever
 waits on it: it is absent from `list_agents`, cannot be awaited with `wait_agents`,
 and its result is never injected back into the chat. Use it for side-effect-only
 work (writing a file, refreshing the index). Because nothing reads the reply body,
@@ -2326,7 +2326,6 @@ Notes:
 | `Alt+I` (macOS `Cmd+Shift+I`) | Toggle the TASKS pane |
 | `Alt+M` (macOS `Cmd+Shift+M`) | Toggle the Memory pane |
 | `Alt+C` | Bring the pinned Context tab (what the next request sends to the model) to the front, or give the front back to Sessions |
-| `Alt+A` / `Alt+T` | Toggle the Agents / Teams window |
 | `Alt+Q` (macOS `Cmd+Alt+Q`) | Open the queue-control menu (`Next` / `Stop`/`Resume` / `Clear` / `Show`) |
 | `Alt+S` | Show/focus/hide the session sidebar |
 | `Ctrl+N` | New session |

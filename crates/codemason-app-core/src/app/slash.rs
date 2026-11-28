@@ -14014,6 +14014,25 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             .as_ref()
             .map(|t| t.name.clone())
             .ok_or_else(|| anyhow::anyhow!("no active team"))?;
+        self.submit_plan_verdict_in(&team_name, agent_id, approve, feedback)
+    }
+
+    /// [`Self::submit_plan_verdict`] for a teammate of team `team_name`,
+    /// whichever session is focused (the Sessions pane's `Approve plan` /
+    /// `Reject plan`).
+    ///
+    /// # Errors
+    ///
+    /// Fails when the team has no `TeamManager`, or when the verdict cannot
+    /// be persisted or delivered.
+    pub(crate) fn submit_plan_verdict_in(
+        &mut self,
+        team_name: &str,
+        agent_id: &str,
+        approve: bool,
+        feedback: &str,
+    ) -> anyhow::Result<()> {
+        let team_name = team_name.to_string();
         let manager = self
             .session_processor
             .team_managers
@@ -14064,12 +14083,19 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         mailbox.push(msg)?;
         manager.update_member(agent_id, |m| m.plan_request_id = None)?;
 
-        // Mirror the persisted verdict into the roster the Teams panel draws.
+        // Mirror the persisted verdict into the session's live roster when
+        // it is this team's.
         if let Some(member) = self
             .session
             .team_members
             .iter_mut()
             .find(|m| m.agent_id == agent_id)
+            .filter(|_| {
+                self.session
+                    .active_team
+                    .as_ref()
+                    .is_some_and(|t| t.name == team_name)
+            })
         {
             member.plan_status = plan_status;
             if approve {

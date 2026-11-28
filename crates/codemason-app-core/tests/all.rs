@@ -115,14 +115,12 @@ mod test_active_tasks_reconcile;
 mod test_activity;
 #[path = "test_agent_notice_separation.rs"]
 mod test_agent_notice_separation;
+#[path = "test_agent_row_actions.rs"]
+mod test_agent_row_actions;
+#[path = "test_agent_row_activity.rs"]
+mod test_agent_row_activity;
 #[path = "test_agent_switching.rs"]
 mod test_agent_switching;
-#[path = "test_agents_window_refusals.rs"]
-mod test_agents_window_refusals;
-#[path = "test_alt_a_agents_window.rs"]
-mod test_alt_a_agents_window;
-#[path = "test_alt_t_teams_window.rs"]
-mod test_alt_t_teams_window;
 #[path = "test_app_core_input.rs"]
 mod test_app_core_input;
 #[path = "test_app_core_moved.rs"]
@@ -315,8 +313,6 @@ mod test_input_queue_slash;
 mod test_input_transition_spool;
 #[path = "test_input_unicode.rs"]
 mod test_input_unicode;
-#[path = "test_keyboard_control.rs"]
-mod test_keyboard_control;
 #[path = "test_layout_extra.rs"]
 mod test_layout_extra;
 #[path = "test_log_window_otel_export.rs"]
@@ -495,10 +491,6 @@ mod test_router_save_dialog;
 mod test_router_setup;
 #[path = "test_row_action_confirm.rs"]
 mod test_row_action_confirm;
-#[path = "test_row_action_dispatch.rs"]
-mod test_row_action_dispatch;
-#[path = "test_row_click_destinations.rs"]
-mod test_row_click_destinations;
 #[path = "test_run_cost_banner.rs"]
 mod test_run_cost_banner;
 #[path = "test_scrolling.rs"]
@@ -657,12 +649,6 @@ mod test_undo_redo;
 mod test_user_commands;
 #[path = "test_widgets_and_events_extra.rs"]
 mod test_widgets_and_events_extra;
-#[path = "test_window_lifecycle.rs"]
-mod test_window_lifecycle;
-#[path = "test_window_routing.rs"]
-mod test_window_routing;
-#[path = "test_window_scroll_wheel.rs"]
-mod test_window_scroll_wheel;
 
 /// A scratch config file that receives config writes (such as the theme
 /// `/theme` saves) for as long as the guard lives, so a test never edits the

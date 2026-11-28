@@ -197,16 +197,6 @@ pub enum InputAction {
     ToggleEditLog,
     /// Toggle GCF tool-result encoding (Alt+G).
     ToggleGcf,
-    /// Toggle the Agents window (Alt+A) - spec `agentssetup` FR-022.
-    ///
-    /// Routed to the same [`App::toggle_agents_window`] the Agents button's
-    /// click calls, so the keyboard and the mouse share one visibility path.
-    ToggleAgentsWindow,
-    /// Toggle the Teams window (Alt+T) - spec `agentssetup` FR-045.
-    ///
-    /// Routed to the same [`App::toggle_teams_window`] the Teams button's
-    /// click calls, mirroring [`InputAction::ToggleAgentsWindow`].
-    ToggleTeamsWindow,
     /// Open the queue-control menu overlay (Alt+Q) - spec `inputqueue` FR-021.
     OpenQueueMenu,
     /// Scroll the research markdown viewer up.
@@ -1447,25 +1437,6 @@ fn prompt_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
         // char-insert handling so the `g` is never inserted into the input
         // buffer - NFR-002).
         Key::Char('g') if key.mods.contains(Modifiers::ALT) => Some(InputAction::ToggleGcf),
-        // Alt+A toggles the Agents window (spec `agentssetup` FR-022: the panel
-        // is openable from the keyboard alone). It resolves to an
-        // `InputAction`, not an inline mutation, so the dispatch arm can call
-        // the same `App::toggle_agents_window` the Agents button's click uses -
-        // one visibility path, not a keyboard-only lookalike. Placed before the
-        // generic char-insert arm so the `a` is never typed into the input
-        // buffer (NFR-002). ALT was otherwise unbound for `a`, so no other key
-        // behaviour changes (NFR-009).
-        Key::Char('a') if key.mods.contains(Modifiers::ALT) => {
-            Some(InputAction::ToggleAgentsWindow)
-        }
-        // Alt+T toggles the Teams window (spec `agentssetup` FR-045), the twin
-        // of the Alt+A arm above and resolved to an `InputAction` for the same
-        // reason: the dispatch arm calls the very `App::toggle_teams_window`
-        // the Teams button's click calls, so the keyboard and the mouse cannot
-        // drift apart. Placed before the generic char-insert arm so the `t` is
-        // never typed into the input buffer (NFR-002). ALT was otherwise
-        // unbound for `t`, so no other key behaviour changes (NFR-009).
-        Key::Char('t') if key.mods.contains(Modifiers::ALT) => Some(InputAction::ToggleTeamsWindow),
         // Alt+Q opens the queue-control menu overlay (spec `inputqueue` FR-021).
         // Placed before the generic char-insert arm so the `q` is never typed
         // into the input buffer (FR-022, FR-031). ALT was otherwise unbound for

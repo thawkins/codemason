@@ -329,9 +329,11 @@ fn state_scroll_view_states() {
     // under one-binary-per-crate (AGENTS.md "Test Layout").
     let _cwd_guard = crate::global_env_lock();
     let mut out = OutputViewState {
-        target: OutputViewTarget::Session {
-            session_id: "s".to_string(),
-            label: "L".to_string(),
+        target: OutputViewTarget::TeamMember {
+            team_name: "alpha".to_string(),
+            agent_id: "tm-001".to_string(),
+            teammate_name: "L".to_string(),
+            session_id: Some("s".to_string()),
         },
         scroll_offset: 5,
         max_scroll: 20,

@@ -11,7 +11,10 @@
 //! pull/merge requests for the session's branch, and an attention marker at
 //! the right edge; the focused session is highlighted. Under a session come
 //! the team leaders it spawned (`team-leader: <team>`, collapsible), each
-//! followed by its team's teammates, then its other running sub-agents.
+//! followed by its team's teammates, then its other running sub-agents, its
+//! finished sub-agents (greyed) and its background shell tasks. The agent
+//! rows' run/pause and Delete actions, menu items and tooltips are
+//! [`crate::agent_rows`]'s.
 //!
 //! Data from storage (groups, titles, pins, branches, request counts,
 //! hidden projects) is cached in [`SidebarState`] and rebuilt
@@ -25,6 +28,8 @@
 //! `PageUp`/`PageDown` move, `Enter` acts on the row, `Left`/`Right` collapse
 //! and expand a section, `p` pins, `a` archives, `F2` renames, `/` filters,
 //! `u` marks unread/read, `f` forks, `D` deletes (after a confirmation),
+//! `Space` pauses or runs an agent row and `Delete` deletes it (each after a
+//! confirmation),
 //! `Esc` clears the filter or returns focus to the input. On a project
 //! heading `n` starts a session in that project and `b` prefills the command
 //! that starts one in its own worktree at a branch. `m`, `Shift+F10` or a
@@ -164,6 +169,13 @@ pub struct SidebarState {
     pub leader_agents: HashMap<String, bool>,
     /// Leader sessions whose teammate rows are hidden (not persisted).
     pub collapsed_leaders: HashSet<String>,
+    /// Leader sessions deleted from the pane: never listed again, even
+    /// while their cancelled task is still winding down.
+    pub dismissed_leaders: HashSet<String>,
+    /// Teammates deleted from the pane, as `(team, agent id)`: never listed
+    /// again, even while their status events and the roster edit on disk are
+    /// still arriving.
+    pub dismissed_teammates: HashSet<(String, String)>,
 }
 
 /// A team-leader session listed in the sidebar.
@@ -178,6 +190,8 @@ pub struct SidebarLeader {
     pub agent_name: Option<String>,
     /// The leader's team; empty until the team has been created.
     pub team_name: String,
+    /// First line of the leader's task, once its task has been seen.
+    pub task: String,
     /// Whether the leader's team is still `Active` on disk.
     pub team_active: bool,
     /// The team's members that have a session, in roster order; empty once
@@ -200,6 +214,20 @@ pub struct SidebarTeammate {
     /// The teammates (or unassigned tasks) whose unfinished work this
     /// teammate's task depends on; empty when it waits on nothing.
     pub waiting_for: Vec<String>,
+    /// The agent type the teammate runs as.
+    pub agent_type: String,
+    /// First line of the teammate's work: its current task's title, else
+    /// its spawn prompt.
+    pub task: String,
+    /// The teammate's model override as `provider/model`; `None` when it
+    /// inherits the session's model.
+    pub model: Option<String>,
+    /// When the teammate was added to the team.
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    /// Tasks assigned to it, and how many of those are completed.
+    pub claimed: usize,
+    /// See [`SidebarTeammate::claimed`].
+    pub done: usize,
 }
 
 /// What a team-leader row shows about its leader.
@@ -255,6 +283,8 @@ impl Default for SidebarState {
             leaders: Vec::new(),
             leader_agents: HashMap::new(),
             collapsed_leaders: HashSet::new(),
+            dismissed_leaders: HashSet::new(),
+            dismissed_teammates: HashSet::new(),
         }
     }
 }
@@ -371,6 +401,8 @@ pub enum SidebarRow {
     /// only while its task is in [`App::active_tasks`]; activating it focuses
     /// its child session, whose prompt then messages the running agent.
     SubAgent {
+        /// The sub-agent's task id.
+        task_id: String,
         /// The sub-agent's child session id.
         id: String,
         /// Name of the agent running the task.
@@ -382,6 +414,38 @@ pub enum SidebarRow {
         /// Whether the task is suspended.
         suspended: bool,
     },
+    /// A finished sub-agent from the completed history
+    /// ([`App::agents_history`]), greyed under the session that spawned
+    /// it. Activating it opens its session, which shows its output.
+    FinishedSubAgent {
+        /// The finished task's id.
+        task_id: String,
+        /// The sub-agent's child session id.
+        id: String,
+        /// Name of the agent that ran the task.
+        agent: String,
+        /// First line of the task prompt.
+        task: String,
+        /// The status it finished with.
+        status: codemason_agent::task::TaskStatus,
+        /// Nesting level, as for [`SidebarRow::SubAgent`].
+        depth: usize,
+    },
+    /// A background shell task ([`App::bg_tasks`]), listed under the
+    /// session that started it. It is not an agent: it has a terminal icon
+    /// and a `shell:` label, cannot be paused, and has no session to open.
+    ShellTask {
+        /// The background task's id.
+        task_id: String,
+        /// The session that started it.
+        session_id: String,
+        /// The command it runs.
+        command: String,
+        /// `running`, `completed`, `failed` or `cancelled`.
+        status: String,
+        /// Nesting level, as for [`SidebarRow::SubAgent`].
+        depth: usize,
+    },
     /// A team leader, nested under the session that spawned it and labelled
     /// `team-leader: <team_name>`. Activating it focuses its session, whose
     /// prompt then talks to the leader (a finished one too).
@@ -390,8 +454,12 @@ pub enum SidebarRow {
         session_id: String,
         /// The leader's team; empty until the team exists.
         team_name: String,
+        /// First line of the leader's task; empty until it has been seen.
+        task: String,
         /// Running, crashed (team still active) or done (team gone).
         state: LeaderState,
+        /// Whether the leader's running task is paused.
+        suspended: bool,
         /// Whether the leader's teammate rows are hidden.
         collapsed: bool,
     },
@@ -410,7 +478,21 @@ pub enum SidebarRow {
         status: MemberStatus,
         /// The teammates its task is waiting on (see [`waiting_for_names`]).
         waiting_for: Vec<String>,
+        /// First line of its work (see [`SidebarTeammate::task`]).
+        task: String,
     },
+}
+
+/// The label of a background shell task's row: `shell: ` and the first
+/// line of its command, so it reads as a shell task, not an agent.
+#[must_use]
+pub fn shell_label(command: &str) -> String {
+    format!("shell: {}", command.lines().next().unwrap_or_default())
+}
+
+/// The first line of `text`, for a row's dimmed task text.
+fn first_line(text: &str) -> String {
+    text.lines().next().unwrap_or_default().to_string()
 }
 
 /// The text a team-leader row shows: `team-leader: <team>`, or plain
@@ -854,37 +936,80 @@ fn push_subagents(rows: &mut Vec<SidebarRow>, app: &App, parent: &str, depth: us
         .filter(|task| !is_leader_session(app, &task.child_session_id))
     {
         rows.push(SidebarRow::SubAgent {
+            task_id: task.id.clone(),
             id: task.child_session_id.clone(),
             agent: task.agent_name.clone(),
-            task: task
-                .task_prompt
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .to_string(),
+            task: first_line(&task.task_prompt),
             depth,
             suspended: task.status == codemason_agent::task::TaskStatus::Suspended,
         });
         push_subagents(rows, app, &task.child_session_id, depth + 1);
     }
+    // Finished sub-agents, newest first, greyed; a finished leader keeps
+    // its own row instead.
+    for done in app
+        .agents_history
+        .iter()
+        .filter(|done| done.parent_session_id == parent)
+        .filter(|done| !is_leader_session(app, &done.child_session_id))
+        .filter(|done| {
+            !app.active_tasks
+                .iter()
+                .any(|task| task.child_session_id == done.child_session_id)
+        })
+    {
+        rows.push(SidebarRow::FinishedSubAgent {
+            task_id: done.id.clone(),
+            id: done.child_session_id.clone(),
+            agent: done.agent_name.clone(),
+            task: first_line(&done.task_prompt),
+            status: done.status.clone(),
+            depth,
+        });
+        push_subagents(rows, app, &done.child_session_id, depth + 1);
+    }
+    push_shell_tasks(rows, app, parent, depth);
 }
 
-/// Whether `session_id` is a listed team leader's session.
+/// Appends the background shell tasks session `session` started.
+fn push_shell_tasks(rows: &mut Vec<SidebarRow>, app: &App, session: &str, depth: usize) {
+    rows.extend(
+        app.bg_tasks
+            .iter()
+            .filter(|bg| bg.session_id == session)
+            .map(|bg| SidebarRow::ShellTask {
+                task_id: bg.id.clone(),
+                session_id: bg.session_id.clone(),
+                command: bg.command.clone(),
+                status: bg.status.clone(),
+                depth,
+            }),
+    );
+}
+
+/// Whether `session_id` is a team leader's session: a listed one, or one
+/// deleted from the pane (whose task may still be winding down, or sit in
+/// the finished history).
 fn is_leader_session(app: &App, session_id: &str) -> bool {
-    app.sidebar
-        .leaders
-        .iter()
-        .any(|leader| leader.session_id == session_id)
+    app.sidebar.dismissed_leaders.contains(session_id)
+        || app
+            .sidebar
+            .leaders
+            .iter()
+            .any(|leader| leader.session_id == session_id)
 }
 
 /// Appends the team leaders spawned by session `parent`, each followed by
 /// its team's teammates unless it is collapsed.
 fn push_team_rows(rows: &mut Vec<SidebarRow>, app: &App, parent: &str) {
     for leader in app.sidebar.leaders.iter().filter(|l| l.parent_id == parent) {
-        let running = app
+        let task = app
             .active_tasks
             .iter()
-            .any(|task| task.child_session_id == leader.session_id);
+            .find(|task| task.child_session_id == leader.session_id);
+        let running = task.is_some();
+        let suspended =
+            task.is_some_and(|task| task.status == codemason_agent::task::TaskStatus::Suspended);
         let state = match (running, leader.team_active) {
             (true, _) => LeaderState::Running,
             (false, true) => LeaderState::Crashed,
@@ -894,20 +1019,31 @@ fn push_team_rows(rows: &mut Vec<SidebarRow>, app: &App, parent: &str) {
         rows.push(SidebarRow::TeamLeader {
             session_id: leader.session_id.clone(),
             team_name: leader.team_name.clone(),
+            task: leader.task.clone(),
             state,
+            suspended,
             collapsed,
         });
         if collapsed {
             continue;
         }
-        rows.extend(leader.teammates.iter().map(|mate| SidebarRow::Teammate {
-            session_id: mate.session_id.clone(),
-            team_name: leader.team_name.clone(),
-            agent_id: mate.agent_id.clone(),
-            name: mate.name.clone(),
-            status: mate.status,
-            waiting_for: mate.waiting_for.clone(),
-        }));
+        // Shell tasks the leader and its teammates started are listed under
+        // them, at the teammates' indent and one deeper.
+        push_shell_tasks(rows, app, &leader.session_id, 2);
+        for mate in &leader.teammates {
+            rows.push(SidebarRow::Teammate {
+                session_id: mate.session_id.clone(),
+                team_name: leader.team_name.clone(),
+                agent_id: mate.agent_id.clone(),
+                name: mate.name.clone(),
+                status: mate.status,
+                waiting_for: mate.waiting_for.clone(),
+                task: mate.task.clone(),
+            });
+            if let Some(session) = &mate.session_id {
+                push_shell_tasks(rows, app, session, 3);
+            }
+        }
     }
 }
 
@@ -1002,6 +1138,47 @@ pub fn waiting_for_names(team: &TeamConfig, tasks: &[Task], agent_id: &str) -> V
     names
 }
 
+/// The sidebar's copy of team member `member`: what its row and tooltip
+/// show.
+fn sidebar_teammate(
+    team: &TeamConfig,
+    tasks: &[Task],
+    member: &codemason_agent::team::TeamMember,
+) -> SidebarTeammate {
+    let own: Vec<&Task> = tasks
+        .iter()
+        .filter(|task| task.assigned_to.as_deref() == Some(member.agent_id.as_str()))
+        .collect();
+    let done = own
+        .iter()
+        .filter(|task| task.status == codemason_agent::team::TaskStatus::Completed)
+        .count();
+    let current = member
+        .current_task_id
+        .as_deref()
+        .and_then(|id| tasks.iter().find(|task| task.id == id))
+        .map(|task| task.title.clone());
+    let task = current
+        .or_else(|| member.spawn_prompt.as_deref().map(first_line))
+        .unwrap_or_default();
+    SidebarTeammate {
+        session_id: member.session_id.clone(),
+        agent_id: member.agent_id.clone(),
+        name: member.name.clone(),
+        status: member.status,
+        waiting_for: waiting_for_names(team, tasks, &member.agent_id),
+        agent_type: member.agent_type.clone(),
+        task: first_line(&task),
+        model: member
+            .model_override
+            .as_ref()
+            .map(|m| format!("{}/{}", m.provider_id, m.model_id)),
+        created_at: member.created_at,
+        claimed: own.len(),
+        done,
+    }
+}
+
 /// Records in [`SidebarState::leader_agents`] whether each running task's
 /// agent resolves to a team-leader role, for names not yet known.
 fn resolve_leader_agents(app: &mut App) {
@@ -1029,6 +1206,8 @@ fn resolve_leader_agents(app: &mut App) {
 /// has since been cleaned up.
 fn refresh_teams(app: &mut App) {
     app.sidebar.teams_dirty = false;
+    // The teammates' message counts and live statuses, from their stores.
+    app.refresh_team_member_session_ids();
     let active = active_teams(app);
     resolve_leader_agents(app);
     let mut leaders = std::mem::take(&mut app.sidebar.leaders);
@@ -1044,6 +1223,7 @@ fn refresh_teams(app: &mut App) {
                 parent_id,
                 agent_name: Some(record.agent_name.clone()),
                 team_name: record.team_name.clone(),
+                task: String::new(),
                 team_active: false,
                 teammates: Vec::new(),
             });
@@ -1066,12 +1246,16 @@ fn refresh_teams(app: &mut App) {
             .iter_mut()
             .find(|l| l.session_id == task.child_session_id)
         {
-            Some(leader) => leader.agent_name = Some(task.agent_name.clone()),
+            Some(leader) => {
+                leader.agent_name = Some(task.agent_name.clone());
+                leader.task = first_line(&task.task_prompt);
+            }
             None => leaders.push(SidebarLeader {
                 session_id: task.child_session_id.clone(),
                 parent_id: task.parent_session_id.clone(),
                 agent_name: Some(task.agent_name.clone()),
                 team_name: String::new(),
+                task: first_line(&task.task_prompt),
                 team_active: false,
                 teammates: Vec::new(),
             }),
@@ -1087,6 +1271,7 @@ fn refresh_teams(app: &mut App) {
                 parent_id,
                 agent_name: None,
                 team_name: team.name.clone(),
+                task: String::new(),
                 team_active: false,
                 teammates: Vec::new(),
             });
@@ -1100,16 +1285,12 @@ fn refresh_teams(app: &mut App) {
             Some((team, tasks)) => {
                 leader.team_name = team.name.clone();
                 leader.team_active = true;
+                let dismissed = &app.sidebar.dismissed_teammates;
                 leader.teammates = team
                     .members
                     .iter()
-                    .map(|member| SidebarTeammate {
-                        session_id: member.session_id.clone(),
-                        agent_id: member.agent_id.clone(),
-                        name: member.name.clone(),
-                        status: member.status,
-                        waiting_for: waiting_for_names(team, tasks, &member.agent_id),
-                    })
+                    .filter(|m| !dismissed.contains(&(team.name.clone(), m.agent_id.clone())))
+                    .map(|member| sidebar_teammate(team, tasks, member))
                     .collect();
             }
             None => {
@@ -1131,7 +1312,8 @@ fn refresh_teams(app: &mut App) {
         .iter()
         .flat_map(|g| g.sessions.iter().map(|s| s.id.as_str()))
         .collect();
-    leaders.retain(|l| listed.contains(l.parent_id.as_str()));
+    let dismissed = &app.sidebar.dismissed_leaders;
+    leaders.retain(|l| listed.contains(l.parent_id.as_str()) && !dismissed.contains(&l.session_id));
     leaders.sort_by(|a, b| {
         (a.team_name.as_str(), a.session_id.as_str())
             .cmp(&(b.team_name.as_str(), b.session_id.as_str()))
@@ -1193,6 +1375,15 @@ fn save_known_leaders(storage: &Storage, leaders: &BTreeMap<String, KnownLeader>
             }
         }
         Err(e) => tracing::warn!(error = %e, "recorded team leaders not encoded"),
+    }
+}
+
+/// Drops the record of leader `session_id` (its Delete in the pane), so it
+/// is not listed again after a restart.
+pub(crate) fn forget_leader(app: &App, session_id: &str) {
+    let mut known = load_known_leaders(&app.storage);
+    if known.remove(session_id).is_some() {
+        save_known_leaders(&app.storage, &known);
     }
 }
 
@@ -1379,6 +1570,7 @@ fn activate_row(app: &mut App, index: usize) {
         Some(
             SidebarRow::Session { id, .. }
             | SidebarRow::SubAgent { id, .. }
+            | SidebarRow::FinishedSubAgent { id, .. }
             | SidebarRow::TeamLeader { session_id: id, .. }
             | SidebarRow::Teammate {
                 session_id: Some(id),
@@ -1389,6 +1581,9 @@ fn activate_row(app: &mut App, index: usize) {
             report(app, result);
             app.sidebar.focused = false;
         }
+        // A shell task has no session to open; its row icons and menu act
+        // on it.
+        Some(SidebarRow::ShellTask { .. }) => {}
         // A teammate that has not started (a swarm subtask waiting on its
         // dependencies) is a dimmed placeholder with no session: it does
         // nothing until its session exists and it becomes a full row.
@@ -1609,8 +1804,9 @@ fn open_menu_at_cursor(app: &mut App) {
     open_menu_for_row(app, app.sidebar.cursor, row_y);
 }
 
-/// Opens the context menu for row `index`, painted at screen row `row_y`.
-/// Rows other than sessions and project headings have no menu.
+/// Opens the context menu for row `index`, painted at screen row `row_y`:
+/// a session's (or the selection's), a project heading's, or an agent
+/// row's ([`crate::session_menu::open_agent`]). Other rows have no menu.
 ///
 /// # Returns
 ///
@@ -1632,13 +1828,23 @@ fn open_menu_for_row(app: &mut App, index: usize, row_y: u16) -> bool {
             true
         }
         Some(
+            row @ (SidebarRow::SubAgent { .. }
+            | SidebarRow::FinishedSubAgent { .. }
+            | SidebarRow::ShellTask { .. }
+            | SidebarRow::TeamLeader { .. }
+            | SidebarRow::Teammate { .. }),
+        ) => match crate::agent_rows::target_of(row) {
+            Some(target) => {
+                crate::session_menu::open_agent(app, target, row_y);
+                true
+            }
+            None => false,
+        },
+        Some(
             SidebarRow::Header { .. }
             | SidebarRow::NewSession
             | SidebarRow::Spacer
-            | SidebarRow::Search
-            | SidebarRow::SubAgent { .. }
-            | SidebarRow::TeamLeader { .. }
-            | SidebarRow::Teammate { .. },
+            | SidebarRow::Search,
         )
         | None => false,
     }
@@ -1872,7 +2078,31 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
         }
         Key::Home => state.cursor = 0,
         Key::End => state.cursor = selectable(&rows, last, false),
-        Key::Enter | Key::Char(' ') => activate_row(app, app.sidebar.cursor),
+        Key::Enter => activate_row(app, app.sidebar.cursor),
+        // On an agent row (a session too) `Space` asks to pause or run it
+        // and `Delete` to delete it; elsewhere, and on a session with
+        // nothing to pause or run, `Space` acts like `Enter`.
+        Key::Char(' ') => {
+            let index = app.sidebar.cursor;
+            let idle_session = match build_rows(app).get(index) {
+                Some(row @ SidebarRow::Session { .. }) => crate::agent_rows::target_of(row)
+                    .is_some_and(|t| !crate::agent_rows::toggle_of(app, &t).enabled),
+                Some(_) | None => false,
+            };
+            if idle_session
+                || !crate::agent_rows::request_row(
+                    app,
+                    index,
+                    crate::agent_rows::RowRequest::Toggle,
+                )
+            {
+                activate_row(app, index);
+            }
+        }
+        Key::Delete => {
+            let index = app.sidebar.cursor;
+            crate::agent_rows::request_row(app, index, crate::agent_rows::RowRequest::Delete);
+        }
         Key::Left | Key::Right => match build_rows(app).get(app.sidebar.cursor) {
             Some(SidebarRow::Header { key: section, .. }) => {
                 let section = section.clone();
@@ -1895,6 +2125,8 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
                 | SidebarRow::Search
                 | SidebarRow::Session { .. }
                 | SidebarRow::SubAgent { .. }
+                | SidebarRow::FinishedSubAgent { .. }
+                | SidebarRow::ShellTask { .. }
                 | SidebarRow::Teammate { .. },
             )
             | None => {}

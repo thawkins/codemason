@@ -1345,9 +1345,8 @@ async fn test_team_focus_cycle_down_from_unfocused_opens_first_member() {
     let Some(view) = &app.output_view else {
         panic!("the newly focused teammate's output view must open (FR-046)");
     };
-    let OutputViewTarget::TeamMember { teammate_name, .. } = &view.target else {
-        panic!("the output view must target a team member");
-    };
+    // A team member is the only output view target.
+    let OutputViewTarget::TeamMember { teammate_name, .. } = &view.target;
     assert_eq!(
         teammate_name, "writer",
         "the output view must target the newly focused teammate"

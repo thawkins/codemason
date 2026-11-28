@@ -632,41 +632,6 @@ impl App {
             {
                 self.scroll_output_view_by(-(SCROLL_STEP_LINES as i16));
             }
-            // While an agentui popup table is open its wheel owns the scroll:
-            // the offset moves by SCROLL_STEP_LINES and re-clamps to the
-            // maximum the renderer computed (render clamps the painted slice,
-            // so the two can never disagree). The popups are topmost, so these
-            // arms precede the research/output-view and pane checks; a wheel
-            // over the popup can thus never scroll the surface beneath it
-            // (spec `agentui` FR-008, FR-059, T-017).
-            MouseKind::ScrollUp
-                if self.active_agents_area.contains((event.column, event.row)) =>
-            {
-                self.active_agents_scroll_offset = (self
-                    .active_agents_scroll_offset
-                    .saturating_add(SCROLL_STEP_LINES))
-                .min(self.active_agents_max_scroll);
-            }
-            MouseKind::ScrollDown
-                if self.active_agents_area.contains((event.column, event.row)) =>
-            {
-                self.active_agents_scroll_offset =
-                    self.active_agents_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
-            }
-            MouseKind::ScrollUp
-                if self.teams_area.contains((event.column, event.row)) =>
-            {
-                self.teams_scroll_offset = (self.teams_scroll_offset.saturating_add(
-                    SCROLL_STEP_LINES,
-                ))
-                .min(self.teams_max_scroll);
-            }
-            MouseKind::ScrollDown
-                if self.teams_area.contains((event.column, event.row)) =>
-            {
-                self.teams_scroll_offset =
-                    self.teams_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
-            }
             MouseKind::ScrollUp => {
                 if self.research_view.is_some()
                     && self
@@ -752,37 +717,6 @@ impl App {
             // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
             MouseKind::Down(MouseButton::Left) => {
                 let pos = (event.column, event.row);
-                if self.agents_button_area.contains(pos) {
-                    self.toggle_agents_window();
-                    return;
-                }
-                if self.teams_button_area.contains(pos) {
-                    self.toggle_teams_window();
-                    return;
-                }
-                // Scrollbar-gutter drag for the two popup tables: a click on
-                // the painted scrollbar's column starts a thumb drag (with
-                // jump-to-position), and the drag arm keeps it moving until
-                // the button is released (FR-059). Checked before the popup
-                // consume arms, which would otherwise swallow the click.
-                if self.active_agents_max_scroll > 0
-                    && self.active_agents_area.height > 0
-                    && event.column == self.active_agents_area.right().saturating_sub(1)
-                    && self.active_agents_area.contains(pos)
-                {
-                    self.scrollbar_drag = Some(ScrollbarDragPane::AgentsWindow);
-                    self.apply_scrollbar_drag(event.row, ScrollbarDragPane::AgentsWindow);
-                    return;
-                }
-                if self.teams_max_scroll > 0
-                    && self.teams_area.height > 0
-                    && event.column == self.teams_area.right().saturating_sub(1)
-                    && self.teams_area.contains(pos)
-                {
-                    self.scrollbar_drag = Some(ScrollbarDragPane::TeamsWindow);
-                    self.apply_scrollbar_drag(event.row, ScrollbarDragPane::TeamsWindow);
-                    return;
-                }
                 if self.research_view.is_some() {
                     if self.research_view_area.contains(pos) {
                         return;
@@ -799,36 +733,6 @@ impl App {
                 }
                 if self.output_view.is_some() {
                     self.close_output_view();
-                }
-                if self
-                    .active_agents_area
-                    .contains((event.column, event.row))
-                {
-                    // Click-to-select: the click moves the block cursor onto
-                    // the clicked row, so the mouse and keyboard share the
-                    // same selection; Space/Del/Enter remain the only actions
-                    // (keyboard-first FR-055 with the click half restored).
-                    let absolute_row = event
-                        .row
-                        .saturating_sub(self.active_agents_area.y)
-                        .saturating_add(
-                            self.active_agents_scroll_offset
-                                .min(self.active_agents_max_scroll),
-                        )
-                        as usize;
-                    self.agents_cursor_from_click(absolute_row);
-                    return;
-                }
-
-                if self.teams_area.contains((event.column, event.row)) {
-                    // Same click-to-select contract for the Teams window.
-                    let absolute_row = event
-                        .row
-                        .saturating_sub(self.teams_area.y)
-                        .saturating_add(self.teams_scroll_offset.min(self.teams_max_scroll))
-                        as usize;
-                    self.teams_cursor_from_click(absolute_row);
-                    return;
                 }
 
                     // Scrollbar drag takes priority (rightmost column of pane)
@@ -1415,24 +1319,6 @@ impl App {
             self.route_row_action_confirm_key(key);
             return Some("key-row-action-confirm");
         }
-        // Agent / Teams dialog keyboard shortcuts. The popup owns the keyboard
-        // for its navigation keys only (FR-055): unmapped keys still reach the
-        // input editor, and while the output overlay sits on top of the popup
-        // its own keys (Esc close, PgUp/PgDn scroll) keep working.
-        if self.show_agents_window
-            && self.output_view.is_none()
-            && super::window_owns_key(super::KeyWindow::Agents, key)
-            && self.route_agents_window_key(key) == KeyRoute::Handled
-        {
-            return Some("key-agents-window");
-        }
-        if self.show_teams_window
-            && self.output_view.is_none()
-            && super::window_owns_key(super::KeyWindow::Teams, key)
-            && self.route_teams_window_key(key) == KeyRoute::Handled
-        {
-            return Some("key-teams-window");
-        }
         None
     }
 
@@ -1455,60 +1341,6 @@ impl App {
             Key::Esc => self.row_action_confirm_cancel(),
             _ => {}
         }
-    }
-
-    /// Apply an Agents-window navigation key.
-    ///
-    /// # Arguments
-    /// * `key` - the key press being dispatched.
-    ///
-    /// # Returns
-    /// [`KeyRoute::Handled`] when the window consumed the key, otherwise
-    /// [`KeyRoute::NotHandled`] so it falls through to the next region.
-    fn route_agents_window_key(&mut self, key: KeyInput) -> KeyRoute {
-        match key.key {
-            Key::Up => self.move_agents_cursor(-1),
-            Key::Down => self.move_agents_cursor(1),
-            Key::PageUp => self.page_agents_cursor(-1),
-            Key::PageDown => self.page_agents_cursor(1),
-            Key::Char(' ') => self.agents_cursor_toggle_stop_resume(),
-            Key::Delete => self.agents_cursor_kill(),
-            Key::Enter => self.agents_cursor_open_output(),
-            Key::Char('K') if key.mods.contains(Modifiers::SHIFT) => {
-                self.agents_cursor_kill();
-            }
-            // `Esc` is the window's only dismissal: the modal carries no
-            // Close button, so the footer legend ends with `Esc close`.
-            Key::Esc => self.close_agents_window(),
-            _ => return KeyRoute::NotHandled,
-        }
-        KeyRoute::Handled
-    }
-
-    /// Apply a Teams-window navigation key.
-    ///
-    /// # Arguments
-    /// * `key` - the key press being dispatched.
-    ///
-    /// # Returns
-    /// [`KeyRoute::Handled`] when the window consumed the key, otherwise
-    /// [`KeyRoute::NotHandled`] so it falls through to the input editor.
-    fn route_teams_window_key(&mut self, key: KeyInput) -> KeyRoute {
-        match key.key {
-            Key::Up => self.move_teams_cursor(-1),
-            Key::Down => self.move_teams_cursor(1),
-            Key::PageUp => self.page_teams_cursor(-1),
-            Key::PageDown => self.page_teams_cursor(1),
-            Key::Char(' ') => self.teams_cursor_toggle_stop_resume(),
-            Key::Delete => self.teams_cursor_shutdown(),
-            Key::Enter => self.teams_cursor_focus(),
-            Key::Char('K') | Key::Char('k') => self.teams_cursor_shutdown(),
-            // Mirror the Agents window: `Esc` dismisses, since there is no
-            // Close button to click.
-            Key::Esc => self.close_teams_window(),
-            _ => return KeyRoute::NotHandled,
-        }
-        KeyRoute::Handled
     }
 
     /// Apply one input-editor action produced by [`input::handle_key`].
@@ -1589,29 +1421,6 @@ impl App {
             }
             InputAction::ToggleEditLog => self.toggle_edit_log_from_key(),
             InputAction::ToggleGcf => self.toggle_gcf_from_key(),
-            InputAction::ToggleAgentsWindow => {
-                // Alt+A: toggle the Agents window (spec `agentssetup`
-                // FR-022). This calls the very same
-                // `App::toggle_agents_window` the Agents button's left
-                // click calls, so the keyboard and the mouse share one
-                // visibility path - including the named refusal when the
-                // window has no subject to open on, and the Teams-window
-                // exclusion. Nothing else is touched:
-                // the input buffer, staged attachments and a running turn
-                // are left as they were.
-                self.toggle_agents_window();
-            }
-            InputAction::ToggleTeamsWindow => {
-                // Alt+T: toggle the Teams window (spec `agentssetup`
-                // FR-045). The exact mirror of the Alt+A arm above - it
-                // calls the same `App::toggle_teams_window` the Teams
-                // button's click calls, so the keyboard and the mouse share
-                // one visibility path: an open window always closes, an
-                // open with no team is refused and named, and a successful
-                // open closes the Agents window. The input buffer, staged
-                // attachments and a running turn are left untouched.
-                self.toggle_teams_window();
-            }
             // Alt+Q opens the queue-control menu overlay (spec `inputqueue`
             // FR-021). Opening it only flips the menu flag and resets the
             // selection; the input buffer, staged attachments, and running

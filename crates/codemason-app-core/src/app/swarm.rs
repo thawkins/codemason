@@ -632,6 +632,25 @@ impl App {
     ///
     /// * `team_name` - the swarm team being cancelled or removed.
     pub async fn stop_swarm_autocomplete(&mut self, team_name: &str) {
+        self.detach_swarm_autocomplete(team_name).await;
+    }
+
+    /// Take team `team_name`'s swarm auto-complete jobs out of every view
+    /// and return the future that stops them, for a caller that cannot
+    /// await here (the Sessions pane's leader delete runs it on the
+    /// runtime before removing the team directory).
+    ///
+    /// # Arguments
+    ///
+    /// * `team_name` - the swarm team being removed.
+    ///
+    /// # Returns
+    ///
+    /// A future that stops the taken jobs; nothing runs until it is polled.
+    pub(crate) fn detach_swarm_autocomplete(
+        &mut self,
+        team_name: &str,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
         let mut jobs = Vec::new();
         if self
             .session
@@ -651,8 +670,10 @@ impl App {
                 jobs.extend(view.swarm_autocomplete.take());
             }
         }
-        for job in jobs {
-            job.stop().await;
+        async move {
+            for job in jobs {
+                job.stop().await;
+            }
         }
     }
 

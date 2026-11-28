@@ -480,3 +480,30 @@ async fn test_add_task_with_next_id_allocates_unique_ids_concurrently() {
         "every concurrent create gets its own id: {ids:?}"
     );
 }
+
+// A suspend the transition table refuses (here a member waiting on plan
+// approval) must have no side effect: the mailbox poll loop keeps running, so
+// the approval verdict still wakes the teammate.
+#[tokio::test]
+async fn test_suspend_teammate_refused_status_keeps_mail_polling() {
+    let (manager, _tmp, _bus) = team_manager("suspend-refused", "lead-1", true);
+    TeamStore::update(&manager.team_dir, |config| {
+        for member in &mut config.members {
+            member.status = MemberStatus::PlanPending;
+        }
+        Ok(())
+    })
+    .expect("mark plan pending");
+
+    manager
+        .suspend_teammate("tm-001")
+        .await
+        .expect_err("a plan-pending member cannot be suspended");
+
+    assert_eq!(manager.mail_polling_paused("tm-001"), Some(false));
+    let store = TeamStore::load(&manager.team_dir).expect("load");
+    assert_eq!(
+        store.config.member_by_id("tm-001").expect("member").status,
+        MemberStatus::PlanPending
+    );
+}
