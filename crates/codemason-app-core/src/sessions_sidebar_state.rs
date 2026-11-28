@@ -1230,6 +1230,7 @@ fn refresh_teams(app: &mut App) {
             });
         }
     }
+    push_stored_leaders(app, &mut leaders);
     for task in &app.active_tasks {
         let is_leader = app
             .sidebar
@@ -1314,13 +1315,11 @@ fn refresh_teams(app: &mut App) {
         .flat_map(|g| g.sessions.iter().map(|s| s.id.as_str()))
         .collect();
     let dismissed = &app.sidebar.dismissed_leaders;
-    leaders.retain(|l| listed.contains(l.parent_id.as_str()) && !dismissed.contains(&l.session_id));
-    leaders.sort_by(|a, b| {
-        (a.team_name.as_str(), a.session_id.as_str())
-            .cmp(&(b.team_name.as_str(), b.session_id.as_str()))
-    });
+    // Every leader whose session still exists stays recorded, listed or not:
+    // a parent hidden for now (archived, filtered out) must not erase it.
     let recorded: BTreeMap<String, KnownLeader> = leaders
         .iter()
+        .filter(|l| !dismissed.contains(&l.session_id))
         .filter_map(|l| {
             Some((
                 l.session_id.clone(),
@@ -1334,7 +1333,43 @@ fn refresh_teams(app: &mut App) {
     if recorded != known {
         save_known_leaders(&app.storage, &recorded);
     }
+    leaders.retain(|l| listed.contains(l.parent_id.as_str()) && !dismissed.contains(&l.session_id));
+    leaders.sort_by(|a, b| {
+        (a.team_name.as_str(), a.session_id.as_str())
+            .cmp(&(b.team_name.as_str(), b.session_id.as_str()))
+    });
     app.sidebar.leaders = leaders;
+}
+
+/// Adds the finished leaders found in storage (sub-agent sessions with
+/// teammate children) that `leaders` lacks, so a leader whose team was
+/// cleaned up and whose record was lost is still listed. Its agent is taken
+/// to be the built-in `team-leader`.
+fn push_stored_leaders(app: &App, leaders: &mut Vec<SidebarLeader>) {
+    let stored = match app.storage.list_leader_sessions() {
+        Ok(stored) => stored,
+        Err(e) => {
+            tracing::warn!(error = %e, "session sidebar: leader sessions not read");
+            return;
+        }
+    };
+    for row in stored {
+        if leaders.iter().any(|l| l.session_id == row.id) {
+            continue;
+        }
+        let Some(parent_id) = row.parent_id else {
+            continue;
+        };
+        leaders.push(SidebarLeader {
+            parent_id: top_level_of(app, &parent_id),
+            agent_name: Some("team-leader".to_string()),
+            team_name: String::new(),
+            task: first_line(&row.title),
+            team_active: false,
+            teammates: Vec::new(),
+            session_id: row.id,
+        });
+    }
 }
 
 /// Settings key holding the team leaders the sidebar has seen, so a
@@ -1388,7 +1423,6 @@ pub(crate) fn forget_leader(app: &App, session_id: &str) {
     }
 }
 
-/// The parent of session `session_id`, from storage.
 /// Fills [`App::subagent_parents`] from the stored sessions for every running
 /// task's ancestors it lacks. The map is kept in memory only, so after a
 /// restart a sub-agent spawned by a session that is no longer running (a
@@ -1435,6 +1469,7 @@ fn top_level_of(app: &App, session_id: &str) -> String {
     session
 }
 
+/// The parent of session `session_id`, from storage.
 fn parent_of(app: &App, session_id: &str) -> Option<String> {
     match app.storage.get_session(session_id) {
         Ok(row) => row.and_then(|row| row.parent_id),

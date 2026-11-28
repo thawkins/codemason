@@ -20,6 +20,12 @@
 > `test_sidebar_team_rows` 3 tests. The app-core and gui crates run **4,265**
 > tests, all passing.
 
+> **Finished team leaders kept (unreleased).** No crate or file is added.
+> `codemason-storage` gains `Storage::list_leader_sessions`;
+> `sessions_sidebar_state.rs` records leaders before pruning the visible rows
+> and lists stored leaders that lost their record. `test_sidebar_team_rows`
+> gains 2 tests.
+
 > **Team-leader agents and concurrent teams (unreleased).** No crate is added
 > or removed. A per-team `TeamManagers` registry replaces the single
 > `TeamManagerSlot`, a built-in `team-leader` agent (`AgentRole::TeamLeader`)

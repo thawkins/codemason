@@ -895,3 +895,54 @@ async fn test_sidebar_team_rows_subagent_of_finished_parent_listed_after_restart
         "the grandchild hangs under its nearest listed ancestor: {rows:?}"
     );
 }
+
+#[tokio::test]
+async fn test_sidebar_team_rows_finished_leader_without_record_found_from_teammates() {
+    // A finished leader whose team was cleaned up and whose record is gone is
+    // still a sub-agent session with teammate children in storage.
+    let ws = workspace("leader_from_teammates");
+    let (mut app, primary) = app_with_primary(&ws);
+    let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1", "rev-2"]);
+    std::fs::remove_dir_all(&a.team_dir).expect("remove team dir");
+
+    let rows = fresh_rows(&mut app);
+    let at = session_at(&rows, &primary);
+    let found = rows.iter().position(|r| {
+        matches!(r, SidebarRow::TeamLeader { session_id, state: LeaderState::Done, .. }
+            if *session_id == a.session)
+    });
+    assert!(
+        found.is_some_and(|i| i > at),
+        "the finished leader is listed under its parent: {rows:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_sidebar_team_rows_leader_record_survives_parent_unlisted() {
+    // Archiving the parent hides the leader; unarchiving must bring it back
+    // after a restart, so hiding it must not erase its record.
+    let ws = workspace("record_survives");
+    let (mut app, primary) = app_with_primary(&ws);
+    let leader = app
+        .session_processor
+        .session_manager
+        .create_child_session(ws.clone(), &primary, SessionKind::Subagent)
+        .expect("leader session")
+        .id;
+    app.active_tasks
+        .push(running_task(&primary, &leader, "team-leader"));
+    let _ = fresh_rows(&mut app);
+    app.active_tasks.clear();
+    app.storage.archive_session(&primary).expect("archive");
+    let _ = fresh_rows(&mut app);
+    app.storage.unarchive_session(&primary).expect("unarchive");
+
+    let mut fresh = support::make_app_with_storage(Arc::clone(&app.storage));
+    drop(app);
+    pin_to(&mut fresh, &ws);
+    let rows = fresh_rows(&mut fresh);
+    assert!(
+        leader_row(&rows, &leader).is_some(),
+        "the leader is listed again: {rows:?}"
+    );
+}
