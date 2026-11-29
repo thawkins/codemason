@@ -95,6 +95,9 @@ blocked.
 - Fixed: choosing an agent in the `/agent` picker logs the switch and publishes `AgentSwitched`, like `/agent <name>` and Tab (AUD-C-3).
 - Fixed: tool summaries show paths relative to the working directory on Windows, and `~` replaces the home directory only when it is a whole path component (AUD-C-4, AUD-C-5).
 - Fixed: six app-core tests that failed intermittently in a single-process `cargo test` run: four test sites released the cwd lock before restoring the working directory (W-15).
+- Fixed: `multi_edit`, `patch` and `apply_patch` are checked once per file they write, so a deny rule, the directory denylist or an "Always" approval for one file no longer covers the others in the same call (AUD-A-3 follow-up).
+- Fixed: the four `test_loop_telemetry` tests no longer fail in a single-process `cargo test` run: every agent test that runs a processor holds a shared telemetry lock and the readers hold it exclusively (W-15, agent part).
+- Fixed: the `test_deck_sink_drive_protocol` tests write to per-test absolute paths, so a cwd change by another test no longer fails the saved-file check.
 - Changed: CI runs the feature-gated ACP server tests; two orphan test files that never compiled were deleted; `flate2`, `tar` and `zip` are dev-dependencies of plugins and connectors, and two unused GUI dev-dependencies were removed (AUD-D-1 to AUD-D-5).
 - Fixed: six config sections (`stream`, `memory`, `storage`, `agent_perf`, `trigger`, `security_analyzer`) were never merged from the global or project file. `merge_inner` now names every `Config` field, so a new field cannot be forgotten without a compile error.
 - Fixed: `XDG_CONFIG_HOME`, `HOME` and `XDG_DATA_HOME` are honoured on every platform, Windows included.

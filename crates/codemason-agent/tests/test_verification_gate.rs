@@ -255,6 +255,7 @@ use codemason_config::LoopConfig;
 /// label in the event.
 #[tokio::test]
 async fn test_verification_pass_completes_loop() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) =
@@ -301,6 +302,7 @@ async fn test_verification_pass_completes_loop() -> Result<()> {
 /// response re-runs the gate, which now passes.
 #[tokio::test]
 async fn test_verification_failure_appends_observation_and_continues() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(
@@ -376,6 +378,7 @@ async fn test_verification_failure_appends_observation_and_continues() -> Result
 /// a failed gate cannot retry, so the run terminates `budget_exhausted`.
 #[tokio::test]
 async fn test_verification_failure_without_steps_ends_budget_exhausted() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(
@@ -435,6 +438,7 @@ async fn test_verification_failure_without_steps_ends_budget_exhausted() -> Resu
 /// a no-tool-call response completes the loop directly after one request.
 #[tokio::test]
 async fn test_no_verification_command_completes_directly() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) =
@@ -483,6 +487,7 @@ async fn test_no_verification_command_completes_directly() -> Result<()> {
 /// until the budget gate stops it.
 #[tokio::test]
 async fn test_verification_failures_accumulate_until_budget_stops() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(

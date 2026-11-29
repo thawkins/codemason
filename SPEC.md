@@ -896,7 +896,9 @@ Three details are part of the contract. The tracker is keyed by **session and
 call**, because call ids are not globally unique (a provider restarts its
 `call_1` every response, and sessions run concurrently), so one session's verdict
 can never unblock another's call. A **second mark needs no second settle**: the
-bash path raises one prompt per sub-command under a single call id, and the
+bash path raises one prompt per sub-command under a single call id, and a
+multi-file edit (`multi_edit`, `patch`, `apply_patch`) one check per file it
+writes (`extract_resources_from_input`, from each tool's own parser), and the
 verdict is one verdict. And a **denial is a resolved verdict**, so a denial's
 error observation is appended normally - FR-013 forbids appending an unresolved
 call's output, not a refusal.

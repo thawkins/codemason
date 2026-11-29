@@ -294,6 +294,7 @@ fn drain_change_summary(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec
 /// loop's own write (which created the file) is not.
 #[tokio::test]
 async fn test_pre_loop_snapshot_captured_before_first_write() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) = make_processor(
@@ -360,6 +361,7 @@ async fn test_pre_loop_snapshot_captured_before_first_write() -> Result<()> {
 /// capture entry exists with no snapshot, so no summary is published.
 #[tokio::test]
 async fn test_read_only_loop_captures_nothing() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(
@@ -455,6 +457,7 @@ async fn test_non_git_workspace_warns_before_start() -> Result<()> {
 /// loop modifies one pre-existing file and creates another.
 #[tokio::test]
 async fn test_change_summary_counts_match_induced_changes() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) = make_processor(
@@ -535,6 +538,7 @@ async fn test_change_summary_counts_match_induced_changes() -> Result<()> {
 /// no-op and the loop's created file stays (outside the snapshot's file set).
 #[tokio::test]
 async fn test_rollback_restores_pre_loop_contents() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, _captured, _dir_guard) = make_processor(
         event_bus.clone(),
@@ -625,6 +629,7 @@ async fn test_rollback_restores_pre_loop_contents() -> Result<()> {
 /// FR-020: the subsequent rollback restores the deleted file's contents.
 #[tokio::test]
 async fn test_change_summary_counts_deleted_files() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) = make_processor(
@@ -733,6 +738,7 @@ async fn test_change_summary_counts_deleted_files() -> Result<()> {
 /// cannot resurrect it.
 #[tokio::test]
 async fn test_rollback_decline_keeps_loop_changes() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, _captured, _dir_guard) = make_processor(
         event_bus.clone(),

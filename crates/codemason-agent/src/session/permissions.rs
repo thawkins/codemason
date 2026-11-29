@@ -51,8 +51,9 @@ pub fn agent_deny_checker(
 /// Whether an agent's deny rules refuse this call (CO-19).
 ///
 /// The resource is resolved as the session checker resolves it: the input's
-/// path/command/url field, and for `Bash` the name of each sub-command, so a
-/// rule denying `rm` refuses `ls && rm -rf x`.
+/// path/command/url field, for `Bash` the name of each sub-command, so a
+/// rule denying `rm` refuses `ls && rm -rf x`, and for a multi-file edit
+/// every file it writes ([`extract_resources_from_input`]).
 pub fn agent_rules_deny(
     rules: &PermissionChecker,
     permission: &str,
@@ -68,8 +69,42 @@ pub fn agent_rules_deny(
             rules.check(permission, &extract_command_name(cmd)) == PermissionAction::Deny
         })
     } else {
-        rules.check(permission, &resource) == PermissionAction::Deny
+        extract_resources_from_input(input, tool_name)
+            .iter()
+            .any(|resource| rules.check(permission, resource) == PermissionAction::Deny)
     }
+}
+
+/// Every resource a call must be allowed for, one per file it writes.
+///
+/// `multi_edit` (and its deprecated `multiedit` alias), `patch` and
+/// `apply_patch` can write several files in one call. Checking only one of
+/// them would let a path rule, the directory denylist or an "Always" grant
+/// for the first file cover the rest, so each file is its own resource, the
+/// same way each `Bash` sub-command is. The file lists come from the tools'
+/// own parsers in `codemason-tools-core`, so they cannot drift from what the
+/// tool writes.
+///
+/// `input` is the tool's JSON input and `tool_name` its registered name.
+/// Returns the distinct paths in input order; for every other tool, or when
+/// no path can be read, a single [`extract_resource_from_input`] resource.
+pub fn extract_resources_from_input(input: &Value, tool_name: &str) -> Vec<String> {
+    use codemason_tools_core::{apply_patch, multiedit, patch};
+    let paths = match tool_name {
+        "multi_edit" | "multiedit" => multiedit::permission_paths(input),
+        "patch" => patch::permission_paths(input),
+        "apply_patch" => apply_patch::permission_paths(input),
+        _ => Vec::new(),
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut resources: Vec<String> = paths
+        .into_iter()
+        .filter(|p| seen.insert(p.clone()))
+        .collect();
+    if resources.is_empty() {
+        resources.push(extract_resource_from_input(input, tool_name));
+    }
+    resources
 }
 
 /// Extract a resource identifier from tool input JSON for permission checks.

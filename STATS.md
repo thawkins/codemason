@@ -2,6 +2,14 @@
 
 **Version:** 1.0.185
 
+> **Car 27 remainders (car 28, unreleased).** No crate is added or removed.
+> `codemason-tools-core` gains `permission_paths` for `multi_edit`, `patch` and
+> `apply_patch`; `codemason-agent` gains `extract_resources_from_input` and one
+> test file (`test_permission_multi_path`, 5 tests). 202 agent test functions
+> take the new shared telemetry lock. `cargo test -p codemason-agent --test all`
+> runs **2,473**, all passing; tools-core **394**; workspace clippy and the
+> dead-code lint are clean.
+
 > **Edit success rate (unreleased).** No crate or file is added. The edit log
 > (12,022 edits, 1,076 failures) drove two matcher changes in
 > `codemason-tools-core`: `replace.rs` gains `indent_shift` (150 indent-lane

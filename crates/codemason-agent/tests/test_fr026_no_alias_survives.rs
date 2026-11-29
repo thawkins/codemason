@@ -922,6 +922,7 @@ fn recorded_calls(reply: &Message) -> Vec<(String, String, Option<String>)> {
 /// is asserted to be `Error` with the refusal sentence attached.
 #[tokio::test]
 async fn test_the_agent_loop_refuses_a_before_call_and_appends_its_refusal() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     // A directory of this case's own, so nothing reads or writes the repository.
     let dir = tempfile::tempdir().expect("session dir");
 

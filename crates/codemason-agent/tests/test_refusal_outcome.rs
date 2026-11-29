@@ -329,6 +329,7 @@ fn drain(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<Event> {
 /// Runs one tool call through `process_message` and returns the reply and every
 /// event the bus carried.
 async fn run_one(name: &str, args: &str, auto_approve: bool) -> Result<(Message, Vec<Event>)> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let harness = make_processor(
@@ -369,6 +370,7 @@ const CHECKPOINT_TIMEOUT_SECS: u32 = 1;
 /// this file pins. `auto_approve` is `false` on purpose: auto-approval answers
 /// prompts but never satisfies a destructive-action checkpoint (FR-024).
 async fn denied_turn() -> Result<(Message, Vec<Event>)> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     use codemason_agent::session::loop_state::LoopSpec;
 
     let event_bus = Arc::new(EventBus::new(4096));

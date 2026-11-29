@@ -539,6 +539,7 @@ async fn run_probe_inner(
     provider_id: &'static str,
     parallel: bool,
 ) -> Result<(Message, Vec<String>, Vec<StepEvent>)> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     // A directory of this case's own: the probe step names a path inside it,
     // which the harness turns into the session's working directory, so nothing
     // here reads or writes the repository.
@@ -604,6 +605,8 @@ async fn run_probe_inner(
 /// no demotion is logged.
 #[tokio::test]
 async fn test_a_parallelising_provider_keeps_the_concurrent_arm() -> Result<()> {
+    // This run ends by writing the process-global loop telemetry.
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let (reply, logs, events) = run_probe(PARALLEL_PROVIDER, true).await?;
 
     assert_eq!(
@@ -640,6 +643,8 @@ async fn test_a_parallelising_provider_keeps_the_concurrent_arm() -> Result<()> 
 /// demotion exactly once.
 #[tokio::test]
 async fn test_a_non_parallelising_provider_is_demoted_once_and_keeps_the_history() -> Result<()> {
+    // This run ends by writing the process-global loop telemetry.
+    let _loop_telemetry = crate::loop_telemetry_shared();
     // The reference run: the same step with the user's opt-in off.
     let (sequential_reply, sequential_logs, sequential_events) =
         run_probe(SEQUENTIAL_PROVIDER, false).await?;

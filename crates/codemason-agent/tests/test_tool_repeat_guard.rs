@@ -308,6 +308,7 @@ fn saw_repeat_prompt(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> bool {
 /// `PermissionRequested` event is ever published.
 #[tokio::test]
 async fn test_five_identical_calls_pass_without_prompt() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let repeats = std::iter::repeat_n(think_call(), 5).collect::<Vec<_>>();
@@ -345,6 +346,7 @@ async fn test_five_identical_calls_pass_without_prompt() -> Result<()> {
 /// "allow" reply resets the tracker and the run continues to completion.
 #[tokio::test]
 async fn test_sixth_identical_call_prompts_and_allow_continues() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let repeats = std::iter::repeat_n(think_call(), 6).collect::<Vec<_>>();
@@ -411,6 +413,7 @@ async fn test_sixth_identical_call_prompts_and_allow_continues() -> Result<()> {
 /// one different, then three more identical - still no prompt.
 #[tokio::test]
 async fn test_different_args_reset_counter() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -456,6 +459,7 @@ async fn test_different_args_reset_counter() -> Result<()> {
 /// observation to the model; the run continues and completes.
 #[tokio::test]
 async fn test_user_deny_surfaces_corrective_observation() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let repeats = std::iter::repeat_n(think_call(), 6).collect::<Vec<_>>();
     let (processor, working_dir, _captured, _dir) = make_processor(
@@ -517,6 +521,7 @@ async fn test_user_deny_surfaces_corrective_observation() -> Result<()> {
 /// observation explains the timeout.
 #[tokio::test]
 async fn test_unanswered_prompt_times_out_as_denial() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let repeats = std::iter::repeat_n(think_call(), 6).collect::<Vec<_>>();
     let (processor, working_dir, _captured, _dir) = make_processor(
@@ -567,6 +572,7 @@ async fn test_unanswered_prompt_times_out_as_denial() -> Result<()> {
 /// corrective observation and the loop continues.
 #[tokio::test]
 async fn test_subagent_run_denies_without_prompting() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let repeats = std::iter::repeat_n(think_call(), 6).collect::<Vec<_>>();
@@ -610,6 +616,7 @@ async fn test_subagent_run_denies_without_prompting() -> Result<()> {
 /// observation instead.
 #[tokio::test]
 async fn test_auto_approve_run_denies_without_prompting() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let repeats = std::iter::repeat_n(think_call(), 6).collect::<Vec<_>>();
