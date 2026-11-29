@@ -6,7 +6,7 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use codemason_app_core::app::SLASH_COMMANDS;
+use codemason_app_core::app::UiCommand;
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_gui::Shell;
@@ -59,17 +59,11 @@ fn items() -> impl Iterator<Item = &'static RibbonItem> {
 fn test_ribbon_commands_are_ones_the_window_has() {
     for item in items() {
         match item.action {
-            RibbonAction::Menu(MenuAction::Slash(line)) => {
-                let trigger = line
-                    .trim_start_matches('/')
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or_default();
-                assert!(
-                    SLASH_COMMANDS.iter().any(|c| c.trigger == trigger),
-                    "{}: /{trigger} is not a slash command",
-                    item.label
-                );
+            // A ribbon command runs a backend method through
+            // `App::run_ui_command`; no item carries `/<command>` text any
+            // more, so a click cannot be queued behind a running turn.
+            RibbonAction::Menu(MenuAction::Command(command)) => {
+                let _ = command;
             }
             RibbonAction::Panel(pane) => {
                 let command = panel_command(pane);
@@ -275,7 +269,7 @@ fn test_ribbon_agent_tab_has_provider_and_resume() {
     assert_eq!(last.label, "Resume");
     assert_eq!(
         last.action,
-        RibbonAction::Menu(MenuAction::Slash("/resume"))
+        RibbonAction::Menu(MenuAction::Command(UiCommand::Resume))
     );
 }
 
@@ -301,24 +295,24 @@ fn test_ribbon_agent_tab_has_addons_group() {
             (
                 "Plugins",
                 Icon::Plugins,
-                RibbonAction::Menu(MenuAction::Slash("/plugins claude"))
+                RibbonAction::Menu(MenuAction::Command(UiCommand::Plugins))
             ),
             (
                 "Connectors",
                 Icon::Connectors,
-                RibbonAction::Menu(MenuAction::Slash("/connectors claude"))
+                RibbonAction::Menu(MenuAction::Command(UiCommand::Connectors))
             ),
             (
                 "MCP Servers",
                 Icon::Mcp,
-                RibbonAction::Menu(MenuAction::Slash("/mcp discover"))
+                RibbonAction::Menu(MenuAction::Command(UiCommand::McpDiscover))
             ),
         ]
     );
 }
 
 #[test]
-fn test_ribbon_slash_command_keeps_the_unsent_draft() {
+fn test_ribbon_command_keeps_the_unsent_draft() {
     let mut rig = rig("document-light");
     {
         let app = rig.harness.state_mut().app_mut();

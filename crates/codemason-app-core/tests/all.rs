@@ -721,3 +721,5 @@ mod test_context_menu_keys;
 mod test_history_merge;
 #[path = "test_slash_mid_turn.rs"]
 mod test_slash_mid_turn;
+#[path = "test_ui_command.rs"]
+mod test_ui_command;

@@ -185,8 +185,21 @@ async fn swarm_bare_prompt_without_model_requires_configuration() {
         "got: {}",
         app.status
     );
-    // A placeholder swarm state is recorded so a later status reports in-flight.
-    assert!(app.session.swarm_state.is_some());
+    // The refusal happens *before* the swarm state is armed, so the session is
+    // not left holding a swarm that never decomposed: a later `/swarm` is
+    // accepted instead of being refused as "already active".
+    assert!(
+        app.session.swarm_state.is_none(),
+        "a refusal must not arm a swarm: {:?}",
+        app.session.swarm_state
+    );
+    app.session.selected_model = Some("anthropic/claude-sonnet-4".to_string());
+    app.execute_slash_command("/swarm build a thing").await;
+    assert!(
+        app.session.swarm_state.is_some(),
+        "a configured model starts the swarm: {}",
+        app.status
+    );
 }
 
 #[tokio::test]

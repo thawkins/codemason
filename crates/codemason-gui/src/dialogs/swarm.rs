@@ -1,12 +1,15 @@
-//! The Swarm dialog: asks for the goal a `/swarm` run decomposes.
+//! The Swarm dialog: asks for the goal a swarm run decomposes.
 //!
 //! The Agent tab's Swarm ([`crate::ribbon`]) opens it ([`open`]); [`show`]
 //! draws a Material dialog with one outlined text field for the prompt, a
 //! Cancel and an Ok button. Ok (or Enter in the field) with a non-blank
-//! prompt closes it and hands the shell the line `/swarm <prompt>`
-//! ([`swarm_command`]) to run; Cancel, Esc or a click outside closes it and
-//! runs nothing. While it is open the shell sends no keys or menu commands
-//! to the App ([`is_open`]), so typing goes to the field.
+//! prompt closes it and hands the shell the goal itself ([`goal`]), which the
+//! shell passes to [`codemason_app_core::app::App::start_swarm`] - the same
+//! backend `/swarm <goal>` reaches, but with the text as a value rather than a
+//! command line, so nothing is parsed and nothing is queued behind a running
+//! turn. Cancel, Esc or a click outside closes it and runs nothing. While it is
+//! open the shell sends no keys or menu commands to the App ([`is_open`]), so
+//! typing goes to the field.
 //!
 //! Whether it is open, and the prompt typed so far, are GUI state (egui
 //! memory), not App state: no other frontend draws it.
@@ -28,7 +31,7 @@ pub const SWARM_TITLE: &str = "Swarm";
 /// Label of the prompt field, also its accessible name.
 pub const PROMPT_LABEL: &str = "Swarm prompt";
 
-/// The button that runs `/swarm` with the prompt.
+/// The button that starts a swarm with the prompt.
 pub const OK_SWARM: &str = "Ok";
 
 /// The button that closes the dialog without running anything.
@@ -37,7 +40,7 @@ pub const CANCEL_SWARM: &str = "Cancel";
 /// Width of the dialog, in points.
 const WIDTH: f32 = 520.0;
 
-/// The slash command that runs a swarm for `prompt`.
+/// The goal to hand to `App::start_swarm`.
 ///
 /// # Arguments
 ///
@@ -45,11 +48,11 @@ const WIDTH: f32 = 520.0;
 ///
 /// # Returns
 ///
-/// `/swarm <prompt>`, or `None` for a blank prompt.
+/// The trimmed goal, or `None` for a blank prompt.
 #[must_use]
-pub fn swarm_command(prompt: &str) -> Option<String> {
+pub fn goal(prompt: &str) -> Option<String> {
     let prompt = prompt.trim();
-    (!prompt.is_empty()).then(|| format!("/swarm {prompt}"))
+    (!prompt.is_empty()).then(|| prompt.to_string())
 }
 
 /// The egui memory slot of the prompt; present while the dialog is open.
@@ -91,8 +94,8 @@ pub fn is_open(ctx: &egui::Context) -> bool {
 ///
 /// # Returns
 ///
-/// The `/swarm <prompt>` line to run when Ok was chosen with a non-blank
-/// prompt this frame (the dialog is then closed), else `None`.
+/// The goal to start a swarm for when Ok was chosen with a non-blank prompt
+/// this frame (the dialog is then closed), else `None`.
 pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<String> {
     let mut prompt = ctx.data(|d| d.get_temp::<String>(state_id()))?;
     let mut ok = false;
@@ -122,7 +125,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<String> {
             }
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_space(space::LG);
-            let ready = swarm_command(&prompt).is_some();
+            let ready = goal(&prompt).is_some();
             dialog_actions(ui, |ui| {
                 let ok_button = ui
                     .add_enabled_ui(ready, |ui| {
@@ -137,7 +140,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<String> {
     // Esc or a click outside cancels too.
     if ok || cancel || modal.should_close() {
         ctx.data_mut(|d| d.remove::<String>(state_id()));
-        return if ok { swarm_command(&prompt) } else { None };
+        return if ok { goal(&prompt) } else { None };
     }
     ctx.data_mut(|d| d.insert_temp(state_id(), prompt));
     None
