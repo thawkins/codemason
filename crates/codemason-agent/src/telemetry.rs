@@ -9,6 +9,6 @@
 pub use codemason_telemetry::logs::{ExportCell, TracingLogsLayer};
 pub use codemason_telemetry::shutdown::{ShutdownGuard, flush_on_signal_arc};
 pub use codemason_telemetry::{
-    InstrumentRegistry, LlmRecorder, OtelConfig, OtelProtocol, ProfileRecorder, SessionRecorder,
-    TelemetryConfig, TelemetryState, TelemetrySubsystem, ToolRecorder,
+    InstrumentRegistry, LlmRecorder, OtelConfig, OtelProtocol, SessionRecorder, TelemetryConfig,
+    TelemetryState, TelemetrySubsystem, ToolRecorder,
 };
