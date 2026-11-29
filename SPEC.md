@@ -5100,8 +5100,6 @@ the future. The original `start_at` timestamp is preserved unchanged.
 |-----------|----------------|
 | `Coordinator` | High-level task decomposition and dispatch |
 | `AgentPool` | Manages active sub-agents |
-| `ConflictResolver` | Detects and resolves conflicting edits |
-| `TransportAdapters` | Bridges GUI, HTTP, and mailbox transports |
 
 ### 17.2 Coordinator API
 

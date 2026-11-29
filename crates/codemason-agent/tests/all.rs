@@ -149,9 +149,6 @@ mod test_compaction_session_ops;
 #[path = "test_concurrent_store_writes.rs"]
 mod test_concurrent_store_writes;
 
-#[path = "test_conflict_policy.rs"]
-mod test_conflict_policy;
-
 #[path = "test_container_backend.rs"]
 mod test_container_backend;
 
@@ -404,14 +401,8 @@ mod test_one_shot_more;
 #[path = "test_orchestrator_coordinator.rs"]
 mod test_orchestrator_coordinator;
 
-#[path = "test_orchestrator_leader.rs"]
-mod test_orchestrator_leader;
-
 #[path = "test_orchestrator_registry_extra.rs"]
 mod test_orchestrator_registry_extra;
-
-#[path = "test_orchestrator_transport.rs"]
-mod test_orchestrator_transport;
 
 #[path = "test_os_info_tool.rs"]
 mod test_os_info_tool;

@@ -150,26 +150,6 @@ async fn test_start_job_sync_all_sends_fail_is_error() {
 }
 
 #[tokio::test]
-async fn test_start_job_sync_with_policy_resolver() {
-    use codemason_agent::orchestrator::policy::{ConflictPolicy, ConflictResolver};
-
-    let registry = registry_with(&[("a", &["search"]), ("b", &["search"])]).await;
-    let coord = Coordinator::with_router(
-        registry,
-        router(&[("a", Ok("answer")), ("b", Ok("answer"))], Ok("unused")),
-    )
-    .with_policy(ConflictResolver::new(ConflictPolicy::Consensus {
-        threshold: 2,
-    }));
-
-    let out = coord
-        .start_job_sync(descriptor("job-consensus", &["search"]))
-        .await
-        .expect("consensus job");
-    assert!(out.contains("consensus"), "got: {out}");
-}
-
-#[tokio::test]
 async fn test_timeout_send_error_is_classified_as_timeout() {
     let registry = registry_with(&[("slow", &["search"])]).await;
     let coord = Coordinator::with_router(

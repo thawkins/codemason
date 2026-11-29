@@ -431,20 +431,16 @@ Scopes are sprinkled through the loop (e.g. `loop.step.total`,
 ## 8. The orchestrator crate
 
 `orchestrator/mod.rs` provides a separate, higher-level multi-agent coordination
-layer (capability registry, in-process router, coordinator, leader election,
-policy). It is not the loop that `SessionProcessor` runs, but it is the
+layer (capability registry, in-process router, coordinator). It is not the loop that `SessionProcessor` runs, but it is the
 orchestration substrate for parallel/team work.
 
-### 8.1 Module map (`orchestrator/mod.rs:13-20`)
+### 8.1 Module map (`orchestrator/mod.rs`)
 
 | Submodule | File | Role |
 | --------- | ---- | ---- |
 | coordinator | `orchestrator/coordinator.rs` | job dispatch + aggregation |
-| leader | `orchestrator/leader.rs` | leader election + `CoordinatorCluster` |
-| policy | `orchestrator/policy.rs` | conflict resolution + human fallback |
 | registry | `orchestrator/registry.rs` | capability-based agent registry |
 | router | `orchestrator/router.rs` | routing trait + in-process router |
-| transport | `orchestrator/transport.rs` | pluggable transport adapters |
 
 ### 8.2 Types
 
@@ -458,13 +454,6 @@ orchestration substrate for parallel/team work.
 - `AgentRegistry` — `registry.rs:57` (`RwLock<HashMap<AgentId, AgentEntry>>`)
   - `AgentEntry` — `registry.rs:25` (id + capabilities + mailbox + heartbeat)
   - `Responder` — `registry.rs:11` (callback for in-process agents)
-- `LeaderElector` — `leader.rs:47`
-  - `nominate` / `withdraw` / `current_leader` / `is_leader` / `subscribe` —
-    `leader.rs:68-104`
-  - `CoordinatorCluster` — `leader.rs:150`
-- `ConflictPolicy` — `policy.rs:31`
-  - `ConflictResolver` — `policy.rs:92`; `resolve` — `policy.rs:115`
-  - `LoggingFallback` — `policy.rs:71`
 
 ### 8.3 How it fits together
 
@@ -473,10 +462,12 @@ orchestration substrate for parallel/team work.
 2. A `Coordinator` takes a `JobDescriptor`, matches agents by required
    capabilities, and runs the job synchronously (`start_job_sync`) or
    asynchronously (`start_job_async`) with event subscription
-   (`subscribe_job_events`).
-3. `LeaderElector` / `CoordinatorCluster` add distributed leader selection.
-4. `ConflictResolver` applies a `ConflictPolicy` (with optional human fallback)
-   when aggregating multiple agent responses.
+   (`subscribe_job_events`), concatenating the responses of every matched
+   agent.
+
+The leader-election (`leader.rs`), conflict-policy (`policy.rs`) and HTTP
+transport (`transport.rs`) modules had no production caller and were removed
+(AG-20, owner decision O-06).
 
 Note: the production team/sub-agent flow (`/swarm`, `team_spawn`, `new_agent`)
 lives in `team/` and `task/` and routes through `SessionProcessor`'s

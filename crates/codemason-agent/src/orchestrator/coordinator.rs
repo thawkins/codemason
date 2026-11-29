@@ -1,6 +1,6 @@
 //! Orchestration coordinator.
 //!
-//! Owns the job lifecycle: it selects agents via the policy layer, spawns and
+//! Owns the job lifecycle: it selects agents by capability, spawns and
 //! tracks jobs (synchronous, first-success, and asynchronous), emits job
 //! events on a broadcast channel, and records coordination metrics.
 
@@ -10,7 +10,6 @@ use serde::Serialize;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
-use super::policy;
 use super::{AgentRegistry, Router};
 
 /// Messages sent to agents by the router (public-facing payload wrapper).
@@ -169,8 +168,6 @@ pub struct Coordinator {
     router: Arc<dyn Router>,
     jobs: Arc<DashMap<String, JobEntry>>,
     metrics: Arc<Metrics>,
-    /// Optional conflict-resolution policy applied by `start_job_sync`.
-    policy: Option<Arc<policy::ConflictResolver>>,
 }
 
 impl Coordinator {
@@ -230,7 +227,6 @@ impl Coordinator {
             router,
             jobs: Arc::new(DashMap::new()),
             metrics: Arc::new(Metrics::new()),
-            policy: None,
         }
     }
 
@@ -241,17 +237,7 @@ impl Coordinator {
             router,
             jobs: Arc::new(DashMap::new()),
             metrics: Arc::new(Metrics::new()),
-            policy: None,
         }
-    }
-
-    /// Attach a [`policy::ConflictResolver`] to this coordinator.  When set,
-    /// `start_job_sync` applies the policy to agent responses instead of
-    /// concatenating them directly.
-    #[must_use]
-    pub fn with_policy(mut self, resolver: policy::ConflictResolver) -> Self {
-        self.policy = Some(Arc::new(resolver));
-        self
     }
 
     /// Start a job synchronously: match agents, send the payload to each matched
@@ -318,20 +304,11 @@ impl Coordinator {
             anyhow::bail!("no successful responses from agents")
         }
 
-        // Apply conflict-resolution policy if configured; otherwise concatenate.
-        if let Some(resolver) = &self.policy {
-            resolver.resolve(&desc.id, &responses).inspect_err(|_e| {
-                self.metrics
-                    .errors
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            })
-        } else {
-            let parts: Vec<String> = responses
-                .into_iter()
-                .map(|(id, resp)| format!("--- agent: {id} ---\n{resp}"))
-                .collect();
-            Ok(parts.join("\n"))
-        }
+        let parts: Vec<String> = responses
+            .into_iter()
+            .map(|(id, resp)| format!("--- agent: {id} ---\n{resp}"))
+            .collect();
+        Ok(parts.join("\n"))
     }
 
     /// Start a job using the "first-success" strategy: try matched agents in
