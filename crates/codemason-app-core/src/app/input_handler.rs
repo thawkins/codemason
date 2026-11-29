@@ -348,12 +348,18 @@ impl App {
     async fn dispatch_key(&mut self, key: KeyInput) {
         let before_input = self.session.input.clone();
         let before_cursor = self.session.input_cursor;
-        // Any key drops a text selection and an open context menu. An Esc
-        // that finds a menu open was aimed at closing it - the GUI closes its
-        // context menu by sending Esc - so it ends here instead of falling
-        // through to halting a running turn.
-        if self.prune_stale_selection() && key.key == Key::Esc {
-            return;
+        // Any key drops a text selection. An open context menu takes its
+        // own keys - Up/Down move its cursor, Enter runs the item, Esc closes
+        // it (the GUI closes the menu by sending Esc, so that Esc never falls
+        // through to halting a running turn); any other key closes the menu
+        // and is handled as usual.
+        self.text_selection = None;
+        if self.context_menu.is_some() {
+            if matches!(key.key, Key::Up | Key::Down | Key::Enter | Key::Esc) {
+                input::handle_context_menu_key(self, key);
+                return;
+            }
+            self.context_menu = None;
         }
         if self.dismiss_run_cost_banner_for_key(key) == KeyRoute::Handled {
             return;
@@ -1314,20 +1320,35 @@ impl App {
     /// # Arguments
     /// * `cmd` - the submitted slash-command text.
     async fn submit_slash_command(&mut self, cmd: String) {
-        // FR-017 (amended)/FR-005: a slash command submitted while
-        // the primary agent is executing is queued like a plain
-        // message and runs at the next turn boundary. Only when the
-        // turn is free does it dispatch immediately.
-        if self.is_input_blocked() {
-            if let Err(rejected) = self.enqueue_input(cmd, Vec::new()) {
-                // FR-004: the queue is at capacity. The submission is
-                // rejected, but the typed command must not be lost.
-                self.session.input = rejected.text;
-                self.session.input_cursor = self.input_len_chars();
-            }
-        } else {
-            self.execute_slash_command(&cmd).await;
+        if let Some(rejected) = self.run_or_queue_slash_command(cmd).await {
+            // FR-004: the queue is at capacity. The submission is
+            // rejected, but the typed command must not be lost.
+            self.session.input = rejected;
+            self.session.input_cursor = self.input_len_chars();
         }
+    }
+
+    /// Run a slash command now, or queue it while a turn is running. Every
+    /// way of issuing a command (typed, palette, menu, ribbon, status chip)
+    /// goes through here, so they all follow one rule (UI-01).
+    ///
+    /// FR-017 (amended)/FR-005: while the primary agent is executing, a
+    /// command is queued like a plain message and runs at the next turn
+    /// boundary, except the [`super::slash_runs_mid_turn`] commands, which
+    /// end or leave the turn and so run at once.
+    ///
+    /// # Arguments
+    /// * `cmd` - the slash-command text, leading `/` included.
+    ///
+    /// # Returns
+    /// The command text when the queue was full and it was not queued (the
+    /// status line says so); `None` when it ran or was queued.
+    pub async fn run_or_queue_slash_command(&mut self, cmd: String) -> Option<String> {
+        if self.is_input_blocked() && !super::slash_runs_mid_turn(&cmd) {
+            return self.enqueue_input(cmd, Vec::new()).err().map(|r| r.text);
+        }
+        self.execute_slash_command(&cmd).await;
+        None
     }
 
     /// Accept the pending post-loop rollback offer (`ConfirmRollback`) and

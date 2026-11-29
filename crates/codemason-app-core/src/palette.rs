@@ -214,12 +214,8 @@ impl App {
     async fn run_palette_slash(&mut self, command: String) {
         let draft = self.session.input.clone();
         let cursor = self.session.input_cursor;
-        if self.is_input_blocked() {
-            // INTENTIONAL: a full queue sets the status line; the draft is restored below.
-            let _ = self.enqueue_input(command, Vec::new());
-        } else {
-            Box::pin(self.execute_slash_command(&command)).await;
-        }
+        // INTENTIONAL: a full queue sets the status line; the draft is restored below.
+        let _ = Box::pin(self.run_or_queue_slash_command(command)).await;
         if self.session.input.is_empty() && !draft.is_empty() {
             self.session.input = draft;
             self.set_cursor_char_index_clamped(cursor);
