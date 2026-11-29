@@ -103,6 +103,10 @@ blocked.
 - Fixed: slash commands follow one mid-turn rule from every entry point (typed, palette, menu, ribbon, status chip): `/quit`, `/exit` and `/cancel` run at once, everything else queues for the turn boundary (UI-01). Ribbon, menu and chip commands used to run mid-turn, and typed `/quit` used to queue.
 - Fixed: the GUI context menu takes Up/Down/Enter/Esc. Every key used to close it first, so Enter on Copy as Markdown / Quote in reply went to the prompt.
 - Fixed: two open windows no longer overwrite each other's input history; a save that finds the file changed by another window appends its own new entries (UI-02).
+- Fixed (Windows): `/govcreate` no longer refuses a target folder inside the invoking root when the root is an 8.3 short-name path (`C:\Users\RUNNER~1\...`, a common `%TEMP%` form); the containment check compares against the root as given as well as its canonical form.
+- Fixed (Windows): the code index stores paths with `/` separators (`codemason_codeindex::scanner::index_key`), so `remove_file("src/server.rs")` and other forward-slash lookups match. An index built by an older Windows build keeps its backslash keys until the next full reindex.
+- Fixed (Windows): the docker and podman backends find `docker.exe` / `podman.exe` (`backend::detection::find_on_path`, shared with runtime detection); the backend's own lookup tried only the bare name, so a detected runtime was reported missing.
+- Fixed (Windows): benchmark fixture execution is refused with a message naming Linux and macOS (`exec_guard::timeout_wrapper`) instead of every sample failing under `timeout.exe`; the harness needs GNU `timeout` and POSIX signals.
 - Fixed: a teammate spawned from a custom agent keeps that agent's pinned model instead of the lead's; an explicit teammate model still wins (AG-14).
 
 ### Changed
@@ -156,6 +160,7 @@ blocked.
 - Tests: every test binary redirects `XDG_CONFIG_HOME`, `HOME` and `XDG_DATA_HOME` to `target/temp/test-profile/` through a `ctor`, so a run never touches the real profile.
 - Tests: every workspace test target builds and passes on Windows except the known in-process races (W-15). The portability edits are listed per commit (`/tmp` -> `temp_dir()`, Unix-only gates, and similar).
 - Tests: the structural batch's test edits are the ones listed in advance in section 6a of the report: tests of deleted code are deleted, and tests that used a removed wrapper call its replacement. `test_multisession_websearch_reports_land_in_their_own_sessions` locks UI-03.
+- Tests: the first `windows-test` CI run found 22 failures (12 also failed on a local Windows machine). Portability edits: the bash tests spawn `bash_program()` (the Bash tool's Git Bash discovery) instead of a bare `bash`, which is the WSL stub on GitHub's runner; the fuzzy-cache test sets the directory mtime itself; one govcreate assertion compares canonical forms; the five bench tests that execute fixtures are Unix-only. New: `test_backend_find_on_path`, `test_bench_timeout_wrapper`.
 - Tests: new locking tests cover each fixed defect, for example `test_credential_prefixes`, `test_first_byte_timeout`, `test_surface_archive`, `test_hook_process_limits` and `test_merge_six_sections`.
 
 ## [1.0.186] - 2026-11-26
