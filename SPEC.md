@@ -2815,9 +2815,11 @@ repository and does not use ETags.
 | `/team delete <name>` | Delete team on disk |
 | `/team cleanup` | Tear down current team |
 | `/team message ...` | Send team message |
+| `/team test` | Run a live self-test of the team runtime, pass/fail per step |
 | `/swarm <prompt>` | Decompose prompt into parallel subtasks |
 | `/swarm status` | Show active swarm tasks |
 | `/swarm cancel` | Cancel active swarm and clean up its team |
+| `/swarm test` | Run a live self-test of the swarm runtime, pass/fail per check |
 | `/spawn <agent> <prompt...>` | Launch a detached fire-and-forget background sub-agent from the input line (spec `spawnagent`); not listed by `list_agents`, not awaitable via `wait_agents`, its result never injected back into the chat |
 | `/autopilot on\|off` | Toggle autonomous mode |
 | `/spec create\|specify\|plan\|tasks\|update\|add\|feedback\|jtbd\|list\|search\|show\|validate\|status\|task\|impl\|coverage\|activate\|deactivate\|delete` | Spec lifecycle and SDD commands |
@@ -4346,6 +4348,7 @@ the bound manager drives another team.
 | `/team delete <name>` | Delete a team |
 | `/team cleanup` | Tear down current team |
 | `/team message <to> <text>` | Send direct message |
+| `/team test` | Run a live self-test of the team runtime, pass/fail per step |
 
 ### 14.5 Task Dependencies
 
@@ -4531,6 +4534,7 @@ flight, and an answer for a swarm that is no longer current is dropped.
 | `/swarm <prompt>` | Decompose and run parallel swarm |
 | `/swarm status` | Show active swarm tasks |
 | `/swarm cancel` | Cancel active swarm and clean up its team |
+| `/swarm test` | Run a live self-test of the swarm runtime, pass/fail per check |
 
 ### 15.3 Decomposition Format
 

@@ -34,6 +34,7 @@ use crate::app::helpers::{
     activity_log_db_path, is_cancellable, open_verified_alog, parse_alog_run_id_yes,
     parse_swarm_args, short_id, short_run_id, short_session_id,
 };
+use crate::app::swarm_team_test::{SWARM_TEST_PROMPT, TEAM_TEST_PROMPT};
 use crate::app::toolchain;
 use crate::text_utils::pluralize;
 
@@ -956,6 +957,7 @@ impl App {
                     "approve".to_string(),
                     "reject".to_string(),
                     "focus".to_string(),
+                    "test".to_string(),
                     "help".to_string(),
                 ]
             }
@@ -7236,9 +7238,20 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                     return std::ops::ControlFlow::Break(());
                 }
             }
+            // `/team test` injects an exercise prompt that drives the whole
+            // team lifecycle end to end, so a broken runtime surfaces as a
+            // named failing step instead of "the team did nothing".
+            "test" => {
+                let outcome = self.inject_swarm_team_test_prompt("team test", TEAM_TEST_PROMPT);
+                self.status = match outcome {
+                    Ok(()) => "team: self-test started".to_string(),
+                    Err(refusal) => format!("team: self-test not started ({})", refusal.message()),
+                };
+                return std::ops::ControlFlow::Break(());
+            }
             _ => {
                 self.status = format!(
-                    "Unknown /team subcommand '{}'. Usage: /team [help|status|show|create|close|delete|message|tasks|clear|cleanup|focus|approve|reject]",
+                    "Unknown /team subcommand '{}'. Usage: /team [help|status|show|create|close|delete|message|tasks|clear|cleanup|focus|approve|reject|test]",
                     sub
                 );
                 self.push_log_no_agent(
@@ -7272,6 +7285,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
 | `/team focus [name]` | optional `name` | Focus on a teammate (shows output, routes input). No arg clears focus. |
 | `/team approve <teammate-name>` | required `teammate-name` | Approve the pending plan of a `plan_pending` teammate, releasing it to work. |
 | `/team reject <teammate-name> <feedback>` | required `teammate-name`, required `feedback` | Reject the pending plan with feedback; the teammate stays `plan_pending` and must resubmit. |
+| `/team test` | none | Run a live self-test of the team runtime end to end and report pass/fail per step. |
 
 Alias: `/teams ...` routes to `/team ...` (for example `/teams help`, `/teams show`).
 
@@ -7302,6 +7316,7 @@ the refusal names it.
 | `/team focus` | yes | no | `No active team`; unknown teammate (lists the available ones) |
 | `/team approve` | yes | yes (`config.json`) | `No active team`; the teammate is not `planning` |
 | `/team reject` | yes | yes (`config.json`) | `No active team`; missing feedback; the teammate is not `planning` |
+| `/team test` | no | no | no session; no model selected; a turn already running; a sub-agent or team agent focused |
 
 A subcommand marked **no** under *active team* still works without one, so it can
 be used to find out why a command you expected to work did not.
@@ -9394,7 +9409,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
     /// Returns `Break` where the command returns early, so the dispatcher
     /// skips its trailing UI-invariant check exactly as before.
     async fn slash_swarm(&mut self, args: &str) -> std::ops::ControlFlow<()> {
-        let (sub, _rest) = args
+        let (sub, rest) = args
             .split_once(char::is_whitespace)
             .map_or((args, ""), |(s, r)| (s.trim(), r.trim()));
         match sub {
@@ -9407,6 +9422,7 @@ From: /swarm help\n\
 | `/swarm <prompt>` | Decompose a goal into parallel subtasks and spawn a team |\n\
 | `/swarm status` | Show live progress of the active swarm |\n\
 | `/swarm cancel` | Cancel the active swarm and clean up |\n\
+| `/swarm test` | Run a live self-test of the swarm runtime and report pass/fail per check |\n\
 | `/swarm help` | Show this help |\n\n\
 The swarm analyses your prompt, breaks it into independent subtasks with dependency \
 edges, creates an ephemeral team, and orchestrates parallel execution.\n";
@@ -9417,6 +9433,21 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             }
             "cancel" => {
                 self.handle_swarm_cancel().await;
+            }
+            // `/swarm test` injects an exercise prompt that starts a real swarm
+            // and checks the parts a single-agent run never reaches:
+            // decomposition, dependency ordering and synthesis.
+            //
+            // The bare form only: `/swarm test <something>` is a legitimate
+            // goal that happens to start with the word "test", so it falls
+            // through to the ordinary decompose-and-execute arm below.
+            "test" if rest.is_empty() => {
+                let outcome = self.inject_swarm_team_test_prompt("swarm test", SWARM_TEST_PROMPT);
+                self.status = match outcome {
+                    Ok(()) => "swarm: self-test started".to_string(),
+                    Err(refusal) => format!("swarm: self-test not started ({})", refusal.message()),
+                };
+                return std::ops::ControlFlow::Break(());
             }
             _ => {
                 // /swarm <prompt> - decompose and execute

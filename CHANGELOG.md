@@ -8,6 +8,8 @@ Sessions pane, where typing to it sends that agent a direct message.
 
 ### Added
 
+- Added: `/team test` and `/swarm test` live self-tests (`codemason_app_core::app::swarm_team_test`). Each injects a fixed prompt that drives a throwaway team or swarm through its whole lifecycle (create, seed tasks, spawn, claim, mail, clean up) and reports pass/fail per step, so a broken team runtime shows up as a named failing step. Refused when there is no session or model, a turn is already running, or a sub-agent or team agent is focused. `/swarm test <goal>` is still an ordinary swarm goal.
+- Added: `tools/count_functions.py` (documented in `tools/README.md`) and its generated crate inventory and function-count reports (`CRATE_INVENTORY.md`, `crate_inventory.json`, `crates-inventory.json`/`.md`, `function-counts.json`/`.md`).
 - Added: a built-in `team-leader` agent and `AgentRole::TeamLeader`; a custom agent becomes a leader with `"role": "team-leader"` in its definition. A leader gets team permissions (`team:manage`, `team:communicate`, `team:tasks`, `team:read`, `team_wait`) and may not spawn plain sub-agents.
 - Added: several teams at once - one `TeamManager` per team in `SessionProcessor.team_managers` (`TeamManagers`, keyed by team name); the Teams pane shows one section per team and events route by team name.
 - Added: direct user turns - `TeamManager::send_user_turn` queues a message for a teammate (waking a parked one) and `AgentManager::resume_detached` runs one more detached turn in a finished leader's own session; a user turn ends a leader's `team_wait` early.
