@@ -469,6 +469,13 @@ for three queued entries. The oldest queued entry runs automatically when the
 running turn ends, and the count decrements each time. Nothing is shown when the
 queue is empty.
 
+Each listed entry has a **delete button** (a cross) at its right end, labelled
+`Delete queued entry 1`, `Delete queued entry 2` and so on, so a single queued
+prompt can be dropped without opening the queue-control menu. The button removes
+only its own entry; the count decrements and the list closes when the last entry
+goes. A long entry's text truncates at the pane's edge rather than pushing the
+button out of reach.
+
 A queued entry is added to the **input history** the moment you press `Enter`
 (so `Up` recalls it immediately), not when it runs, and it is not echoed into
 the message window until it is actually dispatched.
