@@ -14,6 +14,25 @@
 > **3,508** tests and `codemason-gui` **679**, all passing; `cargo fmt --check`,
 > `cargo check --workspace --all-targets` and clippy for the two crates are
 > clean.
+> **Per-entry delete on the queued list (unreleased).** No crate or file is
+> added. Each queued entry listed above the GUI prompt gains a delete button;
+> `panels/queue.rs` gains `queue_entry_row` and `delete_entry_label` (+60/-13
+> lines, `queue_ui`/`queue_list` take `&mut App`), and app-core gains
+> `App::queue_remove_entry` (+11/-1) with `queue_show_delete_selected` reduced
+> to a delegation. Over `main`: 10 files changed, 203 insertions, 20 deletions;
+> 5 tests added. `cargo nextest run -p codemason-gui -p codemason-app-core`
+> runs **4,178**, all passing in 104 s; `cargo fmt --check` is clean and
+> `cargo clippy -p codemason-gui -p codemason-app-core --all-targets` reports
+> only the three pre-existing `redundant_pub_crate` warnings CI already allows.
+
+> **Activity indicator at the start of an agent row (unreleased).** No crate or
+> file is added. The Sessions pane's row indicator moves to the start of the
+> row (`push_controls` pushes it left, ahead of the indent and text), is drawn
+> a fifth larger (`ACTIVITY_SCALE`) and turns in cyan (`palette.info`). Over
+> `main`: 6 files changed, 59 insertions, 35 deletions; no new test, one GUI
+> test extended. `codemason-gui` runs **677** tests, all passing;
+> `cargo fmt --check`, `scripts/check-theme-literals.sh` and
+> `cargo clippy -p codemason-gui --all-targets -- -D warnings` are clean.
 
 > **Profiler samples no longer exported (unreleased).** No crate or file is
 > added or removed. The agent-loop profiler stops sending

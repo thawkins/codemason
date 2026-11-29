@@ -607,6 +607,8 @@ mod test_swarm_result_handoff;
 mod test_swarm_synthesis;
 #[path = "test_syntax_highlight.rs"]
 mod test_syntax_highlight;
+#[path = "test_team_selftest.rs"]
+mod test_team_selftest;
 #[path = "test_teams_message_counts.rs"]
 mod test_teams_message_counts;
 #[path = "test_teams_multi.rs"]

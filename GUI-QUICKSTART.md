@@ -469,6 +469,13 @@ for three queued entries. The oldest queued entry runs automatically when the
 running turn ends, and the count decrements each time. Nothing is shown when the
 queue is empty.
 
+Each listed entry has a **delete button** (a cross) at its right end, labelled
+`Delete queued entry 1`, `Delete queued entry 2` and so on, so a single queued
+prompt can be dropped without opening the queue-control menu. The button removes
+only its own entry; the count decrements and the list closes when the last entry
+goes. A long entry's text truncates at the pane's edge rather than pushing the
+button out of reach.
+
 A queued entry is added to the **input history** the moment you press `Enter`
 (so `Up` recalls it immediately), not when it runs, and it is not echoed into
 the message window until it is actually dispatched.
@@ -1154,16 +1161,18 @@ v codemason
 ### Row controls: run/pause and delete
 
 Every agent row (a session, a sub-agent, a team or swarm leader, a teammate)
-and every shell task row ends in an activity indicator and two icons.
+and every shell task row starts with an activity indicator and ends in two
+icons.
 
-The **activity indicator** is a circular arrow just left of the two icons.
-It turns (about once a second, in the accent colour) while the agent is
-actually working - a turn in flight, the model streaming or tools running,
-or a shell command still running - and stands still while it waits for
-you (a permission prompt or question), waits for plan approval, is blocked,
-paused, idle, finished or crashed. It is greyed on a finished sub-agent and
-on a teammate that has not started. Screen readers hear `Active` or `Idle`,
-and the row's tooltip has the same word on its `Activity:` line.
+The **activity indicator** is a circular arrow at the very start of the row,
+before its name, drawn a fifth larger than the row's own icons and turning in
+cyan. It turns (about once a second) while the agent is actually working - a
+turn in flight, the model streaming or tools running, or a shell command
+still running - and stands still while it waits for you (a permission prompt
+or question), waits for plan approval, is blocked, paused, idle, finished or
+crashed. It is greyed on a finished sub-agent and on a teammate that has not
+started. Screen readers hear `Active` or `Idle`, and the row's tooltip has the
+same word on its `Activity:` line.
 
 The two icons:
 

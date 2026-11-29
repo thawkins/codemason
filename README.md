@@ -679,9 +679,11 @@ per-project state lives in `.codemason/`. Start with
   entries, configurable via `input_queue_capacity`), a two-digit counter appears
   before the prompt, and the oldest entry runs at each turn boundary; control it
   with the `Alt+Q` menu (`Next` / `Stop` / `Clear` / `Show`, navigated with
-  `Up`/`Down`/`Enter`) or `/queue [list|clear|next|help]`; the `Show` row opens a
-  scrollable panel of the queued entries where `Enter` moves the highlighted entry
-  one step toward the front and `Del` removes it
+  `Up`/`Down`/`Enter`) or `/queue [list|clear|next|help]`; every entry listed
+  above the prompt carries its own delete button, so one queued prompt can be
+  dropped without opening the menu, and the `Show` row opens a scrollable panel
+  of the queued entries where `Enter` moves the highlighted entry one step
+  toward the front and `Del` removes it
 - **Teams & Swarms** — multi-agent coordination with named teammates, shared task lists,
   mailbox messaging, and swarm decomposition for parallel work (`/swarm <prompt>`);
   dependent subtasks receive their predecessors' results, and a finished swarm's

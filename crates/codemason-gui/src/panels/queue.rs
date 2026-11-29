@@ -2,9 +2,11 @@
 //!
 //! [`queue_ui`] lists the App's queued prompts above the prompt, oldest
 //! first, and draws the queue-control menu (`Next`, `Stop`/`Resume`, `Clear`,
-//! `Show`). Everything shown is App state; the menu's keys reach
-//! `App::handle_key` through the key router (the App locks the prompt while it
-//! is open, so every key is forwarded) and app-core runs them, as in the TUI.
+//! `Show`). Each listed entry carries its own delete button, which removes
+//! that entry alone; the menu's keys act on the highlighted entry instead.
+//! Everything shown is App state; the menu's keys reach `App::handle_key`
+//! through the key router (the App locks the prompt while it is open, so every
+//! key is forwarded) and app-core runs them, as in the TUI.
 //!
 //! The menu is a Material menu surface ([`menu_frame`]) with one
 //! [`menu_item`] per row app-core names; the row its cursor is on is
@@ -22,13 +24,22 @@
 use codemason_app_core::app::App;
 use egui::{Align2, Id, Role, Vec2, WidgetInfo};
 
+use crate::icons::Icon;
+use crate::material::icon_button::{IconButtonKind, icon_button_inline};
 use crate::material::label_large;
 use crate::material::menu::{menu_frame, menu_item, menu_item_selected};
 use crate::metrics::space;
-use crate::palette::{palette_for, rgb};
+use crate::palette::{Palette, palette_for, rgb};
 
 /// Accessible label of the input queue list.
 pub const QUEUE_LABEL: &str = "Input queue";
+
+/// Accessible label of queued entry `index`'s delete button, which names the
+/// entry it removes (its 1-based position, as the list shows it).
+#[must_use]
+pub fn delete_entry_label(index: usize) -> String {
+    format!("Delete queued entry {}", index + 1)
+}
 
 /// Accessible label of the queue-control menu.
 pub const QUEUE_MENU_LABEL: &str = "Queue control";
@@ -66,7 +77,7 @@ fn preview(text: &str) -> String {
 /// * `ui` - the ui the queue list is drawn into; the menu floats over the
 ///   window.
 /// * `app` - the App whose `session.input_queue` is shown.
-pub fn queue_ui(ui: &mut egui::Ui, app: &App) {
+pub fn queue_ui(ui: &mut egui::Ui, app: &mut App) {
     queue_list(ui, app);
     if app.queue_menu_open {
         queue_menu(ui.ctx(), app);
@@ -75,7 +86,11 @@ pub fn queue_ui(ui: &mut egui::Ui, app: &App) {
 
 /// The queued prompts, oldest first. While the menu's `Show` panel is open
 /// its highlighted entry is marked.
-fn queue_list(ui: &mut egui::Ui, app: &App) {
+///
+/// Each row carries a delete button at its right end, which removes that one
+/// entry through [`App::queue_remove_entry`]; the click is acted on after the
+/// list is drawn, so the queue is not mutated while it is being read.
+fn queue_list(ui: &mut egui::Ui, app: &mut App) {
     let queue = &app.session.input_queue;
     if queue.is_empty() {
         return;
@@ -83,19 +98,18 @@ fn queue_list(ui: &mut egui::Ui, app: &App) {
     let highlighted = app
         .queue_show_open
         .then(|| app.queue_show_selected.min(queue.len() - 1));
+    let palette = palette_for(app, ui.ctx());
+    let mut deleted = None;
     let list = ui.vertical(|ui| {
         ui.weak(format!("{} queued", queue.len()));
         for (i, entry) in queue.iter().enumerate() {
             let selected = highlighted == Some(i);
-            ui.label(format!(
-                "{}{}. {}",
-                marker(selected),
-                i + 1,
-                preview(&entry.text)
-            ));
+            let text = format!("{}{}. {}", marker(selected), i + 1, preview(&entry.text));
+            if queue_entry_row(ui, &palette, &text, i) {
+                deleted = Some(i);
+            }
         }
         if app.queue_show_open {
-            let palette = palette_for(app, ui.ctx());
             crate::dialogs::material_hint(
                 ui,
                 &palette,
@@ -105,6 +119,39 @@ fn queue_list(ui: &mut egui::Ui, app: &App) {
     });
     list.response
         .widget_info(|| WidgetInfo::labeled(Role::List, true, QUEUE_LABEL));
+    if let Some(index) = deleted {
+        app.queue_remove_entry(index);
+    }
+}
+
+/// Draw one queued entry's row: its `text`, truncated at the pane's edge, and
+/// its delete button at the row's right end.
+///
+/// The row is laid out from the right, so the button takes its width first and
+/// the label is what gives way in a narrow pane.
+///
+/// # Returns
+///
+/// Whether the row's delete button was clicked.
+fn queue_entry_row(ui: &mut egui::Ui, palette: &Palette, text: &str, index: usize) -> bool {
+    let (_, clicked) = egui::Sides::new().shrink_left().truncate().show(
+        ui,
+        |ui| {
+            ui.label(text);
+        },
+        |ui| {
+            icon_button_inline(
+                ui,
+                palette,
+                IconButtonKind::Standard,
+                Icon::Cross,
+                &delete_entry_label(index),
+                None,
+            )
+            .clicked()
+        },
+    );
+    clicked
 }
 
 /// The Alt+Q queue-control menu: the four rows app-core names, with the

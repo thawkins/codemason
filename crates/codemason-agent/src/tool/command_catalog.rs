@@ -67,8 +67,10 @@ const TEAM_SUBS: &[&str] = &[
     "approve",
     "reject",
     "focus",
+    "test",
     "help",
 ];
+const SWARM_SUBS: &[&str] = &["status", "cancel", "test", "help"];
 const MEMORY_SUBS: &[&str] = &["show", "clear", "help"];
 const AGENT_SUBS: &[&str] = &["list", "switch", "help"];
 const THINKING_LEVELS: &[&str] = &["auto", "off", "low", "medium", "high"];
@@ -629,7 +631,7 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
     CommandCatalogEntry {
         trigger: "swarm",
         description: "Auto-decompose a goal into parallel subtasks (/swarm <prompt> | /swarm status | /swarm help)",
-        subcommands: EMPTY,
+        subcommands: SWARM_SUBS,
         flags: EMPTY,
     },
     CommandCatalogEntry {
@@ -646,7 +648,7 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
     },
     CommandCatalogEntry {
         trigger: "team",
-        description: "Team management (/team help|status|show [name]|create/delete <name>|close|message <id> <text>|tasks|clear|cleanup)",
+        description: "Team management (/team help|status|show [name]|create/delete <name>|close|message <id> <text>|tasks|clear|cleanup|test)",
         subcommands: TEAM_SUBS,
         flags: EMPTY,
     },
