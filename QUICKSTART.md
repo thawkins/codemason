@@ -784,8 +784,25 @@ Write this profile to `~/.codemason/agents/security-reviewer.json` (or to
 }
 ```
 
-This gives you a security reviewer that can read all files but cannot edit or
-run shell commands.
+This gives you a security reviewer whose prompt tells it that it may read all
+files but not edit them or run shell commands. The `permissions` in an agent
+definition shape that prompt only; they do not stop a tool call. To have edits
+and shell commands refused, add the same deny rules to the agent's entry in
+`codemason.json`, where `deny` rules are enforced (`allow` and `ask` rules there
+are prompt hints too):
+
+```json
+{
+  "agent": {
+    "security-reviewer": {
+      "permission": [
+        { "permission": "edit", "pattern": "**", "action": "deny" },
+        { "permission": "bash", "pattern": "**", "action": "deny" }
+      ]
+    }
+  }
+}
+```
 
 For the full schema reference and more examples see
 [docs/howtos/custom-agents.md](docs/howtos/custom-agents.md).
