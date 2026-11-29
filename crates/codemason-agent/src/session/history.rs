@@ -331,7 +331,7 @@ pub fn tool_result_bytes_for_llm(tool: &str, state: &ToolCallState) -> usize {
     if TOOL_RESULT_EXEMPT_TOOLS.contains(&tool) {
         return len.min(EXEMPT_TOOL_INLINE_LIMIT);
     }
-    if len <= MAX_TOOL_RESULT_BYTES_FOR_LLM {
+    if len <= MAX_TOOL_RESULT_BYTES_FOR_LLM || fits_head_and_tail(&text) {
         return len;
     }
     // The same character-boundary slices the request keeps, measured in
@@ -339,6 +339,12 @@ pub fn tool_result_bytes_for_llm(tool: &str, state: &ToolCallState) -> usize {
     truncate_at_char_boundary(&text, TOOL_RESULT_HEAD_CHARS_FOR_LLM).len()
         + trailing_at_char_boundary(&text, TOOL_RESULT_TAIL_CHARS_FOR_LLM).len()
         + TRUNCATION_NOTE_BYTES
+}
+
+/// Whether `text` is no longer than the head and tail kept on truncation, so
+/// that truncating it would omit nothing and repeat the overlap instead.
+fn fits_head_and_tail(text: &str) -> bool {
+    text.chars().count() <= TOOL_RESULT_HEAD_CHARS_FOR_LLM + TOOL_RESULT_TAIL_CHARS_FOR_LLM
 }
 
 fn truncate_at_char_boundary(text: &str, max_chars: usize) -> &str {
@@ -418,6 +424,13 @@ pub fn tool_result_content_for_llm(
         // PERF-015: avoid the intermediate `String` allocation on the fast
         // path. `Arc::<str>::from(&str)` performs a single allocation and
         // no UTF-8 validation (the input is already a valid `&str`).
+        return Arc::from(content);
+    }
+    // Past the byte threshold but no longer than head + tail in characters
+    // (12,000 to 14,000 ASCII chars, or multi-byte text): the head and tail
+    // would overlap and repeat content, so nothing can be omitted. Send it
+    // whole rather than a "0 chars omitted" result longer than the input.
+    if fits_head_and_tail(content) {
         return Arc::from(content);
     }
     let head = truncate_at_char_boundary(content, TOOL_RESULT_HEAD_CHARS_FOR_LLM);

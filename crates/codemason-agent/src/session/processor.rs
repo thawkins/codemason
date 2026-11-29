@@ -301,6 +301,13 @@ pub(crate) async fn dispatch_tool_with_permissions(
         return dispatch_tool_leaf(tool, tool_input, tool_ctx).await;
     }
     let resource = extract_resource_from_input(&tool_input, &tc.name);
+    // SEC-codemason-agent-001 (SECTASKS T-007): a `pre_tool_use` hook approval,
+    // like the security analyzer's, may satisfy a bare `Ask` in place of the
+    // prompt. The permission layer applies it only after the directory
+    // denylist and the policy rules, so it never overrides an explicit `Deny`
+    // or a forced destructive-action checkpoint, and it is decided before the
+    // prompt, so a refusal at the prompt stands.
+    let prompt_approved = hook_approved || security_approved;
     // Every prompt raised below carries the call and the input it will run
     // with (after any hook), so the frontend previews exactly what is asked.
     let call = codemason_types::event::PermissionToolCall {
@@ -335,7 +342,7 @@ pub(crate) async fn dispatch_tool_with_permissions(
                     Some(&tool_ctx.canonical_cache),
                     checkpoint_forced,
                     checkpoint_timeout_secs,
-                    security_approved,
+                    prompt_approved,
                     subagent_yolo,
                     &tool_ctx.working_dir,
                 ),
@@ -356,19 +363,6 @@ pub(crate) async fn dispatch_tool_with_permissions(
         if all_approved {
             return dispatch_tool_leaf(tool, tool_input, tool_ctx).await;
         }
-        // SEC-codemason-agent-001 (SECTASKS T-007): a hook approval may satisfy
-        // the sub-command prompts - but only when no explicit rule denies any
-        // of them (the policy verdict is re-checked here rather than assumed).
-        if hook_approved
-            && !checkpoint_forced
-            && !policy_has_explicit_verdict(permission_checker, &sub_commands, perm_category)
-        {
-            tracing::info!(
-                tool = %tc.name,
-                "PreToolUse hook approval satisfied the bash permission prompt"
-            );
-            return dispatch_tool_leaf(tool, tool_input, tool_ctx).await;
-        }
         return Err(anyhow::anyhow!(
             "Permission denied for one or more sub-commands"
         ));
@@ -386,29 +380,12 @@ pub(crate) async fn dispatch_tool_with_permissions(
             Some(&tool_ctx.canonical_cache),
             checkpoint_forced,
             checkpoint_timeout_secs,
-            security_approved,
+            prompt_approved,
             subagent_yolo,
             &tool_ctx.working_dir,
         ),
     )
     .await;
-    // SEC-codemason-agent-001 (SECTASKS T-007): a hook approval may satisfy the
-    // prompt when the policy has no explicit verdict for this call. It never
-    // rescues a `Deny` (an explicit rule) and never bypasses a forced
-    // destructive-action checkpoint.
-    if hook_approved
-        && !checkpoint_forced
-        && matches!(
-            permission_action,
-            Ok(crate::permission::PermissionAction::Ask)
-        )
-    {
-        tracing::info!(
-            tool = %tc.name,
-            "PreToolUse hook approval satisfied the permission prompt"
-        );
-        return dispatch_tool_leaf(tool, tool_input, tool_ctx).await;
-    }
     match permission_action {
         Ok(crate::permission::PermissionAction::Allow) => {
             dispatch_tool_leaf(tool, tool_input, tool_ctx).await
@@ -438,28 +415,6 @@ pub(crate) async fn dispatch_tool_with_permissions(
         )),
         Err(e) => Err(e),
     }
-}
-
-/// Whether an explicit policy rule (allow/deny) exists for any bash
-/// sub-command of `tool_input`, i.e. the verdict is not a bare `Ask`.
-///
-/// SEC-codemason-agent-001 (SECTASKS T-007): used to decide whether a
-/// `pre_tool_use` hook approval may stand in for the bash sub-command prompts.
-/// A hook approval is only valid when the policy itself has nothing explicit
-/// to say; an explicit rule (in particular a `Deny`) always wins.
-fn policy_has_explicit_verdict(
-    checker: &Arc<parking_lot::RwLock<crate::permission::PermissionChecker>>,
-    sub_commands: &[String],
-    category: &str,
-) -> bool {
-    sub_commands.iter().any(|cmd| {
-        let name = extract_command_name(cmd);
-        let c = checker.read();
-        !matches!(
-            c.check(category, &name),
-            crate::permission::PermissionAction::Ask
-        )
-    })
 }
 
 /// The cache key for [`SessionProcessor::cached_tool_definitions`] (FR-015).

@@ -702,11 +702,9 @@ pub async fn emergency_compact(
     // Convert the provider-facing chat messages into the internal `Message`
     // form the compaction runner expects.
     let messages = crate::compaction::convert::chat_messages_to_messages(chat_messages);
-    let previous_summary = messages
-        .iter()
-        .rev()
-        .find(|m| m.role == Role::Compaction)
-        .map(|m| m.text_content());
+    // No previous summary is passed: `chat_messages_to_messages` maps an
+    // earlier summary (sent back as an `assistant` turn) to `Role::Assistant`,
+    // never to `Role::Compaction`, so it is summarised as ordinary history.
     let outcome = compact(
         session_id,
         messages,
@@ -714,7 +712,7 @@ pub async fn emergency_compact(
         context_window,
         output_tokens,
         config,
-        previous_summary.as_deref(),
+        None,
         client,
         event_bus,
         "overflow",
