@@ -410,6 +410,7 @@ fn captured_count(captured: &Arc<Mutex<Vec<ChatRequest>>>) -> usize {
 /// reason, and publishes the cost/usage/model-response events.
 #[tokio::test]
 async fn test_text_only_stop_records_cost_and_end_reason() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) =
@@ -465,6 +466,7 @@ async fn test_text_only_stop_records_cost_and_end_reason() -> Result<()> {
 /// async history conversion that base64-encodes the file into the request.
 #[tokio::test]
 async fn test_multipart_image_user_message() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) =
         make_plain(event_bus.clone(), vec![ScriptedReply::Text("seen".into())])?;
@@ -525,6 +527,7 @@ async fn test_multipart_image_user_message() -> Result<()> {
 /// free or read files under the working directory with relative paths.
 #[tokio::test]
 async fn test_many_real_tools_in_one_turn() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -592,6 +595,7 @@ async fn test_many_real_tools_in_one_turn() -> Result<()> {
 /// corrective error observation and the loop continues.
 #[tokio::test]
 async fn test_malformed_json_args_recovered() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -630,6 +634,7 @@ async fn test_malformed_json_args_recovered() -> Result<()> {
 /// Two tool calls emitted in a single streamed step are both dispatched.
 #[tokio::test]
 async fn test_two_tool_calls_in_one_step() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -677,6 +682,7 @@ async fn test_two_tool_calls_in_one_step() -> Result<()> {
 /// the second attempt's response completes the turn.
 #[tokio::test]
 async fn test_retry_after_empty_stream_error() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -719,6 +725,7 @@ async fn test_retry_after_empty_stream_error() -> Result<()> {
 /// kept without retrying (the partial text becomes the reply).
 #[tokio::test]
 async fn test_partial_output_error_kept() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -753,6 +760,7 @@ async fn test_partial_output_error_kept() -> Result<()> {
 /// A permanent provider error is surfaced fatally without retrying.
 #[tokio::test]
 async fn test_fatal_permanent_error_no_retry() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -797,6 +805,7 @@ async fn test_fatal_permanent_error_no_retry() -> Result<()> {
 /// A silent `Finish { Stop }` with no text produces an empty assistant reply.
 #[tokio::test]
 async fn test_empty_response_stop() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir) =
@@ -828,6 +837,7 @@ async fn test_empty_response_stop() -> Result<()> {
 /// ends the turn with `Cancelled`.
 #[tokio::test]
 async fn test_cancel_flag_pre_set() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) =
@@ -863,6 +873,7 @@ async fn test_cancel_flag_pre_set() -> Result<()> {
 /// the repeat guard (auto-approve run), then a final text step ends the turn.
 #[tokio::test]
 async fn test_tool_repeat_guard_auto_denies() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let same_args = r#"{"thought": "same"}"#;
@@ -922,6 +933,7 @@ async fn test_tool_repeat_guard_auto_denies() -> Result<()> {
 /// block on an interactive permission dialog).
 #[tokio::test]
 async fn test_plan_enter_switch_breaks_loop() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_processor(
         event_bus.clone(),
@@ -962,6 +974,7 @@ async fn test_plan_enter_switch_breaks_loop() -> Result<()> {
 /// `ExitPlanMode` reports `agent_restore` metadata, which also breaks the loop.
 #[tokio::test]
 async fn test_plan_exit_restore_breaks_loop() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_processor(
         event_bus.clone(),
@@ -999,6 +1012,7 @@ async fn test_plan_exit_restore_breaks_loop() -> Result<()> {
 /// (the completed tool call is recorded in the final message).
 #[tokio::test]
 async fn test_agent_complete_breaks_loop() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -1048,6 +1062,7 @@ async fn test_agent_complete_breaks_loop() -> Result<()> {
 /// then a `read` verifies the file.
 #[tokio::test]
 async fn test_auto_approve_write_then_read() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_processor(
         event_bus.clone(),
@@ -1094,6 +1109,7 @@ async fn test_auto_approve_write_then_read() -> Result<()> {
 /// append, copy, move, file_info, diff, read, rm.
 #[tokio::test]
 async fn test_edit_chain_of_file_tools() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -1175,6 +1191,7 @@ async fn test_edit_chain_of_file_tools() -> Result<()> {
 /// loop surfaces as a recoverable observation before continuing to text.
 #[tokio::test]
 async fn test_permission_denied_write_recovers() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -1223,6 +1240,7 @@ async fn test_permission_denied_write_recovers() -> Result<()> {
 /// answers the request so the tool returns the response and the loop advances.
 #[tokio::test]
 async fn test_ask_user_question_answered() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -1286,6 +1304,7 @@ async fn test_ask_user_question_answered() -> Result<()> {
 /// tool call and executed instead of being treated as prose.
 #[tokio::test]
 async fn test_text_format_tool_call_recovery() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -1331,6 +1350,7 @@ async fn test_text_format_tool_call_recovery() -> Result<()> {
 /// first step.
 #[tokio::test]
 async fn test_loop_budget_exhausted() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -1374,6 +1394,7 @@ async fn test_loop_budget_exhausted() -> Result<()> {
 /// text-only response (`completed`).
 #[tokio::test]
 async fn test_loop_goal_achieved() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir) = make_plain(
@@ -1408,6 +1429,7 @@ async fn test_loop_goal_achieved() -> Result<()> {
 /// A passing verification command terminates the loop as `completed`.
 #[tokio::test]
 async fn test_loop_verification_pass() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir) = make_plain(
@@ -1444,6 +1466,7 @@ async fn test_loop_verification_pass() -> Result<()> {
 /// as `budget_exhausted` after the retry budget is spent.
 #[tokio::test]
 async fn test_loop_verification_fail_budget() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) =
@@ -1487,6 +1510,7 @@ async fn test_loop_verification_fail_budget() -> Result<()> {
 /// corrective observation rather than blocking.
 #[tokio::test]
 async fn test_subagent_interactive_tool_denied() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let long = format!("subagent recovered{}", "y".repeat(2500));
@@ -1532,6 +1556,7 @@ async fn test_subagent_interactive_tool_denied() -> Result<()> {
 /// to produce its findings; a later long response terminates the turn.
 #[tokio::test]
 async fn test_subagent_narration_nudge() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let long = "z".repeat(2500);
@@ -1573,6 +1598,7 @@ async fn test_subagent_narration_nudge() -> Result<()> {
 /// asked to continue; the continuation response completes the turn.
 #[tokio::test]
 async fn test_subagent_silent_truncation_continuation() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -1629,6 +1655,7 @@ async fn test_subagent_silent_truncation_continuation() -> Result<()> {
 /// `AgentError` without any LLM request.
 #[tokio::test]
 async fn test_missing_model_fails_turn() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(

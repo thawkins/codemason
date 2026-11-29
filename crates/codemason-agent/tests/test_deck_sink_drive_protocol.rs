@@ -228,8 +228,13 @@ fn plan(path: PathBuf) -> DeckSlidePlan {
     }
 }
 
-/// A sink connected to the fake, and the fake's own record.
-async fn connected_sink() -> (McpDeckSink, Arc<Mutex<Recorded>>, PathBuf) {
+/// A sink connected to the fake, the fake's own record, and the deck path for
+/// the test named `name`.
+///
+/// The path is absolute and per test: a relative `target/temp/...` path
+/// resolved against the process cwd, which other tests in this binary change,
+/// so the sink's "the file exists" check could look in the wrong directory.
+async fn connected_sink(name: &str) -> (McpDeckSink, Arc<Mutex<Recorded>>, PathBuf) {
     let (addr, state) = spawn_server().await;
     let config = McpServerConfig {
         type_: McpTransport::Http,
@@ -247,7 +252,9 @@ async fn connected_sink() -> (McpDeckSink, Arc<Mutex<Recorded>>, PathBuf) {
         .find(|server| server.id == "deckcraft")
         .expect("the fake is registered");
     assert_eq!(server.status, McpStatus::Connected);
-    let target = PathBuf::from("target/temp/test_deck_sink_drive_protocol.pptx");
+    let target = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/test_deck_sink_drive_protocol")
+        .join(format!("{name}.pptx"));
     (
         McpDeckSink::new(Arc::new(RwLock::new(client))),
         state,
@@ -263,7 +270,8 @@ async fn connected_sink() -> (McpDeckSink, Arc<Mutex<Recorded>>, PathBuf) {
 /// planned layout and then written, rather than drawn beside.
 #[tokio::test]
 async fn test_the_cover_reuses_the_default_slide_at_index_zero() {
-    let (sink, state, target) = connected_sink().await;
+    let (sink, state, target) =
+        connected_sink("test_the_cover_reuses_the_default_slide_at_index_zero").await;
     let plan = plan(target);
 
     let outcome = sink.write_deck(&plan).await;
@@ -300,7 +308,8 @@ async fn test_the_cover_reuses_the_default_slide_at_index_zero() {
 /// was never created by `slide.new`.
 #[tokio::test]
 async fn test_every_slide_command_targets_its_zero_based_plan_index() {
-    let (sink, state, target) = connected_sink().await;
+    let (sink, state, target) =
+        connected_sink("test_every_slide_command_targets_its_zero_based_plan_index").await;
     let plan = plan(target);
     let expected: Vec<u64> = (0..plan.slide_count() as u64).collect();
 
@@ -364,7 +373,8 @@ async fn test_every_slide_command_targets_its_zero_based_plan_index() {
 /// body would produce a titled but blank slide.
 #[tokio::test]
 async fn test_appended_slides_carry_the_planned_title_and_body() {
-    let (sink, state, target) = connected_sink().await;
+    let (sink, state, target) =
+        connected_sink("test_appended_slides_carry_the_planned_title_and_body").await;
     let plan = plan(target);
 
     let outcome = sink.write_deck(&plan).await;
@@ -415,7 +425,8 @@ async fn test_appended_slides_carry_the_planned_title_and_body() {
 /// other path leaves the caller's expected artifact missing.
 #[tokio::test]
 async fn test_the_save_targets_the_plan_path_and_comes_last() {
-    let (sink, state, target) = connected_sink().await;
+    let (sink, state, target) =
+        connected_sink("test_the_save_targets_the_plan_path_and_comes_last").await;
     let plan = plan(target);
     let expected_path = plan.path.display().to_string();
 
@@ -486,7 +497,8 @@ async fn test_every_slide_is_reported_before_it_is_drawn() {
         }
     }
 
-    let (sink, state, target) = connected_sink().await;
+    let (sink, state, target) =
+        connected_sink("test_every_slide_is_reported_before_it_is_drawn").await;
     let plan = plan(target);
     let planned = plan.slides.len();
     let recorder = Recorder {

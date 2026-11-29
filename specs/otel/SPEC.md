@@ -169,18 +169,12 @@ requirements that reference it.
 | `codemason.agent_loop.iterations` | Histogram | `{iteration}` | Session loop iteration count |
 | `codemason.session.duration` | Histogram | `ms` | Session start to close |
 | `codemason.tool.permission_wait` | Histogram | `ms` | Permission request to resolution |
-| `codemason.profile.duration` | Histogram (by `profile.operation`, `profile.group`, `tool.name` for `tool.*:<tool>` labels) | `ms` | Every AgentLoopProfiler scope |
 
-`codemason.profile.duration` carries one series per profiler bucket: each
-AgentLoopProfiler scope (`loop.llm.stream`, `loop.tool_phase.total`,
-`tool.total:bash`, ...) is recorded with `profile.operation` set to the label
-and `profile.group` set to the label minus its last dot segment and any
-`:<tool>` suffix (`loop.llm`, `tool`). It is recorded whenever OTel export is
-enabled, independent of the `/profile` panel, and can be switched off with
-`"codemason.profile.duration": false` in `telemetry.otel.metrics`. The
-`profile.bucket` attribute on `codemason.llm.duration`,
-`codemason.llm.time_to_first_token` and `codemason.tool.duration` names the profiler
-bucket each of those metrics measures, so the two can be joined in a dashboard.
+AgentLoopProfiler samples are not exported: the profiler only feeds the local
+`/profile` panel. The `profile.bucket` attribute on `codemason.llm.duration`,
+`codemason.llm.time_to_first_token` and `codemason.tool.duration` names the local profiler
+bucket each of those metrics measures, so an exported timing can be matched to
+the `/profile` panel row it corresponds to.
 
 ### Cost Metrics
 

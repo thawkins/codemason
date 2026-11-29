@@ -13,6 +13,30 @@
 > `cargo clippy -p codemason-gui -p codemason-app-core --all-targets` reports
 > only the three pre-existing `redundant_pub_crate` warnings CI already allows.
 
+> **Activity indicator at the start of an agent row (unreleased).** No crate or
+> file is added. The Sessions pane's row indicator moves to the start of the
+> row (`push_controls` pushes it left, ahead of the indent and text), is drawn
+> a fifth larger (`ACTIVITY_SCALE`) and turns in cyan (`palette.info`). Over
+> `main`: 6 files changed, 59 insertions, 35 deletions; no new test, one GUI
+> test extended. `codemason-gui` runs **677** tests, all passing;
+> `cargo fmt --check`, `scripts/check-theme-literals.sh` and
+> `cargo clippy -p codemason-gui --all-targets -- -D warnings` are clean.
+
+> **Profiler samples no longer exported (unreleased).** No crate or file is
+> added or removed. The agent-loop profiler stops sending
+> `codemason.profile.duration` to the OpenTelemetry endpoint: 13 files changed,
+> 30 insertions, 456 deletions; 7 export-only tests and one dev-dependency
+> removed. The telemetry crate runs **357** tests, all passing; workspace clippy
+> and the dead-code lint are clean.
+
+> **Car 27 remainders (car 28, unreleased).** No crate is added or removed.
+> `codemason-tools-core` gains `permission_paths` for `multi_edit`, `patch` and
+> `apply_patch`; `codemason-agent` gains `extract_resources_from_input` and one
+> test file (`test_permission_multi_path`, 5 tests). 202 agent test functions
+> take the new shared telemetry lock. `cargo test -p codemason-agent --test all`
+> runs **2,473**, all passing; tools-core **394**; workspace clippy and the
+> dead-code lint are clean.
+
 > **Edit success rate (unreleased).** No crate or file is added. The edit log
 > (12,022 edits, 1,076 failures) drove two matcher changes in
 > `codemason-tools-core`: `replace.rs` gains `indent_shift` (150 indent-lane

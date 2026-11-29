@@ -38,7 +38,7 @@ pub mod subsystem;
 // Re-export the config types from codemason-config so consumers can use a
 // single import path. The canonical definitions live in `codemason_config::telemetry`.
 pub use codemason_config::{OtelConfig, OtelProtocol, TelemetryConfig};
-pub use recorder::{LlmRecorder, ProfileRecorder, SessionRecorder, ToolRecorder};
+pub use recorder::{LlmRecorder, SessionRecorder, ToolRecorder};
 pub use subsystem::{TelemetryState, TelemetrySubsystem};
 
 #[cfg(feature = "telemetry")]
