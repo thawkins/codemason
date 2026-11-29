@@ -67,6 +67,48 @@ For multi-step tasks, state a brief plan:
 
 Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
 
+## 5. AI-Assisted SDLC Safeguards
+
+Adapted from Google Cloud's "Using AI in the SDLC" best practices
+(https://cloud.google.com/use-cases/ai-sdlc). Where that guide and this file
+differ, this file wins; the resolutions are stated inline.
+
+- **Ground changes in the project's own context.** Before designing, read the
+  docs that govern the area (SPEC.md, the relevant `docs/` plan, this file and
+  AGENTS-LANGUAGE.md) so the change matches the existing architecture and style
+  rather than a generic pattern.
+- **Audit every dependency you add.** Generated code can name packages that do
+  not exist or are outdated. Before adding a crate, confirm it exists on
+  crates.io under that exact name, pick a maintained current version, prefer a
+  `workspace = true` entry when the workspace already has it, and check that
+  `cargo audit` and `cargo deny check` stay clean. Never add a dependency to
+  avoid writing a few lines of code (see 2. Simplicity First).
+- **Treat your own output as unreviewed.** Generated code can carry subtle
+  security or logic flaws. Before declaring work done, run the checks that cover
+  it: clippy, the tests, and the `scripts/check-*` guards for the area touched
+  (security unwraps, silent errors, file-tool containment, poison locks, and
+  others). Work reaches `main` only through a pull request a human reviews.
+  The guide's picture of agents that plan and ship end-to-end on their own does
+  not apply here: autonomy ends at a local commit, and pushing still needs the
+  explicit instruction in "GitHub Access".
+- **A generated test must prove something.** Write the test, then show it fails
+  without the fix (remove or invert the fix, see the failure, restore it). Never
+  edit or weaken an existing assertion to make a change pass; an existing test
+  is the contract the change must keep.
+- **Keep data private.** Never put secrets, credentials, tokens, `.env`
+  contents or the user's personal details into prompts, web requests, logs,
+  commit messages or test fixtures, and never commit them.
+- **Keep the reasoning visible.** Over-reliance on generated code erodes the
+  team's understanding of it, so comments explain why a design was chosen and
+  commit messages state the cause of a bug, not only the fix.
+- **Documentation:** the guide encourages generating documentation freely; here
+  you update the existing docs a change affects (SPEC.md, QUICKSTART.md,
+  CHANGELOG.md and the relevant `docs/` page) and still create no new `.md`
+  file unless asked (see "Documentation Standards").
+- **Not adopted:** the guide's advice to track prompt metrics across sprints is
+  team process, not agent behaviour, and its product recommendations (Google
+  Antigravity, Gemini, AI Studio, Colab) do not apply to this project.
+
 ## Response style (ADHD mode)
 
 ### Persistence
