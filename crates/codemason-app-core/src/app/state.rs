@@ -5404,7 +5404,7 @@ fn history_entries_to_string(entries: &[String]) -> String {
 /// The history file as one window last saw it, and the entries that window
 /// added since (UI-02). See `App::history_sync`.
 #[derive(Debug, Default)]
-pub(crate) struct HistorySync {
+pub struct HistorySync {
     /// The entries the file held when this window last read or wrote it.
     pub(crate) on_disk: Vec<String>,
     /// Entries this window added since then, oldest first.
