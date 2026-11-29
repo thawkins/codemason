@@ -32,26 +32,42 @@ use super::state::{App, LogLevel};
 
 /// The prompt `/team test` injects.
 ///
-/// It names each `team_*` tool the exercise must drive, in the order that
-/// surfaces a broken runtime, so a failure is attributable to one step instead
-/// of a vague "team did not work". The final report is a pass/fail line per
-/// step, because that is what makes the command useful as a smoke test.
+/// The prompt lands in the primary session, and only a team-leader agent may
+/// call `team_create`, so the primary's sole job is to start a `team-leader`
+/// with the exercise as its task, wait for it and relay its report. The
+/// exercise names each `team_*` tool in the order that surfaces a broken
+/// runtime, so a failure is attributable to one step instead of a vague "team
+/// did not work". The final report is a pass/fail line per step, because that
+/// is what makes the command useful as a smoke test.
 pub(super) const TEAM_TEST_PROMPT: &str = "\
-Run a live self-test of the team runtime, then report. This is a smoke test of \
+Run a live self-test of codemason's team runtime. This is a smoke test of \
 codemason's own team subsystem, not a task on the user's project: do not modify \
-any file in the repository, and put every artefact you create inside the team \
-directory the test creates.
+any file in the repository.
 
-Use the team name `selftest-team`. If a team of that name already exists, start \
-by calling `team_cleanup` on it, then continue.
+Only a team-leader agent may call `team_create`, so do not call any `team_*` \
+tool yourself. Instead:
+
+1. Call `new_agent` with `agent=\"team-leader\"`, `background=true` and, as its \
+`task`, the full text of the LEADER TASK below, verbatim.
+2. Call `wait_agents` until that leader finishes.
+3. Relay the leader's report to the user unchanged. If the leader could not be \
+started or ended without a report, say so and quote the tool result.
+
+LEADER TASK:
+
+You are running a live self-test of codemason's team runtime. Do not modify any \
+file in the repository; every artefact you create belongs to the team the test \
+creates.
 
 Work through these steps in order and record, for each one, whether it succeeded \
 and the evidence (the tool result or the value you observed). Do not skip a \
 failed step's dependants silently: when a step fails, mark the ones that depend \
 on it as BLOCKED and say which step blocked them.
 
-1. Create the team with `team_create` (blueprint `code-review`, name \
-`selftest-team`), passing as context that this is a runtime self-test.
+1. Create the team with `team_create` (blueprint `code-review`, no explicit \
+name, so a team left over from an earlier run cannot collide), passing as \
+context that this is a runtime self-test. Note the team name it returns and use \
+it below.
 2. Confirm the team exists by calling `team_status` and quoting its member count \
 and settings (`max_teammates`, `auto_claim_tasks`, `require_plan_approval`).
 3. Create two tasks with `team_task_create`: `probe-a` (title `Probe A`) and \
@@ -62,17 +78,15 @@ is recorded by listing the tasks with `team_task_list`.
 check that the call is refused and that `probe-dangling` was not created.
 5. Spawn one teammate with `team_spawn` (agent type `general`), and confirm it \
 appears in `team_status`.
-6. Send it a mailbox message with `team_message`, then confirm delivery by \
-reading the mailbox back (`team_read_messages` from the teammate's point of \
-view, or the message count `team_status` reports).
+6. Send it a mailbox message with `team_message`, then confirm delivery from the \
+message count `team_status` reports.
 7. Assign `probe-a` to that teammate with `team_assign_task`, then confirm the \
 task moves to in progress in `team_task_list`.
 8. Wait for the teammate to finish with `team_wait`. Confirm `probe-a` reaches \
 `completed` with a `result` recorded, and that `probe-b` became claimable once \
 its dependency completed.
 9. Delete `probe-b` and `probe-dangling` if they exist, then tear everything \
-down with `team_cleanup` and confirm the team directory is gone with \
-`team_status` or `/team show`.
+down with `team_cleanup` and confirm from its result that the team was removed.
 
 Report a Markdown table with one row per step: step number, what it exercised, \
 PASS / FAIL / BLOCKED, and the evidence. Finish with one line - either \
