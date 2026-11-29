@@ -38,7 +38,7 @@ use codemason_app_core::input_event::Key;
 use codemason_connectors::CataloguePane;
 use codemason_plugins::StoreKind;
 
-use super::{plain, send_key, send_slash};
+use super::{plain, send_key, send_request};
 use snapshot::StoreSnapshot;
 
 /// Accessible label of the category navigator.
@@ -211,21 +211,13 @@ fn apply_plugin(ctx: &egui::Context, app: &mut App, click: Click) {
                 browser.cursor = index;
                 browser.focus = StorePane::Results;
             }
-            uninstall(ctx, app.plugin_store_uninstall_commands());
+            app.plugin_store_uninstall_selected();
         }
-        Click::Uninstall => uninstall(ctx, app.plugin_store_uninstall_commands()),
+        Click::Uninstall => app.plugin_store_uninstall_selected(),
     }
     // The click changed state after this frame was drawn; draw it now
     // rather than on the next input event.
     ctx.request_repaint();
-}
-
-/// Queue `lines` (an uninstall's disable then remove commands) for the
-/// shell to run as typed slash commands.
-fn uninstall(ctx: &egui::Context, lines: Vec<String>) {
-    for line in lines {
-        send_slash(ctx, line);
-    }
 }
 
 /// Draw the connector-catalogue browser while the App shows it.
@@ -342,6 +334,17 @@ fn server_url_prompt(
     );
 }
 
+/// The id of the highlighted connector-catalogue result, if one is installed.
+///
+/// A removal drives asynchronous connector lifecycle work, so the click queues
+/// it ([`crate::dialogs::DialogRequest::UninstallConnector`]) for the shell to
+/// run where a runtime is available.
+fn selected_connector_id(app: &mut App) -> Option<String> {
+    let browser = app.connector_store.as_mut()?;
+    let id = browser.selected()?.id.as_str().to_string();
+    browser.is_installed(&id).then_some(id)
+}
+
 /// Do what `click` asks of the connector catalogue.
 fn apply_connector(ctx: &egui::Context, app: &mut App, click: Click) {
     match click {
@@ -389,9 +392,15 @@ fn apply_connector(ctx: &egui::Context, app: &mut App, click: Click) {
                 browser.cursor = index;
                 browser.focus = CataloguePane::Results;
             }
-            uninstall(ctx, app.connector_catalogue_uninstall_commands());
+            if let Some(id) = selected_connector_id(app) {
+                send_request(ctx, crate::dialogs::DialogRequest::UninstallConnector(id));
+            }
         }
-        Click::Uninstall => uninstall(ctx, app.connector_catalogue_uninstall_commands()),
+        Click::Uninstall => {
+            if let Some(id) = selected_connector_id(app) {
+                send_request(ctx, crate::dialogs::DialogRequest::UninstallConnector(id));
+            }
+        }
     }
     // The click changed state after this frame was drawn; draw it now
     // rather than on the next input event.

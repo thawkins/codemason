@@ -9,7 +9,7 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use codemason_app_core::app::App;
+use codemason_app_core::app::{App, UiCommand};
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_gui::Shell;
@@ -238,7 +238,7 @@ fn test_status_bar_summary_never_overlaps_the_zoom_control() {
 
 /// The status bar alone over `app`, keeping the command the last frame
 /// returned, so a chip's click is seen without running (and persisting) it.
-fn bar_harness(app: App) -> Harness<'static, (App, Option<&'static str>)> {
+fn bar_harness(app: App) -> Harness<'static, (App, Option<UiCommand>)> {
     let palette = codemason_gui::palette::Palette::from_tokens(
         &codemason_app_core::theme_tokens::ThemeCatalog::builtin()
             .get("document-light")
@@ -248,9 +248,9 @@ fn bar_harness(app: App) -> Harness<'static, (App, Option<&'static str>)> {
         .with_size(egui::vec2(1600.0, 400.0))
         .allow_missing_glyphs()
         .build_ui_state(
-            move |ui, (app, command): &mut (App, Option<&'static str>)| {
-                if let Some(line) = status_bar_ui(ui, app, &palette) {
-                    *command = Some(line);
+            move |ui, (app, command): &mut (App, Option<UiCommand>)| {
+                if let Some(chosen) = status_bar_ui(ui, app, &palette) {
+                    *command = Some(chosen);
                 }
             },
             (app, None),
@@ -269,7 +269,7 @@ fn test_status_bar_autopilot_chip_click_asks_to_turn_it_off() {
     harness.run();
     harness.get_by_label("AUTO").click();
     harness.run();
-    assert_eq!(harness.state().1, Some("/autopilot off"));
+    assert_eq!(harness.state().1, Some(UiCommand::Autopilot(false)));
 }
 
 #[test]
@@ -292,7 +292,7 @@ fn test_status_bar_details_chips_ask_for_their_toggle_and_stay_open() {
     );
     harness.get_by_label("CDX").click();
     harness.run();
-    assert_eq!(harness.state().1, Some("/codeindex on"));
+    assert_eq!(harness.state().1, Some(UiCommand::CodeIndex(true)));
     // The popup stays open, so another service can be flipped at once.
     harness.get_by_label("TELE");
 }
@@ -300,8 +300,12 @@ fn test_status_bar_details_chips_ask_for_their_toggle_and_stay_open() {
 #[test]
 fn test_status_bar_service_commands_turn_each_service_on_and_off() {
     for service in Service::ALL {
-        let on = service.command(true);
-        let off = service.command(false);
+        // The chip runs a UI operation directly, so a click reaches the
+        // backend instead of being queued as `/<command> on|off` text.
+        assert_ne!(service.command(true), service.command(false));
+        // The tooltip still names the equivalent typed command.
+        let on = service.command_label(true);
+        let off = service.command_label(false);
         assert!(on.ends_with(" on") && off.ends_with(" off"), "{on} / {off}");
         assert_eq!(on.trim_end_matches(" on"), off.trim_end_matches(" off"));
     }

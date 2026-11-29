@@ -59,6 +59,7 @@ pub mod session_menu;
 pub mod shortcuts;
 pub mod stores;
 pub mod swarm;
+pub mod template;
 pub mod theme_editor;
 pub mod which_key;
 
@@ -504,6 +505,51 @@ pub fn send_slash(ctx: &egui::Context, line: String) {
 /// The lines in the order they were queued; the queue is left empty.
 pub fn take_slash_commands(ctx: &egui::Context) -> Vec<String> {
     ctx.data_mut(|d| d.remove_temp::<Vec<String>>(slash_id()))
+        .unwrap_or_default()
+}
+
+/// A request a dialog makes of app-core that needs the runtime.
+///
+/// A dialog draws on the UI thread and cannot await, so it queues the request
+/// and the shell runs it after drawing, through the App method itself - never
+/// as `/<command>` text, so the value (an id, a path) is never re-parsed and
+/// never queued behind a running turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogRequest {
+    /// Uninstall this connector from the open catalogue.
+    UninstallConnector(String),
+}
+
+/// The egui memory slot of the queued requests.
+fn requests_id() -> Id {
+    Id::unique("codemason_dialog_requests")
+}
+
+/// Queue a request for the shell to run after drawing ([`take_requests`]).
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `request` - what to run.
+pub fn send_request(ctx: &egui::Context, request: DialogRequest) {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<DialogRequest>>(requests_id())
+            .push(request);
+    });
+    ctx.request_repaint();
+}
+
+/// Take the requests the dialogs queued this frame.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+///
+/// # Returns
+///
+/// The requests in the order they were queued; the queue is left empty.
+pub fn take_requests(ctx: &egui::Context) -> Vec<DialogRequest> {
+    ctx.data_mut(|d| d.remove_temp::<Vec<DialogRequest>>(requests_id()))
         .unwrap_or_default()
 }
 

@@ -76,6 +76,8 @@ pub use self::sessions::title_from_prompt;
 pub mod skillgen;
 mod slash;
 mod team_event_routing;
+mod ui_command;
+pub use self::ui_command::UiCommand;
 
 /// Test hook: record `text` in the input history as a submitted prompt does
 /// (`App::add_to_history`), so the UI-02 history-merge tests can drive two

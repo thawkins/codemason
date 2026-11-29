@@ -2,6 +2,18 @@
 
 **Version:** 1.0.185
 
+> **Window commands run the App, not slash text (unreleased).** No crate is
+> added or removed. A ribbon, quick access, menu or status-bar command names a
+> `UiCommand` and calls `App::run_ui_command` instead of queuing a
+> `/<command>` line, and the commands that need data hand it over as a value
+> (`App::start_swarm`, `App::apply_template`, `App::add_project`, the
+> connector/plugin uninstall methods). Over `main`: 24 files changed, 1,419
+> insertions, 288 deletions; 2 source files and 2 test files added (the
+> Template dialog and its tests, `app/ui_command.rs` and `test_ui_command.rs`).
+> `codemason-app-core` runs **3,500** tests and the swarm, history, project,
+> template and clipboard suites pass; `codemason-gui` runs **682**; clippy is
+> clean for both crates with `--all-targets`, and so is `cargo fmt --check`.
+
 > **Auto-fix panel (unreleased).** No crate is added or removed. app-core gains
 > `autofix_panel.rs` (413 lines: the pure `autofix_view` over
 > `Storage::autofix_bindings` and `WatcherHeartbeat`) and
@@ -14,6 +26,7 @@
 > **3,508** tests and `codemason-gui` **679**, all passing; `cargo fmt --check`,
 > `cargo check --workspace --all-targets` and clippy for the two crates are
 > clean.
+
 > **Per-entry delete on the queued list (unreleased).** No crate or file is
 > added. Each queued entry listed above the GUI prompt gains a delete button;
 > `panels/queue.rs` gains `queue_entry_row` and `delete_entry_label` (+60/-13

@@ -19,8 +19,10 @@
 //!
 //! Every service indicator, in the bar and in Details, is a dense Material
 //! status chip ([`crate::material::chip::chip_dense`]): a green check while
-//! the service is on and a red cross while it is off, and a click asks for the service's own `/<command> on|off`
-//! slash command, which [`status_bar_ui`] returns for the shell to run.
+//! the service is on and a red cross while it is off, and a click asks for a
+//! [`UiCommand`] that turns the service on or off, which [`status_bar_ui`]
+//! returns for the shell to run through `App::run_ui_command` (never through
+//! the slash-command queue).
 //!
 //! The right end of the bar holds the interface controls, drawn right to
 //! left: the [`yolo_toggle_ui`] toggle and then the [`zoom_ui`] interface
@@ -39,7 +41,7 @@
 //! `codemason-tools-core` (the edit-log switch), `egui`,
 //! [`crate::material`] and [`crate::palette`].
 
-use codemason_app_core::app::App;
+use codemason_app_core::app::{App, UiCommand};
 use codemason_app_core::styled::ThemeColor;
 use codemason_config::i18n::{MessageKey, t};
 use egui::{Color32, RichText, Role, WidgetInfo};
@@ -203,8 +205,21 @@ impl Service {
         }
     }
 
-    /// The slash command that turns the service on (`on`) or off.
-    pub const fn command(self, on: bool) -> &'static str {
+    /// The UI operation that turns the service on (`on`) or off.
+    pub const fn command(self, on: bool) -> UiCommand {
+        match self {
+            Self::Gcf => UiCommand::Gcf(on),
+            Self::CodeIndex => UiCommand::CodeIndex(on),
+            Self::ActivityLog => UiCommand::ActivityLog(on),
+            Self::Autopilot => UiCommand::Autopilot(on),
+            Self::EditLog => UiCommand::EditLog(on),
+            Self::Telemetry => UiCommand::Telemetry(on),
+            Self::Yolo => UiCommand::Yolo(on),
+        }
+    }
+
+    /// How the chip's tooltip names the operation it runs, e.g. `/gcf on`.
+    pub const fn command_label(self, on: bool) -> &'static str {
         match (self, on) {
             (Self::Gcf, true) => "/gcf on",
             (Self::Gcf, false) => "/gcf off",
@@ -243,13 +258,16 @@ fn service_chip(
     app: &App,
     palette: &Palette,
     service: Service,
-) -> Option<&'static str> {
+) -> Option<UiCommand> {
     let on = service.is_on(app);
     let command = service.command(!on);
     let state = if on { "on" } else { "off" };
-    let response = chip_dense(ui, palette, service.kind(on), None, service.label()).on_hover_text(
-        format!("{}: {state}. Click to run {command}", service.title()),
-    );
+    let response =
+        chip_dense(ui, palette, service.kind(on), None, service.label()).on_hover_text(format!(
+            "{}: {state}. Click to run {}",
+            service.title(),
+            service.command_label(!on)
+        ));
     response.clicked().then_some(command)
 }
 
@@ -278,8 +296,8 @@ fn context_percent(app: &App) -> Option<u64> {
 /// The bar: what the turn is doing, which model and agent it uses, and the
 /// states that need attention. Everything else is in [`details`].
 ///
-/// Returns the slash command a clicked service chip asks for.
-fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<&'static str> {
+/// Returns the operation a clicked service chip asks for.
+fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand> {
     let mut command = None;
     if app.session.is_processing {
         busy_spinner(ui, palette, BUSY_LABEL);
@@ -434,8 +452,8 @@ fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<&'static s
 /// The details popup: identity, place, the last prompt, the backend, the
 /// quota and a chip for every service.
 ///
-/// Returns the slash command a clicked service chip asks for.
-fn details(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<&'static str> {
+/// Returns the operation a clicked service chip asks for.
+fn details(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand> {
     item(
         ui,
         format!("codemason v{}", env!("CARGO_PKG_VERSION")),
@@ -499,10 +517,10 @@ fn details(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<&'static s
 ///
 /// # Returns
 ///
-/// The slash command a clicked service chip asks for (such as
-/// `/yolo off`), for the caller to run through
-/// `App::execute_slash_command`.
-pub fn status_bar_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) -> Option<&'static str> {
+/// The operation a clicked service chip asks for (such as
+/// `UiCommand::Yolo(false)`), for the caller to run through
+/// `App::run_ui_command`.
+pub fn status_bar_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) -> Option<UiCommand> {
     app.update_cached_provider_model_label(app.compute_provider_model_label());
     let inner = ui.horizontal_wrapped(|ui| {
         // As tall as a chip whether or not one shows, so the bar keeps its
