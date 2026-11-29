@@ -1077,7 +1077,7 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     },
     SlashCommandDef {
         trigger: "team",
-        description: "Team management (/team help|status|show [name]|create/delete <name>|close|message <id> <text>|tasks|clear|cleanup)",
+        description: "Team management (/team help|status|show [name]|create/delete <name>|close|message <id> <text>|tasks|clear|cleanup|test)",
     },
     SlashCommandDef {
         trigger: "teams",
@@ -5403,6 +5403,9 @@ fn history_entries_to_string(entries: &[String]) -> String {
 
 /// The history file as one window last saw it, and the entries that window
 /// added since (UI-02). See `App::history_sync`.
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub), so keep pub(crate) and silence the opposing lint.
+#[allow(clippy::redundant_pub_crate)]
 #[derive(Debug, Default)]
 pub(crate) struct HistorySync {
     /// The entries the file held when this window last read or wrote it.

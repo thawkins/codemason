@@ -1,0 +1,750 @@
+{
+  "workspace_members": 20,
+  "crates": [
+    {
+      "package": "codemason",
+      "manifest_path": "/home/thawkins/Projects/codemason/Cargo.toml",
+      "dir": ".",
+      "crate_types": [
+        "bin"
+      ],
+      "lib_targets": [],
+      "bin_targets": [
+        "cdmn"
+      ],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [],
+      "src_lib_rs": false,
+      "src_main_rs": true,
+      "build_rs": true,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": false
+      },
+      "description": "An AI coding agent desktop app, built in Rust.",
+      "edition": "2024",
+      "version": "1.0.186",
+      "rust_version": "1.95",
+      "src_rs_files": 10,
+      "src_rs_lines": 5932,
+      "tests_rs_files": 14,
+      "tests_rs_lines": 2945,
+      "benches_rs_files": 0,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-agent",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-agent/Cargo.toml",
+      "dir": "crates/codemason-agent",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_agent"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [
+        "agent_loop",
+        "hot_paths",
+        "m3_hot_paths",
+        "turn_loop"
+      ],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": true,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": true,
+        "examples": false
+      },
+      "description": "",
+      "edition": "2024",
+      "version": "1.0.186",
+      "rust_version": "1.95",
+      "src_rs_files": 176,
+      "src_rs_lines": 84160,
+      "tests_rs_files": 317,
+      "tests_rs_lines": 104019,
+      "benches_rs_files": 4,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-app-core",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-app-core/Cargo.toml",
+      "dir": "crates/codemason-app-core",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_app_core"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [
+        "bench_cursor",
+        "bench_history",
+        "bench_markdown"
+      ],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": true,
+        "examples": false
+      },
+      "description": "Frontend-neutral application state, input handling and types behind the codemason GUI",
+      "edition": "2024",
+      "version": "1.0.186",
+      "rust_version": "1.95",
+      "src_rs_files": 87,
+      "src_rs_lines": 75861,
+      "tests_rs_files": 286,
+      "tests_rs_lines": 95938,
+      "benches_rs_files": 3,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-bench",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-bench/Cargo.toml",
+      "dir": "crates/codemason-bench",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_bench"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [
+        "agent_loop"
+      ],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": true,
+        "examples": false
+      },
+      "description": "Benchmark suite runner for codemason \u2014 local AI coding benchmarks",
+      "edition": "2024",
+      "version": "1.0.186",
+      "rust_version": "1.95",
+      "src_rs_files": 22,
+      "src_rs_lines": 6890,
+      "tests_rs_files": 13,
+      "tests_rs_lines": 3865,
+      "benches_rs_files": 1,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-codeindex",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-codeindex/Cargo.toml",
+      "dir": "crates/codemason-codeindex",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_codeindex"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [
+        "bench_indexing"
+      ],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": true,
+        "examples": false
+      },
+      "description": "Codebase indexing and structured search for codemason",
+      "edition": "2024",
+      "version": "1.0.186",
+      "rust_version": "1.95",
+      "src_rs_files": 29,
+      "src_rs_lines": 14214,
+      "tests_rs_files": 52,
+      "tests_rs_lines": 11105,
+      "benches_rs_files": 1,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-config",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-config/Cargo.toml",
+      "dir": "crates/codemason-config",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_config"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": false
+      },
+      "description": "Configuration system for codemason",
+      "edition": "2024",
+      "version": "0.1.0",
+      "rust_version": "1.95",
+      "src_rs_files": 26,
+      "src_rs_lines": 9484,
+      "tests_rs_files": 57,
+      "tests_rs_lines": 11464,
+      "benches_rs_files": 0,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-connectors",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-connectors/Cargo.toml",
+      "dir": "crates/codemason-connectors",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_connectors"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": false
+      },
+      "description": "Connector system for codemason: catalogue descriptors, store, providers, and the MCP bridge (spec `connectors`)",
+      "edition": "2024",
+      "version": "0.1.0",
+      "rust_version": "1.95",
+      "src_rs_files": 23,
+      "src_rs_lines": 10798,
+      "tests_rs_files": 23,
+      "tests_rs_lines": 9548,
+      "benches_rs_files": 0,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-gui",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-gui/Cargo.toml",
+      "dir": "crates/codemason-gui",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_gui"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [
+        "material_gallery"
+      ],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": true
+      },
+      "description": "egui/eframe desktop frontend for codemason, rendering the frontend-neutral App",
+      "edition": "2024",
+      "version": "1.0.186",
+      "rust_version": "1.95",
+      "src_rs_files": 87,
+      "src_rs_lines": 28358,
+      "tests_rs_files": 111,
+      "tests_rs_lines": 30339,
+      "benches_rs_files": 0,
+      "examples_rs_files": 1
+    },
+    {
+      "package": "codemason-llm",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-llm/Cargo.toml",
+      "dir": "crates/codemason-llm",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_llm"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": false
+      },
+      "description": "LLM provider implementations for codemason (Anthropic, OpenAI, Gemini, Ollama, HuggingFace, Copilot, Generic OpenAI, Azure AI Foundry, Azure Resource, Amazon Bedrock)",
+      "edition": "2024",
+      "version": "0.1.0",
+      "rust_version": "1.95",
+      "src_rs_files": 41,
+      "src_rs_lines": 18964,
+      "tests_rs_files": 61,
+      "tests_rs_lines": 21133,
+      "benches_rs_files": 0,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-plugins",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-plugins/Cargo.toml",
+      "dir": "crates/codemason-plugins",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_plugins"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": false
+      },
+      "description": "Plugin system for codemason: discovery, descriptor model, sandboxed runtime, and lifecycle (spec `plugins`)",
+      "edition": "2024",
+      "version": "0.1.0",
+      "rust_version": "1.95",
+      "src_rs_files": 27,
+      "src_rs_lines": 11489,
+      "tests_rs_files": 40,
+      "tests_rs_lines": 12666,
+      "benches_rs_files": 0,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-research",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-research/Cargo.toml",
+      "dir": "crates/codemason-research",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_research"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [
+        "gather_log_bench",
+        "gatherer_bench",
+        "gathering_bench",
+        "relevance_bench",
+        "researchext_bench"
+      ],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": true,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": true,
+        "examples": false
+      },
+      "description": "Research system for codemason: structured research items with web and local source capture",
+      "edition": "2024",
+      "version": "1.0.186",
+      "rust_version": "1.95",
+      "src_rs_files": 64,
+      "src_rs_lines": 39286,
+      "tests_rs_files": 126,
+      "tests_rs_lines": 39258,
+      "benches_rs_files": 5,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-server",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-server/Cargo.toml",
+      "dir": "crates/codemason-server",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_server"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [
+        "bench_sse"
+      ],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": true,
+        "examples": false
+      },
+      "description": "",
+      "edition": "2024",
+      "version": "1.0.186",
+      "rust_version": "1.95",
+      "src_rs_files": 9,
+      "src_rs_lines": 6644,
+      "tests_rs_files": 19,
+      "tests_rs_lines": 5465,
+      "benches_rs_files": 1,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-specs",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-specs/Cargo.toml",
+      "dir": "crates/codemason-specs",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_specs"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": false
+      },
+      "description": "Spec management system for codemason: EARS notation specs, validation, and lifecycle tracking",
+      "edition": "2024",
+      "version": "0.1.0",
+      "rust_version": "1.95",
+      "src_rs_files": 13,
+      "src_rs_lines": 9182,
+      "tests_rs_files": 28,
+      "tests_rs_lines": 12619,
+      "benches_rs_files": 0,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-storage",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-storage/Cargo.toml",
+      "dir": "crates/codemason-storage",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_storage"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [
+        "activity_log_bench"
+      ],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": true,
+        "examples": false
+      },
+      "description": "SQLite persistence layer for codemason sessions, memories, journals, snapshots, and teams",
+      "edition": "2024",
+      "version": "0.1.0",
+      "rust_version": "1.95",
+      "src_rs_files": 6,
+      "src_rs_lines": 10741,
+      "tests_rs_files": 62,
+      "tests_rs_lines": 12709,
+      "benches_rs_files": 1,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-surface",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-surface/Cargo.toml",
+      "dir": "crates/codemason-surface",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_surface"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": false
+      },
+      "description": "Shared surface helpers for the codemason plugin and connector command families (usage attribution, store-directory resolution, harness steps, and JSON-schema sample generation)",
+      "edition": "2024",
+      "version": "0.1.0",
+      "rust_version": "1.95",
+      "src_rs_files": 10,
+      "src_rs_lines": 1249,
+      "tests_rs_files": 9,
+      "tests_rs_lines": 1253,
+      "benches_rs_files": 0,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-telemetry",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-telemetry/Cargo.toml",
+      "dir": "crates/codemason-telemetry",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_telemetry"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": false
+      },
+      "description": "OpenTelemetry metrics export subsystem for codemason",
+      "edition": "2024",
+      "version": "0.1.0",
+      "rust_version": "1.95",
+      "src_rs_files": 11,
+      "src_rs_lines": 6595,
+      "tests_rs_files": 33,
+      "tests_rs_lines": 8810,
+      "benches_rs_files": 0,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-tools-core",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-tools-core/Cargo.toml",
+      "dir": "crates/codemason-tools-core",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_tools_core"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": false
+      },
+      "description": "Essential file, shell, and search tools for codemason",
+      "edition": "2024",
+      "version": "0.1.0",
+      "rust_version": "1.95",
+      "src_rs_files": 37,
+      "src_rs_lines": 12332,
+      "tests_rs_files": 38,
+      "tests_rs_lines": 9893,
+      "benches_rs_files": 0,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-tools-extended",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-tools-extended/Cargo.toml",
+      "dir": "crates/codemason-tools-extended",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_tools_extended"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": false
+      },
+      "description": "Extended document, web, memory, and code index tools for codemason",
+      "edition": "2024",
+      "version": "0.1.0",
+      "rust_version": "1.95",
+      "src_rs_files": 76,
+      "src_rs_lines": 29859,
+      "tests_rs_files": 87,
+      "tests_rs_lines": 32690,
+      "benches_rs_files": 0,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-tools-vcs",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-tools-vcs/Cargo.toml",
+      "dir": "crates/codemason-tools-vcs",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_tools_vcs"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": false
+      },
+      "description": "GitHub and GitLab tools for codemason",
+      "edition": "2024",
+      "version": "0.1.0",
+      "rust_version": "1.95",
+      "src_rs_files": 42,
+      "src_rs_lines": 9484,
+      "tests_rs_files": 37,
+      "tests_rs_lines": 9982,
+      "benches_rs_files": 0,
+      "examples_rs_files": 0
+    },
+    {
+      "package": "codemason-types",
+      "manifest_path": "/home/thawkins/Projects/codemason/crates/codemason-types/Cargo.toml",
+      "dir": "crates/codemason-types",
+      "crate_types": [
+        "lib"
+      ],
+      "lib_targets": [
+        "codemason_types"
+      ],
+      "bin_targets": [],
+      "test_targets": [
+        "all"
+      ],
+      "bench_targets": [],
+      "example_targets": [],
+      "src_lib_rs": true,
+      "src_main_rs": false,
+      "build_rs": false,
+      "has_dir": {
+        "src": true,
+        "tests": true,
+        "benches": false,
+        "examples": false
+      },
+      "description": "Core types and traits for codemason",
+      "edition": "2024",
+      "version": "0.1.0",
+      "rust_version": "1.95",
+      "src_rs_files": 28,
+      "src_rs_lines": 8177,
+      "tests_rs_files": 47,
+      "tests_rs_lines": 8546,
+      "benches_rs_files": 0,
+      "examples_rs_files": 0
+    }
+  ]
+}
