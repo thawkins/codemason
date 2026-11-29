@@ -78,16 +78,14 @@ differ, this file wins; the resolutions are stated inline.
   AGENTS-LANGUAGE.md) so the change matches the existing architecture and style
   rather than a generic pattern.
 - **Audit every dependency you add.** Generated code can name packages that do
-  not exist or are outdated. Before adding a crate, confirm it exists on
-  crates.io under that exact name, pick a maintained current version, prefer a
-  `workspace = true` entry when the workspace already has it, and check that
-  `cargo audit` and `cargo deny check` stay clean. Never add a dependency to
-  avoid writing a few lines of code (see 2. Simplicity First).
+  not exist or are outdated. Confirm each one exists and is maintained, and
+  never add a dependency to avoid writing a few lines of code (see 2.
+  Simplicity First). The language-specific checks are in AGENTS-LANGUAGE.md
+  ("AI-Assisted Changes").
 - **Treat your own output as unreviewed.** Generated code can carry subtle
-  security or logic flaws. Before declaring work done, run the checks that cover
-  it: clippy, the tests, and the `scripts/check-*` guards for the area touched
-  (security unwraps, silent errors, file-tool containment, poison locks, and
-  others). Work reaches `main` only through a pull request a human reviews.
+  security or logic flaws. Before declaring work done, run the lint, test and
+  guard checks that cover it (listed in AGENTS-LANGUAGE.md, "AI-Assisted
+  Changes"). Work reaches `main` only through a pull request a human reviews.
   The guide's picture of agents that plan and ship end-to-end on their own does
   not apply here: autonomy ends at a local commit, and pushing still needs the
   explicit instruction in "GitHub Access".

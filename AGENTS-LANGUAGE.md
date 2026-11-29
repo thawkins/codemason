@@ -277,6 +277,21 @@ Use the `Bash` tool to run the following cargo commands:
 * **Clippy Compliance:** Run and pass `cargo clippy` with standard lints on all proposed changes.
 * **Formatting (MANDATORY):** see "MANDATORY: Run `cargo fmt`" at the top of this file.
 
+### AI-Assisted Changes (Rust)
+
+The Rust side of "5. AI-Assisted SDLC Safeguards" in AGENTS.md:
+
+* **Audit every crate you add.** Generated code can name crates that do not
+  exist or are outdated. Before adding one, confirm it exists on crates.io
+  under that exact name, pick a maintained current version, use a
+  `workspace = true` entry when the workspace already declares it, and check
+  that `cargo audit` and `cargo deny check` stay clean (CI runs both in
+  `security-audit.yml`).
+* **Checks that cover generated Rust.** Before declaring work done, run
+  `cargo clippy` (see "Lint & Format Commands"), the affected crate's tests,
+  and the `scripts/check-*` guards for the area touched (security unwraps,
+  silent errors, file-tool containment, poison locks, and others).
+
 ## Idiomatic Rust Practices
 
 Follow idiomatic Rust practices and community standards. This section
