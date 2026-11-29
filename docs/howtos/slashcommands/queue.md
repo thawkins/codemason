@@ -117,7 +117,9 @@ bar (`queue: list empty`, `queue: cleared`, `queue: next deferred`, and so on).
 - `Alt+Q`  -  the interactive queue-control menu (`Next` / `Stop` / `Clear` /
   `Show`); `Up`/`Down` move the highlight, `Enter` activates the row, and the
   `Show` row opens a scrollable queue-entry panel where `Enter` moves an entry
-  toward the front and `Del` removes it
+  toward the front and `Del` removes it. In the desktop GUI the queued entries
+  are listed above the prompt, each with its own delete button, so a single
+  entry can be dropped without opening the menu
 - `/history`  -  recall previously entered messages (a queued entry is added to
   history the moment you press `Enter`)
 - `GUI-QUICKSTART.md` §4  -  the input queue and the ALT-Q menu

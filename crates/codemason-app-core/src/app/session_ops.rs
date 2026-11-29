@@ -1591,7 +1591,17 @@ impl App {
     /// The entry is dropped from the queue; the highlight stays within range and
     /// the queue counter repaints on the next frame. A no-op on an empty queue.
     pub fn queue_show_delete_selected(&mut self) {
-        let index = self.queue_show_selected;
+        self.queue_remove_entry(self.queue_show_selected);
+    }
+
+    /// Remove the queue entry at `index`; an out-of-range index is a no-op.
+    ///
+    /// The one removal path, so the `Show` panel's `Del` and the queue list's
+    /// Delete button share it. The entry is dropped from the queue, the panel
+    /// highlight stays within range, and an emptied queue closes the panel. A
+    /// delete is logged with the entry's (truncated) text so the log says what
+    /// was dropped.
+    pub fn queue_remove_entry(&mut self, index: usize) {
         if index >= self.session.input_queue.len() {
             return;
         }

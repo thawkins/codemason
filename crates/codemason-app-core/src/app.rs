@@ -172,6 +172,7 @@ mod startup;
 pub use self::startup::StartupSession;
 mod subagent_events;
 mod swarm;
+mod swarm_team_test;
 pub mod toolchain;
 pub mod undo;
 mod windows;
