@@ -211,9 +211,6 @@ async fn tc_001_navigator_lists_all_and_the_distinct_fixture_categories_sorted()
     // The panel keeps its title, search field, and an ASCII body inside the
     // Unicode box-drawing border (FR-004).
     render_effects(&mut app, 120, 40);
-    let area = app.plugin_store_area;
-    let _right = area.x + area.width.saturating_sub(1);
-    let _bottom = area.y + area.height.saturating_sub(1);
 }
 
 // ---------------------------------------------------------------------------
@@ -256,7 +253,6 @@ async fn tc_004_category_and_query_compose_then_clearing_restores() {
     handle_key(&mut app, key(KeyCode::Char('z'))).await;
     assert_eq!(filtered_ids(&app), Vec::<String>::new(), "no entry matches");
     render_effects(&mut app, 120, 40);
-    let _area = app.plugin_store_area;
 }
 
 // ---------------------------------------------------------------------------
@@ -290,7 +286,6 @@ fn tc_008_loading_state_shows_an_all_only_navigator() {
     );
     assert_eq!(browser(&app).category_row_label(0), "ALL");
     assert_eq!(browser(&app).category_row_label(1), "Installed");
-    let _area = app.plugin_store_area;
 }
 
 // ---------------------------------------------------------------------------
@@ -316,7 +311,6 @@ async fn tc_011_error_state_keeps_the_navigator_visible_and_does_not_panic() {
     // navigator; the process neither panics nor exits (FR-026).
     assert_eq!(browser(&app).category_row_count(), 2);
     render_effects(&mut app, 120, 40);
-    let _area = app.plugin_store_area;
 }
 
 // ---------------------------------------------------------------------------

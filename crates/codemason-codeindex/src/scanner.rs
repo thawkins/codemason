@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use ignore::WalkBuilder;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tracing::{debug, warn};
 
 /// Hardcoded directory names that are always excluded from scanning.
@@ -30,6 +30,26 @@ const EXCLUDED_DIRS: &[&str] = &[
 
 /// Number of bytes to check for NUL to detect binary files.
 const BINARY_CHECK_BYTES: usize = 8192;
+
+/// The key a project-relative path is stored under in the index: the path
+/// with `/` separators on every platform.
+///
+/// On Windows the walker yields `src\main.rs`, so a caller that names the
+/// same file as `src/main.rs` (a tool argument, a test, another platform's
+/// index) would never match it. On Unix the path is returned unchanged, since
+/// a backslash is a legal file-name character there.
+///
+/// # Arguments
+/// * `path` - a project-relative path.
+#[must_use]
+pub fn index_key(path: &Path) -> String {
+    let key = path.to_string_lossy();
+    if cfg!(windows) {
+        key.replace('\\', "/")
+    } else {
+        key.into_owned()
+    }
+}
 
 /// Scan a project directory and return all discovered source files.
 ///
@@ -236,7 +256,7 @@ fn process_file(path: &Path, root: &Path, config: &ScanConfig) -> ProcessOutcome
     let language = detect_language(path);
     let line_count = count_lines(&content);
     let mtime_ns = mtime_nanos(&metadata);
-    let rel_path = path.strip_prefix(root).unwrap_or(path).to_path_buf();
+    let rel_path = PathBuf::from(index_key(path.strip_prefix(root).unwrap_or(path)));
 
     ProcessOutcome::Scanned(ScannedFile {
         path: rel_path,

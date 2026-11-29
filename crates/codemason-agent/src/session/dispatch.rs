@@ -150,6 +150,9 @@ pub(crate) struct ToolDispatchContext {
     pub security_analyzer: Option<(Arc<dyn crate::llm::LlmClient>, String, u64)>,
     /// Whether this run is a sub-agent (no attached user).
     pub agent_is_subagent: bool,
+    /// The deny rules of the run's `agent.<name>.permission` config entry,
+    /// compiled once per turn; `None` when the entry has none (CO-19).
+    pub agent_deny_rules: Option<Arc<crate::permission::PermissionChecker>>,
     /// The names of the tools this run can call that mutate the workspace -
     /// the automatic sub-agent YOLO scope's membership test.
     ///
@@ -287,15 +290,35 @@ impl ToolDispatchPipeline {
         // Stage 8: pre-tool hooks, handed the decode this pipeline already
         // performed so a guard and the Claude event payload do not parse the
         // arguments again (FR-007).
-        let pre_hook_result = crate::hooks::run_pre_tool_use_hooks_decoded(
-            &ctx.hook_configs,
-            &ctx.hook_working_dir,
-            &tc.name,
-            &tc.args_json,
-            Some(&input),
-            session_id,
-            Some(event_bus),
-        );
+        // A hook is a child process that can run up to its `timeout_secs`, so
+        // it runs on the blocking pool rather than a runtime worker (AG-01).
+        let pre_hook_result = if ctx.hook_configs.is_empty() {
+            crate::hooks::PreToolUseResult::NoDecision
+        } else {
+            let hooks = ctx.hook_configs.clone();
+            let working_dir = ctx.hook_working_dir.clone();
+            let tool_name = tc.name.clone();
+            let raw_input = tc.args_json.clone();
+            let decoded = input.clone();
+            let hook_session_id = session_id.to_string();
+            let hook_bus = Arc::clone(event_bus);
+            tokio::task::spawn_blocking(move || {
+                crate::hooks::run_pre_tool_use_hooks_decoded(
+                    &hooks,
+                    &working_dir,
+                    &tool_name,
+                    &raw_input,
+                    Some(&decoded),
+                    &hook_session_id,
+                    Some(&hook_bus),
+                )
+            })
+            .await
+            .unwrap_or_else(|e| {
+                tracing::error!(tool = %tc.name, error = %e, "PreToolUse hook runner panicked");
+                crate::hooks::PreToolUseResult::NoDecision
+            })
+        };
         // SEC-codemason-agent-001 (SECTASKS T-007): `hook_approved` distinguishes
         // "a hook explicitly approved this call" from "no hook decided". It is
         // threaded into the permission stage, where it can satisfy an `Ask` but
@@ -333,6 +356,24 @@ impl ToolDispatchPipeline {
             crate::hooks::PreToolUseResult::ModifiedInput { input } => input,
             crate::hooks::PreToolUseResult::NoDecision => input,
         };
+
+        // Stage 8b: the agent's own deny rules (`agent.<name>.permission`,
+        // CO-19). They only tighten: a match refuses the call before any
+        // prompt, auto-approve or YOLO path can allow it.
+        if let Some(rules) = ctx.agent_deny_rules.as_deref()
+            && crate::session::permissions::agent_rules_deny(
+                rules,
+                tool.permission_category(),
+                &tc.name,
+                &tool_input,
+            )
+        {
+            let err_msg = format!(
+                "Permission denied by this agent's permission rules (agent.<name>.permission) for {}",
+                tc.name
+            );
+            return Self::denial(tc, &err_msg, tool_input, event_bus, session_id);
+        }
 
         // Stage 9: repeat guard, on the canonical input (a hook may have
         // replaced it). Five identical consecutive calls pass; the sixth prompts

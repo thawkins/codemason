@@ -18,12 +18,10 @@ pub mod vcs_provider;
 pub mod vocab;
 
 use anyhow::Result;
-use codemason_types::llm::ToolDefinition;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 /// Storage adapter types for GitLab-backed VCS helpers.
 pub mod storage {
@@ -139,76 +137,4 @@ pub trait Tool: Send + Sync {
     fn permission_category(&self) -> &str;
     /// Execute the tool with the given input and context.
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput>;
-}
-
-/// Tool registry for managing available tools by name.
-pub struct ToolRegistry {
-    tools: RwLock<HashMap<String, Arc<dyn Tool>>>,
-}
-
-impl ToolRegistry {
-    /// Create an empty tool registry.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            tools: RwLock::new(HashMap::new()),
-        }
-    }
-
-    /// Register a tool, replacing any existing tool with the same name.
-    pub fn register(&self, tool: Arc<dyn Tool>) {
-        self.tools
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(tool.name().to_string(), tool);
-    }
-
-    /// Fetch a registered tool by name.
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        self.tools
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(name)
-            .cloned()
-    }
-
-    /// List the names of all registered tools, sorted.
-    #[must_use]
-    pub fn list(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .tools
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .keys()
-            .cloned()
-            .collect();
-        names.sort();
-        names
-    }
-
-    /// Return the definitions of all registered tools.
-    #[must_use]
-    pub fn definitions(&self) -> Vec<ToolDefinition> {
-        let tools = self
-            .tools
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut defs: Vec<ToolDefinition> = tools
-            .values()
-            .map(|tool| ToolDefinition {
-                name: tool.name().to_string(),
-                description: tool.description().to_string(),
-                parameters: tool.parameters_schema(),
-            })
-            .collect();
-        defs.sort_by(|a, b| a.name.cmp(&b.name));
-        defs
-    }
-}
-
-impl Default for ToolRegistry {
-    fn default() -> Self {
-        Self::new()
-    }
 }

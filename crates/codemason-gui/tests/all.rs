@@ -267,8 +267,6 @@ mod test_memory_panel_gui;
 mod test_output_view_footer_gui;
 #[path = "test_plugin_store_category_acceptance_gui.rs"]
 mod test_plugin_store_category_acceptance_gui;
-#[path = "test_plugin_store_category_mouse_gui.rs"]
-mod test_plugin_store_category_mouse_gui;
 #[path = "test_plugin_store_failure_gui.rs"]
 mod test_plugin_store_failure_gui;
 #[path = "test_plugins_list_panel_gui.rs"]
@@ -301,3 +299,7 @@ mod test_tasks_panel_gui;
 mod test_teams_tui_gui;
 #[path = "test_title_bar.rs"]
 mod test_title_bar;
+
+/// Redirects the user-profile variables before any test runs.
+#[path = "../../../tests/common/profile_isolation.rs"]
+mod profile_isolation;

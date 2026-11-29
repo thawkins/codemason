@@ -228,9 +228,7 @@ pub(crate) fn run_fixture_commands(
         // SEC-068: `--kill-after` escalates to SIGKILL so a command that ignores
         // SIGTERM is still reaped; the process group is killed so no child can
         // outlive the wrapper.
-        let output = std::process::Command::new("timeout")
-            .arg("--kill-after=5s")
-            .arg(format!("{timeout_secs}s"))
+        let output = crate::exec_guard::timeout_wrapper(timeout_secs)?
             .arg(program)
             .args(rendered_parts.iter().skip(1))
             .current_dir(run_root)

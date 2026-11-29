@@ -147,10 +147,35 @@ fn test_collect_project_files_cache_shares_full_list() {
         .iter()
         .map(|p| p.to_string_lossy().to_string())
         .collect();
-    assert!(names.iter().any(|n| n.contains("src/main.rs")));
+    assert!(
+        full.iter()
+            .any(|p| p.ends_with(Path::new("src").join("main.rs")))
+    );
     assert!(names.iter().any(|n| n == "Cargo.toml"));
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Move `dir`'s modification time two seconds forward.
+fn bump_dir_mtime(dir: &Path) {
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(2);
+    // A directory opens as a `File` on Windows only with backup semantics
+    // (`FILE_FLAG_BACKUP_SEMANTICS`) and attribute-write access
+    // (`FILE_WRITE_ATTRIBUTES`).
+    #[cfg(windows)]
+    let handle = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .access_mode(0x0100)
+            .custom_flags(0x0200_0000)
+            .open(dir)
+    };
+    #[cfg(not(windows))]
+    let handle = std::fs::File::open(dir);
+    handle
+        .expect("open directory")
+        .set_modified(later)
+        .expect("set directory mtime");
 }
 
 #[test]
@@ -168,8 +193,11 @@ fn test_collect_project_files_cache_invalidates_on_mtime_change() {
     );
 
     // Adding a file updates the directory mtime on most filesystems, which
-    // should invalidate the cached list on the next call.
+    // should invalidate the cached list on the next call. Not on every one
+    // (GitHub's Windows runner kept it), so the mtime is also moved
+    // explicitly: this test is about the cache noticing a change.
     std::fs::write(tmp.join("second.rs"), "").unwrap();
+    bump_dir_mtime(&tmp);
 
     let second = collect_project_files(&tmp, 100);
     assert!(

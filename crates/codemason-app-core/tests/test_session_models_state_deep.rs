@@ -3,7 +3,7 @@
 //! These tests drive the `pub`/`pub(crate)` `App` methods of the three
 //! modules through the observable surfaces the TUI actually uses: key events
 //! ([`App::handle_key_event`]), slash commands
-//! ([`App::execute_slash_command`]), mouse events, the render path and the
+//! ([`App::execute_slash_command`]), the render path and the
 //! main-loop poll methods. Nothing under `src/` is modified.
 //!
 //! Tests that read or write the working directory or the config tree run
@@ -18,13 +18,10 @@
 #![allow(clippy::await_holding_lock)]
 
 use crate::term_events::CrosstermAppExt;
-use codemason_app_core::geometry::Area;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::term_events::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 
 use codemason_agent::event::Event;
 use codemason_agent::message::Message;
@@ -33,7 +30,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::app::{
     ConfiguredProvider, FileMenuEntry, FileMenuState, HOUSEKEEPING_INTERVAL, LogEntry, LogLevel,
     LogLineGroup, PlanApprovalState, PluginStoreBrowser, ProviderSetupStep, ProviderSource,
-    QuestionRequest, ScrollbarDragPane,
+    QuestionRequest,
 };
 use codemason_app_core::input_field::InputField;
 use codemason_codeindex::CodeIndex;
@@ -768,44 +765,6 @@ async fn paste_outside_scope_image_attaches_with_a_warning() {
             .map(|e| e.message.clone())
             .collect::<Vec<_>>()
     );
-}
-
-#[tokio::test]
-async fn scrollbar_drag_maps_the_gutter_row_to_an_offset() {
-    let mut app = support::make_app();
-    app.message_area = Area::new(0, 0, 20, 11);
-    app.session.message_max_scroll = 100;
-
-    app.handle_mouse_event(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: 19,
-        row: 0,
-        modifiers: KeyModifiers::NONE,
-    });
-
-    assert_eq!(app.scrollbar_drag, Some(ScrollbarDragPane::Messages));
-    assert_eq!(
-        app.session.scroll_offset, 100,
-        "the top of the track is the oldest line"
-    );
-}
-
-#[tokio::test]
-async fn scrollbar_drag_on_a_memory_pane_uses_top_down_offsets() {
-    let mut app = support::make_app();
-    app.show_memory = true;
-    app.memory_area = Area::new(0, 0, 20, 11);
-    app.memory_max_scroll = 40;
-
-    app.handle_mouse_event(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: 19,
-        row: 0,
-        modifiers: KeyModifiers::NONE,
-    });
-
-    assert_eq!(app.scrollbar_drag, Some(ScrollbarDragPane::Memory));
-    assert_eq!(app.memory_scroll_offset, 0);
 }
 
 #[tokio::test]

@@ -159,8 +159,8 @@ cache coherent (the M-025 discipline):
 - The mtime snapshot is taken **after** `load_uncached()` runs, so a
   first-time load that auto-creates `.codemason/codemason.json` includes the new
   file in the cache key.
-- Every successful write through `Config::save()` or
-  `Config::save_to_source()` calls `Config::invalidate_load_cache()`, so the
+- Every successful write through `Config::edit_source_config()` (and so
+  `Config::set_source_value()`) calls `Config::invalidate_load_cache()`, so the
   next `load()` re-reads from disk instead of serving the pre-save config.
 
 Together these guarantee that GUI saves (`/codeindex off`, `/tools`, ...) are

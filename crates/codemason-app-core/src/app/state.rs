@@ -3,7 +3,6 @@
 //! This module contains the primary `App` state struct, related UI state enums,
 //! and small helpers used by the TUI renderer and input handler.
 
-use crate::geometry::Area;
 use crate::styled::StyledLine;
 use anyhow::Result;
 use lru::LruCache;
@@ -194,6 +193,17 @@ pub enum LogLevel {
     Warn,
     /// Unrecoverable error.
     Error,
+}
+
+/// One finished `/websearch` report waiting for the UI thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebsearchReport {
+    /// The session that ran the command; `None` for the focused session.
+    pub origin_session: Option<String>,
+    /// The status line shown once the report is surfaced.
+    pub status: &'static str,
+    /// The rendered report markdown.
+    pub report: String,
 }
 
 /// A single entry in the log panel.
@@ -3235,16 +3245,6 @@ pub struct App {
     pub git_branch: Option<String>,
     /// Provider setup dialog state, if the dialog is open.
     pub provider_setup: Option<ProviderSetupStep>,
-    /// Cached area of the open provider/model setup dialog (set during render).
-    ///
-    /// A wheel notch inside this rect moves the dialog's own cursor, so no
-    /// selector can hide its entries off the bottom edge: the provider, model,
-    /// router-model, Azure-resource, thinking-level, agent and router panes all
-    /// window around the cursor. A notch outside it is swallowed while the
-    /// dialog is open rather than scrolling the pane behind the modal. Kept in
-    /// [`Area::default`] while no dialog is showing, so a closed dialog can
-    /// never receive a wheel event.
-    pub provider_setup_area: Area,
     /// Currently configured provider, if any.
     pub configured_provider: Option<ConfiguredProvider>,
     /// Provider registry for querying available models.
@@ -3281,8 +3281,6 @@ pub struct App {
     pub project_files_cache: Option<Vec<std::path::PathBuf>>,
     /// Working directory used to build `project_files_cache`.
     pub project_files_cache_cwd: Option<std::path::PathBuf>,
-    /// Last refresh timestamp for the `@` picker cache.
-    pub project_files_cache_refreshed_at: Option<std::time::SystemTime>,
     /// Number of indexed entries from the last cache refresh.
     pub project_files_cache_count: usize,
     /// Previously submitted input lines (oldest first).
@@ -3320,9 +3318,6 @@ pub struct App {
     /// every time the dialog opens so a stray `Enter` cannot empty the queue
     /// (FR-034).
     pub queue_clear_confirm_selected: usize,
-    /// Cached area of the `Clear the input queue?` confirmation dialog (set
-    /// during render). Kept in [`Area::default`] while the dialog is closed.
-    pub queue_clear_confirm_area: Area,
     /// Whether the single-button notice dialog is displayed.
     ///
     /// The dialog reports something that has no decision to make and offers one
@@ -3427,41 +3422,6 @@ pub struct App {
     /// [`App::set_manifest_source`], so the enrichment path can be exercised with no
     /// network access (NFR-003).
     pub store_manifest_source: Arc<dyn codemason_plugins::ManifestSource>,
-    /// Cached area of the plugin-store browse panel (set during render). Kept in
-    /// [`Area::default`] while no panel is open (spec `pluginstores` FR-018).
-    ///
-    /// Recomputed from `Frame::area` every frame, so a terminal resize re-derives
-    /// a centred, fully visible modal without any stored size to go stale
-    /// (FR-018); tests read it back to locate the painted panel.
-    pub plugin_store_area: Area,
-    /// Cached area of the plugin-store panel's left category-navigator column
-    /// (set during render; spec `catnav` FR-001, FR-020).
-    ///
-    /// Recomputed from the panel body every frame so a terminal resize re-derives
-    /// it (FR-020); tests and mouse hit-testing read it back to locate the
-    /// navigator. [`Area::default`] while no plugin-store panel is open.
-    pub plugin_store_nav_area: Area,
-    /// Cached area of the plugin-store panel's marketplace-navigator pane (set
-    /// during render; spec `pluginstores` FR-052).
-    ///
-    /// The left column is split vertically: the category navigator occupies the top
-    /// half ([`Self::plugin_store_nav_area`]) and the marketplace navigator the bottom
-    /// half. Recomputed from the panel body every frame; [`Area::default`] while no
-    /// plugin-store panel is open.
-    pub plugin_store_marketplace_area: Area,
-    /// Cached area of the plugin-store panel's result-list column (set during
-    /// render; spec `catnav` FR-020).
-    ///
-    /// Recomputed from the panel body every frame alongside the navigator;
-    /// [`Area::default`] while no plugin-store panel is open.
-    pub plugin_store_result_area: Area,
-    /// Cached area of the plugin-store panel's search-box clear button (set during
-    /// render; spec `pluginstores` FR-004).
-    ///
-    /// Recomputed from the search box's area every frame and painted at
-    /// the search box's right edge; a left-click inside it clears the search filter.
-    /// [`Area::default`] while no plugin-store panel is open.
-    pub plugin_store_clear_area: Area,
     /// Active connector-catalogue browser, present while the `/connectors claude`
     /// browse panel is open. `None` when no panel is showing.
     ///
@@ -3490,37 +3450,6 @@ pub struct App {
     /// [`App::set_catalogue_manifest_source`], so the enrichment path can be
     /// exercised with no network access (NFR-003).
     pub catalogue_manifest_source: Arc<dyn codemason_connectors::catalogue_enrich::ManifestSource>,
-    /// Cached area of the connector-catalogue panel's left category-navigator
-    /// column (set during render).
-    ///
-    /// Recomputed from the panel body every frame so a terminal resize re-derives
-    /// it; tests and mouse hit-testing read it back to locate the navigator. The
-    /// area is the rows *below* the navigator's reversed-video title band, so a
-    /// click or wheel on the band is inert. Kept in [`Area::default`] while no
-    /// panel is open.
-    pub connector_store_nav_area: Area,
-    /// Cached area of the connector-catalogue panel's marketplace-navigator rows
-    /// in the lower half of the left column (set during render).
-    ///
-    /// Recomputed from the panel body every frame; like
-    /// [`Self::connector_store_nav_area`] it excludes the title band above it.
-    /// Kept in [`Area::default`] while no panel is open.
-    pub connector_store_marketplace_area: Area,
-    /// Cached area of the connector-catalogue panel's result-list column (set
-    /// during render).
-    ///
-    /// Recomputed from the panel body every frame alongside the navigators; kept
-    /// in [`Area::default`] while no panel is open. Anchored on the scrolling
-    /// list *below* the pinned column-heading row, so mouse hit-testing treats a
-    /// click or wheel on the heading as inert.
-    pub connector_store_result_area: Area,
-    /// Cached area of the connector-catalogue panel's search-box clear button (set
-    /// during render).
-    ///
-    /// Recomputed from the search box's area every frame and
-    /// painted at the search box's right edge; a left-click inside it clears the
-    /// search filter. [`Area::default`] while no panel is open.
-    pub connector_store_clear_area: Area,
     /// The `/backend` switcher panel state, present while it is open
     /// (spec `openhands` FR-008). `None` when no panel is showing; while it is
     /// `Some` the panel swallows every keystroke and locks the input field.
@@ -3566,46 +3495,12 @@ pub struct App {
     pub memory_scroll_offset: u16,
     /// Scroll offset for the Telemetry panel (lines from top).
     pub telemetry_scroll_offset: u16,
-    /// Cached area of the messages pane (set during render for mouse hit-testing).
-    pub message_area: Area,
-    /// Cached area of the log panel (set during render for mouse hit-testing).
-    pub log_area: Area,
-    /// Cached area of the profiler panel.
-    pub profile_area: Area,
-    /// Cached area of the TODO panel (set during render for mouse hit-testing).
-    pub tasks_area: Area,
-    /// Cached area of the Memory panel (set during render for mouse hit-testing).
-    pub memory_area: Area,
-    /// Cached area of the Telemetry panel (set during render for mouse hit-testing).
-    pub telemetry_area: Area,
-    /// Cached area of the Context panel (set during render for mouse hit-testing).
-    pub context_panel_area: Area,
-    /// Maximum scroll value for the log pane (set during render).
-    pub log_max_scroll: u16,
-    /// Maximum scroll value for the profile pane (set during render).
-    pub profile_max_scroll: u16,
-    /// Maximum scroll value for the TODO pane (set during render).
-    pub tasks_max_scroll: u16,
-    /// Maximum scroll value for the Memory pane (set during render).
-    pub memory_max_scroll: u16,
-    /// Maximum scroll value for the Telemetry pane (set during render).
-    pub telemetry_max_scroll: u16,
-    /// Maximum scroll value for the Context panel (set during render).
-    pub context_panel_max_scroll: u16,
     /// Scroll offset for the Context panel (lines from top).
     pub context_scroll_offset: u16,
     /// Active scrollbar drag, if any.
     pub scrollbar_drag: Option<ScrollbarDragPane>,
     /// Active text selection, if any.
     pub text_selection: Option<TextSelection>,
-    /// Plain-text lines from the last log pane render (for copy).
-    pub log_content_lines: Vec<String>,
-    /// Plain-text lines from the last profile pane render (for copy).
-    pub profile_content_lines: Vec<String>,
-    /// Plain-text lines from the last TODO pane render (for copy).
-    pub tasks_content_lines: Vec<String>,
-    /// Plain-text lines from the last Memory pane render (for copy).
-    pub memory_content_lines: Vec<String>,
     /// Cached memory rows for the Memory side panel so the render path
     /// does not issue N+1 SQLite queries every frame.  Refreshed only when
     /// `memory_cache_dirty` is `true`.
@@ -3617,30 +3512,18 @@ pub struct App {
     /// SQLite call every frame).
     pub memory_cache_count: u64,
     /// `true` when `memory_cache_*` is stale and needs a SQLite refresh on
-    /// the next `render_memory_panel` call.
+    /// the next `refresh_memory_cache` call.
     pub memory_cache_dirty: bool,
     /// Index of the currently selected memory row in the Alt+M panel (cursor).
     pub memory_cursor: usize,
-    /// Line index (into `memory_content_lines`) of each selectable memory row's
-    /// preview line, computed by `render_memory_panel` so cursor navigation can
-    /// scroll the selection into view.
-    pub memory_row_line_indices: Vec<usize>,
     /// Number of selectable memory rows last rendered in the panel.
     pub memory_row_count: usize,
     /// Open overlay showing the full content of a selected memory.
     pub memory_view: Option<MemoryViewState>,
     /// Pending confirmation for deleting a memory from the panel.
     pub pending_memory_delete: Option<PendingMemoryDelete>,
-    /// Plain-text lines from the last Telemetry pane render (for copy).
-    pub telemetry_content_lines: Vec<String>,
     /// Plain-text lines from the last Context pane render (for copy).
     pub context_content_lines: Vec<String>,
-    /// Cached area of the chat-screen input widget (set during render).
-    pub input_area: Area,
-    /// Cached area of the output overlay.
-    pub output_view_area: Area,
-    /// Cached area of the research markdown viewer overlay.
-    pub research_view_area: Area,
     /// MCP server display list for `/mcp` and `/plugins list`: the configured
     /// `mcp` section plus every server an enabled plugin bridges (ids
     /// `<plugin-id>.<server>`), with the live status and tool list adopted from
@@ -3841,10 +3724,6 @@ pub struct App {
     pub frontend_action: Option<String>,
     /// Active config-save picker dialog (`/config list`), if any.
     pub config_save_picker: Option<ConfigSavePickerState>,
-    /// Index of the selected agent in the agents panel (for keyboard/mouse navigation).
-    /// 0 = primary agent, 1+ = sub-agents in order.
-    /// When `None`, no agent is selected (or selection is disabled).
-    pub selected_agent_index: Option<usize>,
     /// Custom agent definitions loaded from disk at startup.
     pub custom_agent_defs: Vec<CustomAgentDef>,
     /// Diagnostics from custom agent loading (parse errors, validation failures, collisions).
@@ -3947,14 +3826,20 @@ pub struct App {
     pub govcreate_cancel: std::sync::Arc<
         std::sync::Mutex<Option<codemason_tools_extended::archdoc::CancellationToken>>,
     >,
-    /// Pending result from the async `/websearch test` engine diagnostic:
-    /// the fully rendered result-table markdown. Deposited by the spawned
-    /// test task and drained by `poll_websearch_test_result` on the UI
-    /// thread, so the "Starting Websearch test..." acknowledgement renders
-    /// immediately instead of after the whole network probe finishes.
-    pub websearch_test_result: Arc<std::sync::Mutex<Option<String>>>,
+    /// Finished `/websearch test` and `/websearch search` reports, in the
+    /// order they completed. Each spawned task pushes one entry and
+    /// `poll_websearch_test_result` drains them all on the UI thread, so the
+    /// acknowledgement renders immediately, two runs that finish between
+    /// polls are both shown, and each report lands in the session that
+    /// asked for it (UI-03).
+    pub websearch_test_result: Arc<std::sync::Mutex<Vec<WebsearchReport>>>,
     /// Whether input history has been modified since last save.
     pub history_dirty: bool,
+    /// What this window last read from or wrote to the history file, and the
+    /// entries it added since then (UI-02). A save that finds the file
+    /// changed by another window appends only those entries to it instead of
+    /// overwriting it. Shared with the background flush, which updates it.
+    pub(crate) history_sync: Arc<std::sync::Mutex<HistorySync>>,
     /// Deadline after which a dirty history should be flushed to disk.
     /// Set on the first modification; cleared after each flush.
     pub history_save_deadline: Option<std::time::Instant>,
@@ -3996,13 +3881,6 @@ pub struct App {
     pub webapi_token: Option<String>,
 
     // -- Memory status (M7-T3) -------------------------------------------------
-    /// Cached count of structured memories (SQLite).
-    pub memory_entry_count: u64,
-    /// Atomic cache updated by the off-thread refresh query.
-    /// The TUI main loop copies this into `memory_entry_count` once per tick.
-    pub memory_entry_count_pending: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    /// When the cached memory stats were last refreshed.
-    pub memory_stats_last_refresh: std::time::Instant,
     /// The theme the user picked; `/theme` changes it and the frontend
     /// restyles from it on its next frame.
     pub theme: crate::theme_tokens::ThemeSelection,
@@ -4045,10 +3923,6 @@ pub struct App {
     /// `Yes`; `No` / `Esc` (or clicking `No`) dismiss and leave the row
     /// untouched (FR-069).
     pub row_action_confirm: Option<PendingRowAction>,
-    /// Cached area of the destructive row-action confirmation dialog (spec
-    /// `agentui` NFR-010). Set during render so the mouse router can answer
-    /// the dialog with a click; kept in [`Area::default`] while closed.
-    pub row_action_confirm_area: Area,
 
     // -- Research progress (`/research create`) -------------------------------
     /// Live progress trackers for all running/completed `/research create`
@@ -4065,10 +3939,6 @@ pub struct App {
     pub research_live_runs: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
 
     // -- Skill-registry cache (slash autocomplete hot path) ------------------
-    /// Cached skill registry, lazily populated by [`App::skill_registry`].
-    pub skill_registry_cache: Option<codemason_agent::skill::SkillRegistry>,
-    /// `skill_dirs` from the last config load, paired with the cache above.
-    pub skill_dirs_cache: Vec<String>,
 
     // -- Run-cost summary banner (FR-012) ------------------------------------
 
@@ -4302,17 +4172,15 @@ impl App {
         };
         if path.exists() {
             let content = std::fs::read_to_string(&path)?;
-            self.input_history.clear();
-            for line in content.lines() {
-                if !line.is_empty() {
-                    // Unescape: `\n` -> newline, `\\` -> backslash.
-                    // Single-pass decode avoids the order-dependent
-                    // `replace` bug that corrupts inputs containing a
-                    // literal backslash followed by 'n'.
-                    let entry = unescape_history_line(line);
-                    self.input_history.push(entry);
-                }
-            }
+            self.input_history = parse_history(&content);
+            *self
+                .history_sync
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = HistorySync {
+                on_disk: self.input_history.clone(),
+                added: Vec::new(),
+                merged: false,
+            };
             // Trim to the shared cap via the single helper.
             self.trim_input_history();
             tracing::debug!(
@@ -4959,19 +4827,15 @@ impl App {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            let content = history_entries_to_string(&self.input_history);
-            std::fs::write(path, content)?;
-            tracing::debug!(
-                "Saved {} history entries to {:?}",
-                self.input_history.len(),
-                path
-            );
+            let written = save_history_merged(path, &self.input_history, &self.history_sync)?;
+            tracing::debug!("Saved {written} history entries to {path:?}");
         }
         Ok(())
     }
 
     /// Flush history to disk in a background thread if the debounce deadline
-    /// has elapsed.  Called from the TUI main loop (~50 ms cadence).
+    /// has elapsed.  Called from `App::housekeeping`, which the GUI runs every
+    /// frame.
     ///
     /// This avoids blocking the UI thread on every keystroke while still
     /// persisting history within a few seconds of a change.
@@ -4994,8 +4858,8 @@ impl App {
             return;
         };
         let path = path.clone();
-        let content = history_entries_to_string(&self.input_history);
-        let entry_count = self.input_history.len();
+        let entries = self.input_history.clone();
+        let sync = Arc::clone(&self.history_sync);
 
         tokio::task::spawn_blocking(move || {
             if let Some(parent) = path.parent() {
@@ -5004,10 +4868,9 @@ impl App {
                     return;
                 }
             }
-            if let Err(e) = std::fs::write(&path, content) {
-                tracing::warn!("Failed to save history (async): {e}");
-            } else {
-                tracing::debug!("Saved {entry_count} history entries to {path:?}");
+            match save_history_merged(&path, &entries, &sync) {
+                Ok(written) => tracing::debug!("Saved {written} history entries to {path:?}"),
+                Err(e) => tracing::warn!("Failed to save history (async): {e}"),
             }
         });
 
@@ -5041,7 +4904,7 @@ impl App {
     /// Poll the status auto-expiry timer and transition to `"ready"` if the
     /// grace period has elapsed and the status is unchanged.
     ///
-    /// Called from the TUI main loop (~50 ms cadence). If the recorded status
+    /// Called from `App::poll_timers` every frame. If the recorded status
     /// snapshot still matches the current status and the delay has passed, the
     /// status is set to `"ready"`. If the status changed since the timer was
     /// armed, the timer is silently cleared without overwriting the new status.
@@ -5074,7 +4937,7 @@ impl App {
     /// `RUN_COST_BANNER_EXPIRY_SECS` seconds so it does not obstruct the
     /// status bar during long unattended runs (e.g. `/spec impl`).
     ///
-    /// Called from the TUI main loop (~50 ms cadence).
+    /// Called from `App::poll_timers` every frame.
     pub fn poll_run_cost_banner_expiry(&mut self) {
         if let Some(shown_at) = self.session.run_cost_banner_at {
             if shown_at.elapsed() >= std::time::Duration::from_secs(RUN_COST_BANNER_EXPIRY_SECS) {
@@ -5087,8 +4950,7 @@ impl App {
     /// Run the App's wall-clock timers: the status auto-expiry, the run-cost
     /// banner auto-dismiss and the timed question's auto-answer.
     ///
-    /// Each frontend calls it on its periodic tick (the TUI from its
-    /// housekeeping pass, the GUI every frame), whatever is on screen, so a
+    /// The GUI calls it every frame, whatever is on screen, so a
     /// timed question hidden behind another modal still answers its default
     /// and the agent waiting on it is never blocked.
     pub fn poll_timers(&mut self) {
@@ -5157,7 +5019,7 @@ impl App {
     /// untouched. The answered entry is removed from the queue, and the reply
     /// is published on the event bus exactly as a user selection would be.
     ///
-    /// Called from the TUI main loop (~50 ms cadence).
+    /// Called from `App::poll_timers` every frame.
     pub fn poll_question_expiry(&mut self) {
         let Some(req) = self.session.question_queue.front() else {
             return;
@@ -5209,7 +5071,7 @@ impl App {
     /// main-loop deadline. This poll reaps such latches so the loop returns
     /// to its normal idle cadence.
     ///
-    /// Called from the TUI main loop each wake.
+    /// Called from `App::housekeeping`, which the GUI runs every frame.
     pub fn poll_stale_spinners(&mut self) {
         let mut reaped = false;
         if let Some(state) = &self.model_loading_state
@@ -5263,7 +5125,7 @@ impl App {
     /// divergence in both directions (missing entries re-added, ghosts of
     /// dropped completions removed).
     ///
-    /// Called from the TUI main loop each wake.
+    /// Called from `App::housekeeping`, which the GUI runs every frame.
     ///
     /// Triggers:
     /// - **Lag-triggered (immediate)**: the shared lag counter changed - a
@@ -5535,6 +5397,80 @@ fn history_entries_to_string(entries: &[String]) -> String {
         .join("\n")
 }
 
+/// The history file as one window last saw it, and the entries that window
+/// added since (UI-02). See `App::history_sync`.
+#[derive(Debug, Default)]
+pub(crate) struct HistorySync {
+    /// The entries the file held when this window last read or wrote it.
+    pub(crate) on_disk: Vec<String>,
+    /// Entries this window added since then, oldest first.
+    pub(crate) added: Vec<String>,
+    /// Whether a save has merged with another window's writes. From then on
+    /// the window's in-memory history no longer matches the file, so every
+    /// later save appends to the file rather than replacing it.
+    pub(crate) merged: bool,
+}
+
+/// Parse the history file's content into entries, skipping blank lines.
+fn parse_history(content: &str) -> Vec<String> {
+    content
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(unescape_history_line)
+        .collect()
+}
+
+/// Write `entries` to the history file, merging with another window's writes
+/// (UI-02).
+///
+/// When the file still holds what this window last saw, it is replaced by
+/// `entries` as before. When another window has changed it since (or an
+/// earlier save already merged), this window's added entries are appended to
+/// the file's current entries instead (a repeat of the last entry is
+/// skipped), trimmed to [`INPUT_HISTORY_MAX`]. Either way `sync` records the written entries and
+/// forgets the added ones. The lock is held across the read and the write, so
+/// the window's own two save paths cannot interleave.
+///
+/// # Returns
+/// The number of entries written.
+///
+/// # Errors
+/// Returns an error when the file cannot be read or written.
+fn save_history_merged(
+    path: &std::path::Path,
+    entries: &[String],
+    sync: &std::sync::Mutex<HistorySync>,
+) -> std::io::Result<usize> {
+    let mut sync = sync
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let disk = match std::fs::read_to_string(path) {
+        Ok(content) => Some(parse_history(&content)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let changed_elsewhere = disk.as_ref().is_some_and(|disk| *disk != sync.on_disk);
+    let to_write = if changed_elsewhere || sync.merged {
+        sync.merged = true;
+        let mut merged = disk.unwrap_or_default();
+        for entry in &sync.added {
+            if merged.last() != Some(entry) {
+                merged.push(entry.clone());
+            }
+        }
+        let overflow = merged.len().saturating_sub(INPUT_HISTORY_MAX);
+        merged.drain(..overflow);
+        merged
+    } else {
+        entries.to_vec()
+    };
+    write_history_atomic(path, &history_entries_to_string(&to_write))?;
+    let written = to_write.len();
+    sync.on_disk = to_write;
+    sync.added.clear();
+    Ok(written)
+}
+
 /// Decode a single history line back to its original content.
 ///
 /// Reverses the encoding applied by [`history_entries_to_string`]:
@@ -5563,4 +5499,15 @@ fn unescape_history_line(line: &str) -> String {
         }
     }
     result
+}
+
+/// Write the history file through a temp file in the same directory and a
+/// rename (UI-02), so a crash or a full disk mid-write leaves the previous
+/// history in place instead of a truncated file.
+fn write_history_atomic(path: &std::path::Path, content: &str) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let temp = tempfile::NamedTempFile::new_in(parent)?;
+    std::fs::write(temp.path(), content)?;
+    temp.persist(path).map_err(|e| e.error)?;
+    Ok(())
 }

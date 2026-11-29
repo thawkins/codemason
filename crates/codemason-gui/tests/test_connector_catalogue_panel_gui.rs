@@ -246,7 +246,6 @@ fn the_marketplace_navigator_filters_the_result_rows() {
         0,
     );
     render_effects(&mut app, 140, 30);
-    let _marketplace = app.connector_store_marketplace_area;
 
     // Row 1 of the marketplace navigator is the first derived marketplace (`acme`).
 

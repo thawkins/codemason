@@ -783,7 +783,9 @@ fn container_path(workspace: &str, raw: &str) -> anyhow::Result<String> {
             "path '{trimmed}' escapes the container workspace '{workspace}' via '..' (FR-035)"
         );
     }
-    if path.is_absolute() {
+    // An in-container path is POSIX: `/etc/passwd` is absolute there even
+    // though a Windows host `Path::is_absolute()` says it is not.
+    if trimmed.starts_with('/') {
         let workspace_prefix = format!("{workspace}/");
         if trimmed == workspace || trimmed.starts_with(&workspace_prefix) {
             return Ok(trimmed.to_string());
@@ -918,10 +920,9 @@ fn sandbox_names(
     )
 }
 
-/// Resolve `name` on `PATH`, returning the absolute path to the binary.
+/// Resolve `name` on `PATH`, returning the absolute path to the binary
+/// (`PATHEXT` suffixes included on Windows, see
+/// [`super::detection::find_on_path`]).
 fn which(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
+    super::detection::find_on_path(name)
 }

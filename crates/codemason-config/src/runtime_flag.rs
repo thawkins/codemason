@@ -47,8 +47,7 @@ impl RuntimeFlag {
     ///   one key in the **user-global** config file and leaves every other key
     ///   byte-identical. `/alog off` must survive a restart, and the global file
     ///   is the only file guaranteed to be read back (`Config::load` merges it
-    ///   under every project overlay, and `save_to_source` never targets a
-    ///   project file), so the value round-trips no matter which directory the
+    ///   under every project overlay), so the value round-trips no matter which directory the
     ///   session was started in.
     /// - A flag without one (`gcf`, whose value lives under `gcf.enabled`)
     ///   edits that key in the source file that was loaded, leaving every other
@@ -67,27 +66,6 @@ impl RuntimeFlag {
         let config = crate::config::Config::load()
             .with_context(|| format!("failed to load config before persisting {}", self.name))?;
         config.set_source_value(self.source_key_path(), serde_json::json!(enabled))?;
-        self.set_enabled(enabled);
-        Ok(())
-    }
-
-    /// Persist the requested state to the config file that was loaded (project
-    /// config preferred over global config) and update the runtime flag.
-    ///
-    /// This is the write path used before [`RuntimeFlag::persist`] was moved to
-    /// the user-global file, and it is retained only for callers that genuinely
-    /// must edit a project-level file, plus the persistence tests. A UI toggle
-    /// must use [`RuntimeFlag::persist`] / [`RuntimeFlag::toggle_persist`]
-    /// instead: a project-file write does not round-trip when the next session
-    /// starts in a directory without that file.
-    ///
-    /// If the config file cannot be loaded (e.g. it is corrupt), the error is
-    /// propagated rather than silently overwriting the file with defaults.
-    pub fn persist_to_source(&self, enabled: bool) -> anyhow::Result<()> {
-        let mut config = crate::config::Config::load()
-            .with_context(|| format!("failed to load config before persisting {}", self.name))?;
-        self.apply_to_config(&mut config, enabled);
-        config.save_to_source()?;
         self.set_enabled(enabled);
         Ok(())
     }
@@ -172,18 +150,6 @@ impl RuntimeFlag {
         }
     }
 
-    fn apply_to_config(&self, config: &mut crate::config::Config, enabled: bool) {
-        match self.name {
-            "activity_log" => config.activity_log = enabled,
-            "edit_log" => config.edit_log = enabled,
-            "gcf" => config.gcf.enabled = enabled,
-            "yolo" => config.yolo = enabled,
-            other => {
-                debug_assert!(false, "unhandled runtime flag name: {other}");
-            }
-        }
-    }
-
     /// The `codemason.json` key path this flag's value lives at.
     fn source_key_path(&self) -> &'static [&'static str] {
         match self.name {
@@ -209,8 +175,8 @@ impl RuntimeFlag {
             "edit_log" => Some("edit_log"),
             "yolo" => Some("yolo"),
             // `gcf` is nested under `gcf.enabled`, which a single top-level key
-            // cannot address; `/gcf on|off` therefore keeps the legacy
-            // `save_to_source` path in `RuntimeFlag::persist`.
+            // cannot address; `/gcf on|off` therefore edits that key in the
+            // loaded source file through `RuntimeFlag::persist`.
             _ => None,
         }
     }

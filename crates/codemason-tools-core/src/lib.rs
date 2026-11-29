@@ -64,7 +64,6 @@ pub mod file_lock;
 
 use anyhow::Result;
 use codemason_types::event::EventBus;
-use codemason_types::llm::ToolDefinition;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -206,57 +205,9 @@ pub trait Tool: Send + Sync {
 ///
 /// Returns an error if the path escapes all given roots.
 pub fn check_path_within_any_root(path: &Path, roots: &[&Path]) -> anyhow::Result<()> {
-    if roots.is_empty() {
-        anyhow::bail!("Path validation failed: no allowed roots configured");
-    }
-
-    let canonical = if let Ok(c) = path.canonicalize() {
-        c
-    } else {
-        // Path does not exist - walk up to the longest existing prefix
-        // and reconstruct, using the first root as fallback.
-        let fallback_root = roots[0]
-            .canonicalize()
-            .unwrap_or_else(|_| roots[0].to_path_buf().clean_path());
-
-        resolve_missing_path(path, fallback_root, |p| {
-            if p.exists() {
-                Ok(Some(p.canonicalize()?))
-            } else {
-                Ok(None)
-            }
-        })?
-    };
-
-    // Check if path is within any of the allowed roots
-    // Both the path and roots are canonicalized before matching to handle
-    // symlinks, bind mounts, and other path aliases correctly
-    for root in roots {
-        let canonical_root = match root.canonicalize() {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::debug!(
-                    "Failed to canonicalize allowed root '{}': {}. Using cleaned path instead.",
-                    root.display(),
-                    e
-                );
-                root.to_path_buf().clean_path()
-            }
-        };
-
-        if is_path_within(&canonical, &canonical_root)
-            || is_alias_within(&canonical, &canonical_root)
-        {
-            return Ok(());
-        }
-    }
-
-    // Path escapes all allowed roots - show canonical path for clarity
-    anyhow::bail!(
-        "Path escape rejected: '{}' (canonical: '{}') resolves outside all allowed roots",
-        path.display(),
-        canonical.display()
-    );
+    // TL-17: one implementation. A fresh cache gives the same answer as the
+    // cached check the tools use, without sharing lookups across calls.
+    check_path_within_any_root_cached(path, roots, &CanonicalPathCache::new())
 }
 
 /// Resolve a path that does not exist (yet) to the canonical form it would
@@ -577,150 +528,53 @@ impl CleanPath for Path {
     }
 }
 
-/// Tool registry for managing available tools by name.
-pub struct ToolRegistry {
-    tools: RwLock<HashMap<String, Arc<dyn Tool>>>,
-}
-
-impl ToolRegistry {
-    /// Create a new empty tool registry.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            tools: RwLock::new(HashMap::new()),
-        }
-    }
-
-    /// Register a tool by name.
-    pub fn register(&self, tool: Arc<dyn Tool>) {
-        self.tools
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(tool.name().to_string(), tool);
-    }
-
-    /// Get a tool by name.
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        self.tools
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(name)
-            .cloned()
-    }
-
-    /// List all registered tool names.
-    #[must_use]
-    pub fn list(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .tools
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .keys()
-            .cloned()
-            .collect();
-        names.sort();
-        names
-    }
-
-    /// Check if a tool is registered.
-    #[must_use]
-    pub fn contains(&self, name: &str) -> bool {
-        self.tools
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(name)
-    }
-
-    /// Remove a tool by name.
-    pub fn remove(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        self.tools
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(name)
-    }
-
-    /// Clear all tools from the registry.
-    pub fn clear(&self) {
-        self.tools
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-    }
-
-    /// Export visible tools as LLM tool definitions.
-    #[must_use]
-    pub fn definitions(&self) -> Vec<ToolDefinition> {
-        let tools = self
-            .tools
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut defs: Vec<ToolDefinition> = tools
-            .values()
-            .map(|tool| ToolDefinition {
-                name: tool.name().to_string(),
-                description: tool.description().to_string(),
-                parameters: tool.parameters_schema(),
-            })
-            .collect();
-        defs.sort_by(|a, b| a.name.cmp(&b.name));
-        defs
-    }
-}
-
-impl Default for ToolRegistry {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Create a tool registry with all core tools registered.
+/// Build the list of all core tools, in registration order.
+///
+/// # Returns
+///
+/// One `Arc<dyn Tool>` per core tool; tool names are unique.
 ///
 /// # Example
 ///
 /// ```
 /// use codemason_tools_core::create_core_registry;
 ///
-/// let registry = create_core_registry();
-/// assert!(registry.contains("read"));
-/// assert!(registry.contains("Bash"));
+/// let tools = create_core_registry();
+/// assert!(tools.iter().any(|tool| tool.name() == "read"));
+/// assert!(tools.iter().any(|tool| tool.name() == "Bash"));
 /// ```
 #[must_use]
-pub fn create_core_registry() -> ToolRegistry {
-    let registry = ToolRegistry::new();
-
-    // File operations
-    registry.register(Arc::new(apply_patch::ApplyPatchTool));
-    registry.register(Arc::new(read::ReadTool));
-    registry.register(Arc::new(write::WriteTool));
-    registry.register(Arc::new(create::CreateTool));
-    registry.register(Arc::new(edit::EditTool));
-    registry.register(Arc::new(multiedit::MultiEditTool));
-    registry.register(Arc::new(patch::PatchTool));
-    registry.register(Arc::new(copy_file::CopyFileTool));
-    registry.register(Arc::new(move_file::MoveFileTool));
-    registry.register(Arc::new(rm::RmTool));
-    registry.register(Arc::new(mkdir::MakeDirTool));
-    registry.register(Arc::new(append_file::AppendFileTool));
-    registry.register(Arc::new(file_info::FileInfoTool));
-    registry.register(Arc::new(diff::DiffFilesTool));
-    // Search tools
-    registry.register(Arc::new(glob::GlobTool));
-    registry.register(Arc::new(list::ListTool));
-    registry.register(Arc::new(grep::GrepTool));
-
-    // Shell tools
-    registry.register(Arc::new(bash::BashTool));
-    registry.register(Arc::new(bash_reset::BashResetTool));
-    registry.register(Arc::new(open::OpenTool));
-    // Interaction tools
-    registry.register(Arc::new(agent_complete::AgentCompleteTool));
-    registry.register(Arc::new(think::ThinkTool));
-
-    // Utility tools
-    registry.register(Arc::new(get_env::GetEnvTool));
-    registry.register(Arc::new(calculator::CalculatorTool));
-    registry.register(Arc::new(datetime::DateTimeTool));
-
-    registry
+pub fn create_core_registry() -> Vec<Arc<dyn Tool>> {
+    vec![
+        // File operations
+        Arc::new(apply_patch::ApplyPatchTool),
+        Arc::new(read::ReadTool),
+        Arc::new(write::WriteTool),
+        Arc::new(create::CreateTool),
+        Arc::new(edit::EditTool),
+        Arc::new(multiedit::MultiEditTool),
+        Arc::new(patch::PatchTool),
+        Arc::new(copy_file::CopyFileTool),
+        Arc::new(move_file::MoveFileTool),
+        Arc::new(rm::RmTool),
+        Arc::new(mkdir::MakeDirTool),
+        Arc::new(append_file::AppendFileTool),
+        Arc::new(file_info::FileInfoTool),
+        Arc::new(diff::DiffFilesTool),
+        // Search tools
+        Arc::new(glob::GlobTool),
+        Arc::new(list::ListTool),
+        Arc::new(grep::GrepTool),
+        // Shell tools
+        Arc::new(bash::BashTool),
+        Arc::new(bash_reset::BashResetTool),
+        Arc::new(open::OpenTool),
+        // Interaction tools
+        Arc::new(agent_complete::AgentCompleteTool),
+        Arc::new(think::ThinkTool),
+        // Utility tools
+        Arc::new(get_env::GetEnvTool),
+        Arc::new(calculator::CalculatorTool),
+        Arc::new(datetime::DateTimeTool),
+    ]
 }

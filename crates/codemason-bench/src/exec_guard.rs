@@ -238,3 +238,31 @@ pub const FIXTURE_MAX_TIMEOUT_SECS: u64 = 120;
 pub fn clamp_fixture_timeout(timeout_secs: u64) -> u64 {
     timeout_secs.clamp(1, FIXTURE_MAX_TIMEOUT_SECS)
 }
+
+/// The hard-timeout wrapper every fixture subprocess runs under: GNU
+/// `timeout --kill-after=5s <secs>s`, so a command that ignores SIGTERM is
+/// still reaped (SEC-068, SEC-codemason-bench-002).
+///
+/// # Arguments
+/// * `timeout_secs` - the hard limit in seconds.
+///
+/// # Errors
+/// On Windows: `timeout` there is `timeout.exe`, which only waits and takes
+/// other arguments, and the Python harnesses rely on `signal.alarm`, which
+/// Windows Python lacks. Fixture execution is refused with a message naming
+/// the platforms it runs on, instead of every sample failing with a
+/// misleading `timeout.exe` error.
+pub fn timeout_wrapper(timeout_secs: u64) -> Result<std::process::Command, String> {
+    if cfg!(windows) {
+        return Err(
+            "benchmark fixture execution needs GNU `timeout` and POSIX signals, so it runs \
+             on Linux and macOS only"
+                .to_string(),
+        );
+    }
+    let mut command = std::process::Command::new("timeout");
+    command
+        .arg("--kill-after=5s")
+        .arg(format!("{timeout_secs}s"));
+    Ok(command)
+}

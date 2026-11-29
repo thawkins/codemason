@@ -1528,16 +1528,19 @@ impl eframe::App for Shell {
     }
 }
 
-/// Run a slash command picked from a menu, the ribbon or a status chip,
-/// keeping the unsent draft: `App::execute_slash_command` clears the prompt
-/// because it is normally the prompt's own submission, and a click is not.
-/// The draft, its cursor and the slash menu come back only when the command
-/// left the prompt empty, so one that writes the prompt keeps its text.
+/// Run a slash command picked from a menu, the ribbon or a status chip as a
+/// typed one runs: queued while a turn runs, except `/quit`, `/exit` and
+/// `/cancel` (UI-01, `App::run_or_queue_slash_command`). The unsent draft is
+/// kept: `App::execute_slash_command` clears the prompt because it is
+/// normally the prompt's own submission, and a click is not. The draft, its
+/// cursor and the slash menu come back only when the command left the prompt
+/// empty, so one that writes the prompt keeps its text.
 fn run_slash_keeping_draft(app: &mut App, runtime: &Handle, line: &str) {
     let draft = app.session.input.clone();
     let cursor = app.session.input_cursor;
     let menu = app.slash_menu.clone();
-    runtime.block_on(app.execute_slash_command(line));
+    // INTENTIONAL: a full queue sets the status line; the draft is kept below.
+    let _ = runtime.block_on(app.run_or_queue_slash_command(line.to_string()));
     if app.session.input.is_empty() {
         app.session.input = draft;
         app.session.input_cursor = cursor;

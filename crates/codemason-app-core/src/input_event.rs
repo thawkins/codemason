@@ -129,47 +129,6 @@ pub struct KeyInput {
     pub mods: Modifiers,
 }
 
-/// A mouse button.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MouseButton {
-    /// Primary (left) button.
-    Left,
-    /// Secondary (right) button.
-    Right,
-    /// Middle button / wheel click.
-    Middle,
-}
-
-/// What happened in a [`MouseInput`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MouseKind {
-    /// A button was pressed.
-    Down(MouseButton),
-    /// A button was released.
-    Up(MouseButton),
-    /// The pointer moved with a button held.
-    Drag(MouseButton),
-    /// The pointer moved with no button held.
-    Moved,
-    /// Wheel scrolled up (away from the user).
-    ScrollUp,
-    /// Wheel scrolled down (towards the user).
-    ScrollDown,
-}
-
-/// A mouse event at a cell position.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MouseInput {
-    /// The kind of event.
-    pub kind: MouseKind,
-    /// Column of the pointer, in cells from the left edge.
-    pub column: u16,
-    /// Row of the pointer, in cells from the top edge.
-    pub row: u16,
-    /// Modifiers held during the event.
-    pub mods: Modifiers,
-}
-
 /// A frontend-neutral UI event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiEvent {

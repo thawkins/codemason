@@ -41,19 +41,16 @@ fn test_tool_parameters_schema_has_required_symbol() {
 
 #[test]
 fn test_explain_tool_registered_in_extended_registry() {
-    let registry = codemason_tools_extended::create_extended_registry();
     assert!(
-        registry.contains("codeindex_explain"),
+        crate::extended_tool("codeindex_explain").is_some(),
         "codeindex_explain should be registered in the extended registry",
     );
 }
 
 #[test]
 fn test_explain_tool_registered_with_correct_permission_category() {
-    let registry = codemason_tools_extended::create_extended_registry();
-    let tool = registry
-        .get("codeindex_explain")
-        .expect("codeindex_explain should be registered");
+    let tool =
+        crate::extended_tool("codeindex_explain").expect("codeindex_explain should be registered");
     assert_eq!(tool.permission_category(), "codeindex:read");
 }
 

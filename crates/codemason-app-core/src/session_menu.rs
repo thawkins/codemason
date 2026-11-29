@@ -19,7 +19,7 @@
 //! cannot drift apart.
 
 use crate::geometry::Area;
-use crate::input_event::{Key, KeyInput, MouseButton, MouseInput, MouseKind};
+use crate::input_event::{Key, KeyInput};
 
 use std::path::PathBuf;
 
@@ -177,20 +177,6 @@ impl SessionMenu {
         index + rules
     }
 
-    /// The item painted on line `line` inside the border, if any.
-    fn item_at_line(&self, line: usize) -> Option<usize> {
-        (0..self.items.len()).find(|&index| self.line_of(index) == line)
-    }
-
-    /// The item painted at screen row `row`, if any.
-    fn item_at_row(&self, row: u16) -> Option<usize> {
-        let line = row.checked_sub(self.area.y + 1).map(usize::from)?;
-        if line >= usize::from(self.area.height.saturating_sub(2)) {
-            return None;
-        }
-        self.item_at_line(line + self.scroll)
-    }
-
     /// Number of painted lines inside the border.
     #[doc(hidden)]
     pub fn line_count(&self) -> usize {
@@ -198,11 +184,6 @@ impl SessionMenu {
             .len()
             .checked_sub(1)
             .map_or(0, |last| self.line_of(last) + 1)
-    }
-
-    /// Whether `(column, row)` is inside the painted area.
-    fn contains(&self, column: u16, row: u16) -> bool {
-        self.area.width > 0 && self.area.contains((column, row))
     }
 }
 
@@ -1056,43 +1037,6 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
                 activate(app, index, in_submenu);
             }
         }
-        _ => {}
-    }
-    true
-}
-
-/// Handles a mouse event while the menu is open.
-///
-/// # Returns
-///
-/// `true` when the menu is open (it consumes every event), `false` otherwise.
-/// A left click on an item runs it (or opens its submenu); any other button
-/// press, or a click outside both levels, closes the menu.
-pub fn handle_mouse(app: &mut App, event: MouseInput) -> bool {
-    let Some(menu) = app.sidebar.menu.as_ref() else {
-        return false;
-    };
-    let (column, row) = (event.column, event.row);
-    let in_sub = menu
-        .submenu
-        .as_deref()
-        .filter(|sub| sub.contains(column, row));
-    match event.kind {
-        MouseKind::Down(MouseButton::Left) if in_sub.is_some() => {
-            // A click on the border or a rule keeps the menu open.
-            if let Some(index) = in_sub.and_then(|sub| sub.item_at_row(row)) {
-                activate(app, index, true);
-            }
-        }
-        MouseKind::Down(MouseButton::Left) if menu.contains(column, row) => {
-            if let Some(index) = menu.item_at_row(row) {
-                if let Some(menu) = app.sidebar.menu.as_mut() {
-                    menu.submenu = None;
-                }
-                activate(app, index, false);
-            }
-        }
-        MouseKind::Down(_) => app.sidebar.menu = None,
         _ => {}
     }
     true

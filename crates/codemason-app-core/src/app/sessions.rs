@@ -797,9 +797,7 @@ impl App {
         self.cwd = Self::collapse_home_path(&self.cwd_path);
         self.git_branch = Self::detect_git_branch(&self.cwd_path);
         self.memory_cache_dirty = true;
-        self.skill_registry_cache = None;
         self.cached_skill_registry = None;
-        self.skill_dirs_cache.clear();
         self.switch_project_services(&old_directory);
     }
 

@@ -281,8 +281,6 @@ mod test_input_queue_drain;
 mod test_input_queue_enqueue;
 #[path = "test_input_queue_error_drain.rs"]
 mod test_input_queue_error_drain;
-#[path = "test_input_queue_geometry.rs"]
-mod test_input_queue_geometry;
 #[path = "test_input_queue_guard.rs"]
 mod test_input_queue_guard;
 #[path = "test_input_queue_menu_binding.rs"]
@@ -605,8 +603,6 @@ mod test_swarm_result_handoff;
 mod test_swarm_synthesis;
 #[path = "test_syntax_highlight.rs"]
 mod test_syntax_highlight;
-#[path = "test_tasks_panel.rs"]
-mod test_tasks_panel;
 #[path = "test_teams_message_counts.rs"]
 mod test_teams_message_counts;
 #[path = "test_teams_multi.rs"]
@@ -709,3 +705,13 @@ pub fn scratch_config_target() -> ScratchConfig {
         _lock: lock,
     }
 }
+
+/// Redirects the user-profile variables before any test runs.
+#[path = "../../../tests/common/profile_isolation.rs"]
+mod profile_isolation;
+#[path = "test_context_menu_keys.rs"]
+mod test_context_menu_keys;
+#[path = "test_history_merge.rs"]
+mod test_history_merge;
+#[path = "test_slash_mid_turn.rs"]
+mod test_slash_mid_turn;

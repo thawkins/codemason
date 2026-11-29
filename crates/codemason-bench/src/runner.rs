@@ -147,8 +147,13 @@ impl BenchProgressHandle {
         }
     }
 
-    /// Clear the active benchmark progress snapshot.
-    pub fn clear(&self) {
+    /// Clear the progress snapshot only, keeping the events not yet drained.
+    ///
+    /// The runner calls this when a run ends: the frontend drains the event
+    /// queue when it collects the result, so clearing the queue here dropped
+    /// every event the frontend had not polled yet (a short run lost all of
+    /// its progress lines).
+    pub fn finish(&self) {
         match self.inner.lock() {
             Ok(mut guard) => *guard = None,
             Err(poisoned) => {
@@ -156,6 +161,11 @@ impl BenchProgressHandle {
                 *guard = None;
             }
         }
+    }
+
+    /// Clear the active benchmark progress snapshot and any pending events.
+    pub fn clear(&self) {
+        self.finish();
         match self.events.lock() {
             Ok(mut guard) => guard.clear(),
             Err(poisoned) => {
@@ -524,7 +534,7 @@ pub fn run_target_with_progress(
         summaries.extend(summary_rows);
     }
     if let Some(progress) = progress {
-        progress.clear();
+        progress.finish();
     }
     Ok(BenchRunOutcome {
         message,

@@ -420,5 +420,11 @@ async fn test_write_govcreate_spec_accepts_a_contained_target_folder() {
     .expect("a contained target folder must be accepted");
 
     assert!(dir.join("SPEC.md").is_file());
-    assert!(dir.starts_with(root.canonicalize().expect("canonical root")));
+    // Both sides canonical: on Windows `root` may be an 8.3 short-name path
+    // that `canonicalize` expands, so a raw `dir` would not share its prefix.
+    assert!(
+        dir.canonicalize()
+            .expect("canonical dir")
+            .starts_with(root.canonicalize().expect("canonical root"))
+    );
 }

@@ -911,11 +911,7 @@ impl CodeIndex {
     /// and updates the semantic edge graph for symbols in this file (FR-008).
     pub fn index_file(&self, path: &Path) -> Result<()> {
         let start = Instant::now();
-        let rel_path = path
-            .strip_prefix(&self.project_root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .to_string();
+        let rel_path = scanner::index_key(path.strip_prefix(&self.project_root).unwrap_or(path));
 
         // Resolve the on-disk path.  `path` may be project-relative or
         // absolute; join against the project root only when it is relative.
@@ -1444,7 +1440,7 @@ impl CodeIndex {
 
     /// Remove a file from the index.
     pub fn remove_file(&self, path: &Path) -> Result<()> {
-        let path_str = path.to_string_lossy();
+        let path_str = scanner::index_key(path);
         let store = self.store_guard();
         store.delete_file(&path_str)?;
         drop(store);

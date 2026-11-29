@@ -77,6 +77,32 @@ pub mod skillgen;
 mod slash;
 mod team_event_routing;
 
+/// Test hook: record `text` in the input history as a submitted prompt does
+/// (`App::add_to_history`), so the UI-02 history-merge tests can drive two
+/// windows without submitting prompts.
+#[doc(hidden)]
+pub fn add_to_history_for_tests(app: &mut App, text: &str) {
+    app.add_to_history(text.to_string());
+}
+
+/// Whether the slash command `line` runs at once even while a turn is
+/// executing (UI-01, owner decision O-04). `/quit`, `/exit` and `/cancel`
+/// end or leave the turn, so queueing them behind it would defeat them;
+/// every other command queues for the next turn boundary.
+///
+/// # Arguments
+/// * `line` - the command text, with or without its leading `/`.
+#[must_use]
+pub fn slash_runs_mid_turn(line: &str) -> bool {
+    let name = line
+        .trim_start()
+        .trim_start_matches('/')
+        .split_whitespace()
+        .next()
+        .unwrap_or_default();
+    matches!(name, "quit" | "exit" | "cancel")
+}
+
 /// Test hook: expose the `/mcp` display-list builder to the integration test
 /// suite (`tests/test_slash_commands.rs`) without widening the production
 /// surface. `crate::app::slash::*` is not visible outside the `app` module.

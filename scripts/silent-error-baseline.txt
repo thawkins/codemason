@@ -6,7 +6,6 @@
 # `// INTENTIONAL: <reason>` comment to keep it out of the count.
 
 crates/codemason-agent/src/mcp/mod.rs 2
-crates/codemason-agent/src/orchestrator/leader.rs 1
 crates/codemason-agent/src/research_adapter.rs 5
 crates/codemason-agent/src/session/loop_steps.rs 2
 crates/codemason-agent/src/session/processor.rs 1

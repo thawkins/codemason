@@ -26,7 +26,7 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 /// credentials, so the temp is opened `0o600` (the rename carries the mode to
 /// the target), and `create_new` refuses a pre-placed symlink at the temp path
 /// rather than following it. The load-cache drop is required because this
-/// bypasses `Config::save`: a `Config::load` earlier in the process would
+/// writes the file directly: a `Config::load` earlier in the process would
 /// otherwise keep serving the pre-edit value.
 ///
 /// # Errors
@@ -69,7 +69,7 @@ pub fn write_atomic_json(path: &Path, value: &Value) -> Result<(), String> {
     // Write, flush to disk, then rename: the `sync_all` makes the temp file
     // durable before the rename can expose it, so a crash after the rename
     // cannot leave a target whose contents were never flushed (matching the
-    // `Config::save` durability guarantee).
+    // durability of the config crate's own atomic writes).
     if let Err(e) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
         drop(file);
         let _ = std::fs::remove_file(&tmp); // INTENTIONAL: best-effort temp cleanup

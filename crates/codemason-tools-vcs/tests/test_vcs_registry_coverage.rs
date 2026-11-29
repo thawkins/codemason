@@ -1,102 +1,68 @@
-//! Coverage tests for the extracted VCS tool registry and the `Tool` trait
+//! Coverage tests for the extracted VCS tool list and the `Tool` trait
 //! surface (`crate::lib.rs`, `crate::registry`).
 //!
-//! `create_vcs_registry()` registers every VCS tool, and `definitions()`
-//! invokes `name()`, `description()`, and `parameters_schema()` on each one.
-//! Exercising the registry therefore drives the per-tool metadata methods that
+//! `create_vcs_registry()` builds every VCS tool, and these tests invoke
+//! `name()`, `description()`, and `parameters_schema()` on each one.
+//! Exercising the list therefore drives the per-tool metadata methods that
 //! are otherwise only reachable through a live agent session, and pins the
-//! registry's registration/visibility contract.
+//! tool set's naming contract.
 
 use std::sync::Arc;
 
+use codemason_tools_vcs::Tool;
 use codemason_tools_vcs::registry::create_vcs_registry;
-use codemason_tools_vcs::{Tool, ToolContext, ToolOutput};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-/// A minimal in-memory tool used to drive the registry's own methods without
-/// depending on any of the real VCS tools.
-struct StubTool {
-    name: &'static str,
-    category: &'static str,
-}
-
-#[async_trait::async_trait]
-impl Tool for StubTool {
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    fn description(&self) -> &'static str {
-        "stub tool for registry tests"
-    }
-
-    fn parameters_schema(&self) -> Value {
-        json!({ "type": "object" })
-    }
-
-    fn permission_category(&self) -> &str {
-        self.category
-    }
-
-    async fn execute(&self, _input: Value, _ctx: &ToolContext) -> anyhow::Result<ToolOutput> {
-        Ok(ToolOutput {
-            content: "stub".to_string(),
-            metadata: None,
-        })
-    }
+/// Look up a tool in the VCS tool list by name.
+fn find_tool(tools: &[Arc<dyn Tool>], name: &str) -> Option<Arc<dyn Tool>> {
+    tools.iter().find(|tool| tool.name() == name).cloned()
 }
 
 #[test]
 fn test_create_vcs_registry_definitions_covers_every_tool() {
-    let registry = create_vcs_registry();
-    let defs = registry.definitions();
+    let tools = create_vcs_registry();
 
-    // The registry registers the full GitHub + GitLab + local-git surface.
+    // The list holds the full GitHub + GitLab + local-git surface.
     assert!(
-        defs.len() >= 40,
+        tools.len() >= 40,
         "expected the full VCS tool surface, got {}",
-        defs.len()
+        tools.len()
     );
 
-    // `definitions()` sorts by name and each definition carries the tool's
-    // real name, a non-empty description, and an object parameters schema.
-    let mut names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
-    let sorted = {
-        let mut copy = names.clone();
-        copy.sort_unstable();
-        copy
-    };
-    assert_eq!(names, sorted, "definitions must be sorted by name");
+    // Tool names are unique and each tool carries its real name, a non-empty
+    // description, and an object parameters schema.
+    let mut names: Vec<&str> = tools.iter().map(|tool| tool.name()).collect();
+    names.sort_unstable();
     names.dedup();
+    assert_eq!(names.len(), tools.len(), "tool names must be unique");
 
-    for def in &defs {
-        assert!(!def.name.is_empty(), "tool name must not be empty");
+    for tool in &tools {
+        assert!(!tool.name().is_empty(), "tool name must not be empty");
         assert!(
-            !def.description.is_empty(),
+            !tool.description().is_empty(),
             "tool {} must have a description",
-            def.name
+            tool.name()
         );
         assert_eq!(
-            def.parameters.get("type").and_then(Value::as_str),
+            tool.parameters_schema().get("type").and_then(Value::as_str),
             Some("object"),
             "tool {} must expose an object schema",
-            def.name
+            tool.name()
         );
     }
 }
 
 #[test]
 fn test_registry_get_list_and_permission_categories() {
-    let registry = create_vcs_registry();
-    let names = registry.list();
-    assert_eq!(names.len(), registry.definitions().len());
+    let tools = create_vcs_registry();
+    let names: Vec<String> = tools.iter().map(|tool| tool.name().to_string()).collect();
+    assert_eq!(names.len(), tools.len());
 
-    // Every registered tool is fetchable and reports a permission category
+    // Every listed tool is fetchable and reports a permission category
     // drawn from the shared `git:`/`github:`/`gitlab:` families.
     for name in &names {
-        let tool = registry
-            .get(name)
-            .unwrap_or_else(|| panic!("tool {name} must be retrievable"));
+        let tool =
+            find_tool(&tools, name).unwrap_or_else(|| panic!("tool {name} must be retrievable"));
         assert_eq!(tool.name(), name, "lookup must round-trip the name");
         let category = tool.permission_category();
         assert!(
@@ -107,53 +73,8 @@ fn test_registry_get_list_and_permission_categories() {
         );
     }
 
-    assert!(registry.get("git_status").is_some());
-    assert!(registry.get("github_list_issues").is_some());
-    assert!(registry.get("gitlab_list_pipelines").is_some());
-    assert!(registry.get("nonexistent_tool_xyz").is_none());
-}
-
-#[test]
-fn test_registry_register_replaces_an_existing_tool() {
-    let registry = create_vcs_registry();
-
-    // Registering a stub under a fresh name adds exactly one entry.
-    let before = registry.list().len();
-    registry.register(Arc::new(StubTool {
-        name: "zz_stub_tool",
-        category: "git:read",
-    }));
-    assert_eq!(registry.list().len(), before + 1);
-    let stub = registry.get("zz_stub_tool").expect("stub registered");
-    assert_eq!(stub.description(), "stub tool for registry tests");
-    assert_eq!(stub.permission_category(), "git:read");
-
-    // Registering again under the same name replaces, not duplicates.
-    registry.register(Arc::new(StubTool {
-        name: "zz_stub_tool",
-        category: "git:write",
-    }));
-    assert_eq!(registry.list().len(), before + 1);
-    assert_eq!(
-        registry.get("zz_stub_tool").unwrap().permission_category(),
-        "git:write"
-    );
-
-    // Every registered tool is advertised: `definitions()` has no filter.
-    assert!(
-        registry
-            .definitions()
-            .iter()
-            .any(|d| d.name == "zz_stub_tool"),
-        "every registered tool must appear in definitions"
-    );
-}
-
-#[test]
-fn test_registry_default_is_empty_and_matches_new() {
-    let a = codemason_tools_vcs::ToolRegistry::default();
-    let b = codemason_tools_vcs::ToolRegistry::new();
-    assert_eq!(a.list(), [] as [std::string::String; 0]);
-    assert_eq!(b.list(), [] as [std::string::String; 0]);
-    assert!(a.definitions().is_empty());
+    assert!(find_tool(&tools, "git_status").is_some());
+    assert!(find_tool(&tools, "github_list_issues").is_some());
+    assert!(find_tool(&tools, "gitlab_list_pipelines").is_some());
+    assert!(find_tool(&tools, "nonexistent_tool_xyz").is_none());
 }

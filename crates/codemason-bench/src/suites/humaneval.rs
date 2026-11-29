@@ -1,7 +1,5 @@
 //! `HumanEval` benchmark adapter.
 
-use std::process::Command;
-
 use crate::command::BenchRunOptions;
 use crate::data::BenchCaseFixture;
 use crate::model::BenchGenerationResult;
@@ -252,16 +250,12 @@ fn run_humaneval_hidden_tests(
 
         // SEC-codemason-bench-002 (SECTASKS T-009/T-048): hard subprocess
         // timeout; the in-script alarm is not a reliable bound.
-        let output = Command::new("timeout")
-            .arg("--kill-after=5s")
-            .arg(format!(
-                "{}s",
-                crate::exec_guard::FIXTURE_SUBPROCESS_TIMEOUT_SECS
-            ))
-            .arg("python3")
-            .arg(&script_path)
-            .output()
-            .map_err(|error| format!("launch python3: {error}"))?;
+        let output =
+            crate::exec_guard::timeout_wrapper(crate::exec_guard::FIXTURE_SUBPROCESS_TIMEOUT_SECS)?
+                .arg("python3")
+                .arg(&script_path)
+                .output()
+                .map_err(|error| format!("launch python3: {error}"))?;
         if output.status.success() {
             let _ = std::fs::remove_file(&script_path); // INTENTIONAL: best-effort temp cleanup
             return Ok(());

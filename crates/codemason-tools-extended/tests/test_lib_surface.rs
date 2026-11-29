@@ -1,5 +1,5 @@
 //! Integration tests for the crate-root `codemason-tools-extended` surface:
-//! `ToolRegistry` (register/get/contains/hidden/definitions/Default), the
+//! the `create_extended_registry` tool list, the
 //! `ToolContext::check_path_within_workspace` containment helper, and the
 //! `StorageBackend` trait's default method impls.
 
@@ -9,44 +9,41 @@
 use std::sync::Arc;
 
 use codemason_tools_extended::storage::{MemoryRow, StorageBackend, TaskRow};
-use codemason_tools_extended::{ToolContext, ToolRegistry, create_extended_registry};
+use codemason_tools_extended::{ToolContext, create_extended_registry};
 use codemason_types::event::EventBus;
 use serde_json::json;
 
 // ---------------------------------------------------------------------------
-// ToolRegistry
+// create_extended_registry
 // ---------------------------------------------------------------------------
 
 #[test]
 fn test_registry_default_and_get_contains() {
-    let registry = ToolRegistry::default();
-    assert!(registry.get("pdf_read").is_none());
-    assert!(!registry.contains("pdf_read"));
-
-    let reg = create_extended_registry();
-    assert!(reg.contains("pdf_read"));
-    let tool = reg.get("pdf_read").expect("pdf_read registered");
+    let tool = crate::extended_tool("pdf_read").expect("pdf_read registered");
     assert_eq!(tool.name(), "pdf_read");
 }
 
 #[test]
 fn test_registry_definitions_sorted_and_nonempty() {
-    let reg = create_extended_registry();
-    let defs = reg.definitions();
-    assert!(!defs.is_empty());
-    // Sorted by name.
-    let mut names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
-    let sorted = names.clone();
+    let tools = create_extended_registry();
+    assert!(!tools.is_empty());
+    // Names are unique, so the sorted name list has one entry per tool.
+    let mut names: Vec<&str> = tools.iter().map(|tool| tool.name()).collect();
     names.sort_unstable();
-    assert_eq!(names, sorted, "definitions must be sorted by name");
-    // Every definition carries a schema and description.
-    for d in &defs {
+    names.dedup();
+    assert_eq!(names.len(), tools.len(), "tool names must be unique");
+    // Every tool carries a schema and description.
+    for tool in &tools {
         assert!(
-            !d.description.is_empty(),
+            !tool.description().is_empty(),
             "{} has empty description",
-            d.name
+            tool.name()
         );
-        assert!(d.parameters.is_object(), "{} has non-object schema", d.name);
+        assert!(
+            tool.parameters_schema().is_object(),
+            "{} has non-object schema",
+            tool.name()
+        );
     }
 }
 

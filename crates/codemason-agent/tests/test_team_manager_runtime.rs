@@ -289,24 +289,9 @@ async fn run_hook_feedback_path_returns_stdout() {
     let (manager, _tmp, _bus) = team_manager("hook-feedback", "lead-1", true);
     let ledger_dir = manager.team_dir.clone();
     let script_dir = tempfile::tempdir().expect("tempdir");
-    let script = script_dir.path().join("gate.sh");
-    std::fs::write(&script, "#!/bin/sh\necho needs work\nexit 2\n").expect("write script");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script).expect("meta").permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms).expect("chmod");
-    }
+    let script = manager_support::write_exit2_gate(script_dir.path());
 
-    let outcome = run_hook(
-        &ledger_dir,
-        HookEvent::TaskCompleted,
-        script.to_str().expect("utf8"),
-        &[],
-        None,
-    )
-    .await;
+    let outcome = run_hook(&ledger_dir, HookEvent::TaskCompleted, &script, &[], None).await;
     match outcome {
         HookOutcome::Feedback(msg) => assert!(msg.contains("needs work"), "feedback: {msg}"),
         HookOutcome::Allow => panic!("expected feedback from an exit-2 hook"),
@@ -458,12 +443,16 @@ async fn add_task_and_next_task_id_increment() {
     let (manager, _tmp, _bus) = team_manager("nextid-team", "lead-1", true);
     let store = TeamStore::load(&manager.team_dir).expect("load");
 
-    assert_eq!(store.next_task_id().expect("first id"), "task-001");
-    store
-        .add_task(Task::new("task-001", "first"))
+    let (first, _) = store
+        .add_task_with_next_id(|id| Task::new(&id, "first"))
         .await
-        .expect("add task");
-    assert_eq!(store.next_task_id().expect("second id"), "task-002");
+        .expect("first id");
+    assert_eq!(first.id, "task-001");
+    let (second, _) = store
+        .add_task_with_next_id(|id| Task::new(&id, "second"))
+        .await
+        .expect("second id");
+    assert_eq!(second.id, "task-002");
 }
 
 /// Concurrent creators never collide on the same `task-NNN` id: the id is

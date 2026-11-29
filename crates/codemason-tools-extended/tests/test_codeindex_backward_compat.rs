@@ -18,7 +18,6 @@
 //! `codeindex_communities`, `codeindex_godnodes`) are also verified
 //! to ensure the extension is purely additive.
 
-use codemason_tools_extended::create_extended_registry;
 use serde_json::Value;
 
 /// All six existing codeindex tools that must remain unchanged (FR-006).
@@ -43,10 +42,9 @@ const NEW_TOOLS: &[&str] = &[
 
 #[test]
 fn test_all_existing_codeindex_tools_registered() {
-    let registry = create_extended_registry();
     for name in EXISTING_TOOLS {
         assert!(
-            registry.contains(name),
+            crate::extended_tool(name).is_some(),
             "Existing tool `{name}` must be registered in the extended registry (FR-006)",
         );
     }
@@ -54,10 +52,9 @@ fn test_all_existing_codeindex_tools_registered() {
 
 #[test]
 fn test_all_new_codeindex_tools_registered() {
-    let registry = create_extended_registry();
     for name in NEW_TOOLS {
         assert!(
-            registry.contains(name),
+            crate::extended_tool(name).is_some(),
             "New tool `{name}` must be registered in the extended registry (FR-006)",
         );
     }
@@ -65,10 +62,8 @@ fn test_all_new_codeindex_tools_registered() {
 
 #[test]
 fn test_existing_tool_names_unchanged() {
-    let registry = create_extended_registry();
     for name in EXISTING_TOOLS {
-        let tool = registry
-            .get(name)
+        let tool = crate::extended_tool(name)
             .unwrap_or_else(|| panic!("tool `{name}` should be registered"));
         // The tool's self-reported name must match the registration name.
         assert_eq!(tool.name(), *name, "Tool name must be unchanged (FR-006)");
@@ -77,7 +72,6 @@ fn test_existing_tool_names_unchanged() {
 
 #[test]
 fn test_existing_tool_permission_categories_unchanged() {
-    let registry = create_extended_registry();
     // FR-006: permission categories must remain unchanged from pre-graphCI values.
     let expected_cats: &[(&str, &str)] = &[
         ("codeindex_search", "codeindex:read"),
@@ -88,8 +82,7 @@ fn test_existing_tool_permission_categories_unchanged() {
         ("codeindex_reindex", "codeindex:write"),
     ];
     for (name, expected_cat) in expected_cats {
-        let tool = registry
-            .get(name)
+        let tool = crate::extended_tool(name)
             .unwrap_or_else(|| panic!("tool `{name}` should be registered"));
         assert_eq!(
             tool.permission_category(),
@@ -101,10 +94,8 @@ fn test_existing_tool_permission_categories_unchanged() {
 
 #[test]
 fn test_existing_tool_parameters_schemas_nonempty() {
-    let registry = create_extended_registry();
     for name in EXISTING_TOOLS {
-        let tool = registry
-            .get(name)
+        let tool = crate::extended_tool(name)
             .unwrap_or_else(|| panic!("tool `{name}` should be registered"));
         let schema = tool.parameters_schema();
         assert!(
@@ -116,10 +107,8 @@ fn test_existing_tool_parameters_schemas_nonempty() {
 
 #[test]
 fn test_existing_tool_descriptions_nonempty() {
-    let registry = create_extended_registry();
     for name in EXISTING_TOOLS {
-        let tool = registry
-            .get(name)
+        let tool = crate::extended_tool(name)
             .unwrap_or_else(|| panic!("tool `{name}` should be registered"));
         let desc = tool.description();
         assert!(
@@ -133,10 +122,8 @@ fn test_existing_tool_descriptions_nonempty() {
 
 #[test]
 fn test_new_tool_permission_categories_match_existing() {
-    let registry = create_extended_registry();
     for name in NEW_TOOLS {
-        let tool = registry
-            .get(name)
+        let tool = crate::extended_tool(name)
             .unwrap_or_else(|| panic!("tool `{name}` should be registered"));
         assert_eq!(
             tool.permission_category(),
@@ -150,11 +137,10 @@ fn test_new_tool_permission_categories_match_existing() {
 
 #[test]
 fn test_total_codeindex_tool_count_is_ten() {
-    let registry = create_extended_registry();
     let count = EXISTING_TOOLS.len() + NEW_TOOLS.len();
     for name in EXISTING_TOOLS.iter().chain(NEW_TOOLS.iter()) {
         assert!(
-            registry.contains(name),
+            crate::extended_tool(name).is_some(),
             "tool `{name}` should be registered"
         );
     }
@@ -168,10 +154,9 @@ fn test_total_codeindex_tool_count_is_ten() {
 
 #[test]
 fn test_no_existing_tool_removed_or_renamed() {
-    let registry = create_extended_registry();
     for name in EXISTING_TOOLS {
         assert!(
-            registry.contains(name),
+            crate::extended_tool(name).is_some(),
             "Existing tool `{name}` must not be removed or renamed (FR-006)",
         );
     }
@@ -181,10 +166,7 @@ fn test_no_existing_tool_removed_or_renamed() {
 
 #[test]
 fn test_existing_tool_search_has_query_parameter() {
-    let registry = create_extended_registry();
-    let tool = registry
-        .get("codeindex_search")
-        .expect("codeindex_search registered");
+    let tool = crate::extended_tool("codeindex_search").expect("codeindex_search registered");
     let schema: Value = tool.parameters_schema();
     let props = schema
         .get("properties")
@@ -198,10 +180,7 @@ fn test_existing_tool_search_has_query_parameter() {
 
 #[test]
 fn test_existing_tool_symbols_has_name_parameter() {
-    let registry = create_extended_registry();
-    let tool = registry
-        .get("codeindex_symbols")
-        .expect("codeindex_symbols registered");
+    let tool = crate::extended_tool("codeindex_symbols").expect("codeindex_symbols registered");
     let schema: Value = tool.parameters_schema();
     let props = schema
         .get("properties")
@@ -215,10 +194,8 @@ fn test_existing_tool_symbols_has_name_parameter() {
 
 #[test]
 fn test_existing_tool_references_has_symbol_parameter() {
-    let registry = create_extended_registry();
-    let tool = registry
-        .get("codeindex_references")
-        .expect("codeindex_references registered");
+    let tool =
+        crate::extended_tool("codeindex_references").expect("codeindex_references registered");
     let schema: Value = tool.parameters_schema();
     let props = schema
         .get("properties")
@@ -232,10 +209,8 @@ fn test_existing_tool_references_has_symbol_parameter() {
 
 #[test]
 fn test_existing_tool_dependencies_has_path_parameter() {
-    let registry = create_extended_registry();
-    let tool = registry
-        .get("codeindex_dependencies")
-        .expect("codeindex_dependencies registered");
+    let tool =
+        crate::extended_tool("codeindex_dependencies").expect("codeindex_dependencies registered");
     let schema: Value = tool.parameters_schema();
     let props = schema
         .get("properties")
@@ -249,10 +224,7 @@ fn test_existing_tool_dependencies_has_path_parameter() {
 
 #[test]
 fn test_existing_tool_status_has_no_required_parameters() {
-    let registry = create_extended_registry();
-    let tool = registry
-        .get("codeindex_status")
-        .expect("codeindex_status registered");
+    let tool = crate::extended_tool("codeindex_status").expect("codeindex_status registered");
     let schema: Value = tool.parameters_schema();
     // codeindex_status should not require any parameters.
     let required = schema.get("required").and_then(|r| r.as_array());
@@ -266,10 +238,7 @@ fn test_existing_tool_status_has_no_required_parameters() {
 
 #[test]
 fn test_existing_tool_reindex_has_no_required_parameters() {
-    let registry = create_extended_registry();
-    let tool = registry
-        .get("codeindex_reindex")
-        .expect("codeindex_reindex registered");
+    let tool = crate::extended_tool("codeindex_reindex").expect("codeindex_reindex registered");
     let schema: Value = tool.parameters_schema();
     let required = schema.get("required").and_then(|r| r.as_array());
     if let Some(req) = required {

@@ -595,3 +595,46 @@ async fn test_startup_notice_is_logged_against_its_own_session() {
     assert_eq!(entry.session_id.as_deref(), Some(a.as_str()));
     assert!(app.startup_notices.lock().expect("notices").is_empty());
 }
+
+/// UI-03: two `/websearch` runs that finish between polls are both shown, each
+/// in the session that ran it, with the status line naming the kind of run.
+#[tokio::test]
+async fn test_multisession_websearch_reports_land_in_their_own_sessions() {
+    let (mut app, a, b) = app_with_two_sessions().await;
+    {
+        let mut queue = app.websearch_test_result.lock().expect("queue");
+        queue.push(codemason_app_core::app::WebsearchReport {
+            origin_session: Some(a.clone()),
+            status: "websearch: engine test complete",
+            report: "engine table for A".to_string(),
+        });
+        queue.push(codemason_app_core::app::WebsearchReport {
+            origin_session: Some(b.clone()),
+            status: "websearch: search complete",
+            report: "search hits for B".to_string(),
+        });
+    }
+
+    app.poll_websearch_test_result();
+
+    let in_a = transcript(background(&app, &a));
+    let in_b = transcript(&app.session);
+    assert!(
+        in_a.contains("engine table for A"),
+        "A's report in A: {in_a}"
+    );
+    assert!(
+        !in_a.contains("search hits for B"),
+        "B's report not in A: {in_a}"
+    );
+    assert!(
+        in_b.contains("search hits for B"),
+        "B's report in B: {in_b}"
+    );
+    assert!(
+        !in_b.contains("engine table for A"),
+        "A's report not in B: {in_b}"
+    );
+    assert_eq!(app.status, "websearch: search complete");
+    assert!(app.websearch_test_result.lock().expect("queue").is_empty());
+}

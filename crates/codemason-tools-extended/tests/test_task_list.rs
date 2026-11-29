@@ -576,9 +576,8 @@ fn test_task_list_tool_permission_category() {
 /// `TaskList` should be registered in the extended registry.
 #[test]
 fn test_task_list_registered() {
-    let registry = codemason_tools_extended::create_extended_registry();
     assert!(
-        registry.contains("TaskList"),
+        crate::extended_tool("TaskList").is_some(),
         "TaskList should be registered"
     );
 }

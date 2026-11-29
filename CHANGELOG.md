@@ -57,6 +57,115 @@ Sessions pane, where typing to it sends that agent a direct message.
 - Fixed: a team leader spawned by a sub-agent (for example a finished swarm leader the user prompts again) is listed in the Sessions pane under its top-level session; before, its row was dropped because its direct parent was not a top-level session. After a restart, a running sub-agent whose parent has no row is listed under its nearest listed ancestor, found from the stored sessions. Tests: `test_sidebar_team_rows_leader_spawned_by_finished_subagent_listed`, `..._leader_spawned_by_running_subagent_listed`, `..._subagent_of_finished_parent_listed_after_restart`.
 - Fixed: a finished team leader stays listed in the Sessions pane. The recorded leaders (`team.leaders`) are no longer rewritten from the rows on screen, so a leader hidden while its parent is archived or filtered out keeps its record; and a finished leader whose record was already lost is found again from storage (a sub-agent session with teammate children, `Storage::list_leader_sessions`) and listed as `team-leader` with its session title. Tests: `test_sidebar_team_rows_finished_leader_without_record_found_from_teammates`, `..._leader_record_survives_parent_unlisted`.
 
+A deep-refactor train from a fresh audit
+(`docs/reports/deep-refactor-audit-2026-11-27.md`): defects first, then
+infrastructure, then behaviour-preserving refactors, with the test suite as
+the proof. Every test edit was a sanctioned, listed portability or
+fixture change, or one of the edits listed in advance for the last,
+structural batch. The report records each batch, its evidence and what stayed
+blocked.
+
+### Security
+
+- Security: webhook ingress (`POST /auto/{id}`) checks the automation's secret before its id, answers an unknown id with the same `401` as a wrong credential, and rate-limits per automation (`webhook:{id}`).
+- Security: the fetch and HTTP-request tools resolve DNS through `SsrfSafeResolver`, which drops private, loopback, CGNAT (`100.64/10`) and NAT64 (`64:ff9b::/96`) addresses. Trailing-dot hosts are normalised before the metadata check.
+- Security: one credential-prefix list (`codemason_types::sanitize::CREDENTIAL_PREFIXES`) for logs and telemetry. Telemetry now flags GitLab, Hugging Face, npm and `ghu_` tokens. Log redaction now masks `github_pat_`, `xoxs-`, `AIza`, `ya29.` and `jwt <token>`.
+- Security: archive extraction for `/plugins` and `/connectors` is shared (`codemason_surface::archive`). It refuses empty, absolute, `..`, backslash and drive/UNC-prefixed entry paths on every platform; plugins used to accept `C:/x` on Unix.
+- Security: a `git+` source with an unsafe subpath is refused by `/connectors` too. It used to derive a manifest URL for the whole repository.
+- Security: plugin `git` runs watch the clone size, pass `--template=`, and cap archive entries at 10,000. The webfetch length is capped at 10 MiB and its timeout at 300 s, and error bodies are read through capped readers.
+- Security: rooted paths are refused on Windows by `validate_relative_component`, the image placeholder (SEC-079) and `apply_patch`.
+- Security: LLM wire-trace files are written through the shared atomic writer (owner-only permissions on Unix).
+
+### Fixed
+
+- Fixed: six config sections (`stream`, `memory`, `storage`, `agent_perf`, `trigger`, `security_analyzer`) were never merged from the global or project file. `merge_inner` now names every `Config` field, so a new field cannot be forgotten without a compile error.
+- Fixed: `XDG_CONFIG_HOME`, `HOME` and `XDG_DATA_HOME` are honoured on every platform, Windows included.
+- Fixed: hooks, verification scripts and the OS-info probe run through one deadline-bounded child runner. It writes stdin on a thread, drains output, and kills the whole process tree on timeout. Hook environment values are capped at 64 KiB (16 KiB on Windows) with a `_TRUNCATED=1` marker. POSIX hook scripts run through the discovered Git Bash on Windows.
+- Fixed: the credential key is minted exactly once (CO-02), and snapshot files are restored atomically (CO-10).
+- Fixed: LLM streams: an Anthropic or Azure `event: error` frame ends the turn with its message. Parallel tool calls without an `index` stay separate (copilot, huggingface).
+- Fixed: tools:
+  - `bg` output lines are capped;
+  - glob keeps its root;
+  - `multi_edit` stages writes atomically and refuses read-only files;
+  - `rm` does not follow symlinks;
+  - clone directories are checked against the root;
+  - `git_status` parses porcelain v2 and decodes quoted paths;
+  - README fetch uses the raw `Accept` header.
+- Fixed: research: CRLF `RESEARCH.md` files keep their front matter, comparisons quote the right sentence after non-ASCII text, a five-digit number is no longer read as a year, and the open-access client's default timeout is 30 s, not zero.
+- Fixed: app:
+  - one provider's model list no longer hides another's spinner;
+  - `/init config` cannot overwrite a file another process just created;
+  - input history is written atomically;
+  - webhook runs execute in the server's project, not the launch directory.
+- Fixed: the project teams walk stops at the home folder, and team temp files are opened for write before they are synced.
+- Fixed: a live process is reported alive on Windows; Windows path, `npm` discovery and worktree path handling.
+- Fixed: the silent-error, unwrap, shared-guards and tool-rename gate scripts compare POSIX paths on Windows.
+- Fixed: `/websearch test` and `/websearch` searches queue their reports (`WebsearchReport`), so a second search no longer overwrites the first, and each report is shown in the session that ran it, not the one in focus (UI-03).
+- Fixed: `test_sessions_row_actions_gui` matches the repaint cause's file on Windows paths too.
+- Fixed: slash commands follow one mid-turn rule from every entry point (typed, palette, menu, ribbon, status chip): `/quit`, `/exit` and `/cancel` run at once, everything else queues for the turn boundary (UI-01). Ribbon, menu and chip commands used to run mid-turn, and typed `/quit` used to queue.
+- Fixed: the GUI context menu takes Up/Down/Enter/Esc. Every key used to close it first, so Enter on Copy as Markdown / Quote in reply went to the prompt.
+- Fixed: two open windows no longer overwrite each other's input history; a save that finds the file changed by another window appends its own new entries (UI-02).
+- Fixed (Windows): `/govcreate` no longer refuses a target folder inside the invoking root when the root is an 8.3 short-name path (`C:\Users\RUNNER~1\...`, a common `%TEMP%` form); the containment check compares against the root as given as well as its canonical form.
+- Fixed (Windows): the code index stores paths with `/` separators (`codemason_codeindex::scanner::index_key`), so `remove_file("src/server.rs")` and other forward-slash lookups match. An index built by an older Windows build keeps its backslash keys until the next full reindex.
+- Fixed (Windows): the docker and podman backends find `docker.exe` / `podman.exe` (`backend::detection::find_on_path`, shared with runtime detection); the backend's own lookup tried only the bare name, so a detected runtime was reported missing.
+- Fixed: `/bench run` no longer loses its progress lines: the runner cleared the progress event queue when a run ended, before the frontend drained it, so a short run showed no `Running ...` or per-case lines (`BenchProgressHandle::finish` clears only the snapshot).
+- Fixed (Windows): benchmark fixture execution is refused with a message naming Linux and macOS (`exec_guard::timeout_wrapper`) instead of every sample failing under `timeout.exe`; the harness needs GNU `timeout` and POSIX signals.
+- Fixed: a teammate spawned from a custom agent keeps that agent's pinned model instead of the lead's; an explicit teammate model still wins (AG-14).
+
+### Changed
+
+- Changed: `material::button::small_button` (24 pt, click-only, toggle-aware) replaces four plain-egui buttons. The status bar's "N need you" count is a Material badge.
+- Changed: comments and docs that described code that no longer exists (TUI references, a misplaced `#[must_use]`, the `/webapi` token redaction claim, and others) now match the code.
+- Changed: QUICKSTART's custom-agent example no longer claims an agent definition's `permissions` block tool calls; it says they shape the prompt and shows the `codemason.json` `agent.<name>.permission` form whose deny rules are enforced.
+- Changed: AGENTS.md gains section 5, "AI-Assisted SDLC Safeguards" (adapted from Google Cloud's AI-in-the-SDLC guide, with each conflict with existing rules resolved inline), and AGENTS-LANGUAGE.md gains its Rust side, "AI-Assisted Changes (Rust)": crate auditing and the checks to run on generated code.
+- Changed: performance: connectors and plugins extract archives from memory without a second copy or a temp file. The open-access client reuses one HTTP client.
+
+### Refactored
+
+- Refactored (behaviour unchanged, tests unchanged):
+  - `process_user_message` 1,830 -> 99 lines;
+  - `dispatch_key` 1,147 -> 28;
+  - `input::handle_key` 1,021 -> 48;
+  - `ResearchSession::run` 970 -> 123;
+  - `Storage::migrate` 670 -> 62;
+  - `merge_inner` 403 -> 241;
+  - `tool_input_summary` / `tool_result_summary` 1,105 / 673 -> 53 / 46;
+  - `slash_config` / `slash_codeindex` 460 / 427 -> 34 / 178;
+  - `async_main` 497 -> 162;
+  - `App::new` 469 -> 338;
+  - `handle_focused_event` 689 -> 646.
+- Refactored: one Anthropic Messages stream parser for Anthropic and Azure. One first-byte timeout helper (`send_within_first_byte_timeout`). `ModelRef` owns its three parse rules. The uncached path check wraps the cached one.
+
+### Security (owner decisions)
+
+- Security: the `deny` rules of a config `agent.<name>.permission` entry are enforced: a matching tool call is refused before any prompt, auto-approve or YOLO path (CO-19). `allow` and `ask` rules there still only shape the prompt, so a project file cannot widen the session policy.
+
+### Removed (structural batch)
+
+- Removed: `Config::save`, `Config::save_to_source` and `RuntimeFlag::persist_to_source` (CO-08). Nothing called them, and `save_to_source` could write global settings, secrets included, into the project file. Config writes go through `Config::set_source_value`.
+- Removed: the `ToolRegistry` types in `codemason-tools-core`, `codemason-tools-extended` and `codemason-tools-vcs` (TL-21). Their factories return `Vec<Arc<dyn Tool>>`; the agent's own `ToolRegistry` is unchanged.
+- Removed: the dead TUI mouse layer (UI-08/09): `MouseInput`, `MouseKind`, `MouseButton`, the mouse handler chain, the painted `Area` and `*_max_scroll` fields, and the sidebar drag state.
+- Removed: never-read `App` state (UI-10/11): the `*_content_lines` buffers, the skill caches, and the memory-stats refresh that counted database rows every 5 seconds.
+- Removed: the orchestrator's `leader`, `policy` and `transport` modules and `Coordinator::with_policy`, which nothing called (AG-20). The coordinator, registry and router stay; they serve `/orchestrator`.
+- Removed: the unreachable `pending_manager` branch of `team_create`, and `TeamStore::next_task_id` / `next_agent_id` (AG-09, AG-21).
+
+### Build and CI
+
+- CI: clippy and the Linux check run with `--all-targets`. The benchmark workflow no longer ends in `|| true`. The shared-guard and redaction suites stop running a third time.
+- CI: the env-isolation, shared-guards and VCS-duplication guards now cover the root package and the whole plugins crate.
+- Build: duplicate dev-dependencies are removed and literal versions use `workspace = true` (`Cargo.lock` unchanged).
+- CI: a `windows-test` job checks every target and runs the nextest suite on `windows-latest` (W-05).
+- Build: `.gitattributes` stores and checks out every text file with LF (`* text=auto eol=lf`), so `cargo fmt` no longer makes `git status` list unchanged files on Windows (I-02).
+- Build: `libc` is a Unix-only dependency of tools-core. Embedded skill data and the OpenAPI client stay LF under `core.autocrlf`.
+
+### Tests
+
+- Tests: every test binary redirects `XDG_CONFIG_HOME`, `HOME` and `XDG_DATA_HOME` to `target/temp/test-profile/` through a `ctor`, so a run never touches the real profile.
+- Tests: every workspace test target builds and passes on Windows except the known in-process races (W-15). The portability edits are listed per commit (`/tmp` -> `temp_dir()`, Unix-only gates, and similar).
+- Tests: the structural batch's test edits are the ones listed in advance in section 6a of the report: tests of deleted code are deleted, and tests that used a removed wrapper call its replacement. `test_multisession_websearch_reports_land_in_their_own_sessions` locks UI-03.
+- Tests: the first `windows-test` CI run found 22 failures (12 also failed on a local Windows machine). Portability edits: the bash tests spawn `bash_program()` (the Bash tool's Git Bash discovery) instead of a bare `bash`, which is the WSL stub on GitHub's runner; the fuzzy-cache test sets the directory mtime itself; one govcreate assertion compares canonical forms; the five bench tests that execute fixtures are Unix-only. New: `test_backend_find_on_path`, `test_bench_timeout_wrapper`.
+- Tests: new locking tests cover each fixed defect, for example `test_credential_prefixes`, `test_first_byte_timeout`, `test_surface_archive`, `test_hook_process_limits` and `test_merge_six_sections`.
+
 ## [1.0.186] - 2026-11-26
 
 The log, profile, tasks and memory panels are fixed tabs beside the sessions

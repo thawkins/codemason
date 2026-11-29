@@ -1,15 +1,13 @@
-//! Terminal-style key and mouse event builders for the app-core tests.
+//! Terminal-style key event builders for the app-core tests.
 //!
 //! Many app-core tests were written against the terminal frontend, which
 //! spoke crossterm's event types. They exercise app-core's frontend-neutral
-//! handlers ([`App::handle_key`], [`App::handle_mouse`],
-//! [`codemason_app_core::input::handle_key`]), so this module keeps their
-//! key-building vocabulary (`KeyEvent::new(KeyCode::Char('x'),
-//! KeyModifiers::CONTROL)`, `MouseEvent { kind: MouseEventKind::Down(..), .. }`)
-//! without a terminal dependency, and converts each event to the neutral
-//! [`KeyInput`] / [`MouseInput`] exactly as the terminal loop did: a key
-//! release is dropped, an unnamed key becomes [`Key::Other`], `SUPER` maps to
-//! `cmd`, and horizontal scroll has no neutral equivalent.
+//! handlers ([`App::handle_key`], [`codemason_app_core::input::handle_key`]),
+//! so this module keeps their key-building vocabulary
+//! (`KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)`) without a
+//! terminal dependency, and converts each event to the neutral [`KeyInput`]
+//! exactly as the terminal loop did: a key release is dropped, an unnamed key
+//! becomes [`Key::Other`], and `SUPER` maps to `cmd`.
 //!
 //! Depends only on `codemason-app-core`.
 
@@ -17,9 +15,7 @@
 
 use codemason_app_core::app::App;
 use codemason_app_core::input::InputAction;
-use codemason_app_core::input_event::{
-    Key, KeyInput, Modifiers, MouseButton as NeutralButton, MouseInput, MouseKind,
-};
+use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 
 /// A key code, as a terminal reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,51 +160,6 @@ impl From<KeyCode> for KeyEvent {
     }
 }
 
-/// A mouse button.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MouseButton {
-    /// Left button.
-    Left,
-    /// Right button.
-    Right,
-    /// Middle button.
-    Middle,
-}
-
-/// What a mouse event did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MouseEventKind {
-    /// Button pressed.
-    Down(MouseButton),
-    /// Button released.
-    Up(MouseButton),
-    /// Moved with a button held.
-    Drag(MouseButton),
-    /// Moved with no button held.
-    Moved,
-    /// Wheel down.
-    ScrollDown,
-    /// Wheel up.
-    ScrollUp,
-    /// Wheel left (no neutral equivalent).
-    ScrollLeft,
-    /// Wheel right (no neutral equivalent).
-    ScrollRight,
-}
-
-/// A mouse event at a cell position.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MouseEvent {
-    /// What happened.
-    pub kind: MouseEventKind,
-    /// Column of the pointer.
-    pub column: u16,
-    /// Row of the pointer.
-    pub row: u16,
-    /// The held modifiers.
-    pub modifiers: KeyModifiers,
-}
-
 /// Convert modifier flags into neutral [`Modifiers`] (`SUPER` is `cmd`).
 #[must_use]
 pub fn modifiers(m: KeyModifiers) -> Modifiers {
@@ -249,41 +200,11 @@ pub fn key_input(ev: KeyEvent) -> KeyInput {
     }
 }
 
-/// Convert a mouse event into a [`MouseInput`]; horizontal scroll yields
-/// `None`.
-#[must_use]
-pub fn mouse_input(ev: MouseEvent) -> Option<MouseInput> {
-    let button = |b: MouseButton| match b {
-        MouseButton::Left => NeutralButton::Left,
-        MouseButton::Right => NeutralButton::Right,
-        MouseButton::Middle => NeutralButton::Middle,
-    };
-    let kind = match ev.kind {
-        MouseEventKind::Down(b) => MouseKind::Down(button(b)),
-        MouseEventKind::Up(b) => MouseKind::Up(button(b)),
-        MouseEventKind::Drag(b) => MouseKind::Drag(button(b)),
-        MouseEventKind::Moved => MouseKind::Moved,
-        MouseEventKind::ScrollUp => MouseKind::ScrollUp,
-        MouseEventKind::ScrollDown => MouseKind::ScrollDown,
-        MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight => return None,
-    };
-    Some(MouseInput {
-        kind,
-        column: ev.column,
-        row: ev.row,
-        mods: modifiers(ev.modifiers),
-    })
-}
-
 /// Event-typed methods on [`App`], mirroring the frontend event loop.
 #[allow(async_fn_in_trait)]
 pub trait CrosstermAppExt {
     /// Feed a key event to [`App::handle_key`], ignoring releases.
     async fn handle_key_event(&mut self, key: KeyEvent);
-
-    /// Feed a mouse event to [`App::handle_mouse`]; horizontal scroll is
-    /// dropped.
-    fn handle_mouse_event(&mut self, event: MouseEvent);
 }
 
 impl CrosstermAppExt for App {
@@ -292,12 +213,6 @@ impl CrosstermAppExt for App {
             return;
         }
         self.handle_key(key_input(key)).await;
-    }
-
-    fn handle_mouse_event(&mut self, event: MouseEvent) {
-        if let Some(input) = mouse_input(event) {
-            self.handle_mouse(input);
-        }
     }
 }
 

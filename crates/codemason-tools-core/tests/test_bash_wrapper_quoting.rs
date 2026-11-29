@@ -161,7 +161,10 @@ pub use shim::{Tool, ToolContext, ToolOutput};
 
 // Now pull in the private source module so its wrapper builders and quoting
 // helpers are available to the tests.
+// Only the wrapper and quoting helpers are exercised here; the module's other
+// public items are covered through the crate itself.
 #[path = "../src/bash.rs"]
+#[allow(dead_code)]
 mod bash;
 
 use bash::{build_posix_wrapper, build_powershell_wrapper, ps_quote_single, sh_quote_single};
@@ -210,7 +213,7 @@ fn test_posix_wrapper_with_malicious_paths_is_syntax_valid() {
         let wrapper = build_posix_wrapper(&state, &script);
 
         // The wrapper must be parseable by bash without syntax errors.
-        let output = Command::new("bash")
+        let output = Command::new(bash::bash_program())
             .arg("-n")
             .arg("-c")
             .arg(&wrapper)
@@ -243,7 +246,7 @@ fn test_posix_wrapper_executes_with_malicious_path_names() {
             script.to_str().expect("script path"),
         );
 
-        let output = Command::new("bash")
+        let output = Command::new(bash::bash_program())
             .arg("-c")
             .arg(&wrapper)
             .output()
@@ -295,7 +298,7 @@ fn test_posix_wrapper_executes_harmless_command() {
         script.to_str().expect("script path"),
     );
 
-    let output = Command::new("bash")
+    let output = Command::new(bash::bash_program())
         .arg("-c")
         .arg(&wrapper)
         .output()
@@ -330,7 +333,7 @@ fn test_posix_wrapper_with_quoted_paths_executes_harmless_command() {
         script.to_str().expect("script path"),
     );
 
-    let output = Command::new("bash")
+    let output = Command::new(bash::bash_program())
         .arg("-c")
         .arg(&wrapper)
         .output()

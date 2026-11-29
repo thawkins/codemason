@@ -35,6 +35,24 @@ pub fn global_env_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Find a tool from `create_extended_registry()` by name (`None` when the
+/// factory does not produce it).
+pub fn extended_tool(name: &str) -> Option<std::sync::Arc<dyn codemason_tools_extended::Tool>> {
+    codemason_tools_extended::create_extended_registry()
+        .into_iter()
+        .find(|tool| tool.name() == name)
+}
+
+/// Names of every tool `create_extended_registry()` produces, sorted.
+pub fn extended_tool_names() -> Vec<String> {
+    let mut names: Vec<String> = codemason_tools_extended::create_extended_registry()
+        .iter()
+        .map(|tool| tool.name().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
 #[path = "test_archdoc_author_split.rs"]
 mod test_archdoc_author_split;
 
@@ -181,6 +199,8 @@ mod test_mf_security;
 
 #[path = "test_mf_security_notation.rs"]
 mod test_mf_security_notation;
+#[path = "test_mf_ssrf_gaps.rs"]
+mod test_mf_ssrf_gaps;
 
 #[path = "test_mf_serper.rs"]
 mod test_mf_serper;
@@ -277,3 +297,10 @@ mod test_tavily;
 
 #[path = "test_websearch.rs"]
 mod test_websearch;
+
+#[path = "test_webfetch_caps.rs"]
+mod test_webfetch_caps;
+
+/// Redirects the user-profile variables before any test runs.
+#[path = "../../../tests/common/profile_isolation.rs"]
+mod profile_isolation;

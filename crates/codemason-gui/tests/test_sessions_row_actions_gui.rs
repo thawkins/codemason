@@ -353,11 +353,12 @@ fn test_sessions_activity_gui_angle_turns_only_when_active() {
 
 /// Whether the last frame asked for a repaint from the Sessions pane.
 fn sessions_repaint(rig: &Rig) -> bool {
-    rig.harness
-        .ctx
-        .repaint_causes()
-        .iter()
-        .any(|cause| cause.file.ends_with("panels/sessions.rs"))
+    rig.harness.ctx.repaint_causes().iter().any(|cause| {
+        cause
+            .file
+            .replace('\\', "/")
+            .ends_with("panels/sessions.rs")
+    })
 }
 
 #[test]

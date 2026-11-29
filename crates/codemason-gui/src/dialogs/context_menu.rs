@@ -37,8 +37,8 @@
 //! before.
 //!
 //! Running an item is the one GUI step: the selection the items act on is
-//! the egui prompt editor's, which app-core does not see (its own
-//! `execute_context_action` reads the terminal's cell selection). So Enter
+//! the egui prompt editor's, which app-core does not see (its
+//! `execute_context_action` leaves Copy and Cut to the frontend). So Enter
 //! ([`prepare`] takes it before the router) or a click closes the menu
 //! through app-core (Esc) and queues the item; the next frame, before the
 //! prompt reads input, [`apply_pending`] puts back the prompt's selection

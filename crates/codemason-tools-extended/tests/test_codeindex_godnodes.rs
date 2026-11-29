@@ -38,18 +38,15 @@ fn test_tool_parameters_schema_has_optional_n() {
 
 #[test]
 fn test_godnodes_tool_registered_in_extended_registry() {
-    let registry = codemason_tools_extended::create_extended_registry();
     assert!(
-        registry.contains("codeindex_godnodes"),
+        crate::extended_tool("codeindex_godnodes").is_some(),
         "codeindex_godnodes should be registered in the extended registry",
     );
 }
 
 #[test]
 fn test_godnodes_tool_registered_with_correct_permission_category() {
-    let registry = codemason_tools_extended::create_extended_registry();
-    let tool = registry
-        .get("codeindex_godnodes")
+    let tool = crate::extended_tool("codeindex_godnodes")
         .expect("codeindex_godnodes should be registered");
     assert_eq!(tool.permission_category(), "codeindex:read");
 }

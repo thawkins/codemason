@@ -10,7 +10,6 @@
 //! target opts back in explicitly (env mutation is contained to the test).
 #![allow(unsafe_code)]
 use crate::term_events::CrosstermAppExt;
-use codemason_app_core::geometry::Area;
 use std::fs;
 use std::sync::{Arc, MutexGuard};
 
@@ -445,7 +444,10 @@ async fn test_slash_exit_stops_app() {
 // -- /system ---------------------------------------------------------
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn test_slash_system_sets_prompt() {
+    // `make_app` reads the cwd and config environment: hold them stable.
+    let _env = crate::global_env_lock();
     let mut app = make_app();
     app.execute_slash_command("/system You are a pirate. Respond in pirate speak.")
         .await;
@@ -1880,31 +1882,13 @@ fn test_paste_text_replaces_keyboard_selection() {
     assert!(app.session.kb_select_anchor.is_none());
 }
 
-#[test]
-fn test_paste_text_replaces_mouse_selection() {
-    use codemason_app_core::app::{SelectionPane, TextSelection};
-
-    let mut app = make_app();
-    app.session.input = "hello world".to_string();
-    app.session.input_cursor = 0;
-    app.session.kb_select_anchor = None;
-    app.input_area = Area::new(0, 0, 12, 10);
-    app.text_selection = Some(TextSelection {
-        pane: SelectionPane::Input,
-        anchor: (2, 1),
-        endpoint: (8, 1),
-    });
-
-    app.handle_paste_text("pasted");
-
-    assert_eq!(app.session.input, "pastedworld");
-    assert!(app.text_selection.is_none());
-}
-
 // -- unknown command -------------------------------------------------
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn test_slash_unknown_command_shows_error() {
+    // `make_app` reads the cwd and config environment: hold them stable.
+    let _env = crate::global_env_lock();
     let mut app = make_app();
     app.execute_slash_command("/foobar").await;
 
@@ -2475,7 +2459,6 @@ async fn test_slash_browse_refresh_updates_cache_metadata() {
     let mut app = make_app();
     app.project_files_cache = None;
     app.project_files_cache_cwd = None;
-    app.project_files_cache_refreshed_at = None;
     app.project_files_cache_count = 0;
 
     app.execute_slash_command("/browse_refresh").await;
@@ -2491,10 +2474,6 @@ async fn test_slash_browse_refresh_updates_cache_metadata() {
     assert!(
         app.project_files_cache_cwd.is_some(),
         "cache cwd should be set"
-    );
-    assert!(
-        app.project_files_cache_refreshed_at.is_some(),
-        "cache timestamp should be set"
     );
     assert_eq!(
         app.project_files_cache_count,
@@ -2699,7 +2678,6 @@ async fn test_output_view_paging_shortcuts() {
 async fn test_output_view_escape_closes_overlay() {
     let mut app = make_app();
     app.session.selected_agent_session_id = Some("s1".to_string());
-    app.selected_agent_index = Some(1);
     app.output_view = Some(OutputViewState {
         target: OutputViewTarget::TeamMember {
             team_name: "alpha".to_string(),
@@ -2722,7 +2700,6 @@ async fn test_output_view_escape_closes_overlay() {
         .await;
     assert!(app.output_view.is_none());
     assert!(app.session.selected_agent_session_id.is_none());
-    assert!(app.selected_agent_index.is_none());
 }
 
 #[tokio::test]

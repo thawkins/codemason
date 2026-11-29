@@ -7,9 +7,7 @@
 //! selector that silently hides its tail (the regression this guards) fails on
 //! what the user actually sees.
 //!
-//! They also pin the wheel path: a notch over the open dialog steps the cursor
-//! through the same handler the keyboard uses, and a notch outside it is
-//! swallowed so nothing behind the modal scrolls.
+//! They also pin that a wheel notch over the success card never dismisses it.
 //!
 //! Ported to codemason-gui when the terminal UI was removed: these tests of
 //! the original `crates/codemason-tui/tests/test_setup_selector_scroll.rs` check App state that
@@ -18,76 +16,16 @@
 //! `crate::frame::publish`, which draws the GUI panels the App shows;
 //! assertions that read the drawn terminal frame were dropped with it.
 
-use crate::term_events::CrosstermAppExt;
-use crate::term_events::{KeyModifiers, MouseEvent, MouseEventKind};
 use codemason_app_core::app::App;
-use codemason_app_core::app::{ModelPickerEntry, ProviderSetupStep};
-use codemason_types::{ThinkingConfig, ThinkingLevel};
+use codemason_app_core::app::ProviderSetupStep;
 
 #[path = "../../codemason-app-core/tests/support/mod.rs"]
 mod support;
-
-fn entry(id: &str, name: &str) -> ModelPickerEntry {
-    ModelPickerEntry {
-        provider_id: "anthropic".to_string(),
-        id: id.to_string(),
-        name: name.to_string(),
-        context_window: 200_000,
-        max_output: Some(64_000),
-        cost_input: 3.0,
-        cost_output: 15.0,
-        reasoning: true,
-        vision: true,
-        tool_use: true,
-        thinking_levels: vec![
-            ThinkingLevel::Auto,
-            ThinkingLevel::Off,
-            ThinkingLevel::Low,
-            ThinkingLevel::Medium,
-            ThinkingLevel::High,
-        ],
-        thinking_config: Some(ThinkingConfig::new(ThinkingLevel::Auto)),
-        cost_tier: "Premium".to_string(),
-        cost_multiplier: "1x".to_string(),
-    }
-}
 
 /// `painted` without its terminal draw: the setup it performs, then
 /// a GUI frame (`crate::frame::publish`).
 fn painted_effects(app: &mut App, _width: u16, _height: u16) {
     crate::frame::publish(app);
-}
-
-fn wheel(kind: MouseEventKind, col: u16, row: u16) -> MouseEvent {
-    MouseEvent {
-        kind,
-        column: col,
-        row,
-        modifiers: KeyModifiers::empty(),
-    }
-}
-
-#[test]
-fn test_wheel_outside_the_setup_dialog_never_scrolls_the_chat() {
-    let mut app = support::make_app();
-    app.provider_setup = Some(ProviderSetupStep::SelectModel {
-        provider_id: "anthropic".to_string(),
-        provider_name: "Anthropic".to_string(),
-        models: vec![entry("a", "Model A"), entry("b", "Model B")],
-        selected: 0,
-    });
-    painted_effects(&mut app, 120, 40);
-    let before = app.session.scroll_offset;
-
-    app.handle_mouse_event(wheel(MouseEventKind::ScrollDown, 0, 0));
-    assert_eq!(
-        app.session.scroll_offset, before,
-        "the modal swallows a wheel outside it, so the transcript must not move"
-    );
-    match app.provider_setup.as_ref().expect("picker still open") {
-        ProviderSetupStep::SelectModel { selected, .. } => assert_eq!(*selected, 0),
-        other => panic!("expected SelectModel, got {other:?}"),
-    }
 }
 
 #[test]

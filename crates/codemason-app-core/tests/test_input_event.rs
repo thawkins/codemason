@@ -1,8 +1,6 @@
 //! Tests for `codemason_app_core::input_event`.
 
-use codemason_app_core::input_event::{
-    Key, KeyInput, Modifiers, MouseButton, MouseInput, MouseKind,
-};
+use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 
 #[test]
 fn test_modifiers_default_all_false() {
@@ -43,27 +41,4 @@ fn test_modifiers_consts_and_contains() {
             ..Modifiers::default()
         }
     );
-}
-
-#[test]
-fn test_mouse_input_fields_and_equality() {
-    let down = MouseInput {
-        kind: MouseKind::Down(MouseButton::Left),
-        column: 3,
-        row: 7,
-        mods: Modifiers::default(),
-    };
-    let drag = MouseInput {
-        kind: MouseKind::Drag(MouseButton::Left),
-        ..down
-    };
-    assert_eq!(down.column, 3);
-    assert_eq!(down.row, 7);
-    assert_ne!(down, drag);
-    assert_ne!(
-        MouseKind::Up(MouseButton::Right),
-        MouseKind::Up(MouseButton::Middle)
-    );
-    assert_ne!(MouseKind::ScrollUp, MouseKind::ScrollDown);
-    assert_ne!(MouseKind::Moved, MouseKind::ScrollUp);
 }

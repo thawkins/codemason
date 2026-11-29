@@ -24,7 +24,6 @@ impl App {
         }
         self.output_view = None;
         self.session.selected_agent_session_id = None;
-        self.selected_agent_index = None;
     }
 
     /// Open the yes/no confirmation dialog for a destructive row action

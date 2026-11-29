@@ -53,10 +53,8 @@ fn test_cursor_pos_matches_the_painted_counter_prefix() {
 
     // The cursor column must land immediately after the last painted text
     // cell, so the character before it is the final input character.
-    let area = app.input_area;
-    let (row, col) = app.session.input_render_cache.cursor_pos;
+    let (row, _col) = app.session.input_render_cache.cursor_pos;
     assert_eq!(row, 0);
-    let _cursor_screen_col = area.x + 1 + col as u16;
 }
 
 // ---------------------------------------------------------------------------
