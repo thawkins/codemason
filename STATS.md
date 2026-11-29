@@ -14,6 +14,19 @@
 > template and clipboard suites pass; `codemason-gui` runs **682**; clippy is
 > clean for both crates with `--all-targets`, and so is `cargo fmt --check`.
 
+> **Auto-fix panel (unreleased).** No crate is added or removed. app-core gains
+> `autofix_panel.rs` (413 lines: the pure `autofix_view` over
+> `Storage::autofix_bindings` and `WatcherHeartbeat`) and
+> `App::set_autofix_panel_shown` / `App::refresh_autofix_panel` (a 2 s paced
+> re-read from housekeeping); the GUI gains `panels/autofix.rs` (197 lines), the
+> `PaneId::Autofix` pane and `Icon::Autofix` (`autorenew`, the font re-subset to
+> 52 glyphs). app-core gains `test_autofix_panel` (12 tests); gui gains 3
+> assertions across `test_dock`, `test_menu` and `test_panels`. Over `main`: 27
+> files changed, 255 insertions, 36 deletions. `codemason-app-core` runs
+> **3,508** tests and `codemason-gui` **679**, all passing; `cargo fmt --check`,
+> `cargo check --workspace --all-targets` and clippy for the two crates are
+> clean.
+
 > **Per-entry delete on the queued list (unreleased).** No crate or file is
 > added. Each queued entry listed above the GUI prompt gains a delete button;
 > `panels/queue.rs` gains `queue_entry_row` and `delete_entry_label` (+60/-13

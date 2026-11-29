@@ -37,7 +37,13 @@ pub const APP_NAME: &str = "codemason";
 pub const ABOUT_COMMAND: &str = "app.about";
 
 /// The panel-toggle commands of the keymap, in the View menu's order.
-const PANEL_COMMANDS: [&str; 4] = ["panel.log", "panel.profile", "panel.tasks", "panel.memory"];
+const PANEL_COMMANDS: [&str; 5] = [
+    "panel.log",
+    "panel.profile",
+    "panel.tasks",
+    "panel.memory",
+    "panel.autofix",
+];
 
 /// What a menu command runs in the App.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

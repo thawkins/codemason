@@ -2346,6 +2346,7 @@ Notes:
 | `Alt+I` (macOS `Cmd+Shift+I`) | Toggle the TASKS pane |
 | `Alt+M` (macOS `Cmd+Shift+M`) | Toggle the Memory pane |
 | `Alt+C` | Bring the pinned Context tab (what the next request sends to the model) to the front, or give the front back to Sessions |
+| `Alt+X` | Bring the pinned Auto-fix tab (the PR/MRs Auto-fix watches, with the watcher's own state) to the front, or give the front back to Sessions |
 | `Alt+Q` (macOS `Cmd+Alt+Q`) | Open the queue-control menu (`Next` / `Stop`/`Resume` / `Clear` / `Show`) |
 | `Alt+S` | Show/focus/hide the session sidebar |
 | `Ctrl+N` | New session |

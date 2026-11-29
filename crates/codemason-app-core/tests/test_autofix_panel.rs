@@ -1,0 +1,265 @@
+//! The Auto-fix panel's view (`codemason_app_core::autofix_panel`): which
+//! requests are listed, how they are ordered, and what the watcher section
+//! reports. The pure builder is exercised with hand-made bindings, so no
+//! database or network is involved; one test reads a real `App`'s stored view
+//! to prove the panel is emptied and refilled through `App` alone.
+
+use chrono::{Duration, TimeZone, Utc};
+use codemason_agent::autofix::WatcherHeartbeat;
+use codemason_agent::project::RemoteKind;
+use codemason_app_core::app::App;
+use codemason_app_core::autofix_panel::{
+    AutofixMode, AutofixWatcherView, autofix_view, is_watched, request_label,
+};
+use codemason_storage::{AutofixBinding, AutofixState, SessionRequest};
+
+#[path = "support/mod.rs"]
+mod support;
+
+/// A binding numbered `number` on a GitHub or GitLab forge, open, Auto-fix
+/// on and not paused.
+fn binding(number: u64, forge: RemoteKind) -> AutofixBinding {
+    let (name, host, sigil_branch) = match forge {
+        RemoteKind::GitHub => ("github", "github.com", "gh"),
+        RemoteKind::GitLab => ("gitlab", "gitlab.example.com", "gl"),
+    };
+    AutofixBinding {
+        request: SessionRequest {
+            session_id: format!("session-{number}"),
+            forge: name.to_string(),
+            host: host.to_string(),
+            repo: "owner/repo".to_string(),
+            number,
+            title: format!("Fix {number}"),
+            web_url: format!("https://{host}/owner/repo/pull/{number}"),
+            head_branch: format!("fix/{sigil_branch}"),
+            state: "open".to_string(),
+        },
+        state: AutofixState {
+            enabled: true,
+            paused: false,
+            head_sha: Some("0123456789abcdef".to_string()),
+            last_polled_at: Some("2026-05-05T10:00:00Z".to_string()),
+            last_trigger: None,
+        },
+        archived: false,
+        session_title: format!("Session {number}"),
+    }
+}
+
+/// `binding` with Auto-fix paused after too many attempts.
+fn paused(binding: AutofixBinding) -> AutofixBinding {
+    AutofixBinding {
+        state: AutofixState {
+            paused: true,
+            ..binding.state
+        },
+        ..binding
+    }
+}
+
+/// `binding` with Auto-fix turned off.
+fn off(binding: AutofixBinding) -> AutofixBinding {
+    AutofixBinding {
+        state: AutofixState {
+            enabled: false,
+            ..binding.state
+        },
+        ..binding
+    }
+}
+
+/// A live heartbeat for the given tick.
+fn heartbeat(now: chrono::DateTime<Utc>) -> WatcherHeartbeat {
+    WatcherHeartbeat {
+        pid: 4242,
+        started_at: (now - Duration::minutes(10)).to_rfc3339(),
+        last_tick_at: now.to_rfc3339(),
+        poll_secs: 60,
+        max_attempts: 3,
+        watched: 2,
+        triggered: 1,
+        problems: Vec::new(),
+    }
+}
+
+/// The `now` the tests build at.
+fn now() -> chrono::DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 5, 5, 10, 1, 0)
+        .single()
+        .expect("a valid instant")
+}
+
+#[test]
+fn test_autofix_panel_lists_only_engaged_requests() {
+    // An `off` binding is not watched at all, so it is left out; a paused one
+    // is still a request Auto-fix is engaged with and stays listed.
+    let view = autofix_view(
+        vec![
+            binding(1, RemoteKind::GitHub),
+            paused(binding(2, RemoteKind::GitLab)),
+            off(binding(3, RemoteKind::GitHub)),
+        ],
+        None,
+        now(),
+        |_, _| 0,
+    );
+    assert_eq!(view.rows.len(), 2);
+    assert_eq!(view.rows[0].label, "PR #1", "watching first");
+    assert_eq!(view.rows[1].label, "MR !2", "paused second");
+    assert_eq!(view.watched_count, 1);
+    assert_eq!(view.paused_count, 1);
+    assert_eq!(view.counts(), "1 watched, 1 paused");
+}
+
+#[test]
+fn test_autofix_panel_row_reports_its_engagement() {
+    let view = autofix_view(
+        vec![paused(binding(9, RemoteKind::GitLab))],
+        None,
+        now(),
+        |_, _| 0,
+    );
+    let row = &view.rows[0];
+    assert_eq!(row.mode, AutofixMode::Paused);
+    assert_eq!(row.mode.label(), "paused");
+    assert!(!row.watched, "a paused request is not polled");
+    assert!(!is_watched(&paused(binding(9, RemoteKind::GitLab))));
+    assert_eq!(row.headline(), "MR !9 - Fix 9");
+    assert_eq!(
+        row.details(),
+        "gitlab.example.com/owner/repo - fix/gl",
+        "the repo, the branch and no wake-up yet"
+    );
+}
+
+#[test]
+fn test_autofix_panel_orders_watching_then_paused_then_archived() {
+    let archived = AutofixBinding {
+        archived: true,
+        ..binding(4, RemoteKind::GitHub)
+    };
+    let view = autofix_view(
+        vec![
+            archived,
+            paused(binding(3, RemoteKind::GitHub)),
+            binding(2, RemoteKind::GitHub),
+            binding(1, RemoteKind::GitLab),
+        ],
+        None,
+        now(),
+        |_, _| 0,
+    );
+    let labels: Vec<&str> = view.rows.iter().map(|row| row.label.as_str()).collect();
+    // Watching first (by label), then the archived one Auto-fix is still
+    // turned on for - it is not polled - and the paused one last.
+    assert_eq!(labels, ["MR !1", "PR #2", "PR #4", "PR #3"]);
+    let archived_row = &view.rows[2];
+    assert!(archived_row.archived);
+    assert!(!archived_row.watched, "an archived session is not polled");
+    assert_eq!(archived_row.mode, AutofixMode::On, "Auto-fix is still on");
+    assert_eq!(
+        archived_row.details().split(" - ").nth(2),
+        Some("session archived")
+    );
+    assert_eq!(view.watched_count, 2);
+}
+
+#[test]
+fn test_autofix_panel_counts_only_the_wake_ups_that_fired() {
+    let view = autofix_view(
+        vec![binding(7, RemoteKind::GitHub)],
+        None,
+        now(),
+        |_, kind| if kind == "ci" { 2 } else { 0 },
+    );
+    assert_eq!(
+        view.rows[0].attempts,
+        [("ci", 2), ("conflict", 0), ("review", 0)]
+    );
+    assert_eq!(view.rows[0].attempts_text(), "ci 2");
+}
+
+#[test]
+fn test_autofix_panel_labels_a_gitlab_request_with_its_own_noun() {
+    let gitlab = request_label(&binding(5, RemoteKind::GitLab));
+    assert_eq!(gitlab, "MR !5");
+    let github = request_label(&binding(12, RemoteKind::GitHub));
+    assert_eq!(github, "PR #12");
+    let mut unknown = binding(3, RemoteKind::GitHub);
+    unknown.request.forge = "unknown".to_string();
+    assert_eq!(request_label(&unknown), "request #3");
+}
+
+#[test]
+fn test_autofix_panel_reports_a_never_started_watcher() {
+    let view = autofix_view(Vec::new(), None, now(), |_, _| 0);
+    assert_eq!(view.watcher.state(), "never_started");
+    assert_eq!(view.watcher.summary(), "Watcher never started");
+    assert_eq!(view.counts(), "Nothing watched");
+}
+
+#[test]
+fn test_autofix_panel_reports_a_live_watcher() {
+    let beat = heartbeat(now());
+    let view = autofix_view(Vec::new(), Some(&beat), now(), |_, _| 0);
+    assert!(view.watcher.running);
+    assert_eq!(view.watcher.state(), "running");
+    let summary = view.watcher.summary();
+    assert!(summary.contains("every 60s"), "{summary}");
+    assert!(summary.contains("pauses after 3"), "{summary}");
+    assert!(summary.contains("2 watched, 1 triggered"), "{summary}");
+}
+
+#[test]
+fn test_autofix_panel_reports_a_stopped_watcher() {
+    // Older than two poll intervals: the process that wrote it is gone.
+    let beat = heartbeat(now() - Duration::minutes(5));
+    let view = autofix_view(Vec::new(), Some(&beat), now(), |_, _| 0);
+    assert!(!view.watcher.running);
+    assert_eq!(view.watcher.state(), "stopped");
+}
+
+#[test]
+fn test_autofix_panel_lists_the_watcher_problems() {
+    let mut beat = heartbeat(now());
+    beat.problems = vec!["github.com: no credentials".to_string()];
+    let view = autofix_view(Vec::new(), Some(&beat), now(), |_, _| 0);
+    assert_eq!(view.watcher.problems.len(), 1);
+    let lines = view.text_lines();
+    assert_eq!(lines[0], view.watcher.summary());
+    assert_eq!(lines[2], "problem: github.com: no credentials");
+}
+
+#[test]
+fn test_autofix_panel_view_is_empty_until_the_panel_is_shown() {
+    // The panel's stored view is what the frame draws, and app-core only
+    // fills it while the panel is shown.
+    let mut app = support::make_app();
+    assert_eq!(app.autofix_panel.rows.len(), 0);
+    assert!(!app.show_autofix_panel);
+    app.refresh_autofix_panel();
+    assert_eq!(app.autofix_panel.rows.len(), 0);
+
+    app.set_autofix_panel_shown(true);
+    assert!(app.show_autofix_panel);
+    assert_eq!(app.autofix_panel.counts(), "Nothing watched");
+    app.set_autofix_panel_shown(false);
+    assert!(!app.show_autofix_panel);
+}
+
+#[test]
+fn test_autofix_watcher_view_defaults_to_never_started() {
+    let view = AutofixWatcherView::default();
+    assert_eq!(view.state(), "never_started");
+    assert_eq!(view.summary(), "Watcher never started");
+}
+
+#[test]
+fn test_autofix_panel_helpers_are_reachable_from_the_app_module() {
+    // `App` stores the view, so the type must be nameable from the app crate
+    // path the GUI uses.
+    let mut app: App = support::make_app();
+    app.autofix_panel = autofix_view(Vec::new(), None, now(), |_, _| 0);
+    assert_eq!(app.autofix_panel.text_lines()[0], "Watcher never started");
+}

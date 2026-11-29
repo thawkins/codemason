@@ -1,8 +1,8 @@
-//! Esc stops a running agent turn, and Alt+X no longer does anything.
+//! Esc stops a running agent turn, and Alt+X toggles the Auto-fix panel.
 //!
 //! Alt+X used to open a stop-agent confirmation dialog; it was removed
 //! because Esc already halts the turn (sets the turn cancel flag) with no
-//! dialog in between.
+//! dialog in between, and the chord now belongs to the Auto-fix panel.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
