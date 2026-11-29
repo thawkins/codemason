@@ -296,6 +296,7 @@ fn drain_terminated(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<Eve
 /// further stage (no second request), and the event is published once.
 #[tokio::test]
 async fn test_goal_achieved_stops_loop_after_single_request() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured) = make_processor(event_bus.clone(), Vec::new())?;
@@ -360,6 +361,7 @@ async fn test_goal_achieved_stops_loop_after_single_request() -> Result<()> {
 /// with `budget_exhausted` BEFORE the next LLM request.
 #[tokio::test]
 async fn test_step_budget_stops_before_next_request() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     // Every call answers with a tool call, so the loop can only end via the
@@ -425,6 +427,7 @@ async fn test_step_budget_stops_before_next_request() -> Result<()> {
 /// until the token gate fires at the top of the next iteration.
 #[tokio::test]
 async fn test_token_budget_stops_before_next_request() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     // Every call answers with a tool call + heavy usage (600 in + 400 out).
@@ -479,6 +482,7 @@ async fn test_token_budget_stops_before_next_request() -> Result<()> {
 /// itself carries no budget.
 #[tokio::test]
 async fn test_config_default_step_budget_stops_loop() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let loop_config = LoopConfig {
@@ -542,6 +546,7 @@ async fn test_config_default_step_budget_stops_loop() -> Result<()> {
 /// breaches it and the second request is never sent.
 #[tokio::test]
 async fn test_config_cost_limit_stops_loop() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let loop_config = LoopConfig {
@@ -605,6 +610,7 @@ async fn test_config_cost_limit_stops_loop() -> Result<()> {
 /// of 2, so the loop runs four iterations before stopping.
 #[tokio::test]
 async fn test_explicit_spec_budget_wins_over_config_default() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let loop_config = LoopConfig {

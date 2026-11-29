@@ -205,6 +205,7 @@ fn first_system(captured: &Arc<Mutex<Vec<ChatRequest>>>) -> String {
 /// structured component.
 #[tokio::test]
 async fn test_goal_loop_composes_structured_goal_into_system_prompt() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let (processor, working_dir, captured, _dir_guard) = make_processor()?;
     let session = processor
         .session_manager
@@ -263,6 +264,7 @@ async fn test_goal_loop_composes_structured_goal_into_system_prompt() -> Result<
 /// config-default budget.
 #[tokio::test]
 async fn test_minimal_spec_renders_success_state_and_default_budget() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let (processor, working_dir, captured, _dir_guard) = make_processor()?;
     let session = processor
         .session_manager
@@ -298,6 +300,7 @@ async fn test_minimal_spec_renders_success_state_and_default_budget() -> Result<
 /// section.
 #[tokio::test]
 async fn test_plain_chat_turn_has_no_goal_section() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let (processor, working_dir, captured, _dir_guard) = make_processor()?;
     let session = processor
         .session_manager

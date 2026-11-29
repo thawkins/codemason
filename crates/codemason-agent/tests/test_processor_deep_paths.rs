@@ -378,6 +378,7 @@ fn seed_long_history(storage: &Storage, session_id: &str) {
 /// `max_steps <= 1` branch) and no `ToolsSent` event.
 #[tokio::test]
 async fn test_max_steps_one_sends_no_tools() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) =
@@ -413,6 +414,7 @@ async fn test_max_steps_one_sends_no_tools() -> Result<()> {
 /// iteration trips the `step > max_steps` guard and publishes `AgentError`.
 #[tokio::test]
 async fn test_max_steps_one_reached_maximum_steps_error() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -463,6 +465,7 @@ async fn test_max_steps_one_reached_maximum_steps_error() -> Result<()> {
 /// active loop the failure terminates it with status `error`.
 #[tokio::test]
 async fn test_provider_not_found_fails_turn_and_loop() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -545,6 +548,7 @@ async fn test_announce_instruction_files_no_instruction_files() -> Result<()> {
 /// four LLM requests before the turn finally ends.
 #[tokio::test]
 async fn test_blocking_stop_hook_feeds_guidance_back() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let config: CodemasonConfig = serde_json::from_value(serde_json::json!({
@@ -615,6 +619,7 @@ async fn test_blocking_stop_hook_feeds_guidance_back() -> Result<()> {
 /// not rewritten by this path.
 #[tokio::test]
 async fn test_spec_task_auto_completed_after_spec_dir_write() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     use codemason_specs::{SpecIo, SpecManager};
 
     let event_bus = Arc::new(EventBus::new(4096));
@@ -694,6 +699,7 @@ async fn test_spec_task_auto_completed_after_spec_dir_write() -> Result<()> {
 /// untouched - a frontmatter-less SPEC.md stays frontmatter-less.
 #[tokio::test]
 async fn test_spec_task_not_completed_for_unrelated_write() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     use codemason_specs::{SpecIo, SpecManager};
 
     let event_bus = Arc::new(EventBus::new(4096));
@@ -764,6 +770,7 @@ async fn test_spec_task_not_completed_for_unrelated_write() -> Result<()> {
 /// attempt succeeds.
 #[tokio::test]
 async fn test_pre_stream_transient_error_retries_and_succeeds() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -808,6 +815,7 @@ async fn test_pre_stream_transient_error_retries_and_succeeds() -> Result<()> {
 /// without retrying.
 #[tokio::test]
 async fn test_pre_stream_permanent_error_no_retry() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -856,6 +864,7 @@ async fn test_pre_stream_permanent_error_no_retry() -> Result<()> {
 /// the guard surfaces a corrective observation and the loop continues.
 #[tokio::test]
 async fn test_tool_repeat_guard_prompts_and_user_denies() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     use codemason_agent::permission::PermissionDecision;
 
     let event_bus = Arc::new(EventBus::new(4096));
@@ -944,6 +953,7 @@ async fn test_tool_repeat_guard_prompts_and_user_denies() -> Result<()> {
 /// loop then continues to the text step and the turn completes normally.
 #[tokio::test]
 async fn test_tool_error_observation_recorded_and_recovers() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -1001,6 +1011,7 @@ async fn test_tool_error_observation_recorded_and_recovers() -> Result<()> {
 /// "response may be incomplete" notice.
 #[tokio::test]
 async fn test_silent_end_of_stream_truncation_notice() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir) = make_plain(
@@ -1052,6 +1063,7 @@ async fn test_silent_end_of_stream_truncation_notice() -> Result<()> {
 /// overflow path covered by `test_compaction_integration.rs`.
 #[tokio::test]
 async fn test_pre_stream_overflow_error_compacts_and_retries() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     // `compaction.auto = false` so the pre-send path is skipped and the
     // emergency overflow path is exercised in isolation (FR-008).
     let config: CodemasonConfig =

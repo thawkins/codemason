@@ -238,6 +238,7 @@ fn make_processor(
 /// the narration fragment.
 #[tokio::test]
 async fn test_subagent_narration_nudge_produces_findings() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, call_count, _captured) = make_processor(event_bus.clone());
     let session_manager = processor.session_manager.clone();
@@ -297,6 +298,7 @@ async fn test_subagent_narration_nudge_produces_findings() {
 /// feed it the continue nudge so the turn keeps going instead of ending.
 #[tokio::test]
 async fn test_primary_agent_announced_step_gets_stall_nudge() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     // Large enough that no notice is dropped by broadcast lag.
     let event_bus = Arc::new(EventBus::new(4096));
     let mut events = event_bus.subscribe();

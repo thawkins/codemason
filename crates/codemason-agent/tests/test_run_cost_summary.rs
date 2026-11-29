@@ -195,6 +195,7 @@ fn make_processor(event_bus: Arc<EventBus>) -> (SessionProcessor, std::path::Pat
 
 #[tokio::test]
 async fn test_process_message_publishes_run_cost_summary() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir) = make_processor(event_bus.clone());

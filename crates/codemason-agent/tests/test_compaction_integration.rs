@@ -140,6 +140,7 @@ fn seed_long_history(storage: &Storage, session_id: &str) {
 
 #[tokio::test]
 async fn test_pre_send_compaction_fires_and_persists_compaction_message() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let captured_requests = Arc::new(Mutex::new(Vec::new()));
     let mut provider_registry = ProviderRegistry::new();
     provider_registry.register(Box::new(CompactionMockProvider {
@@ -348,6 +349,7 @@ async fn test_pre_send_compaction_fires_and_persists_compaction_message() {
 
 #[tokio::test]
 async fn test_pre_send_compaction_skipped_when_auto_disabled() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     // When `compaction.auto` is false, the pre-send path must not run even if
     // the estimate exceeds the threshold (FR-008). We verify by loading a
     // config with auto disabled. The processor loads config from disk via
@@ -594,6 +596,7 @@ impl Provider for OverflowMockProvider {
 
 #[tokio::test]
 async fn test_emergency_overflow_compaction_retries_once() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let captured_requests = Arc::new(Mutex::new(Vec::new()));
     let real_call_count = Arc::new(AtomicU32::new(0));
     let mut provider_registry = ProviderRegistry::new();
@@ -748,6 +751,7 @@ async fn test_emergency_overflow_compaction_retries_once() {
 
 #[tokio::test]
 async fn test_emergency_overflow_compaction_skipped_with_partial_output() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-004: emergency compaction only fires when NO assistant tokens were
     // produced. If the stream emitted meaningful partial output before the
     // overflow error, the emergency path must NOT discard it.
@@ -963,6 +967,7 @@ impl Provider for SkippedNoticeMockProvider {
 
 #[tokio::test]
 async fn test_pre_send_compaction_skipped_notice_emitted_once_per_turn() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let mut provider_registry = ProviderRegistry::new();
     provider_registry.register(Box::new(SkippedNoticeMockProvider));
 

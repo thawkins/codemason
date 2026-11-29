@@ -100,6 +100,7 @@ impl Provider for MockProvider {
 
 #[tokio::test]
 async fn test_process_message_forwards_agent_thinking_to_chat_request() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let captured_requests = Arc::new(Mutex::new(Vec::new()));
     let mut provider_registry = ProviderRegistry::new();
     provider_registry.register(Box::new(MockProvider {

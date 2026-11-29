@@ -410,6 +410,7 @@ fn collect_events(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> SeenEvent
 
 #[tokio::test]
 async fn test_single_text_step_prepares_client_calls_llm_and_persists_message() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -483,6 +484,7 @@ async fn test_single_text_step_prepares_client_calls_llm_and_persists_message() 
 
 #[tokio::test]
 async fn test_tool_step_then_text_step_runs_two_requests() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -533,6 +535,7 @@ async fn test_tool_step_then_text_step_runs_two_requests() -> Result<()> {
 
 #[tokio::test]
 async fn test_provider_error_surfaces_and_publishes_agent_error() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -620,6 +623,7 @@ fn test_a_tool_use_finish_without_a_call_is_a_truncation() {
 /// and is no longer reported as a truncation once it executes.
 #[tokio::test]
 async fn test_a_tool_use_finish_without_a_call_recovers_the_text_call() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let narrated = "Reading the notes now.\n\
@@ -709,6 +713,7 @@ async fn test_a_tool_use_finish_without_a_call_recovers_the_text_call() -> Resul
 /// reported as truncated rather than as a clean answer.
 #[tokio::test]
 async fn test_a_tool_use_finish_without_a_call_and_no_markup_reports_truncation() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -771,6 +776,7 @@ async fn test_a_tool_use_finish_without_a_call_and_no_markup_reports_truncation(
 /// call, so the step is NOT reclassified as a text-recovery truncation.
 #[tokio::test]
 async fn test_a_started_but_unfinished_call_is_not_reclassified() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -871,6 +877,7 @@ fn assistant_parts_of(request: &ChatRequest) -> Vec<&codemason_agent::llm::Conte
 /// request too late for the provider that requires it.
 #[tokio::test]
 async fn test_the_echoed_reasoning_block_precedes_the_tool_call_in_the_same_turn() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_processor(
         event_bus,
@@ -932,6 +939,7 @@ async fn test_the_echoed_reasoning_block_precedes_the_tool_call_in_the_same_turn
 /// rather than an unsigned paraphrase of the thinking.
 #[tokio::test]
 async fn test_the_persisted_reasoning_part_keeps_its_signature() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, _captured, _dir) = make_processor(
         event_bus,
