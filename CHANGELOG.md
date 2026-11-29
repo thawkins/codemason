@@ -109,6 +109,8 @@ blocked.
 
 - Changed: `material::button::small_button` (24 pt, click-only, toggle-aware) replaces four plain-egui buttons. The status bar's "N need you" count is a Material badge.
 - Changed: comments and docs that described code that no longer exists (TUI references, a misplaced `#[must_use]`, the `/webapi` token redaction claim, and others) now match the code.
+- Changed: QUICKSTART's custom-agent example no longer claims an agent definition's `permissions` block tool calls; it says they shape the prompt and shows the `codemason.json` `agent.<name>.permission` form whose deny rules are enforced.
+- Changed: AGENTS.md gains section 5, "AI-Assisted SDLC Safeguards" (adapted from Google Cloud's AI-in-the-SDLC guide, with each conflict with existing rules resolved inline), and AGENTS-LANGUAGE.md gains its Rust side, "AI-Assisted Changes (Rust)": crate auditing and the checks to run on generated code.
 - Changed: performance: connectors and plugins extract archives from memory without a second copy or a temp file. The open-access client reuses one HTTP client.
 
 ### Refactored
