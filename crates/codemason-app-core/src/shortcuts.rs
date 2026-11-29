@@ -114,6 +114,13 @@ const ACTIONS: &[ActionSpec] = &[
         chord('c', Modifiers::ALT),
     ),
     keyed(
+        "panel.autofix",
+        "Toggle Auto-fix Panel",
+        "Alt+X",
+        "Cmd+Shift+X",
+        chord('x', Modifiers::ALT),
+    ),
+    keyed(
         "panel.sessions",
         "Toggle Sessions Panel",
         "Alt+S",

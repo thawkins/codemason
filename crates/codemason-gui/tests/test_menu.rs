@@ -25,7 +25,13 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
 /// The panel toggles the keymap defines, each of which the View menu lists.
-const PANELS: [&str; 4] = ["panel.log", "panel.profile", "panel.tasks", "panel.memory"];
+const PANELS: [&str; 5] = [
+    "panel.log",
+    "panel.profile",
+    "panel.tasks",
+    "panel.memory",
+    "panel.autofix",
+];
 
 /// The items directly in `menu`, in order.
 fn items(menu: &craft_menu::Menu) -> Vec<&craft_menu::Item> {

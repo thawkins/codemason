@@ -266,6 +266,7 @@ pub const TABS: &[RibbonTab] = &[
                     panel("Profile", Icon::Profile, PaneId::Profile),
                     panel("Tasks", Icon::Tasks, PaneId::Tasks),
                     panel("Memory", Icon::Memory, PaneId::Memory),
+                    panel("Auto-fix", Icon::Autofix, PaneId::Autofix),
                 ],
             },
             RibbonGroup {

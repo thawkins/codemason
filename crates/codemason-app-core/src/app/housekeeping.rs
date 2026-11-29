@@ -95,6 +95,9 @@ impl App {
             // Adopt background Context panel snapshot refreshes (T-013/FR-015).
             self.poll_context_snapshot_refresh();
 
+            // Re-read the Auto-fix panel's watched requests and watcher state.
+            self.refresh_autofix_panel();
+
             // Check for completed /swarm LLM decomposition results.
             self.poll_pending_swarm().await;
 

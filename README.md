@@ -208,7 +208,10 @@ per-project state lives in `.codemason/`. Start with
   (`Alt+I` | `Cmd+Shift+I`), the context panel (a pinned tab beside the
   sessions sidebar, `Alt+C`: what the next request sends to the model, as a
   stacked usage bar and one row per partition that opens to list its tools,
-  skills, memories and messages), agents and teams. The window opens maximized the
+  skills, memories and messages), the Auto-fix panel (a pinned tab beside the
+  sessions sidebar, `Alt+X`: every PR/MR Auto-fix watches, with its mode,
+  repository, branch, last wake-up and attempt counts, plus the watcher's own
+  state and any poll problems), agents and teams. The window opens maximized the
   first time, then remembers its size, position and layout. It follows the
   system's dark or light setting; `/theme` opens a picker over seven built-in
   themes (dark, light, high contrast, Catppuccin Mocha, Gruvbox, Nord, Tokyo

@@ -12,6 +12,7 @@
 pub mod activity;
 pub mod agent_rows;
 pub mod app;
+pub mod autofix_panel;
 pub mod branch_names;
 pub mod clipboard;
 pub mod context_items;
