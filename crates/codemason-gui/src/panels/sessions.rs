@@ -87,7 +87,7 @@ use codemason_app_core::sessions_sidebar_state::{
 };
 use codemason_app_core::styled::ThemeColor;
 use codemason_config::ExecutionBackendKind;
-use codemason_storage::{DiffStats, SessionRequest};
+use codemason_storage::{DiffStats, RequestProblem, SessionRequest};
 use egui::{
     Atom, Atoms, Color32, Id, IdSalt, IntoAtoms, Painter, Pos2, Rect, RichText, Role, ScrollArea,
     Stroke, Vec2, WidgetInfo, pos2, vec2,
@@ -175,6 +175,9 @@ pub enum PrState {
     /// The session's newest request is merged, the same purple the request
     /// list draws a merged request in.
     Merged,
+    /// The session's newest request cannot land: CI failed for its head
+    /// commit, or it conflicts with its target branch. Drawn red.
+    Failing,
 }
 
 /// The pull-request badge of a session row: always drawn, with a count of
@@ -207,6 +210,14 @@ pub fn pr_badge(app: &App, id: &str) -> PrBadge {
         return PrBadge {
             count: total.max(1),
             state: PrState::Merged,
+        };
+    }
+    // A request that cannot land reads red. Its reason is the newest open
+    // request's, since a merged or closed one has no CI left to fail.
+    if !newest_request_problem(app, id).is_clean() {
+        return PrBadge {
+            count: total.max(1),
+            state: PrState::Failing,
         };
     }
     match (app.sidebar.bound.get(id), total) {
@@ -250,6 +261,38 @@ fn newest_request_is_merged(app: &App, id: &str) -> bool {
         .get(id)
         .and_then(|requests| requests.first())
         .is_some_and(|request| request.state == "merged")
+}
+
+/// What is wrong with the newest request session `id` has, or
+/// [`RequestProblem::default`] when nothing is known to be.
+///
+/// The newest history row is the request the badge counts towards, so an
+/// older request's failed CI does not colour a badge for a newer, healthy
+/// one.
+///
+/// # Arguments
+///
+/// * `app` - the App whose cached request history and problems are read.
+/// * `id` - the session id.
+///
+/// # Returns
+///
+/// The problems the newest request has; clean when there is no request or its
+/// problem has not been read yet.
+fn newest_request_problem(app: &App, id: &str) -> RequestProblem {
+    app.sidebar
+        .request_history
+        .get(id)
+        .and_then(|requests| requests.first())
+        .and_then(|request| {
+            app.sidebar.request_problems.get(&(
+                request.host.clone(),
+                request.repo.clone(),
+                request.number,
+            ))
+        })
+        .copied()
+        .unwrap_or_default()
 }
 
 /// The name of an execution backend, as a session row's tooltip and
@@ -341,8 +384,20 @@ pub fn session_details(
         PrState::Active => " (one bound)",
         PrState::Paused => " (one bound, Auto-fix waiting on you)",
         PrState::Merged => " (merged)",
+        PrState::Failing => "",
     };
-    lines.push(format!("Pull requests: {}{state}", badge.count));
+    let mut line = format!("Pull requests: {}{state}", badge.count);
+    // Name what is wrong, so a red badge says why rather than only that
+    // something is.
+    if matches!(badge.state, PrState::Failing) {
+        let labels = newest_request_problem(app, id).labels();
+        line.push_str(&format!(
+            " ({} cannot land: {})",
+            labels.len(),
+            labels.join(", ")
+        ));
+    }
+    lines.push(line);
     lines
 }
 
@@ -389,6 +444,7 @@ pub fn pr_colour(state: PrState, palette: &Palette) -> Color32 {
         PrState::Active => palette.success,
         PrState::Paused => palette.warning,
         PrState::Merged => merged_colour(palette),
+        PrState::Failing => palette.error,
     }
 }
 
@@ -1265,6 +1321,9 @@ struct RequestEntry {
     stats: Option<DiffStats>,
     /// Whether the Auto-fix watcher polls it.
     watched: bool,
+    /// Why it cannot land, when anything does: the popup names it, so a red
+    /// row badge is explained by opening the list.
+    problem: RequestProblem,
 }
 
 /// Paint an eye in the square `rect`: an almond outline and its pupil.
@@ -1305,13 +1364,26 @@ fn request_entry(ui: &mut egui::Ui, entry: &RequestEntry, palette: &Palette) -> 
         request,
         stats,
         watched,
+        problem,
     } = entry;
     let number = request_number(request);
-    let supporting = format!(
-        "{}  \u{b7}  {} {number}",
-        state_word(&request.state),
-        request.repo
-    );
+    // A request that cannot land says so on its supporting line, where the
+    // state word is, so the popup explains the row's red badge.
+    let labels = problem.labels();
+    let supporting = if labels.is_empty() {
+        format!(
+            "{}  \u{b7}  {} {number}",
+            state_word(&request.state),
+            request.repo
+        )
+    } else {
+        format!(
+            "{}  \u{b7}  {} {number}  \u{b7}  {}",
+            state_word(&request.state),
+            request.repo,
+            labels.join(", ")
+        )
+    };
     let diff = stats.map(|s| format!("+{} -{}", s.additions, s.deletions));
     let mut name = format!("{} {number}: {}", request.repo, request.title);
     let mut details = request.state.clone();
@@ -1320,6 +1392,9 @@ fn request_entry(ui: &mut egui::Ui, entry: &RequestEntry, palette: &Palette) -> 
             ", {} added, {} removed",
             stats.additions, stats.deletions
         ));
+    }
+    if !labels.is_empty() {
+        details.push_str(&format!(", cannot land: {}", labels.join(", ")));
     }
     if *watched {
         details.push_str(", watched by Auto-fix");
@@ -1809,6 +1884,12 @@ impl SessionsView {
                 RequestEntry {
                     stats: app.sidebar.request_stats.get(&key).copied(),
                     watched: app.sidebar.watched_requests.contains(&key),
+                    problem: app
+                        .sidebar
+                        .request_problems
+                        .get(&key)
+                        .copied()
+                        .unwrap_or_default(),
                     request,
                 }
             })

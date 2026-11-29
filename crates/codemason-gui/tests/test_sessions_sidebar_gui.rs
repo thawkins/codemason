@@ -388,6 +388,137 @@ async fn test_sessions_sidebar_details_say_a_request_is_merged() {
     );
 }
 
+#[tokio::test]
+async fn test_sessions_sidebar_pr_badge_is_red_when_the_newest_request_cannot_land() {
+    use codemason_gui::panels::sessions::{PrState, pr_badge, pr_colour};
+
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 1);
+    app.sidebar.bound.insert(a.clone(), false);
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 7, "open")]);
+    assert_eq!(
+        pr_badge(&app, &a).state,
+        PrState::Active,
+        "a healthy open request is not failing"
+    );
+
+    // CI fails for its head commit: the badge turns red, and the count is
+    // unchanged by the failure.
+    let key = ("github.com".to_string(), "o/r".to_string(), 7);
+    app.sidebar.request_problems.insert(
+        key.clone(),
+        codemason_storage::RequestProblem {
+            conflict: false,
+            ci_failed: true,
+        },
+    );
+    let badge = pr_badge(&app, &a);
+    assert_eq!(badge.state, PrState::Failing);
+    assert_eq!(badge.count, 1, "the count is unchanged by the failure");
+
+    let palette = support_material::palette();
+    assert_eq!(
+        pr_colour(badge.state, &palette),
+        palette.error,
+        "a failing badge is the theme's red"
+    );
+    assert_ne!(
+        pr_colour(PrState::Failing, &palette),
+        pr_colour(PrState::Active, &palette),
+        "failing does not read as a healthy bound request"
+    );
+
+    // A conflict is red too, and both problems at once still read red.
+    app.sidebar.request_problems.insert(
+        key,
+        codemason_storage::RequestProblem {
+            conflict: true,
+            ci_failed: false,
+        },
+    );
+    assert_eq!(pr_badge(&app, &a).state, PrState::Failing);
+}
+
+#[tokio::test]
+async fn test_sessions_sidebar_pr_badge_only_red_for_the_newest_request() {
+    use codemason_gui::panels::sessions::{PrState, pr_badge};
+
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 2);
+    // A newer healthy request in front of an older failing one: the badge
+    // counts the newest, so the older failure does not colour it.
+    app.sidebar.request_history.insert(
+        a.clone(),
+        vec![
+            history_request(&a, 8, "open"),
+            history_request(&a, 7, "open"),
+        ],
+    );
+    app.sidebar.request_problems.insert(
+        ("github.com".to_string(), "o/r".to_string(), 7),
+        codemason_storage::RequestProblem {
+            conflict: false,
+            ci_failed: true,
+        },
+    );
+    assert_eq!(
+        pr_badge(&app, &a).state,
+        PrState::Past,
+        "an older failing request does not colour the badge"
+    );
+}
+
+#[tokio::test]
+async fn test_sessions_sidebar_pr_badge_merged_wins_over_failing() {
+    use codemason_gui::panels::sessions::{PrState, pr_badge};
+
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 1);
+    // A merged request's last CI run may well have failed before the merge;
+    // a merge is terminal, so it stays purple.
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 7, "merged")]);
+    app.sidebar.request_problems.insert(
+        ("github.com".to_string(), "o/r".to_string(), 7),
+        codemason_storage::RequestProblem {
+            conflict: true,
+            ci_failed: true,
+        },
+    );
+    assert_eq!(pr_badge(&app, &a).state, PrState::Merged);
+}
+
+#[tokio::test]
+async fn test_sessions_sidebar_details_name_why_a_request_cannot_land() {
+    use codemason_gui::panels::sessions::session_details;
+
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 1);
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 12, "open")]);
+    app.sidebar.request_problems.insert(
+        ("github.com".to_string(), "o/r".to_string(), 12),
+        codemason_storage::RequestProblem {
+            conflict: true,
+            ci_failed: true,
+        },
+    );
+    let now = chrono::Utc::now().to_rfc3339();
+    let details = session_details(&app, &a, &now, None, None);
+    let line = details
+        .iter()
+        .find(|line| line.starts_with("Pull requests:"))
+        .expect("a request line");
+    assert!(
+        line.contains("cannot land: CI failed, merge conflict"),
+        "the tooltip names both problems: {line:?}"
+    );
+}
+
 #[test]
 fn test_sessions_sidebar_backend_names() {
     use codemason_config::ExecutionBackendKind;

@@ -215,11 +215,22 @@ pub struct RequestInfo {
     /// Lines added and removed, when the forge reports them: GitHub's
     /// single-request read does, its list reads and GitLab do not.
     pub diff_stats: Option<codemason_storage::DiffStats>,
+    /// Why an open request cannot land, as the single-request read reports
+    /// it: a conflict with the target branch, or failed CI for the head
+    /// commit. A list read reports neither and leaves this clean.
+    pub problem: codemason_storage::RequestProblem,
+    /// The head commit the CI result is about, when the read that produced
+    /// this info reported one. Empty for a list read.
+    pub head_sha: Option<String>,
 }
 
 impl RequestInfo {
     /// Reads a GitHub pull request object.
-    pub(crate) fn from_github(item: &Value) -> Option<Self> {
+    ///
+    /// Public so the parse can be tested against a recorded API response
+    /// without a live forge (see `tests/test_request_problems.rs`).
+    #[must_use]
+    pub fn from_github(item: &Value) -> Option<Self> {
         let state = if item["merged_at"].is_string() || item["merged"] == Value::Bool(true) {
             RequestState::Merged
         } else if item["state"] == "open" {
@@ -240,11 +251,23 @@ impl RequestInfo {
                     additions,
                     deletions,
                 }),
+            // A conflict is read from the pull request itself and so is
+            // reported here; a failed check needs a second call, which only
+            // `get_request` makes.
+            problem: codemason_storage::RequestProblem {
+                conflict: github_conflicts(item),
+                ci_failed: false,
+            },
+            head_sha: None,
         })
     }
 
     /// Reads a GitLab merge request object.
-    pub(crate) fn from_gitlab(item: &Value) -> Option<Self> {
+    ///
+    /// Public so the parse can be tested against a recorded API response
+    /// without a live forge (see `tests/test_request_problems.rs`).
+    #[must_use]
+    pub fn from_gitlab(item: &Value) -> Option<Self> {
         let state = match item["state"].as_str() {
             Some("merged") => RequestState::Merged,
             Some("closed") => RequestState::Closed,
@@ -260,8 +283,121 @@ impl RequestInfo {
                 .to_string(),
             state,
             diff_stats: None,
+            // GitLab reports a conflict on the merge request itself and puts
+            // its head pipeline in the same response, so both are free here.
+            problem: codemason_storage::RequestProblem {
+                conflict: gitlab_conflicts(item),
+                ci_failed: gitlab_ci_failed(item),
+            },
+            head_sha: None,
         })
     }
+}
+
+/// Whether a GitHub pull request object reports a conflict with its target
+/// branch.
+///
+/// `mergeable` is `null` until GitHub has computed it, and `mergeable_state`
+/// is a separate hint, so both are read: a request is conflicting when the
+/// forge says it cannot merge, or names the state `dirty`. The Auto-fix
+/// watcher reads the same pair, so a red badge and a wake-up agree.
+fn github_conflicts(item: &Value) -> bool {
+    item["mergeable"] == Value::Bool(false) || item["mergeable_state"] == "dirty"
+}
+
+/// Whether a GitLab merge request object reports a conflict with its target
+/// branch: `has_conflicts`, or the `conflict` merge status (GitLab renamed
+/// `merge_status` to `detailed_merge_status`, so both are read).
+fn gitlab_conflicts(item: &Value) -> bool {
+    item["has_conflicts"] == Value::Bool(true)
+        || item["detailed_merge_status"] == "conflict"
+        || item["merge_status"] == "cannot_be_merged"
+}
+
+/// Whether a GitLab merge request object's head pipeline has failed.
+///
+/// The pipeline rides on the merge request response, so this costs no extra
+/// call. A pipeline for another commit is a stale result and is ignored, as
+/// the Auto-fix watcher ignores it.
+fn gitlab_ci_failed(item: &Value) -> bool {
+    let pipeline = &item["head_pipeline"];
+    let head = item["sha"].as_str();
+    pipeline["status"] == "failed" && pipeline["sha"].as_str().is_none_or(|sha| Some(sha) == head)
+}
+
+/// Whether CI failed for a GitHub pull request's head commit: any completed
+/// check run whose conclusion is a failure, or any commit status whose latest
+/// state for its context is `failure` or `error`.
+///
+/// A check still running is not a failure, and a passing check says nothing
+/// about the others, so only failures are collected. Both reads are the ones
+/// the Auto-fix watcher makes, so a red badge and a wake-up agree.
+///
+/// # Errors
+///
+/// Returns [`FetchError::RateLimited`] when the API's rate limit is
+/// exhausted, and [`FetchError::Other`] for any other failure.
+async fn github_ci_failed(
+    client: &GitHubClient,
+    repo: &str,
+    head_sha: &str,
+) -> std::result::Result<bool, FetchError> {
+    let runs = github_get(
+        client,
+        &format!("/repos/{repo}/commits/{head_sha}/check-runs?filter=latest"),
+        Some("check_runs"),
+    )
+    .await?;
+    let failed_run = runs.iter().any(|run| {
+        let conclusion = run["conclusion"].as_str().unwrap_or_default();
+        run["status"] == "completed" && matches!(conclusion, "failure" | "timed_out")
+    });
+    if failed_run {
+        return Ok(true);
+    }
+    let statuses = github_get(
+        client,
+        &format!("/repos/{repo}/commits/{head_sha}/statuses?"),
+        None,
+    )
+    .await?;
+    // The list is newest first and keeps every state change, so only the
+    // latest state of each context counts.
+    let mut seen = std::collections::HashSet::new();
+    Ok(statuses.iter().any(|entry| {
+        let context = entry["context"].as_str().unwrap_or("status");
+        if !seen.insert(context.to_string()) {
+            return false;
+        }
+        matches!(entry["state"].as_str(), Some("failure" | "error"))
+    }))
+}
+
+/// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages. `path`
+/// already has a query string; `key` names the array inside an object
+/// response (`check_runs`), `None` for a bare array.
+async fn github_get(
+    client: &GitHubClient,
+    path: &str,
+    key: Option<&str>,
+) -> std::result::Result<Vec<Value>, FetchError> {
+    let mut all = Vec::new();
+    for page in 1..=MAX_PAGES {
+        let body = client
+            .get(&format!("{path}&per_page={PER_PAGE}&page={page}"))
+            .await
+            .map_err(|e| FetchError::from_api(&e))?;
+        let items = match key {
+            Some(key) => body[key].as_array().cloned().unwrap_or_default(),
+            None => body.as_array().cloned().unwrap_or_default(),
+        };
+        let last = items.len() < PER_PAGE;
+        all.extend(items);
+        if last {
+            break;
+        }
+    }
+    Ok(all)
 }
 
 /// The open pull/merge requests of the repository at `remote` whose source
@@ -346,6 +482,38 @@ pub async fn get_request(
     remote: &ProjectRemote,
     number: u64,
 ) -> std::result::Result<RequestInfo, FetchError> {
+    let mut info = single_request(source, remote, number).await?;
+    // GitHub reports a conflict on the pull request but not its checks, so
+    // they need a second pair of calls. GitLab already answered on the same
+    // response. A failed check read leaves the conflict finding standing
+    // rather than losing it, and an open, non-conflicting request is not
+    // asked about at all.
+    if let RequestSource::GitHub(client) = source
+        && info.state == RequestState::Open
+        && !info.problem.conflict
+        && let Some(head_sha) = info.head_sha.clone()
+        && !head_sha.is_empty()
+    {
+        info.problem.ci_failed = github_ci_failed(client, &remote.path, &head_sha).await?;
+    }
+    Ok(info)
+}
+
+/// The one-request read [`get_request`] starts from: the forge's object for
+/// `number`, parsed into a [`RequestInfo`], with the head commit kept aside
+/// because a pull request's object names it under `head.sha` rather than at
+/// the top level.
+///
+/// # Errors
+///
+/// Returns [`FetchError::RateLimited`] when the API's rate limit is
+/// exhausted, and [`FetchError::Other`] when the request does not exist or
+/// the call fails.
+async fn single_request(
+    source: &RequestSource,
+    remote: &ProjectRemote,
+    number: u64,
+) -> std::result::Result<RequestInfo, FetchError> {
     let (body, parsed) = match source {
         RequestSource::GitHub(client) => {
             let path = format!("/repos/{}/pulls/{number}", remote.path);
@@ -369,7 +537,10 @@ pub async fn get_request(
             (body, parsed)
         }
     };
-    parsed.ok_or_else(|| FetchError::Other(format!("unexpected response: {body}")))
+    let mut info =
+        parsed.ok_or_else(|| FetchError::Other(format!("unexpected response: {body}")))?;
+    info.head_sha = body["head"]["sha"].as_str().map(str::to_string);
+    Ok(info)
 }
 
 impl RequestInfo {
@@ -853,6 +1024,20 @@ impl PullRequestCounts {
                 ) {
                     Ok(n) => changed += n,
                     Err(e) => tracing::debug!(error = %e, "could not store request diff size"),
+                }
+            }
+            // Why the request cannot land, so a session row can draw its
+            // badge red. Recorded for an open request only: a merged or
+            // closed one has no CI left to fail.
+            if info.state == RequestState::Open {
+                match self.storage.set_request_problems(
+                    &row.host,
+                    &row.repo,
+                    row.number,
+                    info.problem,
+                ) {
+                    Ok(n) => changed += n,
+                    Err(e) => tracing::debug!(error = %e, "could not store request problems"),
                 }
             }
             if changed > before {

@@ -46,7 +46,7 @@ use codemason_types::message::{Message, MessagePart, Role};
 ///
 /// Public so tests can assert the persisted `schema_version` setting against
 /// the compiler-enforced value instead of a hard-coded literal.
-pub const SCHEMA_VERSION: u32 = 14;
+pub const SCHEMA_VERSION: u32 = 15;
 
 // PERF-071: static SQL bodies hoisted to `const &str` so the session read
 // paths build no `String` and the prepared-statement cache sees a stable
@@ -1158,6 +1158,25 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
         if !has_col {
             tx.execute_batch(&format!(
                 "ALTER TABLE session_request_history ADD COLUMN {col} INTEGER;"
+            ))?;
+        }
+    }
+    // Why an open request cannot land, so a session row can draw its badge
+    // red: CI failed, or the request conflicts with its target. NULL and 0
+    // both mean "no problem reported", so a forge that has not finished
+    // computing mergeability is not mistaken for a clean one either.
+    for col in ["ci_failed", "merge_conflict"] {
+        let has_col: bool = tx
+            .prepare_cached(&format!(
+                "SELECT COUNT(*) FROM pragma_table_info('session_request_history') \
+                 WHERE name='{col}'"
+            ))?
+            .query_row([], |r| r.get::<_, i64>(0))
+            .unwrap_or(0)
+            > 0;
+        if !has_col {
+            tx.execute_batch(&format!(
+                "ALTER TABLE session_request_history ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0;"
             ))?;
         }
     }
@@ -2562,6 +2581,77 @@ impl Storage {
             ],
         )?;
         Ok(changed)
+    }
+
+    /// Records why open request `number` of `repo` on `host` cannot land, in
+    /// every session's history, so a session row can draw its badge red.
+    ///
+    /// Only problems are stored: a clean request is recorded as clean, which
+    /// is the same value a history row has before its problem is first read,
+    /// so "not read yet" and "nothing wrong" are deliberately indistinguishable
+    /// (neither is a failure, and a badge must not turn green on a guess).
+    ///
+    /// # Returns
+    ///
+    /// The number of history rows that changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn set_request_problems(
+        &self,
+        host: &str,
+        repo: &str,
+        number: u64,
+        problem: RequestProblem,
+    ) -> Result<usize> {
+        let conn = lock_conn!(self)?;
+        let changed = conn.execute(
+            "UPDATE session_request_history SET ci_failed = ?4, merge_conflict = ?5 \
+             WHERE host = ?1 AND repo = ?2 AND number = ?3 \
+               AND (ci_failed <> ?4 OR merge_conflict <> ?5)",
+            params![
+                host,
+                repo,
+                i64::try_from(number).unwrap_or(i64::MAX),
+                i64::from(problem.ci_failed),
+                i64::from(problem.conflict)
+            ],
+        )?;
+        Ok(changed)
+    }
+
+    /// Why each open request cannot land, keyed by `(host, repo, number)`.
+    /// Requests with no recorded problem are absent, so a caller reads a
+    /// missing key as [`RequestProblem::default`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn request_problems(&self) -> Result<HashMap<RequestKey, RequestProblem>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT host, repo, number, MAX(ci_failed), MAX(merge_conflict) \
+             FROM session_request_history \
+             WHERE ci_failed <> 0 OR merge_conflict <> 0 \
+             GROUP BY host, repo, number",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    (
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        u64::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+                    ),
+                    RequestProblem {
+                        ci_failed: r.get::<_, i64>(3)? != 0,
+                        conflict: r.get::<_, i64>(4)? != 0,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        Ok(rows)
     }
 
     /// The request session `session_id` is bound to, if any.
@@ -7044,6 +7134,44 @@ pub struct DiffStats {
     pub additions: u64,
     /// Lines removed.
     pub deletions: u64,
+}
+
+/// Why an open pull/merge request cannot land, as its forge reports it: a
+/// red badge in the sessions sidebar means one of these holds.
+///
+/// Only problems are recorded, never their absence as a positive "healthy"
+/// verdict: a forge that has not finished computing mergeability reports
+/// neither, and a check that is still running is not a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct RequestProblem {
+    /// The request conflicts with its target branch, or the forge reports it
+    /// as not mergeable.
+    pub conflict: bool,
+    /// CI failed for the head commit: a failed or timed-out check run, a
+    /// failed commit status, or a failed head pipeline.
+    pub ci_failed: bool,
+}
+
+impl RequestProblem {
+    /// Whether this reports any problem at all.
+    #[must_use]
+    pub const fn is_clean(self) -> bool {
+        !self.conflict && !self.ci_failed
+    }
+
+    /// The problems as the words a tooltip names them by, e.g.
+    /// `["CI failed", "merge conflict"]`; empty when there is none.
+    #[must_use]
+    pub fn labels(self) -> Vec<&'static str> {
+        let mut labels = Vec::new();
+        if self.ci_failed {
+            labels.push("CI failed");
+        }
+        if self.conflict {
+            labels.push("merge conflict");
+        }
+        labels
+    }
 }
 
 /// One binding as the `autofix_status` tool reports it.
