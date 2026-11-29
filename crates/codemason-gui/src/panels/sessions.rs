@@ -30,14 +30,13 @@
 //! disabled control still keeps its clicks from the row under it. Each
 //! row's tooltip is its `agent_rows::tooltip`.
 //!
-//! Left of the two controls, in a fixed slot, every agent row has an
+//! At the start of the row, before its text, every agent row has an
 //! activity indicator (`material::icon_button::activity_indicator`, a
-//! circular arrow): it turns, about once a second in the primary colour,
-//! while `agent_rows::is_active` says the agent's loop is working, and is
-//! still otherwise (greyed on a finished sub-agent or an unstarted
-//! teammate). Its accessible name is `Active` or `Idle`. Only while a
-//! turning indicator is drawn on screen does the pane ask for frames (about
-//! 30 a second).
+//! circular arrow): it turns, about once a second in cyan, while
+//! `agent_rows::is_active` says the agent's loop is working, and is still
+//! otherwise (greyed on a finished sub-agent or an unstarted teammate). Its
+//! accessible name is `Active` or `Idle`. Only while a turning indicator is
+//! drawn on screen does the pane ask for frames (about 30 a second).
 //!
 //! The row icons are painted (like the disclosure triangle) rather than
 //! drawn from the icon font, whose bundled subset has no pull-request,
@@ -662,12 +661,18 @@ fn delete_id() -> IdSalt {
     IdSalt::new("sessions_delete")
 }
 
-/// Push an agent row's right-hand controls: room for the activity
-/// indicator, the run/pause toggle and the trash can, painted (and the last
-/// two made clickable) by [`row_controls`]. The slots are fixed, so the row
-/// text never shifts.
+/// How much larger an agent row's activity indicator is drawn than the
+/// row's trailing icons, so the row's start reads at a glance.
+const ACTIVITY_SCALE: f32 = 1.2;
+
+/// Reserve an agent row's slots: the activity indicator at the very start of
+/// the row (pushed left, before its indent and text), then the run/pause
+/// toggle and the trash can at its right edge, painted (and the last two made
+/// clickable) by [`row_controls`]. The slots are fixed, so the row text never
+/// shifts.
 fn push_controls(atoms: &mut Atoms<'static>, size: f32) {
-    atoms.push_right(Atom::custom(activity_id(), egui::Vec2::splat(size)));
+    let indicator = size * ACTIVITY_SCALE;
+    atoms.push_left(Atom::custom(activity_id(), egui::Vec2::splat(indicator)));
     atoms.push_right(Atom::custom(toggle_id(), egui::Vec2::splat(size)));
     atoms.push_right(Atom::custom(delete_id(), egui::Vec2::splat(size)));
 }
@@ -714,8 +719,9 @@ fn row_activity(app: &App, row: &SidebarRow) -> Activity {
 
 /// Draw the activity indicator and the two controls of agent row `row`
 /// into the slots its atoms reserved, and say which control was clicked.
-/// `animating` is set when an active indicator was drawn on screen, so the
-/// caller asks for the next frame.
+/// The indicator sits at the start of the row, before its text; the two
+/// controls at its right edge. `animating` is set when an active indicator
+/// was drawn on screen, so the caller asks for the next frame.
 fn row_controls(
     ui: &egui::Ui,
     app: &App,

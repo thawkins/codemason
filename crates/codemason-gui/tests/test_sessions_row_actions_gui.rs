@@ -325,8 +325,8 @@ fn test_sessions_activity_gui_indicator_on_every_row_kind() {
     let idle: Vec<_> = rig.harness.query_all_by_label("Idle").collect();
     assert_eq!(active.len(), 3);
     assert_eq!(idle.len(), 3);
-    // One fixed slot: every indicator sits at the same x, left of the
-    // row's run/pause toggle.
+    // One fixed slot: every indicator sits at the same x, at the start of its
+    // row, left of both the row's text and its run/pause toggle.
     let left = active[0].rect().left();
     for node in active.iter().chain(idle.iter()) {
         assert!((node.rect().left() - left).abs() < 0.5, "fixed slot");
@@ -338,6 +338,21 @@ fn test_sessions_activity_gui_indicator_on_every_row_kind() {
         .expect("a toggle")
         .rect();
     assert!(active[0].rect().right() <= toggle.left() + 0.5);
+    // The sub-agent's row leads with its indicator, before the row's indent
+    // and text: it sits in the first quarter of the row, not at its end.
+    let row = rig.harness.get_by_label_contains("explore").rect();
+    let indicator = active
+        .iter()
+        .map(|node| node.rect())
+        .find(|rect| row.y_range().contains(rect.center().y))
+        .expect("the sub-agent row's indicator");
+    assert!(
+        indicator.left() < row.width().mul_add(0.25, row.left()),
+        "the indicator starts the row: {indicator:?} in {row:?}"
+    );
+    // It is drawn a fifth larger than the row's own icons.
+    let ratio = indicator.height() / toggle.height();
+    assert!((ratio - 1.2).abs() < 0.05, "20% larger: {ratio}");
 }
 
 #[test]
