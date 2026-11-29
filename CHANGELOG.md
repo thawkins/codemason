@@ -106,6 +106,7 @@ blocked.
 - Fixed (Windows): `/govcreate` no longer refuses a target folder inside the invoking root when the root is an 8.3 short-name path (`C:\Users\RUNNER~1\...`, a common `%TEMP%` form); the containment check compares against the root as given as well as its canonical form.
 - Fixed (Windows): the code index stores paths with `/` separators (`codemason_codeindex::scanner::index_key`), so `remove_file("src/server.rs")` and other forward-slash lookups match. An index built by an older Windows build keeps its backslash keys until the next full reindex.
 - Fixed (Windows): the docker and podman backends find `docker.exe` / `podman.exe` (`backend::detection::find_on_path`, shared with runtime detection); the backend's own lookup tried only the bare name, so a detected runtime was reported missing.
+- Fixed: `/bench run` no longer loses its progress lines: the runner cleared the progress event queue when a run ended, before the frontend drained it, so a short run showed no `Running ...` or per-case lines (`BenchProgressHandle::finish` clears only the snapshot).
 - Fixed (Windows): benchmark fixture execution is refused with a message naming Linux and macOS (`exec_guard::timeout_wrapper`) instead of every sample failing under `timeout.exe`; the harness needs GNU `timeout` and POSIX signals.
 - Fixed: a teammate spawned from a custom agent keeps that agent's pinned model instead of the lead's; an explicit teammate model still wins (AG-14).
 
