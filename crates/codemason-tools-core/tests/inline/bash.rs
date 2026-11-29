@@ -385,7 +385,7 @@ fn test_kill_process_group_refuses_own_group() {
 /// `OnceLock` unarmed (so the timeout path never sees a `pgid` of `0`).
 #[tokio::test]
 async fn test_run_with_output_records_pgid_before_returning() {
-    let mut cmd = Command::new("bash");
+    let mut cmd = Command::new(super::bash_program());
     cmd.arg("-c")
         .arg("true")
         .stdin(std::process::Stdio::null())
@@ -417,7 +417,7 @@ async fn test_run_with_output_returns_when_grandchild_holds_pipe() {
     // stdout and sleeps 30s, then exits immediately. The grandchild holds the
     // pipe write-end open, so EOF never arrives on stdout.
     let script = "echo HELLO; (sleep 30 &) ; echo DONE";
-    let mut cmd = Command::new("bash");
+    let mut cmd = Command::new(super::bash_program());
     cmd.arg("-c")
         .arg(script)
         .stdin(std::process::Stdio::null())
@@ -456,7 +456,7 @@ async fn test_run_with_output_returns_when_grandchild_holds_pipe() {
 /// all of its output and return promptly.
 #[tokio::test]
 async fn test_run_with_output_captures_normal_output() {
-    let mut cmd = Command::new("bash");
+    let mut cmd = Command::new(super::bash_program());
     cmd.arg("-c")
         .arg("echo one; echo two; echo three")
         .stdin(std::process::Stdio::null())

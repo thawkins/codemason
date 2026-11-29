@@ -874,5 +874,7 @@ mod test_session_worktree;
 mod profile_isolation;
 #[path = "test_agent_permission_deny.rs"]
 mod test_agent_permission_deny;
+#[path = "test_backend_find_on_path.rs"]
+mod test_backend_find_on_path;
 #[path = "test_team_create_leader_gate.rs"]
 mod test_team_create_leader_gate;
