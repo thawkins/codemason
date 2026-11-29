@@ -12,11 +12,10 @@
 //!
 //! [`apply_answer`] hands a chosen path to the same app-core action the
 //! typed path reaches (`App::attach_image_path`, `App::new_session_in_dir`,
-//! or `/project add` run through `App::execute_slash_command`), so the two
-//! frontends cannot drift. A folder is never parsed as command text where
-//! the command splits words (`/session new` honours quotes and `--`
-//! options), so any folder name works. A cancelled dialog changes nothing; one that could not be shown
-//! is logged as a warning.
+//! `App::add_project`), so the two frontends cannot drift. No folder is ever
+//! parsed as command text: a name with spaces, quotes or a leading `--` is
+//! the folder it names. A cancelled dialog changes nothing; one that could
+//! not be shown is logged as a warning.
 //!
 //! [`FileDialogs`] never blocks the event loop: [`FileDialogs::ask`] queues
 //! a request, [`FileDialogs::show_pending`] shows it at the end of a frame
@@ -188,9 +187,9 @@ impl FileDialogs {
 /// Run what a dialog's answer asks for.
 ///
 /// - [`Answer::Paths`]: [`FileIntent::Attach`] stages each image with
-///   `App::attach_image_path`; [`FileIntent::OpenProject`] runs
-///   `/project add <path>` through `App::execute_slash_command` (which takes
-///   the rest of the line verbatim), exactly as if the user had typed it;
+///   `App::attach_image_path`; [`FileIntent::OpenProject`] calls
+///   `App::add_project`, the backend `/project add <path>` reaches, with the
+///   path as a `Path`;
 ///   [`FileIntent::NewProjectDir`] calls `App::new_session_in_dir`, the
 ///   branch `/session new <path>` runs for a path, with the path as a
 ///   `Path`.
@@ -232,18 +231,8 @@ pub async fn apply_answer(app: &mut App, intent: FileIntent, answer: Answer) {
         }
         FileIntent::OpenProject => {}
     }
-    match first.to_str() {
-        Some(path) => {
-            app.execute_slash_command(&format!("/project add {path}"))
-                .await
-        }
-        None => app.push_log(
-            LogLevel::Warn,
-            format!(
-                "[files] {} is not valid UTF-8 and cannot be used",
-                first.display()
-            ),
-            None,
-        ),
-    }
+    // A chosen folder is registered as a project directly: the path is never
+    // parsed as command text, so a name with spaces, quotes or a leading `--`
+    // is the folder it names.
+    app.add_project(first);
 }

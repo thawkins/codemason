@@ -1,12 +1,18 @@
 //! The word-processor style command frame: a title strip with a quick
 //! access toolbar, and a ribbon of tabbed, grouped commands.
 //!
-//! Every command is one the window already has: a slash command
-//! ([`MenuAction::Slash`]), a key press such as Esc ([`MenuAction::Key`]), a
-//! panel toggle sent as its keymap command ([`RibbonAction::Panel`]), or a file
-//! dialog ([`RibbonAction::Files`]). The ribbon only collects them in one
-//! place; [`crate::shell`] runs the [`RibbonAction`] a click returns, the
-//! same way it runs the native menu's.
+//! Every command is one the window already has: a UI operation run through
+//! [`App::run_ui_command`] ([`MenuAction::Command`]), a key press such as Esc
+//! ([`MenuAction::Key`]), a panel toggle sent as its keymap command
+//! ([`RibbonAction::Panel`]), or a file dialog ([`RibbonAction::Files`]). The
+//! ribbon only collects them in one place; [`crate::shell`] runs the
+//! [`RibbonAction`] a click returns, the same way it runs the native menu's.
+//!
+//! A command never travels as `/<command>` text: a click runs the backend
+//! directly, so it takes effect at once instead of being queued behind a
+//! running turn. A command that needs more data opens its own dialog (the
+//! Template and Swarm items do), and the dialog's answer is handed to the
+//! backend as a value.
 //!
 //! The frame is drawn on every theme, in that theme's Material roles
 //! ([`crate::palette::Palette::m3`]).
@@ -33,6 +39,7 @@
 
 use std::path::{Path, PathBuf};
 
+use codemason_app_core::app::UiCommand;
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use craft_ui::tabs::{Tab, fit_whole};
 use craft_window::Button;
@@ -125,12 +132,12 @@ pub struct RibbonTab {
     pub groups: &'static [RibbonGroup],
 }
 
-/// A ribbon item running a slash command.
-const fn slash(label: &'static str, icon: Icon, line: &'static str) -> RibbonItem {
+/// A ribbon item running a UI operation directly (no slash-command text).
+const fn command(label: &'static str, icon: Icon, command: UiCommand) -> RibbonItem {
     RibbonItem {
         label,
         icon,
-        action: RibbonAction::Menu(MenuAction::Slash(line)),
+        action: RibbonAction::Menu(MenuAction::Command(command)),
     }
 }
 
@@ -164,11 +171,11 @@ const STOP: RibbonItem = RibbonItem {
 
 /// The quick access toolbar in the title strip.
 pub const QUICK_ACCESS: &[RibbonItem] = &[
-    slash("New session", Icon::Add, "/session new"),
-    slash("Undo", Icon::Undo, "/undo"),
-    slash("Copy transcript", Icon::Copy, "/clip"),
+    command("New session", Icon::Add, UiCommand::NewSession),
+    command("Undo", Icon::Undo, UiCommand::Undo),
+    command("Copy transcript", Icon::Copy, UiCommand::CopyTranscript),
     STOP,
-    slash("Resume", Icon::Resume, "/resume"),
+    command("Resume", Icon::Resume, UiCommand::Resume),
 ];
 
 /// The ribbon's tabs.
@@ -185,7 +192,7 @@ pub const TABS: &[RibbonTab] = &[
             },
             RibbonGroup {
                 label: "Application",
-                items: &[slash("Quit", Icon::Quit, "/quit")],
+                items: &[command("Quit", Icon::Quit, UiCommand::Quit)],
             },
         ],
     },
@@ -195,21 +202,21 @@ pub const TABS: &[RibbonTab] = &[
             RibbonGroup {
                 label: "Session",
                 items: &[
-                    slash("New session", Icon::Add, "/session new"),
-                    slash("Sessions", Icon::Sessions, "/session list"),
+                    command("New session", Icon::Add, UiCommand::NewSession),
+                    command("Sessions", Icon::Sessions, UiCommand::ListSessions),
                 ],
             },
             RibbonGroup {
                 label: "Edit",
                 items: &[
-                    slash("Undo", Icon::Undo, "/undo"),
-                    slash("Redo", Icon::Redo, "/redo"),
-                    slash("Copy transcript", Icon::Copy, "/clip"),
+                    command("Undo", Icon::Undo, UiCommand::Undo),
+                    command("Redo", Icon::Redo, UiCommand::Redo),
+                    command("Copy transcript", Icon::Copy, UiCommand::CopyTranscript),
                 ],
             },
             RibbonGroup {
                 label: "Turn",
-                items: &[STOP, slash("Compact", Icon::Compact, "/compact")],
+                items: &[STOP, command("Compact", Icon::Compact, UiCommand::Compact)],
             },
         ],
     },
@@ -219,7 +226,7 @@ pub const TABS: &[RibbonTab] = &[
             label: "Attach",
             items: &[
                 files("Images", Icon::Image, FileIntent::Attach),
-                slash("Template", Icon::Template, "/template"),
+                command("Template", Icon::Template, UiCommand::Template),
             ],
         }],
     },
@@ -229,29 +236,29 @@ pub const TABS: &[RibbonTab] = &[
             RibbonGroup {
                 label: "Setup",
                 items: &[
-                    slash("Provider", Icon::Provider, "/provider"),
-                    slash("Model", Icon::Model, "/model"),
-                    slash("Agent", Icon::Agent, "/agent"),
+                    command("Provider", Icon::Provider, UiCommand::Provider),
+                    command("Model", Icon::Model, UiCommand::Model),
+                    command("Agent", Icon::Agent, UiCommand::Agent),
                 ],
             },
             RibbonGroup {
                 label: "Run",
                 items: &[
-                    slash("Loop", Icon::Loop, "/loop"),
+                    command("Loop", Icon::Loop, UiCommand::Loop),
                     RibbonItem {
                         label: "Swarm",
                         icon: Icon::Agent,
                         action: RibbonAction::Menu(MenuAction::Swarm),
                     },
-                    slash("Resume", Icon::Resume, "/resume"),
+                    command("Resume", Icon::Resume, UiCommand::Resume),
                 ],
             },
             RibbonGroup {
                 label: "Addons",
                 items: &[
-                    slash("Plugins", Icon::Plugins, "/plugins claude"),
-                    slash("Connectors", Icon::Connectors, "/connectors claude"),
-                    slash("MCP Servers", Icon::Mcp, "/mcp discover"),
+                    command("Plugins", Icon::Plugins, UiCommand::Plugins),
+                    command("Connectors", Icon::Connectors, UiCommand::Connectors),
+                    command("MCP Servers", Icon::Mcp, UiCommand::McpDiscover),
                 ],
             },
         ],
@@ -270,7 +277,7 @@ pub const TABS: &[RibbonTab] = &[
             },
             RibbonGroup {
                 label: "Look",
-                items: &[slash("Theme", Icon::Theme, "/theme")],
+                items: &[command("Theme", Icon::Theme, UiCommand::Theme)],
             },
         ],
     },
@@ -279,9 +286,9 @@ pub const TABS: &[RibbonTab] = &[
         groups: &[RibbonGroup {
             label: "Usage",
             items: &[
-                slash("Cost", Icon::Cost, "/cost"),
-                slash("Stats", Icon::Stats, "/stats"),
-                slash("Doctor", Icon::Doctor, "/doctor"),
+                command("Cost", Icon::Cost, UiCommand::Cost),
+                command("Stats", Icon::Stats, UiCommand::Stats),
+                command("Doctor", Icon::Doctor, UiCommand::Doctor),
             ],
         }],
     },

@@ -1,6 +1,10 @@
 //! Swarm decomposition handling for the TUI and GUI.
 
+use std::sync::Arc;
+
 use codemason_agent::team::{self, MemberStatus};
+
+use crate::research_adapter::CodemasonCompleter;
 
 // State types from app/state.rs
 use crate::app::state::{App, LogLevel};
@@ -760,6 +764,94 @@ impl App {
         if let Some(ref mut s) = self.session.swarm_state {
             s.completed = true;
         }
+    }
+
+    /// Decompose `goal` into parallel subtasks and run them as a swarm.
+    ///
+    /// This is what the Swarm dialog's submit runs and what `/swarm <goal>`
+    /// reaches, so both paths take the same state machine. The decomposition
+    /// is one LLM call, spawned off the UI thread; its answer arrives through
+    /// `session.swarm_result` and is driven on by the next poll.
+    ///
+    /// # Arguments
+    ///
+    /// * `goal` - the goal as typed; surrounding whitespace is dropped.
+    /// * `default_agent_type` - the agent type every subtask uses, or `None`
+    ///   to let the decomposition choose one per subtask.
+    ///
+    /// # Returns
+    ///
+    /// `false` for a blank goal, a swarm already running, or a session with no
+    /// model selected; the reason is then in the status line.
+    pub fn start_swarm(&mut self, goal: &str, default_agent_type: Option<String>) -> bool {
+        let goal = goal.trim();
+        if goal.is_empty() {
+            self.status = "[warn] a swarm needs a goal".to_string();
+            return false;
+        }
+        if self.session.swarm_state.is_some() {
+            self.status = "[warn] A swarm is already active - use /swarm cancel first".to_string();
+            return false;
+        }
+        // The decomposition needs a model: it is one LLM call.
+        let Some((provider_id, model_id)) = self
+            .session
+            .selected_model
+            .as_deref()
+            .and_then(|s| s.split_once('/'))
+            .map(|(p, m)| (p.to_string(), m.to_string()))
+        else {
+            self.status = "[warn] /swarm requires a configured model - use /model".to_string();
+            return false;
+        };
+
+        // Store the goal and agent type for when the decomposition returns.
+        self.session.swarm_state = Some(team::SwarmState {
+            team_name: String::new(),
+            prompt: goal.to_string(),
+            decomposition: team::SwarmDecomposition { tasks: vec![] },
+            spawned: false,
+            completed: false,
+            default_agent_type,
+        });
+
+        self.status = "[wait] swarm: decomposing goal...".to_string();
+        self.push_log_no_agent(
+            LogLevel::Info,
+            format!(
+                "Swarm: decomposing - {}",
+                codemason_types::strutil::truncate_bytes_no_ellipsis(goal, 80)
+            ),
+        );
+        self.append_assistant_text(&format!(
+            "From: /swarm\n## [bee] Swarm Decomposition\n\n\
+             Analysing your goal and breaking it into parallel subtasks...\n\n\
+             > {goal}\n",
+        ));
+
+        // One LLM call off the UI thread; the poll drains the answer.
+        let registry = Arc::clone(&self.provider_registry);
+        let storage_clone = Arc::clone(&self.storage);
+        let swarm_result = Arc::clone(&self.session.swarm_result);
+        let goal = goal.to_string();
+        tokio::spawn(async move {
+            let completer = CodemasonCompleter {
+                registry,
+                storage: storage_clone,
+                provider_id,
+                model_id,
+            };
+            let system = team::DECOMPOSITION_SYSTEM_PROMPT;
+            let user = team::build_decomposition_user_prompt(&goal);
+            let outcome = match completer.complete(system, &user).await {
+                Ok(text) => Ok(text),
+                Err(e) => Err(e.to_string()),
+            };
+            if let Ok(mut guard) = swarm_result.lock() {
+                *guard = Some(outcome);
+            }
+        });
+        true
     }
 }
 

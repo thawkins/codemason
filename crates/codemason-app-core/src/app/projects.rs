@@ -555,15 +555,7 @@ impl App {
     fn project_add(&mut self, target: &str) -> Result<String, String> {
         if !looks_like_url(target) {
             let dir = self.allowed_session_directory(target)?;
-            let project = self
-                .project_manager()
-                .resolve_for_dir(&dir)
-                .map_err(|e| e.to_string())?;
-            return Ok(format!(
-                "Project **{}** registered at `{}`.",
-                project.name,
-                project.worktree.display()
-            ));
+            return self.add_project_dir(&dir);
         }
         // A URL: only GitHub and GitLab are supported, and the clone lands in
         // the focused directory under the repository's name.
@@ -609,6 +601,32 @@ impl App {
             remote.kind,
             remote.path,
             dest.display()
+        ))
+    }
+
+    /// Register the existing directory `dir` as a project and report it.
+    ///
+    /// The path is taken as a [`Path`], never as command text, so a folder
+    /// name with quotes, spaces or a leading `--` is the folder it names.
+    ///
+    /// # Arguments
+    ///
+    /// * `dir` - an existing directory, already inside a permitted root when
+    ///   it came from the user.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the project registry refuses the directory.
+    pub(crate) fn add_project_dir(&mut self, dir: &std::path::Path) -> Result<String, String> {
+        let project = self
+            .project_manager()
+            .resolve_for_dir(dir)
+            .map_err(|e| e.to_string())?;
+        self.sidebar.dirty = true;
+        Ok(format!(
+            "Project **{}** registered at `{}`.",
+            project.name,
+            project.worktree.display()
         ))
     }
 
