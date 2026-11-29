@@ -100,6 +100,10 @@ blocked.
 - Fixed: the silent-error, unwrap, shared-guards and tool-rename gate scripts compare POSIX paths on Windows.
 - Fixed: `/websearch test` and `/websearch` searches queue their reports (`WebsearchReport`), so a second search no longer overwrites the first, and each report is shown in the session that ran it, not the one in focus (UI-03).
 - Fixed: `test_sessions_row_actions_gui` matches the repaint cause's file on Windows paths too.
+- Fixed: slash commands follow one mid-turn rule from every entry point (typed, palette, menu, ribbon, status chip): `/quit`, `/exit` and `/cancel` run at once, everything else queues for the turn boundary (UI-01). Ribbon, menu and chip commands used to run mid-turn, and typed `/quit` used to queue.
+- Fixed: the GUI context menu takes Up/Down/Enter/Esc. Every key used to close it first, so Enter on Copy as Markdown / Quote in reply went to the prompt.
+- Fixed: two open windows no longer overwrite each other's input history; a save that finds the file changed by another window appends its own new entries (UI-02).
+- Fixed: a teammate spawned from a custom agent keeps that agent's pinned model instead of the lead's; an explicit teammate model still wins (AG-14).
 
 ### Changed
 
@@ -123,12 +127,17 @@ blocked.
   - `handle_focused_event` 689 -> 646.
 - Refactored: one Anthropic Messages stream parser for Anthropic and Azure. One first-byte timeout helper (`send_within_first_byte_timeout`). `ModelRef` owns its three parse rules. The uncached path check wraps the cached one.
 
+### Security (owner decisions)
+
+- Security: the `deny` rules of a config `agent.<name>.permission` entry are enforced: a matching tool call is refused before any prompt, auto-approve or YOLO path (CO-19). `allow` and `ask` rules there still only shape the prompt, so a project file cannot widen the session policy.
+
 ### Removed (structural batch)
 
 - Removed: `Config::save`, `Config::save_to_source` and `RuntimeFlag::persist_to_source` (CO-08). Nothing called them, and `save_to_source` could write global settings, secrets included, into the project file. Config writes go through `Config::set_source_value`.
 - Removed: the `ToolRegistry` types in `codemason-tools-core`, `codemason-tools-extended` and `codemason-tools-vcs` (TL-21). Their factories return `Vec<Arc<dyn Tool>>`; the agent's own `ToolRegistry` is unchanged.
 - Removed: the dead TUI mouse layer (UI-08/09): `MouseInput`, `MouseKind`, `MouseButton`, the mouse handler chain, the painted `Area` and `*_max_scroll` fields, and the sidebar drag state.
 - Removed: never-read `App` state (UI-10/11): the `*_content_lines` buffers, the skill caches, and the memory-stats refresh that counted database rows every 5 seconds.
+- Removed: the orchestrator's `leader`, `policy` and `transport` modules and `Coordinator::with_policy`, which nothing called (AG-20). The coordinator, registry and router stay; they serve `/orchestrator`.
 - Removed: the unreachable `pending_manager` branch of `team_create`, and `TeamStore::next_task_id` / `next_agent_id` (AG-09, AG-21).
 
 ### Build and CI
@@ -136,6 +145,8 @@ blocked.
 - CI: clippy and the Linux check run with `--all-targets`. The benchmark workflow no longer ends in `|| true`. The shared-guard and redaction suites stop running a third time.
 - CI: the env-isolation, shared-guards and VCS-duplication guards now cover the root package and the whole plugins crate.
 - Build: duplicate dev-dependencies are removed and literal versions use `workspace = true` (`Cargo.lock` unchanged).
+- CI: a `windows-test` job checks every target and runs the nextest suite on `windows-latest` (W-05).
+- Build: `.gitattributes` stores and checks out every text file with LF (`* text=auto eol=lf`), so `cargo fmt` no longer makes `git status` list unchanged files on Windows (I-02).
 - Build: `libc` is a Unix-only dependency of tools-core. Embedded skill data and the OpenAPI client stay LF under `core.autocrlf`.
 
 ### Tests

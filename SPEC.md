@@ -2424,6 +2424,8 @@ it (`App::take_frontend_action`); a slash command that takes arguments
 runs; a theme is selected; an agent runs `/agent <name>`; a session is switched
 to. A slash command or agent row is queued for the next turn boundary while a
 turn runs, as a typed command is, and the user's draft in the prompt is kept.
+`/quit`, `/exit` and `/cancel` are the exception on every surface: they run at
+once mid-turn (`App::run_or_queue_slash_command`, `slash_runs_mid_turn`).
 The same draft rule covers every other surface that runs a slash command
 without the user typing it - a ribbon button, a quick access button in the
 title strip, a native menu command and a status-bar service chip - through one
