@@ -1614,6 +1614,34 @@ impl Storage {
         Ok(rows)
     }
 
+    /// The live sub-agent sessions that have at least one live teammate
+    /// child: the team leaders, whether or not their team still exists,
+    /// oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn list_leader_sessions(&self) -> Result<Vec<SessionRow>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, title, project_id, directory, parent_id, version, format_version, \
+             created_at, updated_at, archived_at, summary FROM sessions AS s \
+             WHERE s.kind = ?1 AND s.archived_at IS NULL AND EXISTS (\
+             SELECT 1 FROM sessions AS c WHERE c.parent_id = s.id AND c.kind = ?2 \
+             AND c.archived_at IS NULL) ORDER BY s.created_at",
+        )?;
+        let rows = stmt
+            .query_map(
+                params![
+                    SessionKind::Subagent.as_str(),
+                    SessionKind::Teammate.as_str()
+                ],
+                session_row_v5,
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// What created a session, or `None` when it does not exist.
     ///
     /// # Errors
