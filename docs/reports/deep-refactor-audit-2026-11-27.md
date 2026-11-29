@@ -110,7 +110,7 @@ Evidence:
 | RS-04 / RS-05 | `git+` install size is checked only after the clone. zip/tar extraction has no entry-count cap (plugins and connectors). |
 | TL-05, TL-10, TL-11, TL-13, TL-16 | Unbounded reads that cost memory only. Every tool result is cut to 12k chars before the model (`agent/src/session/history.rs` `MAX_TOOL_RESULT_CHARS_FOR_LLM`), so "floods the model" is refuted. |
 | TL-15 | A poisoned containment-cache lock fails open (practically unreachable). |
-| UI-02 | (Open part) Two windows still overwrite each other's input history: a merge needs the process to know which entries it added since loading. The crash-truncation part is fixed (batch 7). |
+| UI-02 | (Open part) Two windows still overwrite each other's input history: a merge needs the process to know which entries it added since loading. The crash-truncation part is fixed (batch 7). **Fixed** in car 26: a save that finds the file changed by another window appends this window's new entries instead (`HistorySync`, `test_history_merge`). |
 | UI-03 | `/websearch` results go through one shared slot, so the result is lost or lands in the wrong session. **Blocked by pins:** `test_housekeeping.rs` and `test_session_events_deep.rs` write the slot as `Option<String>` and assert the status text; the fix (a queue of origin-tagged results) belongs in the structural batch. **Fixed** in car 25 (`a54f664`). |
 
 **Refuted:**
@@ -206,12 +206,12 @@ Counts re-derived at `b445f2d` (2026-11-28). Tests are named by function; line n
 | ID | Question |
 |----|----------|
 | O-01 | **Decided: honour them** (W-04, `96c08e2`). |
-| O-02 | AG-14: should a teammate keep its custom agent's pinned model, as `task/mod.rs` does, or take the lead's model? |
-| O-03 | CO-19: enforce `agent.<name>.permission`, or document it as a prompt hint only? |
-| O-04 | UI-01: which slash commands must run immediately mid-turn (`/quit`, `/cancel`, ...)? |
-| O-05 | CO-03 / CO-04: run Bedrock and Gemini against live endpoints. The parsers may not match the real wire formats (binary eventstream; multi-line JSON without `alt=sse`). |
-| O-06 | AG-20: keep the orchestrator modules (621 lines, no production caller) or remove them? RS-21: extract specs' two tools-extended modules into a small crate? |
-| O-07 | Add `.gitattributes` (`* text=auto eol=lf`) and a Windows CI job (I-02, W-05)? |
+| O-02 | AG-14. **Decided 2026-11-29: keep the agent's pinned model** (car 26); an explicit per-teammate model still wins. |
+| O-03 | CO-19. **Decided 2026-11-29: enforce.** Car 26 enforces the `deny` rules only, at a new dispatch stage 8b ahead of every prompt, auto-approve and YOLO path; `allow`/`ask` rules stay prompt hints so a project file cannot widen the session policy. |
+| O-04 | UI-01. **Decided 2026-11-29: `/quit`, `/exit`, `/cancel` run at once; everything else queues**, from every entry point (car 26). There is no top-level `/stop` command, so it is not in the list. |
+| O-05 | CO-03 / CO-04: run Bedrock and Gemini against live endpoints. The parsers may not match the real wire formats (binary eventstream; multi-line JSON without `alt=sse`). **Still open:** needs live credentials, which this session does not have. |
+| O-06 | AG-20. **Decided 2026-11-29: remove.** Correction: the orchestrator itself is live (the server's `/orchestrator` routes and `main.rs` build a `Coordinator`); the 621 dead lines are `leader.rs`, `policy.rs` and `transport.rs`, removed in car 26 with the unused `Coordinator::with_policy`. RS-21 is left as it is. |
+| O-07 | **Decided 2026-11-29: both** (car 26): `* text=auto eol=lf` in `.gitattributes` (one CRLF file renormalised) and a `windows-test` CI job running the nextest suite. |
 
 ---
 
@@ -263,7 +263,8 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 | 24. Monsters: `handle_focused_event`, `App::new`, `async_main` | Decomposition | Same events, startup order, output and shutdown | app-core 3376 + 6 W-15 races, gui 742, root 65, decoder pin 7, clippy, gates OK | **Done** (`0112a3f`). 689 -> 646 (now about 75 one-line arms of one exhaustive match; going further needs forbidden `_ =>` arms), 469 -> 338 (mostly the struct literal), 497 -> 162 |
 | 10..n. Refactors | Section 5, one car per row group; monster functions one car each | The suite passes unchanged; no test edits | `cargo test -p <crate> --test all` | Approved |
 | 25. Structural | Section 6 (UI-08/09, UI-10/11, CO-08, AG-09, AG-21, TL-21, UI-03) | Every sanctioned test edit enumerated in 6a (`81b3cc5`) and approved first; no remaining assertion weakened | clippy and the dead-code lint clean workspace-wide; all 7 gates OK; config 464, surface 70, tools-core 394, tools-extended 1,796, tools-vcs 428, agent 372 + 2,481, gui 676, app-core 3,293 + 7 W-15 races (each passes alone), at `a54f664` | **Done**: CO-08 `f0a0819`, AG-09/AG-21 `c367d95`, TL-21 `8a6df3b`, UI-08/09 `b3e748b`, UI-10/11 `91863d4`, UI-03 `a54f664`. About 5,400 lines removed. Kept on purpose: `ProjectProperties.area` (two GUI struct literals outside 6a set it), `scrollbar_drag`, and the suspected GUI context-menu Enter defect (behaviour unchanged). CO-08: the `--config` write-target test was rewritten to `set_source_value`, not deleted, to keep that coverage |
-| - | Section 7 | - | - | Blocked: owner decision |
+| 26. Owner decisions | O-02, O-03, O-04, O-06, O-07, UI-02 (merge), the GUI context-menu Enter defect; CO-16 | Each change is the decided behaviour; no existing assertion edited except the deleted orchestrator tests (O-06) | New `test_pinned_agent_model_beats_lead_but_not_teammate_model`, `test_agent_permission_deny`, `test_slash_mid_turn`, `test_context_menu_keys`, `test_history_merge`; the app-core ones fail with their fix removed (4 of 4) | **Done**, see the commits named per row in section 7. Context menu: every key used to drop the menu before `handle_context_menu_key` saw it, so Up/Down did nothing and Enter on Copy as Markdown / Quote in reply reached the prompt; now the menu takes Up/Down/Enter/Esc. CO-16 **Deliberate - do not fix** (owner decision): the copilot/huggingface/ollama parsers differ from `sse.rs` on purpose in three observable ways (row 12) |
+| - | Section 7 | - | - | O-05 open (live credentials) |
 | - | Section 8 | - | - | Deliberate |
 
 ### Prevention decisions
@@ -280,12 +281,15 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 - **Car 14:** Guard added. `test_material_small_button_*` locks the size, the click-only focus rule and the toggle state.
 - **Car 16:** Guard added. Exhaustive destructuring of the overlay in `merge_inner` (CO-24): a new `Config` field is a compile error until it is merged.
 - **Lying comments:** No guard justified.
+- **Car 26:** Guard added: one locking test per decision (listed in row 26), and the `windows-test` CI job (O-07) for the Windows defect class.
 - **Car 25:** Guard added: `test_multisession_websearch_reports_land_in_their_own_sessions` locks UI-03 (it fails when the origin routing is removed). The deletions need no guard: the dead-code lint fails on any reintroduced unused item.
 
 ---
 
 ## 10. Lessons for the next audit
 
+- **Measure a "no production caller" claim per module, not per directory.** O-06 said the orchestrator had no caller; the coordinator, registry and router serve live HTTP routes, and only three submodules were dead.
+- **A key-routing defect hides behind direct-handler tests.** `test_input_more` drove the context menu through `input::handle_key`, which worked, while the real path (`dispatch_key`) dropped the menu first. Test through the entry point the frontend calls.
 - **Merge the base before a deletion car, not after.** `main` deleted the Agents and Teams windows while the structural car was deleting the mouse layer; both sides removed overlapping fields and functions, giving 9 conflicted files whose correct resolution was the union of both deletions.
 - **Run the suite on the platform you are on before auditing.** On Windows, three test binaries failed or did not compile, and one leaked into the real profile. A test-isolation guard (`check-test-env-isolation.sh`) that checks a lock is held says nothing about whether the variable it sets is honoured on this OS.
 - **`dirs::*` honours XDG and `HOME` only on Linux.** Every `set_var("XDG_*" | "HOME")` isolation is a no-op on Windows and macOS unless the resolver reads the variable itself.
