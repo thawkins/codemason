@@ -78,6 +78,7 @@ blocked.
 
 ### Fixed
 
+- Fixed: the `Edit`/`multi_edit` indent-normalised match lane now handles a `new_string` with a different line count. When every quoted line matches the file except for a uniform indentation offset, the same offset is applied to the replacement (`indent_shift`). Before this change the lane refused these edits and reported "not found"; the edit log shows 150 such failures, 14% of all edit failures.
 - Fixed: the automatic sub-agent YOLO scope skips only the permission prompt again: the directory denylist and an explicit `Deny` rule still refuse a sub-agent's call (AUD-A-1).
 - Fixed: a `pre_tool_use` hook approval no longer runs a Bash command the user refused at the prompt; for every tool it now answers a rule-less request in place of the prompt (AUD-A-2).
 - Fixed: Edit, copy and move are checked against the file they write (`file_path`, `destination`), so path rules, the directory denylist and an "Always" approval apply to that path instead of `tool:<name>` (AUD-A-3).
