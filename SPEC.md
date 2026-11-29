@@ -1304,7 +1304,7 @@ Each guard is a named helper or an explicit bound.
 | `SsrfSafeResolver` | `codemason-tools-extended::masterfetch::security` | the fetch and HTTP-request tools resolve DNS through a resolver that drops private, loopback, CGNAT (`100.64/10`) and NAT64 (`64:ff9b::/96`) addresses, so a public name cannot rebind to an internal host; a trailing-dot host is normalised before the metadata check |
 | `ResearchIo::template_path` -> `Option` | `codemason-research::io` | the `--template` name must be a single `[A-Za-z0-9_-]` component; an invalid name yields no template plus a warning |
 | `redact_config_secrets` | `codemason-server::routes` | `GET /config` (`get_config`) replaces every credential value before the response is returned |
-| `check_path_within_root` on `from_files` | `codemason-research` / `codemason-server` | research file seeds are canonicalised and rejected outside the project root |
+| `check_path_within_root` on `from_files` and `sources_dir` | `codemason-research` / `codemason-server` | research file seeds and the sources directory are canonicalised; `POST /research` rejects either outside the project root with 400 |
 | ChaCha20-Poly1305 `v3:` credential store | `codemason-storage` | a per-install 0600 key file, an authenticated construction with a fresh nonce, and a hard error on a corrupt row (no empty-string downgrade) |
 | `sender_session_id` on `MailboxMessage` | `codemason-agent::team::mailbox` | the authenticated sender session id is recorded; a message claiming `from: "lead"` without one is rejected at the write boundary |
 | `tls-roots` OTLP transport | `codemason-telemetry` | the gRPC exporter is compiled with TLS, and a non-loopback `https://` endpoint is refused when TLS is unavailable |
@@ -5310,7 +5310,9 @@ serialising the *merged* config would drop every key this build does not model,
 so an unrelated key in the operator's file would be lost by an edit that only
 meant to touch `mcp`. Every other key survives, an `mcp` object emptied by the
 removal is deleted rather than left as `{}`, and the load cache is invalidated so
-the next `Config::load` sees the new value.
+the next `Config::load` sees the new value. The cache key also records every
+candidate config path that was absent at load time, so a config file created
+later (by an editor, a `git pull` or another process) is read on the next load.
 
 **A bridged server is refused.** A server whose definition lives in an installed
 plugin's `mcpServers` (or the external `mcp.json` that entry names) or in a
