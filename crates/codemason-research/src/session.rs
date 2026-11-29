@@ -4010,8 +4010,15 @@ impl ResearchSession {
                     message: format!("path resolves outside the project root '{}'", bad.display()),
                 });
             }
+            // Read the file the check judged: a relative entry resolves under
+            // the project root, not the process cwd, which differs once a
+            // session in another directory is focused.
+            let path = if file_path.is_absolute() {
+                file_path.clone()
+            } else {
+                project_root.join(file_path)
+            };
             let extracted = tokio::task::spawn_blocking({
-                let path = file_path.clone();
                 move || codemason_tools_extended::document_extract::extract_file_as_markdown(&path)
             })
             .await

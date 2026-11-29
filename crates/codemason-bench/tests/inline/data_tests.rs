@@ -770,3 +770,47 @@ fn test_download_url_bytes_cached_reuses_existing_cache_file() {
     assert_eq!(bytes, b"cached-bytes");
     let _ = std::fs::remove_file(&cache_path);
 }
+
+/// `--full --force` over existing data that then fails to build leaves the
+/// existing data in place (AUD-B-4). `apps` has no full-data support, so its
+/// full build fails without touching the network.
+#[test]
+fn test_failed_full_rebuild_keeps_the_existing_data() {
+    let root = tempfile::tempdir().expect("tempdir");
+    super::init_suite_mode(
+        root.path(),
+        "apps",
+        BenchInitMode::Sample,
+        None,
+        false,
+        false,
+    )
+    .expect("sample init");
+    super::init_suite_mode(root.path(), "apps", BenchInitMode::Full, None, true, false)
+        .expect_err("apps has no full dataset");
+    super::verify_suite_with_language(root.path(), "apps", None)
+        .expect("the sample data survives the failed rebuild");
+}
+
+/// `--full` without `--force` does not reuse sample data as if it were the
+/// full dataset (AUD-B-5): it rebuilds, which for `apps` fails.
+#[test]
+fn test_full_init_does_not_reuse_sample_data() {
+    let root = tempfile::tempdir().expect("tempdir");
+    super::init_suite_mode(
+        root.path(),
+        "apps",
+        BenchInitMode::Sample,
+        None,
+        false,
+        false,
+    )
+    .expect("sample init");
+    let outcome =
+        super::init_suite_mode(root.path(), "apps", BenchInitMode::Full, None, false, false);
+    assert!(
+        outcome.is_err(),
+        "sample data must not satisfy a full request: {:?}",
+        outcome.map(|o| o.created)
+    );
+}

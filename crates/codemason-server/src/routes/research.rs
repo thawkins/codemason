@@ -594,6 +594,21 @@ async fn create_research(
         )
         .into_response();
     }
+    // The local gatherer reads every matching file under `sources_dir`, so a
+    // directory outside the project root would let an HTTP client read any
+    // host file through the research item. Same boundary as `from_files`.
+    if let Some(dir) = &req.sources_dir
+        && let Some(bad) = first_out_of_root_path(std::slice::from_ref(dir), &project_root)
+    {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "sources_dir '{bad}' resolves outside the project root '{}'",
+                project_root.display()
+            ),
+        )
+        .into_response();
+    }
 
     let title = req.title.clone().unwrap_or_else(|| {
         codemason_research::derive_title_files(

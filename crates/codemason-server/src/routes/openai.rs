@@ -536,7 +536,7 @@ async fn prepare_turn(
 /// object (FR-011).
 async fn run_completion(state: AppState, prepared: PreparedTurn) -> axum::response::Response {
     let processor = Arc::clone(&state.session_processor);
-    let (usage_handle, usage) = spawn_usage_collector(&processor, &prepared.session_id);
+    let (mut usage_handle, usage) = spawn_usage_collector(&processor, &prepared.session_id);
 
     // FR-038: never force auto-approval. `auto_approve` stays `false` so every
     // tool call runs through the full permission layer exactly as in a native
@@ -555,7 +555,12 @@ async fn run_completion(state: AppState, prepared: PreparedTurn) -> axum::respon
     // A hit timeout only means the loop published no summary, not an error
     // (FR-011: usage is best-effort), so the outcome is deliberately dropped.
     // INTENTIONAL: usage collection is best-effort; a timeout just means no summary was published
-    let _ = tokio::time::timeout(USAGE_COLLECT_TIMEOUT, usage_handle).await;
+    let _ = tokio::time::timeout(USAGE_COLLECT_TIMEOUT, &mut usage_handle).await;
+    // Dropping a `JoinHandle` only detaches the task. On a timeout the
+    // collector would otherwise wait on the event bus for the rest of the
+    // server's life (this request's session never sees another event), so it
+    // is aborted. A no-op when it already finished.
+    usage_handle.abort();
     let (prompt_tokens, completion_tokens) = {
         let acc = usage
             .lock()

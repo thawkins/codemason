@@ -243,8 +243,8 @@ impl BackgroundCommand {
             let mut inner = self.lock_inner()?;
             inner.cancelled = true;
             if let Some(child) = inner.child.as_mut() {
-                // `start_kill` sends the signal without awaiting.
-                let _ = child.start_kill(); // INTENTIONAL: process teardown is best-effort
+                // Signals the whole process tree without awaiting.
+                bash::start_kill_tree(child);
             }
             // R-9: Wake the waiter task so it stops blocking on `child.wait()`
             // and can observe the killed process exiting.
@@ -524,7 +524,7 @@ impl BackgroundCommand {
                     // if not already killed, then keep waiting - `child.wait()`
                     // will return once the killed process exits.
                     _ = cancel_notify.notified() => {
-                        let _ = child.start_kill();  // INTENTIONAL: process teardown is best-effort
+                        bash::start_kill_tree(child);
                     }
                 }
             }

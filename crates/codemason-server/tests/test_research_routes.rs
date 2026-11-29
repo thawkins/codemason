@@ -355,6 +355,31 @@ async fn test_research_post_invalid_name() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
+/// `sources_dir` is read file by file by the local gatherer, so a directory
+/// outside the project root is refused at the boundary, like `from_files`
+/// (AUD-B-1).
+#[tokio::test]
+async fn test_research_post_refuses_sources_dir_outside_the_project_root() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let _guard = FS_LOCK.lock().await;
+    let app = router(research_state("tok", &root));
+    // The system temp directory exists and is outside the sandboxed root.
+    let outside = std::env::temp_dir();
+    let body = serde_json::json!({
+        "name": "outside-sources",
+        "topic": "token",
+        "sources_dir": outside.display().to_string(),
+    })
+    .to_string();
+    let resp = app
+        .oneshot(auth_post("tok", "/research", &body))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let text = body_string(resp).await;
+    assert!(text.contains("sources_dir"), "{text}");
+}
+
 #[tokio::test]
 async fn test_research_post_returns_202_with_location() {
     let _guard = FS_LOCK.lock().await;
