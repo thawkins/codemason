@@ -1275,6 +1275,9 @@ fn kill_process_group(pgid: i32) -> std::io::Result<()> {
 /// `bash.exe` is itself a launcher for the real shell, so `taskkill /T` ends
 /// the tree. The direct child is killed as well in both cases. Best effort:
 /// the caller still awaits the child's exit.
+// reason: crate-visible in the lib; flagged only when bash.rs is re-included
+// into the test crate via #[path], where the enclosing module is private.
+#[allow(clippy::redundant_pub_crate)]
 pub(crate) fn start_kill_tree(child: &mut tokio::process::Child) {
     if let Some(pid) = child.id() {
         #[cfg(unix)]
