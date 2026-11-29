@@ -189,6 +189,29 @@ enum HunkLine {
     Add(String),
 }
 
+/// The files a `patch` call would write, for the permission layer: each one
+/// is checked on its own, so a path rule or the directory denylist sees every
+/// file in a multi-file diff, not just the first.
+///
+/// `input` is the tool's JSON input. The `path` override, when given, is the
+/// only target. Returns an empty list when `patch` is missing or does not
+/// parse; the tool refuses such a call itself, and the caller falls back to
+/// its single-resource check.
+pub fn permission_paths(input: &Value) -> Vec<String> {
+    if let Some(target) = input["path"].as_str() {
+        return vec![target.to_string()];
+    }
+    let Some(patch) = input["patch"].as_str() else {
+        return Vec::new();
+    };
+    // no-error-ok: an unparsable diff is refused by `execute`; here it only
+    // means there are no per-file resources to check.
+    let Ok(file_patches) = parse_unified_diff(patch) else {
+        return Vec::new();
+    };
+    file_patches.into_iter().map(|fp| fp.path).collect()
+}
+
 /// Parse a unified diff string into a list of per-file patches.
 fn parse_unified_diff(diff_text: &str) -> Result<Vec<FilePatch>> {
     let lines: Vec<&str> = diff_text.lines().collect();

@@ -575,6 +575,9 @@ mod test_subagent_truncation;
 
 #[path = "test_permission_followup.rs"]
 mod test_permission_followup;
+
+#[path = "test_permission_multi_path.rs"]
+mod test_permission_multi_path;
 #[path = "test_subagent_yolo_scope.rs"]
 mod test_subagent_yolo_scope;
 

@@ -91,6 +91,27 @@ fn fail_match(
 /// that re-imports this source via `#[path]`.
 #[allow(dead_code)]
 pub struct MultiEditTool;
+
+/// The files a `multi_edit` call would edit, for the permission layer: each
+/// one is checked on its own, so a path rule or the directory denylist sees
+/// every file in `edits[]`, not just the first.
+///
+/// `input` is the tool's JSON input; each edit names its file by `file_path`
+/// or the legacy `path`. Returns an empty list when `edits` is missing; the
+/// tool refuses such a call itself, and the caller falls back to its
+/// single-resource check.
+pub fn permission_paths(input: &Value) -> Vec<String> {
+    input["edits"]
+        .as_array()
+        .map(|edits| {
+            edits
+                .iter()
+                .filter_map(|e| e["file_path"].as_str().or_else(|| e["path"].as_str()))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
 // `MultiEditTool` is constructed and registered via
 // `crates/codemason-tools-core/src/lib.rs`. The "never constructed" warning
 // appears only because the integration test target re-imports this source

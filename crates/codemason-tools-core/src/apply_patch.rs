@@ -329,6 +329,34 @@ impl Tool for ApplyPatchTool {
     }
 }
 
+/// The files an `apply_patch` call would add, delete, update or move to, for
+/// the permission layer: each one is checked on its own, so a path rule or the
+/// directory denylist sees every file the patch touches, not just the first.
+///
+/// `input` is the tool's JSON input. A relative path is joined to the optional
+/// `path` base directory the same way the tool resolves it. Returns an empty
+/// list when `patch` is missing or does not parse; the tool refuses such a
+/// call itself, and the caller falls back to its single-resource check.
+pub fn permission_paths(input: &Value) -> Vec<String> {
+    let Some(patch) = input["patch"].as_str() else {
+        return Vec::new();
+    };
+    // no-error-ok: an unparsable patch is refused by `execute`; here it only
+    // means there are no per-file resources to check.
+    let Ok(ops) = parse_codex_patch(patch) else {
+        return Vec::new();
+    };
+    let base = input["path"].as_str().map(Path::new);
+    ops.iter()
+        .flat_map(|op| std::iter::once(&op.path).chain(op.move_to.as_ref()))
+        .map(|p| match base {
+            Some(base) => resolve_path(base, &p.to_string_lossy()),
+            None => p.clone(),
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
 #[derive(Debug)]
 struct PatchOp {
     kind: OpKind,
