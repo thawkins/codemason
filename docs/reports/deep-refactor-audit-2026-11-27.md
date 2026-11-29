@@ -17,6 +17,8 @@
   - `area-*.md`;
   - `verify-a.md`, `verify-b.md`.
 
+**Merged:** cars 0 to 26 merged to `main` in PR #100 as `059d933` (2026-11-29), with all 13 CI checks green at `e7b1e65`, including the Windows job.
+
 Every count gives the command that produced it and the commit it was taken at. Re-derive a count on the branch point of the car that uses it.
 
 **Verdicts:**
@@ -101,7 +103,7 @@ Evidence:
 
 | ID | Defect (narrowed by the verifier where noted) |
 |----|------|
-| W-15 | Six app-core tests fail only in a single-process `cargo test` run (cwd / config races: `test_multisession_new_session_in_a_permitted_path`, `test_project_command_add_registers_permitted_directories_only`, `test_directory_menu_has_back_to_fuzzy_entry`, `test_file_menu_ctrl_backslash_toggles_hidden_filter`, `test_slash_system_sets_prompt`, `test_slash_unknown_command_shows_error`). Each passes alone; every cwd-changing helper holds `global_env_lock`, so the writer is not yet found. Nextest (one process per test) cannot hit it. Same class in agent: `test_loop_telemetry` reads a process-global counter that loop tests in other files also write (its file-local lock cannot exclude them); one failure poisons the lock and cascades. |
+| W-15 | **Fixed in car 27 (app-core part; see section 11).** Six app-core tests fail only in a single-process `cargo test` run (cwd / config races: `test_multisession_new_session_in_a_permitted_path`, `test_project_command_add_registers_permitted_directories_only`, `test_directory_menu_has_back_to_fuzzy_entry`, `test_file_menu_ctrl_backslash_toggles_hidden_filter`, `test_slash_system_sets_prompt`, `test_slash_unknown_command_shows_error`). Each passes alone; every cwd-changing helper holds `global_env_lock`, so the writer is not yet found. Nextest (one process per test) cannot hit it. Same class in agent: `test_loop_telemetry` reads a process-global counter that loop tests in other files also write (its file-local lock cannot exclude them); one failure poisons the lock and cascades. |
 | W-16 | `image_load::file_uri` on a *relative* path yields `file://shots/x.png`, which `uri_path` and the loader read as the UNC host `\shots\x.png` on Windows (a network read). Production callers checked pass absolute paths; no guard enforces it. |
 | W-17 | 28 agent tests and `scripts/check-test-env-isolation.sh` need `python3`; a Windows box without Python cannot run them, and the guard script cannot run at all. **Resolved 2026-11-28:** Python 3.12 is installed; a `python3.exe` copy beside `python.exe` makes the `python3` name resolve. All 72 Python-dependent agent tests pass, and running them exposed two guard defects, fixed in `bc646fc` and `2f259f1` |
 | AG-10 | `TaskStore` async fns take a blocking flock and do `std::fs` I/O on the runtime. |
@@ -261,9 +263,10 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 | 22. Monster: `slash_config`, `slash_codeindex` | Decomposition | Same output, state and arm order | app-core 3376 + 6 W-15 races, gui 742, 125 pin tests, gates OK | **Done** (`2457998`). Down from 460 / 427 lines to 34 / 178. New pin lesson: the codeindex guard tests read a fixed window of characters after each arm. A first pass moved the guards out, and three checks then passed only because the window reached a neighbouring helper's text. The guards stay inline per arm, each checked to fall inside its own arm |
 | 23. Monster: research `ResearchSession::run` | Decomposition | Same stages, events, files and errors | research 716 + 788 + 6 doc unchanged, clippy, gates OK | **Done** (`b06ae34`). Down from 970 lines to 123: about 18 stage helpers and 3 state structs. No text pins (`session_tests` compiles inside the module; no private name it uses changed) |
 | 24. Monsters: `handle_focused_event`, `App::new`, `async_main` | Decomposition | Same events, startup order, output and shutdown | app-core 3376 + 6 W-15 races, gui 742, root 65, decoder pin 7, clippy, gates OK | **Done** (`0112a3f`). 689 -> 646 (now about 75 one-line arms of one exhaustive match; going further needs forbidden `_ =>` arms), 469 -> 338 (mostly the struct literal), 497 -> 162 |
-| 10..n. Refactors | Section 5, one car per row group; monster functions one car each | The suite passes unchanged; no test edits | `cargo test -p <crate> --test all` | Approved |
+| 10..n. Refactors | Section 5, one car per row group; monster functions one car each | The suite passes unchanged; no test edits | `cargo test -p <crate> --test all` | **Superseded** by cars 10 to 24, one row each |
 | 25. Structural | Section 6 (UI-08/09, UI-10/11, CO-08, AG-09, AG-21, TL-21, UI-03) | Every sanctioned test edit enumerated in 6a (`81b3cc5`) and approved first; no remaining assertion weakened | clippy and the dead-code lint clean workspace-wide; all 7 gates OK; config 464, surface 70, tools-core 394, tools-extended 1,796, tools-vcs 428, agent 372 + 2,481, gui 676, app-core 3,293 + 7 W-15 races (each passes alone), at `a54f664` | **Done**: CO-08 `f0a0819`, AG-09/AG-21 `c367d95`, TL-21 `8a6df3b`, UI-08/09 `b3e748b`, UI-10/11 `91863d4`, UI-03 `a54f664`. About 5,400 lines removed. Kept on purpose: `ProjectProperties.area` (two GUI struct literals outside 6a set it), `scrollbar_drag`, and the suspected GUI context-menu Enter defect (behaviour unchanged). CO-08: the `--config` write-target test was rewritten to `set_source_value`, not deleted, to keep that coverage |
 | 26. Owner decisions | O-02, O-03, O-04, O-06, O-07, UI-02 (merge), the GUI context-menu Enter defect; CO-16 | Each change is the decided behaviour; no existing assertion edited except the deleted orchestrator tests (O-06) | New `test_pinned_agent_model_beats_lead_but_not_teammate_model`, `test_agent_permission_deny`, `test_slash_mid_turn`, `test_context_menu_keys`, `test_history_merge`; the app-core ones fail with their fix removed (4 of 4) | **Done**, see the commits named per row in section 7. Context menu: every key used to drop the menu before `handle_context_menu_key` saw it, so Up/Down did nothing and Enter on Copy as Markdown / Quote in reply reached the prompt; now the menu takes Up/Down/Enter/Esc. CO-16 **Deliberate - do not fix** (owner decision): the copilot/huggingface/ollama parsers differ from `sse.rs` on purpose in three observable ways (row 12) |
+| 27. Second pass | Section 11 (AUD-A, AUD-B, AUD-C, AUD-D) and W-15 | Each fix is the documented behaviour; no existing assertion edited | Section 11 | **Done** on `claude/deep-refactor-followup` |
 | - | Section 7 | - | - | O-05 open (live credentials) |
 | - | Section 8 | - | - | Deliberate |
 
@@ -297,3 +300,36 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 - **A text-window pin can pass vacuously.** When a test reads N characters after a marker, check that the matched text is inside the same arm or function, not borrowed from a neighbour (batch 22).
 - **Child-process hygiene is the biggest defect class.** It appears in six places, each with its own timeout and kill policy (AG-01/02/04/06/07, TL-05). One helper is the fix.
 - **"Floods the model" claims need the 12k cap in mind:** `MAX_TOOL_RESULT_CHARS_FOR_LLM` refutes them all; only memory use remains.
+- **A guard tuple must be destructured.** `let (_lock, _env, _temp) = helper()` drops the lock last; `let h = helper()` drops the tuple's fields in order, so the lock goes before the `EnvGuard` restores the cwd (W-15). Log every lock acquire with the thread name to a file when a race only shows in a full run: `cargo test` hides the output of passing tests.
+
+## 11. Second pass (2026-11-29, car 27)
+
+Four read-only reviewers re-audited `main` at `059d933` (agent/llm/config/types/storage; tools/research/server/bench/codeindex/specs; app-core/gui/root binary; build/CI hygiene). Each finding was re-checked against the code before it was fixed. The reviewer also confirmed the car 19 to 24 decompositions moved no behaviour.
+
+| ID | Finding | Fix | Proof |
+|----|---------|-----|-------|
+| AUD-A-1 | The sub-agent YOLO scope returned Allow before the directory denylist and explicit Deny rules, against docs/howtos/permissions.md | Applied at the bare-`Ask` prompt instead; global `/yolo` unchanged | `test_permission_followup` (fails without the fix) |
+| AUD-A-2 | A Bash hook approval ran a command the user refused at the prompt; for other tools the hook branch checked an `Ask` that never returns | The hook approval joins the analyzer approval inside `check_permission_with_prompt`, before the prompt; both post-hoc branches removed | Review only (`dispatch_tool_with_permissions` is crate-private) |
+| AUD-A-3 | Edit/copy/move permission resource was `tool:<name>`, so path rules and the denylist never matched and one "Always" approved every path | `file_path` and `destination` added to `extract_resource_from_input`. MultiEdit and patch (several paths per call) still fall back: separate design | `test_permission_followup` (fails without) |
+| AUD-A-4 | Results of 12,000 to 14,000 chars (or multi-byte text over 12,000 bytes) repeated the head/tail overlap | Sent whole when no longer than head + tail, in both the cut and its size estimate | `test_permission_followup` (fails without) |
+| AUD-A-5 | The config load cache never noticed a config file created after the first load | Absent candidates are kept in the key as `None` | `test_load_cache_new_file` (fails without) |
+| AUD-A-6 | `emergency_compact`'s previous-summary lookup could never match | Removed; passes `None` | Dead code |
+| AUD-B-1 | HTTP `POST /research` did not contain `sources_dir`: an arbitrary host file read | Same root check as `from_files` | `test_research_post_refuses_sources_dir_outside_the_project_root` (202 without the fix) |
+| AUD-B-2 | Cancelling a background command killed only the shell | `start_kill_tree`: the process group on Unix, `taskkill /T` on Windows | Review only (the Unix path cannot run on this Windows host) |
+| AUD-B-3 | The OpenAI surface's usage collector was detached, not aborted, on timeout | Awaited by reference, then aborted | Review only |
+| AUD-B-4 | `/bench init --force` deleted existing data before the replacement was built | Removed just before the rename | `test_failed_full_rebuild_keeps_the_existing_data` (fails without) |
+| AUD-B-5 | `/bench init --full` reused sample data as full | A `.full` marker; sample data no longer satisfies a full request | `test_full_init_does_not_reuse_sample_data` (fails without) |
+| AUD-B-6 | Research `--from-file` checked the root-relative path and read the cwd-relative one | Reads the root-relative path it checked | Review only |
+| AUD-C-1 | The queue drain erased the user's draft and recorded each entry in history twice | Save/restore moved into `dispatch_queued_input`; `suppress_next_history_entry` | `test_audit_followup_input` (fails without) |
+| AUD-C-2 | Wrapping the `@` file menu left the highlight outside the drawn rows | `scroll_file_menu_to_selection` clamps both ways | `test_audit_followup_input` (fails without) |
+| AUD-C-3 | The `/agent` picker skipped the switch log and `AgentSwitched` | `App::switch_to_agent_index`, shared by all three paths | `test_audit_followup_input` (fails without) |
+| AUD-C-4, C-5 | `make_relative_path` and `collapse_home_path` matched string prefixes (`/` only; `/home/tim` matched `/home/timothy`) | Component-wise `Path::strip_prefix` | C-4: `test_audit_followup_input` (Windows; fails without). C-5: review only |
+| AUD-C-6 | `dialog_key`'s context-menu branch is reached only by tests | **Deliberate (car 26):** `test_input_more` drives it; moving those tests is a sanctioned test edit | - |
+| AUD-D-1 | The 9 `acp-server` tests never compiled in CI | A feature-gated nextest step in the Linux job | CI |
+| AUD-D-2, D-3 | Orphan test files never compiled (`tools-extended/tests/inline/cache_tests.rs`, `llm/tests/common/mod.rs`) | Deleted | `grep` for an including `#[path]` / `mod` |
+| AUD-D-4, D-5 | `flate2`/`tar`/`zip` used only by tests in plugins and connectors; two unused GUI dev-deps | Moved to dev-dependencies / removed | `cargo clippy --workspace --all-targets` |
+| AUD-D-6 | Test-only crates declared per crate with different version requirements | **Rejected:** `Cargo.lock` already resolves one version (`grep -c 'name = "tempfile"' Cargo.lock` = 1); the churn buys nothing | - |
+| W-15 | `test_cancel_slash` (2 sites) and `test_mcp_discover_panel` (2 sites) bound the guard tuple whole, releasing the cwd lock before the cwd was restored; the next lock holder then restored to the leaked tempdir | Destructured | Diagnostic run: the bad cwd always followed those tests. Intermittent, so "fails without" cannot be shown on demand |
+
+**Prevention decision:** no guard added. A source grep for whole-tuple bindings would be brittle; the lesson is recorded in section 10. The agent-crate W-15 note (`test_loop_telemetry`'s file-local lock) is unchanged and stays open.
+

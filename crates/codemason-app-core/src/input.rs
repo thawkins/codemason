@@ -1159,6 +1159,22 @@ fn slash_menu_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
     }
 }
 
+/// Rows of the `@` file-completion menu that are visible at once.
+const FILE_MENU_VISIBLE_ROWS: usize = 8;
+
+/// Move the file menu's scroll window so the selected row is visible.
+///
+/// Up and Down wrap between the first and last rows, so the window has to
+/// follow in both directions: a wrap from row 0 to the last row (or back)
+/// otherwise leaves the highlight outside the drawn rows.
+fn scroll_file_menu_to_selection(menu: &mut crate::app::FileMenuState) {
+    if menu.selected < menu.scroll_offset {
+        menu.scroll_offset = menu.selected;
+    } else if menu.selected >= menu.scroll_offset + FILE_MENU_VISIBLE_ROWS {
+        menu.scroll_offset = menu.selected + 1 - FILE_MENU_VISIBLE_ROWS;
+    }
+}
+
 /// Handle a key while the file menu is open.
 ///
 /// # Arguments
@@ -1181,12 +1197,7 @@ fn file_menu_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
                 } else {
                     menu.selected - 1
                 };
-                const FILE_MENU_VISIBLE_ROWS: usize = 8;
-                if menu.selected < menu.scroll_offset {
-                    menu.scroll_offset = menu.selected;
-                } else if menu.selected + 1 < FILE_MENU_VISIBLE_ROWS {
-                    menu.scroll_offset = 0;
-                }
+                scroll_file_menu_to_selection(menu);
             }
             None
         }
@@ -1195,10 +1206,7 @@ fn file_menu_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
                 && !menu.matches.is_empty()
             {
                 menu.selected = (menu.selected + 1) % menu.matches.len();
-                const FILE_MENU_VISIBLE_ROWS: usize = 8;
-                if menu.selected >= menu.scroll_offset + FILE_MENU_VISIBLE_ROWS {
-                    menu.scroll_offset = menu.selected + 1 - FILE_MENU_VISIBLE_ROWS;
-                }
+                scroll_file_menu_to_selection(menu);
             }
             None
         }
@@ -2421,10 +2429,7 @@ fn on_select_agent(
         Key::Enter => {
             if let Some((name, _desc, _is_custom)) = agents.get(selected) {
                 if let Some(idx) = app.cycleable_agents.iter().position(|a| a.name == *name) {
-                    app.session.current_agent_index = idx;
-                    app.session.agent_info = app.cycleable_agents[idx].clone();
-                    app.session.agent_name = app.session.agent_info.name.clone();
-                    app.status = format!("Agent: {}", app.session.agent_name);
+                    app.switch_to_agent_index(idx);
                 }
             }
             app.provider_setup = None;

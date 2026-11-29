@@ -4761,25 +4761,7 @@ Usage: `/telemetry help|on|off|setup|counters|logs [<level>]`",
         } else {
             // Direct switch: /agent <name>
             if let Some(idx) = self.cycleable_agents.iter().position(|a| a.name == args) {
-                let prev = self.session.agent_name.clone();
-                self.session.current_agent_index = idx;
-                self.session.agent_info = self.cycleable_agents[idx].clone();
-                self.session.agent_name = self.session.agent_info.name.clone();
-                self.status = format!("agent: {}", self.session.agent_name);
-                self.push_log_no_agent(
-                    LogLevel::Info,
-                    format!(
-                        "Switched to: {} ({})",
-                        self.session.agent_name, self.session.agent_info.description
-                    ),
-                );
-                if let Some(ref sid) = self.session.session_id {
-                    self.event_bus.publish(Event::AgentSwitched {
-                        session_id: sid.clone(),
-                        from: prev,
-                        to: self.session.agent_name.clone(),
-                    });
-                }
+                self.switch_to_agent_index(idx);
             } else {
                 let available: Vec<&str> = self
                     .cycleable_agents

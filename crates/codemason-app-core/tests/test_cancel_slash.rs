@@ -220,8 +220,10 @@ async fn cancel_does_not_list_finished_tasks_as_live() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_requests_through_the_registry_and_keeps_the_row() {
-    let (harness, manager) = app_with_registry();
-    let mut app = harness.3;
+    // Destructure the harness: kept whole, its fields would drop in order and
+    // release the cwd lock before `EnvGuard` restores the working directory,
+    // leaking the tempdir cwd to whichever test takes the lock next (W-15).
+    let ((_g, _e, _t, mut app), manager) = app_with_registry();
 
     // A task the registry actually knows about, with its cancel flag.
     let mut entry = task_entry("explore-req01", "explore", TaskStatus::Running);
@@ -336,8 +338,11 @@ async fn cancel_help_and_the_empty_prefix_guard_are_unchanged() {
 async fn enter_in_a_running_subagent_targets_its_inbox_not_the_queue() {
     use crate::term_events::CrosstermAppExt;
     use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
-    let (mut harness, _manager) = app_with_registry();
-    let app = &mut harness.3;
+    // Destructure the harness: kept whole, its fields would drop in order and
+    // release the cwd lock before `EnvGuard` restores the working directory,
+    // leaking the tempdir cwd to whichever test takes the lock next (W-15).
+    let ((_g, _e, _t, mut owned_app), _manager) = app_with_registry();
+    let app = &mut owned_app;
     let task = task_entry("t1", "explore", TaskStatus::Running);
     app.session.session_id = Some(task.child_session_id.clone());
     app.active_tasks.push(task);

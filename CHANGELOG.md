@@ -78,6 +78,22 @@ blocked.
 
 ### Fixed
 
+- Fixed: the automatic sub-agent YOLO scope skips only the permission prompt again: the directory denylist and an explicit `Deny` rule still refuse a sub-agent's call (AUD-A-1).
+- Fixed: a `pre_tool_use` hook approval no longer runs a Bash command the user refused at the prompt; for every tool it now answers a rule-less request in place of the prompt (AUD-A-2).
+- Fixed: Edit, copy and move are checked against the file they write (`file_path`, `destination`), so path rules, the directory denylist and an "Always" approval apply to that path instead of `tool:<name>` (AUD-A-3).
+- Fixed: a tool result between 12,000 and 14,000 characters (or multi-byte text over 12,000 bytes) is sent whole instead of with its head and tail overlapping (AUD-A-4).
+- Fixed: a config file created after the first load (a `git pull`, another editor) is now picked up by a running process (AUD-A-5).
+- Fixed: `POST /research` refuses a `sources_dir` outside the project root (AUD-B-1).
+- Fixed: cancelling a background command kills the processes it started, not only the shell (AUD-B-2).
+- Fixed: the OpenAI-compatible surface no longer leaks a usage-collector task per request that ends without a cost summary (AUD-B-3).
+- Fixed: `/bench init --force` keeps the existing data when the rebuild fails, and `--full` no longer reuses sample data as the full dataset (AUD-B-4, AUD-B-5).
+- Fixed: research `--from-file` reads the project-root-relative file it checked, not one relative to the process directory (AUD-B-6).
+- Fixed: running queued input at a turn boundary keeps the draft being typed and no longer adds each entry to history twice (AUD-C-1).
+- Fixed: wrapping past either end of the `@` file menu keeps the highlighted row visible (AUD-C-2).
+- Fixed: choosing an agent in the `/agent` picker logs the switch and publishes `AgentSwitched`, like `/agent <name>` and Tab (AUD-C-3).
+- Fixed: tool summaries show paths relative to the working directory on Windows, and `~` replaces the home directory only when it is a whole path component (AUD-C-4, AUD-C-5).
+- Fixed: six app-core tests that failed intermittently in a single-process `cargo test` run: four test sites released the cwd lock before restoring the working directory (W-15).
+- Changed: CI runs the feature-gated ACP server tests; two orphan test files that never compiled were deleted; `flate2`, `tar` and `zip` are dev-dependencies of plugins and connectors, and two unused GUI dev-dependencies were removed (AUD-D-1 to AUD-D-5).
 - Fixed: six config sections (`stream`, `memory`, `storage`, `agent_perf`, `trigger`, `security_analyzer`) were never merged from the global or project file. `merge_inner` now names every `Config` field, so a new field cannot be forgotten without a compile error.
 - Fixed: `XDG_CONFIG_HOME`, `HOME` and `XDG_DATA_HOME` are honoured on every platform, Windows included.
 - Fixed: hooks, verification scripts and the OS-info probe run through one deadline-bounded child runner. It writes stdin on a thread, drains output, and kills the whole process tree on timeout. Hook environment values are capped at 64 KiB (16 KiB on Windows) with a `_TRUNCATED=1` marker. POSIX hook scripts run through the discovered Git Bash on Windows.

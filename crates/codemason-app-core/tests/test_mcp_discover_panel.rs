@@ -130,7 +130,7 @@ async fn press(app: &mut App, code: KeyCode) {
 
 #[tokio::test]
 async fn mcp_discover_down_moves_cursor_and_clamps_at_ends() {
-    let _guard = enter_project("{}");
+    let (_guard, _env, _temp) = enter_project("{}");
     let mut app = support::make_app();
     app.mcp_discover = Some(dialog(vec![
         discovered("a"),
@@ -163,7 +163,7 @@ async fn mcp_discover_down_moves_cursor_and_clamps_at_ends() {
 
 #[tokio::test]
 async fn mcp_discover_escape_closes_the_dialog() {
-    let _guard = enter_project("{}");
+    let (_guard, _env, _temp) = enter_project("{}");
     let mut app = support::make_app();
     app.mcp_discover = Some(dialog(vec![discovered("a")]));
 

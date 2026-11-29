@@ -15,6 +15,10 @@ use crate::registry::{
 const MANIFEST_FILE: &str = "manifest.json";
 const DATASET_DIR: &str = "dataset";
 const CASES_FILE: &str = "cases.jsonl";
+/// Marker file recording that a suite's data is the full upstream dataset.
+/// Its absence means sample fixtures, which is also how data initialised
+/// before the marker existed reads.
+const FULL_DATA_MARKER: &str = ".full";
 const MANIFEST_VERSION: u32 = 4;
 const FULL_MBPP_URL: &str =
     "https://raw.githubusercontent.com/google-research/babelcode/main/data/hf_datasets/mbpp.jsonl";
@@ -539,7 +543,11 @@ pub fn init_suite_mode(
         });
     }
 
+    // Existing data is reused only when it is the kind asked for: sample data
+    // must not stand in for a `--full` request (it would be scored as full).
+    let has_full_data = data_root.join(FULL_DATA_MARKER).is_file();
     if !force_download
+        && (mode == BenchInitMode::Sample || has_full_data)
         && let Ok(manifest) = verify_suite_with_language(project_root, suite_id, Some(&language))
     {
         return Ok(BenchInitOutcome {
@@ -555,11 +563,6 @@ pub fn init_suite_mode(
 
     std::fs::create_dir_all(&data_parent)
         .with_context(|| format!("create benchmark data parent {}", data_parent.display()))?;
-
-    if data_root.exists() {
-        std::fs::remove_dir_all(&data_root)
-            .with_context(|| format!("remove benchmark data root {}", data_root.display()))?;
-    }
 
     let staging_root = data_parent.join(format!(
         ".{}.{}.tmp-{}",
@@ -605,6 +608,10 @@ pub fn init_suite_mode(
             files,
         };
         write_manifest(&staging_root, &manifest)?;
+        if mode == BenchInitMode::Full {
+            let marker = staging_root.join(FULL_DATA_MARKER);
+            std::fs::write(&marker, b"").with_context(|| format!("write {}", marker.display()))?;
+        }
         Ok(())
     })();
 
@@ -613,6 +620,17 @@ pub fn init_suite_mode(
         return Err(error);
     }
 
+    // The old data is removed only now that its replacement is built: a
+    // failed download or verify leaves the existing data in place. It cannot
+    // wait until after the rename, because `rename` refuses an existing
+    // target directory on Windows.
+    if data_root.exists()
+        && let Err(error) = std::fs::remove_dir_all(&data_root)
+    {
+        let _ = std::fs::remove_dir_all(&staging_root); // INTENTIONAL: best-effort temp cleanup
+        return Err(error)
+            .with_context(|| format!("remove benchmark data root {}", data_root.display()));
+    }
     if let Some(parent) = data_root.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("create benchmark language root {}", parent.display()))?;

@@ -1265,6 +1265,37 @@ fn kill_process_group(pgid: i32) -> std::io::Result<()> {
         Err(std::io::Error::last_os_error())
     }
 }
+
+/// Start killing a shell child and every process it started.
+///
+/// The child is spawned in its own process group ([`build_shell_command`]), so
+/// on Unix the whole group is signalled: killing only the direct `bash` leaves
+/// a `npm run dev` or `sleep & wait` grandchild running, holding its port and
+/// the output pipes. Windows has no process groups, and Git for Windows'
+/// `bash.exe` is itself a launcher for the real shell, so `taskkill /T` ends
+/// the tree. The direct child is killed as well in both cases. Best effort:
+/// the caller still awaits the child's exit.
+pub(crate) fn start_kill_tree(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        #[cfg(unix)]
+        if let Ok(pgid) = i32::try_from(pid) {
+            // INTENTIONAL: the group may already have exited
+            let _ = kill_process_group(pgid);
+        }
+        #[cfg(windows)]
+        {
+            // INTENTIONAL: best effort; the direct kill below still runs
+            let _ = std::process::Command::new("taskkill")
+                .args(["/T", "/F", "/PID", &pid.to_string()])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+    // INTENTIONAL: the child may already have exited
+    let _ = child.start_kill();
+}
+
 /// Describe a process exit status for the tool result.
 ///
 /// Returns the numeric exit code for a normal exit, or a human-readable

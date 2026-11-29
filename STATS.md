@@ -2,6 +2,14 @@
 
 **Version:** 1.0.185
 
+> **Second deep-refactor audit pass (car 27, unreleased).** No crate is added
+> or removed. Over `main`: 38 files changed, 718 insertions, 327 deletions; 3
+> test files added, 2 orphan test files deleted, `flate2`/`tar`/`zip` moved to
+> dev-dependencies in plugins and connectors, and 2 unused gui dev-dependencies
+> removed. The 10 affected crates run **10,703** tests, all passing;
+> `cargo clippy --workspace --all-targets -- -D warnings` and the dead-code
+> lint are clean.
+
 > **Sessions pane row actions; Teams and Active agents panes removed
 > (unreleased).** No crate is added or removed. Every agent row in the Sessions
 > pane gains an activity indicator, a run/pause toggle and a Delete icon (with

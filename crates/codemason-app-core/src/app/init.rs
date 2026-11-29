@@ -23,14 +23,18 @@ impl App {
     /// The inverse of [`expand_home_path`]; used wherever a real path is
     /// rendered to the user. Paths are never collapsed for filesystem use.
     pub(crate) fn collapse_home_path(path: &std::path::Path) -> String {
-        let s = path.display().to_string();
-        if let Some(home) = std::env::var_os("HOME") {
-            let home = home.to_string_lossy();
-            if let Some(rest) = s.strip_prefix(home.as_ref()) {
-                return format!("~{rest}");
-            }
+        if let Some(home) = std::env::var_os("HOME")
+            && let Ok(rest) = path.strip_prefix(std::path::Path::new(&home))
+        {
+            // Component-wise: with `HOME=/home/tim`, `/home/timothy/app` is
+            // not under it and must not become `~othy/app`.
+            return if rest.as_os_str().is_empty() {
+                "~".to_string()
+            } else {
+                format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display())
+            };
         }
-        s
+        path.display().to_string()
     }
 
     /// Builds the theme catalog and the startup selection.
@@ -328,6 +332,7 @@ impl App {
             websearch_test_result: Arc::new(std::sync::Mutex::new(Vec::new())),
             db_path,
             history_dirty: false,
+            suppress_next_history_entry: false,
             history_sync: Arc::default(),
             history_save_deadline: None,
             md_render_cache: LruCache::new(NonZeroUsize::new(256).expect("256 > 0")),

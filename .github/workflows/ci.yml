@@ -53,6 +53,11 @@ jobs:
         # default and never enabled for a release build, so the shipped SSRF
         # guard cannot be disabled by an environment variable.
         run: cargo nextest run --workspace --features codemason-tools-extended/test-ssrf-bypass --profile ci --no-fail-fast
+      - name: Test (ACP server, feature-gated)
+        # `test_acp_server.rs` is `#![cfg(feature = "acp-server")]`, and the
+        # feature is off by default, so the workspace run above never compiles
+        # it.
+        run: cargo nextest run -p codemason-agent --features acp-server --profile ci -E 'test(test_acp_server::)'
       - name: Test (doc tests - nextest does not run these)
         run: cargo test --workspace --doc
 

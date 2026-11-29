@@ -19,6 +19,10 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// A config file's modification time and size, as recorded by the M-025 load
+/// cache.
+type FileStamp = (std::time::SystemTime, u64);
+
 /// M-025: a cached resolved [`Config`] plus the mtimes and sizes of the
 /// on-disk config files that contributed to it. The cache is valid while
 /// none of those mtimes or sizes change; the env-var overrides
@@ -30,7 +34,7 @@ struct CachedConfigFile {
     /// The resolved config.
     config: Config,
     /// `(path, mtime, size)` for each on-disk config file that contributed.
-    mtimes: Vec<(PathBuf, std::time::SystemTime, u64)>,
+    mtimes: Vec<(PathBuf, Option<FileStamp>)>,
     /// The cwd the cache was built for (the project config path is relative).
     cwd: PathBuf,
     /// The `XDG_CONFIG_HOME` value the cache was built for (it selects the
@@ -1984,11 +1988,10 @@ impl Config {
             if let Some(cached) = guard.get(&cwd)
                 && cached.cwd == cwd
                 && cached.xdg == xdg
-                && cached.mtimes.iter().all(|(path, mt, size)| {
-                    std::fs::metadata(path).is_ok_and(|m| {
-                        m.modified().is_ok_and(|current| current == *mt) && m.len() == *size
-                    })
-                })
+                && cached
+                    .mtimes
+                    .iter()
+                    .all(|(path, stamp)| Self::file_stamp(path) == *stamp)
             {
                 return Ok(cached.config.clone());
             }
@@ -2022,19 +2025,21 @@ impl Config {
         cfg
     }
 
-    /// Record `(path, mtime, size)` for each candidate config file that
-    /// currently exists. Used to key the M-025 load cache.
-    fn snapshot_candidate_mtimes(
-        candidates: &[PathBuf],
-    ) -> Vec<(PathBuf, std::time::SystemTime, u64)> {
+    /// Record each candidate config file with its stamp, `None` when it does
+    /// not exist. Used to key the M-025 load cache: an absent file is kept in
+    /// the key so that creating it later (a `git pull`, another process, the
+    /// user's editor) is a cache miss, not an invisible change.
+    fn snapshot_candidate_mtimes(candidates: &[PathBuf]) -> Vec<(PathBuf, Option<FileStamp>)> {
         candidates
             .iter()
-            .filter_map(|path| {
-                let meta = std::fs::metadata(path).ok()?;
-                let mt = meta.modified().ok()?;
-                Some((path.clone(), mt, meta.len()))
-            })
+            .map(|path| (path.clone(), Self::file_stamp(path)))
             .collect()
+    }
+
+    /// The `(mtime, size)` of `path`, or `None` when it cannot be read.
+    fn file_stamp(path: &Path) -> Option<FileStamp> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
     }
 
     /// The shared M-025 cache used by [`Config::load`], [`Config::load_for`]

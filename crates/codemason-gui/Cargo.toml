@@ -57,12 +57,10 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 ctor = { workspace = true }
-codemason-codeindex = { path = "../codemason-codeindex" }
 codemason-llm = { path = "../codemason-llm" }
 egui_kittest = { workspace = true }
 parking_lot = { workspace = true }
 tempfile = "3.5"
-unicode-width = "0.2"
 tracing-subscriber = { workspace = true }
 
 [[test]]

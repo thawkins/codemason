@@ -280,6 +280,9 @@ impl App {
     }
 
     pub(crate) fn add_to_history(&mut self, text: String) {
+        if std::mem::take(&mut self.suppress_next_history_entry) {
+            return;
+        }
         // Don't add empty or duplicate entries
         if text.is_empty() || self.input_history.last() == Some(&text) {
             return;

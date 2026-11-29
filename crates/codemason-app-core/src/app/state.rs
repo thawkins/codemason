@@ -3835,6 +3835,10 @@ pub struct App {
     pub websearch_test_result: Arc<std::sync::Mutex<Vec<WebsearchReport>>>,
     /// Whether input history has been modified since last save.
     pub history_dirty: bool,
+    /// Skip the next [`App::add_to_history`] call. Set while a queued entry is
+    /// dispatched: it was recorded when it was queued (inputqueue FR-003), so
+    /// recording it again would duplicate it behind later queued entries.
+    pub(crate) suppress_next_history_entry: bool,
     /// What this window last read from or wrote to the history file, and the
     /// entries it added since then (UI-02). A save that finds the file
     /// changed by another window appends only those entries to it instead of

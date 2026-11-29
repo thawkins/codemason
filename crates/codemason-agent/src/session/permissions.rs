@@ -74,11 +74,16 @@ pub fn agent_rules_deny(
 
 /// Extract a resource identifier from tool input JSON for permission checks.
 ///
-/// Tries common parameter names (`path`, `command`, `url`, `pattern`, `query`)
-/// and falls back to the tool name if none are found.
+/// Tries common parameter names (`path`, `file_path`, `destination`,
+/// `command`, `url`, `pattern`, `query`) and falls back to the tool name if
+/// none are found. `file_path` is the Edit target and `destination` the
+/// copy/move write target, so path rules and the directory denylist see the
+/// file those tools write instead of `tool:<name>`.
 pub fn extract_resource_from_input(input: &Value, tool_name: &str) -> String {
     input
         .get("path")
+        .or_else(|| input.get("file_path"))
+        .or_else(|| input.get("destination"))
         .or_else(|| input.get("command"))
         .or_else(|| input.get("url"))
         .or_else(|| input.get("pattern"))
@@ -789,12 +794,11 @@ pub async fn check_permission_with_prompt(
     // YOLO mode bypasses interactive permission prompts for all tools. A
     // forced destructive-action checkpoint still applies (FR-024).
     //
-    // The automatic sub-agent YOLO scope joins it at exactly this point and
-    // nowhere else: a write-capable sub-agent run has no user to answer a
-    // prompt, so the prompt would only stall the run until the watchdog. The
-    // policy rules, the denylist and the bash `is_safe_command` stage above
-    // still decide before this line is reached.
-    if (codemason_config::yolo::is_enabled() || subagent_yolo) && !checkpoint_forced {
+    // The automatic sub-agent YOLO scope is narrower and is applied at the
+    // bare-`Ask` prompt below instead: it skips only the prompt, so the
+    // directory denylist and an explicit policy `Deny` still refuse the call
+    // (docs/howtos/permissions.md, "Only the prompt is skipped").
+    if codemason_config::yolo::is_enabled() && !checkpoint_forced {
         return Ok(PermissionAction::Allow);
     }
 
@@ -871,6 +875,13 @@ pub async fn check_permission_with_prompt(
                     tool = %tool_name,
                     "security analyzer approval satisfied the permission prompt"
                 );
+                return Ok(PermissionAction::Allow);
+            }
+            // The automatic sub-agent YOLO scope: a write-capable sub-agent
+            // run has no user to answer a prompt, so the prompt would only
+            // stall the run until the watchdog. Only a rule-less request gets
+            // here, so the denylist and explicit rules above still decide.
+            if subagent_yolo && !checkpoint_forced {
                 return Ok(PermissionAction::Allow);
             }
             // No explicit rule matched.  Try the file:read auto-grant
