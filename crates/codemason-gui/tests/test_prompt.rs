@@ -22,7 +22,7 @@ use codemason_app_core::log_channel::tui_log_channel;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::prompt::{MENTION_LABEL, PROMPT_LABEL};
-use codemason_gui::panels::queue::{QUEUE_LABEL, QUEUE_MENU_LABEL};
+use codemason_gui::panels::queue::{QUEUE_LABEL, QUEUE_MENU_LABEL, delete_entry_label};
 use craft_keymap::Platform;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -406,6 +406,65 @@ fn test_queue_menu_shows_queued_items() {
         "Esc closes the menu"
     );
     assert!(harness.query_by_label(QUEUE_MENU_LABEL).is_none());
+}
+
+#[test]
+fn test_queue_entry_delete_button_removes_only_that_entry() {
+    let (_rt, mut harness) = rig(|app| {
+        busy_with_provider(app);
+        for text in ["first queued", "second queued", "third queued"] {
+            app.session.input_queue.push_back(QueuedInput {
+                text: text.to_string(),
+                image_paths: Vec::new(),
+            });
+        }
+    });
+    harness.run();
+
+    harness.get_by_label(&delete_entry_label(1)).click();
+    harness.run();
+
+    let queued = harness
+        .state()
+        .app()
+        .session
+        .input_queue
+        .iter()
+        .map(|entry| entry.text.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        queued,
+        vec!["first queued", "third queued"],
+        "the button drops only its own entry"
+    );
+    harness.get_by_label_contains("first queued");
+    harness.get_by_label_contains("third queued");
+    assert!(
+        harness.query_by_label_contains("second queued").is_none(),
+        "the deleted entry leaves the list"
+    );
+}
+
+#[test]
+fn test_queue_entry_delete_button_disappears_with_the_last_entry() {
+    let (_rt, mut harness) = rig(|app| {
+        busy_with_provider(app);
+        app.session.input_queue.push_back(QueuedInput {
+            text: "only queued".to_string(),
+            image_paths: Vec::new(),
+        });
+    });
+    harness.run();
+    harness.get_by_label(&delete_entry_label(0));
+
+    harness.get_by_label(&delete_entry_label(0)).click();
+    harness.run();
+
+    assert!(harness.state().app().session.input_queue.is_empty());
+    assert!(
+        harness.query_by_label(QUEUE_LABEL).is_none(),
+        "an empty queue draws no list at all"
+    );
 }
 
 #[test]
