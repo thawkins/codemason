@@ -2,6 +2,13 @@
 
 **Version:** 1.0.185
 
+> **Profiler samples no longer exported (unreleased).** No crate or file is
+> added or removed. The agent-loop profiler stops sending
+> `codemason.profile.duration` to the OpenTelemetry endpoint: 13 files changed,
+> 30 insertions, 456 deletions; 7 export-only tests and one dev-dependency
+> removed. The telemetry crate runs **357** tests, all passing; workspace clippy
+> and the dead-code lint are clean.
+
 > **Car 27 remainders (car 28, unreleased).** No crate is added or removed.
 > `codemason-tools-core` gains `permission_paths` for `multi_edit`, `patch` and
 > `apply_patch`; `codemason-agent` gains `extract_resources_from_input` and one
