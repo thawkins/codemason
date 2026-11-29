@@ -2,6 +2,14 @@
 
 **Version:** 1.0.185
 
+> **Car 27 remainders (car 28, unreleased).** No crate is added or removed.
+> `codemason-tools-core` gains `permission_paths` for `multi_edit`, `patch` and
+> `apply_patch`; `codemason-agent` gains `extract_resources_from_input` and one
+> test file (`test_permission_multi_path`, 5 tests). 202 agent test functions
+> take the new shared telemetry lock. `cargo test -p codemason-agent --test all`
+> runs **2,473**, all passing; tools-core **394**; workspace clippy and the
+> dead-code lint are clean.
+
 > **Second deep-refactor audit pass (car 27, unreleased).** No crate is added
 > or removed. Over `main`: 38 files changed, 718 insertions, 327 deletions; 3
 > test files added, 2 orphan test files deleted, `flate2`/`tar`/`zip` moved to
