@@ -871,6 +871,45 @@ impl SessionProcessor {
         }
     }
 
+    /// The team context a tool step runs with.
+    ///
+    /// The turn resolves the session's team context once, at its start. A
+    /// background team-leader runs its whole job in one turn, so after its own
+    /// `team_create` that snapshot stays `None` and the new team's runtime is
+    /// never bound: every later `team_spawn` failed. A step that calls any
+    /// `team_*` tool therefore re-reads the team context from disk; other
+    /// steps keep the turn's snapshot and do no disk read.
+    ///
+    /// # Arguments
+    /// * `turn_context` - the team context resolved at turn start.
+    /// * `session_id` - the session running the step.
+    /// * `working_dir` - the session's working directory (team discovery root).
+    /// * `tool_names` - the names of the tools the step calls.
+    ///
+    /// # Returns
+    /// The freshly resolved context when the step calls a team tool, else
+    /// `turn_context`.
+    pub fn step_team_context<I, S>(
+        &self,
+        turn_context: Option<&Arc<crate::tool::TeamContext>>,
+        session_id: &str,
+        working_dir: &std::path::Path,
+        tool_names: I,
+    ) -> Option<Arc<crate::tool::TeamContext>>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        if tool_names
+            .into_iter()
+            .any(|name| name.as_ref().starts_with("team_"))
+        {
+            crate::session::history::resolve_team_context_for_session(session_id, working_dir)
+        } else {
+            turn_context.cloned()
+        }
+    }
+
     /// Set the activity-log store.
     ///
     /// Called once after construction (matching the `OnceLock` pattern for
@@ -5147,9 +5186,17 @@ mod tool_phase {
             }
             // Teams outside the TUI (`run`, `serve`, ACP): bind the team
             // runtime for the team this session leads before any team
-            // tool runs, so `team_spawn` has a manager to spawn with.
+            // tool runs, so `team_spawn` has a manager to spawn with. The
+            // context is re-read for a step that calls a team tool, so a team
+            // created earlier in this same turn is seen.
+            let step_team_context = self.step_team_context(
+                turn.team_context.as_ref(),
+                session_id,
+                &turn.working_dir,
+                llm_result.tool_calls.iter().map(|tc| tc.name.as_str()),
+            );
             self.ensure_team_manager(
-                turn.team_context.as_deref(),
+                step_team_context.as_deref(),
                 &turn.working_dir,
                 &turn.model_ref,
             );
@@ -5161,9 +5208,8 @@ mod tool_phase {
                 agent_manager: self.agent_manager.get().cloned(),
                 active_model: Some(turn.model_ref.clone()),
                 provider_registry: Some(Arc::clone(&self.provider_registry)),
-                team_context: turn.team_context.clone(),
-                team_manager: turn
-                    .team_context
+                team_context: step_team_context.clone(),
+                team_manager: step_team_context
                     .as_deref()
                     .and_then(|tc| self.team_managers.get(&tc.team_name))
                     .map(|tm| tm as Arc<dyn crate::tool::TeamManagerInterface>),

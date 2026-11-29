@@ -2,12 +2,8 @@
 //!
 //! Tracks per-operation counters and timing aggregates for the main session
 //! processor so the TUI can render a live profiling panel while the profiler is
-//! enabled.
-//!
-//! When a telemetry subsystem is attached with
-//! [`AgentLoopProfiler::attach_telemetry`] and OTel export is enabled, every
-//! scope is also recorded to `codemason.profile.duration`, tagged with its
-//! `profile.operation` and `profile.group`, whether or not the panel is on.
+//! enabled. Samples stay in this process: they are not exported to
+//! OpenTelemetry.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,7 +11,6 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::perf;
-use crate::telemetry::{ProfileRecorder, TelemetrySubsystem};
 
 /// Aggregated timing statistics for one profiled operation.
 #[derive(Debug, Clone, Default)]
@@ -65,9 +60,6 @@ pub struct AgentLoopProfiler {
     enabled: AtomicBool,
     started_at: RwLock<Option<Instant>>,
     stats: RwLock<HashMap<String, ProfileOperationStats>>,
-    /// Telemetry subsystem that receives every sample as
-    /// `codemason.profile.duration` while OTel export is enabled.
-    telemetry: RwLock<Option<Arc<TelemetrySubsystem>>>,
 }
 
 impl std::fmt::Debug for AgentLoopProfiler {
@@ -110,30 +102,6 @@ impl AgentLoopProfiler {
         }
     }
 
-    /// Export every profiler sample to `telemetry` while it is enabled.
-    ///
-    /// The subsystem is consulted per scope, so `/telemetry on|off` takes
-    /// effect without re-attaching.
-    ///
-    /// # Arguments
-    ///
-    /// * `telemetry` - The process telemetry subsystem.
-    pub fn attach_telemetry(&self, telemetry: Arc<TelemetrySubsystem>) {
-        if let Ok(mut slot) = self.telemetry.write() {
-            *slot = Some(telemetry);
-        }
-    }
-
-    /// The OTel recorder for profiler samples, when telemetry is attached and
-    /// exporting.
-    fn otel_recorder(&self) -> Option<ProfileRecorder> {
-        self.telemetry
-            .read()
-            .ok()?
-            .as_ref()
-            .and_then(|telemetry| telemetry.profile_recorder())
-    }
-
     /// Clear all accumulated samples while preserving the enabled flag.
     pub fn reset(&self) {
         if let Ok(mut stats) = self.stats.write() {
@@ -150,11 +118,10 @@ impl AgentLoopProfiler {
     /// disabled and the scope would be discarded immediately.
     #[must_use]
     pub fn scope(self: &Arc<Self>, label: &'static str) -> ProfileScope {
-        let otel = self.otel_recorder();
-        if !self.is_enabled() && otel.is_none() {
+        if !self.is_enabled() {
             return ProfileScope::disabled();
         }
-        self.start_scope(label.to_string(), otel)
+        self.start_scope(label.to_string())
     }
 
     /// Start a profiling scope for a dynamically generated operation label.
@@ -168,29 +135,25 @@ impl AgentLoopProfiler {
     where
         F: FnOnce() -> String,
     {
-        let otel = self.otel_recorder();
-        if !self.is_enabled() && otel.is_none() {
+        if !self.is_enabled() {
             return ProfileScope::disabled();
         }
-        self.start_scope(label_fn(), otel)
+        self.start_scope(label_fn())
     }
 
     /// Start a profiling scope for an owned operation label.
     #[must_use]
     pub fn scope_owned(self: &Arc<Self>, label: String) -> ProfileScope {
-        let otel = self.otel_recorder();
-        if !self.is_enabled() && otel.is_none() {
+        if !self.is_enabled() {
             return ProfileScope::disabled();
         }
-        self.start_scope(label, otel)
+        self.start_scope(label)
     }
 
-    /// Build an active scope; the caller has checked that the panel or OTel
-    /// export wants the sample.
-    fn start_scope(self: &Arc<Self>, label: String, otel: Option<ProfileRecorder>) -> ProfileScope {
+    /// Build an active scope; the caller has checked that profiling is enabled.
+    fn start_scope(self: &Arc<Self>, label: String) -> ProfileScope {
         ProfileScope {
             profiler: Some(self.clone()),
-            otel,
             label,
             started_at: Instant::now(),
             // FR-002: Only emit per-scope log lines when the
@@ -203,12 +166,8 @@ impl AgentLoopProfiler {
         }
     }
 
-    /// Record one completed operation duration to the panel (when enabled)
-    /// and to `codemason.profile.duration` (when OTel export is enabled).
+    /// Record one completed operation duration to the panel (when enabled).
     pub fn record_duration(&self, label: &str, duration: Duration) {
-        if let Some(otel) = self.otel_recorder() {
-            otel.record(label, duration_ms(duration));
-        }
         self.record_panel(label, duration);
     }
 
@@ -372,8 +331,6 @@ fn inferred_child_total_micros(
 #[derive(Debug)]
 pub struct ProfileScope {
     profiler: Option<Arc<AgentLoopProfiler>>,
-    /// OTel recorder captured at scope start, when export is enabled.
-    otel: Option<ProfileRecorder>,
     label: String,
     started_at: Instant,
     /// Whether this scope should emit a `tracing::info!` log line on drop.
@@ -384,7 +341,6 @@ impl ProfileScope {
     fn disabled() -> Self {
         Self {
             profiler: None,
-            otel: None,
             label: String::new(),
             started_at: Instant::now(),
             log_on_drop: false,
@@ -396,9 +352,6 @@ impl Drop for ProfileScope {
     fn drop(&mut self) {
         if let Some(profiler) = &self.profiler {
             let elapsed = self.started_at.elapsed();
-            if let Some(otel) = &self.otel {
-                otel.record(&self.label, duration_ms(elapsed));
-            }
             profiler.record_panel(&self.label, elapsed);
             // FR-002: When `CODEMASON_AGENT_PERF=1` is set, emit a
             // per-scope `info!` line so operators can see live timings
@@ -412,11 +365,6 @@ impl Drop for ProfileScope {
             }
         }
     }
-}
-
-/// Convert a duration to fractional milliseconds for the OTel histogram.
-fn duration_ms(duration: Duration) -> f64 {
-    duration.as_secs_f64() * 1000.0
 }
 
 static AGENT_LOOP_PROFILER: OnceLock<Arc<AgentLoopProfiler>> = OnceLock::new();

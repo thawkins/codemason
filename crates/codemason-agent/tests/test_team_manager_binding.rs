@@ -236,3 +236,30 @@ async fn test_team_binding_shutdown_tool_ignores_a_manager_of_another_team() {
         "the shutdown request is delivered on the disk-only path"
     );
 }
+
+// -- Team created mid-turn ---------------------------------------------------
+//
+// A background team-leader runs its whole job in one turn, so the team
+// context resolved at turn start is `None` for every step after its own
+// `team_create`. A step that calls a team tool must re-read it, or the team's
+// runtime is never bound and every `team_spawn` fails.
+
+#[tokio::test]
+async fn test_team_binding_step_context_sees_a_team_created_mid_turn() {
+    let (processor, tmp) = fixture();
+    let ctx = processor.step_team_context(None, "lead-sess", tmp.path(), ["team_spawn"]);
+    let tc = ctx.expect("team created after turn start is resolved");
+    assert_eq!(tc.team_name, "bind-a");
+    assert!(tc.is_lead);
+
+    processor.ensure_team_manager(Some(&tc), tmp.path(), &model());
+    let manager = processor.team_managers.get("bind-a").expect("bound");
+    manager.shutdown_all().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn test_team_binding_step_context_keeps_turn_context_without_team_tools() {
+    let (processor, tmp) = fixture();
+    let ctx = processor.step_team_context(None, "lead-sess", tmp.path(), ["bash", "read"]);
+    assert!(ctx.is_none(), "no team tool in the step: no disk read");
+}

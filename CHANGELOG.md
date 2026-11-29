@@ -44,6 +44,7 @@ Sessions pane, where typing to it sends that agent a direct message.
 
 ### Removed
 
+- Removed: the agent-loop profiler no longer sends its samples to the OpenTelemetry endpoint. The `codemason.profile.duration` histogram, `ProfileRecorder`, `TelemetrySubsystem::profile_recorder` and `AgentLoopProfiler::attach_telemetry` are gone; the `/profile` panel is unchanged, and the `profile.bucket` attribute on the LLM and tool duration metrics stays.
 - Removed: the Teams pane (`panels/teams.rs`, `PaneId::Teams`, `Alt+T` / `panel.teams`) and the Active agents pane (`panels/agents.rs`, `PaneId::ActiveAgents`, `Alt+A` / `panel.agents`), with the app-core state only they used (the window toggles and `show_*_window` flags, `KeyWindow`, `window_owns_key`, the cursors and painted row maps, the window areas and scroll state, and the window-only `RowAction` variants). Everything they did is in the Sessions pane; `Alt+Up`/`Alt+Down` teammate focus and the `/team` commands stay. A saved layout that names the removed panes still loads (`dock::drop_removed_panes`).
 
 ### Tests
@@ -78,6 +79,7 @@ blocked.
 
 ### Fixed
 
+- Fixed: a team-leader's `team_spawn` failed with "has no running team runtime" for every call, retries included, because the session's team was looked up only once per turn and a leader runs its whole job in one turn. A step that calls a `team_*` tool now re-reads the team (`SessionProcessor::step_team_context`), so the team created by `team_create` gets its runtime and teammates spawn. Allowing the `team:spawn_override` prompt now spawns the teammate instead of ending in that error.
 - Changed: `Edit` and `multi_edit` accept an edit to a file modified since it was read when every `old_string` for that file matches the live content exactly once. The edit is applied to the live file, the external change is kept, and the edit log records the note `stale bypass: exact unique anchor`. Any other stale edit is still rejected, and its read baseline is refreshed as before. The edit log shows 247 of 545 stale rejections were retried byte-for-byte and then succeeded.
 - Fixed: the `Edit`/`multi_edit` indent-normalised match lane now handles a `new_string` with a different line count. When every quoted line matches the file except for a uniform indentation offset, the same offset is applied to the replacement (`indent_shift`). Before this change the lane refused these edits and reported "not found"; the edit log shows 150 such failures, 14% of all edit failures.
 - Fixed: the automatic sub-agent YOLO scope skips only the permission prompt again: the directory denylist and an explicit `Deny` rule still refuse a sub-agent's call (AUD-A-1).
