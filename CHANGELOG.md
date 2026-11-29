@@ -44,6 +44,7 @@ Sessions pane, where typing to it sends that agent a direct message.
 
 ### Removed
 
+- Removed: the agent-loop profiler no longer sends its samples to the OpenTelemetry endpoint. The `codemason.profile.duration` histogram, `ProfileRecorder`, `TelemetrySubsystem::profile_recorder` and `AgentLoopProfiler::attach_telemetry` are gone; the `/profile` panel is unchanged, and the `profile.bucket` attribute on the LLM and tool duration metrics stays.
 - Removed: the Teams pane (`panels/teams.rs`, `PaneId::Teams`, `Alt+T` / `panel.teams`) and the Active agents pane (`panels/agents.rs`, `PaneId::ActiveAgents`, `Alt+A` / `panel.agents`), with the app-core state only they used (the window toggles and `show_*_window` flags, `KeyWindow`, `window_owns_key`, the cursors and painted row maps, the window areas and scroll state, and the window-only `RowAction` variants). Everything they did is in the Sessions pane; `Alt+Up`/`Alt+Down` teammate focus and the `/team` commands stay. A saved layout that names the removed panes still loads (`dock::drop_removed_panes`).
 
 ### Tests

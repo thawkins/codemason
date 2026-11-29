@@ -936,10 +936,6 @@ async fn start_telemetry(
     // also wired into the session processor below, the shared-instance guard
     // flushes the actual provider rather than a disabled clone.
     let telemetry_guard = ShutdownGuard::new(Arc::clone(&telemetry));
-    // Export every agent-loop profiler scope as `codemason.profile.duration`
-    // (tagged with its profiler bucket) while OTel export is enabled.
-    codemason_agent::session::profiler::agent_loop_profiler()
-        .attach_telemetry(Arc::clone(&telemetry));
     startup.record("Telemetry init", t0.elapsed());
     (telemetry, telemetry_guard)
 }
