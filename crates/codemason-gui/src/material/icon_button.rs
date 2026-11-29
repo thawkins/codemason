@@ -309,7 +309,7 @@ pub fn refresh_icon_shapes(
 /// What an agent row's activity indicator shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Activity {
-    /// The agent's loop is working: the arrow turns, in the primary colour.
+    /// The agent's loop is working: the arrow turns, in cyan.
     Active,
     /// Not working now: the arrow is still, in `on_surface_variant`.
     Idle,
@@ -331,10 +331,11 @@ impl Activity {
 
 /// Draw an activity indicator over `rect`: the circular arrow
 /// ([`PaintedIcon::Refresh`]) turned by `angle` while `activity` is
-/// [`Activity::Active`], still otherwise. It is labelled for assistive
-/// technology ([`Activity::label`]) and takes no clicks. It asks for no
-/// repaint itself: the caller schedules the next frame while any indicator
-/// it drew is active.
+/// [`Activity::Active`], still otherwise. A working agent's arrow is cyan
+/// (`palette.info`, the theme's cyan); an idle one is `on_surface_variant`.
+/// It is labelled for assistive technology ([`Activity::label`]) and takes no
+/// clicks. It asks for no repaint itself: the caller schedules the next frame
+/// while any indicator it drew is active.
 ///
 /// # Arguments
 ///
@@ -360,7 +361,7 @@ pub fn activity_indicator(
     response.widget_info(|| WidgetInfo::labeled(Role::Image, true, activity.label()));
     if ui.is_rect_visible(rect) {
         let (colour, turn) = match activity {
-            Activity::Active => (rgb(palette.m3.primary), angle),
+            Activity::Active => (palette.info, angle),
             Activity::Idle => (rgb(palette.m3.on_surface_variant), 0.0),
             Activity::Inert => (
                 rgb(palette.m3.on_surface).gamma_multiply(super::DISABLED_CONTENT_OPACITY),

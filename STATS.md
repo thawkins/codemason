@@ -2,6 +2,15 @@
 
 **Version:** 1.0.185
 
+> **Activity indicator at the start of an agent row (unreleased).** No crate or
+> file is added. The Sessions pane's row indicator moves to the start of the
+> row (`push_controls` pushes it left, ahead of the indent and text), is drawn
+> a fifth larger (`ACTIVITY_SCALE`) and turns in cyan (`palette.info`). Over
+> `main`: 6 files changed, 59 insertions, 35 deletions; no new test, one GUI
+> test extended. `codemason-gui` runs **677** tests, all passing;
+> `cargo fmt --check`, `scripts/check-theme-literals.sh` and
+> `cargo clippy -p codemason-gui --all-targets -- -D warnings` are clean.
+
 > **Profiler samples no longer exported (unreleased).** No crate or file is
 > added or removed. The agent-loop profiler stops sending
 > `codemason.profile.duration` to the OpenTelemetry endpoint: 13 files changed,
