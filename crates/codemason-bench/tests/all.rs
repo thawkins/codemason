@@ -28,3 +28,5 @@ mod test_xlsx;
 /// Redirects the user-profile variables before any test runs.
 #[path = "../../../tests/common/profile_isolation.rs"]
 mod profile_isolation;
+#[path = "test_bench_timeout_wrapper.rs"]
+mod test_bench_timeout_wrapper;

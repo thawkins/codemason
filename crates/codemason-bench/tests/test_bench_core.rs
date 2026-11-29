@@ -16,7 +16,10 @@ use codemason_bench::{
     write_benchmark_workbook,
 };
 use codemason_types::{ThinkingConfig, ThinkingLevel};
+// Used only by the fixture-executing tests, which are Unix-only.
+#[cfg(unix)]
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
 use std::fs;
 use std::sync::atomic::AtomicBool;
 
@@ -428,6 +431,9 @@ fn test_run_target_all_writes_one_workbook_per_suite() {
     assert!(outcome.message.contains("swebench-lite"));
 }
 
+// Runs fixture code under GNU `timeout`, which the harness refuses on
+// Windows (`exec_guard::timeout_wrapper`).
+#[cfg(unix)]
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_humaneval_adapter_emits_pass_at_k_metrics() {
@@ -472,6 +478,9 @@ fn test_humaneval_adapter_emits_pass_at_k_metrics() {
     );
 }
 
+// Runs fixture code under GNU `timeout`, which the harness refuses on
+// Windows (`exec_guard::timeout_wrapper`).
+#[cfg(unix)]
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_humaneval_executes_hidden_tests_for_body_only_completion() {
@@ -499,6 +508,9 @@ fn test_humaneval_executes_hidden_tests_for_body_only_completion() {
     );
 }
 
+// Runs fixture code under GNU `timeout`, which the harness refuses on
+// Windows (`exec_guard::timeout_wrapper`).
+#[cfg(unix)]
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_humaneval_executes_rust_native_tests() {
@@ -647,6 +659,9 @@ fn test_run_target_no_exec_marks_mbpp_as_skipped() {
     );
 }
 
+// Runs fixture code under GNU `timeout`, which the harness refuses on
+// Windows (`exec_guard::timeout_wrapper`).
+#[cfg(unix)]
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_run_target_executes_mbpp_assertions() {
@@ -677,6 +692,9 @@ fn test_run_target_executes_mbpp_assertions() {
     );
 }
 
+// Runs fixture code under GNU `timeout`, which the harness refuses on
+// Windows (`exec_guard::timeout_wrapper`).
+#[cfg(unix)]
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_run_target_executes_mbpp_rust_native_harness() {

@@ -1,7 +1,5 @@
 //! MBPP benchmark adapter.
 
-use std::process::Command;
-
 use crate::command::BenchRunOptions;
 use crate::data::BenchCaseFixture;
 use crate::model::BenchGenerationResult;
@@ -169,16 +167,12 @@ fn run_mbpp_python_assertions(sample: &str, test_code: &str) -> Result<(), Strin
     // SEC-codemason-bench-002 (SECTASKS T-009/T-048): the in-script
     // `signal.alarm` is defeated by untrusted fixture code, so the subprocess
     // gets the same hard `timeout` wrapper as the native harness.
-    let output = Command::new("timeout")
-        .arg("--kill-after=5s")
-        .arg(format!(
-            "{}s",
-            crate::exec_guard::FIXTURE_SUBPROCESS_TIMEOUT_SECS
-        ))
-        .arg("python3")
-        .arg(&script_path)
-        .output()
-        .map_err(|error| format!("launch python3: {error}"))?;
+    let output =
+        crate::exec_guard::timeout_wrapper(crate::exec_guard::FIXTURE_SUBPROCESS_TIMEOUT_SECS)?
+            .arg("python3")
+            .arg(&script_path)
+            .output()
+            .map_err(|error| format!("launch python3: {error}"))?;
     let _ = std::fs::remove_file(&script_path); // INTENTIONAL: best-effort temp cleanup
     if output.status.success() {
         return Ok(());
