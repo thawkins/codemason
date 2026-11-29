@@ -2201,7 +2201,14 @@ Use the `Write` tool to create all three files. Ensure the spec is clear, testab
         } else {
             invoking_root.join(target_folder)
         };
-        if !lexically_within(&candidate, &root_canonical) {
+        // The candidate is compared with the root as given as well as its
+        // canonical form: on Windows `canonicalize` expands an 8.3 short name
+        // (`C:\Users\RUNNER~1\...`, the form `%TEMP%` often has) to the long
+        // name, so a candidate built from the root as given would otherwise
+        // never lie lexically within its own canonical root.
+        if !lexically_within(&candidate, invoking_root)
+            && !lexically_within(&candidate, &root_canonical)
+        {
             return Err(SpecError::Validation(format!(
                 "target folder {} escapes the invoking root {} (ANTIPAT H-1)",
                 target_folder.display(),
