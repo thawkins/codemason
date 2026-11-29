@@ -559,13 +559,14 @@ async fn test_cross_file_batch_all_succeed() {
 }
 
 /// Stale-file detection applies to batch edits: if one file in the batch was
-/// modified after it was read, the whole batch is rejected and no files are
-/// modified (editrenewal FR-003 / FR-009).
+/// modified after it was read and one of its edits is not an exact, unique
+/// anchor, the whole batch is rejected and no files are modified
+/// (editrenewal FR-003 / FR-009).
 #[tokio::test]
 async fn test_batch_stale_file_rejected() {
     let tmp = TempDir::new().unwrap();
     let p1 = write_file(tmp.path(), "a.rs", "alpha\n");
-    let p2 = write_file(tmp.path(), "b.rs", "beta\n");
+    let p2 = write_file(tmp.path(), "b.rs", "beta gamma\n");
     let original_a = std::fs::read_to_string(&p1).unwrap();
     let original_b = std::fs::read_to_string(&p2).unwrap();
 
@@ -587,7 +588,7 @@ async fn test_batch_stale_file_rejected() {
     let input = json!({
         "edits": [
             { "file_path": "a.rs", "old_string": "alpha", "new_string": "ALPHA" },
-            { "file_path": "b.rs", "old_string": "beta", "new_string": "BETA" }
+            { "file_path": "b.rs", "old_string": "beta  gamma", "new_string": "BETA" }
         ]
     });
 
@@ -603,6 +604,42 @@ async fn test_batch_stale_file_rejected() {
     // Atomic rollback: neither file modified.
     assert_eq!(std::fs::read_to_string(&p1).unwrap(), original_a);
     assert_eq!(std::fs::read_to_string(&p2).unwrap(), original_b);
+}
+
+/// A stale file passes the batch check when every edit on it matches the live
+/// content exactly once: the splice is computed from the file on disk, so
+/// the external change is kept.
+#[tokio::test]
+async fn test_batch_stale_file_accepted_when_all_edits_match_exactly() {
+    let tmp = TempDir::new().unwrap();
+    let p1 = write_file(tmp.path(), "a.rs", "alpha\nexternal\nbeta\n");
+    let c = ctx(tmp.path());
+    {
+        let mut map = c.read_timestamps.write().unwrap();
+        let old_millis = std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            - 5_000;
+        map.insert(p1.clone(), old_millis);
+    }
+    let future = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+    let _ = filetime::set_file_mtime(&p1, filetime::FileTime::from_system_time(future));
+
+    let input = json!({
+        "edits": [
+            { "file_path": "a.rs", "old_string": "alpha", "new_string": "ALPHA" },
+            { "file_path": "a.rs", "old_string": "beta", "new_string": "BETA" }
+        ]
+    });
+    MultiEditTool
+        .execute(input, &c)
+        .await
+        .expect("exact unique anchors must pass the stale check");
+    assert_eq!(
+        std::fs::read_to_string(&p1).unwrap(),
+        "ALPHA\nexternal\nBETA\n"
+    );
 }
 
 // -- Edit-log instrumentation for multi_edit (editlog spec) ------------------

@@ -407,7 +407,9 @@ async fn test_edit_stale_file_rejected() {
 
     let input = json!({
         "file_path": "a.rs",
-        "old_string": "fn foo() { 1 }",
+        // Not an exact anchor: only the flexible lane matches the double
+        // space, so the stale baseline still forces a rejection.
+        "old_string": "fn foo()  { 1 }",
         "new_string": "fn foo() { 2 }",
     });
     let err = EditTool
@@ -418,6 +420,45 @@ async fn test_edit_stale_file_rejected() {
     assert!(
         msg.contains("modified after") || msg.contains("stale"),
         "error should report stale file: {msg}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn foo() { 1 }\n");
+}
+
+#[tokio::test]
+async fn test_edit_stale_file_accepted_when_old_string_matches_exactly_once() {
+    // Edit-log analysis: 247 of 545 stale rejections were retried
+    // byte-for-byte and then succeeded. An exact, unique old_string proves
+    // the target region is current, and the splice is computed from the live
+    // file, so the external change elsewhere is kept.
+    let tmp = TempDir::new().unwrap();
+    let path = write_file(tmp.path(), "a.rs", "// external\nfn foo() { 1 }\n");
+    let c = ctx(tmp.path());
+    {
+        let mut map = c.read_timestamps.write().unwrap();
+        map.insert(
+            path.clone(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64
+                - 5_000,
+        );
+    }
+    let future = SystemTime::now() + std::time::Duration::from_secs(10);
+    let _ = filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(future));
+
+    let input = json!({
+        "file_path": "a.rs",
+        "old_string": "fn foo() { 1 }",
+        "new_string": "fn foo() { 2 }",
+    });
+    EditTool
+        .execute(input, &c)
+        .await
+        .expect("exact unique anchor must pass the stale check");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "// external\nfn foo() { 2 }\n"
     );
 }
 
@@ -1012,7 +1053,7 @@ async fn test_edit_stale_retry_succeeds_after_timestamp_refresh() {
 
     let input = json!({
         "file_path": "a.rs",
-        "old_string": "fn foo() { 1 }",
+        "old_string": "fn foo()  { 1 }",
         "new_string": "fn foo() { 2 }",
     });
     EditTool

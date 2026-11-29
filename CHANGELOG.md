@@ -78,6 +78,7 @@ blocked.
 
 ### Fixed
 
+- Changed: `Edit` and `multi_edit` accept an edit to a file modified since it was read when every `old_string` for that file matches the live content exactly once. The edit is applied to the live file, the external change is kept, and the edit log records the note `stale bypass: exact unique anchor`. Any other stale edit is still rejected, and its read baseline is refreshed as before. The edit log shows 247 of 545 stale rejections were retried byte-for-byte and then succeeded.
 - Fixed: the `Edit`/`multi_edit` indent-normalised match lane now handles a `new_string` with a different line count. When every quoted line matches the file except for a uniform indentation offset, the same offset is applied to the replacement (`indent_shift`). Before this change the lane refused these edits and reported "not found"; the edit log shows 150 such failures, 14% of all edit failures.
 - Fixed: the automatic sub-agent YOLO scope skips only the permission prompt again: the directory denylist and an explicit `Deny` rule still refuse a sub-agent's call (AUD-A-1).
 - Fixed: a `pre_tool_use` hook approval no longer runs a Bash command the user refused at the prompt; for every tool it now answers a rule-less request in place of the prompt (AUD-A-2).
