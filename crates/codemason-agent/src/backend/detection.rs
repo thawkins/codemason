@@ -86,14 +86,28 @@ impl std::fmt::Display for ContainerRuntime {
 /// `podman.exe`/`docker.exe` are the shipped names there.
 #[must_use]
 pub fn command_on_path(name: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
+    find_on_path(name).is_some()
+}
+
+/// The first executable file `name` resolves to on `PATH`, trying the
+/// `PATHEXT` suffixes on Windows as [`command_on_path`] does.
+///
+/// The container backend spawns the path this returns, so detection and
+/// provisioning agree on whether a runtime is present: a bare-name lookup
+/// never matched `docker.exe` on Windows, so the backend reported a detected
+/// runtime as missing.
+///
+/// # Arguments
+/// * `name` - the bare binary name (`docker`, `podman`).
+#[must_use]
+pub fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
     let candidates = binary_candidates(name);
-    std::env::split_paths(&path).any(|dir| {
+    std::env::split_paths(&path).find_map(|dir| {
         candidates
             .iter()
-            .any(|candidate| is_executable(&dir.join(candidate)))
+            .map(|candidate| dir.join(candidate))
+            .find(|candidate| is_executable(candidate))
     })
 }
 
