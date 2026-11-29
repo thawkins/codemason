@@ -328,6 +328,7 @@ impl App {
             websearch_test_result: Arc::new(std::sync::Mutex::new(Vec::new())),
             db_path,
             history_dirty: false,
+            history_sync: Arc::default(),
             history_save_deadline: None,
             md_render_cache: LruCache::new(NonZeroUsize::new(256).expect("256 > 0")),
             md_worker: crate::app::MdWorker::new(),

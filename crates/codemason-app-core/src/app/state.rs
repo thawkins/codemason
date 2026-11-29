@@ -3835,6 +3835,11 @@ pub struct App {
     pub websearch_test_result: Arc<std::sync::Mutex<Vec<WebsearchReport>>>,
     /// Whether input history has been modified since last save.
     pub history_dirty: bool,
+    /// What this window last read from or wrote to the history file, and the
+    /// entries it added since then (UI-02). A save that finds the file
+    /// changed by another window appends only those entries to it instead of
+    /// overwriting it. Shared with the background flush, which updates it.
+    pub(crate) history_sync: Arc<std::sync::Mutex<HistorySync>>,
     /// Deadline after which a dirty history should be flushed to disk.
     /// Set on the first modification; cleared after each flush.
     pub history_save_deadline: Option<std::time::Instant>,
@@ -4167,17 +4172,15 @@ impl App {
         };
         if path.exists() {
             let content = std::fs::read_to_string(&path)?;
-            self.input_history.clear();
-            for line in content.lines() {
-                if !line.is_empty() {
-                    // Unescape: `\n` -> newline, `\\` -> backslash.
-                    // Single-pass decode avoids the order-dependent
-                    // `replace` bug that corrupts inputs containing a
-                    // literal backslash followed by 'n'.
-                    let entry = unescape_history_line(line);
-                    self.input_history.push(entry);
-                }
-            }
+            self.input_history = parse_history(&content);
+            *self
+                .history_sync
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = HistorySync {
+                on_disk: self.input_history.clone(),
+                added: Vec::new(),
+                merged: false,
+            };
             // Trim to the shared cap via the single helper.
             self.trim_input_history();
             tracing::debug!(
@@ -4824,13 +4827,8 @@ impl App {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            let content = history_entries_to_string(&self.input_history);
-            write_history_atomic(path, &content)?;
-            tracing::debug!(
-                "Saved {} history entries to {:?}",
-                self.input_history.len(),
-                path
-            );
+            let written = save_history_merged(path, &self.input_history, &self.history_sync)?;
+            tracing::debug!("Saved {written} history entries to {path:?}");
         }
         Ok(())
     }
@@ -4860,8 +4858,8 @@ impl App {
             return;
         };
         let path = path.clone();
-        let content = history_entries_to_string(&self.input_history);
-        let entry_count = self.input_history.len();
+        let entries = self.input_history.clone();
+        let sync = Arc::clone(&self.history_sync);
 
         tokio::task::spawn_blocking(move || {
             if let Some(parent) = path.parent() {
@@ -4870,10 +4868,9 @@ impl App {
                     return;
                 }
             }
-            if let Err(e) = write_history_atomic(&path, &content) {
-                tracing::warn!("Failed to save history (async): {e}");
-            } else {
-                tracing::debug!("Saved {entry_count} history entries to {path:?}");
+            match save_history_merged(&path, &entries, &sync) {
+                Ok(written) => tracing::debug!("Saved {written} history entries to {path:?}"),
+                Err(e) => tracing::warn!("Failed to save history (async): {e}"),
             }
         });
 
@@ -5398,6 +5395,80 @@ fn history_entries_to_string(entries: &[String]) -> String {
         .map(|e| e.replace('\\', "\\\\").replace('\n', "\\n"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The history file as one window last saw it, and the entries that window
+/// added since (UI-02). See `App::history_sync`.
+#[derive(Debug, Default)]
+pub(crate) struct HistorySync {
+    /// The entries the file held when this window last read or wrote it.
+    pub(crate) on_disk: Vec<String>,
+    /// Entries this window added since then, oldest first.
+    pub(crate) added: Vec<String>,
+    /// Whether a save has merged with another window's writes. From then on
+    /// the window's in-memory history no longer matches the file, so every
+    /// later save appends to the file rather than replacing it.
+    pub(crate) merged: bool,
+}
+
+/// Parse the history file's content into entries, skipping blank lines.
+fn parse_history(content: &str) -> Vec<String> {
+    content
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(unescape_history_line)
+        .collect()
+}
+
+/// Write `entries` to the history file, merging with another window's writes
+/// (UI-02).
+///
+/// When the file still holds what this window last saw, it is replaced by
+/// `entries` as before. When another window has changed it since (or an
+/// earlier save already merged), this window's added entries are appended to
+/// the file's current entries instead (a repeat of the last entry is
+/// skipped), trimmed to [`INPUT_HISTORY_MAX`]. Either way `sync` records the written entries and
+/// forgets the added ones. The lock is held across the read and the write, so
+/// the window's own two save paths cannot interleave.
+///
+/// # Returns
+/// The number of entries written.
+///
+/// # Errors
+/// Returns an error when the file cannot be read or written.
+fn save_history_merged(
+    path: &std::path::Path,
+    entries: &[String],
+    sync: &std::sync::Mutex<HistorySync>,
+) -> std::io::Result<usize> {
+    let mut sync = sync
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let disk = match std::fs::read_to_string(path) {
+        Ok(content) => Some(parse_history(&content)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let changed_elsewhere = disk.as_ref().is_some_and(|disk| *disk != sync.on_disk);
+    let to_write = if changed_elsewhere || sync.merged {
+        sync.merged = true;
+        let mut merged = disk.unwrap_or_default();
+        for entry in &sync.added {
+            if merged.last() != Some(entry) {
+                merged.push(entry.clone());
+            }
+        }
+        let overflow = merged.len().saturating_sub(INPUT_HISTORY_MAX);
+        merged.drain(..overflow);
+        merged
+    } else {
+        entries.to_vec()
+    };
+    write_history_atomic(path, &history_entries_to_string(&to_write))?;
+    let written = to_write.len();
+    sync.on_disk = to_write;
+    sync.added.clear();
+    Ok(written)
 }
 
 /// Decode a single history line back to its original content.

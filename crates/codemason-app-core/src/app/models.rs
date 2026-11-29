@@ -284,6 +284,11 @@ impl App {
         if text.is_empty() || self.input_history.last() == Some(&text) {
             return;
         }
+        self.history_sync
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .added
+            .push(text.clone());
         self.input_history.push(text);
         self.trim_input_history();
         // Mark dirty; the main loop will flush after the debounce window.

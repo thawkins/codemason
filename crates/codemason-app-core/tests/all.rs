@@ -709,3 +709,9 @@ pub fn scratch_config_target() -> ScratchConfig {
 /// Redirects the user-profile variables before any test runs.
 #[path = "../../../tests/common/profile_isolation.rs"]
 mod profile_isolation;
+#[path = "test_context_menu_keys.rs"]
+mod test_context_menu_keys;
+#[path = "test_history_merge.rs"]
+mod test_history_merge;
+#[path = "test_slash_mid_turn.rs"]
+mod test_slash_mid_turn;
