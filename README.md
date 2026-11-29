@@ -345,10 +345,12 @@ per-project state lives in `.codemason/`. Start with
   (`v` or `Ctrl`+click) have their own menus; a project's `Properties` sets
   its description, the execution backend its new sessions use and their
   model, each falling back to the global setting. Each session row shows
-  a pull-request icon with how many requests it has had; resting the
-  pointer on it lists them (state, `+added -removed`, an eye on the one
-  Auto-fix watches), and a click, or the
-  `PR/MRs` submenu, opens one in the browser. A request opened by
+  a pull-request icon with how many requests it has had, drawn purple once
+  its newest request is merged (the same purple the request list gives a
+  merged request; a merge is terminal, so it colours the icon whatever
+  Auto-fix is doing with it); resting the pointer on it lists them (state,
+  `+added -removed`, an eye on the one Auto-fix watches), and a click, or
+  the `PR/MRs` submenu, opens one in the browser. A request opened by
   `gh pr create` / `glab mr create` in a Bash call is bound to the session
   too, and a bare URL in a reply is drawn as a link
 - **Session management** — persistent conversation history stored in SQLite;

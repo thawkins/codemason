@@ -172,6 +172,9 @@ pub enum PrState {
     Active,
     /// The session is bound to a request and Auto-fix waits on the user.
     Paused,
+    /// The session's newest request is merged, the same purple the request
+    /// list draws a merged request in.
+    Merged,
 }
 
 /// The pull-request badge of a session row: always drawn, with a count of
@@ -198,6 +201,14 @@ pub struct PrBadge {
 #[must_use]
 pub fn pr_badge(app: &App, id: &str) -> PrBadge {
     let total = app.sidebar.request_totals.get(id).copied().unwrap_or(0);
+    // A merged request is terminal, so it colours the badge whatever
+    // Auto-fix is doing with it: the watcher stops polling a merged request.
+    if newest_request_is_merged(app, id) {
+        return PrBadge {
+            count: total.max(1),
+            state: PrState::Merged,
+        };
+    }
     match (app.sidebar.bound.get(id), total) {
         (Some(true), n) => PrBadge {
             count: n.max(1),
@@ -216,6 +227,29 @@ pub fn pr_badge(app: &App, id: &str) -> PrBadge {
             state: PrState::Past,
         },
     }
+}
+
+/// Whether the newest request session `id` has had is merged, which colours
+/// its row's pull-request badge purple.
+///
+/// The newest history row is the request the badge counts towards, and a
+/// merge is terminal, so an older merged request behind a newer open one does
+/// not colour the badge.
+///
+/// # Arguments
+///
+/// * `app` - the App whose cached request history is read.
+/// * `id` - the session id.
+///
+/// # Returns
+///
+/// `true` when the session's newest request is `merged`.
+fn newest_request_is_merged(app: &App, id: &str) -> bool {
+    app.sidebar
+        .request_history
+        .get(id)
+        .and_then(|requests| requests.first())
+        .is_some_and(|request| request.state == "merged")
 }
 
 /// The name of an execution backend, as a session row's tooltip and
@@ -306,6 +340,7 @@ pub fn session_details(
         PrState::None | PrState::Past => "",
         PrState::Active => " (one bound)",
         PrState::Paused => " (one bound, Auto-fix waiting on you)",
+        PrState::Merged => " (merged)",
     };
     lines.push(format!("Pull requests: {}{state}", badge.count));
     lines
@@ -326,14 +361,34 @@ fn backend_id() -> IdSalt {
     IdSalt::new("sessions_backend")
 }
 
+/// The colour a merged request is drawn in: the theme's fifth categorical
+/// colour (its magenta), as the forges show a merged pull/merge request. The
+/// request list and the row badge both use it, so "merged" reads the same
+/// everywhere.
+fn merged_colour(palette: &Palette) -> Color32 {
+    palette.color(ThemeColor::Categorical(4))
+}
+
 /// The colour of a pull-request badge: muted with no request, accent for
-/// past ones, success while one is bound and warning while Auto-fix waits.
-fn pr_colour(state: PrState, palette: &Palette) -> Color32 {
+/// past ones, success while one is bound, warning while Auto-fix waits and
+/// purple once the newest request is merged.
+///
+/// # Arguments
+///
+/// * `state` - the badge's state.
+/// * `palette` - the colours to pick from.
+///
+/// # Returns
+///
+/// The colour the row's pull-request icon and count are drawn in.
+#[must_use]
+pub fn pr_colour(state: PrState, palette: &Palette) -> Color32 {
     match state {
         PrState::None => palette.muted,
         PrState::Past => palette.accent,
         PrState::Active => palette.success,
         PrState::Paused => palette.warning,
+        PrState::Merged => merged_colour(palette),
     }
 }
 
@@ -1023,9 +1078,9 @@ fn session_atoms(
 fn request_colour(state: &str, palette: &Palette) -> Color32 {
     match state {
         "open" => palette.success,
-        // The forges show merged in purple: the theme's fifth categorical
-        // colour (its magenta).
-        "merged" => palette.color(ThemeColor::Categorical(4)),
+        // The forges show merged in purple: the same colour the row badge
+        // takes once the session's newest request is merged.
+        "merged" => merged_colour(palette),
         "closed" => palette.error,
         _ => palette.muted,
     }

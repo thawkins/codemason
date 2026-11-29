@@ -28,6 +28,7 @@ Sessions pane, where typing to it sends that agent a direct message.
 
 ### Changed
 
+- Changed: a session row's pull-request icon and count are drawn purple once its newest request is merged (`PrState::Merged`, `panels::sessions::pr_badge` / `pr_colour`), the same purple the request list gives a merged request (`merged_colour`, the theme's fifth categorical colour), instead of the green of a live bound request. A merge is terminal - the watcher stops polling a merged request - so the colour wins over the binding's Auto-fix state, while the count is unchanged and the row's tooltip says `(merged)`. Only the newest request colours the badge, so an older merged request behind a newer open or closed one leaves it as it was.
 - Changed: `/team create <blueprint> [name] [context]` and `/swarm` launch a team leader that creates, seeds, waits on, summarises and cleans up the team; the primary never leads a team. `/team close`, `/team delete` and `/team forcecleanup` cancel the team's leader.
 - Changed: only a team-leader agent may call `team_create` (`not_team_leader` otherwise, naming `new_agent agent="team-leader"`), team names are unique (an explicit taken name is refused, a generated one gets a suffix), and a leader is not bound by the background timeout while it waits in `team_wait`.
 - Changed: on a stock config, `/team create` fails with a message naming the permission when a blueprint's seed steps are refused; add a `team:manage` allow rule to let blueprints seed teammates.
