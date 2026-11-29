@@ -1289,28 +1289,37 @@ impl App {
     /// switch on the event bus.
     fn switch_agent_from_key(&mut self) {
         if self.cycleable_agents.len() > 1 {
-            let prev = self.session.agent_name.clone();
-            self.session.current_agent_index =
-                (self.session.current_agent_index + 1) % self.cycleable_agents.len();
-            self.session.agent_info =
-                self.cycleable_agents[self.session.current_agent_index].clone();
-            self.session.agent_name = self.session.agent_info.name.clone();
-            self.status = format!("agent: {}", self.session.agent_name);
-            self.push_log_no_agent(
-                LogLevel::Info,
-                format!(
-                    "Switched to: {} ({})",
-                    self.session.agent_name, self.session.agent_info.description
-                ),
-            );
+            let next = (self.session.current_agent_index + 1) % self.cycleable_agents.len();
+            self.switch_to_agent_index(next);
+        }
+    }
 
-            if let Some(ref sid) = self.session.session_id {
-                self.event_bus.publish(Event::AgentSwitched {
-                    session_id: sid.clone(),
-                    from: prev,
-                    to: self.session.agent_name.clone(),
-                });
-            }
+    /// Make `cycleable_agents[idx]` the session's agent, log the switch and
+    /// publish [`Event::AgentSwitched`]. The one switch path shared by Tab,
+    /// `/agent <name>` and the `/agent` picker, so all three update the log
+    /// labels and the server's `agent_switched` stream alike.
+    pub(crate) fn switch_to_agent_index(&mut self, idx: usize) {
+        let Some(agent) = self.cycleable_agents.get(idx).cloned() else {
+            return;
+        };
+        let prev = self.session.agent_name.clone();
+        self.session.current_agent_index = idx;
+        self.session.agent_info = agent;
+        self.session.agent_name = self.session.agent_info.name.clone();
+        self.status = format!("agent: {}", self.session.agent_name);
+        self.push_log_no_agent(
+            LogLevel::Info,
+            format!(
+                "Switched to: {} ({})",
+                self.session.agent_name, self.session.agent_info.description
+            ),
+        );
+        if let Some(ref sid) = self.session.session_id {
+            self.event_bus.publish(Event::AgentSwitched {
+                session_id: sid.clone(),
+                from: prev,
+                to: self.session.agent_name.clone(),
+            });
         }
     }
 

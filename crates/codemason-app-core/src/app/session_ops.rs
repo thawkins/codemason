@@ -3315,18 +3315,9 @@ impl App {
                 return;
             };
             if next_pending {
-                // FR-031: a menu `Next` dispatch must not mutate the editable buffer,
-                // so snapshot the live draft and restore it once the queued entry has
-                // been handed to the (asynchronous) dispatch path. `Next` runs exactly
-                // one entry, so the drain ends here.
-                let saved_input = std::mem::take(&mut self.session.input);
-                let saved_cursor = self.session.input_cursor;
-                let saved_anchor = self.session.kb_select_anchor;
+                // `Next` runs exactly one entry, so the drain ends here.
                 self.dispatch_queued_input(entry.text, entry.image_paths)
                     .await;
-                self.session.input = saved_input;
-                self.session.input_cursor = saved_cursor;
-                self.session.kb_select_anchor = saved_anchor;
                 return;
             }
             // A plain message starts an asynchronous turn that sets `is_processing`,
@@ -3360,13 +3351,27 @@ impl App {
         text: String,
         image_paths: Vec<std::path::PathBuf>,
     ) -> bool {
-        if text.starts_with('/') {
+        // FR-002/FR-031: the input field stays live while a turn runs, so a
+        // queued entry must not clear or replace the draft the user is typing.
+        // Snapshot it and restore it once the entry has been handed to the
+        // (asynchronous) dispatch path, for the automatic drain and `Next` alike.
+        let saved_input = std::mem::take(&mut self.session.input);
+        let saved_cursor = self.session.input_cursor;
+        let saved_anchor = self.session.kb_select_anchor;
+        // FR-003: the entry was added to history when it was queued.
+        self.suppress_next_history_entry = true;
+        let started_turn = if text.starts_with('/') {
             self.execute_slash_command(&text).await;
             false
         } else {
             self.dispatch_user_message(text, image_paths);
             true
-        }
+        };
+        self.suppress_next_history_entry = false;
+        self.session.input = saved_input;
+        self.session.input_cursor = saved_cursor;
+        self.session.kb_select_anchor = saved_anchor;
+        started_turn
     }
 
     /// Select the queue-control menu's `Next` row (spec `inputqueue` FR-024,

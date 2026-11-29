@@ -269,15 +269,11 @@ pub fn make_relative_path(path: &str, cwd: &str) -> String {
         cwd.to_string()
     };
 
-    let cwd_prefix = if expanded_cwd.ends_with('/') {
-        expanded_cwd
-    } else {
-        format!("{}/", expanded_cwd)
-    };
-    if path.starts_with(&cwd_prefix) {
-        path[cwd_prefix.len()..].to_string()
-    } else {
-        path.to_string()
+    // Component-wise, so a Windows path matches whichever separator either
+    // side uses, and `/work/app2/x` is not "under" `/work/app`.
+    match std::path::Path::new(path).strip_prefix(&expanded_cwd) {
+        Ok(rest) if !rest.as_os_str().is_empty() => rest.to_string_lossy().into_owned(),
+        Ok(_) | Err(_) => path.to_string(),
     }
 }
 

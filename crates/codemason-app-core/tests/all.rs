@@ -127,6 +127,8 @@ mod test_app_core_input;
 mod test_app_core_moved;
 #[path = "test_app_send_sync.rs"]
 mod test_app_send_sync;
+#[path = "test_audit_followup_input.rs"]
+mod test_audit_followup_input;
 #[path = "test_autofix.rs"]
 mod test_autofix;
 #[path = "test_automation_command.rs"]
