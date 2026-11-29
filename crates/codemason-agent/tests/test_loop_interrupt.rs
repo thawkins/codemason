@@ -351,6 +351,7 @@ fn think_call() -> ScriptedReply {
 /// inactive afterwards.
 #[tokio::test]
 async fn test_esc_between_iterations_stops_loop_with_interrupted() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (chat_tx, mut chat_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -465,6 +466,7 @@ async fn test_esc_between_iterations_stops_loop_with_interrupted() -> Result<()>
 /// the scripted tool call never executes.
 #[tokio::test]
 async fn test_esc_mid_llm_response_stops_before_tool_phase() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (chat_tx, mut chat_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -572,6 +574,7 @@ async fn test_esc_mid_llm_response_stops_before_tool_phase() -> Result<()> {
 /// `budget_exhausted`, and no LLM request is sent at all.
 #[tokio::test]
 async fn test_interrupt_wins_over_budget_gate() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(
@@ -617,6 +620,7 @@ async fn test_interrupt_wins_over_budget_gate() -> Result<()> {
 /// plain chat turn is unaffected - no `LoopTerminated` publication.
 #[tokio::test]
 async fn test_interrupt_without_loop_is_noop() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) =
@@ -658,6 +662,7 @@ async fn test_interrupt_without_loop_is_noop() -> Result<()> {
 /// well-formed (user message + assistant message) for the resume path.
 #[tokio::test]
 async fn test_interrupted_turn_is_persisted_for_resume() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) = make_processor(

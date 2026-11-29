@@ -259,6 +259,7 @@ fn think_call() -> ScriptedReply {
 /// save (after `MessageEnd` was published) and this test would fail.
 #[tokio::test]
 async fn test_interim_save_persists_tool_call_parts_mid_run() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, dir_guard) = make_processor(
@@ -347,6 +348,7 @@ async fn test_interim_save_persists_tool_call_parts_mid_run() -> Result<()> {
 /// completed state (status, input, output) after the loop ends.
 #[tokio::test]
 async fn test_final_message_keeps_completed_tool_call_state() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, dir_guard) = make_processor(

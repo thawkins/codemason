@@ -317,6 +317,7 @@ fn tool_result_texts(reply: &codemason_agent::message::Message) -> Vec<String> {
 /// not attached to the session.
 #[tokio::test]
 async fn test_ask_user_denied_in_subagent_run() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, captured) = make_processor(
         event_bus,
@@ -362,6 +363,7 @@ async fn test_ask_user_denied_in_subagent_run() -> Result<()> {
 /// way the TUI would.
 #[tokio::test]
 async fn test_ask_user_still_works_in_primary_run() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, _captured) = make_processor(
         event_bus,
@@ -447,6 +449,7 @@ async fn test_ask_user_still_works_in_primary_run() -> Result<()> {
 /// Interactive tools are not offered on the wire to a subagent run.
 #[tokio::test]
 async fn test_interactive_tools_absent_from_subagent_tool_surface() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, captured) =
         make_processor(event_bus, vec![ScriptedReply::TextOnly("ack")])?;

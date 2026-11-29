@@ -301,6 +301,7 @@ fn tool_call_part<'a>(reply: &'a Message, tool: &str) -> Option<&'a MessagePart>
 /// records the name the registry holds rather than the spelling the model sent.
 #[tokio::test]
 async fn test_alias_spelling_dispatches_the_registered_tool() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
@@ -359,6 +360,7 @@ async fn test_alias_spelling_dispatches_the_registered_tool() -> Result<()> {
 /// the refusal names the spelling the model actually sent.
 #[tokio::test]
 async fn test_unknown_spelling_is_refused_when_aliases_are_off() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
@@ -410,6 +412,7 @@ async fn test_unknown_spelling_is_refused_when_aliases_are_off() -> Result<()> {
 /// unknown-tool error rather than resolving onto a name that cannot dispatch.
 #[tokio::test]
 async fn test_alias_to_an_unregistered_target_still_refuses() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
@@ -451,6 +454,7 @@ async fn test_alias_to_an_unregistered_target_still_refuses() -> Result<()> {
 /// `think` even when an entry maps `think` elsewhere, and no second call appears.
 #[tokio::test]
 async fn test_registered_name_wins_over_a_table_entry() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
@@ -500,6 +504,7 @@ async fn test_registered_name_wins_over_a_table_entry() -> Result<()> {
 /// names that same spelling - one list, so the prompt and the wire agree.
 #[tokio::test]
 async fn test_the_wire_and_the_prompt_advertise_the_alias_spelling() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
@@ -560,6 +565,7 @@ async fn test_the_wire_and_the_prompt_advertise_the_alias_spelling() -> Result<(
 /// names: advertising is opt-in and inert by default (FR-015's third clause).
 #[tokio::test]
 async fn test_the_wire_list_is_unchanged_when_advertising_is_off() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
