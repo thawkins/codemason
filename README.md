@@ -353,7 +353,9 @@ per-project state lives in `.codemason/`. Start with
   a pull-request icon with how many requests it has had, drawn purple once
   its newest request is merged (the same purple the request list gives a
   merged request; a merge is terminal, so it colours the icon whatever
-  Auto-fix is doing with it); resting the pointer on it lists them (state,
+  Auto-fix is doing with it) and red while that request cannot land - its CI
+  failed or it conflicts with its target branch - with the tooltip naming
+  which; resting the pointer on it lists them (state,
   `+added -removed`, an eye on the one Auto-fix watches), and a click, or
   the `PR/MRs` submenu, opens one in the browser. A request opened by
   `gh pr create` / `glab mr create` in a Bash call is bound to the session
