@@ -888,7 +888,9 @@ Use `team_spawn` with a role-specific prompt:
 (`/swarm status`, `/swarm cancel`, `/swarm help`). Like `/team create`, it
 runs through a team leader, which supervises the subtasks and combines
 their results. In the GUI, **Agent > Swarm**
-asks for the goal in a dialog and runs `/swarm <goal>` on **Ok**.
+asks for the goal in a dialog and starts the same run on **Ok** by calling
+`App::start_swarm` directly - the goal is a value, not a `/swarm` command
+line, so it takes effect at once even while a turn is running.
 
 - A teammate finishes with `team_task_complete` and an optional `result`; a
   subtask that depends on it starts with that result in its prompt.

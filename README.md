@@ -233,7 +233,12 @@ per-project state lives in `.codemason/`. Start with
   `gui-keys.json`; a leader key (`Ctrl+G`) starts two-key sequences with a
   which-key popup; model favourites (`Ctrl+F` in the picker) and `F2` for
   recent models; `@file#20-45` mentions send only those lines; and `/editor`
-  writes the prompt in your own editor. A **Help** tab's **About** opens a
+  writes the prompt in your own editor. A ribbon, quick access, menu or
+  status-bar command runs its backend through `App::run_ui_command` rather
+  than typing a `/command` line, so it acts at once even mid-turn; the
+  commands that need more than a click ask for it - **Insert > Template**
+  picks one of your prompt templates and its arguments, **Agent > Swarm**
+  asks for the goal. A **Help** tab's **About** opens a
   Material dialog with the CodeMason lockup (dark or light to match the theme),
   the version and the repository link; Close, `Esc` or a click outside dismisses
   it, it fits the smallest window, and app shortcuts do not act behind it.
