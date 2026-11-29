@@ -3880,21 +3880,6 @@ impl App {
         debug_assert!(self.session.input_cursor <= self.input_len_chars());
     }
 
-    /// Drop any text selection and any open context menu when a key arrives.
-    ///
-    /// No frontend keeps the selection or the menu across a key press: the
-    /// GUI opens its context menu on a right click and closes it by sending
-    /// Esc, so every key press ends both.
-    ///
-    /// # Returns
-    ///
-    /// `true` when an open context menu was dropped, so the caller can treat
-    /// the key that triggered the prune as aimed at that menu.
-    pub(crate) fn prune_stale_selection(&mut self) -> bool {
-        self.text_selection = None;
-        self.context_menu.take().is_some()
-    }
-
     #[allow(unused_variables)]
     pub(crate) fn debug_log_input_transition(
         &self,

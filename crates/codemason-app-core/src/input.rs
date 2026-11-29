@@ -3360,8 +3360,9 @@ async fn handle_plugins_list_key(app: &mut App, key: KeyInput) {
 /// Handle key input when the right-click context menu is open.
 ///
 /// Up/Down navigate items; Enter activates the highlighted item; Esc closes
-/// without acting; any other key is ignored.
-fn handle_context_menu_key(app: &mut App, key: KeyInput) {
+/// without acting; any other key is ignored. `App::dispatch_key` sends only
+/// those four keys here and closes the menu on any other key.
+pub(crate) fn handle_context_menu_key(app: &mut App, key: KeyInput) {
     match key.key {
         Key::Esc => {
             app.context_menu = None;
