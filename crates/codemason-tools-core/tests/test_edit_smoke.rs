@@ -121,7 +121,9 @@ async fn t14_smoke_exact_mismatch_and_stale_behaviour() {
         "the failed edit must not touch the file"
     );
 
-    // (c) Stale-file rejection (FR-003) still fires after an external touch.
+    // (c) Stale-file rejection (FR-003) still fires after an external touch
+    // when old_string is not an exact, unique anchor in the live file (here
+    // it differs in whitespace and only the flexible lane would match it).
     // Arm the check with a read timestamp in the past, then bump the mtime to
     // the future to simulate an external write.
     {
@@ -142,8 +144,8 @@ async fn t14_smoke_exact_mismatch_and_stale_behaviour() {
         .execute(
             json!({
                 "file_path": "smoke.txt",
-                "old_string": "BETA_REPLACED",
-                "new_string": "GAMMA",
+                "old_string": "BETA_REPLACED\n  gamma",
+                "new_string": "GAMMA\ngamma",
             }),
             &c,
         )
@@ -155,13 +157,13 @@ async fn t14_smoke_exact_mismatch_and_stale_behaviour() {
         "error should report stale file: {msg}"
     );
     // P1.3: after a stale rejection the read timestamp was refreshed, so the
-    // exact same retry now succeeds without a manual re-read.
+    // same retry now succeeds without a manual re-read.
     EditTool
         .execute(
             json!({
                 "file_path": "smoke.txt",
-                "old_string": "BETA_REPLACED",
-                "new_string": "GAMMA",
+                "old_string": "BETA_REPLACED\n  gamma",
+                "new_string": "GAMMA\ngamma",
             }),
             &c,
         )

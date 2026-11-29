@@ -10,6 +10,14 @@
 > runs **2,473**, all passing; tools-core **394**; workspace clippy and the
 > dead-code lint are clean.
 
+> **Edit success rate (unreleased).** No crate or file is added. The edit log
+> (12,022 edits, 1,076 failures) drove two matcher changes in
+> `codemason-tools-core`: `replace.rs` gains `indent_shift` (150 indent-lane
+> misses) and `edit_common.rs` gains `exact_unique_anchors` (247 retried
+> stale-file rejections). Over `main`: 11 files changed, 290 insertions, 25
+> deletions; 5 tests added. The crate runs **487** tests, all passing;
+> `cargo clippy --all-targets` is clean.
+
 > **Second deep-refactor audit pass (car 27, unreleased).** No crate is added
 > or removed. Over `main`: 38 files changed, 718 insertions, 327 deletions; 3
 > test files added, 2 orphan test files deleted, `flate2`/`tar`/`zip` moved to
