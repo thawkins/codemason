@@ -191,6 +191,8 @@ pub enum InputAction {
     ToggleAutopilot,
     /// Toggle the Context side panel visibility (Alt+C).
     ToggleContextPanel,
+    /// Toggle the Auto-fix side panel visibility (Alt+X).
+    ToggleAutofixPanel,
     /// Toggle YOLO mode (Alt+Y).
     ToggleYolo,
     /// Toggle edit-operation logging (Alt+E).
@@ -1438,6 +1440,11 @@ fn prompt_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
         Key::Char('c') if key.mods.contains(Modifiers::ALT) => {
             Some(InputAction::ToggleContextPanel)
         }
+        // Alt+X toggles the Auto-fix panel. Alt+X's old stop-agent shortcut is
+        // gone (Esc stops a running agent), so the chord is free.
+        Key::Char('x') if key.mods.contains(Modifiers::ALT) => {
+            Some(InputAction::ToggleAutofixPanel)
+        }
         Key::Char('y') if key.mods.contains(Modifiers::ALT) => Some(InputAction::ToggleYolo),
         // Alt+E toggles edit-operation logging.
         Key::Char('e') if key.mods.contains(Modifiers::ALT) => Some(InputAction::ToggleEditLog),
@@ -1450,8 +1457,7 @@ fn prompt_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
         // into the input buffer (FR-022, FR-031). ALT was otherwise unbound for
         // `q`, so no other key behaviour changes (NFR-009).
         Key::Char('q') if key.mods.contains(Modifiers::ALT) => Some(InputAction::OpenQueueMenu),
-        // An Alt+character the arms above do not bind (e.g. Alt+X, whose
-        // stop-agent shortcut was removed: Esc stops a running agent) is
+        // An Alt+character the arms above do not bind (e.g. Alt+Z) is
         // ignored, never typed into the input buffer (NFR-002). Ctrl+Alt is
         // left alone, since some terminals report AltGr characters that way.
         Key::Char(_)

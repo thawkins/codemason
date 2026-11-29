@@ -24,6 +24,11 @@ use codemason_storage::SessionRequest;
 use super::App;
 use super::helpers::from_cmd;
 
+/// How often the Auto-fix panel re-reads the bindings and the watcher
+/// heartbeat while it is shown. The watcher stores its heartbeat once a poll
+/// (tens of seconds), so a slower read than the housekeeping pass is plenty.
+pub const AUTOFIX_PANEL_REFRESH: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// `/autofix help` text.
 pub(crate) const AUTOFIX_HELP: &str = "## /autofix - Pull/merge request binding\n\n\
 | Subcommand | Description |\n|---|---|\n\
@@ -608,4 +613,63 @@ fn current_branch(dir: &Path) -> Option<String> {
     }
     let branch = String::from_utf8(output.stdout).ok()?.trim().to_string();
     (!branch.is_empty() && branch != "HEAD").then_some(branch)
+}
+
+impl App {
+    /// Show or hide the Auto-fix panel.
+    ///
+    /// Showing it reads the watched requests and the watcher's state at once
+    /// ([`App::refresh_autofix_panel`]), so the first frame draws real rows.
+    /// Hiding it drops a text selection or context menu in it.
+    ///
+    /// # Arguments
+    ///
+    /// * `shown` - whether the Auto-fix panel is shown.
+    pub fn set_autofix_panel_shown(&mut self, shown: bool) {
+        self.show_autofix_panel = shown;
+        if shown {
+            self.autofix_panel_read_at = None;
+            self.refresh_autofix_panel();
+        }
+    }
+
+    /// Re-read the Auto-fix panel's rows while it is shown.
+    ///
+    /// Reads the bindings and the watcher heartbeat (both small SQLite
+    /// queries) at most once per [`AUTOFIX_PANEL_REFRESH`], so a frame does
+    /// no database work of its own. Called from the housekeeping pass.
+    pub fn refresh_autofix_panel(&mut self) {
+        if !self.show_autofix_panel {
+            return;
+        }
+        let due = self
+            .autofix_panel_read_at
+            .is_none_or(|at| at.elapsed() >= AUTOFIX_PANEL_REFRESH);
+        if !due {
+            return;
+        }
+        self.autofix_panel_read_at = Some(std::time::Instant::now());
+        let bindings = match self.storage.autofix_bindings() {
+            Ok(bindings) => bindings,
+            Err(e) => {
+                tracing::debug!(error = %e, "autofix panel: bindings not read");
+                return;
+            }
+        };
+        let beat = codemason_agent::autofix::WatcherHeartbeat::load(&self.storage);
+        let storage = Arc::clone(&self.storage);
+        self.autofix_panel = crate::autofix_panel::autofix_view(
+            bindings,
+            beat.as_ref(),
+            chrono::Utc::now(),
+            |binding, kind| {
+                let Some(sha) = &binding.state.head_sha else {
+                    return 0;
+                };
+                storage
+                    .autofix_attempts(&binding.request.session_id, sha, kind)
+                    .unwrap_or(0)
+            },
+        );
+    }
 }

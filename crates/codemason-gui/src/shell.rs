@@ -65,6 +65,7 @@ use crate::dock::{self, HiddenPanes, PaneId};
 use crate::keys::{Focus, KeyRouter, default_keymap};
 use crate::page::{PageStyle, page_ui};
 use crate::palette::Palette;
+use crate::panels::autofix::autofix_ui;
 use crate::panels::context::context_ui;
 use crate::panels::log::log_ui;
 use crate::panels::memory::memory_ui;
@@ -897,6 +898,7 @@ impl Shell {
                     PaneId::Tasks => tasks_ui(ui, app, palette),
                     PaneId::Memory => memory_ui(ui, app, palette),
                     PaneId::Context => context_ui(ui, app, palette),
+                    PaneId::Autofix => autofix_ui(ui, app, palette),
                     PaneId::Queue => placeholder(ui, *pane),
                     PaneId::Diff => crate::panels::diff::diff_pane_ui(ui, app, palette),
                 }

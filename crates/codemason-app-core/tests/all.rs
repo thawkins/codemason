@@ -131,6 +131,8 @@ mod test_app_send_sync;
 mod test_audit_followup_input;
 #[path = "test_autofix.rs"]
 mod test_autofix;
+#[path = "test_autofix_panel.rs"]
+mod test_autofix_panel;
 #[path = "test_automation_command.rs"]
 mod test_automation_command;
 #[path = "test_autopilot_alt_o.rs"]
