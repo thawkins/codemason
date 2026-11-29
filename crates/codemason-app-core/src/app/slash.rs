@@ -34,7 +34,7 @@ use crate::app::helpers::{
     activity_log_db_path, is_cancellable, open_verified_alog, parse_alog_run_id_yes,
     parse_swarm_args, short_id, short_run_id, short_session_id,
 };
-use crate::app::swarm_team_test::{SWARM_TEST_PROMPT, TEAM_TEST_PROMPT};
+use crate::app::swarm_team_test::{SWARM_TEST_GOAL, TEAM_TEST_PROMPT};
 use crate::app::toolchain;
 use crate::text_utils::pluralize;
 
@@ -9422,7 +9422,7 @@ From: /swarm help\n\
 | `/swarm <prompt>` | Decompose a goal into parallel subtasks and spawn a team |\n\
 | `/swarm status` | Show live progress of the active swarm |\n\
 | `/swarm cancel` | Cancel the active swarm and clean up |\n\
-| `/swarm test` | Run a live self-test of the swarm runtime and report pass/fail per check |\n\
+| `/swarm test` | Run a fixed self-test goal as a real swarm (decomposition, ordering, synthesis) |\n\
 | `/swarm help` | Show this help |\n\n\
 The swarm analyses your prompt, breaks it into independent subtasks with dependency \
 edges, creates an ephemeral team, and orchestrates parallel execution.\n";
@@ -9434,20 +9434,22 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             "cancel" => {
                 self.handle_swarm_cancel().await;
             }
-            // `/swarm test` injects an exercise prompt that starts a real swarm
-            // and checks the parts a single-agent run never reaches:
-            // decomposition, dependency ordering and synthesis.
+            // `/swarm test` runs a fixed goal as a real swarm through this same
+            // command, exercising decomposition, dependency ordering and the
+            // leader's synthesis. It cannot hand the job to an agent: no agent
+            // tool runs slash commands.
             //
             // The bare form only: `/swarm test <something>` is a legitimate
             // goal that happens to start with the word "test", so it falls
             // through to the ordinary decompose-and-execute arm below.
             "test" if rest.is_empty() => {
-                let outcome = self.inject_swarm_team_test_prompt("swarm test", SWARM_TEST_PROMPT);
-                self.status = match outcome {
-                    Ok(()) => "swarm: self-test started".to_string(),
-                    Err(refusal) => format!("swarm: self-test not started ({})", refusal.message()),
-                };
-                return std::ops::ControlFlow::Break(());
+                self.push_log_no_agent(
+                    LogLevel::Info,
+                    "/swarm test: running the self-test goal as a real swarm".to_string(),
+                );
+                // The goal starts with neither `test` nor a subcommand, so this
+                // recursion lands in the decompose-and-execute arm exactly once.
+                return Box::pin(self.slash_swarm(SWARM_TEST_GOAL)).await;
             }
             _ => {
                 // /swarm <prompt> - decompose and execute

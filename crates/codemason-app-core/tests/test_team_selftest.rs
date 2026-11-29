@@ -48,3 +48,26 @@ async fn test_team_selftest_prompt_hands_the_exercise_to_a_team_leader() {
         "the leader creates the team"
     );
 }
+
+/// `/swarm test` must start the swarm itself: no agent tool runs slash
+/// commands, so a prompt telling the agent to type `/swarm` could never start
+/// one.
+#[tokio::test]
+async fn test_team_selftest_swarm_test_starts_a_real_swarm() {
+    let (_guard, _env, _temp) = enter_project(r#"{ "defaultAgent": "general" }"#);
+    let mut app = app_with_session();
+    app.session.selected_model = Some("stub/stub-model".to_string());
+
+    app.execute_slash_command("/swarm test").await;
+
+    let state = app
+        .session
+        .swarm_state
+        .as_ref()
+        .expect("a swarm is decomposing the self-test goal");
+    assert!(
+        state.prompt.contains("#[test]"),
+        "the swarm runs the self-test goal: {}",
+        state.prompt
+    );
+}

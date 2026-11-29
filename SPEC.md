@@ -2819,7 +2819,7 @@ repository and does not use ETags.
 | `/swarm <prompt>` | Decompose prompt into parallel subtasks |
 | `/swarm status` | Show active swarm tasks |
 | `/swarm cancel` | Cancel active swarm and clean up its team |
-| `/swarm test` | Run a live self-test of the swarm runtime, pass/fail per check |
+| `/swarm test` | Run a fixed self-test goal as a real swarm (decomposition, ordering, synthesis) |
 | `/spawn <agent> <prompt...>` | Launch a detached fire-and-forget background sub-agent from the input line (spec `spawnagent`); not listed by `list_agents`, not awaitable via `wait_agents`, its result never injected back into the chat |
 | `/autopilot on\|off` | Toggle autonomous mode |
 | `/spec create\|specify\|plan\|tasks\|update\|add\|feedback\|jtbd\|list\|search\|show\|validate\|status\|task\|impl\|coverage\|activate\|deactivate\|delete` | Spec lifecycle and SDD commands |
@@ -4534,7 +4534,7 @@ flight, and an answer for a swarm that is no longer current is dropped.
 | `/swarm <prompt>` | Decompose and run parallel swarm |
 | `/swarm status` | Show active swarm tasks |
 | `/swarm cancel` | Cancel active swarm and clean up its team |
-| `/swarm test` | Run a live self-test of the swarm runtime, pass/fail per check |
+| `/swarm test` | Run a fixed self-test goal as a real swarm (decomposition, ordering, synthesis) |
 
 ### 15.3 Decomposition Format
 
