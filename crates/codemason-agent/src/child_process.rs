@@ -29,6 +29,9 @@ const DRAIN_GRACE: Duration = Duration::from_millis(500);
 
 /// What a deadline-bounded child produced.
 #[derive(Debug)]
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub), so keep pub(crate) and silence the opposing lint.
+#[allow(clippy::redundant_pub_crate)]
 pub(crate) struct DeadlineOutput {
     /// The exit status, or `None` when the deadline passed and the process
     /// tree was killed.
@@ -67,6 +70,9 @@ impl DeadlineOutput {
 /// # Errors
 ///
 /// Returns the spawn error, or a wait error (after killing the tree).
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub), so keep pub(crate) and silence the opposing lint.
+#[allow(clippy::redundant_pub_crate)]
 pub(crate) fn run_with_deadline(
     cmd: &mut Command,
     stdin: Option<Vec<u8>>,
