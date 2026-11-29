@@ -65,6 +65,29 @@ pub fn check_stale_file(path: &Path, ctx: &ToolContext) -> Result<()> {
     Ok(())
 }
 
+/// Edit-log `note` for an edit that passed the stale check on an exact anchor.
+// reason: same visibility story as check_stale_file above.
+#[allow(unreachable_pub)]
+#[allow(dead_code)]
+pub const STALE_BYPASS_NOTE: &str = "stale bypass: exact unique anchor";
+
+/// Returns `true` when every needle occurs exactly once, byte for byte, in
+/// `content`.
+///
+/// Used to let a stale file through the FR-003 check: an exact, unique
+/// anchor proves the model's view of the region it is replacing is current,
+/// and the splice is computed from the live content, so an external change
+/// elsewhere in the file is kept rather than clobbered. Edit-log analysis
+/// showed 247 of 545 stale rejections were retried byte-for-byte and then
+/// succeeded, so the rejection only cost a turn. Fuzzy lanes are not
+/// accepted here: they could match a region the external change rewrote.
+// reason: same visibility story as check_stale_file above.
+#[allow(unreachable_pub)]
+#[allow(dead_code)]
+pub fn exact_unique_anchors<'a>(content: &str, mut needles: impl Iterator<Item = &'a str>) -> bool {
+    needles.all(|n| !n.is_empty() && content.match_indices(n).take(2).count() == 1)
+}
+
 /// Record the on-disk mtime of `path` as the session's read baseline.
 ///
 /// Call this after a successful write so a follow-up edit in the same session

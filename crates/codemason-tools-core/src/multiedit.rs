@@ -38,7 +38,9 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::edit_common::{check_stale_file, record_edit_timestamp};
+use super::edit_common::{
+    STALE_BYPASS_NOTE, check_stale_file, exact_unique_anchors, record_edit_timestamp,
+};
 use super::edit_log::{EntryExtras, log_edit_operation, log_edit_operation_ex};
 use super::path_util::resolve_path;
 use super::replace::{
@@ -349,9 +351,20 @@ impl Tool for MultiEditTool {
         // For every target file that the session has recorded a read
         // timestamp for, reject the batch if the file was modified after it
         // was read. P1.3: refresh the read timestamp once so the model's next
-        // attempt starts from the live content.
+        // attempt starts from the live content. A stale file passes when every
+        // edit on it is an exact, unique anchor in the live content.
+        let mut stale_bypassed: Vec<&PathBuf> = Vec::new();
         for path in &unique_paths {
             if let Err(e) = check_stale_file(path, ctx) {
+                let live = file_contents.get(path).map_or("", String::as_str);
+                let anchors = ops
+                    .iter()
+                    .filter(|op| &op.path == path)
+                    .map(|op| op.old_str.as_str());
+                if exact_unique_anchors(live, anchors) {
+                    stale_bypassed.push(path);
+                    continue;
+                }
                 record_edit_timestamp(path, ctx);
                 for op in &ops {
                     if &op.path == path {
@@ -646,7 +659,7 @@ impl Tool for MultiEditTool {
                         outcome: "success",
                         dry_run,
                         match_lane: Some(edit.lane.as_str()),
-                        note: None,
+                        note: stale_bypassed.contains(&path).then_some(STALE_BYPASS_NOTE),
                     },
                 );
             }

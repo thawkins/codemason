@@ -53,7 +53,9 @@
 //! was read. On rejection the tool refreshes the recorded read timestamp
 //! once (P1.3 retry-once) so the model's next attempt starts from the live
 //! content. When no timestamp has been recorded, the edit proceeds (no
-//! baseline is available).
+//! baseline is available). When `old_string` occurs exactly once, byte for
+//! byte, in the live content the stale file is accepted: the anchor proves
+//! the replaced region is current and the external change is kept.
 //!
 //! # Result snippet (FR-008)
 //!
@@ -71,7 +73,9 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::edit_common::{check_stale_file, record_edit_timestamp};
+use super::edit_common::{
+    STALE_BYPASS_NOTE, check_stale_file, exact_unique_anchors, record_edit_timestamp,
+};
 use super::edit_log::{EntryExtras, log_edit_operation, log_edit_operation_ex};
 use super::path_util::resolve_path;
 use super::replace::{
@@ -304,7 +308,11 @@ impl Tool for EditTool {
             None => (false, content),
         };
         // -- Stale-file detection (FR-003) -------------------------------------
-        if let Err(e) = check_stale_file(&path, ctx) {
+        // An exact, unique old_string is a current anchor: let it through.
+        let stale_check = check_stale_file(&path, ctx);
+        let stale_bypass =
+            stale_check.is_err() && exact_unique_anchors(&content, std::iter::once(old_string));
+        if let (Err(e), false) = (stale_check, stale_bypass) {
             // P1.3: refresh the session's read timestamp once so the model's
             // next attempt starts from the live content instead of being
             // rejected again on the same file.
@@ -454,7 +462,7 @@ impl Tool for EditTool {
                     outcome: "success (dry-run preview)",
                     dry_run,
                     match_lane: Some(lane.as_str()),
-                    note: None,
+                    note: stale_bypass.then_some(STALE_BYPASS_NOTE),
                 },
             );
             return Ok(ToolOutput {
@@ -546,7 +554,7 @@ impl Tool for EditTool {
                 outcome: "success",
                 dry_run,
                 match_lane: Some(lane.as_str()),
-                note: None,
+                note: stale_bypass.then_some(STALE_BYPASS_NOTE),
             },
         );
 

@@ -465,3 +465,59 @@ fn cascade_indent_normalised_lane_reapplies_indent_at_eof_with_trailing_newline(
         other => panic!("expected exact Found, got {other:?}"),
     }
 }
+
+#[test]
+fn cascade_indent_normalised_lane_shifts_when_new_str_adds_lines() {
+    // Edit-log analysis: 150 failures had every needle line matching the file
+    // after trim_start, but the needle carried 4 extra spaces of indentation
+    // and new_string had a different line count, so the per-line indent
+    // transfer refused. A uniform shift must be re-applied to new_string.
+    let content = "impl A {\n    fn f() {\n        one();\n    }\n}\n";
+    let needle = "        fn f() {\n            one();\n        }";
+    let replacement = "        fn f() {\n            one();\n            two();\n        }";
+    match find_replacement_cascade(content, needle, replacement) {
+        CascadeMatch::Found {
+            lane,
+            start,
+            end,
+            new_str,
+        } => {
+            assert_eq!(lane, MatchLane::IndentNormalised);
+            assert_eq!(&content[start..end], "    fn f() {\n        one();\n    }");
+            assert_eq!(
+                new_str,
+                "    fn f() {\n        one();\n        two();\n    }"
+            );
+        }
+        other => panic!("expected indent_normalised Found, got {other:?}"),
+    }
+}
+
+#[test]
+fn cascade_indent_normalised_lane_shifts_when_new_str_removes_lines() {
+    // Markdown list continuation: the needle carries 4 spaces where the file
+    // has 2, and new_string drops a line. The 2-space surplus is removed.
+    let content = "- item\n  one\n  two\n  three\nnext\n";
+    let needle = "    one\n    two\n    three";
+    let replacement = "    one\n    three";
+    match find_replacement_cascade(content, needle, replacement) {
+        CascadeMatch::Found { lane, new_str, .. } => {
+            assert_eq!(lane, MatchLane::IndentNormalised);
+            assert_eq!(new_str, "  one\n  three");
+        }
+        other => panic!("expected indent_normalised Found, got {other:?}"),
+    }
+}
+
+#[test]
+fn cascade_indent_normalised_lane_refuses_non_uniform_shift() {
+    // The needle's indentation differs from the file by different amounts on
+    // different lines: no single shift explains it, so the lane must not
+    // guess when the line counts differ.
+    let content = "a\n    b\n  c\n";
+    let needle = "  a\n  b\n  c";
+    match find_replacement_cascade(content, needle, "  a\n  b\n  c\n  d") {
+        CascadeMatch::Failed(CascadeFail::NotFound) => {}
+        other => panic!("non-uniform shift must not splice, got {other:?}"),
+    }
+}

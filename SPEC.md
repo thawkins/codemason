@@ -2163,6 +2163,12 @@ default is off.
   described the file as the formatter found it, so a write by another session
   between the tool's write and the formatter stays visible to the stale-file
   check.
+- **Stale-file check.** `Edit` and `multi_edit` reject an edit to a file
+  modified since the session's read baseline and refresh the baseline so the
+  retry starts from the live file. The exception: when every `old_string` for
+  that file matches the live content exactly once, byte for byte, the edit
+  proceeds against the live content, keeps the external change, and is logged
+  with the note `stale bypass: exact unique anchor`.
 - **Trust.** The section is honoured only from the user-global config; a
   project overlay's `formatter` section is rejected (section 5.1). The
   formatter runs as a direct subprocess (no shell) in the session's working

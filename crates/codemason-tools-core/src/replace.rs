@@ -44,7 +44,9 @@
 //! 3. **Indent-normalised** - per-line comparison with leading whitespace
 //!    stripped; the replacement re-applies the line-by-line indentation found
 //!    in the file, so a needle composed with invented indentation still
-//!    produces correctly-indented output.
+//!    produces correctly-indented output. When the replacement adds or
+//!    removes lines, the uniform indentation offset between needle and file
+//!    is applied to every replacement line instead.
 //!
 //! The cascade succeeds only when a lane finds exactly one match. Which lane
 //! produced the result (or failed last) is reported in [`CascadeMatch`], and
@@ -514,12 +516,18 @@ fn indent_normalised_matches(content: &str, needle: &str) -> Vec<(usize, usize, 
 /// each matched file line replaces whatever leading whitespace the caller put on
 /// the corresponding `new_str` line. Blank `new_str` lines are left untouched.
 ///
+/// When `new_str` has a different line count from the matched block the
+/// per-line transfer is impossible, so [`indent_shift`] applies the single
+/// uniform indentation shift between `needle` and the block instead.
+///
 /// Returns `None` when the shape is incompatible (blank/non-blank mismatch
-/// between a pair of lines), in which case the lane match is discarded.
+/// between a pair of lines, or no uniform shift), in which case the lane
+/// match is discarded.
 fn indent_reapply(
     content: &str,
     start_line: usize,
     end_line: usize,
+    needle: &str,
     new_str: &str,
 ) -> Option<String> {
     // Use the same line splitter as `indent_normalised_matches` so that line
@@ -529,7 +537,7 @@ fn indent_reapply(
     let block = &content_lines[start_line..=end_line];
     let new_lines: Vec<&str> = new_str.lines().collect();
     if new_lines.len() != block.len() {
-        return None;
+        return indent_shift(block, needle, &new_lines, new_str);
     }
     let mut out = String::new();
     for (li, (cl, nl)) in block.iter().zip(new_lines.iter()).enumerate() {
@@ -568,6 +576,70 @@ fn indent_reapply(
         };
         out.push_str(terminator);
     }
+    Some(match_trailing_newline(out, new_str))
+}
+
+/// Leading-whitespace prefix of `line`.
+fn leading_ws(line: &str) -> &str {
+    &line[..line.len() - line.trim_start().len()]
+}
+
+/// Re-indent `new_lines` by the one indentation shift that maps every
+/// non-blank `needle` line onto its matched `block` line.
+///
+/// Edit-log analysis showed this is the dominant indent-lane miss: a model
+/// quotes a block with a few spaces too many (or too few) and adds or removes
+/// lines, so the per-line transfer in [`indent_reapply`] has no partner line
+/// for each replacement line. The shift is accepted only when it is uniform
+/// (same width delta on every line and the indentation remainder agrees);
+/// anything else returns `None` rather than guessing.
+fn indent_shift(block: &[&str], needle: &str, new_lines: &[&str], new_str: &str) -> Option<String> {
+    let needle_lines: Vec<&str> = needle.lines().filter(|l| !l.trim().is_empty()).collect();
+    // (needle_prefix_to_strip, file_prefix_to_add), fixed by the first pair.
+    let mut shift: Option<(&str, &str)> = None;
+    for (nl, cl) in needle_lines.iter().zip(block.iter()) {
+        let n_ws = leading_ws(nl);
+        let c_ws = leading_ws(cl.strip_suffix('\n').unwrap_or(cl));
+        let common = n_ws.len().min(c_ws.len());
+        // The shared part of the indentation must be identical characters,
+        // otherwise this is a tab/space mismatch, not a shift.
+        if n_ws[n_ws.len() - common..] != c_ws[c_ws.len() - common..] {
+            return None;
+        }
+        let pair = (&n_ws[..n_ws.len() - common], &c_ws[..c_ws.len() - common]);
+        match shift {
+            None => shift = Some(pair),
+            Some(s) if s == pair => {}
+            Some(_) => return None,
+        }
+    }
+    let (strip, add) = shift?;
+    // Keep the matched block's own line terminators: CRLF when the block uses
+    // it, and a lone '\r' at the end when the span's final '\n' sits outside.
+    let crlf = block.first().is_some_and(|l| l.ends_with("\r\n"));
+    let eol = if crlf { "\r\n" } else { "\n" };
+    let final_cr = block.last().is_some_and(|l| l.ends_with("\r\n"));
+    let mut out = String::new();
+    for (i, nl) in new_lines.iter().enumerate() {
+        if i > 0 {
+            out.push_str(eol);
+        }
+        if nl.trim().is_empty() {
+            out.push_str(nl);
+            continue;
+        }
+        let rest = nl.strip_prefix(strip)?;
+        out.push_str(add);
+        out.push_str(rest);
+    }
+    if final_cr {
+        out.push('\r');
+    }
+    Some(match_trailing_newline(out, new_str))
+}
+
+/// Give `out` the same trailing-newline shape as the caller's `new_str`.
+fn match_trailing_newline(mut out: String, new_str: &str) -> String {
     // Preserve the caller's new_str trailing-newline shape. If the caller
     // supplied a trailing newline we keep one; otherwise trim it. This mirrors
     // the old `.lines()`-based behaviour for files ending in a newline while
@@ -588,7 +660,7 @@ fn indent_reapply(
             out.pop();
         }
     }
-    Some(out)
+    out
 }
 
 /// Run the exact -> flexible -> indent-normalised cascade.
@@ -655,7 +727,9 @@ pub fn find_replacement_cascade(content: &str, needle: &str, new_str: &str) -> C
             0 => {}
             1 => {
                 let (start, end, start_line, end_line) = matches[0];
-                if let Some(adjusted) = indent_reapply(content, start_line, end_line, new_str) {
+                if let Some(adjusted) =
+                    indent_reapply(content, start_line, end_line, needle, new_str)
+                {
                     return CascadeMatch::Found {
                         lane: MatchLane::IndentNormalised,
                         start,
