@@ -132,6 +132,7 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::OutputView => row(Surface::Dialog, open_output_view),
         ActiveDialog::Properties => row(Surface::Dialog, open_properties),
         ActiveDialog::SessionMenu => row(Surface::Menu, open_session_menu),
+        ActiveDialog::NewSession => row(Surface::Dialog, open_new_session),
         ActiveDialog::RowAction => row(Surface::Dialog, open_row_action),
         ActiveDialog::MemoryDelete => row(Surface::Dialog, open_memory_delete),
         ActiveDialog::MemoryClear => row(Surface::Dialog, open_memory_clear),
@@ -173,6 +174,7 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::OutputView,
     ActiveDialog::Properties,
     ActiveDialog::SessionMenu,
+    ActiveDialog::NewSession,
     ActiveDialog::RowAction,
     ActiveDialog::MemoryDelete,
     ActiveDialog::MemoryClear,
@@ -546,6 +548,26 @@ fn open_properties(app: &mut App) -> String {
         area: Area::default(),
     });
     properties_title("demo")
+}
+
+/// The `New session` dialog, opened the way the project menu opens it. The
+/// dialog's title names the project, so a registered fixture project is
+/// required.
+fn open_new_session(app: &mut App) -> String {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp/sweep");
+    std::fs::create_dir_all(&dir).expect("fixture dir");
+    let dir = dir.canonicalize().expect("canonical");
+    let project = app
+        .storage
+        .ensure_project(&dir.display().to_string())
+        .expect("project");
+    app.sidebar.dirty = true;
+    codemason_app_core::new_session_dialog::open(app, &project.id, false).expect("open");
+    app.sidebar
+        .new_session
+        .as_ref()
+        .map(codemason_app_core::new_session_dialog::NewSessionDialog::title)
+        .expect("the dialog is open")
 }
 
 /// The sidebar's session menu.

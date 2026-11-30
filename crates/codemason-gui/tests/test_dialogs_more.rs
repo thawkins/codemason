@@ -31,6 +31,7 @@ use codemason_gui::dialogs::confirm::{
 };
 use codemason_gui::dialogs::context_menu::{CONTEXT_MENU_LABEL, item_label};
 use codemason_gui::dialogs::loop_setup::{AGENTS_LABEL, CHECKPOINTS_LABEL, LOOP_TITLE, START};
+use codemason_gui::dialogs::new_session::{CANCEL as CANCEL_NEW_SESSION, CREATE, NAME_LABEL};
 use codemason_gui::dialogs::pickers::{
     APPLY_THEME, CANCEL_THEME, CONFIG_SAVES_TITLE, ENTRIES_LABEL, HISTORY_TITLE, SELECT_ENTRY,
     THEME_TITLE,
@@ -1568,4 +1569,80 @@ fn test_context_menu_rows_are_material_items_with_their_icons_and_state() {
     harness.run();
     let app = harness.state().app();
     assert_eq!(app.session.input, "hello world", "nothing was pasted");
+}
+
+/// An open `New session` dialog for project `demo`, with the proposal the
+/// dialog opens with.
+fn new_session(app: &mut App) -> codemason_app_core::new_session_dialog::NewSessionDialog {
+    let dialog = codemason_app_core::new_session_dialog::NewSessionDialog {
+        project_id: "p-1".to_string(),
+        project_name: "demo".to_string(),
+        branch: None,
+        name: codemason_app_core::input_field::InputField::with_text("peaceful_bohr"),
+        error: None,
+    };
+    app.sidebar.new_session = Some(dialog.clone());
+    dialog
+}
+
+#[test]
+fn test_new_session_dialog_typing_paste_and_esc() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        new_session(app);
+    });
+    harness.run();
+    let title = "New session: demo";
+    assert!(dialog_shown(&harness, title), "the dialog is drawn");
+    assert_eq!(
+        harness.get_by_label(NAME_LABEL).value().as_deref(),
+        Some("peaceful_bohr"),
+        "the field shows the proposed name"
+    );
+
+    type_key(&mut harness, egui::Key::X, Some("x"));
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Paste("yz".to_string()));
+    harness.run();
+    let name = harness
+        .state()
+        .app()
+        .sidebar
+        .new_session
+        .as_ref()
+        .map(|d| d.name.text().to_string());
+    assert!(
+        name.as_deref().is_some_and(|n| n.ends_with("xyz")),
+        "typing and pasting reach the name field: {name:?}"
+    );
+    assert_eq!(harness.state().app().session.input, "", "not the prompt");
+
+    type_key(&mut harness, egui::Key::Escape, None);
+    assert!(harness.state().app().sidebar.new_session.is_none());
+}
+
+#[test]
+fn test_new_session_dialog_draws_its_buttons_and_refusal() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        let mut dialog = new_session(app);
+        dialog.error = Some("`/work` is outside every permitted root".to_string());
+        app.sidebar.new_session = Some(dialog);
+    });
+    harness.run();
+    assert!(dialog_shown(&harness, "New session: demo"));
+    harness.get_by_label(CREATE);
+    harness.get_by_label(CANCEL_NEW_SESSION);
+    assert!(
+        harness
+            .query_by_label_contains("outside every permitted root")
+            .is_some(),
+        "the refusal is shown inside the dialog"
+    );
+    // The dialog is the App's modal, so the prompt gives up its typing.
+    assert_eq!(
+        active(harness.state().app()),
+        Some(ActiveDialog::NewSession)
+    );
+    assert!(codemason_gui::dialogs::locks_prompt(harness.state().app()));
 }

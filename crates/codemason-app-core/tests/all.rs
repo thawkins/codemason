@@ -371,6 +371,8 @@ mod test_ms04_tui_source_guards;
 mod test_multisession;
 #[path = "test_new_command.rs"]
 mod test_new_command;
+#[path = "test_new_session_dialog.rs"]
+mod test_new_session_dialog;
 #[path = "test_open_in.rs"]
 mod test_open_in;
 #[path = "test_osinfo_command.rs"]

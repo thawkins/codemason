@@ -1241,7 +1241,7 @@ Keys:
 | Key | Action |
 | --- | ------ |
 | `Alt+S` | Show and focus, focus, or hide the Sessions pane (Linux/Windows chord) |
-| `Ctrl+N` | New session in this project |
+| `Ctrl+N` | New session in this project (asks for its name first) |
 | `Ctrl+Up` / `Ctrl+Down` | Previous / next session |
 | `Alt+R` | The session you were in last (Linux/Windows chord) |
 | `Up`/`Down`, `Enter` | (sidebar focused) move, open the row |
@@ -1252,8 +1252,8 @@ Keys:
 | `m` / `Shift+F10` | (sidebar focused) open the menu of the session or project heading; right-click also opens it |
 | `v` / `Ctrl`+click | (sidebar focused) add a session to the selection, or take it out |
 | `/` | (sidebar focused) filter by title or project |
-| `n` | (on a project heading) new session in that project (its checkout must be under the launch directory or in `dirs.allowed_roots`) |
-| `b` | (on a project heading) prefill the command for a new session on its own branch, with the project's name and a random branch name such as `focused_turing` (edit it before `Enter`) |
+| `n` | (on a project heading) new session in that project: opens the `New session` dialog (its checkout must be under the launch directory or in `dirs.allowed_roots`) |
+| `b` | (on a project heading) new session on its own branch: opens the same dialog with a random branch name such as `focused_turing` |
 | `Esc` | (sidebar focused) clear the selection, then the filter, then return to the input |
 
 With the mouse, click a row to open it and drag the pane's border to resize it. The same actions are available as `/session` commands
@@ -1286,6 +1286,17 @@ New session (`N`), New session on branch (`B`), Open in, Rename project
 an unset one follows the global setting), Move up/down (`K`/`J`, the order is remembered), Select all (`S`),
 Collapse all/Expand all (`C`/`E`), Archive all (`A`) and Delete all
 sessions (`D`, asks once). Greyed items cannot run right now.
+
+New session (`N`) and New session on branch (`B`) open the **New session**
+dialog: one field, already holding a fresh random name such as
+`peaceful_bohr` (`B` also proposes the new branch's name, shown in the
+title). `Enter` starts the session in the project, named as typed - a blank
+name leaves it titled from its first prompt - and on `B` it gets its own
+git worktree at that branch; `Esc` cancels and keeps your draft prompt. The
+dialog runs the same backend as `/session new --project <name> [--branch
+<branch>]` without typing a command, so it takes effect at once instead of
+waiting behind a running turn. The ribbon's `New session` does the same, and
+outside any project it starts a session in the current directory directly.
 
 With several sessions selected (`v`, `Ctrl`+click or Select all; selected
 rows show `*`), the menu on a selected session acts on all of them: Pin,
