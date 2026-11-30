@@ -1326,11 +1326,11 @@ fn test_timed_question_behind_another_modal_auto_answers_its_default() {
         [] as [(std::string::String, std::string::String); 0]
     );
 
-    // The question's 120 s timeout passes on the test clock; nothing sleeps.
+    // The question's 6000 s timeout passes on the test clock; nothing sleeps.
     harness
         .state_mut()
         .app_mut()
-        .advance_permission_clock_for_tests(std::time::Duration::from_secs(121));
+        .advance_permission_clock_for_tests(std::time::Duration::from_secs(6001));
     harness.run();
 
     assert_eq!(

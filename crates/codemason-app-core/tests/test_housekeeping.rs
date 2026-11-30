@@ -147,7 +147,7 @@ fn test_next_timer_due_counts_background_question_deadlines() {
 ///
 /// The widget paints the seconds left before the question settles, so an idle
 /// window must wake at least once a second to repaint it; sleeping until the
-/// 120-second deadline would leave the number frozen. This also holds for a
+/// far-off deadline would leave the number frozen. This also holds for a
 /// question with no deadline at all, which otherwise arms no timer.
 #[test]
 fn test_next_timer_due_ticks_while_a_focused_question_is_pending() {

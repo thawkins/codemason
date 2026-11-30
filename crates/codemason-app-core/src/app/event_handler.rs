@@ -38,7 +38,11 @@ const ERROR_PREVIEW_CHARS: usize = 200;
 /// marker instead and its waiting call returns (FR-028). The rule is stated
 /// once, here and on
 /// [`QuestionRequest::expire_at_ms`](crate::app::QuestionRequest::expire_at_ms).
-pub(super) const QUESTION_TIMEOUT_SECS: u64 = 120;
+///
+/// 6000 seconds (100 minutes) leaves a reader as long as they need to think
+/// about an answer; before this the card settled itself after two minutes and
+/// the waiting tool call got a default the reader never chose.
+pub(super) const QUESTION_TIMEOUT_SECS: u64 = 6000;
 
 /// First-line prefix of every research progress message, as emitted by
 /// `ResearchProgress::render` and the deck tracker.

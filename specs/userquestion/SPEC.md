@@ -172,7 +172,7 @@ Out of scope:
 4. `egui`'s own focus traversal (`Tab` / `Shift+Tab`) is available inside the
    transcript; the widget's controls join it as ordinary focusable widgets.
 5. `on_question_requested` arms `expire_at_ms = now + QUESTION_TIMEOUT_SECS * 1000`
-   (120 s) for every question it queues, so every question has a deadline.
+    (6000 s) for every question it queues, so every question has a deadline.
 6. Expiry is polled per session: `App::poll_timers` for the focused session and
    `App::poll_background_sessions` for each parked one.
 7. Material components exist for everything the widget needs: `card_frame`,

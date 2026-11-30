@@ -75,7 +75,9 @@ Throughout:
    Sessions pane, the transcript and the prompt are all visible without resizing
    between steps.
 
-9. **Have a stopwatch.** Two cases ask you to observe a 120-second deadline.
+9. **Have a stopwatch.** Two cases ask you to observe the question deadline
+   (6000 seconds); both are listed as clock-driven checks, so run them with a
+   short deadline if you want to see the settlement by hand.
 
 ## Test Cases
 
@@ -284,7 +286,7 @@ Throughout:
 
 ### TC-007 - An option question times out to its marked default
 
-**Title:** Verify the 120-second deadline answers with the default option.
+**Title:** Verify the 6000-second deadline answers with the default option.
 
 **Preconditions:**
 - Prerequisites 1-3, 8 and 9 complete.
@@ -301,9 +303,9 @@ Throughout:
 
 **Expected results:**
 - The widget shows a countdown that decrements at least once a second
-  (for example `(1:58 to default)`), starting near `2:00`.
+  (for example `(99:58 to jest)`), starting near `100:00`.
 - No window-modal countdown dialog appears.
-- At about 120 seconds the widget settles on its own.
+- At about 6000 seconds the widget settles on its own.
 - The settled record names the question, shows the answer `jest`, and is
   marked as timed out (not as answered by the user).
 - The agent's reply uses `jest`.
@@ -320,7 +322,8 @@ Throughout:
 **Steps:**
 1. Click the prompt, type Test data 1 and press `Enter`.
 2. Note the start time. Do not answer.
-3. Watch the transcript and the status line for the next 2-3 minutes.
+3. Watch the transcript and the status line until the deadline passes (6000
+   seconds, or a shortened deadline in a test build).
 4. Note what replaces the widget and what the agent does next.
 
 **Test data to enter:**
@@ -328,9 +331,9 @@ Throughout:
 
 **Expected results:**
 - The widget shows a countdown naming a dismissal (for example
-  `(1:58 to dismissal)`), because this question has no options to settle on.
+  `(99:58 to dismissal)`), because this question has no options to settle on.
 - No window-modal countdown dialog appears.
-- Within roughly 120 seconds the widget is replaced by a settled record marked as
+- At about 6000 seconds the widget is replaced by a settled record marked as
   dismissed.
 - The `AskUserQuestion` tool row completes with the dismissal
   (`[User dismissed question]`) rather than remaining in its running state.
