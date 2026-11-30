@@ -26,8 +26,9 @@ use codemason_agent::message::Message;
 use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 use codemason_app_core::app::{
     ContextPartitionSnapshot, LogLevel, MemoryViewState, ModelLoadingState, OutputViewLineCache,
-    OutputViewState, OutputViewTarget, PluginStoreBrowser, PluginStoreStatus, QuestionRequest,
-    ResearchViewState, RoleMode, SelectionPane, StorePane, TextSelection, resolve_default_index,
+    OutputViewState, OutputViewTarget, PendingQuestion, PluginStoreBrowser, PluginStoreStatus,
+    QuestionRequest, ResearchViewState, RoleMode, SelectionPane, StorePane, TextSelection,
+    resolve_default_index,
 };
 use codemason_app_core::status::{StatusCategory, StatusHistory, StatusMessage};
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
@@ -903,36 +904,39 @@ fn state_poll_question_expiry_answers_past_deadline() {
     // under one-binary-per-crate (AGENTS.md "Test Layout").
     let _cwd_guard = crate::global_env_lock();
     let mut app = support::make_app();
-    app.session.question_queue.push_back(QuestionRequest {
-        id: "q1".to_string(),
-        session_id: "s1".to_string(),
-        question: "choose".to_string(),
-        options: vec!["first".to_string(), "second".to_string()],
-        default_index: Some(1),
-        expire_at_ms: Some(1), // far in the past
-        secret: false,
-    });
+    app.session
+        .questions
+        .push(PendingQuestion::new(QuestionRequest {
+            id: "q1".to_string(),
+            session_id: "s1".to_string(),
+            question: "choose".to_string(),
+            options: vec!["first".to_string(), "second".to_string()],
+            default_index: Some(1),
+            expire_at_ms: Some(1), // far in the past
+            secret: false,
+        }));
     app.poll_question_expiry();
-    assert!(app.session.question_queue.is_empty());
-    assert_eq!(app.session.question_selected_index, 0);
+    assert!(app.session.questions.is_empty());
 
     // A request without a deadline is left untouched.
-    app.session.question_queue.push_back(QuestionRequest {
-        id: "q2".to_string(),
-        session_id: "s1".to_string(),
-        question: "free text".to_string(),
-        options: Vec::new(),
-        default_index: None,
-        expire_at_ms: None,
-        secret: false,
-    });
+    app.session
+        .questions
+        .push(PendingQuestion::new(QuestionRequest {
+            id: "q2".to_string(),
+            session_id: "s1".to_string(),
+            question: "free text".to_string(),
+            options: Vec::new(),
+            default_index: None,
+            expire_at_ms: None,
+            secret: false,
+        }));
     app.poll_question_expiry();
-    assert_eq!(app.session.question_queue.len(), 1);
+    assert_eq!(app.session.questions.len(), 1);
 
-    // A deadline in the future leaves the request queued.
-    app.session.question_queue[0].expire_at_ms = Some(u64::MAX);
+    // A deadline in the future leaves the request pending.
+    app.session.questions[0].request.expire_at_ms = Some(u64::MAX);
     app.poll_question_expiry();
-    assert_eq!(app.session.question_queue.len(), 1);
+    assert_eq!(app.session.questions.len(), 1);
 }
 
 #[test]

@@ -196,12 +196,19 @@ per-project state lives in `.codemason/`. Start with
   a provider setup dialog, slash-command autocomplete (`Tab` completes), agent
   cycling, streaming chat with markdown and syntax highlighting, step-numbered
   tool calls with pretty-printed JSON in the log pane, a live permission
-  countdown timer (120-second timeout with EXPIRED state), native file dialogs
-  for attaching images and opening projects (an image staged for the next
-  message shows as a removable thumbnail above the editor, its close mark drops
-  just that image and leaves the file on disk, and double-clicking the
-  thumbnail, or pressing `Enter` on it once `Tab` has focused it, opens it at
-  full size in the same viewer the transcript uses), and a
+  countdown timer (120-second timeout with EXPIRED state), an
+  `AskUserQuestion` drawn as an inline card **in the transcript of the session
+  that asked it** rather than as a window modal - options or a free-text field,
+  its own draft and selection per question, a masked field for a secret
+  (askpass) question, a countdown naming the default a timed question will
+  answer with, and a settled card recording the answer once it is no longer
+  pending - so a background session's question never blocks the window and
+  never appears on another session's transcript (spec `userquestion`), native
+  file dialogs for attaching images and opening projects (an image staged for
+  the next message shows as a removable thumbnail above the editor, its close
+  mark drops just that image and leaves the file on disk, and double-clicking
+  the thumbnail, or pressing `Enter` on it once `Tab` has focused it, opens it
+  at full size in the same viewer the transcript uses), and a
   message input queue (`Alt+Q`
   menu / `/queue`) that keeps the prompt editable while the agent executes; side
   panes for memory (`Alt+M` | `Cmd+Shift+M`), the log, the profiler, tasks

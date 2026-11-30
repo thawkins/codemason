@@ -2567,7 +2567,7 @@ reasoning only when the provider's wire profile replays it (`echo_reasoning`). A
 | Prompt | Multi-line editor with slash-command and `@` file completion. It has no visible label; it starts one row tall, grows with its text, and scrolls once the text is taller than eight rows or half the window. Its outlined field sits on the dock's bottom edge, level with the Sessions panel, with 8 points of padding; the prompt pane is fitted to the field's height each frame (`dock::fit_prompt`), so it grows and shrinks at its top only. `Enter` sends; `Shift+Enter` or `Alt+Enter` inserts a new line. The input queue is listed above it. Images staged for the next message (`pending_attachments`, from a paste, `Alt+V` or the file dialog) are drawn above it as **removable thumbnails** (`panels/prompt.rs::attachments_row` over `material/thumbnail.rs`): one 64-point picture per image in a `outline_variant` frame, with a filled `Icon::Cross` close mark (a 32-point `icon_button_dense` hit target, labelled `Remove image`) over its top-right corner. The mark calls `App::remove_pending_attachment`, which drops that one list entry and leaves the file on disk, because an attachment is usually the user's own image; an index past the end removes nothing and is not an error, since a click can outrun the list by a frame. A **double click** on a loaded picture opens it at full size through `dialogs/image_view::open` - the entry point the transcript's images already use, so Close, Actual size and Fit to window behave identically - and the attachment stays staged. The picture senses with `Sense::CLICK` rather than `Sense::click()`, so it reports a double click without becoming focusable and `Tab` never lands on a thumbnail. An image the window cannot decode is drawn as its file name in the same frame, so a broken attachment can still be seen and removed, and it reports no double click. The strip is one horizontally scrolling row, so many attachments stay above the prompt instead of pushing the editor off the pane |
 | Queue | Not shown. The `Queue` dock pane is always closed (`dock::pane_wanted`); the input queue is listed above the prompt and `Alt+Q` opens queue control. Each queued row (`panels/queue.rs::queue_entry_row`) is a `egui::Sides` row laid out from the right: the numbered preview label truncates on the left and an inline `Icon::Cross` icon button (`material::icon_button::icon_button_inline`) keeps its width on the right, labelled `Delete queued entry <n>` (`delete_entry_label`). A click calls `App::queue_remove_entry(index)` after the list has been read, so the list is never mutated while it is being drawn; that is the same removal path the `Show` panel's `Del` takes through `queue_show_delete_selected`, so the log line, the highlight clamp and the panel closing on an emptied queue hold for both |
 | Permission dialog | Modal approval dialog with live countdown (120 s) |
-| Question dialog | Modal user question (free-text or multiple-choice) |
+| Question block | `AskUserQuestion` is an inline card in the asking session's transcript (options or free text, per-question draft and selection, masked for a secret question, countdown when timed) plus a settled record once it is answered, dismissed or timed out; there is no window-modal question dialog (spec `userquestion`) |
 | Row-action dialog | Yes/No confirmation for destructive row actions (sub-agent kill, background-shell cancel, teammate suspend/shutdown) drawn over the windows, keyboard and mouse answered (spec `agentui` T-009) |
 
 ### 6.1a Multiple sessions
@@ -2578,9 +2578,12 @@ to the session that owns them (its own id, a sub-agent's parent, or a
 teammate's lead); work for a background session runs the normal handlers
 with that session swapped into focus, so background sessions keep running
 and their permission requests queue on them rather than opening a dialog.
-Each session carries its own directory, model, permission and question
-queues, and run state; focusing a session moves the GUI's working
-directory there, and the agent loop loads a session's own
+Each session carries its own directory, model, permission queue, pending
+questions and settled question records, and run state; a background
+session's question is drawn as a card in *its own* transcript, so it is
+seen when that session is focused and never blocks the window or appears on
+another session's transcript (spec `userquestion`). Focusing a session moves
+the GUI's working directory there, and the agent loop loads a session's own
 `.codemason/codemason.json` when its directory has one (`Config::load_for`).
 The open sessions are saved under the `tui.sessions.open` setting and
 reopened at startup (`cdmn --new` skips this). Untitled sessions are

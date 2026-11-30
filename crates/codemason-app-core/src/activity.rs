@@ -126,7 +126,11 @@ impl ActivitySummary {
             | TranscriptBlock::Notice(_)
             | TranscriptBlock::Image { .. }
             | TranscriptBlock::Activity(_)
-            | TranscriptBlock::Diff(_) => {}
+            | TranscriptBlock::Diff(_)
+            // A question is not activity: folding it into a run would hide the
+            // one block the user has to act on.
+            | TranscriptBlock::Question { .. }
+            | TranscriptBlock::QuestionSettled { .. } => {}
         }
     }
 

@@ -457,6 +457,18 @@ mod test_prompt_units;
 mod test_provider_detection;
 #[path = "test_question_answer_guard.rs"]
 mod test_question_answer_guard;
+#[path = "test_question_answer_path.rs"]
+mod test_question_answer_path;
+#[path = "test_question_blocks.rs"]
+mod test_question_blocks;
+#[path = "test_question_confinement.rs"]
+mod test_question_confinement;
+#[path = "test_question_expiry.rs"]
+mod test_question_expiry;
+#[path = "test_question_no_panic.rs"]
+mod test_question_no_panic;
+#[path = "test_question_recommended_default.rs"]
+mod test_question_recommended_default;
 #[path = "test_quit_force_exit_hook.rs"]
 mod test_quit_force_exit_hook;
 #[path = "test_remove_pending_attachment.rs"]
@@ -511,6 +523,8 @@ mod test_session_ops_more;
 mod test_session_resume;
 #[path = "test_sessions_sidebar.rs"]
 mod test_sessions_sidebar;
+#[path = "test_settled_questions.rs"]
+mod test_settled_questions;
 #[path = "test_setup_dialog_chrome.rs"]
 mod test_setup_dialog_chrome;
 #[path = "test_shortcuts_catalog.rs"]

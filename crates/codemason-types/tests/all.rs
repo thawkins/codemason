@@ -101,6 +101,9 @@ mod test_read_capped;
 #[path = "test_resource.rs"]
 mod test_resource;
 
+#[path = "test_question_default.rs"]
+mod test_question_default;
+
 #[path = "test_sanitize_helpers.rs"]
 mod test_sanitize_helpers;
 

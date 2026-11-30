@@ -32,6 +32,9 @@ pub mod message;
 pub mod panic_guard;
 pub mod permission;
 pub mod provider_auth;
+/// How an `AskUserQuestion` request's default option is chosen (spec
+/// `userquestion` FR-024).
+pub mod question;
 pub mod read_capped;
 pub mod resource;
 /// Secret-redaction helpers for scrubbing sensitive patterns from text.
@@ -86,6 +89,13 @@ pub use thinking::{ThinkingConfig, ThinkingDisplay, ThinkingLevel};
 // `uniformtools`), so a caller that names a refusal's argument needs only the
 // crate root.
 pub use tool_args::ToolArgDecodeError;
+// The one default-option rule for an `AskUserQuestion` request (spec
+// `userquestion` FR-024), so a caller naming a refusal's argument needs only
+// the crate root.
+pub use question::{
+    RECOMMENDED_OPTION_WORD, clamp_option_index, recommended_option_index,
+    resolve_default_option_index,
+};
 // Re-export string utilities for convenient access
 pub use strutil::{
     floor_char_boundary, format_size, truncate_bytes, truncate_bytes_no_ellipsis, truncate_chars,

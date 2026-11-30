@@ -167,6 +167,12 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
                     let source = MessageSource {
                         messages: &content.messages,
                         processing: content.focused && app.session.is_processing,
+                        // A stored session's transcript carries neither
+                        // pending questions nor settled records: this is a
+                        // message log, not a live view.
+                        questions: &[],
+                        settled: &[],
+                        answerable: &[],
                     };
                     // The node is made before the transcript, so its messages
                     // are placed under it.

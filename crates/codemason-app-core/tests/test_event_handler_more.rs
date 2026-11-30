@@ -129,9 +129,9 @@ async fn question_answered_removes_request() {
         default_index: Some(1),
     })
     .await;
-    assert_eq!(app.session.question_queue.len(), 1);
+    assert_eq!(app.session.questions.len(), 1);
     assert_eq!(
-        app.session.question_selected_index, 1,
+        app.session.questions[0].selected_index, 1,
         "the default index pre-selects"
     );
 
@@ -142,12 +142,16 @@ async fn question_answered_removes_request() {
         secret: false,
     })
     .await;
-    assert!(app.session.question_queue.is_empty());
+    assert!(app.session.questions.is_empty());
 }
 
 #[tokio::test]
-async fn question_requested_from_non_current_session_still_queues() {
-    // Questions from any session are displayed (a sub-agent may need input).
+async fn question_requested_from_non_current_session_still_pends() {
+    // Questions from any session are recorded (a sub-agent may need input), and
+    // the retired `question_queue` is gone (spec `userquestion` FR-001), so the
+    // assertion is on the per-request list. A question for another session is
+    // attributed to that session's own list by its `session_id`, which is what
+    // makes per-session confinement (FR-013) testable at all.
     let mut app = app_with_session("s1");
     app.handle_event(Event::QuestionRequested {
         secret: false,
@@ -158,7 +162,11 @@ async fn question_requested_from_non_current_session_still_queues() {
         default_index: None,
     })
     .await;
-    assert_eq!(app.session.question_queue.len(), 1);
+    assert_eq!(app.session.questions.len(), 1);
+    assert_eq!(
+        app.session.questions[0].request.session_id, "child-9",
+        "the request keeps the session that asked it, not the focused one"
+    );
 }
 
 // ===========================================================================

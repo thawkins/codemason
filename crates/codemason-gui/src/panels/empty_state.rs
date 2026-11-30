@@ -34,9 +34,16 @@ pub const STARTERS: [(&str, &str); 3] = [
 ];
 
 /// Whether the focused session should show the empty state.
+///
+/// A session with a pending question is not empty: the question is drawn as
+/// a widget in the transcript (spec `userquestion` FR-001), so the welcome
+/// block must not be shown over it. A settled record is transcript content
+/// too, so it keeps the welcome block away as well (FR-005, FR-030).
 #[must_use]
 pub fn is_empty_session(app: &App) -> bool {
     app.session.messages.is_empty()
+        && app.session.questions.is_empty()
+        && app.session.settled_questions.is_empty()
 }
 
 /// Draw the empty state.

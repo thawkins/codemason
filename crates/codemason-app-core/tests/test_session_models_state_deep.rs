@@ -29,8 +29,8 @@ use codemason_agent::team::{MemberStatus, TeamConfig, TeamMember};
 use codemason_app_core::app::App;
 use codemason_app_core::app::{
     ConfiguredProvider, FileMenuEntry, FileMenuState, HOUSEKEEPING_INTERVAL, LogEntry, LogLevel,
-    LogLineGroup, PlanApprovalState, PluginStoreBrowser, ProviderSetupStep, ProviderSource,
-    QuestionRequest,
+    LogLineGroup, PendingQuestion, PlanApprovalState, PluginStoreBrowser, ProviderSetupStep,
+    ProviderSource, QuestionRequest,
 };
 use codemason_app_core::input_field::InputField;
 use codemason_codeindex::CodeIndex;
@@ -1655,22 +1655,22 @@ fn poll_active_tasks_reconcile_skips_while_in_flight() {
 #[test]
 fn poll_question_expiry_falls_back_to_the_first_option() {
     let mut app = support::make_app();
-    app.session.question_queue.push_back(QuestionRequest {
-        id: "q1".to_string(),
-        session_id: "s1".to_string(),
-        question: "choose".to_string(),
-        options: vec!["first".to_string(), "second".to_string()],
-        default_index: None,
-        expire_at_ms: Some(1),
-        secret: false,
-    });
-    app.session.pending_question_input = "half typed".to_string();
+    app.session
+        .questions
+        .push(PendingQuestion::new(QuestionRequest {
+            id: "q1".to_string(),
+            session_id: "s1".to_string(),
+            question: "choose".to_string(),
+            options: vec!["first".to_string(), "second".to_string()],
+            default_index: None,
+            expire_at_ms: Some(1),
+            secret: false,
+        }));
+    app.session.questions[0].draft = "half typed".to_string();
 
     app.poll_question_expiry();
 
-    assert_eq!(app.session.question_queue.len(), 0);
-    assert_eq!(app.session.pending_question_input, "");
-    assert_eq!(app.session.question_selected_index, 0);
+    assert_eq!(app.session.questions.len(), 0);
     assert!(
         app.log_entries.iter().any(|e| e
             .message

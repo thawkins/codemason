@@ -22,9 +22,9 @@ use codemason_agent::{
 };
 use codemason_app_core::app::App;
 
-/// Marker published by the question dialog when the user presses Esc
-/// (free-text path in `src/input.rs`). Must stay in sync with
-/// `QUESTION_DISMISSED_MARKER` in `src/app/research.rs`.
+/// Marker published when the user dismisses the question card (spec
+/// `userquestion` FR-011). Must stay in sync with
+/// `QUESTION_DISMISSED_MARKER` in `src/app/session_ops.rs`.
 const DISMISSED_MARKER: &str = "[User dismissed question]";
 
 fn make_app(event_bus: Arc<EventBus>) -> App {
@@ -98,8 +98,8 @@ fn make_app(event_bus: Arc<EventBus>) -> App {
 }
 
 /// The dialog side of the clarification round-trip: a free-text question
-/// queued via `QuestionRequested` is answered by typing text and pressing
-/// Enter, which publishes `QuestionAnswered` with the submitted answer.
+/// queued via `QuestionRequested` is answered with its typed draft, which
+/// publishes `QuestionAnswered` with the submitted answer.
 #[tokio::test]
 async fn test_research_clarification_dialog_round_trip_publishes_answer() {
     let event_bus = Arc::new(EventBus::default());
@@ -120,25 +120,23 @@ async fn test_research_clarification_dialog_round_trip_publishes_answer() {
     })
     .await;
     assert_eq!(
-        app.session.question_queue.len(),
+        app.session.questions.len(),
         1,
-        "dialog should be queued"
+        "the question should be pending"
     );
 
-    // The dialog has been shown for the answer delay
-    // (`QUESTION_ANSWER_DELAY`); the frozen test clock moves, nothing sleeps.
+    // The question's widget is drawn, then the frozen test clock moves past
+    // the answer delay (`QUESTION_ANSWER_DELAY`); nothing sleeps.
+    app.note_question_shown("req-1");
     app.advance_permission_clock_for_tests(codemason_app_core::app::QUESTION_ANSWER_DELAY);
-    // Type the answer and submit it with Enter (the free-text dialog path).
-    app.session.pending_question_input = "  async runtimes  ".to_string();
-    let _ = crate::term_events::handle_key(
-        &mut app,
-        crate::term_events::KeyEvent::from(crate::term_events::KeyCode::Enter),
-    )
-    .await;
+    // The widget submits its trimmed draft through the one answer path.
+    app.session.questions[0].draft = "  async runtimes  ".to_string();
+    let response = app.session.questions[0].draft.trim().to_string();
+    assert!(app.answer_question("req-1", response));
 
     assert!(
-        app.session.question_queue.is_empty(),
-        "dialog should be consumed after Enter"
+        app.session.questions.is_empty(),
+        "the question should be consumed after it is answered"
     );
 
     let answer = rx
@@ -158,7 +156,7 @@ async fn test_research_clarification_dialog_round_trip_publishes_answer() {
     assert_eq!(response, "async runtimes", "answer should be trimmed");
 }
 
-/// Esc on the free-text dialog publishes the dismissal marker; the
+/// Dismissing the free-text question publishes the dismissal marker; the
 /// clarification gate must treat that answer as "cancelled" rather than
 /// folding it into the topic.
 #[tokio::test]
@@ -178,21 +176,18 @@ async fn test_research_clarification_dismissed_marker_rejected() {
         secret: false,
     })
     .await;
+    app.note_question_shown("req-2");
     app.advance_permission_clock_for_tests(codemason_app_core::app::QUESTION_ANSWER_DELAY);
 
-    let _ = crate::term_events::handle_key(
-        &mut app,
-        crate::term_events::KeyEvent::from(crate::term_events::KeyCode::Esc),
-    )
-    .await;
+    assert!(app.dismiss_question("req-2"));
 
     assert!(
-        app.session.question_queue.is_empty(),
-        "dialog should be consumed"
+        app.session.questions.is_empty(),
+        "the question should be consumed"
     );
     let answer = rx
         .try_recv()
-        .expect("QuestionAnswered should be published on Esc");
+        .expect("QuestionAnswered should be published on dismissal");
     let Event::QuestionAnswered { response, .. } = answer else {
         panic!("expected QuestionAnswered, got {answer:?}");
     };

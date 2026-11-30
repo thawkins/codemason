@@ -499,9 +499,9 @@ async fn question_requested_clamps_an_out_of_range_default_index() {
         default_index: Some(99),
     })
     .await;
-    assert_eq!(app.session.question_queue.len(), 1);
+    assert_eq!(app.session.questions.len(), 1);
     assert_eq!(
-        app.session.question_selected_index, 1,
+        app.session.questions[0].selected_index, 1,
         "clamped to the last option"
     );
 
@@ -515,7 +515,7 @@ async fn question_requested_clamps_an_out_of_range_default_index() {
         default_index: None,
     })
     .await;
-    assert_eq!(app.session.question_queue.len(), 1);
+    assert_eq!(app.session.questions.len(), 1);
 }
 
 #[tokio::test]

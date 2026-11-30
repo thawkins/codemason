@@ -21,7 +21,8 @@ fn rect_stroke_widths(text: &str) -> (Vec<f32>, f32) {
         .build_ui_state(
             |ui, state: &mut (codemason_app_core::app::App, MessagesView)| {
                 let palette = Palette::from_tokens(&state.0.themes.resolve(&state.0.theme, true));
-                state.1.show(ui, &state.0, &palette);
+                let (app, view) = state;
+                view.show(ui, app, &palette);
             },
             (app, MessagesView::default()),
         );

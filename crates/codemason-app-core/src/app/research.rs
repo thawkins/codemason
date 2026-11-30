@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::research_adapter::TuiResearchObserver;
 
+use crate::app::session_ops::QUESTION_DISMISSED_MARKER;
 use crate::app::state::{App, LogLevel};
 
 /// Resolve a provider API key for the deck's enrichment model.
@@ -66,12 +67,9 @@ fn resolve_provider_base_url(
         .or_else(|| codemason_llm::provider::env_key::provider_env_base_url(provider_id))
 }
 
-/// Marker the TUI question dialog returns when the user dismisses the prompt
-/// with Esc (see the free-text question key handling in `src/input.rs`).
-const QUESTION_DISMISSED_MARKER: &str = "[User dismissed question]";
-
-/// Ask the user a single clarifying question through the TUI question dialog
-/// and wait for the answer.
+/// Ask the user a single clarifying question through the app's question
+/// surface (the inline card in the asking session's transcript, spec
+/// `userquestion`) and wait for the answer.
 ///
 /// Mirrors the `AskUserQuestion` tool: publishes [`Event::QuestionRequested`] on the
 /// app event bus and awaits the matching [`Event::QuestionAnswered`] reply.

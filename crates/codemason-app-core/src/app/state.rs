@@ -19,6 +19,7 @@ use codemason_agent::storage::Storage;
 use codemason_agent::trigger::TriggerRuntime;
 use codemason_config::OtelProtocol;
 use codemason_connectors::{ALL_CATEGORY, CatalogueBrowser, CategoryFilter, CategoryFilterState};
+use codemason_types::question::{clamp_option_index, resolve_default_option_index};
 use codemason_types::strutil::short_suffix;
 
 use super::BackendPanelState;
@@ -28,7 +29,7 @@ use codemason_plugins::{StoreEntry, StoreIndex, StoreIndexFetcher, StoreKind};
 use serde::Serialize;
 
 use crate::app::helpers::short_id;
-use crate::app::session_ops::recover_poisoned;
+use crate::app::session_ops::{QUESTION_DISMISSED_MARKER, recover_poisoned};
 use crate::status::StatusHistory;
 
 // Pending confirmation field is stored on App (defined in app.rs) as Option<PendingForceCleanup>.
@@ -1902,12 +1903,28 @@ pub struct QuestionRequest {
     pub options: Vec<String>,
     /// Zero-based index of the option pre-selected in the dialog and used
     /// automatically if the user does not answer before the timeout. `None`
-    /// for free-text questions (no options) or untimed askpass prompts.
+    /// for a free-text question, which has no options to choose from.
     pub default_index: Option<usize>,
-    /// Absolute wall-clock deadline (Unix milliseconds) after which the
-    /// question auto-answers with its default option. `None` disables the
-    /// timeout entirely (free-text questions and askpass prompts, which own
-    /// their own timeout).
+    /// Absolute wall-clock deadline (Unix milliseconds) at which the question
+    /// settles on its own; `None` when it is untimed.
+    ///
+    /// **The deadline rule (spec `userquestion` FR-019, FR-031):** every
+    /// question that reaches a frontend through
+    /// [`App::handle_event`](super::App::handle_event) - option or free text,
+    /// ordinary ask or a masked askpass prompt - is timed.
+    /// `on_question_requested` stamps every arriving question with
+    /// `now + QUESTION_TIMEOUT_SECS`, so a waiting tool call can never block
+    /// forever. What a due question settles to depends on what it can be
+    /// answered with, not on whether it was timed: one carrying options
+    /// answers its resolved default (FR-014), one with no options has no
+    /// default and publishes the dismissal marker instead (FR-028), so both
+    /// kinds unblock their caller.
+    ///
+    /// `None` therefore means "this request was built without a deadline",
+    /// which is only what a test or a frontend constructing a
+    /// [`QuestionRequest`] directly does; it is not a rule any question kind
+    /// follows. A `None` request is swept by nothing and stays pending until
+    /// it is answered or dismissed.
     pub expire_at_ms: Option<u64>,
     /// Whether the typed answer is a credential (the sudo askpass password).
     ///
@@ -1918,27 +1935,254 @@ pub struct QuestionRequest {
 }
 
 impl QuestionRequest {
-    /// The option index the dialog should pre-select and the timeout should
-    /// answer with, clamped to the available options.
+    /// The option index the widget should pre-select and the timeout should
+    /// answer with.
     ///
-    /// The single source of truth for the resolved default: `default_index`
-    /// when in range, otherwise the first option. The dialog highlight, the
-    /// timeout answer, and the `(default)` marker all read this value so they
-    /// cannot disagree.
+    /// The single source of truth for the resolved default (spec
+    /// `userquestion` FR-024): an index the request named (clamped into range),
+    /// otherwise the first option whose text says `recommended`, otherwise the
+    /// first option. The widget's highlight, its `(default)` marker, its
+    /// countdown target, the timeout answer and the seeded selection all read
+    /// this value, so they cannot disagree.
+    ///
+    /// The recommended rule lives in [`codemason_types::question`] rather than
+    /// here because the tool that publishes a question resolves an explicitly
+    /// *named* default by name before it ever reaches the model; a request that
+    /// arrives through another path (a remote backend, a research
+    /// clarification) names no explicit default at all and still gets the
+    /// marker.
     #[must_use]
     pub fn resolved_default_index(&self) -> usize {
-        resolve_default_index(self.options.len(), self.default_index)
+        resolve_default_option_index(self.options.as_slice(), self.default_index).unwrap_or(0)
     }
 }
 
-/// Resolve a default option index against `option_count`.
+/// How long a question's widget must have been on screen before its answer and
+/// dismiss controls enable (spec `userquestion` FR-018).
+///
+/// It is the permission delay, for the same reason: longer than a double-click
+/// or a key repeat, shorter than reading a question. The delay lives on each
+/// pending question ([`PendingQuestion::mark_shown`] starts it and
+/// [`PendingQuestion::answerable_at`] reads it), so nothing outside the
+/// question has to track which one is "the front".
+pub const QUESTION_ANSWER_DELAY: std::time::Duration = super::session_ops::PERMISSION_ANSWER_DELAY;
+
+/// One outstanding question, with the answer state that belongs to it alone
+/// (spec `userquestion` FR-003).
+///
+/// Each entry owns its own draft answer, its own selected option index and its
+/// own first-shown instant, so two pending questions in one session can never
+/// read each other's selection, draft or answer-delay guard. The request
+/// itself (id, session, question text, options, deadline, secret flag) is
+/// carried unchanged in [`request`](Self::request).
+#[derive(Debug, Clone)]
+pub struct PendingQuestion {
+    /// The request as the agent published it.
+    pub request: QuestionRequest,
+    /// Text the user has typed for a question with no options.
+    pub draft: String,
+    /// Index of the highlighted option, for a question with options. Starts at
+    /// the request's resolved default.
+    pub selected_index: usize,
+    /// When this question's widget was first drawn, for its answer delay
+    /// (FR-018). `None` until a frontend draws it.
+    pub shown_at: Option<std::time::Instant>,
+}
+
+impl PendingQuestion {
+    /// A freshly arrived question: no draft typed, the resolved default
+    /// highlighted, and a not-yet-started answer delay.
+    ///
+    /// The answer delay starts when the widget is first drawn
+    /// ([`PendingQuestion::mark_shown`]), never on arrival: a question that has
+    /// been pending for a while but only now became visible must stay
+    /// unanswerable for its own first `QUESTION_ANSWER_DELAY` (FR-018).
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the request the agent published.
+    ///
+    /// # Returns
+    ///
+    /// The pending entry for that request.
+    #[must_use]
+    pub fn new(request: QuestionRequest) -> Self {
+        let selected_index = request.resolved_default_index();
+        Self {
+            request,
+            draft: String::new(),
+            selected_index,
+            shown_at: None,
+        }
+    }
+
+    /// Start this question's answer delay, unless it already started.
+    ///
+    /// The first stamp wins, so redrawing the widget every frame does not keep
+    /// pushing the delay out (FR-018). The stamp is this question's own, so one
+    /// question's delay never touches another's (FR-003).
+    ///
+    /// # Arguments
+    ///
+    /// * `now` - the instant the widget is being drawn.
+    pub fn mark_shown(&mut self, now: std::time::Instant) {
+        if self.shown_at.is_none() {
+            self.shown_at = Some(now);
+        }
+    }
+
+    /// The request id this entry answers.
+    ///
+    /// # Returns
+    ///
+    /// The id the matching `Event::QuestionAnswered` must carry.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.request.id
+    }
+
+    /// The option index a timeout answers with, clamped to the current option
+    /// count.
+    ///
+    /// # Returns
+    ///
+    /// The entry's own selection clamped into range, so a shrunken option list
+    /// can never be indexed out of bounds.
+    #[must_use]
+    pub fn clamped_selection(&self) -> Option<usize> {
+        if self.request.options.is_empty() {
+            None
+        } else {
+            Some(self.selected_index.min(self.request.options.len() - 1))
+        }
+    }
+
+    /// Whether this question's controls may answer it at `now`: its widget has
+    /// been on screen for [`QUESTION_ANSWER_DELAY`], so a keystroke or click
+    /// aimed at a question that has just settled cannot answer this one before
+    /// the user saw it (FR-018).
+    ///
+    /// A question no frontend has drawn yet is not answerable: its delay has
+    /// not started.
+    ///
+    /// # Arguments
+    ///
+    /// * `now` - the instant to compare its first-shown stamp against.
+    ///
+    /// # Returns
+    ///
+    /// `true` when this question's own answer delay has passed.
+    #[must_use]
+    pub fn answerable_at(&self, now: std::time::Instant) -> bool {
+        self.shown_at
+            .is_some_and(|shown| now.saturating_duration_since(shown) >= QUESTION_ANSWER_DELAY)
+    }
+}
+
+/// How a question stopped being pending (spec `userquestion` FR-005).
+///
+/// The settled record names the outcome so a reader can tell an answer the
+/// user chose from one the countdown sent ("timed out") or a dismissal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum QuestionOutcome {
+    /// The user answered it, by picking an option or typing a reply.
+    Answered,
+    /// The user dismissed it with the Dismiss control or `Esc`.
+    Dismissed,
+    /// Its deadline passed, so it settled on its own (FR-019).
+    TimedOut,
+}
+
+impl QuestionOutcome {
+    /// The lowercase word the settled record shows for this outcome.
+    ///
+    /// # Returns
+    ///
+    /// `"answered"`, `"dismissed"` or `"timed out"`.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Answered => "answered",
+            Self::Dismissed => "dismissed",
+            Self::TimedOut => "timed out",
+        }
+    }
+}
+
+/// One question that is no longer pending, kept so its transcript block stays
+/// readable after it settles (spec `userquestion` FR-005, FR-030).
+///
+/// A settled record is non-interactive: it carries what was asked, the answer
+/// that was sent and how the question ended, for a renderer to draw as a
+/// compact card. It holds no draft or selection, because nothing about it can
+/// be answered any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettledQuestion {
+    /// The request id that settled, so a renderer holding a stale request can
+    /// find the record that replaced it (FR-030).
+    pub request_id: String,
+    /// The question text as the agent asked it.
+    pub question: String,
+    /// The answer that was published. Empty for a secret question, whose text
+    /// is deliberately not recorded (FR-021).
+    pub response: String,
+    /// How the question ended.
+    pub outcome: QuestionOutcome,
+    /// Whether the answer was a credential, so a renderer shows only that the
+    /// question was answered rather than the text (FR-021).
+    pub secret: bool,
+}
+
+impl SettledQuestion {
+    /// Build the settled record for a question that has just left the pending
+    /// list.
+    ///
+    /// # Arguments
+    ///
+    /// * `question` - the pending entry that settled; its id, text and secret
+    ///   flag are copied into the record.
+    /// * `response` - the answer that was published for it.
+    /// * `outcome` - how it ended.
+    ///
+    /// # Returns
+    ///
+    /// The record to keep in `SessionView::settled_questions`. A secret
+    /// question's answer text is not recorded, so a password never reaches the
+    /// transcript (FR-021).
+    #[must_use]
+    pub fn new(question: &PendingQuestion, response: String, outcome: QuestionOutcome) -> Self {
+        let secret = question.request.secret;
+        Self {
+            request_id: question.request.id.clone(),
+            question: question.request.question.clone(),
+            response: if secret { String::new() } else { response },
+            outcome,
+            secret,
+        }
+    }
+}
+
+/// The most settled question records one session keeps.
+///
+/// A settled record exists so a reader can look back at what was asked and
+/// answered (FR-005), not as history: the cap bounds what one long session's
+/// transcript can hold, and the oldest record is dropped first.
+pub const SETTLED_QUESTIONS_MAX: usize = 32;
+
+/// Resolve a default option index against `option_count` alone.
 ///
 /// `default_index` when in range, otherwise `0`; `0` when there are no options.
-/// Shared by [`QuestionRequest::resolved_default_index`] and the request-arrival
-/// path, which computes the initial highlight before the request is queued.
+/// For a caller that holds the options themselves, use
+/// [`QuestionRequest::resolved_default_index`] instead: this form cannot see an
+/// option's text, so it cannot apply the `recommended` rule (spec `userquestion`
+/// FR-024).
+///
+/// Delegates to [`codemason_types::question::clamp_option_index`], the one
+/// implementation of the clamp, so a request that names an out-of-range index
+/// resolves the same way here and in the shared default rule.
 #[must_use]
 pub fn resolve_default_index(option_count: usize, default_index: Option<usize>) -> usize {
-    default_index.map_or(0, |i| i.min(option_count.saturating_sub(1)))
+    clamp_option_index(option_count, default_index)
 }
 
 /// One queued user message: the text plus any image attachments staged when the
@@ -4980,6 +5224,14 @@ impl App {
     /// an idle frontend can wake for it. Background sessions' timed
     /// questions count too (the housekeeping pass answers them).
     ///
+    /// A pending question in the focused session also arms
+    /// [`QUESTION_COUNTDOWN_TICK`]: its widget paints a countdown that must
+    /// refresh at least once a second (FR-019), and sleeping until the deadline
+    /// would leave it frozen at whatever it read when the window last woke. Only
+    /// the focused session arms the tick, so a background session's question
+    /// costs no render work while it is off-screen (NFR-001) and is still woken
+    /// for its own deadline, when the sweep settles it.
+    ///
     /// # Returns
     ///
     /// The time left to the earliest armed timer (zero when one is already
@@ -4995,14 +5247,27 @@ impl App {
             (shown_at + std::time::Duration::from_secs(RUN_COST_BANNER_EXPIRY_SECS))
                 .saturating_duration_since(now)
         });
-        // The focused session's timed question, and every background
-        // session's: `poll_background_sessions` answers those too.
+        // The focused session's timed questions, and every background
+        // session's: `poll_background_sessions` answers those too. Each
+        // question carries its own deadline, so the earliest across all of
+        // them is the next due (FR-031).
         let now_ms = self.timer_now_ms();
-        let question = std::iter::once(&self.session)
+        let deadline_due = std::iter::once(&self.session)
             .chain(self.background.iter())
-            .filter_map(|view| view.question_queue.front().and_then(|q| q.expire_at_ms))
+            .flat_map(|view| view.questions.iter())
+            .filter_map(|q| q.request.expire_at_ms)
             .min()
             .map(|deadline| std::time::Duration::from_millis(deadline.saturating_sub(now_ms)));
+        // A countdown is on screen, so wake for its next refresh even when the
+        // deadline itself is far away (FR-019). The deadline stays the outer
+        // bound: a wake never happens after the question has already settled.
+        let question = if self.session.questions.is_empty() {
+            deadline_due
+        } else {
+            Some(deadline_due.map_or(QUESTION_COUNTDOWN_TICK, |due| {
+                due.min(QUESTION_COUNTDOWN_TICK)
+            }))
+        };
         [status, banner, question].into_iter().flatten().min()
     }
 
@@ -5023,55 +5288,72 @@ impl App {
         real.saturating_add(ahead)
     }
 
-    /// Auto-answer a timed multiple-choice question whose deadline has passed.
+    /// Settle every pending question whose own deadline has passed.
     ///
-    /// When the user leaves a question dialog untouched for
-    /// [`crate::app::event_handler::QUESTION_TIMEOUT_SECS`] the dialog answers
-    /// itself with its default option so the waiting agent is never blocked
-    /// indefinitely. Only questions carrying a deadline are timed; free-text
-    /// questions and askpass prompts (both `expire_at_ms == None`) are left
-    /// untouched. The answered entry is removed from the queue, and the reply
-    /// is published on the event bus exactly as a user selection would be.
+    /// When the user leaves a question untouched for
+    /// [`crate::app::event_handler::QUESTION_TIMEOUT_SECS`] it settles itself so
+    /// the waiting agent is never blocked indefinitely. Each pending question
+    /// carries its own deadline, so the sweep settles **every** due question in
+    /// one pass rather than only the earliest (FR-031).
     ///
-    /// Called from `App::poll_timers` every frame.
+    /// What a due question settles to depends on what it can be answered with:
+    /// a question carrying options publishes its resolved default option and is
+    /// recorded as timed out (FR-014), while a question with no options has no
+    /// default to answer with and publishes the dismissal marker instead, so
+    /// its waiting `AskUserQuestion` call returns rather than blocking forever
+    /// (FR-028).
+    ///
+    /// The settlement is published through the one answer path,
+    /// [`App::answer_question`](super::App::answer_question)'s shared
+    /// `settle_pending_question`, so an expired question is settled exactly as a
+    /// chosen answer is and no second answer can be sent for it.
+    ///
+    /// Called from `App::poll_timers` every frame, and per background session
+    /// from `App::poll_background_sessions`, so a parked session's questions are
+    /// swept too.
     pub fn poll_question_expiry(&mut self) {
-        let Some(req) = self.session.question_queue.front() else {
-            return;
-        };
-        let Some(deadline) = req.expire_at_ms else {
-            return;
-        };
-        if self.timer_now_ms() < deadline {
+        if self.session.questions.is_empty() {
             return;
         }
-
-        let Some(req) = self.session.question_queue.pop_front() else {
-            return;
-        };
-        // Fall back to the first option when the default index is absent or
-        // out of range, so a malformed request still cannot answer blank.
-        let index = req.resolved_default_index();
-        if let Some(response) = req.options.get(index).cloned() {
-            self.event_bus
-                .publish(codemason_agent::event::Event::QuestionAnswered {
-                    session_id: req.session_id.clone(),
-                    request_id: req.id.clone(),
-                    response: response.clone(),
-                    secret: req.secret,
-                });
-            self.push_log_no_agent(
-                LogLevel::Warn,
-                format!("question timed out; defaulting to: {}", response),
-            );
-        }
-
-        // The typed answer and the highlight belonged to the answered
-        // question; the next one starts on its own default.
-        self.session.pending_question_input.clear();
-        self.session.question_selected_index = 0;
-        self.note_question_front();
-        if self.session.question_queue.is_empty() {
-            self.set_status_working("processing");
+        let now = self.timer_now_ms();
+        // The due questions, each with the reply it settles to and the log line
+        // naming that reply. Every due question gets an entry: one with options
+        // answers its default, one without publishes the dismissal (FR-028), so
+        // none can be dropped silently.
+        let due: Vec<(String, String, QuestionOutcome, String)> = self
+            .session
+            .questions
+            .iter()
+            .filter(|q| {
+                q.request
+                    .expire_at_ms
+                    .is_some_and(|deadline| now >= deadline)
+            })
+            .map(|q| {
+                let default = q
+                    .clamped_selection()
+                    .and_then(|index| q.request.options.get(index).cloned());
+                match default {
+                    Some(response) => {
+                        let log = format!("question timed out; defaulting to: {response}");
+                        (q.id().to_string(), response, QuestionOutcome::TimedOut, log)
+                    }
+                    None => (
+                        q.id().to_string(),
+                        QUESTION_DISMISSED_MARKER.to_string(),
+                        QuestionOutcome::Dismissed,
+                        "question timed out; dismissed (it has no options to default to)"
+                            .to_string(),
+                    ),
+                }
+            })
+            .collect();
+        for (request_id, response, outcome, log) in due {
+            // The sweep publishes through the one answer path (FR-004), so an
+            // expired question is settled exactly as a chosen answer is.
+            if self.settle_pending_question(&request_id, response, outcome) {
+                self.push_log_no_agent(LogLevel::Warn, log);
+            }
         }
     }
 
@@ -5316,6 +5598,16 @@ pub const RUN_COST_BANNER_EXPIRY_SECS: u64 = 15;
 /// Grace period (in milliseconds) before a slash-command status auto-clears to
 /// `"ready"`. Long enough to read the status, short enough to feel responsive.
 pub const STATUS_EXPIRY_MS: u64 = 2000;
+
+/// How often a pending question's countdown must repaint (spec `userquestion`
+/// FR-019).
+///
+/// The widget shows the whole seconds left before the question settles, so a
+/// wake once a second is exactly what keeps that number from freezing on an
+/// idle window; [`App::next_timer_due`] arms it while the focused session has a
+/// question pending. It is deliberately never longer than a second: a slower
+/// tick would let the displayed second skip.
+pub const QUESTION_COUNTDOWN_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Default maximum number of entries the message input queue may hold
 /// (FR-004, FR-015).

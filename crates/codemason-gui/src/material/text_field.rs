@@ -81,7 +81,48 @@ pub fn outlined_text_field(
     supporting: Option<&str>,
     error: bool,
 ) -> Response {
-    field(ui, palette, label, text, false, supporting, error)
+    field(
+        ui,
+        palette,
+        field_id(label),
+        label,
+        text,
+        false,
+        supporting,
+        error,
+    )
+}
+
+/// [`outlined_text_field`] at a caller-chosen editor id.
+///
+/// [`field_id`] derives the editor's id from its label, so two fields shown at
+/// once need two labels. A caller that draws several fields carrying the same
+/// label at the same time (one answer field per pending question, say) passes a
+/// per-instance id instead, so each keeps its own editor, cursor and focus.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the field fills its available width.
+/// * `palette` - the colours.
+/// * `id` - the editor's id, unique among the fields drawn at once.
+/// * `label` - the field's label, also its accessible name.
+/// * `text` - the text being edited.
+/// * `supporting` - optional supporting (or error) text under the field.
+/// * `error` - whether the field is in the error state.
+///
+/// # Returns
+///
+/// The response of the text edit inside the field (`id`).
+pub fn outlined_text_field_with_id(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    supporting: Option<&str>,
+    error: bool,
+) -> Response {
+    field(ui, palette, id, label, text, false, supporting, error)
 }
 
 /// [`outlined_text_field`] for a field whose text is a secret: the editor
@@ -109,13 +150,51 @@ pub fn outlined_secret_field(
     supporting: Option<&str>,
     error: bool,
 ) -> Response {
-    field(ui, palette, label, text, true, supporting, error)
+    field(
+        ui,
+        palette,
+        field_id(label),
+        label,
+        text,
+        true,
+        supporting,
+        error,
+    )
+}
+
+/// [`outlined_secret_field`] at a caller-chosen editor id, for several masked
+/// fields drawn at once; see [`outlined_text_field_with_id`].
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the field fills its available width.
+/// * `palette` - the colours.
+/// * `id` - the editor's id, unique among the fields drawn at once.
+/// * `label` - the field's label, also its accessible name.
+/// * `text` - the text being edited.
+/// * `supporting` - optional supporting (or error) text under the field.
+/// * `error` - whether the field is in the error state.
+///
+/// # Returns
+///
+/// The response of the text edit inside the field (`id`).
+pub fn outlined_secret_field_with_id(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    supporting: Option<&str>,
+    error: bool,
+) -> Response {
+    field(ui, palette, id, label, text, true, supporting, error)
 }
 
 /// Draw the outlined field, masking its text when `password` is set.
 fn field(
     ui: &mut egui::Ui,
     palette: &Palette,
+    id: Id,
     label: &str,
     text: &mut String,
     password: bool,
@@ -133,7 +212,7 @@ fn field(
     let input = input_rect(rect);
     let on_surface = content_colour(ui, palette, rgb(m3.on_surface));
     let edit = TextEdit::singleline(text)
-        .id(field_id(label))
+        .id(id)
         .frame(Frame::NONE)
         .font(egui::FontId::proportional(INPUT_SIZE))
         .password(password)

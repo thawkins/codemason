@@ -3,9 +3,10 @@
 //!
 //! `test_input_field_extra.rs` covers `InputField` (a different module) and the
 //! `is_global_quit_key` predicate. This file drives the real `handle_key`
-//! dispatch through the dialog/overlay intercepts (question, permission,
-//! pickers, menus, viewers, confirmations) and the remaining normal-edit key
-//! matrix, asserting on the returned `InputAction` and the resulting state.
+//! dispatch through the dialog/overlay intercepts (permission, pickers, menus,
+//! viewers, confirmations) and the remaining normal-edit key matrix, asserting
+//! on the returned `InputAction` and the resulting state. A pending question is
+//! covered as the case that capture was removed from: it takes no key at all.
 //!
 //! Tests only - no production logic is touched.
 
@@ -18,20 +19,14 @@ use codemason_agent::permission::PermissionRequest;
 use codemason_app_core::app::{
     App, BackendPanelRow, BackendPanelState, ContextAction, ContextMenuState, FileMenuEntry,
     FileMenuState, MemoryViewState, OutputViewLineCache, OutputViewState, OutputViewTarget,
-    PendingForceCleanup, PendingMemoryDelete, PlanApprovalState, QuestionRequest, QueuedInput,
-    ResearchViewState, RollbackOfferState, SelectionPane, SlashMenuEntry, SlashMenuState,
+    PendingForceCleanup, PendingMemoryDelete, PendingQuestion, PlanApprovalState, QuestionRequest,
+    QueuedInput, ResearchViewState, RollbackOfferState, SelectionPane, SlashMenuEntry,
+    SlashMenuState,
 };
 use codemason_app_core::input::InputAction;
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
-}
-
-/// Show the front question and move the frozen answer clock past
-/// `QUESTION_ANSWER_DELAY`, so Enter and Esc answer it. Nothing sleeps.
-fn wait_question_shown(app: &mut App) {
-    app.note_question_front();
-    app.advance_permission_clock_for_tests(codemason_app_core::app::QUESTION_ANSWER_DELAY);
 }
 
 fn kmod(code: KeyCode, mods: KeyModifiers) -> KeyEvent {
@@ -217,123 +212,73 @@ async fn plan_approval_cursor_and_actions() {
 }
 
 // ===========================================================================
-// Question dialog
+// Pending questions take no keys
 // ===========================================================================
 
+/// A pending question never captures a key at window scope (spec
+/// `userquestion` FR-016, FR-027): the prompt keeps its editing keys and the
+/// answer travels only through `App::answer_question` / `App::dismiss_question`.
 #[tokio::test]
-async fn question_dialog_with_options() {
+async fn question_pending_leaves_the_prompt_editable() {
     let mut app = support::make_app();
-    app.session.question_queue.push_back(QuestionRequest {
-        id: "q1".to_string(),
-        session_id: "s1".to_string(),
-        question: "Pick".to_string(),
-        options: vec!["a".to_string(), "b".to_string(), "c".to_string()],
-        default_index: Some(0),
-        expire_at_ms: None,
-        secret: false,
-    });
-    assert!(handle_key(&mut app, key(KeyCode::Down)).await.is_none());
-    assert_eq!(app.session.question_selected_index, 1);
-    assert!(
-        handle_key(&mut app, key(KeyCode::Char('j')))
-            .await
-            .is_none()
-    );
-    assert_eq!(app.session.question_selected_index, 2);
-    assert!(handle_key(&mut app, key(KeyCode::Up)).await.is_none());
-    assert_eq!(app.session.question_selected_index, 1);
-    assert!(
-        handle_key(&mut app, key(KeyCode::Char('k')))
-            .await
-            .is_none()
-    );
-    assert_eq!(app.session.question_selected_index, 0);
-    // Clamp at the top.
-    assert!(handle_key(&mut app, key(KeyCode::Up)).await.is_none());
-    assert_eq!(app.session.question_selected_index, 0);
+    app.session
+        .questions
+        .push(PendingQuestion::new(QuestionRequest {
+            id: "q1".to_string(),
+            session_id: "s1".to_string(),
+            question: "Pick".to_string(),
+            options: vec!["a".to_string(), "b".to_string()],
+            default_index: Some(0),
+            expire_at_ms: None,
+            secret: false,
+        }));
 
-    // Enter answers the highlighted option and pops the queue.
-    wait_question_shown(&mut app);
-    assert!(handle_key(&mut app, key(KeyCode::Enter)).await.is_none());
-    assert!(app.session.question_queue.is_empty());
-    assert_eq!(app.session.question_selected_index, 0);
+    // Arrows, j/k, Enter and Esc go to the prompt path, never the question:
+    // no key moves its highlight, answers it or dismisses it.
+    handle_key(&mut app, key(KeyCode::Down)).await;
+    assert_eq!(app.session.questions[0].selected_index, 0, "not moved");
+    handle_key(&mut app, key(KeyCode::Char('j'))).await;
+    assert_eq!(app.session.questions[0].selected_index, 0, "not moved");
+    handle_key(&mut app, key(KeyCode::Enter)).await;
+    assert_eq!(app.session.questions.len(), 1, "not answered");
+    handle_key(&mut app, key(KeyCode::Esc)).await;
+    assert_eq!(app.session.questions.len(), 1, "not dismissed");
+    // Typed characters are never captured by the question either: they reach
+    // the prompt's own path, which sends or queues the message. (The prompt's
+    // lock term, PLAN T-007, decides separately whether they reach the buffer.)
+    app.session.input = "hello".to_string();
+    let action = handle_key(&mut app, key(KeyCode::Enter)).await;
+    assert!(
+        matches!(action, Some(InputAction::SendMessage(ref text)) if text == "hello"),
+        "Enter submits the prompt, not the question: {action:?}"
+    );
+    assert_eq!(app.session.questions.len(), 1, "the question stays pending");
 }
 
+/// The one answer path settles a pending question and drops it from the list.
 #[tokio::test]
-async fn question_dialog_with_options_esc_dismisses() {
+async fn question_answered_through_the_answer_path() {
     let mut app = support::make_app();
-    app.session.question_queue.push_back(QuestionRequest {
-        id: "q1".to_string(),
-        session_id: "s1".to_string(),
-        question: "Pick".to_string(),
-        options: vec!["a".to_string()],
-        default_index: None,
-        expire_at_ms: None,
-        secret: false,
-    });
-    wait_question_shown(&mut app);
-    assert!(handle_key(&mut app, key(KeyCode::Esc)).await.is_none());
-    assert!(app.session.question_queue.is_empty());
-}
+    for id in ["q1", "q2"] {
+        app.session
+            .questions
+            .push(PendingQuestion::new(QuestionRequest {
+                id: id.to_string(),
+                session_id: "s1".to_string(),
+                question: "Pick".to_string(),
+                options: vec!["a".to_string(), "b".to_string()],
+                default_index: Some(0),
+                expire_at_ms: None,
+                secret: false,
+            }));
+    }
 
-#[tokio::test]
-async fn question_dialog_free_text_edit_and_submit() {
-    let mut app = support::make_app();
-    app.session.question_queue.push_back(QuestionRequest {
-        id: "q2".to_string(),
-        session_id: "s1".to_string(),
-        question: "Type".to_string(),
-        options: Vec::new(),
-        default_index: None,
-        expire_at_ms: None,
-        secret: false,
-    });
-    assert!(
-        handle_key(&mut app, key(KeyCode::Char('h')))
-            .await
-            .is_none()
-    );
-    assert!(
-        handle_key(&mut app, key(KeyCode::Char('i')))
-            .await
-            .is_none()
-    );
-    assert_eq!(app.session.pending_question_input, "hi");
-    assert!(
-        handle_key(&mut app, key(KeyCode::Backspace))
-            .await
-            .is_none()
-    );
-    assert_eq!(app.session.pending_question_input, "h");
-    wait_question_shown(&mut app);
-    // Whitespace-only input does not submit; the dialog stays open.
-    app.session.pending_question_input = "   ".to_string();
-    assert!(handle_key(&mut app, key(KeyCode::Enter)).await.is_none());
-    assert_eq!(app.session.question_queue.len(), 1);
-    // A real answer submits and clears the input.
-    app.session.pending_question_input = "yes".to_string();
-    assert!(handle_key(&mut app, key(KeyCode::Enter)).await.is_none());
-    assert!(app.session.question_queue.is_empty());
-    assert_eq!(app.session.pending_question_input, "");
-}
+    assert!(app.answer_question("q1", "b"));
+    assert_eq!(app.session.questions.len(), 1);
+    assert_eq!(app.session.questions[0].id(), "q2");
 
-#[tokio::test]
-async fn question_dialog_free_text_esc_dismisses() {
-    let mut app = support::make_app();
-    app.session.question_queue.push_back(QuestionRequest {
-        id: "q3".to_string(),
-        session_id: "s1".to_string(),
-        question: "Type".to_string(),
-        options: Vec::new(),
-        default_index: None,
-        expire_at_ms: None,
-        secret: false,
-    });
-    wait_question_shown(&mut app);
-    app.session.pending_question_input = "typed".to_string();
-    assert!(handle_key(&mut app, key(KeyCode::Esc)).await.is_none());
-    assert!(app.session.question_queue.is_empty());
-    assert_eq!(app.session.pending_question_input, "");
+    assert!(app.dismiss_question("q2"));
+    assert!(app.session.questions.is_empty());
 }
 
 // ===========================================================================

@@ -435,11 +435,18 @@ pub enum Focus {
     /// No widget has the keyboard and no modal is open: every press goes to
     /// the App and stays in the input for egui.
     Elsewhere,
-    /// Another text field than the prompt has the keyboard and no modal is
-    /// open. It keeps its text and editing keys, and Ctrl+C/Ctrl+X while it
-    /// has a selection, as the prompt does; Esc, function keys,
-    /// PageUp/PageDown, the TUI Alt chords and Ctrl+C/Ctrl+X without a
-    /// selection still reach the App.
+    /// Another widget than the prompt has the keyboard and no modal is open:
+    /// a text field, or one of an inline question widget's controls (spec
+    /// `userquestion` FR-023). It keeps its typing and editing keys, and
+    /// Ctrl+C/Ctrl+X while a text field has a selection, as the prompt does;
+    /// Esc, function keys, PageUp/PageDown, the TUI Alt chords and
+    /// Ctrl+C/Ctrl+X without a selection still reach the App.
+    ///
+    /// Nothing here is typed while this is the focus, which is also what keeps
+    /// `Tab`, `Shift+Tab`, `Enter` and `Space` in egui's input for a focused
+    /// question control: they move and activate that control, and forwarding
+    /// them would also cycle agents (the window-wide `Tab`) and send the
+    /// prompt's draft (the window-wide `Enter`).
     Widget {
         /// Whether the field has a non-empty text selection.
         has_selection: bool,

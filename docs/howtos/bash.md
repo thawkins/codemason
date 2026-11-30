@@ -370,8 +370,9 @@ directory.
 ### Sudo askpass broker
 
 For the rare legitimate `sudo` case, codemason starts an `AskPassBroker` that routes the
-`SUDO_ASKPASS` prompt through the interactive question dialog instead of hanging on a
-terminal password prompt.
+`SUDO_ASKPASS` prompt through the interactive question widget (a masked card in the
+session's transcript, spec `userquestion`) instead of hanging on a terminal password
+prompt.
 
 ---
 

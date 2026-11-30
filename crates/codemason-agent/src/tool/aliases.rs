@@ -27,6 +27,7 @@ use super::{Tool, ToolContext, ToolOutput};
 use super::ExtractedCoreToolAdapter;
 use crate::event::Event;
 use codemason_tools_core::{bash, write};
+use codemason_types::question::resolve_default_option_index;
 
 // ---------------------------------------------------------------------------
 // Helper: build a normalised input Value and delegate to a canonical tool
@@ -212,8 +213,9 @@ impl Tool for AskUserTool {
          'options' (array of strings) to render a multiple-choice dialog instead of free \
          text. Optional: 'default' (string) names the option pre-selected in the dialog and \
          used automatically if the user lets the dialog time out. A 'default' value that \
-         matches no option is ignored, as is an option marked 'recommended'; with no usable \
-         default the first option is pre-selected and used on timeout. Common gotcha: if \
+         matches no option is ignored; with no usable default, the first option whose text \
+         contains the word 'recommended' is pre-selected and used on timeout, and with no \
+         such option the first option is. Common gotcha: if \
          'options' is provided, the returned value will be one of the supplied strings; if \
          omitted, the user may type any free-text answer."
     }
@@ -332,28 +334,22 @@ impl Tool for AskUserTool {
 ///
 /// 1. An explicit option name matching `explicit_default` (trimmed,
 ///    case-insensitive).
-/// 2. The first option marked `recommended` (the word appearing anywhere in
-///    the option text, case-insensitive).
-/// 3. The first option.
+/// 2. The shared default rule
+///    ([`resolve_default_option_index`]): the first option marked `recommended`
+///    (the word appearing anywhere in the option text, case-insensitive),
+///    otherwise the first option.
 ///
 /// Returns `None` when there are no options at all (a free-text question).
+///
+/// Only the explicit *name* is resolved here, because this is the only layer
+/// that sees the call's `default` parameter. Turning the name into an index and
+/// then handing over to the shared rule keeps the marker the widget draws and
+/// the answer a timeout sends on one implementation (spec `userquestion`
+/// FR-024).
 fn resolve_default_index(options: &[String], explicit_default: Option<&str>) -> Option<usize> {
-    if options.is_empty() {
-        return None;
-    }
-    if let Some(name) = explicit_default {
-        let name = name.trim();
-        if !name.is_empty() {
-            if let Some(i) = options.iter().position(|o| o.eq_ignore_ascii_case(name)) {
-                return Some(i);
-            }
-        }
-    }
-    if let Some(i) = options
-        .iter()
-        .position(|o| o.to_ascii_lowercase().contains("recommended"))
-    {
-        return Some(i);
-    }
-    Some(0)
+    let named = explicit_default
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .and_then(|name| options.iter().position(|o| o.eq_ignore_ascii_case(name)));
+    resolve_default_option_index(options, named)
 }
