@@ -17,6 +17,16 @@ for the layers, their order and what YOLO or the allowlist bypasses.
 **System instruction:** "For simple commands use `Bash` with the `command`
 parameter immediately. Do not describe what you will run."
 
+**Not for files.** `Bash` is not a file reader or editor: use `read` to view a
+file and `Edit`/`multi_edit`/`Write` to change one. `cat`, `head`, `tail`,
+`sed -i`, `sed -n`, `awk`, `perl -pi`, `tee` and `>`/`>>` redirection skip the
+read cache, the stale-file guard, the snapshot and the diff, and they are not
+accepted as substitutes.
+
+**Not a search engine.** To locate code use `codeindex_*` (index active) or the
+`Grep` tool - never `grep -r`, `rg`, `ag`, `ack`, `find`, `fd` or `git grep`
+from a shell command; those return unnumbered text with no symbol kinds.
+
 ---
 
 ## Bash

@@ -29,7 +29,11 @@ working-directory root.
 
 **System instruction:** "Use `Edit` for single surgical replacements.
 `old_string` must match exactly once. Use `multi_edit` for changes across
-multiple files."
+multiple files. `read` always requires `path`, and it is the only way to view
+a file: `cat`, `head`, `tail`, `sed -n` and `awk` are not substitutes. Never
+edit a file from `Bash` (`sed -i`, `awk`, `perl -pi`, `tee`, `>` redirection):
+a shell edit skips the read-before-write check, the stale-file guard, the
+snapshot and the transcript diff."
 
 **Fallback matching (`Edit`/`multi_edit`):** when byte-for-byte matching
 fails, a fallback cascade retries with whitespace-flexible and
@@ -57,6 +61,12 @@ subsequent ranged reads.
 **Workflow:** read without a range first, then use
 `start_line` + `num_lines` for specific sections. Example: `start_line=201,
 num_lines=100` reads lines 201-300 inclusive.
+
+`path` is mandatory: a call carrying only line-range arguments fails before it
+reaches the file system. `read` is also the only way to see a file's contents -
+`cat`, `head`, `tail`, `sed -n`, `awk`, `less` and `more` in a `Bash` command
+are not substitutes, because they give no line numbers and bypass the read
+cache and stale-file guard.
 
 **Example:**
 ```text

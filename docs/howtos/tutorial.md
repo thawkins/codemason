@@ -227,7 +227,8 @@ Verify status:
 ```
 
 The agent can now use `codeindex_search`, `codeindex_references`,
-`codeindex_dependencies`, and `codeindex_symbols` instead of `Grep` for
+`codeindex_dependencies`, and `codeindex_symbols` instead of `Grep` - and
+instead of any shell search (`grep -r`, `rg`, `find`, `git grep`) - for
 symbol queries. For advanced graph analysis (god-nodes, shortest paths,
 community detection):
 

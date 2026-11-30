@@ -190,6 +190,140 @@ fn test_edit_guidance_section_is_injected_into_system_prompt() {
 }
 
 #[test]
+fn test_file_reading_section_demands_path_and_forbids_shell_reads() {
+    // Models regularly emit `read` with only line-range arguments (no `path`),
+    // and reach for `cat`/`sed -n` in Bash when a range read is awkward. The
+    // section must state the mandatory argument and name the shell tools that
+    // are not substitutes.
+    let mut agent = AgentInfo::new("general", "general agent");
+    agent.prompt = Some(Arc::from("You are a helpful assistant."));
+    agent.max_steps = Some(10);
+
+    let prompt = build_system_prompt_with_storage(
+        &agent,
+        Path::new("/tmp"),
+        "",
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+
+    assert!(
+        prompt.contains("## File Reading Best Practices"),
+        "system prompt must include the '## File Reading Best Practices' section"
+    );
+    assert!(
+        prompt.contains("**The `read` tool ONLY works with a `path`.**"),
+        "file reading guidance must state that `path` is mandatory"
+    );
+    assert!(
+        prompt.contains("read(start_line=201, num_lines=100)"),
+        "file reading guidance must show the no-path call as WRONG"
+    );
+    for shell_reader in ["`cat`", "`head`", "`tail`", "`sed -n`", "`awk`"] {
+        assert!(
+            prompt.contains(shell_reader),
+            "file reading guidance must name {shell_reader} as not a substitute for `read`"
+        );
+    }
+    // The quick-reference table must not advertise `read` as taking no required
+    // argument - that is the exact claim that produced pathless calls.
+    assert!(
+        prompt.contains("| `read` | `path` |"),
+        "the file tool quick reference must list `path` as required for `read`"
+    );
+    assert!(
+        !prompt.contains("| `read` | none |"),
+        "the file tool quick reference must not say `read` requires no arguments"
+    );
+}
+
+#[test]
+fn test_editing_section_forbids_shell_edits() {
+    // `sed -i` / `awk` / `perl -pi` / shell redirection on a tracked file
+    // skips the read-before-write check, the stale-file guard, the snapshot
+    // and the transcript diff, so the editing guidance must forbid them.
+    let mut agent = AgentInfo::new("general", "general agent");
+    agent.prompt = Some(Arc::from("You are a helpful assistant."));
+    agent.max_steps = Some(10);
+
+    let prompt = build_system_prompt_with_storage(
+        &agent,
+        Path::new("/tmp"),
+        "",
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+
+    assert!(
+        prompt.contains("**NEVER edit a file with `Bash`.**"),
+        "editing guidance must forbid shell edits outright"
+    );
+    for shell_editor in [
+        "`sed -i`",
+        "`sed -n`",
+        "`awk`",
+        "`perl -pi`",
+        "`tee`",
+        "`cat >`",
+    ] {
+        assert!(
+            prompt.contains(shell_editor),
+            "editing guidance must name {shell_editor} as forbidden"
+        );
+    }
+    assert!(
+        prompt.contains("stale-file detection"),
+        "editing guidance must say which guarantee a shell edit bypasses"
+    );
+}
+
+#[test]
+fn test_general_and_explore_prompts_forbid_shell_search_and_shell_edits() {
+    // The two prompts a model reads first in the common cases (`general` is the
+    // default primary, `explore` is the agent most often used just to find
+    // things) must steer away from `grep -r`/`rg`/`find` in `Bash` and from
+    // `sed`/`awk`/redirection edits, and must state that `read` takes a `path`.
+    let agents = create_builtin_agents();
+    for name in ["general", "explore"] {
+        let agent = agents
+            .iter()
+            .find(|a| a.name == name)
+            .unwrap_or_else(|| panic!("built-in agent '{name}' should exist"));
+        let prompt = agent.prompt.as_deref().unwrap_or("");
+        assert!(
+            prompt.contains("`grep -r`"),
+            "{name} prompt must forbid shell search, got: {prompt}"
+        );
+        assert!(
+            prompt.contains("`path`"),
+            "{name} prompt must say `read` takes a `path`, got: {prompt}"
+        );
+    }
+
+    let general = agents
+        .iter()
+        .find(|a| a.name == "general")
+        .expect("general");
+    let general_prompt = general.prompt.as_deref().unwrap_or("");
+    assert!(
+        general_prompt.contains("`codeindex_*`"),
+        "the general prompt must point at codeindex before Grep"
+    );
+    assert!(
+        general_prompt.contains("`sed`"),
+        "the general prompt must forbid shell edits"
+    );
+}
+
+#[test]
 fn test_domain_agents_exist() {
     let agents = create_builtin_agents();
     let names: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();

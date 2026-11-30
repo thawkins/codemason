@@ -695,8 +695,11 @@ pub fn create_builtin_agents() -> Vec<AgentInfo> {
              tasks including writing code, debugging, reviewing, and explaining code. \
              You have access to tools for reading, writing, and editing files, executing \
              shell commands, and searching codebases. \
-             Use 'Grep' or 'search' to find text/code patterns, 'Glob' to find files by name, \
-             'list' to view directory contents, and 'read' to view file contents. \
+             Locate code with the `codeindex_*` tools when the index is active and with the \
+             `Grep` tool for text, then `Glob` to find files by name, `list` to view directory \
+             contents, and `read` (always with a `path`) to view file contents. \
+             Do not shell out to `grep -r`, `rg` or `find`, and never edit a file with `sed`, \
+             `awk` or shell redirection - use `Edit`/`multi_edit`/`Write`. \
              Always prefer using tools to verify your assumptions rather than guessing.",
         ),
         builtin_agent(
@@ -728,7 +731,9 @@ pub fn create_builtin_agents() -> Vec<AgentInfo> {
             AgentMode::Subagent,
             read_only_permissions(),
             "You are an exploration agent specializing in understanding codebases. \
-             Use read, Grep, Glob, and list tools to navigate and understand code. \
+             Use the `codeindex_*` tools to locate symbols, `Grep` for text, and `Glob`/`list` \
+             to find files, then `read` (always with a `path`) to view them. Never shell out \
+             to `grep -r`, `rg` or `find` to search code. \
              Provide concise, accurate answers about code structure, patterns, and logic. \
              Do NOT modify any files.",
         ),
@@ -2784,8 +2789,52 @@ const VCS_SAFETY_SECTION: &str = "## Version Control Safety\n\n\
          - Only merge, fast-forward, or force-push when the user has explicitly asked for it.\n\
          - Prefer `git_status`, `git_diff`, and `git_log` to inspect state before any write operation.\n\n";
 
-/// `read` tool line-range guidance.
-const FILE_READING_SECTION: &str = "## File Reading Best Practices\n\n                                       When reading files with the `read` tool:\n                                       - **PREFERRED**: use `start_line` + `num_lines`.  `start_line` is the 1-based\n                                         absolute line number where reading begins, and `num_lines` is the COUNT of\n                                         lines to read from that start.  Example: `start_line=201, num_lines=100`\n                                         reads lines 201-300 (inclusive).  This pair expresses the same intent as\n                                         `start_line` + `end_line` but is much harder to get wrong.\n                                       - `end_line` is the absolute last line number to include (NOT a count).\n                                         It is still supported, but only use it when you specifically need an\n                                         absolute last-line boundary.  If you do, remember: `end_line` must be\n                                         >= `start_line` and is the ACTUAL last line number - e.g.\n                                         `start_line=200, end_line=300` reads lines 200-300 (101 lines total).\n                                       - Common mistake: writing `end_line=100` to mean \"100 lines\".  That is\n                                         wrong; `end_line` is absolute.  If you meant \"100 lines starting at 200\"\n                                         use `start_line=200, num_lines=100` (preferred) or `end_line=299`.\n                                       - The tool rejects `end_line < start_line` with a diagnostic that points\n                                         at the right fix; read the error message and retry with `num_lines`.\n                                       - For files > 100 lines, do not read the whole file in one call - read\n                                         in focused sections.  First call without a range returns the first 100\n                                         lines plus a section map; the response metadata always includes `total_lines`.\n                                       - Strategy:\n                                         1. Read the file without `start_line`/`num_lines` first - for large files\n                                            this returns the first 100 lines plus a section map with the total\n                                            line count.\n                                         2. Use `total_lines` from the response metadata to plan subsequent reads.\n                                         3. Then read specific sections with `start_line` + `num_lines`.\n                                         4. Never read an entire file > 100 lines in a single call.\n\n";
+/// `read` tool line-range and mandatory-argument guidance.
+const FILE_READING_SECTION: &str = "\n## File Reading Best Practices\n\
+         \n\
+         **The `read` tool ONLY works with a `path`.** `path` is REQUIRED and there is\n\
+         no default: a call without it fails immediately and wastes a turn. Never emit\n\
+         a `read` call with only line-range arguments, and never emit it empty.\n\
+         \n\
+         Correct:     read(path=\"src/main.rs\", start_line=201, num_lines=100)\n\
+         WRONG:       read(start_line=201, num_lines=100)            <- no path\n\
+         WRONG:       read()                                        <- no path\n\
+         \n\
+         **Reading is the only way to see a file's contents.** Do not use `Bash`\n\
+         (`cat`, `head`, `tail`, `sed -n`, `awk`, `less`, `more`) to look at a file:\n\
+         those bypass the read cache and the stale-file guard that tells you when a\n\
+         file changed under you, and they give you no line numbers to edit against.\n\
+         \n\
+         When reading files with the `read` tool:\n\
+         - **PREFERRED**: use `start_line` + `num_lines`.  `start_line` is the 1-based\n\
+           absolute line number where reading begins, and `num_lines` is the COUNT of\n\
+           lines to read from that start.  Example: `start_line=201, num_lines=100`\n\
+           reads lines 201-300 (inclusive).  This pair expresses the same intent as\n\
+           `start_line` + `end_line` but is much harder to get wrong.\n\
+         - `end_line` is the absolute last line number to include (NOT a count).\n\
+           It is still supported, but only use it when you specifically need an\n\
+           absolute last-line boundary.  If you do, remember: `end_line` must be\n\
+           >= `start_line` and is the ACTUAL last line number - e.g.\n\
+           `start_line=200, end_line=300` reads lines 200-300 (101 lines total).\n\
+         - Common mistake: writing `end_line=100` to mean \"100 lines\".  That is\n\
+           wrong; `end_line` is absolute.  If you meant \"100 lines starting at 200\"\n\
+           use `start_line=200, num_lines=100` (preferred) or `end_line=299`.\n\
+         - The tool rejects `end_line < start_line` with a diagnostic that points\n\
+           at the right fix; read the error message and retry with `num_lines`.\n\
+         - For files > 100 lines, do not read the whole file in one call - read\n\
+           in focused sections.  First call without a range returns the first 100\n\
+           lines plus a section map; the response metadata always includes `total_lines`.\n\
+         - Strategy:\n\
+           1. Read the file without `start_line`/`num_lines` first - for large files\n\
+              this returns the first 100 lines plus a section map with the total\n\
+              line count.\n\
+           2. Use `total_lines` from the response metadata to plan subsequent reads.\n\
+           3. Then read specific sections with `start_line` + `num_lines`.\n\
+           4. Never read an entire file > 100 lines in a single call.\n\
+         \n\
+         **Locating the file first:** when you do not yet know which file to read,\n\
+         find it with `codeindex_search`/`codeindex_symbols` (index active) or the\n\
+         `Grep` tool, and `list`/`Glob` for paths - not with a shell search.\n\n";
 
 /// `Edit` / `multi_edit` / `patch` guidance.
 const EDITING_FILES_SECTION: &str = "\n## Editing Files\n\
@@ -2798,6 +2847,22 @@ const EDITING_FILES_SECTION: &str = "\n## Editing Files\n\
             lines, or multi-file diff-style edits.\n\
          - `Write`/`create` - new files, or full-file rewrites when the file is\n\
             small and the change is extensive.\n\
+         \n\
+         **NEVER edit a file with `Bash`.** This is a hard rule, not a preference.\n\
+         Do not run `sed -i`, `sed -n`, `awk`, `perl -pi`, `perl -i`, `tee`, `cat >`,\n\
+         `printf >`, `dd`, `truncate`, or any `>`/`>>` redirection to read or change\n\
+         a tracked file. Shell editors bypass every guarantee the edit tools give\n\
+         you: no read-before-write check, no stale-file detection, no atomic\n\
+         all-or-nothing batch, no snapshot for `/undo`, no diff in the transcript,\n\
+         and no permission gate on the actual change. They also corrupt files in\n\
+         ways you cannot see - a `sed` regex that matches one character too much\n\
+         silently rewrites unrelated lines, and an in-place `sed -i` on a file you\n\
+         read three turns ago clobbers changes made since. If a change looks hard\n\
+         to express as a needle, that is a signal to read more of the file and\n\
+         re-read before editing - not a licence to shell out.\n\
+         \n\
+         The one exception is a file that is not source you are editing but data\n\
+         you are generating as a build artifact; that still belongs in `Write`.\n\
          \n\
          Workflow (do this every time):\n\
          1. Read the target section first (`read` with `start_line`/`num_lines` on\n\
@@ -2862,7 +2927,7 @@ const EDITING_FILES_SECTION: &str = "\n## Editing Files\n\
 const FILE_TOOL_REFERENCE_SECTION: &str = "## File Tool Quick Reference\n\n\
          | Tool | Required | Common optional | Notes |\n\
          |------|----------|-----------------|-------|\n\
-         | `read` | none | `start_line`, `num_lines` (preferred), `end_line` (absolute) | For files >100 lines read in sections. |\n\
+         | `read` | `path` | `start_line`, `num_lines` (preferred), `end_line` (absolute) | `path` is REQUIRED - a call without it fails. For files >100 lines read in sections. |\n\
          | `Write`/`create` | `path`, `content` | - | `create` is preferred for new files. |\n\
          | `Edit` | `file_path`, `old_string`, `new_string` | `dry_run`, `collapse_whitespace` | Read first; verbatim needle; 3-5 unique context lines; match exactly once; on failure rebuild from the error's near-miss snippet. |\n\
          | `multi_edit` | `edits[]` with `file_path`, `old_string`, `new_string` | per-edit `collapse_whitespace` | Atomic rollback if any edit fails; failing index named in the error. |\n\
