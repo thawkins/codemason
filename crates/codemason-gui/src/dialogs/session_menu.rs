@@ -31,7 +31,7 @@ use egui::{Color32, CornerRadius, Id, Pos2, Rect, Role, Sense, Vec2, WidgetInfo}
 
 use super::{plain, send_key};
 use crate::icons::Icon;
-use crate::material::menu::{DENSE_ITEM_HEIGHT, menu_frame};
+use crate::material::menu::{DENSE_ITEM_HEIGHT, SURFACE_PADDING, menu_frame};
 use crate::material::{PRESS_OPACITY, content_colour, icon_galley, paint_state_layer};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, palette_for, rgb};
@@ -54,9 +54,8 @@ const ACCEL_GAP: f32 = 32.0;
 /// Size of the chevron on an item that opens a submenu, in points.
 const CHEVRON_SIZE: f32 = 18.0;
 
-/// Space kept between a menu and the window's top and bottom edges,
-/// including the surface's own padding, in points.
-const VIEWPORT_MARGIN: f32 = 32.0;
+/// Space kept between a menu and the window's edges, in points.
+const EDGE_MARGIN: f32 = 8.0;
 
 /// Gap between the menu and its submenu, in points.
 const SUBMENU_GAP: f32 = 2.0;
@@ -73,7 +72,8 @@ fn row_anchor_id() -> Id {
 }
 
 /// Record that the menu was opened by a right-click at `pos`.
-pub(crate) fn note_pointer(ctx: &egui::Context, pos: Pos2) {
+#[doc(hidden)]
+pub fn note_pointer(ctx: &egui::Context, pos: Pos2) {
     ctx.data_mut(|d| d.insert_temp(anchor_id(), pos));
 }
 
@@ -114,11 +114,11 @@ fn surface(
     palette: &Palette,
     menu: &SessionMenu,
     label: &str,
+    width: f32,
     max_height: f32,
 ) -> (Option<usize>, Vec<Rect>) {
     let mut clicked = None;
     let mut rects = Vec::with_capacity(menu.items.len());
-    let width = natural_width(ui, palette, menu);
     // A menu taller than the window scrolls; the highlight is scrolled
     // into view whenever it moves.
     let moved = ui.ctx().data_mut(|d| {
@@ -165,17 +165,29 @@ fn surface(
     (clicked, rects)
 }
 
-/// The menu's width: its widest label and accelerator with padding, and at
-/// least [`MIN_WIDTH`].
-fn natural_width(ui: &egui::Ui, palette: &Palette, menu: &SessionMenu) -> f32 {
+/// The size `menu`'s surface needs: its widest label and accelerator with
+/// padding (at least [`MIN_WIDTH`]) by its items, the rules between groups
+/// and the surface's own padding.
+///
+/// The height is what the items need, so a surface given this much room
+/// shows every item without scrolling.
+fn surface_size(ctx: &egui::Context, palette: &Palette, menu: &SessionMenu) -> Vec2 {
     let font = egui::FontId::proportional(text_size::BODY);
     let measure = |text: String| {
-        ui.painter()
-            .layout_no_wrap(text, font.clone(), rgb(palette.m3.on_surface))
-            .size()
-            .x
+        ctx.fonts_mut(|fonts| {
+            fonts
+                .layout(
+                    text,
+                    font.clone(),
+                    rgb(palette.m3.on_surface),
+                    f32::INFINITY,
+                )
+                .size()
+                .x
+        })
     };
-    menu.items
+    let width = menu
+        .items
         .iter()
         .map(|item| {
             let accel = if item.action.opens_submenu() {
@@ -187,7 +199,41 @@ fn natural_width(ui: &egui::Ui, palette: &Palette, menu: &SessionMenu) -> f32 {
             };
             PADDING.mul_add(2.0, measure(item.label.clone()) + accel)
         })
-        .fold(MIN_WIDTH, f32::max)
+        .fold(MIN_WIDTH, f32::max);
+    let rules = menu
+        .items
+        .windows(2)
+        .filter(|pair| pair[0].group != pair[1].group)
+        .count();
+    let height = SURFACE_PADDING.mul_add(
+        2.0,
+        DENSE_ITEM_HEIGHT.mul_add(menu.items.len() as f32, space::SM * rules as f32),
+    );
+    Vec2::new(width, height)
+}
+
+/// Where a menu of `size` goes when opened at `at`: its top-left corner at
+/// the pointer, flipped to the left of it and then above it when that would
+/// leave it outside `usable`.
+///
+/// A surface too big for `usable` is pinned to `usable`'s top-left corner,
+/// so its first items stay readable.
+fn place(at: Pos2, size: Vec2, usable: Rect) -> Pos2 {
+    let left = if at.x + size.x <= usable.right() {
+        at.x
+    } else if at.x - size.x >= usable.left() {
+        at.x - size.x
+    } else {
+        at.x
+    };
+    let top = if at.y + size.y <= usable.bottom() {
+        at.y
+    } else if at.y - size.y >= usable.top() {
+        at.y - size.y
+    } else {
+        at.y
+    };
+    Pos2::new(left, top).clamp(usable.min, (usable.max - size).max(usable.min))
 }
 
 /// Draw one item: its label, its accelerator at the trailing edge, the
@@ -261,15 +307,33 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     let Some(menu) = app.sidebar.menu.as_ref() else {
         return false;
     };
+    let usable = ctx.content_rect().shrink(EDGE_MARGIN);
+    let top_size = surface_size(ctx, &palette, menu);
+    let sub_size = menu
+        .submenu
+        .as_deref()
+        .map(|submenu| surface_size(ctx, &palette, submenu));
+    // The room the popup needs side by side: the top menu, the gap, then the
+    // submenu; each surface is as tall as its own items.
+    let size = sub_size.map_or(top_size, |sub| {
+        Vec2::new(top_size.x + SUBMENU_GAP + sub.x, top_size.y.max(sub.y))
+    });
+    // The tallest a surface's items may be: the window, less the surface's
+    // padding and the margins.
+    let max_height = SURFACE_PADDING
+        .mul_add(-2.0, usable.height())
+        .max(DENSE_ITEM_HEIGHT);
     // Not `Modal::default_area`: its screen anchor would override the
-    // position.
+    // position. The area is not constrained: `place` has already put it
+    // where it goes.
     let area = egui::Area::new(Id::unique("codemason_session_menu"))
         .kind(egui::UiKind::Modal)
         .sense(Sense::hover())
         .order(egui::Order::Foreground)
         .interactable(true)
-        .fixed_pos(anchor(ctx))
-        .constrain(true);
+        .fixed_pos(place(anchor(ctx), size, usable))
+        .default_size(size)
+        .constrain(false);
     let mut top: Option<usize> = None;
     let mut sub: Option<usize> = None;
     let shown = egui::Modal::new(Id::unique("codemason_session_menu"))
@@ -277,29 +341,40 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         .frame(egui::Frame::NONE)
         .backdrop_color(Color32::TRANSPARENT)
         .show(ctx, |ui| {
-            // The tallest a menu's items may be: the window, less the
-            // surface's padding and a margin.
-            let max_height = (ctx.content_rect().height() - VIEWPORT_MARGIN).max(DENSE_ITEM_HEIGHT);
-            ui.horizontal_top(|ui| {
+            // The area sizes itself from what it drew last frame, which is
+            // wrong the first time and after the menu grows, so hand the
+            // popup exactly the room its items need.
+            let room = Rect::from_min_size(ui.max_rect().min, size);
+            let mut room_ui = ui.new_child(egui::UiBuilder::new().max_rect(room));
+            room_ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = SUBMENU_GAP;
-                let (clicked, rects) = surface(ui, &palette, menu, SESSION_MENU_TITLE, max_height);
+                let (clicked, rects) = surface(
+                    ui,
+                    &palette,
+                    menu,
+                    SESSION_MENU_TITLE,
+                    top_size.x,
+                    max_height,
+                );
                 top = clicked;
-                if let Some(submenu) = menu.submenu.as_deref() {
-                    ui.vertical(|ui| {
-                        // Line the submenu's first item up with the item
-                        // that opened it, as far as the window allows.
-                        let offset = match (rects.get(menu.cursor), rects.first()) {
-                            (Some(opener), Some(first)) => (opener.top() - first.top()).max(0.0),
-                            _ => 0.0,
-                        };
-                        let offset =
-                            offset.min(DENSE_ITEM_HEIGHT.mul_add(-3.0, max_height).max(0.0));
-                        ui.add_space(offset);
-                        let room = (max_height - offset).max(DENSE_ITEM_HEIGHT);
-                        sub = surface(ui, &palette, submenu, SUBMENU_LABEL, room).0;
-                    });
-                }
+                let Some(submenu) = menu.submenu.as_deref() else {
+                    return;
+                };
+                ui.vertical(|ui| {
+                    // Line the submenu's first item up with the item that
+                    // opened it, as far as the window allows.
+                    let offset = match (rects.get(menu.cursor), rects.first()) {
+                        (Some(opener), Some(first)) => (opener.top() - first.top()).max(0.0),
+                        _ => 0.0,
+                    };
+                    let offset = offset.min(DENSE_ITEM_HEIGHT.mul_add(-3.0, max_height).max(0.0));
+                    ui.add_space(offset);
+                    let sub_room = (max_height - offset).max(DENSE_ITEM_HEIGHT);
+                    let width = sub_size.map_or(top_size.x, |sub| sub.x);
+                    sub = surface(ui, &palette, submenu, SUBMENU_LABEL, width, sub_room).0;
+                });
             });
+            ui.advance_cursor_after_rect(room_ui.min_rect());
         });
     let outside = shown.backdrop_response.clicked() || shown.backdrop_response.secondary_clicked();
     let Some(menu) = app.sidebar.menu.as_mut() else {
