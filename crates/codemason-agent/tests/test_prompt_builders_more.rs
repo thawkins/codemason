@@ -125,6 +125,36 @@ fn codeindex_guidance_builders_cover_both_states() {
 }
 
 #[test]
+fn codeindex_guidance_steers_away_from_shell_search() {
+    // Telling the model "not Grep" was not enough: it swapped `Grep` for
+    // `grep -r` inside `Bash`. Both states must rule out shell search too.
+    let active = build_codeindex_guidance_section_active();
+    let disabled = build_codeindex_guidance_section_disabled();
+
+    for section in [&active, &disabled] {
+        for shell_search in ["`rg`", "`find`", "`git grep`"] {
+            assert!(
+                section.contains(shell_search),
+                "codeindex guidance must name {shell_search} as not a substitute for the index"
+            );
+        }
+        assert!(
+            section.contains("`Grep` tool"),
+            "codeindex guidance must point at the `Grep` tool specifically"
+        );
+    }
+
+    assert!(
+        active.contains("**A `Bash` search is never a substitute.**"),
+        "active codeindex guidance must forbid shell search for code"
+    );
+    assert!(
+        active.contains("**Never use shell search to locate code:**"),
+        "active codeindex guidance must have a dedicated shell-search subsection"
+    );
+}
+
+#[test]
 fn tool_calling_guidance_is_present() {
     assert!(TOOL_CALLING_GUIDANCE.contains("Tool Use - Critical Instructions"));
     assert!(TOOL_CALLING_GUIDANCE.contains("IMMEDIATELY"));

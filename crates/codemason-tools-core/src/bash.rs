@@ -1601,7 +1601,11 @@ impl Tool for BashTool {
          whitelist, banned-command checks, denied patterns, directory-escape \
          prevention, syntax validation, obfuscation detection, and user \
          allowlist/denylist. Long-running or interactive commands may need a \
-         higher timeout."
+         higher timeout. NOT for reading or editing files: use `read` to view a \
+         file and `Edit`/`multi_edit`/`Write` to change one. `cat`, `head`, \
+         `sed -i`, `sed -n`, `awk`, `perl -pi`, `tee` and `>` redirection are \
+         not substitutes - they skip the read cache, the stale-file guard, the \
+         snapshot, and the diff."
     }
     fn parameters_schema(&self) -> Value {
         json!({

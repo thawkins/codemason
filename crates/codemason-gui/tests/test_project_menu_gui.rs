@@ -479,3 +479,82 @@ async fn test_project_menu_properties_paste_and_long_description_stay_in_view() 
     assert_eq!(after.description, dialog.description);
     assert_eq!(app.session.input, "draft");
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_project_menu_new_session_asks_for_the_name_not_the_prompt() {
+    // The permitted roots depend on process-global state (see
+    // `support::allow_session_root`).
+    let _env = crate::global_env_lock();
+    let (mut app, a, _b) = app_with_sidebar().await;
+    let project = project_of(&mut app, &a);
+    let worktree = std::path::PathBuf::from(
+        &app.storage
+            .get_project(&project)
+            .expect("get")
+            .expect("row")
+            .worktree,
+    );
+    support::allow_session_root(&app, &worktree);
+    app.session.input = "a draft prompt".to_string();
+    open_project_menu(&mut app, &project).await;
+
+    app.handle_key_event(key(KeyCode::Char('n'))).await;
+
+    // The dialog asks for the session's name; the prompt is untouched, and
+    // nothing is queued behind a running turn.
+    let dialog = app.sidebar.new_session.clone().expect("the dialog is open");
+    assert_eq!(dialog.project_id, project);
+    assert!(dialog.branch.is_none());
+    let name = dialog.session_name().expect("a proposed name");
+    assert_eq!(
+        app.session.input, "a draft prompt",
+        "the prompt is untouched"
+    );
+    assert_eq!(app.input_queue_len(), 0, "nothing was queued");
+
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    let id = app.session.session_id.clone().expect("focused session");
+    assert_eq!(
+        app.storage
+            .get_session(&id)
+            .expect("get")
+            .expect("row")
+            .title,
+        name,
+        "the proposed name is the session's title"
+    );
+    assert_eq!(app.cwd_path, worktree, "the session works in the project");
+}
+
+#[tokio::test]
+async fn test_project_menu_new_session_on_branch_asks_for_the_name_then_branches() {
+    let (mut app, a, _b) = app_with_sidebar().await;
+    let project = project_of(&mut app, &a);
+    app.session.input = "a draft prompt".to_string();
+    open_project_menu(&mut app, &project).await;
+
+    app.handle_key_event(key(KeyCode::Char('b'))).await;
+
+    let dialog = app.sidebar.new_session.clone().expect("the dialog is open");
+    let branch = dialog.branch.clone().expect("a branch");
+    assert_eq!(
+        dialog.session_name().as_deref(),
+        Some(branch.as_str()),
+        "the proposal is the branch's name"
+    );
+    assert_eq!(
+        app.session.input, "a draft prompt",
+        "the prompt is untouched"
+    );
+    assert!(
+        !app.session.input.starts_with("/session new"),
+        "no command text is typed"
+    );
+
+    // Esc cancels and leaves the draft alone.
+    app.handle_key_event(key(KeyCode::Esc)).await;
+    assert!(app.sidebar.new_session.is_none());
+    assert_eq!(app.session.input, "a draft prompt");
+}

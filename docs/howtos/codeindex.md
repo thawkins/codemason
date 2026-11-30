@@ -577,15 +577,20 @@ and whether the graph has been built.
 The agent receives the following instruction in its system prompt when
 the code index is active:
 
-> **MANDATORY — You MUST use codeindex tools instead of Grep for code
-> symbol queries.** When the index is active, `Grep` is the WRONG choice
-> for finding functions, types, structs, enums, traits, or any named code
-> entity. The index is faster, returns structured results with
+> **MANDATORY — use codeindex tools, not `Grep` and not a shell search, to
+> locate anything in this codebase.** When the index is active, `Grep` is the
+> WRONG choice for finding functions, types, structs, enums, traits, or any
+> named code entity. The index is faster, returns structured results with
 > file/line/signature, and understands symbol kinds.
+>
+> **A `Bash` search is never a substitute.** `grep -r`, `rg`, `ag`, `ack`,
+> `find -name`, `fd` and `git grep` run from `Bash` return unnumbered raw text
+> with no symbol kinds and no section map.
 
 This instruction shapes the agent's tool-selection behaviour: for any
 query about a named code entity, the agent reaches for `codeindex_search`
-or `codeindex_symbols` rather than `Grep`.
+or `codeindex_symbols` rather than `Grep`, and it does not drop to a shell
+search when the index does not immediately answer.
 
 ---
 

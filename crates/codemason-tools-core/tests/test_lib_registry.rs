@@ -100,6 +100,46 @@ fn test_core_registry_tool_surface_is_complete() {
     }
 }
 
+/// The `read` description must state that `path` is mandatory and that shell
+/// readers are not substitutes. A model that reads only the tool description
+/// (not the system prompt) is the reason a pathless call ever happens.
+#[test]
+fn test_read_description_demands_path_and_forbids_shell_reads() {
+    let tools = create_core_registry();
+    let read = find_tool(&tools, "read").expect("read tool registered");
+    let description = read.description();
+    assert!(
+        description.contains("`path` is REQUIRED"),
+        "read description must say `path` is required: {description}"
+    );
+    for shell_reader in ["`cat`", "`head`", "`tail`", "`sed -n`", "`awk`"] {
+        assert!(
+            description.contains(shell_reader),
+            "read description must name {shell_reader} as not a substitute"
+        );
+    }
+    // The schema and the prose must agree about the mandatory argument.
+    assert_eq!(read.parameters_schema()["required"], json!(["path"]));
+}
+
+/// The `Bash` description must say it is not a file reader or editor.
+#[test]
+fn test_bash_description_forbids_file_edits() {
+    let tools = create_core_registry();
+    let bash = find_tool(&tools, "Bash").expect("Bash tool registered");
+    let description = bash.description();
+    assert!(
+        description.contains("NOT for reading or editing files"),
+        "Bash description must rule out file reads and edits: {description}"
+    );
+    for shell_editor in ["`sed -i`", "`sed -n`", "`awk`", "`perl -pi`", "`tee`"] {
+        assert!(
+            description.contains(shell_editor),
+            "Bash description must name {shell_editor} as not a substitute"
+        );
+    }
+}
+
 #[test]
 fn test_registry_definitions_lists_every_registered_tool() {
     let visible = create_core_registry();

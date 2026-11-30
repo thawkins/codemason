@@ -46,6 +46,7 @@ pub mod image_view;
 pub mod lists;
 pub mod loop_setup;
 pub mod model_picker;
+pub mod new_session;
 pub mod output_view;
 pub mod palette;
 pub mod permission;
@@ -131,6 +132,8 @@ pub enum ActiveDialog {
     Properties,
     /// The sidebar's session menu (`sidebar.menu`).
     SessionMenu,
+    /// The `New session` dialog (`sidebar.new_session`).
+    NewSession,
     /// The destructive row-action confirmation (`App::row_action_confirm`).
     RowAction,
     /// The Memory panel's delete confirmation
@@ -271,6 +274,9 @@ pub fn active(app: &App) -> Option<ActiveDialog> {
     if app.sidebar.menu.is_some() {
         return Some(ActiveDialog::SessionMenu);
     }
+    if app.sidebar.new_session.is_some() {
+        return Some(ActiveDialog::NewSession);
+    }
     None
 }
 
@@ -294,6 +300,7 @@ pub fn locks_prompt(app: &App) -> bool {
     app.is_input_locked()
         || app.sidebar.properties.is_some()
         || app.sidebar.menu.is_some()
+        || app.sidebar.new_session.is_some()
         || app.connector_store.is_some()
         || app.memory_clear_confirm_open
         || app.db_prune_confirm_open
@@ -363,6 +370,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::OutputView) => output_view::show(ctx, app),
         Some(ActiveDialog::Properties) => properties::show(ctx, app),
         Some(ActiveDialog::SessionMenu) => session_menu::show(ctx, app),
+        Some(ActiveDialog::NewSession) => new_session::show(ctx, app),
         Some(ActiveDialog::RowAction) => confirm::show_row_action(ctx, app),
         Some(ActiveDialog::MemoryDelete) => confirm::show_memory_delete(ctx, app),
         Some(ActiveDialog::MemoryClear) => confirm::show_memory_clear(ctx, app),
@@ -391,6 +399,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
         Some(ActiveDialog::ModelPicker) => model_picker::prepare(ctx, app),
         Some(ActiveDialog::Provider) => provider::prepare(ctx, app),
         Some(ActiveDialog::Properties) => properties::prepare(ctx, app),
+        Some(ActiveDialog::NewSession) => new_session::prepare(ctx, app),
         Some(ActiveDialog::LoopSetup) => loop_setup::prepare(ctx, app),
         Some(ActiveDialog::ContextMenu) => context_menu::prepare(ctx, app),
         Some(ActiveDialog::Palette) => palette::prepare(ctx),

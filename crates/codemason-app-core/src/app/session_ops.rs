@@ -1614,6 +1614,10 @@ impl App {
             || self.mcp_discover.is_some()
             || self.plugins_list.is_some()
             || self.loop_setup.is_some()
+            // The `New session` dialog names the session it starts, and
+            // takes every key while open, so no character may reach the
+            // input buffer behind it.
+            || self.sidebar.new_session.is_some()
             || self.session.pending_forcecleanup.is_some()
             || self.session.pending_rollback.is_some()
             || self.session.plan_approval_pending.is_some()
@@ -4689,6 +4693,11 @@ impl App {
     /// Insert pasted text at the cursor, stripping `\r` and replacing any
     /// active keyboard selection.
     pub fn handle_paste_text(&mut self, text: &str) {
+        // The `New session` dialog takes the paste; the chat draft behind it
+        // is left alone.
+        if crate::new_session_dialog::handle_paste(self, text) {
+            return;
+        }
         // The project `Properties` dialog takes the paste; the chat draft
         // behind it is left alone.
         if crate::project_properties::handle_paste(self, text) {

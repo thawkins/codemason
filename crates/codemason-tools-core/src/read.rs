@@ -152,13 +152,16 @@ impl Tool for ReadTool {
     ///
     /// Returns an error if the description string cannot be converted or returned.
     fn description(&self) -> &'static str {
-        "Read the contents of a file. Required parameter: `path` (string). For \
-         large files (>100 lines) called without a line range, returns the \
-         first 100 lines plus a section map. Optional range parameters: \
-         `start_line` (1-based absolute line number) + `num_lines` (count of \
-         lines to read). If both `end_line` and `num_lines` are provided, \
-         `end_line` takes precedence. Use `start_line`/`num_lines` rather than \
-         `end_line` to avoid the common off-by-one mistake."
+        "Read the contents of a file. `path` is REQUIRED (one file per call); \
+         never call this tool without it - a call with only line-range arguments \
+         fails immediately. For large files (>100 lines) called without a line \
+         range, returns the first 100 lines plus a section map. Optional range \
+         parameters: `start_line` (1-based absolute line number) + `num_lines` \
+         (count of lines to read). If both `end_line` and `num_lines` are \
+         provided, `end_line` takes precedence. Use `start_line`/`num_lines` \
+         rather than `end_line` to avoid the common off-by-one mistake. This is \
+         the only way to view a file's contents: do not use `cat`, `head`, \
+         `tail`, `sed -n` or `awk` in a shell command instead."
     }
     fn parameters_schema(&self) -> Value {
         json!({

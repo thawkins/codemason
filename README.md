@@ -338,7 +338,9 @@ per-project state lives in `.codemason/`. Start with
   Podman or remote) (`/project`, `cdmn project`). Rows carry a coloured
   attention dot (amber waiting, accent running, red failed, blue unread), and
   a project heading is drawn a fifth larger than the session titles under it
-  with a tighter gap above it
+  with a tighter gap above it. Every agent row also starts with an activity
+  spinner, and a session waiting on you (a permission prompt or a question)
+  shows a bright yellow `!` just to the right of it
 - **Session menu and Auto-fix** — right-click (or `m` on) a sidebar session
   for Open PR/MR, Open in (editor, file manager, terminal), Pin, Mark as
   unread, Rename, Fork, Move to section, Archive, Delete and, on a machine that

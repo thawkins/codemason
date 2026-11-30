@@ -104,8 +104,23 @@ impl App {
     pub async fn run_ui_command(&mut self, command: UiCommand) {
         match command {
             UiCommand::NewSession => {
-                if let Err(message) = self.open_new_session() {
-                    self.status = format!("session: {message}");
+                // A new session asks for its name first, as the project
+                // menu's `New session` does. Outside any project there is no
+                // heading to name, so the session is started directly, as
+                // `/session new` does.
+                match self.focused_project() {
+                    Ok(project) => {
+                        if let Err(message) =
+                            crate::new_session_dialog::open(self, &project.id, false)
+                        {
+                            self.status = format!("session: {message}");
+                        }
+                    }
+                    Err(_) => {
+                        if let Err(message) = self.open_new_session() {
+                            self.status = format!("session: {message}");
+                        }
+                    }
                 }
             }
             UiCommand::ListSessions => self.handle_session_command("list"),

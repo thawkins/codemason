@@ -107,17 +107,27 @@ async fn test_sessions_sidebar_n_on_a_heading_opens_a_session_in_that_project() 
     app.handle_key_event(key(KeyCode::Char('n'), KeyModifiers::NONE))
         .await;
 
+    // `n` asks for the session's name first; Enter starts it.
+    let dialog = app.sidebar.new_session.clone().expect("the dialog is open");
+    assert_eq!(dialog.project_id, project.id);
+    assert!(dialog.branch.is_none(), "no worktree without a branch");
+    let name = dialog.session_name().expect("a proposed name");
+    app.handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE))
+        .await;
+
     let id = app.session.session_id.clone().expect("focused session");
     assert_ne!(id, b, "a new session is focused");
     let row = app.storage.get_session(&id).expect("get").expect("row");
+    assert_eq!(row.title, name, "the typed name is the session's title");
     assert_eq!(row.project_id, project.id);
     assert_eq!(std::path::PathBuf::from(row.directory), dir);
     assert_eq!(app.cwd_path, dir, "the TUI works in the project");
+    assert!(app.sidebar.new_session.is_none(), "the dialog is closed");
     assert!(!app.sidebar.focused, "focus returns to the input");
 }
 
 #[tokio::test]
-async fn test_sessions_sidebar_b_on_a_heading_prefills_the_branch_command() {
+async fn test_sessions_sidebar_b_on_a_heading_opens_the_new_session_dialog() {
     let (mut app, a, _b) = app_with_sidebar().await;
     let project_id = app
         .storage
@@ -136,11 +146,13 @@ async fn test_sessions_sidebar_b_on_a_heading_prefills_the_branch_command() {
     app.handle_key_event(key(KeyCode::Char('b'), KeyModifiers::NONE))
         .await;
 
-    let prefix = "/session new --project \"My Shop\" --branch ";
-    let input = app.session.input.clone();
-    let branch = input
-        .strip_prefix(prefix)
-        .unwrap_or_else(|| panic!("names the project by name: {input}"));
+    let dialog = app.sidebar.new_session.clone().expect("the dialog is open");
+    assert_eq!(dialog.project_id, project_id);
+    assert_eq!(dialog.project_name, "My Shop");
+    // The dialog starts on the branch the session gets its own worktree at,
+    // never replacing anything the prompt holds.
+    let branch = dialog.branch.clone().expect("a branch, not the worktree");
+    assert_eq!(dialog.session_name().as_deref(), Some(branch.as_str()));
     let (left, right) = branch.split_once('_').expect("adjective_surname");
     assert!(
         !left.is_empty()
@@ -148,45 +160,12 @@ async fn test_sessions_sidebar_b_on_a_heading_prefills_the_branch_command() {
             && branch.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
         "{branch}"
     );
-    assert!(!app.sidebar.focused);
+    assert_eq!(app.session.input, "", "nothing is typed into the prompt");
+    assert!(!app.sidebar.focused, "focus leaves the sidebar");
 }
 
 #[tokio::test]
-async fn test_sessions_sidebar_b_uses_the_id_when_the_name_is_another_projects_id() {
-    let (mut app, a, _b) = app_with_sidebar().await;
-    let project_id = app
-        .storage
-        .get_session(&a)
-        .expect("get")
-        .expect("row")
-        .project_id;
-    let other = fixture_dir("name_is_an_id").join("other");
-    let other = app
-        .storage
-        .ensure_project(&other.display().to_string())
-        .expect("project");
-    // A lookup of this name finds the other project first, by its id.
-    app.storage
-        .rename_project(&project_id, &other.id)
-        .expect("rename");
-    app.sidebar.dirty = true;
-    app.sidebar.cursor = heading_index(&mut app, &project_id);
-    app.sidebar.focused = true;
-
-    app.handle_key_event(key(KeyCode::Char('b'), KeyModifiers::NONE))
-        .await;
-
-    assert!(
-        app.session
-            .input
-            .starts_with(&format!("/session new --project {project_id} --branch ")),
-        "{}",
-        app.session.input
-    );
-}
-
-#[tokio::test]
-async fn test_sessions_sidebar_b_uses_the_id_when_the_name_is_shared() {
+async fn test_sessions_sidebar_b_holds_the_project_id_when_the_name_is_shared() {
     let (mut app, a, _b) = app_with_sidebar().await;
     let project_id = app
         .storage
@@ -210,13 +189,11 @@ async fn test_sessions_sidebar_b_uses_the_id_when_the_name_is_shared() {
     app.handle_key_event(key(KeyCode::Char('b'), KeyModifiers::NONE))
         .await;
 
-    assert!(
-        app.session
-            .input
-            .starts_with(&format!("/session new --project {project_id} --branch ")),
-        "{}",
-        app.session.input
-    );
+    // The dialog names the project by id, so a shared name cannot start the
+    // session under the other project of that name.
+    let dialog = app.sidebar.new_session.clone().expect("the dialog is open");
+    assert_eq!(dialog.project_id, project_id);
+    assert_eq!(dialog.project_name, "Twin");
 }
 
 #[test]
@@ -256,8 +233,24 @@ async fn test_sessions_sidebar_n_on_a_heading_outside_permitted_roots_is_refused
 
     app.handle_key_event(key(KeyCode::Char('n'), KeyModifiers::NONE))
         .await;
+    app.handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE))
+        .await;
 
-    assert!(app.status.contains("outside"), "status: {}", app.status);
+    // The refusal is shown inside the dialog, which stays open so the name
+    // can be changed or the dialog cancelled.
+    let dialog = app
+        .sidebar
+        .new_session
+        .as_ref()
+        .expect("the dialog stays open");
+    assert!(
+        dialog
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("outside")),
+        "error: {:?}",
+        dialog.error
+    );
     assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
     assert!(
         app.storage

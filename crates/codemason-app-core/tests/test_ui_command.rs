@@ -7,6 +7,7 @@
 mod support;
 
 use codemason_app_core::app::UiCommand;
+use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 
 #[tokio::test]
 async fn test_ui_command_runs_while_a_turn_is_running() {
@@ -42,19 +43,67 @@ async fn test_ui_command_copy_transcript_does_not_touch_the_prompt() {
 }
 
 #[tokio::test]
-async fn test_ui_command_new_session_starts_one() {
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_ui_command_new_session_asks_for_the_name_then_starts_one() {
+    // The permitted roots depend on process-global state (see
+    // `support::allow_session_root`).
+    let _env = crate::global_env_lock();
     let mut app = support::make_app();
+    // The focused project's checkout is the repository the crate lives in,
+    // one level above this crate's directory, so it needs permitting.
+    let root = app.focused_project_for_test().expect("project").worktree;
+    support::allow_session_root(&app, &root);
     let before = app.session.session_id.clone();
 
     app.run_ui_command(UiCommand::NewSession).await;
 
+    // New session asks for its name first, with a proposal already in the
+    // field, instead of typing `/session new` into the prompt.
+    let dialog = app.sidebar.new_session.clone().expect("the dialog is open");
+    assert!(
+        dialog.session_name().is_some(),
+        "the name field starts with a proposed name"
+    );
+    assert_eq!(app.session.input, "", "the prompt is untouched");
+
+    app.handle_key(KeyInput {
+        key: Key::Enter,
+        mods: Modifiers::NONE,
+    })
+    .await;
+
     assert!(
         app.session.session_id.is_some(),
-        "a session is open after New session"
+        "a session is open after Enter; status {:?} error {:?}",
+        app.status,
+        app.sidebar
+            .new_session
+            .as_ref()
+            .and_then(|d| d.error.clone())
     );
     assert_ne!(
         app.session.session_id, before,
         "New session focuses a fresh session"
+    );
+    assert!(app.sidebar.new_session.is_none(), "the dialog closed");
+}
+
+#[tokio::test]
+async fn test_ui_command_new_session_is_cancelled_with_esc() {
+    let mut app = support::make_app();
+    let before = app.session.session_id.clone();
+
+    app.run_ui_command(UiCommand::NewSession).await;
+    app.handle_key(KeyInput {
+        key: Key::Esc,
+        mods: Modifiers::NONE,
+    })
+    .await;
+
+    assert!(app.sidebar.new_session.is_none(), "the dialog closed");
+    assert_eq!(
+        app.session.session_id, before,
+        "nothing was created after Esc"
     );
 }
 
