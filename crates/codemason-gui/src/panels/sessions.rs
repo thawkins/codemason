@@ -776,6 +776,21 @@ fn delete_id() -> IdSalt {
 /// row's trailing icons, so the row's start reads at a glance.
 const ACTIVITY_SCALE: f32 = 1.2;
 
+/// `text` as the one atom of its row that shortens when the row does not
+/// fit, truncating with an ellipsis.
+///
+/// egui's atom layout shrinks exactly one atom and, left to itself, picks the
+/// *first* text atom. On an agent row the first text atom is the icon glyph,
+/// so a long task or command would keep its full width and push the toggle
+/// and trash slots past the panel's right edge. Naming the variable-length
+/// text here keeps the icon at its glyph width and the trailing controls on
+/// the row.
+fn truncating(text: RichText) -> Atom<'static> {
+    let mut atom = Atom::from(text);
+    atom.shrink = true;
+    atom
+}
+
 /// Reserve an agent row's slots: the activity indicator at the very start of
 /// the row (pushed left, before its indent and text), then the run/pause
 /// toggle and the trash can at its right edge, painted (and the last two made
@@ -914,11 +929,16 @@ fn leader_atoms(
         (LeaderState::Running, true) => palette.muted,
         (LeaderState::Crashed | LeaderState::Done, _) => disabled_colour(palette),
     };
+    let mut head = Atom::from(RichText::new(label.to_string()).color(colour));
+    let has_task = !task.is_empty();
+    if !has_task {
+        head.shrink = true;
+    }
     let mut atoms = (
         Atom::custom(row_indent_id(), vec2(SESSION_INDENT, size)),
         Atom::custom(disclosure_id(), egui::Vec2::splat(size)),
         icon_label(ui.ctx(), Icon::Agent, size, colour),
-        RichText::new(label.to_string()).color(colour),
+        head,
     )
         .into_atoms();
     let hint = if suspended {
@@ -929,8 +949,10 @@ fn leader_atoms(
     if !hint.is_empty() {
         atoms.push_right(RichText::new(hint).color(colour));
     }
-    if !task.is_empty() {
-        atoms.push_right(RichText::new(format!(" {task}")).color(palette.muted));
+    if has_task {
+        atoms.push_right(truncating(
+            RichText::new(format!(" {task}")).color(palette.muted),
+        ));
     }
     atoms.push_right(Atom::grow());
     push_controls(&mut atoms, size);
@@ -958,20 +980,27 @@ fn teammate_atoms(
     } else {
         palette.text
     };
+    let mut head = Atom::from(RichText::new(name.to_string()).color(colour));
+    let has_task = !task.is_empty();
+    if !has_task {
+        head.shrink = true;
+    }
     let mut atoms = (
         Atom::custom(
             row_indent_id(),
             vec2(size.mul_add(2.0, SESSION_INDENT), size),
         ),
         icon_label(ui.ctx(), Icon::Agent, size, colour),
-        RichText::new(name.to_string()).color(colour),
+        head,
     )
         .into_atoms();
     if let Some(hint) = teammate_hint(status) {
         atoms.push_right(RichText::new(hint).color(colour));
     }
-    if !task.is_empty() {
-        atoms.push_right(RichText::new(format!(" {task}")).color(palette.muted));
+    if has_task {
+        atoms.push_right(truncating(
+            RichText::new(format!(" {task}")).color(palette.muted),
+        ));
     }
     atoms.push_right(Atom::grow());
     push_controls(&mut atoms, size);
@@ -1013,7 +1042,7 @@ fn finished_atoms(
         ),
         icon_label(ui.ctx(), Icon::Agent, size, colour),
         RichText::new(format!("{agent} {}", finished_hint(status))).color(colour),
-        RichText::new(format!(" {task}")).color(colour),
+        truncating(RichText::new(format!(" {task}")).color(colour)),
     )
         .into_atoms();
     atoms.push_right(Atom::grow());
@@ -1042,7 +1071,7 @@ fn shell_atoms(
             vec2(size.mul_add(depth as f32, SESSION_INDENT), size),
         ),
         icon_label(ui.ctx(), Icon::Command, size, colour),
-        RichText::new(label.to_string()).color(colour),
+        truncating(RichText::new(label.to_string()).color(colour)),
     )
         .into_atoms();
     if status != "running" {
@@ -1077,7 +1106,7 @@ fn subagent_atoms(
         ),
         icon_label(ui.ctx(), Icon::Agent, size, colour),
         RichText::new(format!("{agent}{state}")).color(colour),
-        RichText::new(format!(" {task}")).color(palette.muted),
+        truncating(RichText::new(format!(" {task}")).color(palette.muted)),
     )
         .into_atoms();
     atoms.push_right(Atom::grow());
