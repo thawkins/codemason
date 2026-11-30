@@ -5709,9 +5709,6 @@ fn history_entries_to_string(entries: &[String]) -> String {
 // (-D unreachable_pub), so keep pub(crate) and silence the opposing lint.
 #[allow(clippy::redundant_pub_crate)]
 #[derive(Debug, Default)]
-// reason: crate-internal by design; `pub` here trips the CI dead-code gate
-// (-D unreachable_pub), so keep pub(crate) and silence the opposing lint.
-#[allow(clippy::redundant_pub_crate)]
 pub(crate) struct HistorySync {
     /// The entries the file held when this window last read or wrote it.
     pub(crate) on_disk: Vec<String>,
