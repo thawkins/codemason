@@ -148,10 +148,17 @@ async fn test_stream_frame_handling_ollama_cloud_done_frame_logs_metadata_only()
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
 
+    // The context ids are 9 digits on purpose. A short id such as 101 or 202 is
+    // also a substring of the fmt layer's own timestamp (its microsecond
+    // fraction, e.g. `...08.110132Z`) and of the loopback port in the
+    // connection line (`127.0.0.1:50101`), so a short needle failed this test at
+    // random roughly once in a hundred runs on Windows and Linux alike. A
+    // microsecond fraction is at most six digits and a port at most five, so a
+    // 9-digit value can appear in the log only if the frame was really logged.
     let body = concat!(
         "{\"message\":{\"role\":\"assistant\",\"content\":\"partial \"},\"response\":\"partial \",\"done\":false}\n",
         "{\"message\":{\"role\":\"assistant\",\"content\":\"SECRET-FRAGMENT\"},\"response\":\"SECRET-FRAGMENT\",",
-        "\"context\":[101,202,303],\"done\":true,\"done_reason\":\"stop\",\"prompt_eval_count\":5,\"eval_count\":2}\n",
+        "\"context\":[987654321,987654322,987654323],\"done\":true,\"done_reason\":\"stop\",\"prompt_eval_count\":5,\"eval_count\":2}\n",
     );
     let url = serve_once("application/x-ndjson", body.to_string()).await;
     let client = codemason_llm::provider::ollama_cloud::OllamaCloudProvider::new()
@@ -171,8 +178,10 @@ async fn test_stream_frame_handling_ollama_cloud_done_frame_logs_metadata_only()
         !log.contains("SECRET-FRAGMENT"),
         "the done frame's text was logged: {log}"
     );
+    // A 9-digit id cannot be produced by the timestamp or the port, so this
+    // fires only if the context ids themselves reached the log.
     assert!(
-        !log.contains("101"),
+        !log.contains("987654321"),
         "the done frame's context ids were logged: {log}"
     );
 }
