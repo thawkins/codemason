@@ -62,6 +62,7 @@ fn pending(
         draft: String::new(),
         selected_index,
         shown_at: None,
+        anchor: None,
     }
 }
 

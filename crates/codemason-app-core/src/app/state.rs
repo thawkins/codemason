@@ -1987,6 +1987,18 @@ pub struct PendingQuestion {
     /// When this question's widget was first drawn, for its answer delay
     /// (FR-018). `None` until a frontend draws it.
     pub shown_at: Option<std::time::Instant>,
+    /// Where in the transcript the question was asked (FR-013): the id of the
+    /// session's last message when the request arrived, or `None` when the
+    /// transcript was empty then.
+    ///
+    /// A frontend draws the widget directly after that message, so the
+    /// transcript that follows the call the question belongs to is drawn below
+    /// the widget instead of above it. The anchor is a message id rather than a
+    /// position because messages are evicted from the front of a long session
+    /// and a position would then point at the wrong message; a question whose
+    /// anchor message is gone is drawn at the top of the transcript. Set with
+    /// [`PendingQuestion::anchored`].
+    pub anchor: Option<String>,
 }
 
 impl PendingQuestion {
@@ -2013,7 +2025,32 @@ impl PendingQuestion {
             draft: String::new(),
             selected_index,
             shown_at: None,
+            anchor: None,
         }
+    }
+
+    /// Anchor this question to the transcript message it was asked after
+    /// (FR-013), so a frontend draws its widget at the point of the
+    /// `AskUserQuestion` call rather than at the end of the transcript.
+    ///
+    /// The first anchor wins: a question is asked once, and re-anchoring it to
+    /// whatever message happens to be last on a later frame would drift the
+    /// widget down the transcript as the reply streams.
+    ///
+    /// # Arguments
+    ///
+    /// * `message_id` - the id of the asking session's last message, or `None`
+    ///   when its transcript was empty.
+    ///
+    /// # Returns
+    ///
+    /// This entry, for use at the construction site.
+    #[must_use]
+    pub fn anchored(mut self, message_id: Option<String>) -> Self {
+        if self.anchor.is_none() {
+            self.anchor = message_id;
+        }
+        self
     }
 
     /// Start this question's answer delay, unless it already started.
@@ -2131,6 +2168,11 @@ pub struct SettledQuestion {
     /// Whether the answer was a credential, so a renderer shows only that the
     /// question was answered rather than the text (FR-021).
     pub secret: bool,
+    /// The transcript message the record replaces the widget after (FR-013):
+    /// the pending entry's [`PendingQuestion::anchor`], carried across so a
+    /// record is drawn where its widget was rather than at the end of the
+    /// transcript.
+    pub anchor: Option<String>,
 }
 
 impl SettledQuestion {
@@ -2158,6 +2200,7 @@ impl SettledQuestion {
             response: if secret { String::new() } else { response },
             outcome,
             secret,
+            anchor: question.anchor.clone(),
         }
     }
 }

@@ -102,8 +102,9 @@ Throughout:
 - Prompt 1: `Use the AskUserQuestion tool to ask me which test framework to use, with options pytest, jest, junit. Mark jest as the recommended default. Do not continue until I answer.`
 
 **Expected results:**
-- The question appears as a card **inside the transcript**, below the agent's
-  message, not in a centred window-modal overlay.
+- The question appears as a card **inside the transcript**, directly below the
+  agent's message that carried the `AskUserQuestion` call - not at the end of the
+  transcript, and not in a centred window-modal overlay.
 - The transcript behind the card is **not** dimmed and no full-window backdrop is
   painted.
 - The card shows the question text, three option rows, `Select` and `Dismiss`
@@ -479,9 +480,10 @@ Throughout:
 **Expected results:**
 - The reader's scroll position is **not** yanked to the bottom by the arrival of the
   question.
-- After clicking the scroll-to-bottom button, the widget is fully visible at the
-  bottom of the transcript.
-- The widget is answerable there exactly as in TC-001.
+- After clicking the scroll-to-bottom button, the end of the transcript is showing.
+- Scrolling to the widget - which sits directly below the message that asked the
+  question, not at the end of the transcript - shows it fully, and it is answerable
+  there exactly as in TC-001.
 
 ---
 

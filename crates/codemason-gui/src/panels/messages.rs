@@ -18,25 +18,28 @@
 //!
 //! # Pending questions
 //!
-//! The focused session's pending questions are appended after its messages,
-//! one entry per question in arrival order and with no turn framing, so each
-//! is drawn as an interactive widget where it sits in the transcript (spec
-//! `userquestion` FR-001, FR-013). They are not messages: they never enter
-//! `message_heights`, are never the quotation under the pointer, and are
-//! excluded from the empty state. A question that settles leaves the list and
-//! loses its widget on the next frame. A pending question is drawn by
-//! [`crate::panels::question_widget::pending_ui`].
+//! A pending question is anchored to the message the `AskUserQuestion` call was
+//! made in (app-core stamps [`PendingQuestion::anchor`] on arrival), so its
+//! widget is drawn directly after that message and the reply that follows the
+//! answer is drawn below the widget rather than above it (spec `userquestion`
+//! FR-001, FR-013). Several questions anchored to one message are drawn in
+//! arrival order. A question whose anchor message is gone (evicted from a long
+//! session) is drawn at the top of the transcript, never at the end. They are
+//! not messages: they never enter `message_heights`, are never the quotation
+//! under the pointer, and are excluded from the empty state. A question that
+//! settles leaves the list and loses its widget on the next frame. A pending
+//! question is drawn by [`crate::panels::question_widget::pending_ui`].
 //!
 //! # Settled records
 //!
-//! A settled question leaves a record in `SessionView::settled_questions`, and
-//! that record is drawn as a non-interactive card after the messages and
-//! before the pending widgets (FR-005, FR-030). Nothing that is still pending
-//! can be drawn as a record and nothing that has settled can be drawn as a
-//! widget: the two lists are separate, and a record's entry id is distinct
-//! from the widget's for the same request, so the record never reuses the
-//! widget's measured height. A record is drawn by
-//! [`crate::panels::question_widget::settled_ui`].
+//! A settled question leaves a record in `SessionView::settled_questions`,
+//! carrying the anchor its widget had, and that record is drawn where the
+//! widget stood: after the same message, before the widgets still pending
+//! there (FR-005, FR-030). Nothing that is still pending can be drawn as a
+//! record and nothing that has settled can be drawn as a widget: the two lists
+//! are separate, and a record's entry id is distinct from the widget's for the
+//! same request, so the record never reuses the widget's measured height. A
+//! record is drawn by [`crate::panels::question_widget::settled_ui`].
 //!
 //! The widget costs only what the focused session's list holds (NFR-001): the
 //! entries are built from the slice the caller passes, which is
@@ -47,25 +50,23 @@
 //! idle frame renders none of them again.
 //!
 //! A widget is an ordinary transcript row, so it is reachable the same way
-//! any other off-screen row is (FR-020): the view appends it after the last
-//! message and never scrolls on its own to show it, and
-//! [`scroll_to_bottom`] - the prompt's down-arrow button - brings the end of
-//! the transcript, widget included, into view. Nothing here may scroll to a
-//! question on its own: that would move a reader who is deliberately reading
-//! further up.
+//! any other off-screen row is (FR-020): the view never scrolls on its own to
+//! show it, and [`scroll_to_bottom`] - the prompt's down-arrow button - brings
+//! the end of the transcript into view. Nothing here may scroll to a question
+//! on its own: that would move a reader who is deliberately reading further up.
 //!
 //! # Virtualisation
 //!
 //! Messages have different heights, so the view cannot use
 //! `ScrollArea::show_rows` (uniform rows). It keeps one cached height per
-//! message and the cumulative offsets (`offsets[i]` is the top of message
-//! `i`), and draws through `ScrollArea::show_viewport`: a binary search finds
-//! the first message intersecting the viewport, and messages are laid out
+//! message and the cumulative offsets (`offsets[i]` is the top of entry `i`),
+//! and draws through `ScrollArea::show_viewport`: a binary search finds
+//! the first entry intersecting the viewport, and entries are laid out
 //! from there until the viewport's bottom. A message never laid out has an
-//! estimated height (its text's line count times the row height). Every message
+//! estimated height (its text's line count times the row height). Every entry
 //! that is laid out records its real height at the current width, so after
 //! a resize the visible messages are corrected on the next frame and the
-//! rest as they scroll into view. Only visible messages are ever laid out,
+//! rest as they scroll into view. Only visible entries are ever laid out,
 //! so a frame's layout cost does not grow with the transcript.
 //!
 //! # Cache and streaming
@@ -463,14 +464,11 @@ impl RowHeights {
 /// The virtualised message transcript.
 #[derive(Debug)]
 pub struct MessagesView {
-    /// One entry per message, in transcript order, followed by the pending
-    /// questions of the focused session and the settled records they left
-    /// behind (spec `userquestion` FR-013, FR-030).
+    /// The transcript's entries in draw order: each message, with the settled
+    /// records and pending widgets anchored after it (spec `userquestion`
+    /// FR-013, FR-030).
     entries: Vec<Entry>,
-    /// How many leading `entries` are message entries; the rest are the
-    /// question entries appended after them, remade every frame.
-    message_count: usize,
-    /// `offsets[i]` is the top of message `i`; the last element is the
+    /// `offsets[i]` is the top of entry `i`; the last element is the
     /// total height. Rebuilt when `offsets_dirty`.
     offsets: Vec<f32>,
     /// Whether a height changed since `offsets` was built.
@@ -596,7 +594,6 @@ impl Default for MessagesView {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
-            message_count: 0,
             offsets: Vec::new(),
             offsets_dirty: false,
             laid_out: 0,
@@ -934,27 +931,23 @@ impl MessagesView {
 
     /// The cached height of each message, in transcript order.
     ///
-    /// The pending-question entries appended after the messages are not
-    /// messages and are left out.
+    /// The question entries anchored among them are not messages and are left
+    /// out.
     #[doc(hidden)]
     #[must_use]
     pub fn message_heights(&self) -> Vec<f32> {
-        self.entries[..self.message_count.min(self.entries.len())]
-            .iter()
-            .map(|e| e.height)
-            .collect()
+        self.message_entries().map(|e| e.height).collect()
     }
 
     /// How many pending questions the last frame drew a widget for.
     ///
-    /// Counts only the pending-widget entries appended after the messages (not
-    /// the settled records beside them), so a test can assert one widget per
-    /// pending question (FR-013) without reading the accessibility tree.
+    /// Counts only the pending-widget entries (not the settled records beside
+    /// them), so a test can assert one widget per pending question (FR-013)
+    /// without reading the accessibility tree.
     #[doc(hidden)]
     #[must_use]
     pub fn question_count(&self) -> usize {
         self.question_entries()
-            .iter()
             .filter(|entry| matches!(entry.blocks.first(), Some(TranscriptBlock::Question { .. })))
             .count()
     }
@@ -967,12 +960,11 @@ impl MessagesView {
     }
 
     /// The cached height of each pending question's widget, in transcript
-    /// order (the entries appended after the messages).
+    /// order.
     #[doc(hidden)]
     #[must_use]
     pub fn question_heights(&self) -> Vec<f32> {
         self.question_entries()
-            .iter()
             .filter(|entry| matches!(entry.blocks.first(), Some(TranscriptBlock::Question { .. })))
             .map(|e| e.height)
             .collect()
@@ -984,7 +976,6 @@ impl MessagesView {
     #[must_use]
     pub fn question_request_ids(&self) -> Vec<String> {
         self.question_entries()
-            .iter()
             .filter_map(|entry| match entry.blocks.first() {
                 Some(TranscriptBlock::Question { request_id, .. }) => Some(request_id.clone()),
                 _ => None,
@@ -1039,14 +1030,13 @@ impl MessagesView {
         if self.verbosity.is_some_and(|v| v != verbosity) {
             // The blocks are grouped by verbosity: group every message again.
             self.entries.clear();
-            self.message_count = 0;
             self.offsets_dirty = true;
         }
         self.verbosity = Some(verbosity);
-        // The pending-question entries trail the messages and are remade at
-        // the end of this call; take them off now so the message-eviction and
-        // reorder steps below never see (or drop) them, keeping the measured
-        // height each one had last frame.
+        // The question entries are anchored among the messages and are placed
+        // again at the end of this call; take them out now so the
+        // message-eviction and reorder steps below see exactly the messages,
+        // keeping the measured height each one had last frame.
         let question_heights = self.take_question_entries();
         let evicted_height = self.drop_evicted_front(messages);
         self.reorder_by_id(messages);
@@ -1076,15 +1066,14 @@ impl MessagesView {
                 }
             }
         }
-        self.message_count = messages.len();
         // The settled records and the pending questions of the focused session
-        // are appended after the messages: the records first, in the order
-        // their questions settled, then the still-pending widgets in arrival
-        // order, so a widget is drawn for each pending question (FR-013) and
-        // several queued questions can be answered in any order (FR-022).
-        // They are remade every frame from the session's lists, so a question
-        // that settles loses its widget and gains its record on the next frame
-        // (FR-030).
+        // are placed after the messages they are anchored to: within one anchor
+        // the records come first, in the order their questions settled, then the
+        // still-pending widgets in arrival order, so a widget is drawn for each
+        // pending question (FR-013) and several queued questions can be answered
+        // in any order (FR-022). They are remade every frame from the session's
+        // lists, so a question that settles loses its widget and gains its
+        // record on the next frame (FR-030).
         self.sync_questions(
             source.questions,
             source.settled,
@@ -1112,7 +1101,12 @@ impl MessagesView {
         }
     }
 
-    /// Take the trailing pending-question entries off [`Self::entries`].
+    /// Take the question entries off [`Self::entries`], leaving the message
+    /// entries in transcript order.
+    ///
+    /// A question entry is an entry whose id is not a message's, so the
+    /// messages keep their order while the entries anchored among them are
+    /// lifted out for [`Self::sync_questions`] to place again this frame.
     ///
     /// # Returns
     ///
@@ -1120,27 +1114,38 @@ impl MessagesView {
     /// [`Self::sync_questions`] can give a question that is still pending its
     /// height back instead of letting it jump.
     fn take_question_entries(&mut self) -> HashMap<String, f32> {
-        let questions = self
-            .entries
-            .split_off(self.message_count.min(self.entries.len()));
-        questions
-            .into_iter()
-            .map(|entry| (entry.id, entry.height))
-            .collect()
+        let mut heights = HashMap::new();
+        let entries = std::mem::take(&mut self.entries);
+        for entry in entries {
+            if matches!(entry.kind, EntryKind::Question) {
+                heights.insert(entry.id, entry.height);
+            } else {
+                self.entries.push(entry);
+            }
+        }
+        self.offsets_dirty = true;
+        heights
     }
 
-    /// Rebuild the trailing question entries from the focused session's lists.
+    /// Place the question entries among the message entries, each after the
+    /// message it is anchored to.
     ///
-    /// The settled records come first, in the order their questions settled,
-    /// then the pending widgets in arrival order, one per pending question
-    /// (FR-013), so several queued questions all render and any of them can be
-    /// answered (FR-022). Both are recomputed from their lists every frame,
+    /// The settled records of one anchor come first, in the order their
+    /// questions settled, then the pending widgets in arrival order, so several
+    /// questions asked at one call all render and any of them can be answered
+    /// (FR-013, FR-022). Both are recomputed from their lists every frame,
     /// because each block is a snapshot: the text, options, resolved default
     /// and deadline cannot change while a request is pending, and a record is
     /// final once it exists, but remaking them keeps the transcript in step
     /// with app-core even when a question arrives, settles or is answered
     /// elsewhere. A question that is no longer pending has no widget and its
     /// record is drawn instead (FR-030).
+    ///
+    /// An entry whose anchor message is not in this transcript - the question
+    /// was asked before the transcript was emptied, or the message was evicted
+    /// from the front of a long session - goes to the top, where the reader
+    /// still meets it, rather than to the end, where it would look like it was
+    /// asked after a reply it actually preceded.
     ///
     /// # Arguments
     ///
@@ -1161,31 +1166,78 @@ impl MessagesView {
         rows: RowHeights,
         previous: HashMap<String, f32>,
     ) {
-        for record in settled {
-            let mut entry = Entry::settled_question(record, rows);
-            if let Some(height) = previous.get(&entry.id) {
-                entry.height = *height;
-            }
-            self.entries.push(entry);
+        if questions.is_empty() && settled.is_empty() {
+            return;
         }
-        for (index, question) in questions.iter().enumerate() {
-            let gated = answerable.get(index).copied().unwrap_or(false);
-            let mut entry = Entry::question(&question.request, gated, rows);
-            if let Some(height) = previous.get(&entry.id) {
-                entry.height = *height;
+        let placed: Vec<(Option<String>, Entry)> = settled
+            .iter()
+            .map(|record| {
+                let mut entry = Entry::settled_question(record, rows);
+                if let Some(height) = previous.get(&entry.id) {
+                    entry.height = *height;
+                }
+                (record.anchor.clone(), entry)
+            })
+            .chain(questions.iter().enumerate().map(|(index, question)| {
+                let mut entry = Entry::question(
+                    &question.request,
+                    answerable.get(index).copied().unwrap_or(false),
+                    rows,
+                );
+                if let Some(height) = previous.get(&entry.id) {
+                    entry.height = *height;
+                }
+                (question.anchor.clone(), entry)
+            }))
+            .collect();
+        // Bucket each entry under its anchor, keeping settled-then-pending
+        // order within one anchor.
+        let mut by_anchor: HashMap<String, Vec<Entry>> = HashMap::new();
+        let mut orphans: Vec<Entry> = Vec::new();
+        for (anchor, entry) in placed {
+            match anchor {
+                Some(id) => by_anchor.entry(id).or_default().push(entry),
+                None => orphans.push(entry),
             }
-            self.entries.push(entry);
         }
+        // Walk the messages once, placing each anchor's entries after its
+        // message. An anchor this transcript no longer holds leaves its entries
+        // at the top rather than dropping them, so a question asked before an
+        // eviction is still answerable.
+        let messages = std::mem::take(&mut self.entries);
+        let mut out: Vec<Entry> = Vec::with_capacity(messages.len() + by_anchor.len());
+        for message in messages {
+            let id = message.id.clone();
+            out.push(message);
+            if let Some(mut here) = by_anchor.remove(&id) {
+                out.append(&mut here);
+            }
+        }
+        orphans.extend(by_anchor.into_values().flatten());
+        orphans.append(&mut out);
+        self.entries = orphans;
+        self.offsets_dirty = true;
+    }
+
+    /// The message entries, in transcript order, without the question entries
+    /// anchored among them.
+    fn message_entries(&self) -> impl Iterator<Item = &Entry> {
+        self.entries
+            .iter()
+            .filter(|entry| matches!(entry.kind, EntryKind::Message(_)))
     }
 
     /// The entries drawn for the focused session's questions, in transcript
-    /// order: the settled records first, then the pending widgets.
+    /// order: the settled records and the pending widgets.
     ///
     /// # Returns
     ///
-    /// The trailing question entries of [`Self::entries`], after the messages.
-    fn question_entries(&self) -> &[Entry] {
-        self.entries.get(self.message_count..).unwrap_or_default()
+    /// The question entries of [`Self::entries`], wherever their anchors place
+    /// them among the messages.
+    fn question_entries(&self) -> impl Iterator<Item = &Entry> {
+        self.entries
+            .iter()
+            .filter(|entry| matches!(entry.kind, EntryKind::Question))
     }
 
     /// The request ids of the settled records drawn in the last frame, in
@@ -1194,7 +1246,6 @@ impl MessagesView {
     #[must_use]
     pub fn settled_question_request_ids(&self) -> Vec<String> {
         self.question_entries()
-            .iter()
             .filter_map(|entry| match entry.blocks.first() {
                 Some(TranscriptBlock::QuestionSettled { request_id, .. }) => {
                     Some(request_id.clone())
@@ -1301,7 +1352,14 @@ impl MessagesView {
         let bold = Bold::of(ui.ctx());
         let pointer = ui.input(|i| i.pointer.hover_pos());
         self.under_pointer = None;
-        let last = self.entries.len().saturating_sub(1);
+        // The caret goes on the reply still streaming, which is the last
+        // message - a question anchored after it is not a message and must not
+        // take the caret.
+        let last = self
+            .entries
+            .iter()
+            .rposition(|entry| matches!(entry.kind, EntryKind::Message(_)))
+            .unwrap_or(usize::MAX);
         for (index, entry) in self.entries.iter_mut().enumerate().skip(first) {
             if y >= viewport.max.y {
                 break;

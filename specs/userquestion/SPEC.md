@@ -256,9 +256,9 @@ notation, uniquely numbered (`FR-NNN`) and classified by template.
 
 `When Event::QuestionAnswered is observed for a request_id that this window still holds as pending, the system shall settle that question without publishing a second answer.`
 
-### FR-013 - Session switch reveals the widget (event-driven)
+### FR-013 - Anchored widget in the asking session (event-driven)
 
-`When the user focuses a session that has pending questions, the system shall draw one widget per pending question in that session's transcript, in arrival order, after its messages.`
+`When the user focuses a session that has pending questions, the system shall draw one widget per pending question in that session's transcript, anchored directly after the message the question was asked in, in arrival order within one anchor; a question whose anchor message is no longer in the transcript shall be drawn at the top of the transcript, and in no case shall a widget be drawn after messages that followed the question.`
 
 ### FR-014 - Expiry with options (event-driven)
 
