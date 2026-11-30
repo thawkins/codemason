@@ -24,6 +24,9 @@ pub const ITEM_HEIGHT: f32 = 48.0;
 /// 48-point rows would make a long menu taller than it needs to be.
 pub const DENSE_ITEM_HEIGHT: f32 = 32.0;
 
+/// Vertical padding above and below a menu surface's items, in points.
+pub const SURFACE_PADDING: f32 = 8.0;
+
 /// Narrowest menu item, in points.
 const MIN_WIDTH: f32 = 112.0;
 
@@ -47,7 +50,7 @@ pub fn menu_frame(palette: &Palette) -> Frame {
     Frame::new()
         .fill(rgb(palette.m3.surface_container))
         .corner_radius(CornerRadius::same(radius::XS))
-        .inner_margin(Margin::symmetric(0, 8))
+        .inner_margin(Margin::symmetric(0, SURFACE_PADDING as i8))
         .shadow(elevation_shadow(2, palette))
 }
 

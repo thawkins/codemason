@@ -220,36 +220,6 @@ still fit beside it, so nothing is pushed off the row.
 
 | # | Finding | File(s) | Fix |
 |---|---------|---------|-----|
-<<<<<<< Updated upstream
-| 1 **Done** | `validate_id` untested | `crates/codemason-hyperresearch/src/core/vault.rs:104` | Add `tests/test_vault_id.rs` covering empty, `..`, `/`, `\`, leading `.`, and a valid id |
-| 2 **Done** | `Untrusted::fence` untested | `crates/codemason-hyperresearch/src/core/untrusted.rs:30` | Add a test where the body contains the fence marker and assert it is sanitised |
-| 3 **Done** | `prompt_for_permission` untested | `crates/codemason-agent/src/session/permissions.rs:529` | Add timeout/deny/allow tests over a scripted permission channel |
-| 4 **Done** | `build_analyzer_request` untested | `crates/codemason-agent/src/security/mod.rs:104` | Assert the rendered prompt and JSON schema for a fixed tool input |
-| 5 **Done** | Team tool handlers untested | `tool/team_task_list.rs:10`, `team_approve_plan.rs:14`, `team_memory_common.rs:1` | One test per handler, plus the reject-without-feedback error branch |
-| 6 **Done** | GitLab pipeline `execute` paths untested | `crates/codemason-tools-vcs/src/gitlab/gitlab_pipelines.rs:93` | Mock the client and assert request shape + rendered output for each tool |
-| 7 **Done** | Vault migrations untested | `crates/codemason-hyperresearch/src/core/migrations.rs:54` | Round-trip a v0 vault through `apply_pending` and assert the version bump |
-| 8 **Done** | `cli_out` macros untested | `src/cli_out.rs:49` | Capture the writer and assert routing/format for each macro |
-| 9 **Done** | `codemason-read_capped` ×3 | `store_fetch.rs:244`, `fetch.rs:329`, `manifest.rs:137` | Hoist one generic `read_capped` (parameterised over the error) into `codemason-types` |
-| 10 **Partly done** | 51 `truncate*` helpers | `codemason_types::strutil` callers | Replace each body with a delegation to `truncate_chars`/`truncate_bytes`; fix the `...`/`…` disagreement |
-| 11 | Plugin/connector store + marketplace + commands duplication | `store.rs`, `store_index.rs`, `marketplace_ops.rs`, `commands.rs` in both crates | Extract a generic store module (kind parameter over manifest name and error type) and have both crates instantiate it |
-| 12 | `write_spec` duplicate | `codemason-tui/src/app/slash.rs:152`, `src/cli.rs:1917` | Move into `codemason-specs` and call from both |
-| 13 | `McpProbe` duplicate | `codemason-tui/src/app/connector.rs:428`, `src/connectors.rs:317` | Move the probe into `codemason-connectors` and share |
-| 14 | Retryable-error keyword lists duplicate | `codemason-bench/src/model.rs:531`, `codemason-agent/src/session/history.rs:716` | Extract `is_retryable_error(&str)` + status classifier into a shared crate |
-| 15 | Three backoff schedules | `http_client.rs:350`, `team/manager.rs:115`, `bench/model.rs:504` | One `Backoff` helper with a configurable base/cap/jitter |
-| 16 | TUI browse-panel renderers near-duplicate | `codemason-tui/src/layout.rs:642` vs `:1540` | Parameterise one renderer over a row-source trait; keep the panel-specific headings as data |
-| 17 | 29 identical browser state-machine functions | `codemason-tui/src/app/state.rs:2001`, `codemason-connectors/src/browse.rs:76` | Extract a shared `BrowseState` (query, category, marketplace, scroll, cursor) generic over the entry type |
-| 18 | SSE stream loop duplicated across providers | `providers/anthropic.rs:460`, `azure_resource.rs:528`, + 7 preamble sites | Route all providers through `providers/sse.rs`: one `consume_sse` taking a per-event closure |
-| 19 | Tool-name casing / file-name mismatch | `tools-core` tool files | Pick PascalCase for the user-facing names (already 28) or snake_case, and rename files to match the registered name |
-| 20 **Done** | Atomic write re-implemented 4× | `specs/io.rs:135`, `mcp/enable_state.rs:94`, `task/mod.rs:62`, `config.rs:2469` | One `atomic_write(path, bytes)` using the hardened `create_new` form |
-| 21 **Done** | Blocking sleep in async path | `mcp/npx_cache.rs:179` | Replace with `tokio::time::sleep` and await it |
-| 22 **Done** | Error handling `?` vs `let _ =` | `mcp/enable_state.rs:89`, `npx_cache.rs:114`, `task/mod.rs:87` | Propagate or log the discarded errors |
-| 23 | Test fixture duplication | 23 TUI `make_app`, 22 `make_agent`, 3 server `AppState` | Delete locals, import from `tests/support`; extend `codemason-server/tests/support/mod.rs` |
-| 24 | 52 test files write into `std::env::temp_dir()` | 52 test files | Point at `target/temp/<unique-name>` resolved from `env!("CARGO_MANIFEST_DIR")` |
-| 25 | Vendored `pdf-extract` two breaking releases behind | `vendor/pdf-extract` | Bump to 0.12.1 and re-apply the local patch, or document the fork reason |
-| 26 | Vendored `html2text` one breaking release behind | `vendor/html2text` | Bump to 0.17.4 and re-apply the local patch |
-| 27 | `paste` unmaintained advisory | `Cargo.lock` | Clears with the orphan-entry prune (#21); otherwise swap to `pastey` |
-| 28 | Duplicate crate versions in lockfile | `Cargo.lock` | `cargo update` the trailing copies (base64, crossterm, rand, phf, nix, bitflags) one at a time, checking `cargo tree -i` |
-=======
 | 1 | `read_capped` implemented three times | `crates/codemason-connectors/src/fetch.rs:329`, `crates/codemason-plugins/src/store_fetch.rs:244`, `crates/codemason-surface/src/manifest.rs:137` | Move one implementation into `codemason-types` (or `codemason-surface`) and have all three call it; delete the duplicated `STREAM_CHUNK_BYTES` constants with it |
 | 2 | `fetch_bytes` copy-pasted across crates | `crates/codemason-plugins/src/store_fetch.rs:195`, `crates/codemason-connectors/src/fetch.rs:275` | Extract to a shared helper generic over the error constructor; keep the per-crate error types via a `map_err` at the call site |
 | 3 | Archive download/extract pipeline duplicated | `crates/codemason-plugins/src/add.rs:664`, `crates/codemason-connectors/src/manifest.rs:556` | Extract `ArchiveKind`/`extract_*`/`safe_relative_path` into one module used by both crates; this also removes the duplicated `MAX_EXTRACTED_BYTES`/`DOWNLOAD_TIMEOUT`/byte-counter loop |
@@ -265,7 +235,7 @@ still fit beside it, so nothing is pushed off the row.
 | 13 | Poison-recovery idioms inconsistent (~206 vs ~76 sites) | `crates/codemason-agent/src/session/cache.rs:419`, `crates/codemason-plugins/src/host_api.rs:151` | Pick `unwrap_or_else(PoisonError::into_inner)` as canonical, add one shared `lock_or_recover` helper, and convert the `if let Ok(..)` sites crate by crate (a scripted sweep reviewed per crate) |
 | 14 | `.ok();` without an INTENTIONAL marker | `crates/codemason-plugins/src/lifecycle.rs:636` | Add the required `// INTENTIONAL: <reason>` comment or recover properly |
 | 15 | `async_trait` spelling mixed (50 vs 218) | `crates/codemason-agent/src/mcp/mod.rs:208` | Standardise on the fully-qualified `#[async_trait::async_trait]`; drop the now-unused `use async_trait::async_trait` imports |
-| 16 | Error-context idiom mixed (614 vs 74) | `crates/codemason-tools-extended/src/task.rs:308` | Convert the 74 `map_err(|e| anyhow!(...))` sites to `.context(..)`; also fixes the `{}` vs `{e}` formatting split |
+| 16 | Error-context idiom mixed (614 vs 74) | `crates/codemason-tools-extended/src/task.rs:308` | Convert the 74 `map_err(\|e\| anyhow!(...))` sites to `.context(..)`; also fixes the `{}` vs `{e}` formatting split |
 | 17 | `Tool::name()` return type mixed | `crates/codemason-agent/src/tool/mod.rs:890` | Widen to `&'static str` in the trait, or leave `&str` and drop the extra `'static` — pick one and apply |
 | 18 | `get_env` under `file:read` | `crates/codemason-tools-core/src/get_env.rs:121` | Move to its own read-only category (e.g. `system:read`) and update `READ_ONLY_PERMISSION_CATEGORIES` |
 | 19 | Ad-hoc env reads bypassing `credential_env` | `crates/codemason-tui/src/app/models.rs:834`, `crates/codemason-tools-vcs/src/gitlab/auth.rs:149` | Route `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`OLLAMA_HOST`/`GITLAB_URL` through the config accessors; fold the four env-read helpers into one |
@@ -280,7 +250,6 @@ still fit beside it, so nothing is pushed off the row.
 | 28 | `html2text` fork one major behind | `Cargo.toml:241`, `Cargo.toml:320`, `vendor/html2text/Cargo.toml:16` | Rebase onto 0.17.4 (the local change is one subtraction) or upstream the patch |
 | 29 | `rand` duplicate major | `Cargo.toml` `[workspace.dependencies]` | Move the workspace `rand` dep to `"0.10"`; drops `rand 0.9.5` + `rand_core 0.9.5` |
 | 30 | `cargo outdated --root-deps-only` blind to workspace deps | CI / `pre-flight.sh` | Add a freshness step that runs full `cargo outdated` and greps non-arrow rows, or parse `Cargo.lock` against crates.io |
->>>>>>> Stashed changes
 
 ## Complex (> 2 hours)
 

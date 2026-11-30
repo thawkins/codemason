@@ -14,6 +14,8 @@ use codemason_config::OtelProtocol;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::keys::default_keymap;
+use codemason_gui::material::menu::{DENSE_ITEM_HEIGHT, SURFACE_PADDING};
+use codemason_gui::metrics::space;
 use craft_keymap::Platform;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -25,6 +27,14 @@ const WINDOW: egui::Vec2 = egui::vec2(900.0, 360.0);
 
 /// A shell in a small window over an App set up by `configure`.
 fn rig(
+    configure: impl FnOnce(&mut codemason_app_core::app::App),
+) -> (tokio::runtime::Runtime, Harness<'static, Shell>) {
+    rig_sized(WINDOW, configure)
+}
+
+/// A shell in a window of `size` over an App set up by `configure`.
+fn rig_sized(
+    size: egui::Vec2,
     configure: impl FnOnce(&mut codemason_app_core::app::App),
 ) -> (tokio::runtime::Runtime, Harness<'static, Shell>) {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
@@ -40,7 +50,7 @@ fn rig(
         .with_keymap(default_keymap(Platform::Linux))
         .with_sources(events, logs, runtime.handle().clone());
     let harness = Harness::builder()
-        .with_size(WINDOW)
+        .with_size(size)
         .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
     (runtime, harness)
 }
@@ -108,6 +118,122 @@ fn test_dialog_bounds_long_session_menu_stays_in_a_small_window() {
     // The highlighted last item is scrolled into view.
     let last = harness.get_by_label("Section 39").rect();
     assert!(inside_window(last), "item {last:?} in window {WINDOW:?}");
+}
+
+/// The 13 items a bound session's menu lists: `Open PR`, `Auto-fix` and
+/// `PR/MRs` in the leading group, then the base items. Five groups add four
+/// rules.
+fn session_menu_items() -> Vec<MenuItem> {
+    let item = |label: &str, accel: Option<char>, action: MenuAction, group: u8| MenuItem {
+        label: label.to_string(),
+        accel,
+        action,
+        group,
+        danger: false,
+        enabled: true,
+    };
+    vec![
+        item("Open PR", Some('g'), MenuAction::OpenRequest, 0),
+        item("Auto-fix: off", Some('x'), MenuAction::ToggleAutofix, 0),
+        item("PR/MRs (2)", None, MenuAction::Requests, 0),
+        item("Open in", None, MenuAction::OpenIn, 0),
+        item("Pin", Some('p'), MenuAction::TogglePin, 1),
+        item("Mark as unread", Some('u'), MenuAction::ToggleUnread, 1),
+        item("Rename", Some('r'), MenuAction::Rename, 1),
+        item("Fork", Some('f'), MenuAction::Fork, 1),
+        item("Move to section", None, MenuAction::MoveTo, 2),
+        item("Pause", None, MenuAction::ToggleRun, 3),
+        item("Archive", Some('a'), MenuAction::Archive, 3),
+        item("Delete", Some('d'), MenuAction::Delete, 3),
+        item("Terminal", Some('t'), MenuAction::Terminal, 4),
+    ]
+}
+
+/// What a menu of 13 items in five groups needs: 13 rows, the four rules
+/// between the groups, and the surface's padding above and below.
+fn session_menu_height() -> f32 {
+    [
+        13.0 * DENSE_ITEM_HEIGHT,
+        4.0 * space::SM,
+        2.0 * SURFACE_PADDING,
+    ]
+    .into_iter()
+    .sum()
+}
+
+#[test]
+fn test_dialog_bounds_session_menu_shows_every_item_without_scrolling() {
+    let needed = session_menu_height();
+    let items = session_menu_items();
+    let labels: Vec<String> = items.iter().map(|item| item.label.clone()).collect();
+    let pointer = egui::pos2(600.0, 120.0);
+    let (_rt, mut harness) = rig_sized(egui::vec2(1200.0, 800.0), |app| {
+        app.sidebar.selected.insert("s-a".to_string());
+        app.sidebar.menu = Some(SessionMenu {
+            target: MenuTarget::Selection,
+            row_y: 0,
+            items,
+            cursor: 0,
+            area: Area::default(),
+            scroll: 0,
+            submenu: None,
+        });
+    });
+    codemason_gui::dialogs::session_menu::note_pointer(&harness.ctx, pointer);
+    harness.run();
+    let menu = harness
+        .get_by_role_and_label(Role::Menu, SESSION_MENU_TITLE)
+        .rect();
+    // The menu opens with its top-left corner at the pointer, where there is
+    // room for it.
+    assert_eq!(menu.min, pointer, "menu {menu:?}");
+    assert!(
+        menu.height() >= needed,
+        "menu {menu:?} is shorter than the {needed} points its items need"
+    );
+    // Every item is drawn, at full height, inside the surface: none was
+    // clipped away by a scroll bar the surface did not need.
+    for label in &labels {
+        let item = harness.get_by_label(label).rect();
+        assert_eq!(item.height(), DENSE_ITEM_HEIGHT, "item {label} {item:?}");
+        assert!(
+            menu.contains_rect(item),
+            "item {label} {item:?} outside the menu {menu:?}"
+        );
+    }
+}
+
+#[test]
+fn test_dialog_bounds_session_menu_flips_above_a_pointer_with_no_room_below() {
+    let height = session_menu_height();
+    // Near the bottom of a window too short to hold the menu below the
+    // pointer, so it opens upwards from the pointer's bottom edge.
+    let pointer = egui::pos2(600.0, 500.0);
+    let items = session_menu_items();
+    let (_rt, mut harness) = rig_sized(egui::vec2(1200.0, 520.0), |app| {
+        app.sidebar.selected.insert("s-a".to_string());
+        app.sidebar.menu = Some(SessionMenu {
+            target: MenuTarget::Selection,
+            row_y: 0,
+            items,
+            cursor: 0,
+            area: Area::default(),
+            scroll: 0,
+            submenu: None,
+        });
+    });
+    codemason_gui::dialogs::session_menu::note_pointer(&harness.ctx, pointer);
+    harness.run();
+    let menu = harness
+        .get_by_role_and_label(Role::Menu, SESSION_MENU_TITLE)
+        .rect();
+    // Its bottom edge rests on the pointer, so it opened upwards from it.
+    assert_eq!(menu.max.y, pointer.y, "menu {menu:?}");
+    assert_eq!(
+        menu.min.x, pointer.x,
+        "menu {menu:?} did not keep the pointer's x"
+    );
+    assert_eq!(menu.height(), height, "menu {menu:?} lost items");
 }
 
 #[test]
