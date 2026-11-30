@@ -51,9 +51,10 @@ With `--branch` the session gets its own git worktree at that branch. The projec
 checkout must be inside the launch directory or a `dirs.allowed_roots` entry.";
 
 /// The outcome of creating a session with its own worktree in the
-/// background: the session and its project, or why it failed.
+/// background: the session, its project and the name it was given, or why it
+/// failed.
 pub(super) type PendingProjectSession =
-    Result<(codemason_agent::session::Session, Project), String>;
+    Result<(codemason_agent::session::Session, Project, Option<String>), String>;
 
 /// Options of `/session new` that name a project or branch.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -282,6 +283,8 @@ impl App {
     /// * `project` - the owning project.
     /// * `branch` - when given, the session gets its own git worktree at
     ///   this branch; otherwise it works in the project worktree.
+    /// * `title` - the session's name; `None` leaves it untitled, so it is
+    ///   named from its first prompt.
     ///
     /// # Errors
     ///
@@ -293,6 +296,7 @@ impl App {
         &mut self,
         project: &Project,
         branch: Option<&str>,
+        title: Option<&str>,
     ) -> Result<(), String> {
         // The same containment rule as `/session new <path>` (SEC-062): the
         // project's checkout must be inside the launch directory or a
@@ -309,18 +313,19 @@ impl App {
             let created = manager
                 .create_session(&sessions, &project.id, None, &root)
                 .map_err(|e| e.to_string())?;
-            self.focus_created_session(&created, project);
+            self.focus_created_session(&created, project, title);
             return Ok(());
         };
         let runtime = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
         let pending = Arc::clone(&self.pending_project_sessions);
         let project = project.clone();
         let branch = branch.to_string();
+        let title = title.map(str::to_string);
         self.status = format!("session: creating a worktree for {branch}...");
         runtime.spawn_blocking(move || {
             let result = manager
                 .create_session(&sessions, &project.id, Some(&branch), &root)
-                .map(|session| (session, project))
+                .map(|session| (session, project, title))
                 .map_err(|e| format!("{e:#}"));
             pending
                 .lock()
@@ -342,7 +347,9 @@ impl App {
         );
         for result in finished {
             match result {
-                Ok((created, project)) => self.focus_created_session(&created, &project),
+                Ok((created, project, title)) => {
+                    self.focus_created_session(&created, &project, title.as_deref());
+                }
                 Err(message) => {
                     tracing::warn!("branch session was not created: {message}");
                     self.status = format!("session: {message}");
@@ -353,12 +360,20 @@ impl App {
     }
 
     /// Makes a session that already exists in storage the focused one,
-    /// parking the previous session.
+    /// parking the previous session. `title`, when given, names it, so it is
+    /// not titled from its first prompt.
     fn focus_created_session(
         &mut self,
         created: &codemason_agent::session::Session,
         project: &Project,
+        title: Option<&str>,
     ) {
+        if let Some(title) = title {
+            match self.storage.update_session(&created.id, title) {
+                Ok(()) => {}
+                Err(e) => tracing::warn!(error = %e, "could not name the new session"),
+            }
+        }
         let mut fresh = self.fresh_session_view();
         fresh.directory = created.directory.clone();
         fresh.session_id = Some(created.id.clone());
@@ -398,7 +413,7 @@ impl App {
             }
             (None, None) => self.focused_project()?,
         };
-        self.open_new_session_in_project(&project, options.branch.as_deref())
+        self.open_new_session_in_project(&project, options.branch.as_deref(), None)
     }
 
     /// Looks for projects whose pull/merge request counts are due and

@@ -2685,8 +2685,8 @@ the project's menu. Greyed items cannot run now and do nothing.
 
 | Item | Key | Action |
 |------|-----|--------|
-| New session | `N` | Starts a session in the project; same as `n` on the heading |
-| New session on branch | `B` | Prefills `/session new --project <name> --branch <adjective>_<surname>`; same as `b`. The project is named by its stored name (quoted when it has spaces), or by its id when another project shares the name. The branch is a random name in Docker's container naming scheme (`crates/codemason-app-core/src/branch_names.rs`, e.g. `focused_turing`) that is not already a local or remote branch, editable before `Enter` |
+| New session | `N` | Opens the `New session` dialog for the project (`codemason_app_core::new_session_dialog`), with a fresh random readable name in its field; same as `n` on the heading. `Enter` starts the session in the project's worktree and names it as typed (a blank name leaves it titled from its first prompt), `Esc` cancels. Nothing is typed into the prompt and nothing is queued behind a running turn |
+| New session on branch | `B` | The same dialog in its branch mode (`b` on the heading): the session also gets its own git worktree at a branch. The branch is a random name in Docker's container naming scheme (`crates/codemason-app-core/src/branch_names.rs`, e.g. `focused_turing`) that is not already a local or remote branch, shown in the dialog's title and proposed as the session's name; `Enter` creates the worktree on a background task and focuses the session when it lands |
 | Open in | | Submenu: opens the project's worktree in an editor, file manager or terminal |
 | Rename project | `R` | Prefills `/project rename --project <id> <name>` |
 | Properties... | `P` | Opens the project's Properties dialog (below) |

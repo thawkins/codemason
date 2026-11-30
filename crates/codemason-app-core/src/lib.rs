@@ -32,6 +32,7 @@ pub mod markdown;
 pub mod message_blocks;
 pub mod message_lines;
 pub mod message_text;
+pub mod new_session_dialog;
 pub mod open_in;
 pub mod palette;
 pub mod permission_preview;

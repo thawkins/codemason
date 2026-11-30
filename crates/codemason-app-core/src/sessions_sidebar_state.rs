@@ -137,6 +137,9 @@ pub struct SidebarState {
     pub menu: Option<crate::session_menu::SessionMenu>,
     /// The open project `Properties` dialog, if any.
     pub properties: Option<crate::project_properties::ProjectProperties>,
+    /// The open `New session` dialog, if any (opened by a project heading's
+    /// `n`/`b`, its menu, or the ribbon's `New session`).
+    pub new_session: Option<crate::new_session_dialog::NewSessionDialog>,
     /// Ids of the sessions in the multi-selection (not persisted).
     pub selected: BTreeSet<String>,
     /// Manual project order (project ids, top first), set by the project
@@ -272,6 +275,7 @@ impl Default for SidebarState {
             area: Area::default(),
             menu: None,
             properties: None,
+            new_session: None,
             selected: BTreeSet::new(),
             project_order: Vec::new(),
             launch_log: None,
@@ -1722,84 +1726,6 @@ fn cursor_project(app: &App) -> Option<codemason_storage::ProjectRow> {
     }
 }
 
-/// The `/session new` command that starts a session in `project` on a new
-/// branch with a random name ([`crate::branch_names`]). The project is
-/// named by its name (quoted when it has spaces) when that name picks it
-/// out alone, else by its id.
-pub(crate) fn branch_session_command(app: &App, project: &codemason_storage::ProjectRow) -> String {
-    // The stored name, which may be newer than the cached sidebar row.
-    let name = match app.storage.get_project(&project.id) {
-        Ok(Some(stored)) => stored.name,
-        Ok(None) => project.name.clone(),
-        Err(e) => {
-            tracing::warn!(error = %e, "could not read project");
-            project.name.clone()
-        }
-    };
-    // The name must resolve back to this project: not shared with another
-    // project, and not another project's id (ids are matched first).
-    let unique = matches!(
-        app.storage.find_project(&name),
-        Ok(Some(found)) if found.id == project.id
-    );
-    // A name that cannot be written as one `--project` value falls back to
-    // the id: shared with another project, empty, flag-like, or holding
-    // both quote characters.
-    let key = if !unique
-        || name.is_empty()
-        || name.starts_with("--")
-        || (name.contains('"') && name.contains('\''))
-    {
-        project.id.clone()
-    } else if name.contains('"') {
-        format!("'{name}'")
-    } else if name.contains(char::is_whitespace) || name.contains('\'') {
-        format!("\"{name}\"")
-    } else {
-        name
-    };
-    let branches = branch_names_in(Path::new(&project.worktree));
-    let branch = crate::branch_names::unused_branch_name(|name| branches.contains(name));
-    format!("/session new --project {key} --branch {branch}")
-}
-
-/// Names of the local and remote-tracking branches of the repository at
-/// `repo` (`main`, and `feature` for `origin/feature`); empty when git
-/// cannot list them.
-fn branch_names_in(repo: &Path) -> HashSet<String> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args([
-            "for-each-ref",
-            "--format=%(refname)",
-            "refs/heads",
-            "refs/remotes",
-        ])
-        .output();
-    match output {
-        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter_map(|line| {
-                line.strip_prefix("refs/heads/").or_else(|| {
-                    line.strip_prefix("refs/remotes/")
-                        .and_then(|rest| rest.split_once('/'))
-                        .map(|(_, branch)| branch)
-                })
-            })
-            .map(str::to_string)
-            .collect(),
-        Ok(out) => {
-            tracing::debug!(status = %out.status, "branches not listed");
-            HashSet::new()
-        }
-        Err(e) => {
-            tracing::debug!(error = %e, "branches not listed");
-            HashSet::new()
-        }
-    }
-}
-
 /// Collapses, expands (`Some`) or toggles (`None`) a section and saves it.
 fn toggle_section(app: &mut App, key: &str, collapse: Option<bool>) {
     let collapsed = &mut app.sidebar.collapsed;
@@ -1843,21 +1769,6 @@ pub(crate) fn prefill_input(app: &mut App, text: &str) {
     app.session.input_cursor = text.chars().count();
     app.session.input = text.to_string();
     app.sidebar.focused = false;
-}
-
-/// Starts a session in `project` and returns focus to the input (`n` on a
-/// project heading, and its menu's `New session`).
-///
-/// # Errors
-///
-/// Returns a message when the session cannot be started.
-pub(crate) fn new_session_in(
-    app: &mut App,
-    project: codemason_storage::ProjectRow,
-) -> Result<(), String> {
-    app.open_new_session_in_project(&project.into(), None)?;
-    app.sidebar.focused = false;
-    Ok(())
 }
 
 /// Opens the context menu for the row under the cursor: a session's, the
@@ -2063,6 +1974,9 @@ fn cursor_session(app: &App) -> Option<String> {
 ///
 /// `true` when the sidebar consumed the key.
 pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
+    if crate::new_session_dialog::handle_key(app, key) {
+        return true;
+    }
     if crate::project_properties::handle_key(app, key) {
         return true;
     }
@@ -2198,17 +2112,17 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
         },
         Key::Char('/') => start_filter(app),
         // On a project heading: `n` starts a session in that project, `b`
-        // prefills the command that starts one on its own branch.
+        // starts one on its own branch (both ask for the name first).
         Key::Char('n') => {
             if let Some(project) = cursor_project(app) {
-                let result = new_session_in(app, project);
+                let result = crate::new_session_dialog::open(app, &project.id, false);
                 report(app, result);
             }
         }
         Key::Char('b') => {
             if let Some(project) = cursor_project(app) {
-                let text = branch_session_command(app, &project);
-                prefill_input(app, &text);
+                let result = crate::new_session_dialog::open(app, &project.id, true);
+                report(app, result);
             }
         }
         Key::Char('p') => {

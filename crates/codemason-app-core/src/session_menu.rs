@@ -786,10 +786,11 @@ fn dispatch_project(app: &mut App, project_id: &str, action: MenuAction) -> Resu
         .ok_or_else(|| "that project is no longer listed".to_string())?;
     let listed = || crate::sessions_sidebar_state::project_session_ids(app, project_id);
     match action {
-        MenuAction::NewSession => crate::sessions_sidebar_state::new_session_in(app, project)?,
+        MenuAction::NewSession => {
+            crate::new_session_dialog::open(app, project_id, false)?;
+        }
         MenuAction::NewSessionOnBranch => {
-            let text = crate::sessions_sidebar_state::branch_session_command(app, &project);
-            crate::sessions_sidebar_state::prefill_input(app, &text);
+            crate::new_session_dialog::open(app, project_id, true)?;
         }
         MenuAction::RenameProject => crate::sessions_sidebar_state::prefill_input(
             app,
