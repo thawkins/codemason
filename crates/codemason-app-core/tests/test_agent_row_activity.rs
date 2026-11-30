@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 use codemason_agent::team::{MemberStatus, TeamMember, TeamStore};
-use codemason_app_core::agent_rows::{activity_label, is_active, tooltip};
+use codemason_app_core::agent_rows::{activity_label, awaits_user, is_active, tooltip};
 use codemason_app_core::app::{App, BgTaskView, CompletedTaskRow};
 use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows, refresh_if_dirty};
 use codemason_storage::SessionKind;
@@ -222,6 +222,52 @@ async fn test_agent_row_activity_leader_and_teammates() {
     let rows = fresh_rows(&mut app);
     let lead = row(&rows, |r| matches!(r, SidebarRow::TeamLeader { .. }));
     assert!(!is_active(&app, &lead), "a crashed leader");
+}
+
+#[tokio::test]
+async fn test_agent_row_activity_awaits_user() {
+    let ws = workspace("awaits");
+    let (mut app, primary) = app_with_primary(&ws);
+    let sub = child(&app, &ws, &primary, SessionKind::Subagent);
+    app.active_tasks
+        .push(task(&primary, &sub, "explore", TaskStatus::Running));
+    let rows = fresh_rows(&mut app);
+    let session = row(
+        &rows,
+        |r| matches!(r, SidebarRow::Session { id, .. } if *id == primary),
+    );
+    let subagent = row(&rows, |r| matches!(r, SidebarRow::SubAgent { .. }));
+    assert!(!awaits_user(&app, &session), "nothing pending yet");
+    assert!(
+        !awaits_user(&app, &subagent),
+        "a working sub-agent's session does not wait"
+    );
+    assert!(!awaits_user(&app, &SidebarRow::NewSession));
+    // A question on the open session makes its row wait on the user.
+    app.session
+        .questions
+        .push(codemason_app_core::app::PendingQuestion::new(
+            codemason_app_core::app::QuestionRequest {
+                id: "q1".to_string(),
+                session_id: primary.clone(),
+                question: "go on?".to_string(),
+                options: vec!["yes".to_string()],
+                default_index: None,
+                expire_at_ms: None,
+                secret: false,
+            },
+        ));
+    let rows = fresh_rows(&mut app);
+    let session = row(
+        &rows,
+        |r| matches!(r, SidebarRow::Session { id, .. } if *id == primary),
+    );
+    assert!(awaits_user(&app, &session), "a question is pending");
+    let subagent = row(&rows, |r| matches!(r, SidebarRow::SubAgent { .. }));
+    assert!(
+        !awaits_user(&app, &subagent),
+        "the sub-agent's own session does not wait"
+    );
 }
 
 #[tokio::test]

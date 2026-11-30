@@ -38,6 +38,13 @@
 //! accessible name is `Active` or `Idle`. Only while a turning indicator is
 //! drawn on screen does the pane ask for frames (about 30 a second).
 //!
+//! Right beside that indicator, a row whose session is waiting on the user (a
+//! permission request or a question is pending, `agent_rows::awaits_user`)
+//! shows a bright yellow `!` in the theme's warning colour. Its slot is
+//! reserved on every agent row, so the mark never shifts the row's text, and
+//! it is painted only while it applies. Its accessible name is `Waiting for
+//! your input`.
+//!
 //! The row icons are painted (like the disclosure triangle) rather than
 //! drawn from the icon font, whose bundled subset has no pull-request,
 //! container, cloud, trash or pause glyphs.
@@ -75,8 +82,8 @@
 
 use codemason_agent::team::MemberStatus;
 use codemason_app_core::agent_rows::{
-    AgentTarget, AgentVerb, RowRequest, Toggle, confirm_label, finished_hint, is_active, request,
-    target_of, toggle_of, tooltip,
+    AgentTarget, AgentVerb, RowRequest, Toggle, awaits_user, confirm_label, finished_hint,
+    is_active, request, target_of, toggle_of, tooltip,
 };
 use codemason_app_core::app::{App, Attention};
 use codemason_app_core::geometry::Area;
@@ -762,6 +769,43 @@ fn activity_id() -> IdSalt {
     IdSalt::new("sessions_activity")
 }
 
+/// The id of an agent row's awaiting-user mark slot, the place beside the
+/// activity indicator where a session waiting on the user shows `!`.
+fn awaiting_id() -> IdSalt {
+    IdSalt::new("sessions_awaiting")
+}
+
+/// The character of the awaiting-user mark.
+const AWAITING_MARK: &str = "!";
+
+/// The accessible name of the awaiting-user mark, and its hover text.
+pub const AWAITING_LABEL: &str = "Waiting for your input";
+
+/// The colour of the awaiting-user mark: the theme's bright warning yellow,
+/// which every theme tunes to stay legible on its own background (pure yellow
+/// on white would not be).
+fn awaiting_colour(palette: &Palette) -> Color32 {
+    palette.warning
+}
+
+/// Paint the awaiting-user mark in `slot`: a bold `!` in
+/// [`awaiting_colour`], centred in its slot beside the activity indicator. It
+/// is labelled for assistive technology and takes no clicks.
+fn paint_awaiting(ui: &egui::Ui, id: Id, slot: Rect, palette: &Palette) {
+    let response = ui.interact(slot, id, egui::Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, AWAITING_LABEL));
+    if ui.is_rect_visible(slot) {
+        let font = crate::material::label_font(ui.ctx(), slot.height() * 0.95);
+        ui.painter().text(
+            slot.center(),
+            egui::Align2::CENTER_CENTER,
+            AWAITING_MARK,
+            font,
+            awaiting_colour(palette),
+        );
+    }
+}
+
 /// The id of an agent row's run/pause toggle slot.
 fn toggle_id() -> IdSalt {
     IdSalt::new("sessions_toggle")
@@ -792,12 +836,16 @@ fn truncating(text: RichText) -> Atom<'static> {
 }
 
 /// Reserve an agent row's slots: the activity indicator at the very start of
-/// the row (pushed left, before its indent and text), then the run/pause
-/// toggle and the trash can at its right edge, painted (and the last two made
-/// clickable) by [`row_controls`]. The slots are fixed, so the row text never
-/// shifts.
+/// the row (pushed left, before its indent and text), the awaiting-user mark
+/// immediately to its right, then the run/pause toggle and the trash can at
+/// its right edge, painted (and the last two made clickable) by
+/// [`row_controls`]. The slots are fixed, so the row text never shifts, and
+/// the mark's slot is always reserved (it is only painted while it applies).
 fn push_controls(atoms: &mut Atoms<'static>, size: f32) {
     let indicator = size * ACTIVITY_SCALE;
+    // Pushed awaiting first, then the indicator: each `push_left` goes to the
+    // very start, so the indicator ends up first and the mark beside it.
+    atoms.push_left(Atom::custom(awaiting_id(), egui::Vec2::splat(size)));
     atoms.push_left(Atom::custom(activity_id(), egui::Vec2::splat(indicator)));
     atoms.push_right(Atom::custom(toggle_id(), egui::Vec2::splat(size)));
     atoms.push_right(Atom::custom(delete_id(), egui::Vec2::splat(size)));
@@ -868,6 +916,15 @@ fn row_controls(
         activity_indicator(ui, id, slot, palette, activity, angle);
         if active && ui.is_rect_visible(slot) {
             *animating = true;
+        }
+    }
+    // Beside the indicator: a bright yellow `!` while the session waits on
+    // the user, so a session blocked on a prompt or a question is told apart
+    // from one that is merely idle.
+    if awaits_user(app, row) {
+        if let Some(slot) = response.rect(awaiting_id()) {
+            let id = ui.scope_id().with(("sessions_awaiting", index));
+            paint_awaiting(ui, id, slot, palette);
         }
     }
     if let Some(slot) = response.rect(toggle_id()) {

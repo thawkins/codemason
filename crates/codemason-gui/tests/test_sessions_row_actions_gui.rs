@@ -17,10 +17,11 @@ use codemason_agent::team::{MemberStatus, TeamMember, TeamStore};
 use codemason_app_core::agent_rows::{AgentVerb, Toggle};
 use codemason_app_core::app::{BgTaskView, RowAction};
 use codemason_app_core::log_channel::tui_log_channel;
+use codemason_config::permission::PermissionRequest;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::material::icon_button::PaintedIcon;
-use codemason_gui::panels::sessions::toggle_icon;
+use codemason_gui::panels::sessions::{AWAITING_LABEL, toggle_icon};
 use codemason_storage::SessionKind;
 use craft_keymap::Platform;
 use egui::accesskit::Role;
@@ -439,5 +440,63 @@ fn test_sessions_activity_gui_repaints_only_while_active() {
     assert!(
         !sessions_repaint(&rig),
         "nothing active: no continuous repaint"
+    );
+}
+
+/// The drawn slot of the activity indicator on `y`'s line, so a mark can be
+/// matched to the row it belongs to.
+fn indicator_on(rig: &Rig, y: f32) -> egui::Rect {
+    rig.harness
+        .query_all_by_label("Idle")
+        .chain(rig.harness.query_all_by_label("Active"))
+        .map(|node| node.rect())
+        .find(|rect| (rect.center().y - y).abs() < 2.0)
+        .expect("the row's activity indicator")
+}
+
+#[test]
+fn test_sessions_awaiting_gui_mark_sits_beside_the_spinner_only_when_waiting() {
+    // A permission request pending on the open session makes it wait on the
+    // user; the sub-agent, leader, teammate and shell rows do not wait.
+    let mut rig = rig_with("awaiting", |app, primary| {
+        app.session.permission_queue.push_back(PermissionRequest {
+            id: "perm-awaiting".to_string(),
+            session_id: primary.to_string(),
+            permission: "bash".to_string(),
+            patterns: vec!["rm -rf target/temp/x".to_string()],
+            metadata: serde_json::Value::Null,
+            tool_call_id: None,
+        });
+    });
+    rig.harness.run();
+    assert_eq!(
+        rig.harness.query_all_by_label(AWAITING_LABEL).count(),
+        1,
+        "only the session waiting on the user is marked"
+    );
+    // The mark is beside the spinner: on the same line, just to its right.
+    let app = rig.harness.state().app();
+    let id = app.session.session_id.clone().expect("the open session");
+    let title = codemason_app_core::sessions_sidebar_state::build_rows(app)
+        .iter()
+        .find_map(|row| match row {
+            codemason_app_core::sessions_sidebar_state::SidebarRow::Session {
+                id: row_id,
+                title,
+                ..
+            } if *row_id == id => Some(title.clone()),
+            _ => None,
+        })
+        .expect("the session's row");
+    let row = rig.harness.get_by_label(title.as_str()).rect();
+    let indicator = indicator_on(&rig, row.center().y);
+    let mark = rig.harness.get_by_label(AWAITING_LABEL).rect();
+    assert!(
+        (mark.center().y - indicator.center().y).abs() < 2.0,
+        "the mark is on the spinner's line: {mark:?} beside {indicator:?}"
+    );
+    assert!(
+        mark.left() >= indicator.right() - 1.0 && mark.left() <= indicator.right() + 8.0,
+        "the mark sits immediately right of the spinner: {mark:?} beside {indicator:?}"
     );
 }
