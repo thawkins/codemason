@@ -51,10 +51,22 @@ Dev-dependencies: tempfile, filetime.
   not enforced, so a tool keeps its own more precise errors. A violation names
   the offending parameter **and its declared type** (`missing required parameter
   'destination', which is declared as type 'string'`), because FR-009 asks the
-  corrective result to state both.
+  corrective result to state both. A missing required parameter whose value the
+  call sent under a near-miss spelling also names that spelling
+  (`missing required parameter 'path', which is declared as type 'string'; the
+  call supplied 'file_path' instead - pass that value as 'path'`).
 - **fold_argument_keys(schema, input)** (fn, same module) — Renames argument keys
   that differ from a declared property only by letter case onto the declared
   spelling, before validation.
+- **`deprecatedAliases`** (schema key, read by `validate_required_args`) — A
+  declared property may list compatibility spellings
+  (`"path": {"type": "string", "deprecatedAliases": ["file_path"]}`). The alias
+  satisfies the required check and is type-checked against the canonical
+  property, so a required parameter can gain a compatibility spelling without a
+  second model-facing property; the tool body accepts the alias itself and
+  reports a `deprecation_warning`. `read` declares one (`file_path` for `path`);
+  a property without the key still refuses the missing spelling with the
+  near-miss hint above.
 
 ### Compatibility re-exports
 

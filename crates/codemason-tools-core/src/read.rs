@@ -169,7 +169,8 @@ impl Tool for ReadTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "REQUIRED. Path to the file to read"
+                    "description": "REQUIRED. Path to the file to read. The parameter is named `path`; `file_path` is also accepted as a deprecated alias.",
+                    "deprecatedAliases": ["file_path"]
                 },
                 "start_line": {
                     "type": "integer",
@@ -203,8 +204,14 @@ impl Tool for ReadTool {
     /// Returns an error if the `path` parameter is missing, if the path points to
     /// a directory, or if the file cannot be read.
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
+        // `file_path` is the `Edit`/`multi_edit` spelling and the schema declares
+        // it as a deprecated alias of `path`; a caller that sent it gets the same
+        // read plus a `deprecation_warning` naming the canonical parameter. The
+        // canonical spelling wins when both are present.
+        let used_alias = input["path"].is_null() && input["file_path"].is_string();
         let path_str = input["path"]
             .as_str()
+            .or_else(|| input["file_path"].as_str())
             .context("Missing required 'path' parameter")?;
 
         let path = resolve_path(&ctx.working_dir, path_str);
@@ -374,6 +381,13 @@ impl Tool for ReadTool {
         if output_truncated {
             meta["truncated"] = serde_json::json!(true);
             meta["max_output_chars"] = serde_json::json!(MAX_READ_OUTPUT_CHARS);
+        }
+
+        if used_alias {
+            meta["deprecation_warning"] = json!(
+                "The parameter `file_path` is a deprecated alias for `path`. \
+                 Pass the value as `path` instead."
+            );
         }
 
         Ok(ToolOutput {

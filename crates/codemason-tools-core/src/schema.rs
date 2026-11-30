@@ -48,30 +48,151 @@ pub fn validate_required_args(schema: &Value, input: &Value) -> Result<(), Strin
             .and_then(|props| props.get(field_name))
             .and_then(|prop| prop.get("type"))
             .and_then(Value::as_str);
-        let Some(field_value) = object.get(field_name) else {
+        // A property that declares a deprecated alias (`read`'s `file_path` for
+        // `path`) is satisfied either by its own spelling or by the alias, so
+        // the required check - and the type check below - measure whichever the
+        // call actually supplied.
+        let present_key = object
+            .contains_key(field_name)
+            .then(|| field_name.to_string())
+            .or_else(|| deprecated_alias_for(properties, field_name));
+        let Some(field_value) = present_key.as_deref().and_then(|k| object.get(k)) else {
             // FR-009 (spec `uniformtools`) requires the corrective result to
             // name the offending parameter *and its declared type*, so the
             // message states the type here rather than leaving the caller to
             // look it up a second time from the same schema.
-            return Err(match declared_type {
+            let base = match declared_type {
                 Some(expected_type) => format!(
                     "missing required parameter '{field_name}', which is declared as type \
                      '{expected_type}'"
                 ),
                 None => format!("missing required parameter '{field_name}'"),
+            };
+            // A model that reuses a sibling tool's spelling (`file_path` on
+            // `read`, which declares `path`) otherwise gets a refusal naming a
+            // parameter it never sent, and has to guess on the retry. Naming the
+            // supplied key turns the refusal into the one correction it needs.
+            return Err(match near_miss_key(object, properties, field_name) {
+                Some(supplied) => format!(
+                    "{base}; the call supplied '{supplied}' instead - pass that value as \
+                     '{field_name}'"
+                ),
+                None => base,
             });
         };
         let Some(expected_type) = declared_type else {
             continue;
         };
         if !declared_type_matches(expected_type, field_value) {
+            // Name the spelling the call actually used, so a value sent under
+            // `file_path` is not reported against a `path` key it never had.
+            let used = present_key.as_deref().unwrap_or(field_name);
             return Err(format!(
-                "parameter '{field_name}' must be of type '{expected_type}', got {}",
+                "parameter '{used}' must be of type '{expected_type}', got {}",
                 json_type_name(field_value)
             ));
         }
     }
     Ok(())
+}
+
+/// Returns the schema-declared deprecated alias of `field_name` that the call
+/// supplied, if any.
+///
+/// A tool declares the compatibility spelling in its schema rather than as a
+/// second property, so the model-facing property list keeps exactly one name
+/// per parameter:
+///
+/// ```json
+/// "path": { "type": "string", "deprecatedAliases": ["file_path"] }
+/// ```
+///
+/// The alias is accepted for compatibility only (`read` gained `file_path`
+/// because models reuse the `Edit`/`multi_edit` spelling); it is the canonical
+/// spelling that the schema advertises and that the tool reads.
+fn deprecated_alias_for(
+    properties: Option<&serde_json::Map<String, Value>>,
+    field_name: &str,
+) -> Option<String> {
+    properties
+        .and_then(|props| props.get(field_name))
+        .and_then(|prop| prop.get("deprecatedAliases"))
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|alias| !alias.is_empty())
+        .map(str::to_string)
+}
+
+/// Returns the argument key `input` supplied in place of the missing
+/// `field_name`, if one of its keys plausibly names the same parameter.
+///
+/// Only a key the schema does **not** declare can be a near miss: a declared
+/// property is a different parameter (the `Edit` tool declares both `file_path`
+/// and legacy `path`), so suggesting it would be wrong.
+///
+/// Matching is deliberately narrow - the two names, compared after lowercasing
+/// and dropping `_`/`-`, must be equal, one must be a suffix of the other
+/// (`file_path` / `path`, `start_line` / `line`), or they must differ by at most
+/// one character. Anything looser would offer a hint on an unrelated key and
+/// teach the model a wrong correction.
+fn near_miss_key(
+    object: &serde_json::Map<String, Value>,
+    properties: Option<&serde_json::Map<String, Value>>,
+    field_name: &str,
+) -> Option<String> {
+    let target = fold_key_name(field_name);
+    let mut best: Option<(usize, String)> = None;
+    for key in object.keys() {
+        if properties.is_some_and(|props| props.contains_key(key)) {
+            continue;
+        }
+        let candidate = fold_key_name(key);
+        let distance = if candidate == target {
+            0
+        } else if candidate.ends_with(&target) || target.ends_with(&candidate) {
+            candidate.len().abs_diff(target.len())
+        } else {
+            let edit = edit_distance(&candidate, &target);
+            if edit > 1 {
+                continue;
+            }
+            edit
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(best_distance, _)| distance < *best_distance)
+        {
+            best = Some((distance, key.clone()));
+        }
+    }
+    best.map(|(_, key)| key)
+}
+
+/// Normalises a parameter name for near-miss comparison: lowercase, with `_`
+/// and `-` removed, so `file_path`, `filePath` and `file-path` agree.
+fn fold_key_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| *c != '_' && *c != '-')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Levenshtein edit distance between two strings, over characters.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    let mut current = vec![0usize; b.len() + 1];
+    for (i, a_char) in a.iter().enumerate() {
+        current[0] = i + 1;
+        for (j, b_char) in b.iter().enumerate() {
+            let substitution = previous[j] + usize::from(a_char != b_char);
+            current[j + 1] = substitution.min(previous[j + 1] + 1).min(current[j] + 1);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    previous[b.len()]
 }
 
 /// Returns `true` when `value`'s JSON type satisfies the schema `type` string.

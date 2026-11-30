@@ -530,6 +530,139 @@ async fn test_schema_violation_stops_before_hooks_and_permissions() -> Result<()
     Ok(())
 }
 
+/// A required argument the call never sent is refused, and the refusal names the
+/// key the call supplied in its place.
+///
+/// This is the shape recorded in production: a model reused `file_path` for a
+/// tool that declares `path`, and the refusal named only `path` - so the retry
+/// was a guess. `write` declares `path` with no alias, so it is the tool that
+/// keeps this behaviour observable now that `read` accepts the alias.
+#[tokio::test]
+async fn test_missing_argument_refusal_names_the_key_the_call_supplied() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let harness = make_processor(
+        event_bus,
+        vec![
+            ScriptedReply::ToolCall {
+                name: "write".to_string(),
+                args: r#"{"file_path": "crates/x.rs", "content": "hi"}"#.to_string(),
+            },
+            ScriptedReply::Text("recovered".to_string()),
+        ],
+        Vec::new(),
+        false,
+        "{}",
+    )?;
+    let session = harness
+        .processor
+        .session_manager
+        .create_session(harness.working_dir.clone())
+        .expect("session created");
+
+    let reply = harness
+        .processor
+        .process_message(
+            &session.id,
+            "write it",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("a bad argument must not fail the turn");
+
+    let (tool, status, error) = first_tool_call_state(&reply).expect("the call is recorded");
+    assert_eq!(tool, "Write");
+    assert_eq!(status, ToolCallStatus::Error);
+    let message = error.unwrap_or_default();
+    assert!(
+        message.contains("missing required parameter 'path'"),
+        "the refusal names the required parameter: {message}"
+    );
+    assert!(
+        message.contains("supplied 'file_path'"),
+        "the refusal names the key the call sent, so the retry is a rename rather \
+         than a guess: {message}"
+    );
+    assert!(
+        message.contains("not executed"),
+        "a refused call says it did not run: {message}"
+    );
+    Ok(())
+}
+
+/// `read` accepts `file_path` as the deprecated alias its schema declares, so the
+/// call the pipeline used to refuse now reads the file.
+///
+/// The alias exists because models reuse the `Edit`/`multi_edit` spelling; the
+/// canonical `path` is what the schema advertises, so the answer carries a
+/// `deprecation_warning` naming it rather than silently accepting a second
+/// vocabulary.
+#[tokio::test]
+async fn test_read_accepts_file_path_as_a_deprecated_alias() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let harness = make_processor(
+        event_bus,
+        vec![
+            ScriptedReply::ToolCall {
+                name: "read".to_string(),
+                args: r#"{"file_path": "notes.txt", "num_lines": 20}"#.to_string(),
+            },
+            ScriptedReply::Text("read it".to_string()),
+        ],
+        // `file:read` is granted so the call reaches the tool rather than a prompt.
+        vec![PermissionRule {
+            permission: Permission::Custom("file:read".to_string()),
+            pattern: Some("**".to_string()),
+            action: PermissionAction::Allow,
+        }],
+        false,
+        "{}",
+    )?;
+    std::fs::write(harness.working_dir.join("notes.txt"), "hello\n").expect("fixture written");
+    let session = harness
+        .processor
+        .session_manager
+        .create_session(harness.working_dir.clone())
+        .expect("session created");
+
+    let reply = harness
+        .processor
+        .process_message(
+            &session.id,
+            "read it",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("the turn runs");
+
+    let part = reply
+        .parts
+        .iter()
+        .find_map(|part| match part {
+            MessagePart::ToolCall { tool, state, .. } if tool == "read" => Some(state),
+            _ => None,
+        })
+        .expect("the call is recorded");
+    assert_eq!(
+        part.status,
+        ToolCallStatus::Completed,
+        "the alias is accepted, so the read runs: {:?}",
+        part.error
+    );
+    let output = part.output.as_ref().expect("a completed call has output");
+    assert!(
+        output
+            .get("deprecation_warning")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|warning| warning.contains("`path`")),
+        "the answer names the canonical parameter the caller should use: {output}"
+    );
+    Ok(())
+}
+
 /// An unknown name is refused before the permission prompt too, even when the
 /// session has no rules and is not auto-approving.
 #[tokio::test]
