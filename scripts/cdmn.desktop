@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=CodeMason
+GenericName=AI Coding Agent
+Comment=Rust-native desktop AI coding agent
+Exec=/home/thawkins/Projects/codemason/target/debug/cdmn
+TryExec=/home/thawkins/Projects/codemason/target/debug/cdmn
+Icon=/home/thawkins/Projects/codemason/assets/branding/CodeMason Logo-png/App icon.png
+Path=/home/thawkins/Projects/codemason
+Terminal=false
+StartupWMClass=cdmn
+Categories=Development;IDE;
+Keywords=codemason;cdmn;ai;agent;coding;
