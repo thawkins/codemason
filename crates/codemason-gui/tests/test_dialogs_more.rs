@@ -38,13 +38,13 @@ use codemason_gui::dialogs::pickers::{
 use codemason_gui::dialogs::properties::{
     BACKEND_LABEL, CANCEL, CHOICES_LABEL, DESCRIPTION_LABEL, MODEL_LABEL, SAVE, properties_title,
 };
-use codemason_gui::dialogs::question::{
-    ANSWER_LABEL, DEFAULT_MARK, DISMISS, OPTIONS_LABEL, QUESTION_TITLE, SELECT_OPTION,
-};
 use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::dialogs::{ActiveDialog, active};
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
+use codemason_gui::panels::question_widget::{
+    AGENT_WAITING_LABEL, ANSWER_LABEL, DEFAULT_MARK, DISMISS, OPTIONS_LABEL, SELECT_OPTION, SUBMIT,
+};
 use craft_keymap::Platform;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -137,10 +137,12 @@ fn type_key(harness: &mut Harness<'static, Shell>, key: egui::Key, text: Option<
     harness.run();
 }
 
-/// Move app-core's frozen test clock past the answer delay
-/// (`QUESTION_ANSWER_DELAY`), so the shown question can be answered, then
-/// draw a frame. Nothing sleeps.
+/// Draw the pending question so app-core stamps its first-shown instant, then
+/// move the frozen test clock past its own answer delay
+/// (`QUESTION_ANSWER_DELAY`) and draw another frame, so the question can be
+/// answered. Nothing sleeps.
 fn wait_shown(harness: &mut Harness<'static, Shell>) {
+    harness.run();
     harness
         .state_mut()
         .app_mut()
@@ -156,32 +158,46 @@ fn dialog_shown(harness: &Harness<'static, Shell>, title: &str) -> bool {
 }
 
 #[test]
-fn test_question_option_click_and_select_answers_through_app_core() {
-    let (_rt, events, mut harness) = rig(|_| {});
-    let mut bus = harness.state().app().event_bus.subscribe();
+fn test_a_pending_question_is_an_inline_widget_not_a_modal() {
+    // Spec `userquestion` FR-001, FR-015: a pending question is drawn as a
+    // block in the asking session's transcript, and the window stays
+    // non-modal while it waits.
+    let (_rt, events, mut harness) = rig(|app| {
+        app.notice_open = true;
+        app.notice_title = " Note ".to_string();
+    });
     ask(&events, "q-1", &["red", "green", "blue"]);
     harness.run();
     wait_shown(&mut harness);
-    assert!(dialog_shown(&harness, QUESTION_TITLE));
-    assert!(harness.query_by_label("Question q-1?").is_some());
 
-    harness.get_by_label("green").click();
-    harness.run();
-    assert_eq!(harness.state().app().session.question_selected_index, 1);
-    harness.get_by_label(SELECT_OPTION).click();
-    harness.run();
-
-    assert_eq!(
-        answers(&mut bus),
-        vec![("q-1".to_string(), "green".to_string())]
+    // The widget is in the transcript.
+    assert!(
+        harness.query_by_label(AGENT_WAITING_LABEL).is_some(),
+        "the transcript announces the agent is waiting"
     );
-    assert!(harness.state().app().session.question_queue.is_empty());
-    harness.run();
-    assert!(!dialog_shown(&harness, QUESTION_TITLE));
+    assert!(harness.query_by_label("Question q-1?").is_some());
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::ListItem, "green")
+            .accesskit_node()
+            .is_selected(),
+        Some(false),
+        "a Tab stop: the unselected option row is a focusable list item"
+    );
+    // No question modal is up, so the dialog behind it still owns the keys.
+    assert!(
+        !dialog_shown(&harness, "Agent Question"),
+        "no question modal is drawn"
+    );
+    assert_eq!(active(harness.state().app()), Some(ActiveDialog::Notice));
+    assert!(dialog_shown(&harness, "Note"));
 }
 
 #[test]
-fn test_question_option_keys_answer_like_the_tui() {
+fn test_question_keys_reach_the_prompt_and_a_click_answers() {
+    // A pending question captures no key at window scope (FR-016, FR-027):
+    // j and Down type and navigate nothing for the question, and a click is
+    // how an option is chosen. The prompt behind the widget takes the typing.
     let (_rt, events, mut harness) = rig(|_| {});
     let mut bus = harness.state().app().event_bus.subscribe();
     ask(&events, "q-2", &["one", "two", "three"]);
@@ -191,12 +207,23 @@ fn test_question_option_keys_answer_like_the_tui() {
     type_key(&mut harness, egui::Key::J, Some("j"));
     type_key(&mut harness, egui::Key::ArrowDown, None);
     type_key(&mut harness, egui::Key::Enter, None);
+    assert!(answers(&mut bus).is_empty(), "no key answers the question");
+    let app = harness.state().app();
+    assert_eq!(
+        app.session.questions[0].selected_index, 0,
+        "the keys moved no highlight"
+    );
+    assert_eq!(app.session.input, "j", "the prompt took the typing");
+
+    harness.get_by_label("two").click();
+    harness.run();
+    harness.get_by_label(SELECT_OPTION).click();
+    harness.run();
 
     assert_eq!(
         answers(&mut bus),
-        vec![("q-2".to_string(), "three".to_string())]
+        vec![("q-2".to_string(), "two".to_string())]
     );
-    assert_eq!(harness.state().app().session.input, "");
 }
 
 #[test]
@@ -206,11 +233,16 @@ fn test_question_free_text_typed_answer_and_enter_answers() {
     ask(&events, "q-3", &[]);
     harness.run();
     wait_shown(&mut harness);
-    assert!(harness.get_by_label(ANSWER_LABEL).is_focused());
 
+    harness.get_by_label(ANSWER_LABEL).focus();
+    harness.run();
     type_key(&mut harness, egui::Key::H, Some("h"));
     type_key(&mut harness, egui::Key::I, Some("i"));
-    assert_eq!(harness.state().app().session.pending_question_input, "hi");
+    // The draft belongs to the widget, in egui memory keyed by the request -
+    // not to the prompt, which never saw the typing (FR-003, FR-016).
+    assert_eq!(harness.state().app().session.input, "");
+    // Enter in the focused field answers the question it belongs to (FR-023),
+    // through app-core's one answer path.
     type_key(&mut harness, egui::Key::Enter, None);
 
     assert_eq!(
@@ -218,17 +250,51 @@ fn test_question_free_text_typed_answer_and_enter_answers() {
         vec![("q-3".to_string(), "hi".to_string())]
     );
     let app = harness.state().app();
-    assert!(app.session.question_queue.is_empty());
+    assert!(app.session.questions.is_empty());
     assert_eq!(app.session.input, "", "the prompt behind it is untouched");
 }
 
 #[test]
-fn test_question_free_text_accepts_paste_and_ime_commit() {
+fn test_question_free_text_accepts_paste_and_answers_with_it() {
+    // The answer field is the widget's own single-line editor, so a paste is
+    // applied by the editor and Submit answers with it, while the prompt
+    // behind it takes nothing (FR-016, FR-027).
     let (_rt, events, mut harness) = rig(|_| {});
     let mut bus = harness.state().app().event_bus.subscribe();
     ask(&events, "q-4", &[]);
     harness.run();
     wait_shown(&mut harness);
+    harness.get_by_label(ANSWER_LABEL).focus();
+    harness.run();
+
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Paste("from the clipboard".to_string()));
+    harness.run();
+    assert_eq!(harness.state().app().session.input, "");
+
+    harness.get_by_label(SUBMIT).click();
+    harness.run();
+    assert_eq!(
+        answers(&mut bus),
+        vec![("q-4".to_string(), "from the clipboard".to_string())]
+    );
+}
+
+#[test]
+fn test_question_free_text_accepts_an_ime_commit_and_ignores_its_enter() {
+    // Migrated from the retired free-text dialog (NFR-005): the answer field
+    // is the same Material editor there and here, so a composition is applied
+    // by the editor and the Enter that confirms a composed word belongs to the
+    // input method rather than to the question (FR-016, FR-023, FR-027).
+    let (_rt, events, mut harness) = rig(|_| {});
+    let mut bus = harness.state().app().event_bus.subscribe();
+    ask(&events, "q-13", &[]);
+    harness.run();
+    wait_shown(&mut harness);
+    harness.get_by_label(ANSWER_LABEL).focus();
+    harness.run();
 
     harness
         .input_mut()
@@ -245,27 +311,35 @@ fn test_question_free_text_accepts_paste_and_ime_commit() {
         key_event(egui::Key::Enter, false),
     ]);
     harness.run();
-    assert!(answers(&mut bus).is_empty(), "the IME Enter did not submit");
+    let published = answers(&mut bus);
+    assert!(
+        published.is_empty(),
+        "the IME Enter did not submit, but published {published:?}"
+    );
+    assert_eq!(
+        harness.state().app().session.questions.len(),
+        1,
+        "the question is still pending"
+    );
+
     harness
         .input_mut()
         .events
         .push(egui::Event::Ime(egui::ImeEvent::Commit("ni".to_string())));
     harness.run();
-
-    assert_eq!(
-        harness.state().app().session.pending_question_input,
-        "from the clipboard ni"
-    );
-
     type_key(&mut harness, egui::Key::Enter, None);
+
     assert_eq!(
         answers(&mut bus),
-        vec![("q-4".to_string(), "from the clipboard ni".to_string())]
+        vec![("q-13".to_string(), "from the clipboard ni".to_string())],
+        "the committed composition is answered, not the marked text alone"
     );
 }
 
 #[test]
 fn test_question_double_enter_answers_once() {
+    // Two pending questions each keep their own answer-delay stamp, so the
+    // Enter aimed at the first cannot answer the second unseen (FR-018).
     let (_rt, events, mut harness) = rig(|_| {});
     let mut bus = harness.state().app().event_bus.subscribe();
     ask(&events, "q-5", &["a", "b"]);
@@ -279,7 +353,13 @@ fn test_question_double_enter_answers_once() {
         input.events.push(key_event(egui::Key::Enter, false));
     }
     harness.run();
-    harness.get_by_label(SELECT_OPTION).click();
+    // Both widgets are drawn and answerable; the first Select answers only the
+    // question it belongs to.
+    harness
+        .get_all_by_label(SELECT_OPTION)
+        .next()
+        .unwrap()
+        .click();
     harness.run();
 
     assert_eq!(
@@ -291,18 +371,11 @@ fn test_question_double_enter_answers_once() {
             .state()
             .app()
             .session
-            .question_queue
-            .front()
-            .map(|r| r.id.as_str()),
+            .questions
+            .first()
+            .map(|q| q.id()),
         Some("q-6"),
         "the next question is not answered unseen"
-    );
-    wait_shown(&mut harness);
-    harness.get_by_label(SELECT_OPTION).click();
-    harness.run();
-    assert_eq!(
-        answers(&mut bus),
-        vec![("q-6".to_string(), "c".to_string())]
     );
 }
 
@@ -343,15 +416,15 @@ fn test_question_options_and_buttons_are_disabled_until_answerable() {
     ask(&events, "q-11", &["yes", "no"]);
     harness.run();
     assert!(
-        dialog_shown(&harness, QUESTION_TITLE),
-        "the question is drawn before it can be answered"
+        harness.query_by_label(AGENT_WAITING_LABEL).is_some(),
+        "the widget is drawn before it can be answered"
     );
     assert!(
         harness
             .get_by_label(SELECT_OPTION)
             .accesskit_node()
             .is_disabled(),
-        "Select waits for app-core's answer delay"
+        "Select waits for the question's own answer delay"
     );
     assert!(
         harness.get_by_label(DISMISS).accesskit_node().is_disabled(),
@@ -383,7 +456,7 @@ fn test_question_free_text_answer_field_masks_a_secret_question() {
         .expect("send question");
     harness.run();
     wait_shown(&mut harness);
-    // The password editor reports its role and never its text.
+    // The password editor reports its role and never its text (FR-021).
     assert!(
         harness
             .query_by_role_and_label(Role::PasswordInput, ANSWER_LABEL)
@@ -1159,6 +1232,9 @@ fn test_run_cost_banner_dismiss_and_typing() {
 
 #[test]
 fn test_dialog_dispatch_follows_app_core_key_priority_for_the_new_dialogs() {
+    // A pending question leaves the window non-modal (FR-015, FR-027): it is
+    // not a dialog, so the dialogs below it keep their ordinary priority and
+    // the transcript widget is drawn beside them.
     let (_rt, events, mut harness) = rig(|app| {
         app.notice_open = true;
         app.notice_title = " Note ".to_string();
@@ -1170,13 +1246,13 @@ fn test_dialog_dispatch_follows_app_core_key_priority_for_the_new_dialogs() {
     });
     ask(&events, "q-7", &["x"]);
     harness.run();
-    assert_eq!(active(harness.state().app()), Some(ActiveDialog::Question));
-    assert!(dialog_shown(&harness, QUESTION_TITLE));
-    assert!(!dialog_shown(&harness, "Note"));
-
-    wait_shown(&mut harness);
-    type_key(&mut harness, egui::Key::Escape, None);
     assert_eq!(active(harness.state().app()), Some(ActiveDialog::Notice));
+    assert!(dialog_shown(&harness, "Note"));
+    assert!(
+        harness.query_by_label(AGENT_WAITING_LABEL).is_some(),
+        "the widget is drawn in the transcript beside the notice"
+    );
+
     type_key(&mut harness, egui::Key::Enter, None);
     assert_eq!(
         active(harness.state().app()),
@@ -1187,10 +1263,16 @@ fn test_dialog_dispatch_follows_app_core_key_priority_for_the_new_dialogs() {
         active(harness.state().app()),
         Some(ActiveDialog::SessionMenu)
     );
+    assert!(
+        harness.state().app().session.questions.len() == 1,
+        "the question is still pending: no key settled it"
+    );
 }
 
 #[test]
 fn test_answering_a_free_text_question_gives_the_keyboard_back_to_the_prompt() {
+    // The answer field is a widget control, not a modal: answering it puts the
+    // keyboard back where it was, so the next character types into the prompt.
     let (_rt, events, mut harness) = rig(|_| {});
     harness
         .get_by_role_and_label(Role::MultilineTextInput, PROMPT_LABEL)
@@ -1199,22 +1281,27 @@ fn test_answering_a_free_text_question_gives_the_keyboard_back_to_the_prompt() {
     ask(&events, "q-8", &[]);
     harness.run();
     wait_shown(&mut harness);
-    assert!(harness.get_by_label(ANSWER_LABEL).is_focused());
 
+    harness.get_by_label(ANSWER_LABEL).focus();
     type_key(&mut harness, egui::Key::K, Some("k"));
-    type_key(&mut harness, egui::Key::Enter, None);
+    harness.get_by_label(SUBMIT).click();
     harness.run();
     harness.run();
 
     assert!(
-        harness
-            .get_by_role_and_label(Role::MultilineTextInput, PROMPT_LABEL)
-            .is_focused()
+        harness.state().app().session.questions.is_empty(),
+        "Submit answered the question"
     );
+    // Nothing locked the prompt: it still takes the next character.
+    type_key(&mut harness, egui::Key::Y, Some("y"));
+    assert_eq!(harness.state().app().session.input, "y");
 }
 
 #[test]
 fn test_timed_question_behind_another_modal_auto_answers_its_default() {
+    // A pending question is not a dialog: a real dialog is drawn over it and
+    // still owns the keys (FR-015), and the question's own timer still settles
+    // it (FR-019).
     let (_rt, events, mut harness) = rig(|app| app.show_shortcuts = true);
     let mut bus = harness.state().app().event_bus.subscribe();
     events
@@ -1229,9 +1316,10 @@ fn test_timed_question_behind_another_modal_auto_answers_its_default() {
         .expect("send question");
     harness.run();
     assert!(
-        !dialog_shown(&harness, QUESTION_TITLE),
-        "the shortcuts panel is above it"
+        !dialog_shown(&harness, "Question") && !dialog_shown(&harness, "Agent Question"),
+        "the question is not a modal, so no dialog draws it"
     );
+    assert_eq!(active(harness.state().app()), Some(ActiveDialog::Shortcuts));
     assert_eq!(
         answers(&mut bus),
         [] as [(std::string::String, std::string::String); 0]
@@ -1249,7 +1337,7 @@ fn test_timed_question_behind_another_modal_auto_answers_its_default() {
         vec![("q-9".to_string(), "no".to_string())]
     );
     let app = harness.state().app();
-    assert!(app.session.question_queue.is_empty());
+    assert!(app.session.questions.is_empty());
     assert!(app.show_shortcuts, "the panel above it is untouched");
 }
 

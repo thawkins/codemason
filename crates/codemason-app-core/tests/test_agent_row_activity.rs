@@ -109,18 +109,20 @@ async fn test_agent_row_activity_session() {
     assert!(is_active(&app, &session), "a turn in flight");
     tooltip_agrees(&app, &session, true);
     app.session
-        .question_queue
-        .push_back(codemason_app_core::app::QuestionRequest {
-            id: "q1".to_string(),
-            session_id: primary.clone(),
-            question: "go on?".to_string(),
-            options: vec!["yes".to_string()],
-            default_index: None,
-            expire_at_ms: None,
-            secret: false,
-        });
+        .questions
+        .push(codemason_app_core::app::PendingQuestion::new(
+            codemason_app_core::app::QuestionRequest {
+                id: "q1".to_string(),
+                session_id: primary.clone(),
+                question: "go on?".to_string(),
+                options: vec!["yes".to_string()],
+                default_index: None,
+                expire_at_ms: None,
+                secret: false,
+            },
+        ));
     assert!(!is_active(&app, &session), "waiting on the user");
-    app.session.question_queue.clear();
+    app.session.questions.clear();
     app.session.is_processing = false;
     app.session.agent_halted = true;
     assert!(!is_active(&app, &session), "halted");

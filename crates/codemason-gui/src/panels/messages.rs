@@ -16,6 +16,44 @@
 //! a card with a `Compaction` chip. Turns are separated by the spacing
 //! scale's medium gap.
 //!
+//! # Pending questions
+//!
+//! The focused session's pending questions are appended after its messages,
+//! one entry per question in arrival order and with no turn framing, so each
+//! is drawn as an interactive widget where it sits in the transcript (spec
+//! `userquestion` FR-001, FR-013). They are not messages: they never enter
+//! `message_heights`, are never the quotation under the pointer, and are
+//! excluded from the empty state. A question that settles leaves the list and
+//! loses its widget on the next frame. A pending question is drawn by
+//! [`crate::panels::question_widget::pending_ui`].
+//!
+//! # Settled records
+//!
+//! A settled question leaves a record in `SessionView::settled_questions`, and
+//! that record is drawn as a non-interactive card after the messages and
+//! before the pending widgets (FR-005, FR-030). Nothing that is still pending
+//! can be drawn as a record and nothing that has settled can be drawn as a
+//! widget: the two lists are separate, and a record's entry id is distinct
+//! from the widget's for the same request, so the record never reuses the
+//! widget's measured height. A record is drawn by
+//! [`crate::panels::question_widget::settled_ui`].
+//!
+//! The widget costs only what the focused session's list holds (NFR-001): the
+//! entries are built from the slice the caller passes, which is
+//! `App::session.questions` (and `App::session.settled_questions` for the
+//! records) and never a background session's lists, so a parked session's
+//! questions build no entry, lay out nothing and draw nothing here; with
+//! nothing pending and no record the entry list is exactly the messages and an
+//! idle frame renders none of them again.
+//!
+//! A widget is an ordinary transcript row, so it is reachable the same way
+//! any other off-screen row is (FR-020): the view appends it after the last
+//! message and never scrolls on its own to show it, and
+//! [`scroll_to_bottom`] - the prompt's down-arrow button - brings the end of
+//! the transcript, widget included, into view. Nothing here may scroll to a
+//! question on its own: that would move a reader who is deliberately reading
+//! further up.
+//!
 //! # Virtualisation
 //!
 //! Messages have different heights, so the view cannot use
@@ -52,6 +90,7 @@ use std::time::{Duration, Instant};
 use codemason_agent::message::{Message, Role as MessageRole};
 use codemason_app_core::activity::{ActivityGroup, group_activity};
 use codemason_app_core::app::App;
+use codemason_app_core::app::{PendingQuestion, QuestionRequest, SettledQuestion};
 use codemason_app_core::markdown::{
     MarkdownPiece, autolink_bare_urls, has_table, split_standalone_images,
 };
@@ -70,6 +109,7 @@ use crate::metrics::{radius, space, text_size};
 use crate::palette::Palette;
 use crate::panels::code_block::{CodeAction, code_block_ui};
 use crate::panels::mermaid::{is_mermaid, mermaid_ui};
+use crate::panels::question_widget::{self, QuestionAction, QuestionBlock, QuestionChoice};
 use crate::styled_text::{Bold, FONT_SIZE, styled_to_layout_job};
 
 /// How many times wider than egui's noninteractive stroke the border of a
@@ -113,11 +153,42 @@ enum BlockAction {
     Enlarge(ImageRef),
     /// Open the Diff pane on these files, with this one selected.
     OpenDiff(Vec<codemason_app_core::diff_view::FileDiff>, usize),
+    /// The reader answered the pending question `request_id` with `response`.
+    Answer {
+        /// The question the answer belongs to.
+        request_id: String,
+        /// The option text or typed draft to publish.
+        response: String,
+    },
+    /// The reader dismissed the pending question `request_id`.
+    Dismiss {
+        /// The question being dismissed.
+        request_id: String,
+    },
 }
 
 /// The space between two blocks of one message: the added gap plus the
 /// item spacing.
 const BLOCK_GAP: f32 = 2.0 * space::XS;
+
+/// The cached `Entry` id of a pending question's block, from its request id.
+///
+/// The id is stable for as long as the question is pending, so the widget
+/// keeps its measured height while other questions arrive or settle around
+/// it.
+fn question_entry_id(request_id: &str) -> String {
+    format!("question::{request_id}")
+}
+
+/// The cached `Entry` id of a settled question record's block, from its
+/// request id.
+///
+/// It is a different id from the pending widget's for the same request, so a
+/// record is never mistaken for the widget it replaced (FR-030), and it is
+/// stable once the record exists, so the record keeps its measured height.
+fn settled_question_entry_id(request_id: &str) -> String {
+    format!("question-settled::{request_id}")
+}
 
 /// Accessible label of the transcript.
 pub const MESSAGES_LABEL: &str = "Messages";
@@ -128,21 +199,41 @@ const MARGIN: f32 = 4.0;
 /// Smallest height change, in points, treated as a real change.
 const HEIGHT_EPSILON: f32 = 0.5;
 
-/// One message's cached rendering.
+/// Where an entry in the transcript came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EntryKind {
+    /// A message of the session, drawn in its role's framing.
+    Message(MessageRole),
+    /// A pending question of the focused session, or the settled record that
+    /// replaced one, appended after its messages (spec `userquestion` FR-013,
+    /// FR-030).
+    ///
+    /// Neither is a message: each is drawn as its own card with no turn chip
+    /// or accent rule, and neither is part of the model's context (FR-001).
+    Question,
+}
+
+/// One message's (or one pending question's) cached rendering.
 struct Entry {
-    /// The message's id, to tell a replaced message from an edited one.
+    /// The entry's id, to tell a replaced message from an edited one.
     id: String,
-    /// The message's `edit_seq` when `blocks` were made.
+    /// The message's `edit_seq` when `blocks` were made; questions have no
+    /// edit sequence and keep `0`.
     edit_seq: u64,
-    /// Who wrote the message.
-    role: MessageRole,
-    /// The core's blocks of the message.
+    /// Where the entry came from, which decides its framing.
+    kind: EntryKind,
+    /// The core's blocks of the message or the question.
     blocks: Vec<TranscriptBlock>,
+    /// Whether a pending question's widget may answer it, because its own
+    /// answer delay has passed (spec `userquestion` FR-018). `false` for a
+    /// message, and for a settled record, which holds no control.
+    answerable: bool,
     /// The message's text as written (Markdown for the assistant), for Copy
-    /// as Markdown and Quote in reply; terminal escapes removed.
+    /// as Markdown and Quote in reply; terminal escapes removed. Empty for a
+    /// question, which is not quoted or copied as message text.
     source: String,
-    /// Height in points: the last laid-out height, or an estimate for a
-    /// message never laid out.
+    /// Height in points: the last laid-out height, or an estimate for an
+    /// entry never laid out.
     height: f32,
 }
 
@@ -156,9 +247,67 @@ impl Entry {
         let mut entry = Self {
             id: msg.id.clone(),
             edit_seq: msg.edit_seq,
-            role: msg.role.clone(),
+            kind: EntryKind::Message(msg.role.clone()),
             blocks,
+            answerable: false,
             source: sanitize_terminal(&msg.text_content()).into_owned(),
+            height: 0.0,
+        };
+        entry.height = entry.estimate(rows);
+        entry
+    }
+
+    /// The entry for one pending question, from the core's block for it.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the pending question's request.
+    /// * `answerable` - whether that question's answer delay has passed, so
+    ///   its widget's controls are drawn enabled (FR-018).
+    /// * `rows` - the row heights to estimate the entry's height from.
+    ///
+    /// # Returns
+    ///
+    /// A question entry whose id is derived from the request id, so the same
+    /// question keeps its entry (and its measured height) from frame to
+    /// frame.
+    fn question(request: &QuestionRequest, answerable: bool, rows: RowHeights) -> Self {
+        let mut entry = Self {
+            id: question_entry_id(&request.id),
+            edit_seq: 0,
+            kind: EntryKind::Question,
+            blocks: vec![TranscriptBlock::question(request)],
+            answerable,
+            source: String::new(),
+            height: 0.0,
+        };
+        entry.height = entry.estimate(rows);
+        entry
+    }
+
+    /// The entry for one settled question record, from the core's block for
+    /// it (spec `userquestion` FR-005, FR-030).
+    ///
+    /// # Arguments
+    ///
+    /// * `record` - the settled record its session kept.
+    /// * `rows` - the row heights to estimate the entry's height from.
+    ///
+    /// # Returns
+    ///
+    /// A record entry whose id is derived from the request id and is distinct
+    /// from the pending widget's, so the record never reuses the widget's
+    /// measured height and the two can never be confused for one another.
+    fn settled_question(record: &SettledQuestion, rows: RowHeights) -> Self {
+        let mut entry = Self {
+            id: settled_question_entry_id(&record.request_id),
+            edit_seq: 0,
+            kind: EntryKind::Question,
+            blocks: vec![TranscriptBlock::question_settled(record)],
+            // A settled record holds no control at all, so the gate does not
+            // apply to it.
+            answerable: false,
+            source: String::new(),
             height: 0.0,
         };
         entry.height = entry.estimate(rows);
@@ -179,6 +328,15 @@ impl Entry {
                     TranscriptBlock::Markdown(_)
                     | TranscriptBlock::Plain(_)
                     | TranscriptBlock::Image { .. } => lines * rows.label,
+                    TranscriptBlock::QuestionSettled { question, .. } => {
+                        settled_card_height(question, rows)
+                    }
+                    TranscriptBlock::Question {
+                        question,
+                        options,
+                        expire_at_ms,
+                        ..
+                    } => question_card_height(question, options, expire_at_ms.is_some(), rows),
                     TranscriptBlock::Code { .. } => lines.mul_add(
                         rows.code,
                         rows.header + space::XS + CARD_PADDING + CARD_STROKE,
@@ -195,15 +353,78 @@ impl Entry {
             })
             .sum();
         let gaps = self.blocks.len().saturating_sub(1) as f32 * BLOCK_GAP;
-        let card = match self.role {
+        let card = match &self.kind {
             // egui grows a stroked frame by one stroke width in all.
-            MessageRole::User | MessageRole::Compaction => {
+            EntryKind::Message(MessageRole::User | MessageRole::Compaction) => {
                 rows.chip + space::XS + CARD_PADDING + CARD_STROKE
             }
-            MessageRole::Assistant => 0.0,
+            EntryKind::Message(MessageRole::Assistant) => 0.0,
+            // A question is drawn as its own card, whose padding its estimate
+            // already carries.
+            EntryKind::Question => 0.0,
         };
         text.max(rows.label) + gaps + card + space::MD
     }
+}
+
+/// The estimated height of one pending question's card, in points: its
+/// padding, the kicker line, the question, the option rows or the answer
+/// field, the action row and - for a timed question - its countdown.
+///
+/// The estimate only has to be close: the card is measured once it is laid
+/// out, and the view keeps that height from then on.
+///
+/// # Arguments
+///
+/// * `question` - the question text.
+/// * `options` - one row per option, empty for a free-text question.
+/// * `timed` - whether the question carries a deadline, and so a countdown.
+/// * `rows` - the row heights of the current style.
+///
+/// # Returns
+///
+/// The height the card is expected to take.
+fn question_card_height(question: &str, options: &[String], timed: bool, rows: RowHeights) -> f32 {
+    let question_rows = question.lines().count().max(1) as f32;
+    let answer_surface = if options.is_empty() {
+        crate::material::text_field::HEIGHT
+    } else {
+        options.len() as f32 * crate::material::list::ONE_LINE_HEIGHT
+    };
+    let countdown = if timed { space::SM + rows.label } else { 0.0 };
+    let head = CARD_PADDING.mul_add(
+        2.0,
+        rows.label + space::XS + question_rows.mul_add(rows.label, space::MD),
+    );
+    let body = answer_surface + space::MD + crate::material::button::HEIGHT;
+    CARD_STROKE.mul_add(2.0, head + body + countdown)
+}
+
+/// The estimated height of one settled question record's card, in points: the
+/// card's padding, the kicker line and its outcome badge, the question and the
+/// answer line.
+///
+/// A settled record is non-interactive, so it has no option rows, no answer
+/// field and no action row. The estimate only has to be close: the card is
+/// measured once it is laid out, and the view keeps that height from then on.
+///
+/// # Arguments
+///
+/// * `question` - the question text.
+/// * `rows` - the row heights of the current style.
+///
+/// # Returns
+///
+/// The height the record is expected to take.
+fn settled_card_height(question: &str, rows: RowHeights) -> f32 {
+    let question_rows = question.lines().count().max(1) as f32;
+    // The kicker row holds the label and its badge side by side, so it is one
+    // card-padded row high; the question and the answer line follow it.
+    let head = CARD_PADDING.mul_add(
+        2.0,
+        rows.label + space::XS + question_rows.mul_add(rows.label, space::XS) + rows.label,
+    );
+    CARD_STROKE.mul_add(2.0, head)
 }
 
 /// The row heights a message estimate is built from.
@@ -242,8 +463,13 @@ impl RowHeights {
 /// The virtualised message transcript.
 #[derive(Debug)]
 pub struct MessagesView {
-    /// One entry per message, in transcript order.
+    /// One entry per message, in transcript order, followed by the pending
+    /// questions of the focused session and the settled records they left
+    /// behind (spec `userquestion` FR-013, FR-030).
     entries: Vec<Entry>,
+    /// How many leading `entries` are message entries; the rest are the
+    /// question entries appended after them, remade every frame.
+    message_count: usize,
     /// `offsets[i]` is the top of message `i`; the last element is the
     /// total height. Rebuilt when `offsets_dirty`.
     offsets: Vec<f32>,
@@ -278,6 +504,9 @@ pub struct MessagesView {
     verbosity: Option<Verbosity>,
     /// The diffs an Open diff button asked the Diff pane to show.
     pending_diff: Option<(Vec<codemason_app_core::diff_view::FileDiff>, usize)>,
+    /// A pending question the reader answered or dismissed this frame, for
+    /// the caller to take with [`MessagesView::take_question_action`].
+    pending_question: Option<crate::panels::question_widget::QuestionAction>,
 }
 
 impl std::fmt::Debug for Entry {
@@ -286,6 +515,7 @@ impl std::fmt::Debug for Entry {
             .field("id", &self.id)
             .field("edit_seq", &self.edit_seq)
             .field("blocks", &self.blocks.len())
+            .field("answerable", &self.answerable)
             .field("source", &self.source.len())
             .field("height", &self.height)
             .finish()
@@ -299,6 +529,33 @@ pub struct MessageSource<'a> {
     pub messages: &'a [Message],
     /// Whether they are being streamed (the PERF-042 throttle applies).
     pub processing: bool,
+    /// The pending questions to draw as inline widgets after the messages, in
+    /// arrival order (spec `userquestion` FR-013).
+    ///
+    /// The caller decides which questions the transcript draws: the focused
+    /// session's list in the Messages pane, none in a read-only overlay, so one
+    /// question is never drawn on two surfaces at once.
+    pub questions: &'a [PendingQuestion],
+    /// The settled records to draw after the messages and before the pending
+    /// widgets, in the order their questions settled (spec `userquestion`
+    /// FR-005, FR-030).
+    ///
+    /// A record is drawn for a question this session no longer holds as
+    /// pending, so nothing that is still pending is ever drawn twice; a record
+    /// with no pending entry behind it is the whole transcript footprint that
+    /// question leaves. Like `questions`, the caller decides whose records are
+    /// drawn: the focused session's in the Messages pane, none in a read-only
+    /// overlay.
+    pub settled: &'a [SettledQuestion],
+    /// One flag per entry of `questions`, in the same order: whether that
+    /// question's answer delay has passed, so its widget may answer it
+    /// (spec `userquestion` FR-018).
+    ///
+    /// A short slice is read as "not answerable yet" for the questions it does
+    /// not reach, and an empty slice leaves every widget disabled, which is the
+    /// safe direction to fail in: a question drawn before its delay was stamped
+    /// cannot be answered from a click aimed at what it replaced.
+    pub answerable: &'a [bool],
 }
 
 /// Where [`MessagesView::show_messages`] moves the view this frame.
@@ -339,6 +596,7 @@ impl Default for MessagesView {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
+            message_count: 0,
             offsets: Vec::new(),
             offsets_dirty: false,
             laid_out: 0,
@@ -354,6 +612,7 @@ impl Default for MessagesView {
             pending_enlarge: None,
             verbosity: None,
             pending_diff: None,
+            pending_question: None,
         }
     }
 }
@@ -364,6 +623,11 @@ impl MessagesView {
     /// The view starts at, and sticks to, the bottom of the transcript
     /// while the user has not scrolled away from it.
     ///
+    /// Drawing a pending question is what starts its answer delay, so this
+    /// takes the App mutably: the stamp is app-core's, and a widget this call
+    /// draws is gated on its own question's delay from the frame it first
+    /// appears (spec `userquestion` FR-018).
+    ///
     /// # Arguments
     ///
     /// * `ui` - where to draw.
@@ -373,10 +637,50 @@ impl MessagesView {
     /// # Returns
     ///
     /// The transcript's response (hover only), labelled [`MESSAGES_LABEL`].
-    pub fn show(&mut self, ui: &mut egui::Ui, app: &App, palette: &Palette) -> egui::Response {
+    pub fn show(&mut self, ui: &mut egui::Ui, app: &mut App, palette: &Palette) -> egui::Response {
+        // The focused session's pending questions are drawn after its
+        // messages, one widget each (FR-013), so every one of them is stamped
+        // as drawn and gated on its own answer delay (FR-018).
+        let answerable = app.note_questions_shown();
+        self.show_with_questions(ui, app, palette, &app.session.questions, &answerable)
+    }
+
+    /// Draw the transcript of `app` into `ui` with `questions` as the pending
+    /// questions to draw after its messages.
+    ///
+    /// The caller decides which questions the transcript owns: the Messages
+    /// pane passes the focused session's list, a read-only overlay none, so one
+    /// question is never drawn - or answered - twice.
+    ///
+    /// # Arguments
+    ///
+    /// * `ui` - where to draw.
+    /// * `app` - the application whose `session.messages` are shown.
+    /// * `palette` - the colours of the current theme.
+    /// * `questions` - the pending questions to draw as inline widgets, in
+    ///   arrival order; empty to draw none.
+    /// * `answerable` - one flag per entry of `questions`, in the same order:
+    ///   whether that question's answer delay has passed (FR-018).
+    ///
+    /// # Returns
+    ///
+    /// The transcript's response (hover only), labelled [`MESSAGES_LABEL`].
+    pub fn show_with_questions(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &App,
+        palette: &Palette,
+        questions: &[PendingQuestion],
+        answerable: &[bool],
+    ) -> egui::Response {
         let source = MessageSource {
             messages: &app.session.messages,
             processing: app.session.is_processing,
+            questions,
+            // Settled records are non-interactive, so the pane always draws
+            // them alongside the pending widgets (FR-005, FR-030).
+            settled: &app.session.settled_questions,
+            answerable,
         };
         // The transcript's node is made before its contents, so egui can
         // place every message's widgets under it.
@@ -474,6 +778,9 @@ impl MessagesView {
                         node,
                         source.processing,
                         app.transcript_prefs,
+                        // Each pending question's widget state is keyed by
+                        // its asking session and request id (FR-003).
+                        app.session.session_id.as_deref().unwrap_or_default(),
                         &app.cwd_path,
                     );
                     if to_bottom {
@@ -511,7 +818,9 @@ impl MessagesView {
     /// Carry out what the view's blocks asked for this frame: Insert puts
     /// the code at the end of the prompt, on a line of its own, and focuses
     /// it; a thumbnail click opens the image view; Open diff shows the Diff
-    /// pane on the message's diffs. Every caller of
+    /// pane on the message's diffs; a pending question's Answer or Dismiss is
+    /// published for the request it was asked in, which settles the widget in
+    /// the same frame (spec `userquestion` FR-009, FR-011). Every caller of
     /// [`Self::show_messages`] calls this after it, with the App it may now
     /// change.
     pub fn apply_actions(&mut self, ctx: &egui::Context, app: &mut App) {
@@ -537,6 +846,42 @@ impl MessagesView {
             app.diff_pane.shown = pane_shown;
             crate::dialogs::diff_view::open(ctx);
         }
+        if self.route_question_action(app) {
+            // The question is settled, so its widget must give way to its
+            // record: the entries were built before this frame's answer was
+            // known, so draw again now rather than at the next event.
+            ctx.request_repaint();
+        }
+    }
+
+    /// Answer or dismiss the pending question the reader chose this frame,
+    /// through app-core's single answer path (spec `userquestion` FR-004).
+    ///
+    /// The choice carries the request id it was made in, so the answer is
+    /// published for that request's own session and never for the focused one
+    /// (FR-026). Nothing is published twice: a second activation finds the
+    /// request already gone from its session's list and app-core declines it
+    /// (FR-007), and a request this window no longer holds (answered elsewhere,
+    /// or expired) is declined the same way.
+    ///
+    /// # Arguments
+    ///
+    /// * `app` - the application that answers the question.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the question was settled by this call, `false` when the
+    /// reader chose nothing or the request was no longer pending.
+    fn route_question_action(&mut self, app: &mut App) -> bool {
+        match self.take_question_action() {
+            Some(action) => match action.choice {
+                QuestionChoice::Answer(response) => {
+                    app.answer_question(&action.request_id, response)
+                }
+                QuestionChoice::Dismiss => app.dismiss_question(&action.request_id),
+            },
+            None => false,
+        }
     }
 
     /// The image a thumbnail click asked to show at full size since the last
@@ -545,12 +890,26 @@ impl MessagesView {
         self.pending_enlarge.take()
     }
 
+    /// The choice the reader made in a pending question's widget since the
+    /// last call, if any (spec `userquestion` FR-002).
+    ///
+    /// The action names the request it belongs to, so the caller answers that
+    /// request through app-core's single answer path and never the focused
+    /// session (FR-004, FR-026). [`Self::apply_actions`] takes it on the frame
+    /// it is made, which is what publishes the answer; this stays available for
+    /// a caller that draws the transcript without applying its actions.
+    pub fn take_question_action(&mut self) -> Option<QuestionAction> {
+        self.pending_question.take()
+    }
+
     /// The text of the message under the pointer in the last frame, if it
     /// has any: its Markdown for an assistant message, as typed for a user's.
+    /// A pending question is not a message, so hovering one quotes nothing.
     #[must_use]
     pub fn message_at_pointer(&self) -> Option<&str> {
         self.under_pointer
             .and_then(|i| self.entries.get(i))
+            .filter(|e| matches!(e.kind, EntryKind::Message(_)))
             .map(|e| e.source.as_str())
             .filter(|source| !source.trim().is_empty())
     }
@@ -574,10 +933,63 @@ impl MessagesView {
     }
 
     /// The cached height of each message, in transcript order.
+    ///
+    /// The pending-question entries appended after the messages are not
+    /// messages and are left out.
     #[doc(hidden)]
     #[must_use]
     pub fn message_heights(&self) -> Vec<f32> {
-        self.entries.iter().map(|e| e.height).collect()
+        self.entries[..self.message_count.min(self.entries.len())]
+            .iter()
+            .map(|e| e.height)
+            .collect()
+    }
+
+    /// How many pending questions the last frame drew a widget for.
+    ///
+    /// Counts only the pending-widget entries appended after the messages (not
+    /// the settled records beside them), so a test can assert one widget per
+    /// pending question (FR-013) without reading the accessibility tree.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn question_count(&self) -> usize {
+        self.question_entries()
+            .iter()
+            .filter(|entry| matches!(entry.blocks.first(), Some(TranscriptBlock::Question { .. })))
+            .count()
+    }
+
+    /// How many settled records the last frame drew (FR-005, FR-030).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn settled_question_count(&self) -> usize {
+        self.settled_question_request_ids().len()
+    }
+
+    /// The cached height of each pending question's widget, in transcript
+    /// order (the entries appended after the messages).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn question_heights(&self) -> Vec<f32> {
+        self.question_entries()
+            .iter()
+            .filter(|entry| matches!(entry.blocks.first(), Some(TranscriptBlock::Question { .. })))
+            .map(|e| e.height)
+            .collect()
+    }
+
+    /// The request ids of the pending questions drawn in the last frame, in
+    /// transcript order (FR-013).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn question_request_ids(&self) -> Vec<String> {
+        self.question_entries()
+            .iter()
+            .filter_map(|entry| match entry.blocks.first() {
+                Some(TranscriptBlock::Question { request_id, .. }) => Some(request_id.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The id of the first message drawn in the last frame.
@@ -627,9 +1039,15 @@ impl MessagesView {
         if self.verbosity.is_some_and(|v| v != verbosity) {
             // The blocks are grouped by verbosity: group every message again.
             self.entries.clear();
+            self.message_count = 0;
             self.offsets_dirty = true;
         }
         self.verbosity = Some(verbosity);
+        // The pending-question entries trail the messages and are remade at
+        // the end of this call; take them off now so the message-eviction and
+        // reorder steps below never see (or drop) them, keeping the measured
+        // height each one had last frame.
+        let question_heights = self.take_question_entries();
         let evicted_height = self.drop_evicted_front(messages);
         self.reorder_by_id(messages);
 
@@ -658,6 +1076,22 @@ impl MessagesView {
                 }
             }
         }
+        self.message_count = messages.len();
+        // The settled records and the pending questions of the focused session
+        // are appended after the messages: the records first, in the order
+        // their questions settled, then the still-pending widgets in arrival
+        // order, so a widget is drawn for each pending question (FR-013) and
+        // several queued questions can be answered in any order (FR-022).
+        // They are remade every frame from the session's lists, so a question
+        // that settles loses its widget and gains its record on the next frame
+        // (FR-030).
+        self.sync_questions(
+            source.questions,
+            source.settled,
+            source.answerable,
+            rows,
+            question_heights,
+        );
         if rendered_edit {
             self.last_stream_render = Some(now);
         }
@@ -676,6 +1110,98 @@ impl MessagesView {
             evicted_height,
             retry_in,
         }
+    }
+
+    /// Take the trailing pending-question entries off [`Self::entries`].
+    ///
+    /// # Returns
+    ///
+    /// Each question entry's id and last measured height, so
+    /// [`Self::sync_questions`] can give a question that is still pending its
+    /// height back instead of letting it jump.
+    fn take_question_entries(&mut self) -> HashMap<String, f32> {
+        let questions = self
+            .entries
+            .split_off(self.message_count.min(self.entries.len()));
+        questions
+            .into_iter()
+            .map(|entry| (entry.id, entry.height))
+            .collect()
+    }
+
+    /// Rebuild the trailing question entries from the focused session's lists.
+    ///
+    /// The settled records come first, in the order their questions settled,
+    /// then the pending widgets in arrival order, one per pending question
+    /// (FR-013), so several queued questions all render and any of them can be
+    /// answered (FR-022). Both are recomputed from their lists every frame,
+    /// because each block is a snapshot: the text, options, resolved default
+    /// and deadline cannot change while a request is pending, and a record is
+    /// final once it exists, but remaking them keeps the transcript in step
+    /// with app-core even when a question arrives, settles or is answered
+    /// elsewhere. A question that is no longer pending has no widget and its
+    /// record is drawn instead (FR-030).
+    ///
+    /// # Arguments
+    ///
+    /// * `questions` - the focused session's pending questions, in arrival
+    ///   order.
+    /// * `settled` - the focused session's settled records, oldest first.
+    /// * `answerable` - one flag per entry of `questions`, in the same order:
+    ///   whether that question's answer delay has passed (FR-018). A question
+    ///   past the end of the slice is drawn with its controls disabled.
+    /// * `rows` - the row heights to estimate each entry's height from.
+    /// * `previous` - each question entry's last measured height, by entry id,
+    ///   from [`Self::take_question_entries`].
+    fn sync_questions(
+        &mut self,
+        questions: &[PendingQuestion],
+        settled: &[SettledQuestion],
+        answerable: &[bool],
+        rows: RowHeights,
+        previous: HashMap<String, f32>,
+    ) {
+        for record in settled {
+            let mut entry = Entry::settled_question(record, rows);
+            if let Some(height) = previous.get(&entry.id) {
+                entry.height = *height;
+            }
+            self.entries.push(entry);
+        }
+        for (index, question) in questions.iter().enumerate() {
+            let gated = answerable.get(index).copied().unwrap_or(false);
+            let mut entry = Entry::question(&question.request, gated, rows);
+            if let Some(height) = previous.get(&entry.id) {
+                entry.height = *height;
+            }
+            self.entries.push(entry);
+        }
+    }
+
+    /// The entries drawn for the focused session's questions, in transcript
+    /// order: the settled records first, then the pending widgets.
+    ///
+    /// # Returns
+    ///
+    /// The trailing question entries of [`Self::entries`], after the messages.
+    fn question_entries(&self) -> &[Entry] {
+        self.entries.get(self.message_count..).unwrap_or_default()
+    }
+
+    /// The request ids of the settled records drawn in the last frame, in
+    /// transcript order (FR-005, FR-030).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn settled_question_request_ids(&self) -> Vec<String> {
+        self.question_entries()
+            .iter()
+            .filter_map(|entry| match entry.blocks.first() {
+                Some(TranscriptBlock::QuestionSettled { request_id, .. }) => {
+                    Some(request_id.clone())
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Drop the entries of messages evicted from the front of `messages`.
@@ -754,6 +1280,7 @@ impl MessagesView {
         node: egui::Id,
         processing: bool,
         prefs: TranscriptPrefs,
+        session: &str,
         root: &Path,
     ) {
         let width = ui.available_width().max(1.0);
@@ -793,6 +1320,7 @@ impl MessagesView {
                 bold,
                 streaming: processing && index == last,
                 thinking: prefs.thinking,
+                session,
                 root,
             };
             draw_message(&mut child, entry, style, &mut self.markdown, &mut actions);
@@ -802,6 +1330,21 @@ impl MessagesView {
                     BlockAction::Enlarge(image) => self.pending_enlarge = Some(image),
                     BlockAction::OpenDiff(files, selected) => {
                         self.pending_diff = Some((files, selected));
+                    }
+                    BlockAction::Answer {
+                        request_id,
+                        response,
+                    } => {
+                        self.pending_question = Some(QuestionAction {
+                            request_id,
+                            choice: QuestionChoice::Answer(response),
+                        });
+                    }
+                    BlockAction::Dismiss { request_id } => {
+                        self.pending_question = Some(QuestionAction {
+                            request_id,
+                            choice: QuestionChoice::Dismiss,
+                        });
                     }
                 }
             }
@@ -838,12 +1381,17 @@ struct BlockStyle<'a> {
     streaming: bool,
     /// How thinking blocks are shown.
     thinking: ThinkingDisplay,
+    /// The focused session's id, which keys each pending question's own
+    /// widget state (spec `userquestion` FR-003).
+    session: &'a str,
     /// The session's folder: relative image paths in replies resolve
     /// against it.
     root: &'a Path,
 }
 
-/// Draw one message: its frame for the role, then its blocks.
+/// Draw one message: its frame for the role, then its blocks. A pending
+/// question is drawn as its own widget with no turn framing (spec
+/// `userquestion` FR-001).
 fn draw_message(
     ui: &mut egui::Ui,
     entry: &Entry,
@@ -852,9 +1400,17 @@ fn draw_message(
     actions: &mut Vec<BlockAction>,
 ) {
     let palette = style.palette;
-    match entry.role {
+    let role = match &entry.kind {
+        EntryKind::Message(role) => role,
+        EntryKind::Question => {
+            ui.set_width(ui.available_width());
+            draw_blocks(ui, entry, style, markdown, actions);
+            return;
+        }
+    };
+    match role {
         MessageRole::User | MessageRole::Compaction => {
-            let chip = if entry.role == MessageRole::User {
+            let chip = if *role == MessageRole::User {
                 USER_CHIP
             } else {
                 COMPACTION_CHIP
@@ -910,6 +1466,7 @@ fn draw_blocks(
         bold,
         streaming,
         thinking,
+        session,
         root,
     } = style;
     ui.spacing_mut().item_spacing.y = space::XS;
@@ -924,7 +1481,9 @@ fn draw_blocks(
             | TranscriptBlock::Notice(_)
             | TranscriptBlock::Tool { .. }
             | TranscriptBlock::Image { .. }
-            | TranscriptBlock::Diff(_) => false,
+            | TranscriptBlock::Diff(_)
+            | TranscriptBlock::Question { .. }
+            | TranscriptBlock::QuestionSettled { .. } => false,
         };
         if thinking == ThinkingDisplay::Hidden && hidden_thinking {
             continue;
@@ -981,6 +1540,56 @@ fn draw_blocks(
             TranscriptBlock::Thinking(lines) => thinking_ui(ui, id, lines, style),
             TranscriptBlock::Diff(diff) => diff_ui(ui, id, entry, diff, palette, actions),
             TranscriptBlock::Activity(group) => activity_ui(ui, id, entry, group, style, actions),
+            TranscriptBlock::Question {
+                request_id,
+                question,
+                options,
+                default_index,
+                expire_at_ms,
+                secret,
+            } => {
+                let block = QuestionBlock {
+                    request_id,
+                    question,
+                    options,
+                    default_index: *default_index,
+                    expire_at_ms: *expire_at_ms,
+                    secret: *secret,
+                    // The entry carries this question's own answer-delay
+                    // verdict, computed by the caller before the frame was
+                    // drawn (FR-018).
+                    answerable: entry.answerable,
+                };
+                if let Some(question) = question_widget::pending_ui(ui, palette, session, &block) {
+                    actions.push(match question.choice {
+                        QuestionChoice::Answer(response) => BlockAction::Answer {
+                            request_id: question.request_id,
+                            response,
+                        },
+                        QuestionChoice::Dismiss => BlockAction::Dismiss {
+                            request_id: question.request_id,
+                        },
+                    });
+                }
+            }
+            // A question that is no longer pending is drawn as its settled
+            // record, never as a widget (FR-030).
+            TranscriptBlock::QuestionSettled {
+                request_id,
+                question,
+                response,
+                outcome,
+                secret,
+            } => {
+                let block = crate::panels::question_widget::SettledQuestionBlock {
+                    request_id,
+                    question,
+                    response,
+                    outcome: *outcome,
+                    secret: *secret,
+                };
+                question_widget::settled_ui(ui, palette, &block);
+            }
             TranscriptBlock::Tool {
                 lines,
                 status_label,
@@ -1001,7 +1610,7 @@ fn draw_blocks(
             }
         }
     }
-    if streaming && entry.role == MessageRole::Assistant {
+    if streaming && matches!(entry.kind, EntryKind::Message(MessageRole::Assistant)) {
         // A caret where the reply will continue.
         let height = ui.text_style_height(&egui::TextStyle::Body);
         let (rect, _) = ui.allocate_exact_size(vec2(CARET_WIDTH, height), Sense::hover());
@@ -1488,7 +2097,11 @@ fn activity_ui(
                     | TranscriptBlock::Plain(_)
                     | TranscriptBlock::Notice(_)
                     | TranscriptBlock::Image { .. }
-                    | TranscriptBlock::Activity(_) => {}
+                    | TranscriptBlock::Activity(_)
+                    // Never folded into a group (`activity::folds`), so a
+                    // group cannot hold one.
+                    | TranscriptBlock::Question { .. }
+                    | TranscriptBlock::QuestionSettled { .. } => {}
                     TranscriptBlock::Diff(diff) => {
                         diff_ui(ui, id.with(index), entry, diff, palette, actions);
                     }
@@ -1513,7 +2126,9 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
                     | TranscriptBlock::Tool { .. }
                     | TranscriptBlock::Thinking(_)
                     | TranscriptBlock::Image { .. }
-                    | TranscriptBlock::Activity(_) => None,
+                    | TranscriptBlock::Activity(_)
+                    | TranscriptBlock::Question { .. }
+                    | TranscriptBlock::QuestionSettled { .. } => None,
                 }));
             }
             TranscriptBlock::Markdown(_)
@@ -1522,7 +2137,9 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
             | TranscriptBlock::Notice(_)
             | TranscriptBlock::Tool { .. }
             | TranscriptBlock::Thinking(_)
-            | TranscriptBlock::Image { .. } => {}
+            | TranscriptBlock::Image { .. }
+            | TranscriptBlock::Question { .. }
+            | TranscriptBlock::QuestionSettled { .. } => {}
         }
     }
     diffs
@@ -1572,7 +2189,9 @@ fn thinking_only(group: &ActivityGroup) -> Option<Vec<&[StyledLine]>> {
             | TranscriptBlock::Tool { .. }
             | TranscriptBlock::Image { .. }
             | TranscriptBlock::Activity(_)
-            | TranscriptBlock::Diff(_) => None,
+            | TranscriptBlock::Diff(_)
+            | TranscriptBlock::Question { .. }
+            | TranscriptBlock::QuestionSettled { .. } => None,
         })
         .collect()
 }

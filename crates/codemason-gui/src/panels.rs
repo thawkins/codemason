@@ -13,6 +13,8 @@
 //! - [`context`] is the context-window breakdown ([`crate::dock::PaneId::Context`]).
 //! - [`research`] is the research and deck progress views, drawn above
 //!   the transcript while a `/research` run is going.
+//! - [`question_widget`] is the inline question widget a pending question is
+//!   drawn as inside the transcript (spec `userquestion`).
 //! - [`rows`] is the line list the side panels draw with.
 
 pub mod code_block;
@@ -25,6 +27,7 @@ pub mod mermaid;
 pub mod messages;
 pub mod profile;
 pub mod prompt;
+pub mod question_widget;
 pub mod queue;
 pub mod research;
 pub mod rows;

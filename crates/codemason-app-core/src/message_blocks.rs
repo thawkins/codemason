@@ -8,12 +8,20 @@
 //! [`crate::message_lines`] renders for them. Blocks carry meaning, not layout; how a block looks is
 //! the frontend's choice.
 //!
+//! [`TranscriptBlock::Question`] and [`TranscriptBlock::QuestionSettled`] are
+//! the two question blocks a frontend appends to a session's transcript rather
+//! than splits out of a message (spec `userquestion`): the first is an
+//! interactive widget for a pending question, the second the non-interactive
+//! record that replaces it once it settles.
+//!
 //! Every text a block carries is passed through `sanitize_terminal` first
 //! (SEC-080), as the line renderer does.
 //!
 //! Depends on `codemason-types` (messages, `sanitize_terminal`),
 //! `pulldown-cmark` (finding code blocks) and [`crate::message_lines`]
-//! (tool-call and notice lines).
+//! (tool-call and notice lines). The question blocks read
+//! [`crate::app::QuestionRequest`] and [`crate::app::SettledQuestion`]; `app`
+//! does not depend on this module, so the reference is one-way.
 
 use std::collections::HashMap;
 use std::hash::BuildHasher;
@@ -85,6 +93,52 @@ pub enum TranscriptBlock {
         /// Where the image is stored.
         path: PathBuf,
     },
+    /// A pending question, drawn as an interactive widget inside the
+    /// transcript of the session that asked it (spec `userquestion` FR-001,
+    /// FR-002).
+    ///
+    /// The block is a snapshot of what to draw, not the pending entry itself:
+    /// the entry's draft, selection and answer-delay stamp belong to the
+    /// session's question list (FR-003), while the widget only needs to know
+    /// what was asked and how it may be answered.
+    Question {
+        /// The request id an answer must carry back to the agent.
+        request_id: String,
+        /// The question text as the agent asked it.
+        question: String,
+        /// One row per option, empty for a free-text question.
+        options: Vec<String>,
+        /// The resolved default option's index, the one it starts on and a
+        /// timeout answers with (FR-024); `None` when there are no options.
+        default_index: Option<usize>,
+        /// Absolute wall-clock deadline (Unix milliseconds) at which the
+        /// question settles on its own; `None` when the request carried no
+        /// deadline. Every question arriving through
+        /// [`App::handle_event`](crate::app::App::handle_event) is timed (spec
+        /// `userquestion` FR-019, FR-031).
+        expire_at_ms: Option<u64>,
+        /// Whether the typed answer is a credential, to be masked rather than
+        /// painted in clear text (FR-021).
+        secret: bool,
+    },
+    /// A question that is no longer pending, drawn as a non-interactive
+    /// settled record naming what was asked, the answer that was sent and how
+    /// it ended (spec `userquestion` FR-005).
+    QuestionSettled {
+        /// The request id that settled, so a renderer holding a stale request
+        /// can find the record that replaced it (FR-030).
+        request_id: String,
+        /// The question text as the agent asked it.
+        question: String,
+        /// The answer that was published. Empty for a secret question, whose
+        /// text is deliberately not recorded (FR-021).
+        response: String,
+        /// How the question ended.
+        outcome: crate::app::QuestionOutcome,
+        /// Whether the answer was a credential, so only the fact that the
+        /// question was answered is shown (FR-021).
+        secret: bool,
+    },
 }
 
 impl TranscriptBlock {
@@ -119,8 +173,95 @@ impl TranscriptBlock {
                 }
                 text
             }
+            Self::Question {
+                question, options, ..
+            } => question_lines(question, options),
+            Self::QuestionSettled {
+                question,
+                response,
+                outcome,
+                secret,
+                ..
+            } => {
+                let answer = if *secret {
+                    "(secret answer, not shown)"
+                } else {
+                    response.as_str()
+                };
+                format!("{question}\nAnswer: {answer}\n{}", outcome.label())
+            }
         }
     }
+
+    /// The pending-question block for `request`, for a frontend to draw as an
+    /// interactive widget (spec `userquestion` FR-002).
+    ///
+    /// The request's text and options are sanitised like every other block's
+    /// text (SEC-080), and the default is the request's *resolved* default, so
+    /// the marker the widget shows and the answer a timeout sends cannot
+    /// disagree (FR-024).
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the question the agent published.
+    ///
+    /// # Returns
+    ///
+    /// A [`TranscriptBlock::Question`] snapshot of it.
+    #[must_use]
+    pub fn question(request: &crate::app::QuestionRequest) -> Self {
+        let options: Vec<String> = request
+            .options
+            .iter()
+            .map(|option| sanitize_terminal(option).into_owned())
+            .collect();
+        let default_index = (!options.is_empty()).then(|| request.resolved_default_index());
+        Self::Question {
+            request_id: request.id.clone(),
+            question: sanitize_terminal(&request.question).into_owned(),
+            options,
+            default_index,
+            expire_at_ms: request.expire_at_ms,
+            secret: request.secret,
+        }
+    }
+
+    /// The settled-record block for `record`, to replace a question that is no
+    /// longer pending (spec `userquestion` FR-005).
+    ///
+    /// # Arguments
+    ///
+    /// * `record` - the settled record its session kept.
+    ///
+    /// # Returns
+    ///
+    /// A [`TranscriptBlock::QuestionSettled`] snapshot of it. A secret
+    /// answer's text is carried as the record holds it - empty - so nothing
+    /// here can put a password in the transcript (FR-021).
+    #[must_use]
+    pub fn question_settled(record: &crate::app::SettledQuestion) -> Self {
+        Self::QuestionSettled {
+            request_id: record.request_id.clone(),
+            question: sanitize_terminal(&record.question).into_owned(),
+            response: sanitize_terminal(&record.response).into_owned(),
+            outcome: record.outcome,
+            secret: record.secret,
+        }
+    }
+}
+
+/// A pending question's text: the question, then its options one per line.
+///
+/// The default marker is not part of the text, so a copy of the block reads as
+/// the question the agent asked rather than as the widget's decoration.
+fn question_lines(question: &str, options: &[String]) -> String {
+    let mut text = question.to_string();
+    for option in options {
+        text.push('\n');
+        text.push_str("  ");
+        text.push_str(option);
+    }
+    text
 }
 
 /// Split `msg` into blocks, one or more per part, in part order.

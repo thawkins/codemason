@@ -97,6 +97,28 @@ pub fn make_app() -> App {
     )
 }
 
+/// Past this, the pending question's answer delay has elapsed, so its widget's
+/// controls can answer it (spec `userquestion` FR-018).
+#[allow(dead_code)]
+pub const PAST_ANSWER_DELAY: std::time::Duration = std::time::Duration::from_millis(1_000);
+
+/// Draw the pending questions once so app-core stamps each one's first-shown
+/// instant, then move the frozen test clock past
+/// [`codemason_app_core::app::QUESTION_ANSWER_DELAY`] and draw again, so the
+/// widgets' controls become usable.
+///
+/// Draw `view` (with the app) once before calling this: the stamp is written by
+/// the frame that first draws the widget, and this helper needs a frame of its
+/// own to move the clock. Nothing sleeps.
+///
+/// # Arguments
+///
+/// * `app` - the application the widgets are drawn for.
+#[allow(dead_code)]
+pub fn let_answer_delay_elapse(app: &mut App) {
+    app.advance_permission_clock_for_tests(PAST_ANSWER_DELAY);
+}
+
 /// Makes `root` a permitted session root for `app`, as a `dirs.allowed_roots`
 /// entry would, by injecting a config into the processor's cache.
 ///

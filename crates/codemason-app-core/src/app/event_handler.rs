@@ -15,8 +15,8 @@ use codemason_telemetry::counters as telemetry_counters;
 // State types from app/state.rs
 use crate::app::state::{
     App, BgTaskView, LlmRequestStat, LogLevel, ModelDownloadState, ModelLoadingState,
-    OutputViewLineCache, OutputViewState, OutputViewTarget, PlanApprovalState, ProviderSetupStep,
-    QuestionRequest, ResearchViewState, RollbackOfferState, TeamSection,
+    OutputViewLineCache, OutputViewState, OutputViewTarget, PendingQuestion, PlanApprovalState,
+    ProviderSetupStep, QuestionRequest, ResearchViewState, RollbackOfferState, TeamSection,
 };
 
 // Helpers
@@ -29,9 +29,15 @@ use crate::text_utils::truncate_str;
 /// message window (used by the `TeammateFailed` event handler).
 const ERROR_PREVIEW_CHARS: usize = 200;
 
-/// Seconds a multiple-choice question dialog waits for a user answer before
-/// auto-answering with its default option. Only applies to timed questions
-/// (those with options); free-text and askpass prompts are never auto-timed.
+/// Seconds a question waits for a user answer before it settles itself.
+///
+/// **Every** question that reaches a frontend is given this deadline by
+/// [`App::on_question_requested`], whatever it can be answered with: an option
+/// question then answers its resolved default (FR-014) and a free-text or
+/// askpass one has no default to fall back on, so it publishes the dismissal
+/// marker instead and its waiting call returns (FR-028). The rule is stated
+/// once, here and on
+/// [`QuestionRequest::expire_at_ms`](crate::app::QuestionRequest::expire_at_ms).
 pub(super) const QUESTION_TIMEOUT_SECS: u64 = 120;
 
 /// First-line prefix of every research progress message, as emitted by
@@ -314,9 +320,10 @@ impl App {
             Event::QuestionAnswered {
                 ref session_id,
                 ref request_id,
+                ref response,
                 ..
             } if self.is_current_session(session_id) => {
-                self.on_question_answered(request_id);
+                self.on_question_answered(request_id, response);
             }
             Event::AgentSwitched {
                 ref session_id,
@@ -1504,12 +1511,7 @@ impl App {
     ) {
         // Allow questions from any session (including sub-agents) to be displayed
         // since they require user interaction to proceed.
-        if self
-            .session
-            .question_queue
-            .iter()
-            .any(|r| r.id == *request_id)
-        {
+        if self.session.questions.iter().any(|q| q.id() == request_id) {
             tracing::warn!(
                 request_id = %request_id,
                 "Duplicate QuestionRequested ignored"
@@ -1520,21 +1522,35 @@ impl App {
                 request_id = %request_id,
                 "TUI received QuestionRequested, showing dialog"
             );
+            // Every arriving question is timed, whatever it can be answered
+            // with (spec `userquestion` FR-019, FR-031): the sweep then gives an
+            // option question its default and a free-text or askpass one the
+            // dismissal marker, so no waiting tool call can block forever
+            // (FR-014, FR-028).
             let expire_at_ms = crate::text_utils::now_unix_ms() + QUESTION_TIMEOUT_SECS * 1000;
-            self.session.question_queue.push_back(QuestionRequest {
-                id: request_id.to_string(),
-                session_id: session_id.to_string(),
-                question: question.to_string(),
-                options: options.to_vec(),
-                default_index,
-                expire_at_ms: Some(expire_at_ms),
-                secret,
-            });
-            // The typed answer and highlight are reset only when this
-            // question becomes the front: one queued behind the
-            // question being answered leaves them alone.
-            self.note_question_front();
-            self.status = "awaiting question".to_string();
+            self.session
+                .questions
+                .push(PendingQuestion::new(QuestionRequest {
+                    id: request_id.to_string(),
+                    session_id: session_id.to_string(),
+                    question: question.to_string(),
+                    options: options.to_vec(),
+                    default_index,
+                    expire_at_ms: Some(expire_at_ms),
+                    secret,
+                }));
+            // Each question owns its draft, selection and answer-delay stamp,
+            // so nothing has to be reset when another arrives. The answer delay
+            // starts when a frontend first draws the widget
+            // (`App::note_question_shown`), not on arrival: a question that sat
+            // behind another must stay unanswerable for its own first delay.
+            //
+            // The status line is deliberately left alone (spec `userquestion`
+            // FR-016, NFR-003): a question is not an input lock and does not
+            // own the window, so it must not replace the working status. The
+            // signal that the user owes an answer is the sidebar row's
+            // `Attention::Waiting`, which `SessionView::attention` derives
+            // from the pending list.
             self.push_log_no_agent(LogLevel::Warn, format!("question requested: {}", question));
         }
     }
@@ -1563,18 +1579,19 @@ impl App {
     }
 
     /// Handle [`Event::QuestionAnswered`] for the focused session.
-    fn on_question_answered(&mut self, request_id: &str) {
-        // A question answered in this App already left the queue,
-        // so its echo removes nothing and changes nothing else (it
-        // never clears the answer being typed to the next one).
-        let before = self.session.question_queue.len();
-        self.session.question_queue.retain(|r| r.id != *request_id);
-        if self.session.question_queue.len() != before {
-            self.note_question_front();
-            if self.session.question_queue.is_empty() {
-                self.set_status_working("processing");
-            }
-        }
+    ///
+    /// An answer this window sent already removed the question and published
+    /// the event, so its echo finds nothing pending and changes nothing (it
+    /// never clears the draft being typed to the next question). An answer that
+    /// arrived from another surface settles the question here without
+    /// publishing a second one, and keeps a settled record (FR-012).
+    ///
+    /// # Arguments
+    ///
+    /// * `request_id` - the question the event names.
+    /// * `response` - the answer that was published for it.
+    fn on_question_answered(&mut self, request_id: &str, response: &str) {
+        self.settle_externally_answered_question(request_id, response.to_string());
     }
 
     /// Handle [`Event::AgentSwitched`] for the focused session.

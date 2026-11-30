@@ -206,8 +206,10 @@ impl PromptInput {
     /// The focus to pass to [`crate::keys::KeyRouter::route`]:
     /// [`Focus::Prompt`] while the prompt is focused and editable,
     /// [`Focus::Modal`] while an app-core modal locks it or the sessions
-    /// sidebar has the keyboard, [`Focus::Widget`]
-    /// while another text field has the keyboard, else [`Focus::Elsewhere`].
+    /// sidebar has the keyboard, [`Focus::QuestionWidget`] while one of an
+    /// inline question widget's controls has the keyboard (FR-023),
+    /// [`Focus::Widget`] while another text field has the keyboard, else
+    /// [`Focus::Elsewhere`].
     pub fn prepare(&mut self, ctx: &egui::Context, app: &mut App) -> Focus {
         if !self.deferred.is_empty() {
             let deferred = std::mem::take(&mut self.deferred);
@@ -272,13 +274,28 @@ impl PromptInput {
             if self.composer.is_composing() {
                 self.composer = Composer::new();
             }
-            return if other_focused {
-                Focus::Widget {
+            // A text field that is not the prompt - an inline question
+            // widget's answer field, say - owns its own typing, and with it its
+            // IME composition: the Enter that confirms a composed word belongs
+            // to the input method, so it must not also reach the control that
+            // holds the focus. The field composer removes the keys the IME owns
+            // for exactly that reason, and it must run here as well as under a
+            // modal, or a composition's Enter would answer the question
+            // mid-word (spec `userquestion` FR-023, FR-027).
+            self.compose_for_field(ctx, other_focused);
+            // A focused control of an inline question widget is a widget that
+            // owns its own keys, so the router must not forward `Tab`,
+            // `Shift+Tab`, `Enter` or `Space` to the App: they move and activate
+            // that control, and forwarding them would also cycle agents and send
+            // the prompt's draft (spec `userquestion` FR-023, TC-012). Anywhere
+            // else in the widget the prompt still takes typed text, as it does
+            // from a focused button (see `types_into_prompt` above).
+            if other_focused || crate::panels::question_widget::holds_keyboard(ctx).is_some() {
+                return Focus::Widget {
                     has_selection: focused_has_selection(ctx),
-                }
-            } else {
-                Focus::Elsewhere
-            };
+                };
+            }
+            return Focus::Elsewhere;
         }
         let composer = &mut self.composer;
         let deferred = &mut self.deferred;

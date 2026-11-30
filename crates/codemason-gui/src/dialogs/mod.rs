@@ -25,7 +25,7 @@
 //! [`locks_prompt`]), so the key router gets [`crate::keys::Focus::Modal`]
 //! from the prompt: every press goes to the App as in the TUI and egui never
 //! sees it, except the typing and editing keys of a dialog's own text field
-//! (the model filter, the question's answer). [`prepare`] runs before the
+//! (the model filter). [`prepare`] runs before the
 //! router for the dialogs that need it (the model picker's filtered list,
 //! the provider and properties fields' paste, the run-cost banner's dismiss
 //! rule). A closing dialog gives egui's keyboard focus back to the prompt,
@@ -53,7 +53,6 @@ pub mod pickers;
 pub mod progress;
 pub mod properties;
 pub mod provider;
-pub mod question;
 pub mod router;
 pub mod session_menu;
 pub mod shortcuts;
@@ -109,8 +108,6 @@ pub enum ActiveDialog {
     PluginsList,
     /// The `/loop` setup dialog (`App::loop_setup`).
     LoopSetup,
-    /// The agent's front question (`session.question_queue`).
-    Question,
     /// The front permission request (`session.permission_queue`).
     Permission,
     /// The single-button notice (`App::notice_open`).
@@ -227,9 +224,6 @@ pub fn active(app: &App) -> Option<ActiveDialog> {
     if app.loop_setup.is_some() {
         return Some(ActiveDialog::LoopSetup);
     }
-    if !app.session.question_queue.is_empty() {
-        return Some(ActiveDialog::Question);
-    }
     if !app.session.permission_queue.is_empty() {
         return Some(ActiveDialog::Permission);
     }
@@ -325,9 +319,8 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     }
     let was_open = ctx.data(|d| d.get_temp::<bool>(open_id())).unwrap_or(false);
     let unfocused = ctx.memory(|m| {
-        m.focused().is_none_or(|id| {
-            id == model_picker::filter_field_id() || id == question::answer_field_id()
-        })
+        m.focused()
+            .is_none_or(|id| id == model_picker::filter_field_id())
     });
     if dialog.is_none() && was_open && unfocused {
         // A closed dialog gives the keyboard back to the prompt, where the
@@ -359,7 +352,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::McpDiscover) => lists::show_mcp_discover(ctx, app),
         Some(ActiveDialog::PluginsList) => lists::show_plugins_list(ctx, app),
         Some(ActiveDialog::LoopSetup) => loop_setup::show(ctx, app),
-        Some(ActiveDialog::Question) => question::show(ctx, app),
         Some(ActiveDialog::Permission) => permission::show(ctx, app),
         Some(ActiveDialog::Notice) => confirm::show_notice(ctx, app),
         Some(ActiveDialog::DbPrune) => confirm::show_db_prune(ctx, app),
@@ -415,7 +407,6 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::PluginsList
             | ActiveDialog::OutputView
             | ActiveDialog::Shortcuts
-            | ActiveDialog::Question
             | ActiveDialog::Permission
             | ActiveDialog::Notice
             | ActiveDialog::DbPrune

@@ -25,7 +25,7 @@ use codemason_app_core::app::{
     McpDiscoverState, MemoryViewState, ModelPickerEntry, OutputViewLineCache, OutputViewState,
     OutputViewTarget, PendingForceCleanup, PendingMemoryDelete, PendingRowAction,
     PlanApprovalState, PluginStoreBrowser, PluginsListState, ProviderSetupStep, ProviderSource,
-    QuestionRequest, ROW_ACTION_CONFIRM_NO, RollbackOfferState, RowAction,
+    ROW_ACTION_CONFIRM_NO, RollbackOfferState, RowAction,
 };
 use codemason_app_core::geometry::Area;
 use codemason_app_core::log_channel::tui_log_channel;
@@ -52,7 +52,6 @@ use codemason_gui::dialogs::permission::PERMISSION_TITLE;
 use codemason_gui::dialogs::pickers::{CONFIG_SAVES_TITLE, HISTORY_TITLE, THEME_TITLE};
 use codemason_gui::dialogs::properties::properties_title;
 use codemason_gui::dialogs::provider::SELECT_PROVIDER_TITLE;
-use codemason_gui::dialogs::question::QUESTION_TITLE;
 use codemason_gui::dialogs::router::ROUTER_TITLE;
 use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::dialogs::shortcuts::SHORTCUTS_TITLE;
@@ -123,7 +122,6 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::McpDiscover => row(Surface::Dialog, open_mcp_discover),
         ActiveDialog::PluginsList => row(Surface::Dialog, open_plugins_list),
         ActiveDialog::LoopSetup => row(Surface::Dialog, open_loop_setup),
-        ActiveDialog::Question => row(Surface::Dialog, open_question),
         ActiveDialog::Permission => row(Surface::Dialog, open_permission),
         ActiveDialog::Notice => row(Surface::Dialog, open_notice),
         ActiveDialog::DbPrune => row(Surface::Dialog, open_db_prune),
@@ -165,7 +163,6 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::McpDiscover,
     ActiveDialog::PluginsList,
     ActiveDialog::LoopSetup,
-    ActiveDialog::Question,
     ActiveDialog::Permission,
     ActiveDialog::Notice,
     ActiveDialog::DbPrune,
@@ -444,20 +441,6 @@ fn open_plugins_list(app: &mut App) -> String {
 fn open_loop_setup(app: &mut App) -> String {
     codemason_app_core::app::open_loop_setup(app);
     LOOP_TITLE.to_string()
-}
-
-/// The agent's front question.
-fn open_question(app: &mut App) -> String {
-    app.session.question_queue.push_back(QuestionRequest {
-        id: "q-sweep".to_string(),
-        session_id: SESSION.to_string(),
-        question: "Which colour?".to_string(),
-        options: vec!["red".to_string(), "green".to_string()],
-        default_index: Some(0),
-        expire_at_ms: None,
-        secret: false,
-    });
-    QUESTION_TITLE.to_string()
 }
 
 /// The front permission request.

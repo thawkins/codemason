@@ -50,6 +50,16 @@ duplicates or omissions (checked by script against the struct).
   `shell_cwd`.
 - **S4 Attention (4):** `permission_queue`, `question_queue`,
   `pending_question_input`, `question_selected_index`.
+  Updated by spec `userquestion`: the three question fields are retired, not
+  carried into `SessionView` as written. `question_queue` becomes
+  `questions: Vec<PendingQuestion>` (one self-contained entry per request,
+  carrying its own draft, selection, first-shown instant and deadline), the
+  shared `pending_question_input` and `question_selected_index` slots are
+  deleted (per-question UI state lives in egui temporary memory keyed by
+  `(session_id, request_id)`), and `settled_questions` is added beside them
+  for the look-back records. That keeps the S4 intent - all attention state
+  per session - while removing the single-front design that made the shared
+  slots necessary. `permission_queue` is unchanged.
 - **S5 Usage and context (13):** `token_usage`, `llm_request_stats`,
   `last_input_tokens`, `stream_in_bytes`, `stream_out_bytes`,
   `security_verdicts`, `router_current_tier`, `router_current_model`,

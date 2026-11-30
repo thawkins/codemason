@@ -39,7 +39,7 @@ fn harness(app: App) -> Harness<'static, State> {
         .build_ui_state(
             |ui, state: &mut State| {
                 let palette = palette_for(&state.app, ui.ctx());
-                state.view.show(ui, &state.app, &palette);
+                state.view.show(ui, &mut state.app, &palette);
             },
             State {
                 app,
@@ -701,7 +701,7 @@ async fn test_output_view_code_block_insert_reaches_the_prompt() {
         .build_ui_state(
             |ui, state: &mut State| {
                 let palette = palette_for(&state.app, ui.ctx());
-                state.view.show(ui, &state.app, &palette);
+                state.view.show(ui, &mut state.app, &palette);
                 state.view.apply_actions(ui.ctx(), &mut state.app);
             },
             State {

@@ -32,8 +32,8 @@ use codemason_agent::team::{SwarmState, TeamConfig, TeamMember};
 
 use super::state::{
     ContextPartitionSnapshot, InputRenderCache, LlmRequestStat, MessageLineGroup,
-    PendingForceCleanup, PlanApprovalState, QuestionRequest, QueuedInput, RoleMode,
-    RollbackOfferState, SpecImplState,
+    PendingForceCleanup, PendingQuestion, PlanApprovalState, QueuedInput, RoleMode,
+    RollbackOfferState, SETTLED_QUESTIONS_MAX, SettledQuestion, SpecImplState,
 };
 
 /// State owned by one open session.
@@ -235,15 +235,23 @@ pub struct SessionView {
     /// The front permission request's id and when it became the front, for
     /// the answer guard (`App::permission_answerable`).
     pub permission_front: Option<(String, std::time::Instant)>,
-    /// Queue of pending direct question requests awaiting user answers.
-    pub question_queue: VecDeque<QuestionRequest>,
-    /// The front question's id and when it became the front, for the answer
-    /// guard (`App::question_answerable`).
-    pub question_front: Option<(String, std::time::Instant)>,
-    /// Text typed by the user in response to the active question dialog.
-    pub pending_question_input: String,
-    /// Selected index for multiple-choice question dialogs.
-    pub question_selected_index: usize,
+    /// Pending questions awaiting the user's answer, each carrying its own
+    /// draft, selection and answer-delay stamp (spec `userquestion` FR-003).
+    ///
+    /// Replaces the former session-wide `question_queue`, `question_front`,
+    /// `pending_question_input` and `question_selected_index` slots: nothing is
+    /// designated "the front", so no question reads another's answer state
+    /// (FR-031).
+    pub questions: Vec<PendingQuestion>,
+    /// Questions that are no longer pending, oldest first, so each one's
+    /// settled record stays readable in this session's transcript (spec
+    /// `userquestion` FR-005).
+    ///
+    /// Capped at [`SETTLED_QUESTIONS_MAX`] by [`SessionView::settle_question`]:
+    /// a settled record is a look-back card, not history, so the oldest record
+    /// is dropped once the cap is reached. A request that is no longer pending
+    /// is drawn from here instead of as a widget (FR-030).
+    pub settled_questions: Vec<SettledQuestion>,
     // ---- S5: usage, context snapshot and TODO cache ----
     /// Cumulative (input, output) token counts.
     pub token_usage: (u64, u64),
@@ -456,10 +464,8 @@ impl SessionView {
             autopilot_continued_this_wake: false,
             permission_queue: VecDeque::new(),
             permission_front: None,
-            question_front: None,
-            question_queue: VecDeque::new(),
-            pending_question_input: String::new(),
-            question_selected_index: 0,
+            questions: Vec::new(),
+            settled_questions: Vec::new(),
             token_usage: (0, 0),
             llm_request_stats: Vec::new(),
             last_input_tokens: 0,
@@ -504,12 +510,12 @@ impl SessionView {
     /// # Returns
     ///
     /// [`Attention::Waiting`] while a permission request or question is
-    /// queued, otherwise [`Attention::Running`] while a turn runs, otherwise
+    /// pending, otherwise [`Attention::Running`] while a turn runs, otherwise
     /// [`Attention::Error`] when a background run failed unseen, otherwise
     /// [`Attention::Unread`] when a background run finished unseen, otherwise
     /// [`Attention::Idle`].
     pub fn attention(&self) -> Attention {
-        if !self.permission_queue.is_empty() || !self.question_queue.is_empty() {
+        if !self.permission_queue.is_empty() || !self.questions.is_empty() {
             Attention::Waiting
         } else if self.is_processing {
             Attention::Running
@@ -520,6 +526,52 @@ impl SessionView {
         } else {
             Attention::Idle
         }
+    }
+
+    /// Record that a question of this session has settled, so its transcript
+    /// block can be drawn from the settled record instead of as a widget
+    /// (spec `userquestion` FR-005, FR-030).
+    ///
+    /// The record is appended after any earlier ones (so records read in the
+    /// order the questions settled) and the list is trimmed to its newest
+    /// [`SETTLED_QUESTIONS_MAX`] entries, dropping the oldest first. A record
+    /// for a `request_id` already present is not added twice, so an answer and
+    /// its late echo cannot produce a duplicate card.
+    ///
+    /// # Arguments
+    ///
+    /// * `record` - the settled record built by
+    ///   [`SettledQuestion::new`](super::state::SettledQuestion::new).
+    pub fn settle_question(&mut self, record: SettledQuestion) {
+        if self
+            .settled_questions
+            .iter()
+            .any(|r| r.request_id == record.request_id)
+        {
+            return;
+        }
+        self.settled_questions.push(record);
+        if self.settled_questions.len() > SETTLED_QUESTIONS_MAX {
+            let excess = self.settled_questions.len() - SETTLED_QUESTIONS_MAX;
+            self.settled_questions.drain(..excess);
+        }
+    }
+
+    /// The settled record kept for `request_id`, if this session has one.
+    ///
+    /// # Arguments
+    ///
+    /// * `request_id` - the request whose record is wanted.
+    ///
+    /// # Returns
+    ///
+    /// The record that replaced the widget, so a renderer holding a stale
+    /// pending request can draw it rather than a widget (FR-030).
+    #[must_use]
+    pub fn settled_question(&self, request_id: &str) -> Option<&SettledQuestion> {
+        self.settled_questions
+            .iter()
+            .find(|r| r.request_id == request_id)
     }
 }
 
@@ -544,7 +596,8 @@ impl std::fmt::Debug for SessionView {
             .field("active_spec", &self.active_spec)
             .field("autopilot_enabled", &self.autopilot_enabled)
             .field("permission_queue", &self.permission_queue.len())
-            .field("question_queue", &self.question_queue.len())
+            .field("questions", &self.questions.len())
+            .field("settled_questions", &self.settled_questions.len())
             .field("token_usage", &self.token_usage)
             .field("last_input_tokens", &self.last_input_tokens)
             .field("selected_model", &self.selected_model)

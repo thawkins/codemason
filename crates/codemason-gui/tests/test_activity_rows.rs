@@ -29,7 +29,7 @@ fn harness(app: App) -> Harness<'static, State> {
         .build_ui_state(
             |ui, state: &mut State| {
                 let palette = palette_for(&state.app, ui.ctx());
-                state.view.show(ui, &state.app, &palette);
+                state.view.show(ui, &mut state.app, &palette);
             },
             State {
                 app,

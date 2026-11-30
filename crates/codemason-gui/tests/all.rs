@@ -176,6 +176,34 @@ mod test_panels;
 mod test_prompt;
 #[path = "test_provider_dialog_masking_gui.rs"]
 mod test_provider_dialog_masking_gui;
+#[path = "test_question_answer_delay.rs"]
+mod test_question_answer_delay;
+#[path = "test_question_answer_route.rs"]
+mod test_question_answer_route;
+#[path = "test_question_confinement.rs"]
+mod test_question_confinement;
+#[path = "test_question_double_click.rs"]
+mod test_question_double_click;
+#[path = "test_question_expiry_render.rs"]
+mod test_question_expiry_render;
+#[path = "test_question_keyboard.rs"]
+mod test_question_keyboard;
+#[path = "test_question_no_panic.rs"]
+mod test_question_no_panic;
+#[path = "test_question_recommended_default.rs"]
+mod test_question_recommended_default;
+#[path = "test_question_render_cost.rs"]
+mod test_question_render_cost;
+#[path = "test_question_scroll.rs"]
+mod test_question_scroll;
+#[path = "test_question_secret_answer.rs"]
+mod test_question_secret_answer;
+#[path = "test_question_settled.rs"]
+mod test_question_settled;
+#[path = "test_question_transcript.rs"]
+mod test_question_transcript;
+#[path = "test_question_widget.rs"]
+mod test_question_widget;
 #[path = "test_research.rs"]
 mod test_research;
 #[path = "test_ribbon_overflow_gui.rs"]

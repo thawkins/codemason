@@ -1102,7 +1102,10 @@ async fn event_memory_events_mark_cache_dirty() {
 }
 
 #[tokio::test]
-async fn event_permission_and_question_queue_push() {
+async fn event_permission_and_question_requests_are_recorded() {
+    // The retired `question_queue` slot is gone (spec `userquestion` FR-001):
+    // a `QuestionRequested` is recorded in the session's pending list, which
+    // is what the transcript's widget reads.
     let mut app = app_with_session("sess-1");
     app.handle_event(Event::PermissionRequested {
         session_id: "sess-1".to_string(),
@@ -1124,7 +1127,7 @@ async fn event_permission_and_question_queue_push() {
         default_index: Some(0),
     })
     .await;
-    assert_eq!(app.session.question_queue.len(), 1);
+    assert_eq!(app.session.questions.len(), 1);
 }
 
 #[tokio::test]

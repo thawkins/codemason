@@ -15,7 +15,10 @@ read environment variables.
 ## AskUserQuestion
 
 Ask the user a question and wait for the typed response. With `options` the
-user picks from a multiple-choice dialog; otherwise they type free text.
+user picks from a multiple-choice list; otherwise they type free text. The
+question is drawn as a card in the transcript of the session that asked it,
+so it does not block the window, and a timed question settles on its default
+(an option question) or as a dismissal (a free-text one) after 120 seconds.
 
 **Arguments**
 
@@ -23,7 +26,7 @@ user picks from a multiple-choice dialog; otherwise they type free text.
 |----------|------|----------|-------------|---------------|
 | `question` | string | yes | The prompt shown to the user | `"Which build profile?"` |
 | `options` | array | no | Fixed choices; the returned value will be one of these strings | `["Debug","Release","Check only"]` |
-| `default` | string | no | Option pre-selected in the dialog and used if the question times out; must match one of `options`. When absent, an option marked "recommended" is used, otherwise the first option | `"Debug"` |
+| `default` | string | no | Option pre-selected in the card and used if the question times out; must match one of `options`. When absent, an option marked "recommended" is used, otherwise the first option | `"Debug"` |
 
 **Example:**
 ```text

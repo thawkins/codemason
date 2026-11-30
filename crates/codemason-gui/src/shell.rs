@@ -1465,7 +1465,16 @@ fn messages_body(ui: &mut egui::Ui, app: &mut App, messages: &mut MessagesView, 
     if crate::panels::empty_state::is_empty_session(app) {
         crate::panels::empty_state::empty_state_ui(ui, app, palette);
     }
-    let transcript = messages.show(ui, app, palette);
+    // The focused session's pending questions are drawn in the transcript as
+    // inline widgets (spec `userquestion` FR-001): the transcript is the one
+    // surface for a pending question, so no window-modal dialog draws it.
+    //
+    // Drawing one is what starts its answer delay, so every pending question is
+    // stamped now and gated on its own delay from this frame (FR-018). The
+    // stamp is taken before the transcript borrows the list.
+    let answerable = app.note_questions_shown();
+    let transcript =
+        messages.show_with_questions(ui, app, palette, &app.session.questions, &answerable);
     messages.apply_actions(ui.ctx(), app);
     dialogs::context_menu::set_transcript_area(
         ui.ctx(),

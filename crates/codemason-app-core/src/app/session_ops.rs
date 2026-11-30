@@ -28,9 +28,10 @@ use codemason_tools_core::{Tool, ToolContext};
 use crate::app::state::{
     App, ConnectorCatalogueInstallResult, ContextAction, ContextItem, ContextItems,
     ContextMenuState, ContextPartitionSnapshot, FileMenuEntry, FileMenuState, LlmRequestStat,
-    LlmStatsSummary, LogEntry, LogLevel, PluginStoreBrowser, PluginStoreInstallResult,
-    ProviderSetupStep, QueuedInput, SelectionPane, StorePane, atomic_config_update, is_image_path,
-    percent_decode_path, save_clipboard_image_to_temp,
+    LlmStatsSummary, LogEntry, LogLevel, PendingQuestion, PluginStoreBrowser,
+    PluginStoreInstallResult, ProviderSetupStep, QuestionOutcome, QueuedInput, SelectionPane,
+    SettledQuestion, StorePane, atomic_config_update, is_image_path, percent_decode_path,
+    save_clipboard_image_to_temp,
 };
 
 use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
@@ -44,10 +45,23 @@ use crate::app::helpers::{MentionSpan, short_id, short_session_id};
 /// request.
 pub const PERMISSION_ANSWER_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// How long a question must have been the front of the queue before Enter
-/// or Esc answers it (see `App::question_answerable`); the permission delay,
-/// for the same reason.
-pub const QUESTION_ANSWER_DELAY: std::time::Duration = PERMISSION_ANSWER_DELAY;
+/// The answer published when the user declines to answer a question (spec
+/// `userquestion` FR-011).
+///
+/// It matches the marker the `AskUserQuestion` tool and the research
+/// clarification path already treat as "declined", so a dismissal is
+/// recognisable by the waiting caller without a second event kind.
+pub const QUESTION_DISMISSED_MARKER: &str = "[User dismissed question]";
+
+/// Which session a pending question was found in, so its settled record goes
+/// back to the same one (spec `userquestion` FR-026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuestionOwner {
+    /// The focused session, `App::session`.
+    Focused,
+    /// The parked background session at this index.
+    Background(usize),
+}
 
 // Re-export status types from theme
 use crate::status::{StatusCategory, StatusMessage};
@@ -1235,9 +1249,9 @@ impl App {
     /// Freeze the clock the permission and question answer guards read (at
     /// the real now, on the first call) and move it forward by `by`, so tests
     /// can place a key press before or after [`PERMISSION_ANSWER_DELAY`]
-    /// (or [`QUESTION_ANSWER_DELAY`]), or past a timed question's deadline
-    /// (`App::poll_timers`), without sleeping. `Duration::ZERO` just freezes
-    /// it.
+    /// (or [`QUESTION_ANSWER_DELAY`](super::state::QUESTION_ANSWER_DELAY)), or
+    /// past a timed question's deadline (`App::poll_timers`), without sleeping.
+    /// `Duration::ZERO` just freezes it.
     ///
     /// # Arguments
     ///
@@ -1284,50 +1298,254 @@ impl App {
             })
     }
 
-    /// Record the front question as shown now, when it changed since the
-    /// last call, starting its answer delay ([`QUESTION_ANSWER_DELAY`]).
+    /// Note that the question `request_id`'s widget has been drawn, and report
+    /// whether its controls may answer it now (spec `userquestion` FR-018).
     ///
-    /// The typed answer and the highlight belong to the front question, so
-    /// they are reset here, when a new question becomes the front, and only
-    /// then: a question queued behind it or the late echo of an answer leaves
-    /// them alone. The highlight starts on the new question's default option.
+    /// The answer delay belongs to the question, not to the session: the first
+    /// stamp wins, so redrawing the widget every frame does not keep pushing
+    /// the delay out, and one question's delay never touches another's
+    /// (FR-003). A question no frontend has drawn yet is not answerable, so a
+    /// question that waited behind another starts its delay when it first
+    /// appears rather than when it arrived (FR-031).
     ///
-    /// Called when a question arrives, is answered or is removed, before a
-    /// key reaches the question dialog, and by a frontend when it draws it.
-    pub fn note_question_front(&mut self) {
-        let front = self
-            .session
-            .question_queue
-            .front()
-            .map(|r| (r.id.clone(), r.resolved_default_index()));
-        let noted = self.session.question_front.as_ref().map(|(id, _)| id);
-        if front.as_ref().map(|(id, _)| id) != noted {
-            let now = self.permission_now();
-            self.session.pending_question_input.clear();
-            self.session.question_selected_index = front.as_ref().map_or(0, |(_, i)| *i);
-            self.session.question_front = front.map(|(id, _)| (id, now));
-        }
-    }
-
-    /// Whether the front question may be answered now: it has been the
-    /// front for [`QUESTION_ANSWER_DELAY`], so a quick second Enter or Esc
-    /// cannot answer the question that replaced an answered one before the
-    /// user saw it.
+    /// Called by a frontend that draws the question.
+    ///
+    /// # Arguments
+    ///
+    /// * `request_id` - the question being drawn.
     ///
     /// # Returns
     ///
-    /// `true` when Enter or Esc would answer the front question.
-    pub fn question_answerable(&self) -> bool {
-        let Some(front) = self.session.question_queue.front() else {
-            return false;
-        };
+    /// `true` when that question's own answer delay has passed, `false` while
+    /// it has not started or is still running.
+    pub fn note_question_shown(&mut self, request_id: &str) -> bool {
         let now = self.permission_now();
         self.session
-            .question_front
-            .as_ref()
-            .is_some_and(|(id, since)| {
-                *id == front.id && now.saturating_duration_since(*since) >= QUESTION_ANSWER_DELAY
+            .questions
+            .iter_mut()
+            .find(|q| q.id() == request_id)
+            .is_some_and(|question| {
+                question.mark_shown(now);
+                question.answerable_at(now)
             })
+    }
+
+    /// Note that every pending question of the focused session has been drawn
+    /// this frame, and report for each of them whether its controls may answer
+    /// it now (spec `userquestion` FR-018).
+    ///
+    /// This is [`App::note_question_shown`] for a frontend that draws the whole
+    /// transcript: the inline widget is rendered inside the view, so the caller
+    /// cannot stamp one question at a time as it is drawn. The answers are
+    /// returned in the same order as [`SessionView::questions`], so a caller can
+    /// zip them with the questions it is about to draw and give each widget its
+    /// own gate. Only the focused session is stamped: a background session's
+    /// question is drawn nowhere, and its delay must start when its session is
+    /// first focused, not while it waits off-screen.
+    ///
+    /// # Returns
+    ///
+    /// One `bool` per pending question of the focused session, in list order:
+    /// `true` once that question's own answer delay has passed. Empty when no
+    /// question is pending.
+    #[must_use]
+    pub fn note_questions_shown(&mut self) -> Vec<bool> {
+        let now = self.permission_now();
+        self.session
+            .questions
+            .iter_mut()
+            .map(|question| {
+                question.mark_shown(now);
+                question.answerable_at(now)
+            })
+            .collect()
+    }
+
+    /// Answer the question `request_id` with `response`: the single path every
+    /// answer takes (spec `userquestion` FR-004).
+    ///
+    /// The request is located across the focused session and every parked
+    /// background session, so an answer for a session that is not focused is
+    /// published with **that request's own** `session_id` rather than the
+    /// focused session's (FR-026). The event is published before the entry
+    /// leaves its session's list: a frontend's bridge drops broadcast events
+    /// when it falls behind, and an answer that never returned would leave the
+    /// waiting `AskUserQuestion` call blocked.
+    ///
+    /// Answering twice is a no-op returning `false`, because the first answer
+    /// already removed the entry - a second click, key, countdown or surface
+    /// finds nothing to settle and publishes nothing (FR-007). The entry is
+    /// then replaced by a settled record in its own session, so its transcript
+    /// block stays readable.
+    ///
+    /// # Arguments
+    ///
+    /// * `request_id` - the question being answered.
+    /// * `response` - the answer text sent to the agent.
+    ///
+    /// # Returns
+    ///
+    /// `true` when this call published the answer, `false` when the request was
+    /// not pending anywhere (already answered, dismissed or expired).
+    pub fn answer_question(&mut self, request_id: &str, response: impl Into<String>) -> bool {
+        self.settle_pending_question(request_id, response.into(), QuestionOutcome::Answered)
+    }
+
+    /// Dismiss the question `request_id`, publishing the dismissal marker the
+    /// agent treats as "the user declined to answer" (spec `userquestion`
+    /// FR-004, FR-011).
+    ///
+    /// # Arguments
+    ///
+    /// * `request_id` - the question being dismissed.
+    ///
+    /// # Returns
+    ///
+    /// `true` when this call published the dismissal, `false` when the request
+    /// was not pending anywhere.
+    pub fn dismiss_question(&mut self, request_id: &str) -> bool {
+        self.settle_pending_question(
+            request_id,
+            QUESTION_DISMISSED_MARKER.to_string(),
+            QuestionOutcome::Dismissed,
+        )
+    }
+
+    /// Publish `response` for the pending question `request_id` and move it to
+    /// its owner's settled records.
+    ///
+    /// This is the one place a `QuestionAnswered` is published for a question
+    /// (FR-004): [`App::answer_question`], [`App::dismiss_question`] and the
+    /// expiry sweep all funnel through it, so the published `session_id` is
+    /// always the request's own (FR-026) and no second answer can be sent for a
+    /// request that already settled (FR-007).
+    ///
+    /// # Arguments
+    ///
+    /// * `request_id` - the question being settled.
+    /// * `response` - the answer text published for it.
+    /// * `outcome` - how it ended, for the settled record.
+    ///
+    /// # Returns
+    ///
+    /// `true` when an answer was published, `false` when nothing was pending
+    /// with that id.
+    pub(super) fn settle_pending_question(
+        &mut self,
+        request_id: &str,
+        response: String,
+        outcome: QuestionOutcome,
+    ) -> bool {
+        let Some((question, owner)) = self.take_pending_question(request_id) else {
+            return false;
+        };
+        self.event_bus
+            .publish(codemason_agent::event::Event::QuestionAnswered {
+                session_id: question.request.session_id.clone(),
+                request_id: question.request.id.clone(),
+                response: response.clone(),
+                secret: question.request.secret,
+            });
+        self.record_settled_question(question, owner, response, outcome);
+        true
+    }
+
+    /// Settle a question this window did **not** answer, because its
+    /// `QuestionAnswered` arrived from elsewhere (spec `userquestion` FR-012).
+    ///
+    /// Nothing is published: the answer is already on the bus, so a second one
+    /// would answer the waiting call twice. The entry still leaves its session's
+    /// pending list and is replaced by a settled record, so the widget cannot be
+    /// drawn as pending after it settled (FR-030).
+    ///
+    /// # Arguments
+    ///
+    /// * `request_id` - the question that settled elsewhere.
+    /// * `response` - the answer that was published for it.
+    ///
+    /// # Returns
+    ///
+    /// `true` when this window still held the request as pending, `false` when
+    /// it was already settled here (the usual case for an answer this window
+    /// sent, whose echo then changes nothing).
+    pub fn settle_externally_answered_question(
+        &mut self,
+        request_id: &str,
+        response: impl Into<String>,
+    ) -> bool {
+        let Some((question, owner)) = self.take_pending_question(request_id) else {
+            return false;
+        };
+        self.record_settled_question(question, owner, response.into(), QuestionOutcome::Answered);
+        true
+    }
+
+    /// Replace the just-removed question with a settled record in the session
+    /// that held it.
+    ///
+    /// # Arguments
+    ///
+    /// * `question` - the entry taken out of its session's pending list.
+    /// * `owner` - the session it came from, so the record goes back there
+    ///   (FR-026).
+    /// * `response` - the answer that settled it.
+    /// * `outcome` - how it ended.
+    ///
+    /// The status line is not touched (spec `userquestion` FR-016, NFR-003): a
+    /// question never set it, so settling one must not overwrite whatever the
+    /// session is really doing. Nothing is designated "the front" either, so
+    /// the questions behind this one start their own answer delays when a
+    /// frontend draws them (FR-003).
+    fn record_settled_question(
+        &mut self,
+        question: PendingQuestion,
+        owner: QuestionOwner,
+        response: String,
+        outcome: QuestionOutcome,
+    ) {
+        let record = SettledQuestion::new(&question, response, outcome);
+        match owner {
+            QuestionOwner::Focused => self.session.settle_question(record),
+            QuestionOwner::Background(index) => {
+                if let Some(view) = self.background.view_mut(index) {
+                    view.settle_question(record);
+                }
+            }
+        }
+    }
+
+    /// Remove the pending question `request_id` from whichever session holds it.
+    ///
+    /// # Arguments
+    ///
+    /// * `request_id` - the question being taken out of its session's list.
+    ///
+    /// # Returns
+    ///
+    /// The removed entry together with the session it belonged to, or `None`
+    /// when no session holds that request any more.
+    fn take_pending_question(
+        &mut self,
+        request_id: &str,
+    ) -> Option<(PendingQuestion, QuestionOwner)> {
+        if let Some(index) = self
+            .session
+            .questions
+            .iter()
+            .position(|q| q.id() == request_id)
+        {
+            return Some((self.session.questions.remove(index), QuestionOwner::Focused));
+        }
+        for index in 0..self.background.len() {
+            let taken = self.background.view_mut(index).and_then(|view| {
+                let position = view.questions.iter().position(|q| q.id() == request_id)?;
+                Some(view.questions.remove(position))
+            });
+            if let Some(question) = taken {
+                return Some((question, QuestionOwner::Background(index)));
+            }
+        }
+        None
     }
 
     /// Answer the front permission request with `decision` and remove it
@@ -1381,10 +1599,13 @@ impl App {
     /// renders its unlocked border (FR-002, FR-011, FR-012). Input is only
     /// locked when an overlay would swallow keystrokes (a modal dialog, picker,
     /// or full-screen view) or while a compaction run owns the turn.
+    ///
+    /// A pending question is deliberately **not** a lock (spec `userquestion`
+    /// NFR-003, FR-016): it is drawn in the transcript as a widget, so it must
+    /// never take the keyboard from the prompt or report it locked.
     #[doc(hidden)]
     pub fn is_input_locked(&self) -> bool {
         !self.session.permission_queue.is_empty()
-            || !self.session.question_queue.is_empty()
             || self.provider_setup.is_some()
             || self.mcp_discover.is_some()
             || self.plugins_list.is_some()
