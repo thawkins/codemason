@@ -1560,9 +1560,11 @@ it does not disturb the project's main checkout. Quote a project name that
 contains spaces: `/session new --project "My App"`. A session can only be
 started in a project whose checkout is under the launch directory or a
 `dirs.allowed_roots` entry. Each sidebar row shows a pull-request icon with the
-session's request count (`0` when it has none) and an icon for the backend it
-runs on (local computer, Docker, Podman or remote); hover the row for its age,
-branch and the pull/merge requests from that branch.
+session's request count (`0` when it has none), drawn purple once its newest
+request is merged and red while that request cannot land (its CI failed, or it
+conflicts with its target branch), and an icon for the backend it runs on
+(local computer, Docker, Podman or remote); hover the row for its age, branch
+and the pull/merge requests from that branch.
 
 The same data is available outside the GUI:
 

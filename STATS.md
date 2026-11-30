@@ -2,6 +2,26 @@
 
 **Version:** 1.0.185
 
+> **Red pull-request badge for a request that cannot land (unreleased).** No
+> crate is added or removed. A session row's request badge is drawn red
+> (`PrState::Failing`, `palette.error`) once its newest request's CI failed or
+> it conflicts with its target branch, with `Merged` (purple) still winning
+> because a merge is terminal. The reason is stored per request as
+> `codemason_storage::RequestProblem` on `session_request_history`
+> (`ci_failed`, `merge_conflict`; schema 15), read by the history refresh from
+> the forge response (`mergeable`/`mergeable_state`, GitLab `has_conflicts` /
+> `detailed_merge_status` / `merge_status` and `head_pipeline`) plus the two
+> GitHub check calls, and named in the row's tooltip as
+> `cannot land: CI failed, merge conflict`. `RequestInfo::from_github` /
+> `from_gitlab` are widened to `pub` so the parsing can be tested directly.
+> Over `main`: 13 files changed, 1,036 insertions, 30 deletions; one test file
+> added (`test_request_problems`, 9 tests). `cargo nextest run --workspace`
+> runs **16,508** tests (16 skipped), all passing in 335 s; the GUI sidebar
+> suite is **21** and the storage history suite **9**. `cargo fmt --check`,
+> `cargo clippy --workspace --all-targets` and the unwrap, silent-error,
+> poison-lock, env-isolation, theme-literal, inline-test and doc-link guards
+> are clean.
+
 > **Window commands run the App, not slash text (unreleased).** No crate is
 > added or removed. A ribbon, quick access, menu or status-bar command names a
 > `UiCommand` and calls `App::run_ui_command` instead of queuing a

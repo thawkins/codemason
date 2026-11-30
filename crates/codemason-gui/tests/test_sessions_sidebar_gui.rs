@@ -20,6 +20,9 @@ use codemason_app_core::sessions_sidebar_state::SidebarState;
 #[path = "../../codemason-app-core/tests/support/mod.rs"]
 mod support;
 
+#[path = "support_material.rs"]
+mod support_material;
+
 /// An app with the sidebar on and two sessions: `(app, a, b)`, `b` focused
 /// and newer than `a`.
 async fn app_with_sidebar() -> (App, String, String) {
@@ -277,6 +280,243 @@ async fn test_sessions_sidebar_pr_badge_shows_zero_without_requests() {
     );
     app.sidebar.bound.insert(b.clone(), true);
     assert_eq!(pr_badge(&app, &b).state, PrState::Paused);
+}
+
+/// Build the history row a session's request list holds for one request.
+fn history_request(
+    session_id: &str,
+    number: u64,
+    state: &str,
+) -> codemason_storage::SessionRequest {
+    codemason_storage::SessionRequest {
+        session_id: session_id.to_string(),
+        forge: "github".to_string(),
+        host: "github.com".to_string(),
+        repo: "o/r".to_string(),
+        number,
+        title: format!("Request {number}"),
+        web_url: format!("https://github.com/o/r/pull/{number}"),
+        head_branch: "fix".to_string(),
+        state: state.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn test_sessions_sidebar_pr_badge_is_purple_once_the_newest_request_merged() {
+    use codemason_gui::panels::sessions::{PrState, pr_badge, pr_colour};
+
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 1);
+    app.sidebar.bound.insert(a.clone(), false);
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 7, "open")]);
+    assert_eq!(
+        pr_badge(&app, &a).state,
+        PrState::Active,
+        "an open bound request is not merged"
+    );
+
+    // The request merges: the badge turns purple even though Auto-fix is
+    // still on and the binding is still there.
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 7, "merged")]);
+    let badge = pr_badge(&app, &a);
+    assert_eq!(badge.state, PrState::Merged);
+    assert_eq!(badge.count, 1, "the count is unchanged by the merge");
+
+    let palette = support_material::palette();
+    assert_eq!(
+        pr_colour(badge.state, &palette),
+        palette.color(codemason_app_core::styled::ThemeColor::Categorical(4)),
+        "a merged badge is the theme's purple"
+    );
+    assert_ne!(
+        pr_colour(PrState::Merged, &palette),
+        pr_colour(PrState::Active, &palette),
+        "merged does not read as a live bound request"
+    );
+}
+
+#[tokio::test]
+async fn test_sessions_sidebar_pr_badge_only_purple_for_the_newest_request() {
+    use codemason_gui::panels::sessions::{PrState, pr_badge};
+
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 2);
+    // A newer open request in front of an older merged one: the badge counts
+    // the newest, so it stays ordinary.
+    app.sidebar.request_history.insert(
+        a.clone(),
+        vec![
+            history_request(&a, 8, "open"),
+            history_request(&a, 7, "merged"),
+        ],
+    );
+    assert_eq!(
+        pr_badge(&app, &a).state,
+        PrState::Past,
+        "an older merged request does not colour the badge"
+    );
+
+    // A newer closed request is not purple either.
+    app.sidebar.request_history.insert(
+        a.clone(),
+        vec![
+            history_request(&a, 9, "closed"),
+            history_request(&a, 7, "merged"),
+        ],
+    );
+    assert_eq!(pr_badge(&app, &a).state, PrState::Past);
+}
+
+#[tokio::test]
+async fn test_sessions_sidebar_details_say_a_request_is_merged() {
+    use codemason_gui::panels::sessions::session_details;
+
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 1);
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 12, "merged")]);
+    let now = chrono::Utc::now().to_rfc3339();
+    let details = session_details(&app, &a, &now, None, None);
+    assert!(
+        details.contains(&"Pull requests: 1 (merged)".to_string()),
+        "{details:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_sessions_sidebar_pr_badge_is_red_when_the_newest_request_cannot_land() {
+    use codemason_gui::panels::sessions::{PrState, pr_badge, pr_colour};
+
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 1);
+    app.sidebar.bound.insert(a.clone(), false);
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 7, "open")]);
+    assert_eq!(
+        pr_badge(&app, &a).state,
+        PrState::Active,
+        "a healthy open request is not failing"
+    );
+
+    // CI fails for its head commit: the badge turns red, and the count is
+    // unchanged by the failure.
+    let key = ("github.com".to_string(), "o/r".to_string(), 7);
+    app.sidebar.request_problems.insert(
+        key.clone(),
+        codemason_storage::RequestProblem {
+            conflict: false,
+            ci_failed: true,
+        },
+    );
+    let badge = pr_badge(&app, &a);
+    assert_eq!(badge.state, PrState::Failing);
+    assert_eq!(badge.count, 1, "the count is unchanged by the failure");
+
+    let palette = support_material::palette();
+    assert_eq!(
+        pr_colour(badge.state, &palette),
+        palette.error,
+        "a failing badge is the theme's red"
+    );
+    assert_ne!(
+        pr_colour(PrState::Failing, &palette),
+        pr_colour(PrState::Active, &palette),
+        "failing does not read as a healthy bound request"
+    );
+
+    // A conflict is red too, and both problems at once still read red.
+    app.sidebar.request_problems.insert(
+        key,
+        codemason_storage::RequestProblem {
+            conflict: true,
+            ci_failed: false,
+        },
+    );
+    assert_eq!(pr_badge(&app, &a).state, PrState::Failing);
+}
+
+#[tokio::test]
+async fn test_sessions_sidebar_pr_badge_only_red_for_the_newest_request() {
+    use codemason_gui::panels::sessions::{PrState, pr_badge};
+
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 2);
+    // A newer healthy request in front of an older failing one: the badge
+    // counts the newest, so the older failure does not colour it.
+    app.sidebar.request_history.insert(
+        a.clone(),
+        vec![
+            history_request(&a, 8, "open"),
+            history_request(&a, 7, "open"),
+        ],
+    );
+    app.sidebar.request_problems.insert(
+        ("github.com".to_string(), "o/r".to_string(), 7),
+        codemason_storage::RequestProblem {
+            conflict: false,
+            ci_failed: true,
+        },
+    );
+    assert_eq!(
+        pr_badge(&app, &a).state,
+        PrState::Past,
+        "an older failing request does not colour the badge"
+    );
+}
+
+#[tokio::test]
+async fn test_sessions_sidebar_pr_badge_merged_wins_over_failing() {
+    use codemason_gui::panels::sessions::{PrState, pr_badge};
+
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 1);
+    // A merged request's last CI run may well have failed before the merge;
+    // a merge is terminal, so it stays purple.
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 7, "merged")]);
+    app.sidebar.request_problems.insert(
+        ("github.com".to_string(), "o/r".to_string(), 7),
+        codemason_storage::RequestProblem {
+            conflict: true,
+            ci_failed: true,
+        },
+    );
+    assert_eq!(pr_badge(&app, &a).state, PrState::Merged);
+}
+
+#[tokio::test]
+async fn test_sessions_sidebar_details_name_why_a_request_cannot_land() {
+    use codemason_gui::panels::sessions::session_details;
+
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 1);
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 12, "open")]);
+    app.sidebar.request_problems.insert(
+        ("github.com".to_string(), "o/r".to_string(), 12),
+        codemason_storage::RequestProblem {
+            conflict: true,
+            ci_failed: true,
+        },
+    );
+    let now = chrono::Utc::now().to_rfc3339();
+    let details = session_details(&app, &a, &now, None, None);
+    let line = details
+        .iter()
+        .find(|line| line.starts_with("Pull requests:"))
+        .expect("a request line");
+    assert!(
+        line.contains("cannot land: CI failed, merge conflict"),
+        "the tooltip names both problems: {line:?}"
+    );
 }
 
 #[test]

@@ -968,5 +968,7 @@ mod profile_isolation;
 mod test_agent_permission_deny;
 #[path = "test_backend_find_on_path.rs"]
 mod test_backend_find_on_path;
+#[path = "test_request_problems.rs"]
+mod test_request_problems;
 #[path = "test_team_create_leader_gate.rs"]
 mod test_team_create_leader_gate;
