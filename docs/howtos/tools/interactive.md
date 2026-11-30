@@ -18,7 +18,7 @@ Ask the user a question and wait for the typed response. With `options` the
 user picks from a multiple-choice list; otherwise they type free text. The
 question is drawn as a card in the transcript of the session that asked it,
 so it does not block the window, and a timed question settles on its default
-(an option question) or as a dismissal (a free-text one) after 120 seconds.
+(an option question) or as a dismissal (a free-text one) after 6000 seconds.
 
 **Arguments**
 

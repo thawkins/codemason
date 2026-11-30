@@ -928,7 +928,7 @@ The AI agent can use these tools during a session:
 | `Grep`     | Search file contents with regex                | `file:read`     |
 | `Glob`     | Find files by name pattern                     | `file:read`     |
 | `list`     | List directory contents (2 levels deep)         | `file:read`     |
-| `AskUserQuestion` | Ask the user a clarifying question, answered in an inline card in the asking session's transcript; accepts an optional `default` option used if the question times out (120 s) | `AskUserQuestion`      |
+| `AskUserQuestion` | Ask the user a clarifying question, answered in an inline card in the asking session's transcript; accepts an optional `default` option used if the question times out (6000 s) | `AskUserQuestion`      |
 | `codemason_info`| Report codemason version, build time, and execution details | `none`          |
 | `os_info`  | Report host OS/hardware (also `/osinfo show`)   | `none`          |
 | `tool_info`| JSON dump of the tool registry                | `none`          |

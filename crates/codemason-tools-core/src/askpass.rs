@@ -53,11 +53,10 @@ const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// giving up (matched by the helper's own poll loop so both sides fail at
 /// roughly the same time).
 ///
-/// Note: written as `from_secs(120)` rather than `Duration::from_mins(2)`
-/// because `from_mins` is nightly-only and this crate targets stable Rust
-/// (the workspace happens to build on nightly, but the constant must not
-/// depend on that).
-const REQUEST_TIMEOUT: Duration = Duration::from_mins(2);
+/// 6000 seconds, the same deadline an `AskUserQuestion` card gets, because a
+/// sudo prompt is drawn by that same widget: a shorter wait here would cancel
+/// the credential request while the card was still waiting for an answer.
+const REQUEST_TIMEOUT: Duration = Duration::from_mins(100);
 
 /// A handle that owns the temp helper script path and the request directory,
 /// and drives the background watcher task for a single bash invocation.
@@ -422,11 +421,11 @@ RESP="$DIR/response_$ID"
 # Stash the prompt for the watcher to display.
 printf '%s\n' "$PROMPT" > "$REQ"
 
-# Poll for the response file (max ~120s).
+# Poll for the response file (max ~6000s, matching the watcher's deadline).
 I=0
 while [ ! -f "$RESP" ]; do
     I=$((I + 1))
-    if [ "$I" -gt 1200 ]; then
+    if [ "$I" -gt 60000 ]; then
         # Timed out - clean up and fail.
         rm -f "$REQ"
         exit 1
