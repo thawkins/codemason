@@ -1528,9 +1528,25 @@ impl App {
             // dismissal marker, so no waiting tool call can block forever
             // (FR-014, FR-028).
             let expire_at_ms = crate::text_utils::now_unix_ms() + QUESTION_TIMEOUT_SECS * 1000;
-            self.session
-                .questions
-                .push(PendingQuestion::new(QuestionRequest {
+            // Anchor the widget where it was asked (FR-013): the last message
+            // of this session's transcript is the assistant message carrying
+            // the `AskUserQuestion` call, so the widget is drawn directly after
+            // it rather than after everything the reply says once the answer
+            // returns. A background session asks against its own transcript,
+            // which is the list the frontend draws when that session is
+            // focused.
+            let anchor = match self
+                .background
+                .iter()
+                .find(|view| view.session_id.as_deref() == Some(session_id))
+            {
+                Some(view) => view.messages.last().map(|m| m.id.clone()),
+                // The focused session (or one this window has not seen yet):
+                // its own transcript is the list drawn when it is focused.
+                None => self.session.messages.last().map(|m| m.id.clone()),
+            };
+            self.session.questions.push(
+                PendingQuestion::new(QuestionRequest {
                     id: request_id.to_string(),
                     session_id: session_id.to_string(),
                     question: question.to_string(),
@@ -1538,7 +1554,9 @@ impl App {
                     default_index,
                     expire_at_ms: Some(expire_at_ms),
                     secret,
-                }));
+                })
+                .anchored(anchor),
+            );
             // Each question owns its draft, selection and answer-delay stamp,
             // so nothing has to be reset when another arrives. The answer delay
             // starts when a frontend first draws the widget

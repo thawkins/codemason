@@ -66,13 +66,23 @@ fn long_transcript(app: &mut App) {
         .collect();
 }
 
-/// Ask the harness's app for `id`'s question, as an arriving request does.
+/// Ask the harness's app for `id`'s question, as an arriving request does: it
+/// is anchored after the message the assistant asked it in, which is the last
+/// one in the transcript and so below the fold of a long one (FR-013).
 fn arrive(harness: &mut Harness<'static, State>) {
-    harness.state_mut().app.session.questions.push(question(
-        "q-1",
-        "Which framework?",
-        &["pytest", "jest"],
-    ));
+    let anchor = harness
+        .state()
+        .app
+        .session
+        .messages
+        .last()
+        .map(|m| m.id.clone());
+    harness
+        .state_mut()
+        .app
+        .session
+        .questions
+        .push(question("q-1", "Which framework?", &["pytest", "jest"]).anchored(anchor));
 }
 
 /// Scroll the transcript up to its start, the position TC-013 begins from.
@@ -201,7 +211,15 @@ async fn test_control_reaches_the_last_of_several_queued_widgets() {
     scroll_to_top(&mut harness);
 
     // Two questions are queued while the reader is at the top: both widgets
-    // land below the fold, and the later one is the further away.
+    // land below the fold, anchored after the message the assistant asked them
+    // in, and the later one is the further away.
+    let anchor = harness
+        .state()
+        .app
+        .session
+        .messages
+        .last()
+        .map(|m| m.id.clone());
     for (id, text) in [
         ("q-1", "Which framework?"),
         ("q-2", "Which runner should I use?"),
@@ -211,7 +229,7 @@ async fn test_control_reaches_the_last_of_several_queued_widgets() {
             .app
             .session
             .questions
-            .push(question(id, text, &["pytest", "jest"]));
+            .push(question(id, text, &["pytest", "jest"]).anchored(anchor.clone()));
     }
     harness.run();
     assert_eq!(harness.state().view.question_count(), 2);

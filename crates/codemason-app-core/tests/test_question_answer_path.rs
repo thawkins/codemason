@@ -461,3 +461,76 @@ async fn test_answering_one_question_leaves_the_next_pending() {
     );
     assert_eq!(app.session.attention(), Attention::Waiting);
 }
+
+#[tokio::test]
+async fn test_an_arriving_question_is_anchored_to_the_message_it_was_asked_in() {
+    use codemason_agent::message::Message;
+
+    let mut app = app();
+    let mut first = Message::assistant_text(SESSION, "before the question");
+    first.id = "m-before".to_string();
+    let mut last = Message::assistant_text(SESSION, "the call's message");
+    last.id = "m-anchored".to_string();
+    app.session.messages = vec![first, last];
+
+    ask_in(&mut app, SESSION, "q-1", &["yes", "no"]).await;
+
+    // The widget is drawn where the call was made (FR-013), so the settled
+    // record that replaces it keeps the same anchor instead of being drawn at
+    // the end of the transcript once the reply carries on.
+    assert_eq!(
+        app.session.questions.first().and_then(|q| q.anchor.clone()),
+        Some("m-anchored".to_string()),
+        "an arriving question is anchored after the asking message"
+    );
+    assert!(app.answer_question("q-1", "yes"));
+    assert_eq!(
+        app.session
+            .settled_question("q-1")
+            .and_then(|r| r.anchor.clone()),
+        Some("m-anchored".to_string()),
+        "the settled record keeps the widget's anchor"
+    );
+}
+
+#[tokio::test]
+async fn test_a_question_in_a_parked_session_is_anchored_to_that_sessions_transcript() {
+    use codemason_agent::message::Message;
+
+    let mut app = app();
+    let mut view = parked_view_with_question(&app, "seed", &["x"]);
+    let mut message = Message::assistant_text(PARKED, "the parked call's message");
+    message.id = "m-parked".to_string();
+    view.messages = vec![message];
+    app.background.insert_front(view);
+
+    ask_in(&mut app, PARKED, "q-1", &["yes", "no"]).await;
+
+    // The focused transcript's messages are not the parking session's, so the
+    // anchor must come from the session that asked - not from the focused one.
+    let asked = app
+        .background
+        .iter()
+        .find(|v| v.session_id.as_deref() == Some(PARKED))
+        .and_then(|v| v.questions.iter().find(|q| q.id() == "q-1"))
+        .and_then(|q| q.anchor.clone());
+    assert_eq!(
+        asked,
+        Some("m-parked".to_string()),
+        "a parked session's question is anchored in its own transcript"
+    );
+}
+
+#[tokio::test]
+async fn test_a_question_asked_in_an_empty_transcript_has_no_anchor() {
+    let mut app = app();
+    assert!(app.session.messages.is_empty());
+
+    ask_in(&mut app, SESSION, "q-1", &["yes", "no"]).await;
+
+    assert_eq!(
+        app.session.questions.first().and_then(|q| q.anchor.clone()),
+        None,
+        "nothing was said before the question, so there is nothing to anchor it to"
+    );
+}

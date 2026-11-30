@@ -249,19 +249,24 @@ async fn test_a_settling_question_swaps_its_widget_for_the_record_in_one_frame()
 }
 
 #[tokio::test]
-async fn test_a_record_is_drawn_after_the_messages_and_before_the_pending_widgets() {
+async fn test_a_record_is_drawn_where_its_widget_was_and_before_the_pending_widgets() {
     let mut app = support::make_app();
-    app.session.messages = vec![Message::assistant_text("s1", "message one")];
-    app.session.settle_question(settled(
-        "q-old",
-        "Already asked?",
-        &["a"],
-        "a",
+    let mut message = Message::assistant_text("s1", "message one");
+    message.id = "m-0".to_string();
+    let anchor = Some(message.id.clone());
+    app.session.messages = vec![message];
+    // The record and the still-pending question were both asked at this
+    // message, so both are drawn after it, the record first.
+    let mut answered = question("q-old", "Already asked?", &["a"], false);
+    answered.anchor = anchor.clone();
+    app.session.settle_question(SettledQuestion::new(
+        &answered,
+        "a".to_string(),
         QuestionOutcome::Answered,
     ));
-    app.session
-        .questions
-        .push(question("q-new", "Still asked?", &["b"], false));
+    let mut pending = question("q-new", "Still asked?", &["b"], false);
+    pending.anchor = anchor;
+    app.session.questions.push(pending);
     let mut harness = harness(app);
     harness.run();
 
