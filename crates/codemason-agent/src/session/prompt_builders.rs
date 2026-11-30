@@ -107,18 +107,25 @@ pub fn build_goal_loop_section(spec: &LoopSpec) -> String {
 
 /// Build a system-prompt section describing the codebase index tools.
 ///
-/// Uses strong directive language to steer the LLM away from `Grep`/`search`
-/// for any query that involves code symbols, types, or structure.
+/// Uses strong directive language to steer the LLM away from `Grep` *and* away
+/// from shell searches (`grep`/`rg`/`find` inside `Bash`) for any query that
+/// involves code symbols, types, or structure.
 pub fn build_codeindex_guidance_section_active() -> String {
     "\n## Code Intelligence - Codebase Index Tools\n\n\
             A **codebase index** is active for this project. It provides fast, structured \
             search across all indexed source files - symbols, references, dependencies, \
             and documentation.\n\n\
-            **MANDATORY - You MUST use codeindex tools instead of Grep for code symbol queries.**\n\
+            **MANDATORY - use codeindex tools, not `Grep` and not a shell search, \
+            to locate anything in this codebase.**\n\
             When the index is active, `Grep` is the WRONG choice for finding \
             functions, types, structs, enums, traits, or any named code entity. The index \
             is faster, returns structured results with file/line/signature, and understands \
             symbol kinds.\n\n\
+            **A `Bash` search is never a substitute.** Do not run `grep -r`, `rg`, `ag`, \
+            `ack`, `find -name`, `fd` or `git grep` from `Bash` to locate \
+            code: those return unnumbered raw text with no symbol kinds and no section \
+            map. If you are opening or scanning files only to work out where something is \
+            defined, used, or imported, stop and use the index instead.\n\n\
             **Decision flow - which tool to use:**\n\
             - \"Where is function X defined?\" -> `codeindex_search` (NOT Grep)\n\
             - \"Find all structs matching Y\" -> `codeindex_symbols` with kind=struct (NOT Grep)\n\
@@ -132,6 +139,12 @@ pub fn build_codeindex_guidance_section_active() -> String {
             - Finding TODO/FIXME/HACK comments\n\
             - Searching config files, markdown, or non-code text\n\
             - Pattern matching across many files for non-structural content\n\n\
+            **Never use shell search to locate code:**\n\
+            - `Bash` with `grep -r`, `rg`, `ag`, `ack`, `find`, `fd`, `git grep` - not for\n\
+              locating definitions, callers, imports, or any named entity\n\
+            - Shell search prints unnumbered text: you cannot `read` from a line number\n\
+              you never received, and it ignores the project's ignore rules\n\
+            - Even for plain-text searching, use the `Grep` tool rather than shelling out\n\n\
             **Rule of thumb:** If you are looking for a named code entity (function, type, \
             variable, import), use codeindex. If you are searching for a text pattern that \
             is NOT a code symbol, use Grep with the `pattern` parameter.\n\n\
@@ -154,13 +167,17 @@ pub fn build_codeindex_guidance_section_active() -> String {
 /// Build a system-prompt section for when the codebase index is NOT active.
 ///
 /// Informs the LLM that codeindex tools will return "not available" and
-/// that Grep/search should be used as fallback. Suggests enabling the index.
+/// that the `Grep` tool (never a shell `grep`) should be used as fallback.
+/// Suggests enabling the index.
 pub fn build_codeindex_guidance_section_disabled() -> String {
     "\n## Code Intelligence - Codebase Index Tools\n\n\
             The codebase index is **not active** for this project. Code index tools \
             (`codeindex_search`, `codeindex_symbols`, `codeindex_references`, \
             `codeindex_dependencies`) will return \"not available\" if called.\n\n\
-            Use `Grep` with the `pattern` parameter for code lookups in the meantime. You can suggest \
+            Use the `Grep` tool with the `pattern` parameter for code lookups in the meantime. \
+            Do NOT drop to `Bash` and run `grep -r`, `rg`, `ag`, `ack`, `find`, `fd` or \
+            `git grep`: the `Grep` tool returns file paths with line numbers that you can \
+            pass straight to `read`, and it respects the project's ignore rules. You can suggest \
             the user enable the index with `/codeindex on` for faster, structured \
             symbol search.\n\n\
             **CRITICAL - Grep parameter requirement:**\n\

@@ -12,7 +12,9 @@ instead — the codeindex is faster and returns structured results.
 markdown, locating log fragments.
 
 **System instruction:** "Use `Grep` for arbitrary text and pattern matching.
-Use codeindex tools for code symbol queries."
+Use codeindex tools for code symbol queries. Never run `grep -r`, `rg`, `ag`,
+`ack`, `find`, `fd` or `git grep` from a `Bash` command instead - the `Grep`
+tool returns file paths with line numbers you can pass straight to `read`."
 
 ---
 
