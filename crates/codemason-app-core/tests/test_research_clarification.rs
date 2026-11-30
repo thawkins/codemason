@@ -22,9 +22,9 @@ use codemason_agent::{
 };
 use codemason_app_core::app::App;
 
-/// Marker published by the question dialog when the user presses Esc
-/// (free-text path in `src/input.rs`). Must stay in sync with
-/// `QUESTION_DISMISSED_MARKER` in `src/app/research.rs`.
+/// Marker published when the user dismisses the question card (spec
+/// `userquestion` FR-011). Must stay in sync with
+/// `QUESTION_DISMISSED_MARKER` in `src/app/session_ops.rs`.
 const DISMISSED_MARKER: &str = "[User dismissed question]";
 
 fn make_app(event_bus: Arc<EventBus>) -> App {

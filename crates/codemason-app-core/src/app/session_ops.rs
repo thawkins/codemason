@@ -51,7 +51,11 @@ pub const PERMISSION_ANSWER_DELAY: std::time::Duration = std::time::Duration::fr
 /// It matches the marker the `AskUserQuestion` tool and the research
 /// clarification path already treat as "declined", so a dismissal is
 /// recognisable by the waiting caller without a second event kind.
-pub const QUESTION_DISMISSED_MARKER: &str = "[User dismissed question]";
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub) because the module is private, so keep pub(crate) and
+// silence the opposing lint.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) const QUESTION_DISMISSED_MARKER: &str = "[User dismissed question]";
 
 /// Which session a pending question was found in, so its settled record goes
 /// back to the same one (spec `userquestion` FR-026).
