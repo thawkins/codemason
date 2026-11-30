@@ -1263,6 +1263,42 @@ fn waiting_on_user(app: &App, id: &str) -> bool {
     view_of(app, id).is_some_and(|v| v.attention() == crate::app::Attention::Waiting)
 }
 
+/// Whether the agent of `row` is waiting on the user right now: its session
+/// has a permission request or a question pending. The Sessions pane marks
+/// such a row with an exclamation mark beside its activity indicator, so a
+/// session blocked on the user is told apart from one that is simply idle.
+///
+/// # Arguments
+///
+/// * `app` - for the live views.
+/// * `row` - a row from [`build_rows`].
+///
+/// # Returns
+///
+/// `true` while the row's session waits on the user.
+#[must_use]
+pub fn awaits_user(app: &App, row: &SidebarRow) -> bool {
+    match row {
+        SidebarRow::Session { id, .. } | SidebarRow::SubAgent { id, .. } => {
+            waiting_on_user(app, id)
+        }
+        SidebarRow::TeamLeader { session_id, .. } => waiting_on_user(app, session_id),
+        SidebarRow::Teammate {
+            session_id: Some(id),
+            ..
+        } => waiting_on_user(app, id),
+        SidebarRow::FinishedSubAgent { .. }
+        | SidebarRow::ShellTask { .. }
+        | SidebarRow::Teammate {
+            session_id: None, ..
+        }
+        | SidebarRow::NewSession
+        | SidebarRow::Spacer
+        | SidebarRow::Search
+        | SidebarRow::Header { .. } => false,
+    }
+}
+
 /// Whether the agent of `row` is active: its loop is working right now (a
 /// turn in flight, the model streaming or tools running), or, for a shell
 /// task, its process is running. Waiting on the user (a permission prompt
