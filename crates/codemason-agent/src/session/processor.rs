@@ -367,6 +367,60 @@ pub(crate) async fn dispatch_tool_with_permissions(
             "Permission denied for one or more sub-commands"
         ));
     }
+    // A multi-file edit is checked once per file it writes, like a `Bash`
+    // call per sub-command, so a rule or grant for one file never covers
+    // another; every other tool has exactly one resource.
+    for resource in
+        crate::session::permissions::extract_resources_from_input(&tool_input, tool.name())
+    {
+        permit_resource(
+            &call,
+            permission_checker,
+            event_bus,
+            session_id_for_perm,
+            perm_category,
+            &resource,
+            &tc.name,
+            auto_approve,
+            tool_ctx,
+            checkpoint_forced,
+            checkpoint_timeout_secs,
+            prompt_approved,
+            subagent_yolo,
+        )
+        .await?;
+    }
+    dispatch_tool_leaf(tool, tool_input, tool_ctx).await
+}
+
+/// Ask the permission layer for one resource of a non-`Bash` call; `Ok(())`
+/// only when it is allowed.
+///
+/// The arguments are those of [`dispatch_tool_with_permissions`], whose
+/// comments describe them, plus the `call` attached to any prompt and the
+/// `resource` being checked.
+///
+/// # Errors
+///
+/// Returns the denial reason (the checkpoint explanation for a forced
+/// destructive-action checkpoint) when the resource is refused, and an error
+/// when the verdict never resolved.
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+async fn permit_resource(
+    call: &codemason_types::event::PermissionToolCall,
+    permission_checker: &Arc<parking_lot::RwLock<crate::permission::PermissionChecker>>,
+    event_bus: &Arc<EventBus>,
+    session_id_for_perm: &str,
+    perm_category: &str,
+    resource: &str,
+    tool_name: &str,
+    auto_approve: Option<bool>,
+    tool_ctx: &ToolContext,
+    checkpoint_forced: bool,
+    checkpoint_timeout_secs: u64,
+    prompt_approved: bool,
+    subagent_yolo: bool,
+) -> anyhow::Result<()> {
     let permission_action = crate::session::permissions::check_permission_for_call(
         call.clone(),
         check_permission_with_prompt(
@@ -374,8 +428,8 @@ pub(crate) async fn dispatch_tool_with_permissions(
             event_bus,
             session_id_for_perm,
             perm_category,
-            &resource,
-            &tc.name,
+            resource,
+            tool_name,
             auto_approve,
             Some(&tool_ctx.canonical_cache),
             checkpoint_forced,
@@ -387,9 +441,7 @@ pub(crate) async fn dispatch_tool_with_permissions(
     )
     .await;
     match permission_action {
-        Ok(crate::permission::PermissionAction::Allow) => {
-            dispatch_tool_leaf(tool, tool_input, tool_ctx).await
-        }
+        Ok(crate::permission::PermissionAction::Allow) => Ok(()),
         Ok(crate::permission::PermissionAction::Deny) => {
             // T-010 (FR-015): when the denial comes from a forced
             // destructive-action checkpoint (timeout or refusal), surface
@@ -397,7 +449,7 @@ pub(crate) async fn dispatch_tool_with_permissions(
             // safe-default intervention.
             if checkpoint_forced {
                 Err(anyhow::anyhow!(
-                    crate::session::permissions::checkpoint_reason(&tc.name, &resource)
+                    crate::session::permissions::checkpoint_reason(tool_name, resource)
                 ))
             } else {
                 Err(anyhow::anyhow!("Permission denied by user or policy"))

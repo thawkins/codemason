@@ -30,14 +30,13 @@
 //! disabled control still keeps its clicks from the row under it. Each
 //! row's tooltip is its `agent_rows::tooltip`.
 //!
-//! Left of the two controls, in a fixed slot, every agent row has an
+//! At the start of the row, before its text, every agent row has an
 //! activity indicator (`material::icon_button::activity_indicator`, a
-//! circular arrow): it turns, about once a second in the primary colour,
-//! while `agent_rows::is_active` says the agent's loop is working, and is
-//! still otherwise (greyed on a finished sub-agent or an unstarted
-//! teammate). Its accessible name is `Active` or `Idle`. Only while a
-//! turning indicator is drawn on screen does the pane ask for frames (about
-//! 30 a second).
+//! circular arrow): it turns, about once a second in cyan, while
+//! `agent_rows::is_active` says the agent's loop is working, and is still
+//! otherwise (greyed on a finished sub-agent or an unstarted teammate). Its
+//! accessible name is `Active` or `Idle`. Only while a turning indicator is
+//! drawn on screen does the pane ask for frames (about 30 a second).
 //!
 //! The row icons are painted (like the disclosure triangle) rather than
 //! drawn from the icon font, whose bundled subset has no pull-request,
@@ -88,7 +87,7 @@ use codemason_app_core::sessions_sidebar_state::{
 };
 use codemason_app_core::styled::ThemeColor;
 use codemason_config::ExecutionBackendKind;
-use codemason_storage::{DiffStats, SessionRequest};
+use codemason_storage::{DiffStats, RequestProblem, SessionRequest};
 use egui::{
     Atom, Atoms, Color32, Id, IdSalt, IntoAtoms, Painter, Pos2, Rect, RichText, Role, ScrollArea,
     Stroke, Vec2, WidgetInfo, pos2, vec2,
@@ -173,6 +172,12 @@ pub enum PrState {
     Active,
     /// The session is bound to a request and Auto-fix waits on the user.
     Paused,
+    /// The session's newest request is merged, the same purple the request
+    /// list draws a merged request in.
+    Merged,
+    /// The session's newest request cannot land: CI failed for its head
+    /// commit, or it conflicts with its target branch. Drawn red.
+    Failing,
 }
 
 /// The pull-request badge of a session row: always drawn, with a count of
@@ -199,6 +204,22 @@ pub struct PrBadge {
 #[must_use]
 pub fn pr_badge(app: &App, id: &str) -> PrBadge {
     let total = app.sidebar.request_totals.get(id).copied().unwrap_or(0);
+    // A merged request is terminal, so it colours the badge whatever
+    // Auto-fix is doing with it: the watcher stops polling a merged request.
+    if newest_request_is_merged(app, id) {
+        return PrBadge {
+            count: total.max(1),
+            state: PrState::Merged,
+        };
+    }
+    // A request that cannot land reads red. Its reason is the newest open
+    // request's, since a merged or closed one has no CI left to fail.
+    if !newest_request_problem(app, id).is_clean() {
+        return PrBadge {
+            count: total.max(1),
+            state: PrState::Failing,
+        };
+    }
     match (app.sidebar.bound.get(id), total) {
         (Some(true), n) => PrBadge {
             count: n.max(1),
@@ -217,6 +238,61 @@ pub fn pr_badge(app: &App, id: &str) -> PrBadge {
             state: PrState::Past,
         },
     }
+}
+
+/// Whether the newest request session `id` has had is merged, which colours
+/// its row's pull-request badge purple.
+///
+/// The newest history row is the request the badge counts towards, and a
+/// merge is terminal, so an older merged request behind a newer open one does
+/// not colour the badge.
+///
+/// # Arguments
+///
+/// * `app` - the App whose cached request history is read.
+/// * `id` - the session id.
+///
+/// # Returns
+///
+/// `true` when the session's newest request is `merged`.
+fn newest_request_is_merged(app: &App, id: &str) -> bool {
+    app.sidebar
+        .request_history
+        .get(id)
+        .and_then(|requests| requests.first())
+        .is_some_and(|request| request.state == "merged")
+}
+
+/// What is wrong with the newest request session `id` has, or
+/// [`RequestProblem::default`] when nothing is known to be.
+///
+/// The newest history row is the request the badge counts towards, so an
+/// older request's failed CI does not colour a badge for a newer, healthy
+/// one.
+///
+/// # Arguments
+///
+/// * `app` - the App whose cached request history and problems are read.
+/// * `id` - the session id.
+///
+/// # Returns
+///
+/// The problems the newest request has; clean when there is no request or its
+/// problem has not been read yet.
+fn newest_request_problem(app: &App, id: &str) -> RequestProblem {
+    app.sidebar
+        .request_history
+        .get(id)
+        .and_then(|requests| requests.first())
+        .and_then(|request| {
+            app.sidebar.request_problems.get(&(
+                request.host.clone(),
+                request.repo.clone(),
+                request.number,
+            ))
+        })
+        .copied()
+        .unwrap_or_default()
 }
 
 /// The name of an execution backend, as a session row's tooltip and
@@ -307,8 +383,21 @@ pub fn session_details(
         PrState::None | PrState::Past => "",
         PrState::Active => " (one bound)",
         PrState::Paused => " (one bound, Auto-fix waiting on you)",
+        PrState::Merged => " (merged)",
+        PrState::Failing => "",
     };
-    lines.push(format!("Pull requests: {}{state}", badge.count));
+    let mut line = format!("Pull requests: {}{state}", badge.count);
+    // Name what is wrong, so a red badge says why rather than only that
+    // something is.
+    if matches!(badge.state, PrState::Failing) {
+        let labels = newest_request_problem(app, id).labels();
+        line.push_str(&format!(
+            " ({} cannot land: {})",
+            labels.len(),
+            labels.join(", ")
+        ));
+    }
+    lines.push(line);
     lines
 }
 
@@ -327,14 +416,35 @@ fn backend_id() -> IdSalt {
     IdSalt::new("sessions_backend")
 }
 
+/// The colour a merged request is drawn in: the theme's fifth categorical
+/// colour (its magenta), as the forges show a merged pull/merge request. The
+/// request list and the row badge both use it, so "merged" reads the same
+/// everywhere.
+fn merged_colour(palette: &Palette) -> Color32 {
+    palette.color(ThemeColor::Categorical(4))
+}
+
 /// The colour of a pull-request badge: muted with no request, accent for
-/// past ones, success while one is bound and warning while Auto-fix waits.
-fn pr_colour(state: PrState, palette: &Palette) -> Color32 {
+/// past ones, success while one is bound, warning while Auto-fix waits and
+/// purple once the newest request is merged.
+///
+/// # Arguments
+///
+/// * `state` - the badge's state.
+/// * `palette` - the colours to pick from.
+///
+/// # Returns
+///
+/// The colour the row's pull-request icon and count are drawn in.
+#[must_use]
+pub fn pr_colour(state: PrState, palette: &Palette) -> Color32 {
     match state {
         PrState::None => palette.muted,
         PrState::Past => palette.accent,
         PrState::Active => palette.success,
         PrState::Paused => palette.warning,
+        PrState::Merged => merged_colour(palette),
+        PrState::Failing => palette.error,
     }
 }
 
@@ -662,12 +772,33 @@ fn delete_id() -> IdSalt {
     IdSalt::new("sessions_delete")
 }
 
-/// Push an agent row's right-hand controls: room for the activity
-/// indicator, the run/pause toggle and the trash can, painted (and the last
-/// two made clickable) by [`row_controls`]. The slots are fixed, so the row
-/// text never shifts.
+/// How much larger an agent row's activity indicator is drawn than the
+/// row's trailing icons, so the row's start reads at a glance.
+const ACTIVITY_SCALE: f32 = 1.2;
+
+/// `text` as the one atom of its row that shortens when the row does not
+/// fit, truncating with an ellipsis.
+///
+/// egui's atom layout shrinks exactly one atom and, left to itself, picks the
+/// *first* text atom. On an agent row the first text atom is the icon glyph,
+/// so a long task or command would keep its full width and push the toggle
+/// and trash slots past the panel's right edge. Naming the variable-length
+/// text here keeps the icon at its glyph width and the trailing controls on
+/// the row.
+fn truncating(text: RichText) -> Atom<'static> {
+    let mut atom = Atom::from(text);
+    atom.shrink = true;
+    atom
+}
+
+/// Reserve an agent row's slots: the activity indicator at the very start of
+/// the row (pushed left, before its indent and text), then the run/pause
+/// toggle and the trash can at its right edge, painted (and the last two made
+/// clickable) by [`row_controls`]. The slots are fixed, so the row text never
+/// shifts.
 fn push_controls(atoms: &mut Atoms<'static>, size: f32) {
-    atoms.push_right(Atom::custom(activity_id(), egui::Vec2::splat(size)));
+    let indicator = size * ACTIVITY_SCALE;
+    atoms.push_left(Atom::custom(activity_id(), egui::Vec2::splat(indicator)));
     atoms.push_right(Atom::custom(toggle_id(), egui::Vec2::splat(size)));
     atoms.push_right(Atom::custom(delete_id(), egui::Vec2::splat(size)));
 }
@@ -714,8 +845,9 @@ fn row_activity(app: &App, row: &SidebarRow) -> Activity {
 
 /// Draw the activity indicator and the two controls of agent row `row`
 /// into the slots its atoms reserved, and say which control was clicked.
-/// `animating` is set when an active indicator was drawn on screen, so the
-/// caller asks for the next frame.
+/// The indicator sits at the start of the row, before its text; the two
+/// controls at its right edge. `animating` is set when an active indicator
+/// was drawn on screen, so the caller asks for the next frame.
 fn row_controls(
     ui: &egui::Ui,
     app: &App,
@@ -797,11 +929,16 @@ fn leader_atoms(
         (LeaderState::Running, true) => palette.muted,
         (LeaderState::Crashed | LeaderState::Done, _) => disabled_colour(palette),
     };
+    let mut head = Atom::from(RichText::new(label.to_string()).color(colour));
+    let has_task = !task.is_empty();
+    if !has_task {
+        head.shrink = true;
+    }
     let mut atoms = (
         Atom::custom(row_indent_id(), vec2(SESSION_INDENT, size)),
         Atom::custom(disclosure_id(), egui::Vec2::splat(size)),
         icon_label(ui.ctx(), Icon::Agent, size, colour),
-        RichText::new(label.to_string()).color(colour),
+        head,
     )
         .into_atoms();
     let hint = if suspended {
@@ -812,8 +949,10 @@ fn leader_atoms(
     if !hint.is_empty() {
         atoms.push_right(RichText::new(hint).color(colour));
     }
-    if !task.is_empty() {
-        atoms.push_right(RichText::new(format!(" {task}")).color(palette.muted));
+    if has_task {
+        atoms.push_right(truncating(
+            RichText::new(format!(" {task}")).color(palette.muted),
+        ));
     }
     atoms.push_right(Atom::grow());
     push_controls(&mut atoms, size);
@@ -841,20 +980,27 @@ fn teammate_atoms(
     } else {
         palette.text
     };
+    let mut head = Atom::from(RichText::new(name.to_string()).color(colour));
+    let has_task = !task.is_empty();
+    if !has_task {
+        head.shrink = true;
+    }
     let mut atoms = (
         Atom::custom(
             row_indent_id(),
             vec2(size.mul_add(2.0, SESSION_INDENT), size),
         ),
         icon_label(ui.ctx(), Icon::Agent, size, colour),
-        RichText::new(name.to_string()).color(colour),
+        head,
     )
         .into_atoms();
     if let Some(hint) = teammate_hint(status) {
         atoms.push_right(RichText::new(hint).color(colour));
     }
-    if !task.is_empty() {
-        atoms.push_right(RichText::new(format!(" {task}")).color(palette.muted));
+    if has_task {
+        atoms.push_right(truncating(
+            RichText::new(format!(" {task}")).color(palette.muted),
+        ));
     }
     atoms.push_right(Atom::grow());
     push_controls(&mut atoms, size);
@@ -896,7 +1042,7 @@ fn finished_atoms(
         ),
         icon_label(ui.ctx(), Icon::Agent, size, colour),
         RichText::new(format!("{agent} {}", finished_hint(status))).color(colour),
-        RichText::new(format!(" {task}")).color(colour),
+        truncating(RichText::new(format!(" {task}")).color(colour)),
     )
         .into_atoms();
     atoms.push_right(Atom::grow());
@@ -925,7 +1071,7 @@ fn shell_atoms(
             vec2(size.mul_add(depth as f32, SESSION_INDENT), size),
         ),
         icon_label(ui.ctx(), Icon::Command, size, colour),
-        RichText::new(label.to_string()).color(colour),
+        truncating(RichText::new(label.to_string()).color(colour)),
     )
         .into_atoms();
     if status != "running" {
@@ -960,7 +1106,7 @@ fn subagent_atoms(
         ),
         icon_label(ui.ctx(), Icon::Agent, size, colour),
         RichText::new(format!("{agent}{state}")).color(colour),
-        RichText::new(format!(" {task}")).color(palette.muted),
+        truncating(RichText::new(format!(" {task}")).color(palette.muted)),
     )
         .into_atoms();
     atoms.push_right(Atom::grow());
@@ -1017,9 +1163,9 @@ fn session_atoms(
 fn request_colour(state: &str, palette: &Palette) -> Color32 {
     match state {
         "open" => palette.success,
-        // The forges show merged in purple: the theme's fifth categorical
-        // colour (its magenta).
-        "merged" => palette.color(ThemeColor::Categorical(4)),
+        // The forges show merged in purple: the same colour the row badge
+        // takes once the session's newest request is merged.
+        "merged" => merged_colour(palette),
         "closed" => palette.error,
         _ => palette.muted,
     }
@@ -1204,6 +1350,9 @@ struct RequestEntry {
     stats: Option<DiffStats>,
     /// Whether the Auto-fix watcher polls it.
     watched: bool,
+    /// Why it cannot land, when anything does: the popup names it, so a red
+    /// row badge is explained by opening the list.
+    problem: RequestProblem,
 }
 
 /// Paint an eye in the square `rect`: an almond outline and its pupil.
@@ -1244,13 +1393,26 @@ fn request_entry(ui: &mut egui::Ui, entry: &RequestEntry, palette: &Palette) -> 
         request,
         stats,
         watched,
+        problem,
     } = entry;
     let number = request_number(request);
-    let supporting = format!(
-        "{}  \u{b7}  {} {number}",
-        state_word(&request.state),
-        request.repo
-    );
+    // A request that cannot land says so on its supporting line, where the
+    // state word is, so the popup explains the row's red badge.
+    let labels = problem.labels();
+    let supporting = if labels.is_empty() {
+        format!(
+            "{}  \u{b7}  {} {number}",
+            state_word(&request.state),
+            request.repo
+        )
+    } else {
+        format!(
+            "{}  \u{b7}  {} {number}  \u{b7}  {}",
+            state_word(&request.state),
+            request.repo,
+            labels.join(", ")
+        )
+    };
     let diff = stats.map(|s| format!("+{} -{}", s.additions, s.deletions));
     let mut name = format!("{} {number}: {}", request.repo, request.title);
     let mut details = request.state.clone();
@@ -1259,6 +1421,9 @@ fn request_entry(ui: &mut egui::Ui, entry: &RequestEntry, palette: &Palette) -> 
             ", {} added, {} removed",
             stats.additions, stats.deletions
         ));
+    }
+    if !labels.is_empty() {
+        details.push_str(&format!(", cannot land: {}", labels.join(", ")));
     }
     if *watched {
         details.push_str(", watched by Auto-fix");
@@ -1748,6 +1913,12 @@ impl SessionsView {
                 RequestEntry {
                     stats: app.sidebar.request_stats.get(&key).copied(),
                     watched: app.sidebar.watched_requests.contains(&key),
+                    problem: app
+                        .sidebar
+                        .request_problems
+                        .get(&key)
+                        .copied()
+                        .unwrap_or_default(),
                     request,
                 }
             })

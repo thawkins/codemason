@@ -325,6 +325,8 @@ mod test_swarm_gui;
 mod test_tasks_panel_gui;
 #[path = "test_teams_tui_gui.rs"]
 mod test_teams_tui_gui;
+#[path = "test_template_dialog_gui.rs"]
+mod test_template_dialog_gui;
 #[path = "test_title_bar.rs"]
 mod test_title_bar;
 

@@ -45,29 +45,39 @@ async fn dispatch_seed_tool(
         return tool.execute(input, ctx).await;
     }
 
-    let resource = crate::session::permissions::extract_resource_from_input(&input, tool_name);
-    let action = match &ctx.permission_checker {
-        Some(checker) => checker.read().check(category, &resource),
+    let Some(checker) = &ctx.permission_checker else {
         // No checker wired in: the call cannot be authorised, so it is refused
         // rather than allowed (fail closed).
-        None => {
-            return Err(anyhow::anyhow!(
-                "blueprint seed refused: '{tool_name}' requires permission '{category}' \
-                 but this session has no permission checker"
-            ));
-        }
+        return Err(anyhow::anyhow!(
+            "blueprint seed refused: '{tool_name}' requires permission '{category}'              but this session has no permission checker"
+        ));
     };
+    // A multi-file edit seed must be allowed for every file it writes.
+    for resource in crate::session::permissions::extract_resources_from_input(&input, tool_name) {
+        let action = checker.read().check(category, &resource);
+        seed_resource_allowed(action, category, &resource, tool_name)?;
+    }
+    tool.execute(input, ctx).await
+}
 
+/// Refuse a blueprint seed whose `action` for `resource` is not `Allow`.
+///
+/// # Errors
+///
+/// Returns the refusal reason for a `Deny` or a not-pre-approved `Ask`.
+fn seed_resource_allowed(
+    action: crate::permission::PermissionAction,
+    category: &str,
+    resource: &str,
+    tool_name: &str,
+) -> Result<()> {
     match action {
-        crate::permission::PermissionAction::Allow => tool.execute(input, ctx).await,
+        crate::permission::PermissionAction::Allow => Ok(()),
         crate::permission::PermissionAction::Deny => Err(anyhow::anyhow!(
             "blueprint seed refused: permission '{category}' is denied for '{resource}'"
         )),
         crate::permission::PermissionAction::Ask => Err(anyhow::anyhow!(
-            "blueprint seed refused: '{tool_name}' requires permission '{category}' for \
-             '{resource}', which is not pre-approved. Blueprint seeds may only invoke \
-             tools the session already allows, or team task tools (team_task_create, \
-             team_spawn) that carry a team permission category"
+            "blueprint seed refused: '{tool_name}' requires permission '{category}' for              '{resource}', which is not pre-approved. Blueprint seeds may only invoke              tools the session already allows, or team task tools (team_task_create,              team_spawn) that carry a team permission category"
         )),
     }
 }

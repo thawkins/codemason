@@ -21,6 +21,7 @@ use codemason_gui::Shell;
 use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::dock::{self, PaneId, default_layout, load_dock, load_layout, save_layout};
 use codemason_gui::keys::default_keymap;
+use codemason_gui::panels::autofix::AUTOFIX_LABEL;
 use codemason_gui::panels::context::CONTEXT_LABEL;
 use codemason_gui::panels::log::LOG_LABEL;
 use codemason_gui::panels::profile::PROFILE_LABEL;
@@ -165,6 +166,13 @@ fn log_shown(harness: &Harness<'static, Shell>) -> bool {
 fn context_shown(harness: &Harness<'static, Shell>) -> bool {
     harness
         .query_by_role_and_label(Role::List, CONTEXT_LABEL)
+        .is_some()
+}
+
+/// Whether the Auto-fix panel is drawn.
+fn autofix_shown(harness: &Harness<'static, Shell>) -> bool {
+    harness
+        .query_by_role_and_label(Role::List, AUTOFIX_LABEL)
         .is_some()
 }
 
@@ -914,4 +922,46 @@ fn test_dock_alt_p_beside_focused_sidebar_fronts_profile() {
 #[test]
 fn test_dock_alt_m_beside_focused_sidebar_fronts_memory() {
     toggle_on_beside_focused_sidebar(egui::Key::M, "m", PaneId::Memory);
+}
+
+#[test]
+fn test_dock_alt_x_beside_focused_sidebar_fronts_autofix() {
+    toggle_on_beside_focused_sidebar(egui::Key::X, "x", PaneId::Autofix);
+}
+
+#[test]
+fn test_autofix_panel_alt_x_shows_and_hides_the_pane() {
+    // No request is watched, so the panel says what will fill it.
+    let mut rig = rig(|_, _| {});
+    rig.harness.run();
+    focus_prompt(&mut rig.harness);
+    assert!(!autofix_shown(&rig.harness));
+    assert!(rig.harness.state().layout().contains(&PaneId::Autofix));
+
+    alt(&mut rig.harness, egui::Key::X, "x");
+    rig.harness.run();
+    let app = rig.harness.state().app();
+    assert!(app.show_autofix_panel);
+    assert_eq!(app.status, "autofix panel visible");
+    assert!(autofix_shown(&rig.harness));
+    assert_eq!(
+        rig.harness.state().layout().panel_state(&PaneId::Autofix),
+        PanelState::Front
+    );
+    rig.harness.get_by_label_contains("Auto-fix watcher");
+    rig.harness.get_by_label_contains("Watcher never started");
+    rig.harness
+        .get_by_label_contains("No pull or merge request is watched");
+
+    // Alt+X again gives the front back to the sessions sidebar; the tab stays.
+    alt(&mut rig.harness, egui::Key::X, "x");
+    rig.harness.run();
+    assert!(!rig.harness.state().app().show_autofix_panel);
+    assert!(!autofix_shown(&rig.harness));
+    assert!(rig.harness.state().layout().contains(&PaneId::Autofix));
+    assert_eq!(
+        rig.harness.state().layout().panel_state(&PaneId::Sessions),
+        PanelState::Front
+    );
+    assert_eq!(rig.harness.state().app().session.input, "");
 }

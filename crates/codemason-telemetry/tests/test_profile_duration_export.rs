@@ -1,8 +1,8 @@
 //! Tests for profiler-bucket tagging on exported metrics.
 //!
-//! Covers `codemason.profile.duration` (every agent-loop profiler sample, tagged
-//! with `profile.operation` / `profile.group` / `tool.name`) and the
-//! `profile.bucket` attribute on the existing LLM and tool duration metrics.
+//! Covers the `profile.bucket` attribute on the LLM and tool duration metrics,
+//! which names the local profiler bucket each one corresponds to. Profiler
+//! samples themselves are not exported.
 
 #![cfg(feature = "telemetry")]
 
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use codemason_telemetry::recorder::{LlmRecorder, ToolRecorder};
-use codemason_telemetry::{InstrumentRegistry, OtelConfig, TelemetrySubsystem};
+use codemason_telemetry::{OtelConfig, TelemetrySubsystem};
 use opentelemetry_sdk::metrics::InMemoryMetricExporter;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData, ResourceMetrics};
@@ -81,98 +81,6 @@ fn attrs(pairs: &[&str]) -> Vec<String> {
     let mut v: Vec<String> = pairs.iter().map(|s| (*s).to_string()).collect();
     v.sort();
     v
-}
-
-#[test]
-fn test_profile_attrs_static_label() {
-    let got: Vec<String> = InstrumentRegistry::profile_attrs("loop.llm.stream")
-        .iter()
-        .map(|kv| format!("{}={}", kv.key, kv.value))
-        .collect();
-    assert_eq!(
-        got,
-        vec![
-            "profile.operation=loop.llm.stream",
-            "profile.group=loop.llm"
-        ]
-    );
-}
-
-#[test]
-fn test_profile_attrs_tool_label_adds_tool_name() {
-    let got: Vec<String> = InstrumentRegistry::profile_attrs("tool.total:bash")
-        .iter()
-        .map(|kv| format!("{}={}", kv.key, kv.value))
-        .collect();
-    assert_eq!(
-        got,
-        vec![
-            "profile.operation=tool.total:bash",
-            "profile.group=tool",
-            "tool.name=bash"
-        ]
-    );
-}
-
-#[test]
-fn test_profile_attrs_undotted_label_is_its_own_group() {
-    let got: Vec<String> = InstrumentRegistry::profile_attrs("startup")
-        .iter()
-        .map(|kv| format!("{}={}", kv.key, kv.value))
-        .collect();
-    assert_eq!(
-        got,
-        vec!["profile.operation=startup", "profile.group=startup"]
-    );
-}
-
-#[test]
-fn test_profile_attrs_rejects_unsafe_tool_suffix() {
-    let got: Vec<String> = InstrumentRegistry::profile_attrs("tool.total:rm -rf /\nsecret")
-        .iter()
-        .map(|kv| format!("{}={}", kv.key, kv.value))
-        .collect();
-    assert!(got.contains(&"tool.name=unknown".to_string()), "{got:?}");
-    assert!(got.iter().all(|a| !a.contains("rm -rf")), "{got:?}");
-}
-
-#[test]
-fn test_profile_recorder_exports_tagged_samples() {
-    let (sub, exporter, rt) = subsystem_with_toggles(HashMap::new());
-    let recorder = sub
-        .profile_recorder()
-        .expect("enabled subsystem has recorder");
-    recorder.record("loop.llm.stream", 12.5);
-    recorder.record("tool.total:read", 3.0);
-
-    let points = histogram_points(&flush(&sub, &exporter, &rt), "codemason.profile.duration");
-    assert!(
-        points.contains(&attrs(&[
-            "profile.operation=loop.llm.stream",
-            "profile.group=loop.llm"
-        ])),
-        "{points:?}"
-    );
-    assert!(
-        points.contains(&attrs(&[
-            "profile.operation=tool.total:read",
-            "profile.group=tool",
-            "tool.name=read"
-        ])),
-        "{points:?}"
-    );
-}
-
-#[test]
-fn test_profile_recorder_none_when_disabled() {
-    assert!(TelemetrySubsystem::disabled().profile_recorder().is_none());
-}
-
-#[test]
-fn test_profile_recorder_none_when_metric_toggled_off() {
-    let toggles = HashMap::from([("codemason.profile.duration".to_string(), false)]);
-    let (sub, _exporter, _rt) = subsystem_with_toggles(toggles);
-    assert!(sub.profile_recorder().is_none());
 }
 
 #[test]

@@ -460,6 +460,7 @@ fn tool_result_texts(reply: &codemason_agent::message::Message) -> Vec<String> {
 /// the text-only reply which completes the run normally.
 #[tokio::test]
 async fn test_out_of_tool_set_call_returns_denial_observation() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured) = make_processor(
@@ -528,6 +529,7 @@ async fn test_out_of_tool_set_call_returns_denial_observation() -> Result<()> {
 /// file. The loop continues and completes on the following text-only reply.
 #[tokio::test]
 async fn test_write_to_read_only_path_denied_with_observation() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured) = make_processor(
@@ -595,6 +597,7 @@ async fn test_write_to_read_only_path_denied_with_observation() -> Result<()> {
 /// returns a scope-violation observation. The loop continues and completes.
 #[tokio::test]
 async fn test_out_of_scope_file_operation_denied_with_observation() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured) = make_processor(
@@ -655,6 +658,7 @@ async fn test_out_of_scope_file_operation_denied_with_observation() -> Result<()
 /// `Bash` is not among them while `think` (always allowed) is.
 #[tokio::test]
 async fn test_tool_set_restricts_loop_tool_surface() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, captured) =
         make_processor(event_bus.clone(), vec![ScriptedReply::TextOnly("ack")])?;
@@ -697,6 +701,7 @@ async fn test_tool_set_restricts_loop_tool_surface() -> Result<()> {
 /// following text-only response (no extra LoopTerminated, no budget loss).
 #[tokio::test]
 async fn test_denial_observation_does_not_terminate_loop() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured) = make_processor(
@@ -757,6 +762,7 @@ async fn test_denial_observation_does_not_terminate_loop() -> Result<()> {
 /// requests offer the full registry (loop restrictions stay out of the way).
 #[tokio::test]
 async fn test_no_tool_set_offers_full_tool_surface() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, captured) =
         make_processor(event_bus.clone(), vec![ScriptedReply::TextOnly("ack")])?;
@@ -790,6 +796,7 @@ async fn test_no_tool_set_offers_full_tool_surface() -> Result<()> {
 /// is structural, not a prompt decision.
 #[tokio::test]
 async fn test_denial_applies_under_auto_approve() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (mut processor, working_dir, _captured) = make_processor(
         event_bus.clone(),

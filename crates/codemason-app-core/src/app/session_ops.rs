@@ -1812,7 +1812,17 @@ impl App {
     /// The entry is dropped from the queue; the highlight stays within range and
     /// the queue counter repaints on the next frame. A no-op on an empty queue.
     pub fn queue_show_delete_selected(&mut self) {
-        let index = self.queue_show_selected;
+        self.queue_remove_entry(self.queue_show_selected);
+    }
+
+    /// Remove the queue entry at `index`; an out-of-range index is a no-op.
+    ///
+    /// The one removal path, so the `Show` panel's `Del` and the queue list's
+    /// Delete button share it. The entry is dropped from the queue, the panel
+    /// highlight stays within range, and an emptied queue closes the panel. A
+    /// delete is logged with the entry's (truncated) text so the log says what
+    /// was dropped.
+    pub fn queue_remove_entry(&mut self, index: usize) {
         if index >= self.session.input_queue.len() {
             return;
         }
@@ -2520,6 +2530,47 @@ impl App {
         ]
     }
 
+    /// Uninstall the highlighted plugin-store result now, without going through
+    /// the slash-command parser.
+    ///
+    /// Runs the same two steps the queued commands run - disable, then remove -
+    /// and reports each step's outcome in the browser's footer, so a menu or
+    /// dialog button uninstalls at once even while a turn is executing.
+    pub fn plugin_store_uninstall_selected(&mut self) {
+        let id = match self.plugin_store_uninstall_commands().last() {
+            Some(line) => line.strip_prefix("/plugins remove ").map(str::to_string),
+            None => None,
+        };
+        let Some(id) = id else {
+            return;
+        };
+        let disabled = self.plugin_subcommand_report("disable", &id);
+        if disabled.contains("[err]") || disabled.contains("[x]") {
+            self.set_plugin_store_notice(format!("could not disable {id}"));
+            return;
+        }
+        let removed = self.plugin_subcommand_report("remove", &id);
+        if removed.contains("[err]") || removed.contains("[x]") {
+            self.set_plugin_store_notice(format!("could not remove {id}"));
+            return;
+        }
+        self.plugin_store_removed(&id);
+    }
+
+    /// Run one `/plugins <sub> <rest>` management step and return its report,
+    /// with the same post-step bookkeeping the slash command does.
+    fn plugin_subcommand_report(&mut self, sub: &str, rest: &str) -> String {
+        crate::app::plugin::handle_plugins_command(self, &format!("{sub} {rest}"))
+            .unwrap_or_default()
+    }
+
+    /// Set the open plugin store's footer notice, when it is open.
+    fn set_plugin_store_notice(&mut self, notice: String) {
+        if let Some(browser) = self.plugin_store.as_mut() {
+            browser.last_install = Some(notice);
+        }
+    }
+
     /// After `/plugins remove <id>` ran: re-derive the open plugin store's
     /// installed set and note whether `id` is gone. A no-op when no plugin
     /// store is open.
@@ -3008,6 +3059,48 @@ impl App {
             format!("/connectors disable {id}"),
             format!("/connectors remove {id}"),
         ]
+    }
+
+    /// Uninstall connector `id` now, without going through the slash-command
+    /// parser.
+    ///
+    /// Runs the same two steps the catalogue's buttons used to queue - disable,
+    /// then remove - so a click uninstalls at once even while a turn is
+    /// executing. Each step's outcome goes in the browser's footer notice.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the catalogue id to remove, as the browser's rows report it.
+    pub async fn connector_catalogue_uninstall(&mut self, id: &str) {
+        let disabled =
+            crate::app::connector::handle_connectors_command(self, &format!("disable {id}")).await;
+        if disabled.contains("[err]") || disabled.contains("[x]") {
+            if let Some(browser) = self.connector_store.as_mut() {
+                browser.last_install = Some(format!("could not disable {id}"));
+            }
+            return;
+        }
+        let removed =
+            crate::app::connector::handle_connectors_command(self, &format!("remove {id}")).await;
+        if removed.contains("[err]") || removed.contains("[x]") {
+            if let Some(browser) = self.connector_store.as_mut() {
+                browser.last_install = Some(format!("could not remove {id}"));
+            }
+        }
+    }
+
+    /// Uninstall the highlighted connector-catalogue result, if it is
+    /// installed.
+    pub async fn connector_catalogue_uninstall_selected(&mut self) {
+        let Some(id) = self
+            .connector_store
+            .as_mut()
+            .and_then(|browser| browser.selected())
+            .map(|entry| entry.id.as_str().to_string())
+        else {
+            return;
+        };
+        self.connector_catalogue_uninstall(&id).await;
     }
 
     /// After `/connectors remove <id>` ran: re-derive the open catalogue's

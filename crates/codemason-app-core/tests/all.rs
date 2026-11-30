@@ -131,6 +131,8 @@ mod test_app_send_sync;
 mod test_audit_followup_input;
 #[path = "test_autofix.rs"]
 mod test_autofix;
+#[path = "test_autofix_panel.rs"]
+mod test_autofix_panel;
 #[path = "test_automation_command.rs"]
 mod test_automation_command;
 #[path = "test_autopilot_alt_o.rs"]
@@ -619,6 +621,8 @@ mod test_swarm_result_handoff;
 mod test_swarm_synthesis;
 #[path = "test_syntax_highlight.rs"]
 mod test_syntax_highlight;
+#[path = "test_team_selftest.rs"]
+mod test_team_selftest;
 #[path = "test_teams_message_counts.rs"]
 mod test_teams_message_counts;
 #[path = "test_teams_multi.rs"]
@@ -731,3 +735,5 @@ mod test_context_menu_keys;
 mod test_history_merge;
 #[path = "test_slash_mid_turn.rs"]
 mod test_slash_mid_turn;
+#[path = "test_ui_command.rs"]
+mod test_ui_command;

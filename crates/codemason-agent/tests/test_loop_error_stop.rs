@@ -314,6 +314,7 @@ fn missing_file_read(name: &'static str) -> ScriptedReply {
 /// retry - exactly one LLM request, then the loop is inactive.
 #[tokio::test]
 async fn test_provider_transport_error_terminates_loop_with_status_error() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (mut processor, working_dir, captured, _dir_guard) = make_processor(
@@ -386,6 +387,7 @@ async fn test_provider_transport_error_terminates_loop_with_status_error() -> Re
 /// - a turn error with no `LoopTerminated` publication.
 #[tokio::test]
 async fn test_provider_error_without_loop_unchanged() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let rx = event_bus.subscribe();
     let (mut processor, working_dir, _captured, _dir_guard) = make_processor(
@@ -422,6 +424,7 @@ async fn test_provider_error_without_loop_unchanged() -> Result<()> {
 /// request.
 #[tokio::test]
 async fn test_recoverable_failures_terminate_at_retry_allowance() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(
@@ -494,6 +497,7 @@ async fn test_recoverable_failures_terminate_at_retry_allowance() -> Result<()> 
 /// request's messages).
 #[tokio::test]
 async fn test_recoverable_failures_appended_as_observations() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, captured, _dir_guard) = make_processor(
         event_bus.clone(),
@@ -557,6 +561,7 @@ async fn test_recoverable_failures_appended_as_observations() -> Result<()> {
 /// exceeds the allowance) and the run completes normally.
 #[tokio::test]
 async fn test_success_resets_consecutive_failures() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(
@@ -623,6 +628,7 @@ async fn test_success_resets_consecutive_failures() -> Result<()> {
 /// becomes inactive with no further loop iterations.
 #[tokio::test]
 async fn test_persistent_provider_error_after_retry_budget_terminates_loop() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     // Default stream config (max_retries = 4): the scripted error repeats for
@@ -731,6 +737,7 @@ fn test_tool_panic_message_classifies_unrecoverable() {
 /// rather than hanging (the old behaviour ticked the H4 notice forever).
 #[tokio::test]
 async fn test_chat_first_byte_guard_retries_on_slow_provider() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(128));
     let (mut processor, working_dir, captured, _dir_guard) = make_processor(
         event_bus.clone(),

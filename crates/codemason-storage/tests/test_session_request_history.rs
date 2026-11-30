@@ -296,3 +296,132 @@ fn test_session_request_history_autofix_close_clears_diff_stats() {
         .collect();
     assert_eq!(missing, [1]);
 }
+
+/// Why a request cannot land is stored per request, shared across the
+/// sessions that had it, and only the failing ones come back from
+/// [`Storage::request_problems`].
+#[test]
+fn test_session_request_history_records_why_a_request_cannot_land() {
+    use codemason_storage::RequestProblem;
+
+    let storage = Storage::open_in_memory().expect("storage");
+    storage
+        .create_session("s", "/nonexistent/history")
+        .expect("s");
+    storage
+        .create_session("t", "/nonexistent/history")
+        .expect("t");
+    storage
+        .set_session_request(&github("s", 1, "open"))
+        .expect("1");
+    storage
+        .set_session_request(&github("t", 1, "open"))
+        .expect("1 again");
+
+    // A request whose problem has not been read is not listed at all, so a
+    // caller reads a missing key as clean.
+    assert!(storage.request_problems().expect("problems").is_empty());
+
+    let ci_failed = RequestProblem {
+        conflict: false,
+        ci_failed: true,
+    };
+    assert_eq!(
+        storage
+            .set_request_problems("github.com", "acme/app", 1, ci_failed)
+            .expect("record"),
+        2,
+        "every session's row"
+    );
+    let problems = storage.request_problems().expect("problems");
+    assert_eq!(
+        problems
+            .get(&("github.com".to_string(), "acme/app".to_string(), 1))
+            .copied(),
+        Some(ci_failed)
+    );
+    // The same value is not rewritten, so a poll that changes nothing does
+    // not wake the sidebar.
+    assert_eq!(
+        storage
+            .set_request_problems("github.com", "acme/app", 1, ci_failed)
+            .expect("again"),
+        0
+    );
+
+    // Both problems at once, then back to clean once the request is fixed.
+    let both = RequestProblem {
+        conflict: true,
+        ci_failed: true,
+    };
+    assert_eq!(
+        storage
+            .set_request_problems("github.com", "acme/app", 1, both)
+            .expect("both"),
+        2
+    );
+    assert_eq!(storage.request_problems().expect("problems").len(), 1);
+    assert_eq!(
+        storage
+            .set_request_problems("github.com", "acme/app", 1, RequestProblem::default())
+            .expect("fixed"),
+        2
+    );
+    assert!(
+        storage.request_problems().expect("problems").is_empty(),
+        "a fixed request is no longer listed"
+    );
+}
+
+/// A database written before the problem columns existed gains them on open,
+/// with every existing row reading as "no problem reported" rather than as a
+/// failure.
+#[test]
+fn test_session_request_history_migrates_a_v14_database() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/session_request_history/migrate_v14");
+    let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
+    std::fs::create_dir_all(&dir).expect("create fixture dir");
+    let path = dir.join("codemason.db");
+    {
+        let storage = Storage::open(&path).expect("open");
+        storage
+            .create_session("s", "/nonexistent/history")
+            .expect("s");
+        storage
+            .set_session_request(&github("s", 1, "open"))
+            .expect("1");
+        let guard = storage.conn_lock_for_test().expect("lock");
+        guard
+            .execute_batch(
+                "ALTER TABLE session_request_history DROP COLUMN ci_failed;
+                 ALTER TABLE session_request_history DROP COLUMN merge_conflict;
+                 UPDATE settings SET value = '14' WHERE key = 'schema_version';",
+            )
+            .expect("rewind to a v14 schema");
+    }
+
+    let storage = Storage::open(&path).expect("migrate");
+
+    // The columns exist and read clean, so a row from before the feature is
+    // not mistaken for a failing request.
+    assert!(
+        storage
+            .request_problems()
+            .expect("columns exist")
+            .is_empty(),
+        "a pre-existing row reports no problem"
+    );
+    storage
+        .set_request_problems(
+            "github.com",
+            "acme/app",
+            1,
+            codemason_storage::RequestProblem {
+                conflict: false,
+                ci_failed: true,
+            },
+        )
+        .expect("write");
+    assert_eq!(storage.request_problems().expect("read").len(), 1);
+}

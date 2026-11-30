@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use codemason_agent::agent::AgentMode;
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::team::{
-    self, Mailbox, MailboxMessage, MemberStatus, MessageType, PlanStatus, TaskStatus, TeamStore,
+    Mailbox, MailboxMessage, MemberStatus, MessageType, PlanStatus, TaskStatus, TeamStore,
     TransitionCause, pending_plans, read_hook_failures, render_hook_failures, render_pending_plans,
     render_undelivered, status_label, undelivered_messages,
 };
@@ -34,6 +34,7 @@ use crate::app::helpers::{
     activity_log_db_path, is_cancellable, open_verified_alog, parse_alog_run_id_yes,
     parse_swarm_args, short_id, short_run_id, short_session_id,
 };
+use crate::app::swarm_team_test::{SWARM_TEST_GOAL, TEAM_TEST_PROMPT};
 use crate::app::toolchain;
 use crate::text_utils::pluralize;
 
@@ -956,6 +957,7 @@ impl App {
                     "approve".to_string(),
                     "reject".to_string(),
                     "focus".to_string(),
+                    "test".to_string(),
                     "help".to_string(),
                 ]
             }
@@ -2594,7 +2596,7 @@ Usage: `/telemetry help|on|off|setup|counters|logs [<level>]`",
     /// [`crate::usage_stats::parse_stats_args`] and rendered by
     /// [`crate::usage_stats::usage_stats_report`]. `--project` filters on the
     /// focused session's working directory.
-    fn handle_stats_command(&mut self, args: &str) {
+    pub(crate) fn handle_stats_command(&mut self, args: &str) {
         use crate::app::helpers::from_cmd;
         use crate::usage_stats::{STATS_USAGE, parse_stats_args, usage_stats_report};
 
@@ -4733,7 +4735,7 @@ Usage: `/telemetry help|on|off|setup|counters|logs [<level>]`",
     ///
     /// Returns `Break` where the command returns early, so the dispatcher
     /// skips its trailing UI-invariant check exactly as before.
-    fn slash_agent(&mut self, args: &str) -> std::ops::ControlFlow<()> {
+    pub(crate) fn slash_agent(&mut self, args: &str) -> std::ops::ControlFlow<()> {
         if is_help_args(args) {
             self.append_assistant_text(
                         "From: /agent help\n\n## /agent \u{2014} Agent selection\n\n| Subcommand | Description |\n|---|---|\n| `/agent` | Open the interactive agent picker |\n| `/agent <name>` | Switch directly to a named agent (e.g. `coder`, `general`, `architect`) |\n| `/agent help` | Show this help |\n\nUse `/agents` to list every available agent with descriptions.",
@@ -5894,7 +5896,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
     ///
     /// Returns `Break` where the command returns early, so the dispatcher
     /// skips its trailing UI-invariant check exactly as before.
-    fn slash_cost(&mut self) -> std::ops::ControlFlow<()> {
+    pub(crate) fn slash_cost(&mut self) -> std::ops::ControlFlow<()> {
         let Some(output) = self.cost_summary() else {
             self.append_assistant_text(
                 "From: /cost\nNo completed LLM responses yet for this session.\n",
@@ -5976,7 +5978,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
     }
 
     /// Run the `/clip` slash command.
-    fn slash_clip(&mut self) {
+    pub(crate) fn slash_clip(&mut self) {
         // /clip - copy the rendered contents of the message window to
         // the system clipboard. Uses the plain-text rows the Messages
         // pane last rendered (the same buffer text-selection copy
@@ -6000,7 +6002,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
     }
 
     /// Run the `/help` slash command.
-    fn slash_help(&mut self) {
+    pub(crate) fn slash_help(&mut self) {
         let mut help_lines = String::new();
         help_lines.push_str(&codemason_config::i18n::t(
             codemason_config::i18n::MessageKey::HelpHeader,
@@ -6563,7 +6565,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
     }
 
     /// Run the `/provider` slash command.
-    fn slash_provider(&mut self, args: &str) {
+    pub(crate) fn slash_provider(&mut self, args: &str) {
         match args.trim() {
             "show" => {
                 let mut providers = Self::get_configured_providers(&self.storage);
@@ -6812,7 +6814,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
     ///
     /// Returns `Break` where the command returns early, so the dispatcher
     /// skips its trailing UI-invariant check exactly as before.
-    fn slash_resume(&mut self, args: &str) -> std::ops::ControlFlow<()> {
+    pub(crate) fn slash_resume(&mut self, args: &str) -> std::ops::ControlFlow<()> {
         if is_help_args(args) {
             self.append_assistant_text(&crate::app::helpers::from_cmd(
                         "resume help",
@@ -6924,7 +6926,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
     ///
     /// Returns `Break` where the command returns early, so the dispatcher
     /// skips its trailing UI-invariant check exactly as before.
-    async fn slash_mcp(&mut self, args: &str) -> std::ops::ControlFlow<()> {
+    pub(crate) async fn slash_mcp(&mut self, args: &str) -> std::ops::ControlFlow<()> {
         let mcp_args: Vec<&str> = args.split_whitespace().collect();
         let sub = mcp_args.first().copied().unwrap_or("");
         match sub {
@@ -7236,9 +7238,20 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                     return std::ops::ControlFlow::Break(());
                 }
             }
+            // `/team test` injects an exercise prompt that drives the whole
+            // team lifecycle end to end, so a broken runtime surfaces as a
+            // named failing step instead of "the team did nothing".
+            "test" => {
+                let outcome = self.inject_swarm_team_test_prompt("team test", TEAM_TEST_PROMPT);
+                self.status = match outcome {
+                    Ok(()) => "team: self-test started".to_string(),
+                    Err(refusal) => format!("team: self-test not started ({})", refusal.message()),
+                };
+                return std::ops::ControlFlow::Break(());
+            }
             _ => {
                 self.status = format!(
-                    "Unknown /team subcommand '{}'. Usage: /team [help|status|show|create|close|delete|message|tasks|clear|cleanup|focus|approve|reject]",
+                    "Unknown /team subcommand '{}'. Usage: /team [help|status|show|create|close|delete|message|tasks|clear|cleanup|focus|approve|reject|test]",
                     sub
                 );
                 self.push_log_no_agent(
@@ -7272,6 +7285,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
 | `/team focus [name]` | optional `name` | Focus on a teammate (shows output, routes input). No arg clears focus. |
 | `/team approve <teammate-name>` | required `teammate-name` | Approve the pending plan of a `plan_pending` teammate, releasing it to work. |
 | `/team reject <teammate-name> <feedback>` | required `teammate-name`, required `feedback` | Reject the pending plan with feedback; the teammate stays `plan_pending` and must resubmit. |
+| `/team test` | none | Run a live self-test of the team runtime end to end and report pass/fail per step. |
 
 Alias: `/teams ...` routes to `/team ...` (for example `/teams help`, `/teams show`).
 
@@ -7302,6 +7316,7 @@ the refusal names it.
 | `/team focus` | yes | no | `No active team`; unknown teammate (lists the available ones) |
 | `/team approve` | yes | yes (`config.json`) | `No active team`; the teammate is not `planning` |
 | `/team reject` | yes | yes (`config.json`) | `No active team`; missing feedback; the teammate is not `planning` |
+| `/team test` | no | no | no session; no model selected; a turn already running; a sub-agent or team agent focused |
 
 A subcommand marked **no** under *active team* still works without one, so it can
 be used to find out why a command you expected to work did not.
@@ -9394,7 +9409,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
     /// Returns `Break` where the command returns early, so the dispatcher
     /// skips its trailing UI-invariant check exactly as before.
     async fn slash_swarm(&mut self, args: &str) -> std::ops::ControlFlow<()> {
-        let (sub, _rest) = args
+        let (sub, rest) = args
             .split_once(char::is_whitespace)
             .map_or((args, ""), |(s, r)| (s.trim(), r.trim()));
         match sub {
@@ -9407,6 +9422,7 @@ From: /swarm help\n\
 | `/swarm <prompt>` | Decompose a goal into parallel subtasks and spawn a team |\n\
 | `/swarm status` | Show live progress of the active swarm |\n\
 | `/swarm cancel` | Cancel the active swarm and clean up |\n\
+| `/swarm test` | Run a fixed self-test goal as a real swarm (decomposition, ordering, synthesis) |\n\
 | `/swarm help` | Show this help |\n\n\
 The swarm analyses your prompt, breaks it into independent subtasks with dependency \
 edges, creates an ephemeral team, and orchestrates parallel execution.\n";
@@ -9418,9 +9434,26 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             "cancel" => {
                 self.handle_swarm_cancel().await;
             }
+            // `/swarm test` runs a fixed goal as a real swarm through this same
+            // command, exercising decomposition, dependency ordering and the
+            // leader's synthesis. It cannot hand the job to an agent: no agent
+            // tool runs slash commands.
+            //
+            // The bare form only: `/swarm test <something>` is a legitimate
+            // goal that happens to start with the word "test", so it falls
+            // through to the ordinary decompose-and-execute arm below.
+            "test" if rest.is_empty() => {
+                self.push_log_no_agent(
+                    LogLevel::Info,
+                    "/swarm test: running the self-test goal as a real swarm".to_string(),
+                );
+                // The goal starts with neither `test` nor a subcommand, so this
+                // recursion lands in the decompose-and-execute arm exactly once.
+                return Box::pin(self.slash_swarm(SWARM_TEST_GOAL)).await;
+            }
             _ => {
-                // /swarm <prompt> - decompose and execute
-                // Parse optional flags: --agent <type>
+                // `/swarm <prompt>` - decompose and execute, through the same
+                // entry point the Swarm dialog's submit calls.
                 let (full_prompt, default_agent_type) = parse_swarm_args(args);
 
                 if full_prompt.is_empty() {
@@ -9430,79 +9463,9 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     return std::ops::ControlFlow::Break(());
                 }
 
-                if self.session.swarm_state.is_some() {
-                    self.status =
-                        "[warn] A swarm is already active - use /swarm cancel first".to_string();
+                if !self.start_swarm(&full_prompt, default_agent_type) {
                     return std::ops::ControlFlow::Break(());
                 }
-
-                // Store prompt and default agent type for later use when decomposition returns.
-                self.session.swarm_state = Some(team::SwarmState {
-                    team_name: String::new(),
-                    prompt: full_prompt.clone(),
-                    decomposition: team::SwarmDecomposition { tasks: vec![] },
-                    spawned: false,
-                    completed: false,
-                    default_agent_type,
-                });
-
-                // Require provider + model
-                let (provider_id, model_id) = match self
-                    .session
-                    .selected_model
-                    .as_deref()
-                    .and_then(|s| s.split_once('/'))
-                    .map(|(p, m)| (p.to_string(), m.to_string()))
-                {
-                    Some(pair) => pair,
-                    None => {
-                        self.status =
-                            "[warn] /swarm requires a configured model - use /model".to_string();
-                        return std::ops::ControlFlow::Break(());
-                    }
-                };
-
-                self.status = "[wait] swarm: decomposing goal...".to_string();
-                self.push_log_no_agent(
-                    LogLevel::Info,
-                    format!(
-                        "Swarm: decomposing - {}",
-                        codemason_types::strutil::truncate_bytes_no_ellipsis(&full_prompt, 80)
-                    ),
-                );
-
-                // Show user message in chat
-                self.append_assistant_text(&format!(
-                                                                                                  "From: /swarm\n## [bee] Swarm Decomposition\n\n\
-                                                                                                  Analysing your goal and breaking it into parallel subtasks...\n\n\
-                                                                                                  > {}\n",
-                                                                                                  full_prompt
-                                                                                              ));
-
-                // Spawn async LLM call for decomposition
-                let registry = Arc::clone(&self.provider_registry);
-                let storage_clone = Arc::clone(&self.storage);
-                let swarm_result = Arc::clone(&self.session.swarm_result);
-
-                tokio::spawn(async move {
-                    let completer = CodemasonCompleter {
-                        registry,
-                        storage: storage_clone,
-                        provider_id,
-                        model_id,
-                    };
-                    let system = team::DECOMPOSITION_SYSTEM_PROMPT;
-                    let user = team::build_decomposition_user_prompt(&full_prompt);
-
-                    let outcome = match completer.complete(system, &user).await {
-                        Ok(text) => Ok(text),
-                        Err(e) => Err(e.to_string()),
-                    };
-
-                    if let Ok(mut guard) = swarm_result.lock() {
-                        *guard = Some(outcome);
-                    }
-                });
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -12209,7 +12172,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     ///
     /// Returns `Break` where the command returns early, so the dispatcher
     /// skips its trailing UI-invariant check exactly as before.
-    async fn slash_doctor(&mut self, args: &str) -> std::ops::ControlFlow<()> {
+    pub(crate) async fn slash_doctor(&mut self, args: &str) -> std::ops::ControlFlow<()> {
         if is_help_args(args) {
             self.append_assistant_text(&crate::app::helpers::from_cmd(
                         "doctor help",
@@ -13278,7 +13241,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     }
 
     /// Run the `/codeindex on`, `/codeindex enable` sub-command.
-    fn codeindex_on(&mut self) {
+    pub(crate) fn codeindex_on(&mut self) {
         self.code_index_enabled = true;
         // Persist by writing `code_index.enabled: true` into the
         // loaded source file, and only that key. A config that
@@ -13370,7 +13333,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     }
 
     /// Run the `/codeindex off`, `/codeindex disable` sub-command.
-    fn codeindex_off(&mut self) {
+    pub(crate) fn codeindex_off(&mut self) {
         self.code_index_enabled = false;
         // Persist by writing `code_index.enabled: false` into the
         // loaded source file, and only that key. A config that
@@ -16014,31 +15977,7 @@ fn handle_template_command(app: &mut App, args: &str) {
 
     if let Some(template) = templates.get(template_name) {
         let applied = template.apply_simple(template_args);
-
-        let mut output = String::new();
-        output.push_str(&format!("## Template: `{}`\n\n", template_name));
-        output.push_str("**Applied Template:**\n\n");
-        output.push_str("```markdown\n");
-        output.push_str(&applied);
-        output.push_str("\n```\n\n");
-
-        if !template.placeholders.is_empty() {
-            output.push_str("**Placeholders:** ");
-            output.push_str(&template.placeholders.join(", "));
-            output.push_str("\n\n");
-        }
-
-        output.push_str("The template has been applied. You can:\n");
-        output.push_str("1. Press Enter to send this prompt to the agent\n");
-        output.push_str("2. Edit the text above before sending\n");
-        output.push_str("3. Type a new command\n");
-
-        app.append_assistant_text(&output);
-        app.status = format!("template: applied '{}'", template_name);
-
-        // Pre-fill the input buffer with the applied template so user can edit/send
-        app.session.input = applied;
-        app.session.input_cursor = app.session.input.chars().count();
+        app.apply_template(template_name, &applied, &template.placeholders);
     } else {
         let mut output = String::new();
         output.push_str(&format!("Template '{}' not found.\n\n", template_name));

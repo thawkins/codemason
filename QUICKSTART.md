@@ -885,10 +885,13 @@ Use `team_spawn` with a role-specific prompt:
 ### Swarms
 
 `/swarm <goal>` splits a goal into subtasks and runs one teammate per subtask
-(`/swarm status`, `/swarm cancel`, `/swarm help`). Like `/team create`, it
+(`/swarm status`, `/swarm cancel`, `/swarm help`; `/swarm test` and
+`/team test` run a live self-test of the swarm and team runtimes). Like `/team create`, it
 runs through a team leader, which supervises the subtasks and combines
 their results. In the GUI, **Agent > Swarm**
-asks for the goal in a dialog and runs `/swarm <goal>` on **Ok**.
+asks for the goal in a dialog and starts the same run on **Ok** by calling
+`App::start_swarm` directly - the goal is a value, not a `/swarm` command
+line, so it takes effect at once even while a turn is running.
 
 - A teammate finishes with `team_task_complete` and an optional `result`; a
   subtask that depends on it starts with that result in its prompt.
@@ -1557,9 +1560,11 @@ it does not disturb the project's main checkout. Quote a project name that
 contains spaces: `/session new --project "My App"`. A session can only be
 started in a project whose checkout is under the launch directory or a
 `dirs.allowed_roots` entry. Each sidebar row shows a pull-request icon with the
-session's request count (`0` when it has none) and an icon for the backend it
-runs on (local computer, Docker, Podman or remote); hover the row for its age,
-branch and the pull/merge requests from that branch.
+session's request count (`0` when it has none), drawn purple once its newest
+request is merged and red while that request cannot land (its CI failed, or it
+conflicts with its target branch), and an icon for the backend it runs on
+(local computer, Docker, Podman or remote); hover the row for its age, branch
+and the pull/merge requests from that branch.
 
 The same data is available outside the GUI:
 
@@ -2343,6 +2348,7 @@ Notes:
 | `Alt+I` (macOS `Cmd+Shift+I`) | Toggle the TASKS pane |
 | `Alt+M` (macOS `Cmd+Shift+M`) | Toggle the Memory pane |
 | `Alt+C` | Bring the pinned Context tab (what the next request sends to the model) to the front, or give the front back to Sessions |
+| `Alt+X` | Bring the pinned Auto-fix tab (the PR/MRs Auto-fix watches, with the watcher's own state) to the front, or give the front back to Sessions |
 | `Alt+Q` (macOS `Cmd+Alt+Q`) | Open the queue-control menu (`Next` / `Stop`/`Resume` / `Clear` / `Show`) |
 | `Alt+S` | Show/focus/hide the session sidebar |
 | `Ctrl+N` | New session |

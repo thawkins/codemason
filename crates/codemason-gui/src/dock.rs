@@ -18,14 +18,14 @@
 //!
 //! # Fixed tabs
 //!
-//! The Context, log, profile, tasks and memory panes are fixed tabs beside
-//! the sessions sidebar ([`PaneId::LEFT_TABS`], pinned by
+//! The Context, log, profile, tasks, memory and Auto-fix panes are fixed tabs
+//! beside the sessions sidebar ([`PaneId::LEFT_TABS`], pinned by
 //! [`pin_left_tabs`]): the dock's chrome neither closes, moves nor floats
 //! them, and [`pane_wanted`] keeps them present whenever the sidebar is.
 //! Their flags pick the group's front tab rather than its membership, so
-//! `Alt+L`, `Alt+P`, `Alt+I` and `Alt+M` bring one to the front instead of
-//! displacing the others, and the shell turns the panel they cover off when
-//! the user picks another tab.
+//! `Alt+C`, `Alt+L`, `Alt+P`, `Alt+I`, `Alt+M` and `Alt+X` bring one to the
+//! front instead of displacing the others, and the shell turns the panel they
+//! cover off when the user picks another tab.
 //!
 //! The shell renders the layout with craft-ui's `DockArea` and maps each
 //! pane to its panel (`crate::panels`).
@@ -74,6 +74,9 @@ pub enum PaneId {
     /// The context-window breakdown: a pinned tab beside the sessions
     /// sidebar (`Alt+C` brings it to the front).
     Context,
+    /// The pull/merge requests Auto-fix watches: a pinned tab beside the
+    /// sessions sidebar (`Alt+X` brings it to the front).
+    Autofix,
     /// The queued prompts.
     Queue,
     /// The diff of an edit, opened from the transcript.
@@ -82,7 +85,7 @@ pub enum PaneId {
 
 impl PaneId {
     /// Every pane, in declaration order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Messages,
         Self::Prompt,
         Self::Sessions,
@@ -91,6 +94,7 @@ impl PaneId {
         Self::Tasks,
         Self::Memory,
         Self::Context,
+        Self::Autofix,
         Self::Queue,
         Self::Diff,
     ];
@@ -111,6 +115,7 @@ impl PaneId {
             Self::Tasks => "Tasks",
             Self::Memory => "Memory",
             Self::Context => "Context",
+            Self::Autofix => "Auto-fix",
             Self::Queue => "Queue",
             Self::Diff => "Diff",
         }
@@ -120,8 +125,9 @@ impl PaneId {
     ///
     /// The transcript and the prompt are the window's canvas: they can
     /// neither move, close nor take tabs, so craft-ui draws them without a
-    /// tab strip. The Context, log, profile, tasks and memory panes are fixed
-    /// tabs beside the sessions sidebar ([`Self::LEFT_TABS`]): they stay in
+    /// tab strip. The Context, log, profile, tasks, memory and Auto-fix panes
+    /// are fixed tabs beside the sessions sidebar ([`Self::LEFT_TABS`]): they
+    /// stay in
     /// their group and cannot be closed, moved or floated, but they take tabs
     /// and splits. Every other pane takes craft-ui's defaults.
     ///
@@ -135,7 +141,12 @@ impl PaneId {
                 accepts_splits: true,
                 ..Permissions::PROTECTED
             },
-            Self::Context | Self::Log | Self::Profile | Self::Tasks | Self::Memory => Permissions {
+            Self::Context
+            | Self::Autofix
+            | Self::Log
+            | Self::Profile
+            | Self::Tasks
+            | Self::Memory => Permissions {
                 movable: false,
                 floatable: false,
                 closable: false,
@@ -159,14 +170,15 @@ impl PaneId {
     pub const fn is_left_tab(self) -> bool {
         matches!(
             self,
-            Self::Context | Self::Log | Self::Profile | Self::Tasks | Self::Memory
+            Self::Context | Self::Autofix | Self::Log | Self::Profile | Self::Tasks | Self::Memory
         )
     }
 
     /// The fixed tabs of the left column, after the sessions sidebar, in tab
     /// order.
-    pub const LEFT_TABS: [Self; 5] = [
+    pub const LEFT_TABS: [Self; 6] = [
         Self::Context,
+        Self::Autofix,
         Self::Log,
         Self::Profile,
         Self::Tasks,
@@ -180,9 +192,10 @@ impl PaneId {
 /// sessions sidebar ([`PaneId::LEFT_TABS`]) go with the sidebar, so hiding the
 /// sidebar still collapses the left column: they are shown while
 /// `App::sidebar.visible` is, and one of them is shown on its own while its
-/// flag says it is in front (`Alt+C`, `Alt+L`, `Alt+P`, `Alt+I`, `Alt+M`), so
+/// flag says it is in front (`Alt+C`, `Alt+L`, `Alt+P`, `Alt+I`, `Alt+M`,
+/// `Alt+X`), so
 /// a panel turned on with the sidebar hidden still appears. Their flags pick
-/// the group's front tab rather than its membership, so the five coexist as
+/// the group's front tab rather than its membership, so the six coexist as
 /// tabs instead of displacing each other. The input queue is drawn above the
 /// prompt (as in the TUI), so its pane stays closed.
 ///
@@ -199,6 +212,7 @@ pub fn pane_wanted(app: &App, pane: PaneId) -> bool {
     match pane {
         PaneId::Messages | PaneId::Prompt => true,
         PaneId::Context => app.sidebar.visible || app.show_context_panel,
+        PaneId::Autofix => app.sidebar.visible || app.show_autofix_panel,
         PaneId::Log => app.sidebar.visible || app.show_log,
         PaneId::Profile => app.sidebar.visible || app.show_profile,
         PaneId::Tasks => app.sidebar.visible || app.show_tasks_panel,
@@ -242,6 +256,7 @@ pub fn shown_left_tab(app: &App) -> Option<PaneId> {
 pub fn pane_is_flag_set(app: &App, pane: PaneId) -> bool {
     match pane {
         PaneId::Context => app.show_context_panel,
+        PaneId::Autofix => app.show_autofix_panel,
         PaneId::Log => app.show_log,
         PaneId::Profile => app.show_profile,
         PaneId::Tasks => app.show_tasks_panel,
@@ -291,7 +306,9 @@ pub fn close_in_app(app: &mut App, pane: PaneId) -> Option<KeyInput> {
             app.diff_pane.shown = false;
             return None;
         }
-        PaneId::Log | PaneId::Profile | PaneId::Tasks | PaneId::Memory => panel_command(pane)?,
+        PaneId::Log | PaneId::Profile | PaneId::Tasks | PaneId::Memory | PaneId::Autofix => {
+            panel_command(pane)?
+        }
     };
     crate::keys::command_key_input(&craft_keymap::CommandRef::new(command))
 }
@@ -311,6 +328,7 @@ pub fn close_in_app(app: &mut App, pane: PaneId) -> Option<KeyInput> {
 pub const fn panel_command(pane: PaneId) -> Option<&'static str> {
     match pane {
         PaneId::Context => Some("panel.context"),
+        PaneId::Autofix => Some("panel.autofix"),
         PaneId::Log => Some("panel.log"),
         PaneId::Profile => Some("panel.profile"),
         PaneId::Tasks => Some("panel.tasks"),
@@ -341,6 +359,7 @@ pub fn pane_takes_keys(app: &App, pane: PaneId) -> bool {
         | PaneId::Profile
         | PaneId::Tasks
         | PaneId::Context
+        | PaneId::Autofix
         | PaneId::Queue
         | PaneId::Diff => false,
     }
@@ -426,8 +445,8 @@ fn split(
 
 /// Build the layout a first launch (or an unreadable layout file) uses.
 ///
-/// The sessions sidebar and the five fixed tabs beside it
-/// ([`PaneId::LEFT_TABS`]) form the left column, sized wide enough for six
+/// The sessions sidebar and the six fixed tabs beside it
+/// ([`PaneId::LEFT_TABS`]) form the left column, sized wide enough for seven
 /// tabs at craft-ui's minimum width; the transcript sits above the prompt in
 /// the centre; the queue and diff panes share the right column. Every [`PaneId`] is placed; [`sync_visibility`] then hides the ones
 /// the App does not want, keeping their place.

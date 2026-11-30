@@ -11,12 +11,14 @@
 //! - [`tasks`] is the session's task list ([`crate::dock::PaneId::Tasks`]).
 //! - [`memory`] is the project's memories ([`crate::dock::PaneId::Memory`]).
 //! - [`context`] is the context-window breakdown ([`crate::dock::PaneId::Context`]).
+//! - [`autofix`] is the watched Auto-fix requests ([`crate::dock::PaneId::Autofix`]).
 //! - [`research`] is the research and deck progress views, drawn above
 //!   the transcript while a `/research` run is going.
 //! - [`question_widget`] is the inline question widget a pending question is
 //!   drawn as inside the transcript (spec `userquestion`).
 //! - [`rows`] is the line list the side panels draw with.
 
+pub mod autofix;
 pub mod code_block;
 pub mod context;
 pub mod diff;

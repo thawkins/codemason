@@ -961,6 +961,7 @@ fn make_agent() -> AgentInfo {
 
 #[tokio::test]
 async fn test_the_outbound_provider_tool_list_is_the_registry_surface() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     // T-041 §4: the list codemason sends a provider is `get_cached_tool_definitions`,
     // which returns `tool_registry.definitions()` - not a parallel copy that could
     // drift. This case proves it end to end: one real turn through a scripted

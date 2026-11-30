@@ -51,6 +51,93 @@ pub fn global_env_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The lock over the process-global telemetry snapshot mirror
+/// (`codemason_telemetry::counters`): every processor run ends by writing the
+/// last agent-loop values there, and `test_loop_telemetry` asserts on them.
+///
+/// A test that runs a processor holds [`loop_telemetry_shared`] for its whole
+/// body; the readers hold [`loop_telemetry_exclusive`], so no other run can
+/// write between a reader's run and its assertion. It is a lock of its own,
+/// not [`global_env_lock`], because many writers already hold that lock and a
+/// second acquisition of a `std::sync::Mutex` deadlocks.
+///
+/// The state is the number of shared holders and whether an exclusive holder
+/// is in. A shared acquisition waits only for an exclusive holder that is in,
+/// never for one that is waiting, so a helper may take a shared guard while
+/// its caller holds one (re-entrant). The guards hold no lock guard of their
+/// own, so they are `Send` and may be held across `.await`: the processor run
+/// they cover is awaited.
+#[derive(Default)]
+struct LoopTelemetryState {
+    shared: usize,
+    exclusive: bool,
+}
+
+fn loop_telemetry_lock() -> &'static (std::sync::Mutex<LoopTelemetryState>, std::sync::Condvar) {
+    static LOCK: std::sync::OnceLock<(std::sync::Mutex<LoopTelemetryState>, std::sync::Condvar)> =
+        std::sync::OnceLock::new();
+    LOCK.get_or_init(Default::default)
+}
+
+/// Wait on the telemetry lock until `ready` holds, then apply `take`.
+fn loop_telemetry_acquire(
+    ready: impl Fn(&LoopTelemetryState) -> bool,
+    take: impl FnOnce(&mut LoopTelemetryState),
+) {
+    let (mutex, condvar) = loop_telemetry_lock();
+    let state = mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = condvar
+        .wait_while(state, |s| !ready(s))
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    take(&mut state);
+}
+
+/// Apply `release` to the telemetry lock and wake every waiter.
+fn loop_telemetry_release(release: impl FnOnce(&mut LoopTelemetryState)) {
+    let (mutex, condvar) = loop_telemetry_lock();
+    release(
+        &mut mutex
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    condvar.notify_all();
+}
+
+/// A held [`loop_telemetry_shared`] guard; released on drop.
+pub struct LoopTelemetryShared(());
+
+impl Drop for LoopTelemetryShared {
+    fn drop(&mut self) {
+        loop_telemetry_release(|s| s.shared -= 1);
+    }
+}
+
+/// A held [`loop_telemetry_exclusive`] guard; released on drop.
+pub struct LoopTelemetryExclusive(());
+
+impl Drop for LoopTelemetryExclusive {
+    fn drop(&mut self) {
+        loop_telemetry_release(|s| s.exclusive = false);
+    }
+}
+
+/// Shared guard for a test that runs a processor (a telemetry writer).
+/// Re-entrant, so a helper and its caller may both hold it, and writers still
+/// run in parallel with each other.
+pub fn loop_telemetry_shared() -> LoopTelemetryShared {
+    loop_telemetry_acquire(|s| !s.exclusive, |s| s.shared += 1);
+    LoopTelemetryShared(())
+}
+
+/// Exclusive guard for a test that asserts on the telemetry mirror. Must not
+/// be combined with [`loop_telemetry_shared`] in the same test.
+pub fn loop_telemetry_exclusive() -> LoopTelemetryExclusive {
+    loop_telemetry_acquire(|s| !s.exclusive && s.shared == 0, |s| s.exclusive = true);
+    LoopTelemetryExclusive(())
+}
+
 #[path = "test_acp_client.rs"]
 mod test_acp_client;
 
@@ -575,6 +662,9 @@ mod test_subagent_truncation;
 
 #[path = "test_permission_followup.rs"]
 mod test_permission_followup;
+
+#[path = "test_permission_multi_path.rs"]
+mod test_permission_multi_path;
 #[path = "test_subagent_yolo_scope.rs"]
 mod test_subagent_yolo_scope;
 
@@ -878,5 +968,7 @@ mod profile_isolation;
 mod test_agent_permission_deny;
 #[path = "test_backend_find_on_path.rs"]
 mod test_backend_find_on_path;
+#[path = "test_request_problems.rs"]
+mod test_request_problems;
 #[path = "test_team_create_leader_gate.rs"]
 mod test_team_create_leader_gate;

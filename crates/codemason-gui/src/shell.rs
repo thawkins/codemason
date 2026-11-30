@@ -52,7 +52,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::event::Event;
-use codemason_app_core::app::{App, LogLevel};
+use codemason_app_core::app::{App, LogLevel, UiCommand};
 use codemason_app_core::input_event::KeyInput;
 use codemason_app_core::log_channel::TuiLogReceiver;
 use codemason_app_core::sessions_sidebar_state;
@@ -65,6 +65,7 @@ use crate::dock::{self, HiddenPanes, PaneId};
 use crate::keys::{Focus, KeyRouter, default_keymap};
 use crate::page::{PageStyle, page_ui};
 use crate::palette::Palette;
+use crate::panels::autofix::autofix_ui;
 use crate::panels::context::context_ui;
 use crate::panels::log::log_ui;
 use crate::panels::memory::memory_ui;
@@ -463,8 +464,8 @@ impl Shell {
                     self.app.esc_stops_turn = true;
                     sources.runtime.block_on(self.app.handle_key(key));
                 }
-                Some(MenuAction::Slash(line)) => {
-                    run_slash_keeping_draft(&mut self.app, &sources.runtime, line);
+                Some(MenuAction::Command(command)) => {
+                    sources.runtime.block_on(self.app.run_ui_command(command));
                 }
                 Some(MenuAction::About) => dialogs::about::open(ctx),
                 Some(MenuAction::Swarm) => dialogs::swarm::open(ctx),
@@ -542,7 +543,7 @@ impl Shell {
         if let Some(action) = chosen {
             self.run_ribbon_action(ui.ctx(), action);
         }
-        let mut service_command = None;
+        let mut service_command: Option<UiCommand> = None;
         egui::Panel::bottom("status_bar").show(ui, |ui| {
             // The interface controls take their places at the right first,
             // so the summary wraps in the width left over instead of running
@@ -558,8 +559,8 @@ impl Shell {
                 });
             });
         });
-        if let Some(line) = service_command {
-            self.run_service_command(ui.ctx(), line);
+        if let Some(command) = service_command {
+            self.run_service_command(ui.ctx(), command);
         }
         let mut sessions_rect = None;
         egui::CentralPanel::default().show(ui, |ui| {
@@ -587,11 +588,12 @@ impl Shell {
         dialogs::image_view::show(ui.ctx(), &palette);
         dialogs::diff_view::show(ui.ctx(), &mut self.app, &palette);
         dialogs::about::show(ui.ctx(), &palette);
-        if let Some(line) = dialogs::swarm::show(ui.ctx(), &palette) {
-            match self.sources.as_ref() {
-                Some(sources) => run_slash_keeping_draft(&mut self.app, &sources.runtime, &line),
-                None => tracing::debug!("swarm prompt not run: no runtime"),
-            }
+        if let Some(goal) = dialogs::swarm::show(ui.ctx(), &palette) {
+            self.app.start_swarm(&goal, None);
+        }
+        if let Some(pick) = dialogs::template::show(ui.ctx(), &palette, &self.app) {
+            self.app
+                .apply_template(&pick.name, &pick.text, &pick.placeholders);
         }
         self.close.show(ui.ctx(), &mut self.app);
         if matches!(self.frame, craft_window::policy::Frame::Integrated(_)) {
@@ -767,11 +769,12 @@ impl Shell {
     }
 
     /// Run a ribbon or quick access command, as the native menu runs its
-    /// commands: a key press through `App::handle_key`, a slash command
-    /// through `App::execute_slash_command`, a panel toggle as its keymap
-    /// command's key press, and a file dialog through the window's
-    /// dialogs. Without attached sources there is no runtime, so key presses
-    /// and slash commands are dropped.
+    /// commands: a key press through `App::handle_key`, a UI operation
+    /// through `App::run_ui_command` (never as `/<command>` text, so it takes
+    /// effect instead of being queued behind a running turn), a panel toggle
+    /// as its keymap command's key press, and a file dialog through the
+    /// window's dialogs. Without attached sources there is no runtime, so key
+    /// presses and commands are dropped.
     fn run_ribbon_action(&mut self, ctx: &egui::Context, action: RibbonAction) {
         let key = match action {
             RibbonAction::Files(intent) => {
@@ -793,6 +796,11 @@ impl Shell {
                 dialogs::swarm::open(ctx);
                 return;
             }
+            RibbonAction::Menu(MenuAction::Command(UiCommand::Template)) => {
+                // The template picker needs a name, so it asks for one.
+                dialogs::template::open(ctx, &self.app);
+                return;
+            }
             RibbonAction::Menu(menu_action) => Some(menu_action),
         };
         let (Some(menu_action), Some(sources)) = (key, self.sources.as_ref()) else {
@@ -805,8 +813,8 @@ impl Shell {
                 self.app.esc_stops_turn = true;
                 sources.runtime.block_on(self.app.handle_key(key));
             }
-            MenuAction::Slash(line) => {
-                run_slash_keeping_draft(&mut self.app, &sources.runtime, line);
+            MenuAction::Command(command) => {
+                sources.runtime.block_on(self.app.run_ui_command(command));
             }
             // Opened above, before the runtime is needed.
             MenuAction::About => dialogs::about::open(ctx),
@@ -815,10 +823,9 @@ impl Shell {
         ctx.request_repaint();
     }
 
-    /// Run a status-bar service chip's `/<command> on|off` as the ribbon runs
-    /// its slash commands, which keeps the draft.
-    fn run_service_command(&mut self, ctx: &egui::Context, line: &'static str) {
-        self.run_ribbon_action(ctx, RibbonAction::Menu(MenuAction::Slash(line)));
+    /// Run a status-bar service chip's toggle as the ribbon runs its commands.
+    fn run_service_command(&mut self, ctx: &egui::Context, command: UiCommand) {
+        self.run_ribbon_action(ctx, RibbonAction::Menu(MenuAction::Command(command)));
     }
 
     fn show_dock(&mut self, ui: &mut egui::Ui, palette: &Palette) -> Option<egui::Rect> {
@@ -897,6 +904,7 @@ impl Shell {
                     PaneId::Tasks => tasks_ui(ui, app, palette),
                     PaneId::Memory => memory_ui(ui, app, palette),
                     PaneId::Context => context_ui(ui, app, palette),
+                    PaneId::Autofix => autofix_ui(ui, app, palette),
                     PaneId::Queue => placeholder(ui, *pane),
                     PaneId::Diff => crate::panels::diff::diff_pane_ui(ui, app, palette),
                 }
@@ -1306,10 +1314,11 @@ impl Shell {
     fn run_dialog_keys(&mut self, ctx: &egui::Context) {
         let keys = dialogs::take_keys(ctx);
         let lines = dialogs::take_slash_commands(ctx);
+        let requests = dialogs::take_requests(ctx);
         let Some(sources) = self.sources.as_ref() else {
             return;
         };
-        if keys.is_empty() && lines.is_empty() {
+        if keys.is_empty() && lines.is_empty() && requests.is_empty() {
             return;
         }
         // A dialog sends Esc to close itself, never to stop the turn.
@@ -1317,6 +1326,19 @@ impl Shell {
         for key in keys {
             sources.runtime.block_on(self.app.handle_key(key));
         }
+        // A request names an App method, so it runs with the data it was given
+        // rather than as command text.
+        for request in requests {
+            match request {
+                dialogs::DialogRequest::UninstallConnector(id) => {
+                    sources
+                        .runtime
+                        .block_on(self.app.connector_catalogue_uninstall(&id));
+                }
+            }
+        }
+        // A prompt-template body is text by nature: it goes on to the agent as
+        // an ordinary user turn, which is what `/template` does too.
         for line in lines {
             run_slash_keeping_draft(&mut self.app, &sources.runtime, &line);
         }

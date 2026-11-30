@@ -36,12 +36,6 @@ use codemason_config::{Capabilities, Config as CodemasonConfig, Cost};
 use codemason_telemetry::counters;
 use futures::stream;
 
-/// Serialises the tests that read the process-global telemetry snapshot
-/// mirror: `counters::current_values()` is shared across the whole test
-/// binary, so concurrent tests would otherwise observe each other's final
-/// writes (a flaky cross-contamination of `agent_loop_iterations_last`).
-static COUNTER_LOCK: Mutex<()> = Mutex::new(());
-
 #[derive(Clone, Debug)]
 enum ScriptedReply {
     /// A named tool call followed by `Finish { ToolUse }`.
@@ -294,7 +288,9 @@ fn think_call() -> ScriptedReply {
 /// two iterations: one tool call, then the text-only completion.
 #[tokio::test]
 async fn test_record_agent_loop_recorded_once_with_final_iterations() -> Result<()> {
-    let _counter_guard = COUNTER_LOCK.lock().expect("counter lock");
+    // `counters::current_values()` is process-global: hold the exclusive
+    // telemetry lock so no other test's run writes it meanwhile.
+    let _counter_guard = crate::loop_telemetry_exclusive();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(
@@ -352,7 +348,9 @@ async fn test_record_agent_loop_recorded_once_with_final_iterations() -> Result<
 /// counters (step number and tool calls) remain visible after the run.
 #[tokio::test]
 async fn test_per_iteration_tool_call_counts_accumulate() -> Result<()> {
-    let _counter_guard = COUNTER_LOCK.lock().expect("counter lock");
+    // `counters::current_values()` is process-global: hold the exclusive
+    // telemetry lock so no other test's run writes it meanwhile.
+    let _counter_guard = crate::loop_telemetry_exclusive();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) = make_processor(
@@ -418,7 +416,9 @@ async fn test_per_iteration_tool_call_counts_accumulate() -> Result<()> {
 /// per run.
 #[tokio::test]
 async fn test_external_termination_records_no_loop_telemetry() -> Result<()> {
-    let _counter_guard = COUNTER_LOCK.lock().expect("counter lock");
+    // `counters::current_values()` is process-global: hold the exclusive
+    // telemetry lock so no other test's run writes it meanwhile.
+    let _counter_guard = crate::loop_telemetry_exclusive();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, _captured, _dir_guard) =
         make_processor(event_bus.clone(), vec![ScriptedReply::TextOnly("done")])?;
@@ -459,7 +459,9 @@ async fn test_external_termination_records_no_loop_telemetry() -> Result<()> {
 /// next run publishes its own telemetry record.
 #[tokio::test]
 async fn test_start_loop_resets_telemetry_recorded_flag() -> Result<()> {
-    let _counter_guard = COUNTER_LOCK.lock().expect("counter lock");
+    // `counters::current_values()` is process-global: hold the exclusive
+    // telemetry lock so no other test's run writes it meanwhile.
+    let _counter_guard = crate::loop_telemetry_exclusive();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, _captured, _dir_guard) =
         make_processor(event_bus.clone(), vec![ScriptedReply::TextOnly("done")])?;

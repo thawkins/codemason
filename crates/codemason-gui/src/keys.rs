@@ -186,7 +186,7 @@ fn named_key(key: egui::Key, shift: bool) -> Key {
 /// session) in `sessions_sidebar_state.rs`, which `handle_key` always calls.
 /// A test scans every app-core source file and keeps the two in step.
 pub const TUI_ALT_LETTERS: &[char] = &[
-    'c', 'e', 'g', 'i', 'l', 'm', 'o', 'p', 'q', 'r', 's', 'v', 'y',
+    'c', 'e', 'g', 'i', 'l', 'm', 'o', 'p', 'q', 'r', 's', 'v', 'x', 'y',
 ];
 
 /// Whether `input` is an Alt chord the TUI handles: Alt with one of

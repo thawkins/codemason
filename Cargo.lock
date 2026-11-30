@@ -1358,7 +1358,6 @@ dependencies = [
  "libc",
  "lopdf",
  "num_cpus",
- "opentelemetry_sdk",
  "parking_lot",
  "process-wrap",
  "rand 0.10.3",

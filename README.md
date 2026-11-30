@@ -215,7 +215,10 @@ per-project state lives in `.codemason/`. Start with
   (`Alt+I` | `Cmd+Shift+I`), the context panel (a pinned tab beside the
   sessions sidebar, `Alt+C`: what the next request sends to the model, as a
   stacked usage bar and one row per partition that opens to list its tools,
-  skills, memories and messages), agents and teams. The window opens maximized the
+  skills, memories and messages), the Auto-fix panel (a pinned tab beside the
+  sessions sidebar, `Alt+X`: every PR/MR Auto-fix watches, with its mode,
+  repository, branch, last wake-up and attempt counts, plus the watcher's own
+  state and any poll problems), agents and teams. The window opens maximized the
   first time, then remembers its size, position and layout. It follows the
   system's dark or light setting; `/theme` opens a picker over seven built-in
   themes (dark, light, high contrast, Catppuccin Mocha, Gruvbox, Nord, Tokyo
@@ -240,7 +243,12 @@ per-project state lives in `.codemason/`. Start with
   `gui-keys.json`; a leader key (`Ctrl+G`) starts two-key sequences with a
   which-key popup; model favourites (`Ctrl+F` in the picker) and `F2` for
   recent models; `@file#20-45` mentions send only those lines; and `/editor`
-  writes the prompt in your own editor. A **Help** tab's **About** opens a
+  writes the prompt in your own editor. A ribbon, quick access, menu or
+  status-bar command runs its backend through `App::run_ui_command` rather
+  than typing a `/command` line, so it acts at once even mid-turn; the
+  commands that need more than a click ask for it - **Insert > Template**
+  picks one of your prompt templates and its arguments, **Agent > Swarm**
+  asks for the goal. A **Help** tab's **About** opens a
   Material dialog with the CodeMason lockup (dark or light to match the theme),
   the version and the repository link; Close, `Esc` or a click outside dismisses
   it, it fits the smallest window, and app shortcuts do not act behind it.
@@ -349,10 +357,14 @@ per-project state lives in `.codemason/`. Start with
   (`v` or `Ctrl`+click) have their own menus; a project's `Properties` sets
   its description, the execution backend its new sessions use and their
   model, each falling back to the global setting. Each session row shows
-  a pull-request icon with how many requests it has had; resting the
-  pointer on it lists them (state, `+added -removed`, an eye on the one
-  Auto-fix watches), and a click, or the
-  `PR/MRs` submenu, opens one in the browser. A request opened by
+  a pull-request icon with how many requests it has had, drawn purple once
+  its newest request is merged (the same purple the request list gives a
+  merged request; a merge is terminal, so it colours the icon whatever
+  Auto-fix is doing with it) and red while that request cannot land - its CI
+  failed or it conflicts with its target branch - with the tooltip naming
+  which; resting the pointer on it lists them (state,
+  `+added -removed`, an eye on the one Auto-fix watches), and a click, or
+  the `PR/MRs` submenu, opens one in the browser. A request opened by
   `gh pr create` / `glab mr create` in a Bash call is bound to the session
   too, and a bare URL in a reply is drawn as a link
 - **Session management** — persistent conversation history stored in SQLite;
@@ -683,9 +695,11 @@ per-project state lives in `.codemason/`. Start with
   entries, configurable via `input_queue_capacity`), a two-digit counter appears
   before the prompt, and the oldest entry runs at each turn boundary; control it
   with the `Alt+Q` menu (`Next` / `Stop` / `Clear` / `Show`, navigated with
-  `Up`/`Down`/`Enter`) or `/queue [list|clear|next|help]`; the `Show` row opens a
-  scrollable panel of the queued entries where `Enter` moves the highlighted entry
-  one step toward the front and `Del` removes it
+  `Up`/`Down`/`Enter`) or `/queue [list|clear|next|help]`; every entry listed
+  above the prompt carries its own delete button, so one queued prompt can be
+  dropped without opening the menu, and the `Show` row opens a scrollable panel
+  of the queued entries where `Enter` moves the highlighted entry one step
+  toward the front and `Del` removes it
 - **Teams & Swarms** — multi-agent coordination with named teammates, shared task lists,
   mailbox messaging, and swarm decomposition for parallel work (`/swarm <prompt>`);
   dependent subtasks receive their predecessors' results, and a finished swarm's

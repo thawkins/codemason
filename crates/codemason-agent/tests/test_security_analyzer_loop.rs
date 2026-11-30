@@ -312,6 +312,7 @@ fn drain_all(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<Event> {
 /// published before the tool result.
 #[tokio::test]
 async fn test_analyzer_allow_permits_action_and_publishes_verdict() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _dir) = make_processor(
@@ -382,6 +383,7 @@ async fn test_analyzer_allow_permits_action_and_publishes_verdict() -> Result<()
 /// model as the tool result.
 #[tokio::test]
 async fn test_analyzer_deny_blocks_action_and_reports_rationale() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _dir) = make_processor(
@@ -438,6 +440,7 @@ async fn test_analyzer_deny_blocks_action_and_reports_rationale() -> Result<()> 
 /// FR-006: an analyzer `allow` never overrides an explicit policy `Deny`.
 #[tokio::test]
 async fn test_analyzer_allow_never_overrides_explicit_deny() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, _dir) = make_processor(
         event_bus.clone(),

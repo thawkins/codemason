@@ -332,6 +332,7 @@ fn history_append_runs_only_after_the_permission_verdict_resolved() {
 /// request sees the denied tool-result as its prior context (FR-013, FR-014).
 #[tokio::test]
 async fn test_denied_write_writes_nothing_and_surfaces_a_denied_error() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir_guard) = make_processor_deny(
         event_bus.clone(),
@@ -418,6 +419,7 @@ async fn test_denied_write_writes_nothing_and_surfaces_a_denied_error() -> Resul
 /// the next request carries an is_error:false tool result (FR-013 converse).
 #[tokio::test]
 async fn test_approved_write_executes_and_returns_success() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir_guard) = {
         let captured: Arc<Mutex<Vec<ChatRequest>>> = Arc::new(Mutex::new(Vec::new()));

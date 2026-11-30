@@ -132,11 +132,13 @@ pub enum Icon {
     Markdown,
     /// Quote in reply (`format_quote`).
     Quote,
+    /// Auto-fix watching a request (`autorenew`).
+    Autofix,
 }
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 52] = [
         Self::Read,
         Self::Edit,
         Self::Command,
@@ -188,6 +190,7 @@ impl Icon {
         Self::Paste,
         Self::Markdown,
         Self::Quote,
+        Self::Autofix,
     ];
 
     /// The icon's character in the Material Symbols font.
@@ -245,6 +248,7 @@ impl Icon {
             Self::Paste => "\u{e14f}",
             Self::Markdown => "\u{f552}",
             Self::Quote => "\u{e244}",
+            Self::Autofix => "\u{e863}",
         }
     }
 
@@ -303,6 +307,7 @@ impl Icon {
             Self::Paste => "pst",
             Self::Markdown => "md",
             Self::Quote => "qt",
+            Self::Autofix => "afx",
         }
     }
 }

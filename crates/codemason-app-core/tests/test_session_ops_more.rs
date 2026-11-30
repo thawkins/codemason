@@ -106,6 +106,49 @@ fn queue_show_promote_swaps_toward_front_and_follows() {
 }
 
 #[test]
+fn queue_remove_entry_drops_only_that_entry() {
+    let mut app = support::make_app();
+    for text in ["a", "b", "c"] {
+        app.session.input_queue.push_back(entry(text));
+    }
+
+    app.queue_remove_entry(1);
+
+    assert_eq!(
+        app.session
+            .input_queue
+            .iter()
+            .map(|e| e.text.clone())
+            .collect::<Vec<_>>(),
+        vec!["a", "c"]
+    );
+}
+
+#[test]
+fn queue_remove_entry_out_of_range_is_a_noop() {
+    let mut app = support::make_app();
+    app.session.input_queue.push_back(entry("a"));
+
+    app.queue_remove_entry(4);
+
+    assert_eq!(app.session.input_queue.len(), 1);
+}
+
+#[test]
+fn queue_remove_entry_of_the_last_entry_closes_the_panel() {
+    let mut app = support::make_app();
+    app.session.input_queue.push_back(entry("only"));
+    app.queue_show_open = true;
+    app.queue_show_selected = 0;
+
+    app.queue_remove_entry(0);
+
+    assert!(app.session.input_queue.is_empty());
+    assert!(!app.queue_show_open);
+    assert_eq!(app.queue_show_selected, 0);
+}
+
+#[test]
 fn queue_show_promote_at_front_is_a_noop() {
     let mut app = support::make_app();
     app.session.input_queue.push_back(entry("a"));

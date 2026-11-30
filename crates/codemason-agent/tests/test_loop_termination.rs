@@ -82,6 +82,7 @@ async fn test_loop_start_makes_loop_active_for_session() {
 
 #[tokio::test]
 async fn test_start_loop_replaces_existing_tracker() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let processor = make_processor(event_bus);
 
@@ -103,6 +104,7 @@ async fn test_start_loop_replaces_existing_tracker() {
 
 #[tokio::test]
 async fn test_terminate_loop_publishes_completed_event_and_deactivates() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let processor = make_processor(event_bus.clone());
@@ -140,6 +142,7 @@ async fn test_terminate_loop_publishes_completed_event_and_deactivates() {
 
 #[tokio::test]
 async fn test_terminate_loop_without_active_loop_is_noop() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let processor = make_processor(event_bus);
@@ -156,6 +159,7 @@ async fn test_terminate_loop_without_active_loop_is_noop() {
 
 #[tokio::test]
 async fn test_terminate_loop_is_idempotent_tracker_removed() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let processor = make_processor(event_bus);
 
@@ -177,6 +181,7 @@ async fn test_terminate_loop_is_idempotent_tracker_removed() {
 
 #[tokio::test]
 async fn test_clear_loop_removes_tracker_without_terminating() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let processor = make_processor(event_bus);
 
@@ -194,6 +199,7 @@ async fn test_clear_loop_removes_tracker_without_terminating() {
 
 #[tokio::test]
 async fn test_terminate_loop_carries_verification_and_reason() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let processor = make_processor(event_bus);

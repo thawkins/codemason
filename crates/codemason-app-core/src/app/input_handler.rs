@@ -588,6 +588,17 @@ impl App {
                     "context panel hidden".to_string()
                 };
             }
+            InputAction::ToggleAutofixPanel => {
+                // Toggle the Auto-fix panel (Alt+X). Like the Context pane it
+                // is a pinned tab beside the sessions sidebar, so it leaves
+                // the other side panels alone.
+                self.set_autofix_panel_shown(!self.show_autofix_panel);
+                self.status = if self.show_autofix_panel {
+                    "autofix panel visible".to_string()
+                } else {
+                    "autofix panel hidden".to_string()
+                };
+            }
             InputAction::ToggleEditLog => self.toggle_edit_log_from_key(),
             InputAction::ToggleGcf => self.toggle_gcf_from_key(),
             // Alt+Q opens the queue-control menu overlay (spec `inputqueue`
@@ -982,6 +993,9 @@ impl App {
         } else if self.show_context_panel {
             self.context_scroll_offset =
                 self.context_scroll_offset.saturating_add(SCROLL_STEP_LINES);
+        } else if self.show_autofix_panel {
+            self.autofix_scroll_offset =
+                self.autofix_scroll_offset.saturating_add(SCROLL_STEP_LINES);
         }
     }
 
@@ -1003,6 +1017,9 @@ impl App {
         } else if self.show_context_panel {
             self.context_scroll_offset =
                 self.context_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
+        } else if self.show_autofix_panel {
+            self.autofix_scroll_offset =
+                self.autofix_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
         }
     }
 

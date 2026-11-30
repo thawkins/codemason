@@ -23,6 +23,7 @@ use codemason_gui::material::icon_button::PaintedIcon;
 use codemason_gui::panels::sessions::toggle_icon;
 use codemason_storage::SessionKind;
 use craft_keymap::Platform;
+use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -237,6 +238,54 @@ fn test_sessions_row_actions_gui_shell_row_is_labelled_shell() {
     );
 }
 
+/// A long, unbroken description: without truncation it is wider than the
+/// whole pane.
+const LONG: &str = "summarise the entire connector catalogue and every provider \
+                     integration in the repository, then write a report";
+
+/// Every agent row's trailing controls stay inside the Sessions pane, even
+/// when its description is far wider than the pane.
+///
+/// egui's atom layout shrinks exactly one atom per row and, left to itself,
+/// picks the first text atom - the icon glyph on an agent row. A long task
+/// then kept its full width and pushed the run/pause and trash slots past the
+/// pane's right edge.
+fn long_descriptions(app: &mut codemason_app_core::app::App, _primary: &str) {
+    for task in &mut app.active_tasks {
+        task.task_prompt = LONG.to_string();
+    }
+    for bg in &mut app.bg_tasks {
+        bg.command = LONG.to_string();
+    }
+}
+
+#[test]
+fn test_sessions_row_actions_gui_long_description_keeps_controls_on_the_row() {
+    let rig = rig_with("long_description", long_descriptions);
+    let pane = rig
+        .harness
+        .get_by_role_and_label(Role::List, codemason_gui::panels::sessions::SESSIONS_LABEL)
+        .rect();
+    let controls: Vec<_> = rig
+        .harness
+        .query_all_by_label("Pause")
+        .chain(rig.harness.query_all_by_label("Delete"))
+        .chain(rig.harness.query_all_by_label("Kill"))
+        .collect();
+    assert!(!controls.is_empty(), "some rows carry controls");
+    for node in controls {
+        let rect = node.rect();
+        assert!(
+            rect.right() <= pane.right() + 0.5,
+            "{} ends at {} past the pane's {}",
+            node.accesskit_node().label().unwrap_or_default(),
+            rect.right(),
+            pane.right()
+        );
+        assert!(rect.left() >= pane.left() - 0.5);
+    }
+}
+
 /// Adds a finished `explore` sub-agent under `primary` to the history.
 fn add_finished(app: &mut codemason_app_core::app::App, primary: &str) {
     let ws = app.cwd_path.clone();
@@ -325,8 +374,8 @@ fn test_sessions_activity_gui_indicator_on_every_row_kind() {
     let idle: Vec<_> = rig.harness.query_all_by_label("Idle").collect();
     assert_eq!(active.len(), 3);
     assert_eq!(idle.len(), 3);
-    // One fixed slot: every indicator sits at the same x, left of the
-    // row's run/pause toggle.
+    // One fixed slot: every indicator sits at the same x, at the start of its
+    // row, left of both the row's text and its run/pause toggle.
     let left = active[0].rect().left();
     for node in active.iter().chain(idle.iter()) {
         assert!((node.rect().left() - left).abs() < 0.5, "fixed slot");
@@ -338,6 +387,21 @@ fn test_sessions_activity_gui_indicator_on_every_row_kind() {
         .expect("a toggle")
         .rect();
     assert!(active[0].rect().right() <= toggle.left() + 0.5);
+    // The sub-agent's row leads with its indicator, before the row's indent
+    // and text: it sits in the first quarter of the row, not at its end.
+    let row = rig.harness.get_by_label_contains("explore").rect();
+    let indicator = active
+        .iter()
+        .map(|node| node.rect())
+        .find(|rect| row.y_range().contains(rect.center().y))
+        .expect("the sub-agent row's indicator");
+    assert!(
+        indicator.left() < row.width().mul_add(0.25, row.left()),
+        "the indicator starts the row: {indicator:?} in {row:?}"
+    );
+    // It is drawn a fifth larger than the row's own icons.
+    let ratio = indicator.height() / toggle.height();
+    assert!((ratio - 1.2).abs() < 0.05, "20% larger: {ratio}");
 }
 
 #[test]

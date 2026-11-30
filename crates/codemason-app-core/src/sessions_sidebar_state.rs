@@ -47,8 +47,8 @@ use crate::input_event::{Key, KeyInput, Modifiers};
 use codemason_agent::team::{MemberStatus, Task, TaskStore, TeamConfig, TeamStatus, TeamStore};
 use codemason_config::ExecutionBackendKind;
 use codemason_storage::{
-    DiffStats, ProjectSessions, RequestKey, SessionCheckout, SessionRequest, SidebarSection,
-    Storage, project_root,
+    DiffStats, ProjectSessions, RequestKey, RequestProblem, SessionCheckout, SessionRequest,
+    SidebarSection, Storage, project_root,
 };
 use serde::{Deserialize, Serialize};
 
@@ -112,6 +112,10 @@ pub struct SidebarState {
     /// Cached diff size of each request whose size has been read, keyed by
     /// `(host, repo, number)`.
     pub request_stats: HashMap<RequestKey, DiffStats>,
+    /// Cached reasons the session's requests cannot land (failed CI, a
+    /// conflict), keyed by `(host, repo, number)`; a request with nothing
+    /// wrong is absent. The GUI row's PR chip turns red on one.
+    pub request_problems: HashMap<RequestKey, RequestProblem>,
     /// Cached requests the Auto-fix watcher polls (on, not paused, open,
     /// session not archived), keyed by `(host, repo, number)`.
     pub watched_requests: HashSet<RequestKey>,
@@ -259,6 +263,7 @@ impl Default for SidebarState {
             default_backend: ExecutionBackendKind::Local,
             request_history: HashMap::new(),
             request_stats: HashMap::new(),
+            request_problems: HashMap::new(),
             watched_requests: HashSet::new(),
             sections: Vec::new(),
             session_section: HashMap::new(),
@@ -531,6 +536,10 @@ fn refresh_storage_if_dirty(app: &mut App) {
     match app.storage.request_diff_stats() {
         Ok(stats) => app.sidebar.request_stats = stats,
         Err(e) => tracing::warn!(error = %e, "session sidebar: request diff sizes not read"),
+    }
+    match app.storage.request_problems() {
+        Ok(problems) => app.sidebar.request_problems = problems,
+        Err(e) => tracing::warn!(error = %e, "session sidebar: request problems not read"),
     }
     match app.storage.autofix_watch_list() {
         Ok(watched) => {

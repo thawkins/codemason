@@ -304,7 +304,7 @@ fn test_store_dialog_row_install_installs_that_row() {
 }
 
 #[test]
-fn test_store_dialog_installed_row_uninstall_queues_disable_then_remove() {
+fn test_store_dialog_installed_row_uninstall_removes_it_directly() {
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     let mut app = app_with(&rt, three());
     if let Some(browser) = app.plugin_store.as_mut() {
@@ -328,11 +328,23 @@ fn test_store_dialog_installed_row_uninstall_queues_disable_then_remove() {
     harness.run();
     let browser = harness.state().app.plugin_store.as_ref().expect("open");
     assert_eq!(browser.cursor, 1);
-    assert_eq!(
-        harness.state().slashes,
-        ["/plugins disable bravo", "/plugins remove bravo"]
+    // The removal ran the backend directly: no `/<command>` line was queued,
+    // so nothing is waiting behind a running turn.
+    assert!(
+        harness.state().slashes.is_empty(),
+        "no slash text was queued: {:?}",
+        harness.state().slashes
     );
     assert!(harness.state().keys.is_empty(), "no Enter was routed");
+    // The backend ran: the footer holds a settled outcome, not the
+    // "uninstalling..." marker the queued path left behind. (This store's
+    // entries are synthetic, so the removal itself is refused; the real
+    // end-to-end removal is `codemason_app_core`'s `test_store_uninstall`.)
+    assert_ne!(
+        browser.last_install.as_deref(),
+        Some("uninstalling bravo..."),
+        "the click drove the removal instead of queueing it"
+    );
     // The details pane follows the highlight onto the installed row.
     assert_eq!(
         harness

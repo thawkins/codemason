@@ -869,6 +869,7 @@ async fn alt_toggle_keys_map_to_actions() {
         ('m', "ToggleMemory"),
         ('o', "ToggleAutopilot"),
         ('c', "ToggleContextPanel"),
+        ('x', "ToggleAutofixPanel"),
         ('y', "ToggleYolo"),
         ('e', "ToggleEditLog"),
         ('g', "ToggleGcf"),
@@ -880,18 +881,19 @@ async fn alt_toggle_keys_map_to_actions() {
 }
 
 #[tokio::test]
-async fn alt_x_is_a_no_op() {
-    // The Alt+X stop-agent shortcut was removed (Esc stops the agent): Alt+X
-    // maps to nothing, stops nothing and types no `x`, running or idle.
+async fn alt_x_toggles_the_autofix_panel_and_never_stops_the_agent() {
+    // Alt+X used to open a stop-agent dialog; that is gone (Esc stops the
+    // agent, and `test_esc_stops_agent` proves it), so the chord now maps to
+    // the Auto-fix panel. It stops nothing and types no `x`, running or idle.
     for processing in [true, false] {
         let mut app = support::make_app();
         app.session.is_processing = processing;
         let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         app.session.cancel_flag = Some(std::sync::Arc::clone(&flag));
+        let action = handle_key(&mut app, kmod(KeyCode::Char('x'), KeyModifiers::ALT)).await;
         assert!(
-            handle_key(&mut app, kmod(KeyCode::Char('x'), KeyModifiers::ALT))
-                .await
-                .is_none()
+            matches!(action, Some(InputAction::ToggleAutofixPanel)),
+            "Alt+X is the Auto-fix panel toggle, got {action:?}"
         );
         assert!(!flag.load(std::sync::atomic::Ordering::Relaxed));
         assert!(app.session.input.is_empty(), "Alt+X types no x");

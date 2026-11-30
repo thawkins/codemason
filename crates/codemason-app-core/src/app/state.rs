@@ -1078,7 +1078,7 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     },
     SlashCommandDef {
         trigger: "team",
-        description: "Team management (/team help|status|show [name]|create/delete <name>|close|message <id> <text>|tasks|clear|cleanup)",
+        description: "Team management (/team help|status|show [name]|create/delete <name>|close|message <id> <text>|tasks|clear|cleanup|test)",
     },
     SlashCommandDef {
         trigger: "teams",
@@ -3710,6 +3710,14 @@ pub struct App {
     pub show_telemetry: bool,
     /// Whether the Context panel is visible (toggled via Alt+C).
     pub show_context_panel: bool,
+    /// Whether the Auto-fix panel is visible (toggled via Alt+X).
+    pub show_autofix_panel: bool,
+    /// The Auto-fix panel's last read: the watched requests and the
+    /// watcher's state, refreshed by `App::refresh_autofix_panel` while the
+    /// panel is shown so a frame only draws.
+    pub autofix_panel: crate::autofix_panel::AutofixPanelView,
+    /// When the Auto-fix panel was last refreshed, which paces the refresh.
+    pub autofix_panel_read_at: Option<std::time::Instant>,
     /// Log entries displayed in the log panel.
     pub log_entries: Vec<LogEntry>,
     /// Per-entry line cache for the log panel, mirroring
@@ -3741,6 +3749,8 @@ pub struct App {
     pub telemetry_scroll_offset: u16,
     /// Scroll offset for the Context panel (lines from top).
     pub context_scroll_offset: u16,
+    /// Scroll offset for the Auto-fix panel (lines from top).
+    pub autofix_scroll_offset: u16,
     /// Active scrollbar drag, if any.
     pub scrollbar_drag: Option<ScrollbarDragPane>,
     /// Active text selection, if any.
@@ -5695,6 +5705,9 @@ fn history_entries_to_string(entries: &[String]) -> String {
 
 /// The history file as one window last saw it, and the entries that window
 /// added since (UI-02). See `App::history_sync`.
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub), so keep pub(crate) and silence the opposing lint.
+#[allow(clippy::redundant_pub_crate)]
 #[derive(Debug, Default)]
 // reason: crate-internal by design; `pub` here trips the CI dead-code gate
 // (-D unreachable_pub), so keep pub(crate) and silence the opposing lint.

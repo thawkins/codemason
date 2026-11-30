@@ -23,6 +23,7 @@
 //! Dependencies: `craft-menu` (model, Mac layout, driver; muda backend on
 //! macOS), `craft-keymap` (the shortcuts) and `codemason-app-core`.
 
+use codemason_app_core::app::UiCommand;
 use codemason_app_core::input_event::KeyInput;
 use craft_keymap::{CommandRef, Keymap};
 use craft_menu::{Item, ItemRole, Layout, LayoutOptions, Menu, MenuBar, MenuRole, Node};
@@ -36,15 +37,22 @@ pub const APP_NAME: &str = "codemason";
 pub const ABOUT_COMMAND: &str = "app.about";
 
 /// The panel-toggle commands of the keymap, in the View menu's order.
-const PANEL_COMMANDS: [&str; 4] = ["panel.log", "panel.profile", "panel.tasks", "panel.memory"];
+const PANEL_COMMANDS: [&str; 5] = [
+    "panel.log",
+    "panel.profile",
+    "panel.tasks",
+    "panel.memory",
+    "panel.autofix",
+];
 
 /// What a menu command runs in the App.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
     /// Send this key press through `App::handle_key`.
     Key(KeyInput),
-    /// Run this slash command through `App::execute_slash_command`.
-    Slash(&'static str),
+    /// Run this UI operation through `App::run_ui_command`, which calls the
+    /// backend directly instead of parsing command text.
+    Command(UiCommand),
     /// Open the About dialog ([`crate::dialogs::about`]).
     About,
     /// Open the Swarm prompt dialog ([`crate::dialogs::swarm`]).
