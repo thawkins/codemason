@@ -185,7 +185,7 @@ impl ExtractionEngine {
                 storage,
                 working_dir,
             ) {
-                self.process_candidate(candidate, session_id, storage, event_bus);
+                self.process_candidate(candidate, session_id, storage, event_bus, working_dir);
             }
             // Clear old failures for this session regardless.
             self.clear_failures(session_id);
@@ -203,7 +203,7 @@ impl ExtractionEngine {
                 Self::extract_pattern_from_edit(tool_name, input, result_content, working_dir)
             {
                 if !self.is_duplicate(&candidate.content, storage) {
-                    self.process_candidate(candidate, session_id, storage, event_bus);
+                    self.process_candidate(candidate, session_id, storage, event_bus, working_dir);
                 }
             }
         }
@@ -240,7 +240,7 @@ impl ExtractionEngine {
 
         for candidate in candidates {
             if !self.is_duplicate(&candidate.content, storage) {
-                self.process_candidate(candidate, session_id, storage, event_bus);
+                self.process_candidate(candidate, session_id, storage, event_bus, working_dir);
             }
         }
 
@@ -720,12 +720,22 @@ impl ExtractionEngine {
     // -- Candidate processing -------------------------------------------
 
     /// Process a candidate: auto-store or emit event depending on config.
+    ///
+    /// # Arguments
+    ///
+    /// * `candidate` - The extracted memory candidate.
+    /// * `session_id` - Session the candidate came from.
+    /// * `storage` - Storage used to persist the memory.
+    /// * `event_bus` - Event bus for publishing extraction events.
+    /// * `working_dir` - Working directory of the run, stored as the memory's
+    ///   project key so the row is scoped to the project that produced it.
     fn process_candidate(
         &self,
         candidate: MemoryCandidate,
         session_id: &str,
         storage: &Arc<Storage>,
         event_bus: &Arc<EventBus>,
+        working_dir: &Path,
     ) {
         let hash = Self::content_hash(&candidate.content);
         {
@@ -758,12 +768,10 @@ impl ExtractionEngine {
                 reason: candidate.reason.clone(),
             });
         } else {
-            // Auto-store the candidate.
-            let project = storage
-                .get_setting("project_name")
-                .ok()
-                .flatten()
-                .unwrap_or_default();
+            // Auto-store the candidate under this run's project key. The key
+            // matches what `memory_store` and `list_memories_for_project` use,
+            // so the row is visible to the project that produced it.
+            let project = working_dir.to_string_lossy().to_string();
 
             match storage.create_memory(
                 &candidate.content,

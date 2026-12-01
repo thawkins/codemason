@@ -204,3 +204,116 @@ fn get_all_memory_tags_batches_every_row() {
             .is_empty()
     );
 }
+
+#[test]
+fn search_memories_for_project_excludes_other_projects() {
+    let storage = storage();
+    add(&storage, "kafka retry backoff", "/work/alpha");
+    add(&storage, "kafka retry backoff", "/work/beta");
+    // A legacy row with an empty project key (auto-extracted before the fix).
+    add(&storage, "kafka retry backoff legacy", "");
+
+    let scoped = storage
+        .search_memories_for_project(
+            Path::new("/work/alpha"),
+            "kafka",
+            None,
+            None,
+            10,
+            0.0,
+            false,
+        )
+        .expect("scoped search");
+
+    let mut projects: Vec<&str> = scoped.iter().map(|m| m.project.as_str()).collect();
+    projects.sort_unstable();
+    assert_eq!(
+        projects,
+        vec!["", "/work/alpha"],
+        "only this project plus the legacy empty-key row may be returned"
+    );
+}
+
+#[test]
+fn search_memories_for_project_matches_basename_key() {
+    let storage = storage();
+    // Legacy rows stored the directory basename rather than the full path.
+    add(&storage, "basename scoped note", "alpha");
+    add(&storage, "unrelated note", "/work/beta");
+
+    let found = storage
+        .search_memories_for_project(
+            Path::new("/work/alpha"),
+            "scoped",
+            None,
+            None,
+            10,
+            0.0,
+            false,
+        )
+        .expect("scoped search");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].project, "alpha");
+}
+
+#[test]
+fn search_memories_for_project_cross_project_returns_everything() {
+    let storage = storage();
+    add(&storage, "shared term alpha", "/work/alpha");
+    add(&storage, "shared term beta", "/work/beta");
+
+    let scoped = storage
+        .search_memories_for_project(
+            Path::new("/work/alpha"),
+            "shared",
+            None,
+            None,
+            10,
+            0.0,
+            false,
+        )
+        .expect("scoped");
+    assert_eq!(scoped.len(), 1, "default scope is this project only");
+
+    let everywhere = storage
+        .search_memories_for_project(
+            Path::new("/work/alpha"),
+            "shared",
+            None,
+            None,
+            10,
+            0.0,
+            true,
+        )
+        .expect("cross-project");
+    assert_eq!(
+        everywhere.len(),
+        2,
+        "cross_project=true restores the unscoped behaviour"
+    );
+}
+
+#[test]
+fn search_memories_for_project_bumps_access_counts() {
+    let storage = storage();
+    let id = add(&storage, "count me", "/work/alpha");
+
+    let _ = storage
+        .search_memories_for_project(
+            Path::new("/work/alpha"),
+            "count",
+            None,
+            None,
+            10,
+            0.0,
+            false,
+        )
+        .expect("scoped search");
+
+    let rows = storage.list_memories("/work/alpha", 10).expect("list");
+    let row = rows.iter().find(|m| m.id == id).expect("row");
+    assert_eq!(
+        row.access_count, 1,
+        "a scoped search must bump access_count"
+    );
+}

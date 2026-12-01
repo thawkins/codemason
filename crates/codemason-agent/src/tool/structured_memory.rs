@@ -13,6 +13,32 @@ use super::{Tool, ToolContext, ToolOutput};
 use crate::event::Event;
 use crate::memory::store::{ForgetFilter, MEMORY_CATEGORIES, StructuredMemory};
 
+// -- Configuration gate --------------------------------------------------------
+
+/// Refuse a memory tool call when the operator turned the memory subsystem off.
+///
+/// `memory.enabled` and `memory.structured.enabled` were accepted, documented
+/// and round-tripped through the config file, but nothing read them: setting
+/// either to `false` changed only the `/doctor` status line, and the tools kept
+/// writing rows the operator had asked not to collect. Gating here makes the
+/// switch mean what it says.
+///
+/// A missing `ctx.config` (unit harnesses that build a `ToolContext` by hand)
+/// is treated as "not configured", so the tools keep working: the gate is an
+/// operator's explicit opt-out, not a requirement every caller must satisfy.
+fn ensure_memory_enabled(ctx: &ToolContext) -> Result<()> {
+    if let Some(config) = ctx.config.as_deref()
+        && (!config.memory.enabled || !config.memory.structured.enabled)
+    {
+        anyhow::bail!(
+            "The structured memory store is disabled by configuration \
+             (memory.enabled / memory.structured.enabled). Do not retry; continue \
+             without storing or reading memories."
+        );
+    }
+    Ok(())
+}
+
 // -- MemoryStoreTool -----------------------------------------------------------
 
 /// Tool for storing structured memories with category, tags, and confidence.
@@ -73,6 +99,7 @@ impl Tool for MemoryStoreTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
+        ensure_memory_enabled(ctx)?;
         let content = input["content"]
             .as_str()
             .context("Missing required 'content' parameter")?;
@@ -206,6 +233,7 @@ impl Tool for MemoryRecallTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
+        ensure_memory_enabled(ctx)?;
         let query = input["query"]
             .as_str()
             .context("Missing required 'query' parameter")?;
@@ -232,17 +260,28 @@ impl Tool for MemoryRecallTool {
             })
             .filter(|t: &Vec<String>| !t.is_empty());
 
+        // Scope the search to this project unless the operator opted into
+        // cross-project recall. `memory.cross_project.enabled` is documented as
+        // defaulting to `false` and was read by nothing, so an unscoped search
+        // was the effective behaviour - a session could read and quote memories
+        // recorded in an unrelated checkout.
         let storage = ctx
             .storage
             .as_ref()
             .context("Structured memory requires storage (SQLite) but none is available")?;
+        let cross_project = ctx
+            .config
+            .as_deref()
+            .is_some_and(|c| c.memory.cross_project.enabled);
 
-        let entries = storage.search_memories(
+        let entries = storage.search_memories_for_project(
+            &ctx.working_dir,
             query,
             categories.as_deref(),
             tags.as_deref(),
             limit,
             min_confidence,
+            cross_project,
         )?;
 
         // Emit event.
@@ -354,6 +393,7 @@ impl Tool for MemoryForgetTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
+        ensure_memory_enabled(ctx)?;
         let storage = ctx
             .storage
             .as_ref()

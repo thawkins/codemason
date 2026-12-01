@@ -936,7 +936,7 @@ auto-extraction, decay, and cross-project sharing.
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `enabled` | `bool` | `true` | Master switch for the memory system. |
+| `enabled` | `bool` | `true` | Master switch for the memory system. When `false`, the memory tools refuse every call and nothing is injected into the system prompt. |
 | `structured` | `StructuredMemoryConfig` | `{ enabled: true }` | Structured store configuration. |
 | `retrieval` | `RetrievalConfig` | (see below) | Retrieval configuration for prompt injection. |
 | `auto_extract` | `AutoExtractConfig` | (see below) | Automatic memory extraction. |
@@ -945,7 +945,7 @@ auto-extraction, decay, and cross-project sharing.
 
 #### Sub-schemas
 
-**`StructuredMemoryConfig`**: `enabled: bool` (default `true`).
+**`StructuredMemoryConfig`**: `enabled: bool` (default `true`). Setting it to `false` closes the structured store exactly as `memory.enabled: false` does, without disabling the other memory subsystems.
 
 **`RetrievalConfig`**:
 
@@ -974,7 +974,7 @@ auto-extraction, decay, and cross-project sharing.
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `enabled` | `bool` | `false` | Whether cross-project memory sharing is enabled. |
+| `enabled` | `bool` | `false` | Whether cross-project memory sharing is enabled. When `false`, `memory_recall` searches only the current project's memories - it matches the session's working directory, its directory name, and any row left with an empty project key. When `true`, the search is not project-filtered at all. |
 | `search_global` | `bool` | `true` | Whether search includes global memories. |
 | `project_override` | `bool` | `true` | Whether project-specific blocks override global blocks with the same label. |
 

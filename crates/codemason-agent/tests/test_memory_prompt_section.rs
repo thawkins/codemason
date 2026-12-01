@@ -119,3 +119,52 @@ fn test_infinite_budget_includes_all_rows() {
         "with max_memory_tokens=None and max_memories_per_prompt=100, all 7 rows should be injected; got {kept}\n{section}"
     );
 }
+
+#[test]
+fn test_disabled_memory_config_suppresses_prompt_section() {
+    // `memory.enabled` is the master switch and `memory.structured.enabled`
+    // gates this store specifically. Neither was read before, so disabling
+    // memory changed only the `/doctor` status line while the prompt kept
+    // injecting rows the operator had asked not to collect.
+    let dir = PathBuf::from("target/temp/test-memory-disabled");
+    let storage = make_storage_with_memories(&dir, 5, 20);
+
+    for disable in ["memory", "structured"] {
+        let mut config = make_config(50, None);
+        if disable == "memory" {
+            config.memory.enabled = false;
+        } else {
+            config.memory.structured.enabled = false;
+        }
+
+        let section = build_memory_prompt_section(&dir, Some(&storage), Some(&config.memory));
+        assert!(
+            section.is_empty(),
+            "{disable} disabled must suppress the section entirely; got {section}"
+        );
+    }
+
+    // The enabled default still injects.
+    let config = make_config(50, None);
+    let section = build_memory_prompt_section(&dir, Some(&storage), Some(&config.memory));
+    assert!(
+        section.contains("## Relevant Memories"),
+        "enabled config must still inject: {section}"
+    );
+}
+
+#[test]
+fn test_no_config_keeps_legacy_injection() {
+    // A missing config means "nothing was configured", not "memory is off":
+    // the config gate in `build_memory_prompt_section` is an operator's explicit
+    // opt-out, so a caller that passes no config keeps the pre-gate behaviour
+    // and still injects.
+    let dir = PathBuf::from("target/temp/test-memory-no-config");
+    let storage = make_storage_with_memories(&dir, 3, 20);
+
+    let section = build_memory_prompt_section(&dir, Some(&storage), None);
+    assert!(
+        section.contains("## Relevant Memories"),
+        "without a memory config the legacy injection must be unchanged: {section}"
+    );
+}

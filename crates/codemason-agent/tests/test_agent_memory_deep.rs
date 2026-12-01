@@ -507,7 +507,7 @@ fn extract_unquoted_failure_command_and_duplicate_resolution() {
 }
 
 #[test]
-fn extract_auto_store_reads_setting_and_creates_memory() {
+fn extract_auto_store_scopes_memory_to_the_working_directory() {
     let (engine, storage, bus, dir) = extract_fixture(true, false);
     let mut rx = bus.subscribe();
 
@@ -525,8 +525,19 @@ fn extract_auto_store_reads_setting_and_creates_memory() {
         dir.path(),
     );
 
-    let memories = storage.list_memories("", 100).expect("list");
+    // The extractor used to source the project key from a `project_name`
+    // setting that nothing ever wrote, so every auto-extracted row landed with
+    // `project = ""` and no project scope could find it again. The key is now
+    // the run's working directory, matching what `memory_store` writes and
+    // `list_memories_for_project` reads.
+    let project = dir.path().to_string_lossy().to_string();
+    let memories = storage.list_memories(&project, 100).expect("list");
     assert_eq!(memories.len(), 1);
+    assert_eq!(memories[0].project, project);
+    assert!(
+        storage.list_memories("", 100).expect("list").is_empty(),
+        "no row may be persisted with an empty project key"
+    );
     let mut stored = false;
     while let Ok(event) = rx.try_recv() {
         if matches!(event, codemason_agent::event::Event::MemoryStored { .. }) {

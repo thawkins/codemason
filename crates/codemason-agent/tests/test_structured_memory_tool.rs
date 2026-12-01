@@ -5,8 +5,9 @@
 
 use codemason_agent::event::EventBus;
 use codemason_agent::storage::Storage;
-use codemason_agent::tool::structured_memory::MemoryStoreTool;
+use codemason_agent::tool::structured_memory::{MemoryRecallTool, MemoryStoreTool};
 use codemason_agent::tool::{Tool, ToolContext};
+use codemason_config::Config;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,6 +37,30 @@ fn ctx_with_storage(storage: Arc<Storage>, session_id: &str) -> ToolContext {
         read_timestamps: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
         canonical_cache: std::sync::Arc::new(codemason_tools_core::CanonicalPathCache::new()),
     }
+}
+
+/// A context pinned to `working_dir` and carrying an explicit config.
+///
+/// `working_dir` is always set explicitly in these tests: it is the memory
+/// project key, and inheriting the process cwd would make the assertions
+/// depend on where the test binary happens to run.
+fn ctx_in_project(
+    storage: Arc<Storage>,
+    session_id: &str,
+    working_dir: &str,
+    config: Config,
+) -> ToolContext {
+    ToolContext {
+        working_dir: PathBuf::from(working_dir),
+        config: Some(Arc::new(config)),
+        ..ctx_with_storage(storage, session_id)
+    }
+}
+
+fn seed(storage: &Storage, content: &str, project: &str) {
+    storage
+        .create_memory(content, "fact", "test", 0.9, project, "s0", &[])
+        .expect("seed memory");
 }
 
 #[tokio::test]
@@ -165,4 +190,137 @@ async fn test_memory_store_rejects_invalid_tags() {
         err.to_string().contains("Invalid tags"),
         "error should mention invalid tags: {err}"
     );
+}
+
+// -- recall scoping and the configuration gate --------------------------------
+
+#[tokio::test]
+async fn test_memory_recall_is_scoped_to_the_current_project() {
+    // `memory_recall` searched every project's rows: a session in one checkout
+    // could read and quote notes recorded in an unrelated one, even though
+    // `memory.cross_project.enabled` is documented as defaulting to false.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    seed(&storage, "kafka retry budget alpha", "/work/alpha");
+    seed(&storage, "kafka retry budget beta", "/work/beta");
+
+    let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", Config::default());
+    let out = MemoryRecallTool
+        .execute(json!({ "query": "kafka", "min_confidence": 0.0 }), &ctx)
+        .await
+        .expect("recall should succeed");
+
+    let meta = out.metadata.expect("metadata");
+    assert_eq!(
+        meta["result_count"], 1,
+        "only this project's row may be returned: {}",
+        out.content
+    );
+    assert!(
+        out.content.contains("alpha") && !out.content.contains("beta"),
+        "the other checkout's note must not be quoted: {}",
+        out.content
+    );
+}
+
+#[tokio::test]
+async fn test_memory_recall_cross_project_opt_in_returns_every_project() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    seed(&storage, "kafka retry budget", "/work/alpha");
+    seed(&storage, "kafka retry budget", "/work/beta");
+
+    let mut config = Config::default();
+    config.memory.cross_project.enabled = true;
+
+    let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", config);
+    let out = MemoryRecallTool
+        .execute(json!({ "query": "kafka", "min_confidence": 0.0 }), &ctx)
+        .await
+        .expect("recall should succeed");
+
+    let meta = out.metadata.expect("metadata");
+    assert_eq!(
+        meta["result_count"], 2,
+        "opting in must restore the old across-everything behaviour: {}",
+        out.content
+    );
+}
+
+#[tokio::test]
+async fn test_memory_recall_sees_legacy_rows_with_no_project_key() {
+    // Rows auto-extracted before the project-key fix carry `project = ""`.
+    // Scoping must not orphan them silently.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    seed(&storage, "legacy extracted note", "");
+
+    let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", Config::default());
+    let out = MemoryRecallTool
+        .execute(json!({ "query": "legacy", "min_confidence": 0.0 }), &ctx)
+        .await
+        .expect("recall should succeed");
+
+    let meta = out.metadata.expect("metadata");
+    assert_eq!(meta["result_count"], 1, "content: {}", out.content);
+}
+
+#[tokio::test]
+async fn test_memory_tools_refuse_when_memory_is_disabled() {
+    // `memory.enabled` and `memory.structured.enabled` were accepted,
+    // documented and round-tripped, but nothing read them: setting either to
+    // false changed only the `/doctor` status line while the tools kept
+    // writing rows. The gate makes the switch mean what it says.
+    for disable in ["memory", "structured"] {
+        let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+        let mut config = Config::default();
+        if disable == "memory" {
+            config.memory.enabled = false;
+        } else {
+            config.memory.structured.enabled = false;
+        }
+
+        let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", config);
+
+        let store_err = MemoryStoreTool
+            .execute(
+                json!({ "content": "should not be stored", "category": "fact" }),
+                &ctx,
+            )
+            .await
+            .expect_err("memory_store must refuse with the store disabled");
+        assert!(
+            store_err.to_string().contains("disabled by configuration"),
+            "{disable}: unexpected error: {store_err}"
+        );
+        assert_eq!(
+            storage.count_memories().expect("count"),
+            0,
+            "{disable}: nothing may be written by a refused call"
+        );
+
+        let recall_err = MemoryRecallTool
+            .execute(json!({ "query": "anything" }), &ctx)
+            .await
+            .expect_err("memory_recall must refuse with the store disabled");
+        assert!(
+            recall_err.to_string().contains("disabled by configuration"),
+            "{disable}: unexpected error: {recall_err}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_memory_tools_work_without_an_explicit_config() {
+    // A missing `ctx.config` means "not configured", not "disabled": the gate
+    // is an operator's explicit opt-out, and harnesses that build a
+    // `ToolContext` by hand must keep working.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let ctx = ctx_with_storage(storage.clone(), "sess-1");
+
+    MemoryStoreTool
+        .execute(
+            json!({ "content": "unconfigured store still writes", "category": "fact" }),
+            &ctx,
+        )
+        .await
+        .expect("store should succeed without a config");
+    assert_eq!(storage.count_memories().expect("count"), 1);
 }

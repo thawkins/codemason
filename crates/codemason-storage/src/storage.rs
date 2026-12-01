@@ -5451,6 +5451,13 @@ impl Storage {
     /// Returns the most recently updated/highest-confidence matches first.
     /// Increments `access_count` and updates `last_accessed` for returned results.
     ///
+    /// The agent-facing `memory_recall` tool does **not** use this: it calls
+    /// [`Self::search_memories_for_project`], because an unscoped search let a
+    /// session read another checkout's notes. This remains the across-everything
+    /// query - used by cross-project recall, by the HTTP `/memory/search` route
+    /// (which carries no project notion) and by the extraction engine's
+    /// duplicate check, where cross-project dedup is desirable.
+    ///
     /// # Errors
     ///
     /// Returns an error if the query fails.
@@ -5462,11 +5469,67 @@ impl Storage {
         limit: usize,
         min_confidence: f64,
     ) -> Result<Vec<MemoryRow>> {
-        // C-4: the SELECT is a pure read, so use the read-only connection.
-        // The access-count update below runs after the read lock has been
-        // released; that matters when the storage is in-memory and the reader
-        // falls back to the writer connection, because re-entering the same
-        // `Mutex` would deadlock.
+        self.search_memories_in_scope(&[], query, categories, tags, limit, min_confidence)
+    }
+
+    /// Search structured memories scoped to one project.
+    ///
+    /// [`Self::search_memories`] has no project predicate at all, so the
+    /// agent-facing `memory_recall` tool returned every project's notes: a
+    /// session in one checkout could read and quote memories recorded in
+    /// another. `memory.cross_project.enabled` (default `false`) was accepted,
+    /// documented and read by nothing; it is consulted here, so the default now
+    /// means "this project only" and enabling it opts into the old
+    /// across-everything behaviour.
+    ///
+    /// `project_dir` is matched the same way [`Self::list_memories_for_project`]
+    /// matches it - the full path or the directory basename - and rows with an
+    /// empty `project` are admitted as well, which is what auto-extracted
+    /// memories carried before they were given a real project key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn search_memories_for_project(
+        &self,
+        project_dir: &Path,
+        query: &str,
+        categories: Option<&[String]>,
+        tags: Option<&[String]>,
+        limit: usize,
+        min_confidence: f64,
+        cross_project: bool,
+    ) -> Result<Vec<MemoryRow>> {
+        if cross_project {
+            return self.search_memories(query, categories, tags, limit, min_confidence);
+        }
+        let full = project_dir.to_string_lossy().to_string();
+        let name = project_name(project_dir).to_string();
+        self.search_memories_in_scope(
+            &[full, name],
+            query,
+            categories,
+            tags,
+            limit,
+            min_confidence,
+        )
+    }
+
+    /// [`Self::search_memories`] with a project predicate.
+    ///
+    /// `scope` holds the `project` values a row may carry; rows with an empty
+    /// `project` are always admitted too (see
+    /// [`Self::search_memories_for_project`]). An empty `scope` means "no
+    /// project filter" and is equivalent to [`Self::search_memories`].
+    fn search_memories_in_scope(
+        &self,
+        scope: &[String],
+        query: &str,
+        categories: Option<&[String]>,
+        tags: Option<&[String]>,
+        limit: usize,
+        min_confidence: f64,
+    ) -> Result<Vec<MemoryRow>> {
         let rows: Vec<MemoryRow> = {
             let conn = lock_conn_read!(self)?;
 
@@ -5480,15 +5543,31 @@ impl Storage {
                 return Ok(Vec::new());
             }
 
-            let mut sql = format!(
-                "SELECT e.id, e.content, e.category, e.source, e.confidence,
-                        e.project, e.session_id, e.created_at, e.updated_at,
-                        e.access_count, e.last_accessed
-                 FROM memories e
-                 WHERE 1=1"
-            );
+            let mut sql = format!("SELECT {SQL_MEMORY_COLUMNS} FROM memories e WHERE 1=1");
             let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
             let mut param_index = 1;
+
+            let scope_values: Vec<&String> = scope.iter().filter(|s| !s.is_empty()).collect();
+            if !scope_values.is_empty() {
+                let placeholders: Vec<String> = scope_values
+                    .iter()
+                    .map(|_| {
+                        let p = format!("?{param_index}");
+                        param_index += 1;
+                        p
+                    })
+                    .collect();
+                // An empty `project` is a pre-fix auto-extracted row that never
+                // carried a key; keep those visible so they are not silently
+                // orphaned by the scoping fix.
+                sql.push_str(&format!(
+                    " AND (e.project IN ({}) OR e.project = '')",
+                    placeholders.join(", ")
+                ));
+                for value in scope_values {
+                    params_vec.push(Box::new(value.clone()));
+                }
+            }
 
             if let Some(cats) = categories
                 && !cats.is_empty()
@@ -5529,7 +5608,7 @@ impl Storage {
             }
 
             sql.push_str(&format!(
-                " ORDER BY updated_at DESC, confidence DESC LIMIT ?{param_index}"
+                " ORDER BY e.updated_at DESC, e.confidence DESC LIMIT ?{param_index}"
             ));
             params_vec.push(Box::new(limit as i64));
 
@@ -5541,28 +5620,34 @@ impl Storage {
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
 
-        // Increment access count for returned results after the read lock is no
-        // longer held. On in-memory databases the read path falls back to the
-        // writer connection, so a nested `lock_conn!` here would deadlock the
-        // same `Mutex` while it is still held by the read guard.
-        if !rows.is_empty() {
-            let conn = lock_conn!(self)?;
-            for row in &rows {
-                let now = Utc::now().to_rfc3339();
-                // ANTIPAT D-1: a failed counter update was discarded with `let _ =`,
-                // contradicting `increment_memory_access`, which propagates `?`. Log
-                // the cause so a broken access counter is diagnosable, without
-                // failing the whole search for a best-effort bookkeeping write.
-                if let Err(e) = conn.execute(
-                    "UPDATE memories SET access_count = access_count + 1, last_accessed = ?1 WHERE id = ?2",
-                    params![now, row.id],
-                ) {
-                    tracing::warn!(error = %e, memory_id = %row.id, "memory access-count bump failed");
-                }
+        self.bump_memory_access_counts(&rows)?;
+        Ok(rows)
+    }
+
+    /// Increment the access counter of every returned memory.
+    ///
+    /// Runs after the read lock is released: on an in-memory database the read
+    /// path falls back to the writer connection, so a nested `lock_conn!` while
+    /// the read guard is still held would deadlock the same `Mutex`.
+    fn bump_memory_access_counts(&self, rows: &[MemoryRow]) -> Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let conn = lock_conn!(self)?;
+        for row in rows {
+            let now = Utc::now().to_rfc3339();
+            // ANTIPAT D-1: a failed counter update was discarded with `let _ =`,
+            // contradicting `increment_memory_access`, which propagates `?`. Log
+            // the cause so a broken access counter is diagnosable, without
+            // failing the whole search for a best-effort bookkeeping write.
+            if let Err(e) = conn.execute(
+                "UPDATE memories SET access_count = access_count + 1, last_accessed = ?1 WHERE id = ?2",
+                params![now, row.id],
+            ) {
+                tracing::warn!(error = %e, memory_id = %row.id, "memory access-count bump failed");
             }
         }
-
-        Ok(rows)
+        Ok(())
     }
 
     /// Lists recent structured memories for a project, ordered by recency

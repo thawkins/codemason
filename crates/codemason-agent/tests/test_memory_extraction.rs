@@ -158,11 +158,24 @@ fn error_resolution_auto_stored_when_confirmation_disabled() {
     );
 
     // With confirmation disabled the candidate is persisted, not just emitted.
+    // It must carry the run's working directory as its project key: the
+    // extractor used to read a `project_name` setting that nothing ever wrote,
+    // so every auto-extracted row landed with `project = ""` and no project
+    // scope could ever find it again.
+    let project = dir.path().to_string_lossy().to_string();
     let memories = storage
-        .list_memories("", 100)
+        .list_memories(&project, 100)
         .expect("list memories should succeed");
     assert_eq!(memories.len(), 1, "candidate must be auto-stored");
     assert_eq!(memories[0].category, "error");
+    assert_eq!(
+        memories[0].project, project,
+        "auto-extracted memory must be scoped to the run's working directory"
+    );
+    assert!(
+        storage.list_memories("", 100).expect("list").is_empty(),
+        "no row may be left with an empty project key"
+    );
 
     let mut saw_stored = false;
     while let Ok(event) = rx.try_recv() {

@@ -3304,6 +3304,31 @@ filtering is available via `/codeindex lang <language>`.
 Recall over the structured store is full-text (SQLite FTS5); there is no
 embedding-based similarity tier.
 
+**Project scope.** Every structured row carries a `project` key. `memory_store`
+writes the session's working directory into it, and the automatic extractor
+writes the same key from the run's `working_dir`. `memory_recall` searches only
+the current project: it matches the working directory, that directory's
+basename (the key legacy rows used), and any row left with an empty key, so a
+row stored before this scoping existed is still visible rather than silently
+orphaned. `memory.cross_project.enabled` (default `false`) lifts the project
+filter entirely; enabling it reproduces the old unscoped behaviour.
+
+**Configuration gate.** `memory.enabled` is the master switch and
+`memory.structured.enabled` gates the structured store. With either off, the
+three structured-memory tools refuse every call with a named cause and the
+system prompt injects no memory section at all. An absent config (a harness
+that builds a `ToolContext` by hand) means "not configured", not "disabled".
+
+**Permission.** The three structured-memory tools keep the permission categories
+they already declared - `memory_recall` reports `file:read` and `memory_store` /
+`memory_forget` report `file:write` - so the FR-028 category vocabulary and the
+FR-030 family counts are unchanged. All three are hardwired auto-approved
+(`session::permissions::MEMORY_TOOLS`): they write to codemason's own SQLite
+store and never to the user's working tree, and they are called while the agent
+works, so an interactive prompt would either interrupt the user for a note they
+will not read yet or - on the 120-second timeout that counts as denial - discard
+the memory. The list is explicit tool names, not a `memory_` prefix test.
+
 ### 9.2 Memory Operations
 
 | Tool | Purpose |
