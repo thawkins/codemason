@@ -1492,13 +1492,15 @@ on one of them acts on all of them.
 
 A session can be bound to one pull request (GitHub) or merge request
 (GitLab). With Auto-fix on, codemason checks it every minute and sends the
-session a message when CI fails (with the end of the failing job's log),
-the branch has merge conflicts, or someone else leaves a review comment.
+session a message when CI fails (with the end of the failing job's log;
+a workflow that fails to start counts too), the branch has merge conflicts,
+or someone else comments - a review comment, a
+`CHANGES_REQUESTED` review, or a comment in the PR/MR conversation.
 
 ```text
 /autofix bind            # bind the open PR/MR of this session's branch
 /autofix bind 67         # ...or a number (#67, !12) or the PR/MR URL
-/autofix on              # start Auto-fix (off by default)
+/autofix on              # turn Auto-fix on for an existing binding
 /autofix status          # binding, last poll, last trigger, attempts
 /autofix off             # stop
 /autofix unbind          # forget the PR/MR
@@ -1506,7 +1508,11 @@ the branch has merge conflicts, or someone else leaves a review comment.
 
 A PR or MR the agent opens with `github_create_pr` or `gitlab_create_mr`, or
 with `gh pr create` / `glab mr create` in a shell command, is bound
-automatically. To do it all in one step, ask the agent to use
+automatically **and watched from the start**: Auto-fix is on for the
+session's first binding, so CI failures and review comments come back to
+it without your asking. `/autofix off` turns it off and a later bind keeps
+it off; `vcs.autofix.default_on: false` makes every new binding start
+unwatched. To do it all in one step, ask the agent to use
 `autofix_add`: it pushes the current branch, opens a PR/MR into the branch it
 was created from (or reuses the branch's open one), binds it and turns
 Auto-fix on. The sidebar row's pull-request count turns green when bound (its
@@ -1523,7 +1529,7 @@ cannot set them); the enterprise token comes from `GH_ENTERPRISE_TOKEN`:
     "github": {
       "hosts": [{ "host": "github.example.com", "api_url": "https://github.example.com/api/v3" }]
     },
-    "autofix": { "poll_secs": 60, "max_attempts": 3, "default_on": false }
+    "autofix": { "poll_secs": 60, "max_attempts": 3, "default_on": true }
   }
 }
 ```

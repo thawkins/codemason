@@ -27,8 +27,10 @@
 //! Review comments come from the REST API, which has no resolved state on
 //! GitHub; the resolved review threads are read over GraphQL and their
 //! comments are left out, so an answered comment never wakes the session.
-//! Dedup on comment id keeps each remaining comment to one wake-up
-//! (spec R1).
+//! A review that requests changes counts even with an empty body, and the
+//! PR's conversation comments (`/issues/{n}/comments`) count too: that is
+//! where "please also handle X" usually lands. Dedup on comment id keeps each
+//! remaining comment to one wake-up (spec R1).
 //!
 //! Depends on the GitHub and GitLab clients in `codemason-tools-vcs` and the
 //! request helpers in [`crate::project::requests`].
@@ -80,7 +82,7 @@ impl TriggerKind {
         match self {
             Self::Ci => "CI failed",
             Self::Conflict => "merge conflict",
-            Self::Review => "new review comments",
+            Self::Review => "new review comments or discussion notes",
         }
     }
 }
@@ -417,6 +419,37 @@ async fn github_snapshot(
             log: actions_job_id(run).map(JobLog::GitHubJob),
         });
     }
+    // A workflow that never starts a job produces no check run at all: GitHub
+    // records the failure on the **check suite** instead, as the conclusion
+    // `startup_failure` (a bad workflow file, a missing secret). It belongs in
+    // the suite list, which is why the check-run list above can never carry
+    // it. `action_required` is left out because it waits on a human approving
+    // the run, which no code change clears. A failed suite has no job, so
+    // there is no log to fetch.
+    let suites = github_list(
+        client,
+        &format!("/repos/{repo}/commits/{head_sha}/check-suites?"),
+        Some("check_suites"),
+    )
+    .await?;
+    for suite in &suites {
+        if suite["status"] != "completed" || suite["conclusion"] != "startup_failure" {
+            continue;
+        }
+        let Some(id) = suite["id"].as_u64() else {
+            continue;
+        };
+        // The suite carries no workflow name, only the app that owns it, so
+        // that is what the prompt can honestly name.
+        let app = suite["app"]["name"]
+            .as_str()
+            .or_else(|| suite["app"]["slug"].as_str())
+            .unwrap_or("CI");
+        failed.push(TriggerItem::new(
+            format!("suite:{id}"),
+            format!("- {app} has a workflow that failed to start (no job ran)"),
+        ));
+    }
     let statuses = github_list(
         client,
         &format!("/repos/{repo}/commits/{head_sha}/statuses?"),
@@ -499,14 +532,47 @@ async fn github_snapshot(
     for r in &reviews {
         let author = r["user"]["login"].as_str().unwrap_or_default();
         let body = r["body"].as_str().unwrap_or_default().trim();
-        let Some(id) = r["id"]
+        // A review that requests changes is a request even with an empty
+        // body (GitHub lets a reviewer pick "Request changes" and leave the
+        // box blank), so it names its state instead of quoting nothing.
+        let changes_requested = r["state"] == "CHANGES_REQUESTED";
+        if author == me || (body.is_empty() && !changes_requested) {
+            continue;
+        }
+        let Some(id) = r["id"].as_u64() else {
+            continue;
+        };
+        let text = if body.is_empty() {
+            format!("- {author} requested changes")
+        } else if changes_requested {
+            format!(
+                "{}\n  (changes requested)",
+                comment_text(author, None, body)
+            )
+        } else {
+            comment_text(author, None, body)
+        };
+        comments.push(TriggerItem::new(format!("review:{id}"), text));
+    }
+    // PR conversation comments (`/issues/{n}/comments`), which carry no
+    // review-thread state and are where a plain "please also do X" lands.
+    let conversation = github_list(
+        client,
+        &format!("/repos/{repo}/issues/{number}/comments?"),
+        None,
+    )
+    .await?;
+    for c in &conversation {
+        let author = c["user"]["login"].as_str().unwrap_or_default();
+        let body = c["body"].as_str().unwrap_or_default().trim();
+        let Some(id) = c["id"]
             .as_u64()
             .filter(|_| author != me && !body.is_empty())
         else {
             continue;
         };
         comments.push(TriggerItem::new(
-            format!("review:{id}"),
+            format!("discussion:{id}"),
             comment_text(author, None, body),
         ));
     }
@@ -576,7 +642,10 @@ async fn gitlab_snapshot(
         );
     }
 
-    // Unresolved, resolvable notes by anyone but the token's own user.
+    // Notes that are open and written by someone else. A resolvable note
+    // stops counting once it is resolved; a note that is not resolvable (a
+    // plain MR comment) has no resolved state and always counts, which is
+    // where "please also handle X" lands.
     let Some(me) = identity(client.get("/user").await, "username")? else {
         return Ok(snapshot(info, head_sha, items));
     };
@@ -592,10 +661,14 @@ async fn gitlab_snapshot(
             .map_or(&[][..], Vec::as_slice)
         {
             let author = note["author"]["username"].as_str().unwrap_or_default();
-            let open = note["resolvable"] == Value::Bool(true)
-                && note["resolved"] != Value::Bool(true)
-                && note["system"] != Value::Bool(true);
-            let Some(id) = note["id"].as_u64().filter(|_| open && author != me) else {
+            let resolved =
+                note["resolvable"] == Value::Bool(true) && note["resolved"] == Value::Bool(true);
+            let open = !resolved && note["system"] != Value::Bool(true);
+            let body = note["body"].as_str().unwrap_or_default().trim();
+            let Some(id) = note["id"]
+                .as_u64()
+                .filter(|_| open && author != me && !body.is_empty())
+            else {
                 continue;
             };
             let position = &note["position"];
@@ -608,7 +681,7 @@ async fn gitlab_snapshot(
                     });
             comments.push(TriggerItem::new(
                 format!("note:{id}"),
-                comment_text(author, location, note["body"].as_str().unwrap_or_default()),
+                comment_text(author, location, body),
             ));
         }
     }
@@ -982,7 +1055,7 @@ fn prompt(request: &str, snap: &Snapshot, kind: TriggerKind, details: &[String])
              tests, then commit and push.",
         ),
         TriggerKind::Review => (
-            "there are new review comments",
+            "there are new review comments or discussion notes",
             "Address each comment with a code change where one is needed, then commit \
              and push. Reply to a comment only if asked.",
         ),
