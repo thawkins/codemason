@@ -199,10 +199,10 @@ per-project state lives in `.codemason/`. Start with
   countdown timer (120-second timeout with EXPIRED state), an
   `AskUserQuestion` drawn as an inline card **in the transcript of the session
   that asked it** rather than as a window modal - anchored directly after the
-  message that carried the call, so the reply that follows the answer is drawn
-  below the card instead of above it (a question asked before its anchor
-  message is evicted is drawn at the top, never after messages that followed
-  it) - options or a free-text field,
+  message that carried the call, and that message ends at the call, so the
+  reply that follows the answer is drawn below the card instead of above it
+  (a question asked before its anchor message is evicted is drawn at the top,
+  never after messages that followed it) - options or a free-text field,
   its own draft and selection per question, a masked field for a secret
   (askpass) question, a countdown naming the default a timed question will
   answer with, and a settled card recording the answer once it is no longer

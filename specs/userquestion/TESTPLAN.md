@@ -582,6 +582,34 @@ Throughout:
 
 ---
 
+### TC-017 - The settled record stays at the call when the reply carries on
+
+**Title:** Verify an answered card does not slide to the end of the transcript.
+
+**Preconditions:**
+- Prerequisites 1-3 and 8 complete.
+- One session focused, an empty transcript.
+
+**Steps:**
+1. Click the prompt, type Test data 1 and press `Enter`.
+2. When the widget has appeared, read the message drawn above it.
+3. Left-click the option row labelled `jest`, then left-click `Select`.
+4. Watch the transcript while the agent's reply streams in after the answer.
+5. Read the transcript from the message above the card down to the end.
+
+**Test data to enter:**
+- Prompt: `Use the AskUserQuestion tool to ask me which test framework to use, with options pytest, jest, junit. After I answer, write three sentences about why that framework is a good choice.`
+
+**Expected results:**
+- The settled record (`Question settled`, `Answer: jest`, `answered`) is drawn
+  directly below the message that asked the question and directly above the
+  sentence the agent writes once the answer returns - it does not move down as
+  the reply streams.
+- The reply text that follows the answer is never drawn above the settled record.
+- The record keeps that place after further turns in the same session.
+
+---
+
 ## Verification record
 
 A two-session pass was run on 2026-11-30 against the `cdmn` built from this

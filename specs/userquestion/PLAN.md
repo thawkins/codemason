@@ -95,6 +95,7 @@ Constraints carried from the spec and project rules:
 | T-025 | Confirm render cost stays bounded by the focused session | NFR-001 | S | Medium | completed (2026-11-30T11:48:02Z) | T-010 |
 | T-026 | Two-session manual verification pass against TESTPLAN.md | FR-013, FR-017, FR-025 | M | High | completed (2026-11-30T09:36:37Z) | T-020 |
 | T-027 | Update README, CHANGELOG and the MULTISESSION-M1 S4 note | FR-001 | S | Low | completed (2026-11-30T10:03:57Z) | T-026 |
+| T-028 | Close the asking message at the `AskUserQuestion` call so the settled record stays at the call | FR-013, FR-005 | S | High | completed (2026-12-01T02:15:28Z) | T-010 |
 
 ## Dependencies and ordering notes
 

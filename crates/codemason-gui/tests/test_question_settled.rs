@@ -10,10 +10,16 @@
 //! - a settled record offers nothing to answer with: no Select, no Submit, no
 //!   Dismiss, no option rows and no answer field (FR-005). A secret question's
 //!   record shows only that it was answered, never the credential (FR-021).
+//!
+//! It also asserts where the record is drawn (FR-013): at the point of the
+//! `AskUserQuestion` call, not at the end of the transcript. A reply that
+//! carries on after the answer is said after the record, so it is drawn below
+//! it.
 
 #[path = "support/mod.rs"]
 mod support;
 
+use codemason_agent::event::Event;
 use codemason_agent::message::Message;
 use codemason_app_core::app::{
     App, PendingQuestion, QuestionOutcome, QuestionRequest, SettledQuestion,
@@ -323,4 +329,87 @@ async fn test_a_session_with_only_a_record_is_not_empty() {
 
     // The welcome block must not be drawn over the record (FR-005).
     assert!(!codemason_gui::panels::empty_state::is_empty_session(&app));
+}
+
+/// Drive one turn up to the point where the agent asks `request_id`, exactly as
+/// the agent loop publishes it: the message starts, the preamble streams, the
+/// `AskUserQuestion` call starts, the question is requested, the call ends.
+async fn ask(app: &mut App, request_id: &str) {
+    for event in [
+        Event::MessageStart {
+            session_id: "s1".to_string(),
+            message_id: "turn-1".to_string(),
+        },
+        Event::TextDelta {
+            session_id: "s1".to_string(),
+            text: "Before the question.".to_string(),
+        },
+        Event::ToolCallStart {
+            session_id: "s1".to_string(),
+            call_id: "call-1".to_string(),
+            tool: "AskUserQuestion".to_string(),
+        },
+        Event::QuestionRequested {
+            session_id: "s1".to_string(),
+            request_id: request_id.to_string(),
+            question: "Which framework?".to_string(),
+            options: vec!["pytest".to_string(), "jest".to_string()],
+            default_index: Some(0),
+            secret: false,
+        },
+        Event::ToolCallEnd {
+            session_id: "s1".to_string(),
+            call_id: "call-1".to_string(),
+            tool: "AskUserQuestion".to_string(),
+            error: None,
+            duration_ms: 1,
+        },
+    ] {
+        app.handle_event(event).await;
+    }
+}
+
+#[tokio::test]
+async fn test_the_record_stays_at_the_call_when_the_reply_carries_on_after_the_answer() {
+    let mut app = support::make_app();
+    app.session.session_id = Some("s1".to_string());
+    ask(&mut app, "q-1").await;
+
+    // The question is pending, drawn at the call, and the transcript holds the
+    // message that carries it.
+    assert_eq!(app.session.questions.len(), 1);
+    assert!(app.answer_question("q-1", "jest"));
+    // The reply carries on after the answer: this is what used to merge into the
+    // asking message and push the settled record to the end of the transcript.
+    app.handle_event(Event::TextDelta {
+        session_id: "s1".to_string(),
+        text: "Carrying on after the answer.".to_string(),
+    })
+    .await;
+
+    let mut harness = harness(app);
+    harness.run();
+
+    assert_eq!(harness.state().view.settled_question_count(), 1);
+    let before = harness.get_by_label_contains("Before the question.").rect();
+    let record = harness.get_by_label_contains(QUESTION_SETTLED_LABEL).rect();
+    let after = harness
+        .get_by_label_contains("Carrying on after the answer.")
+        .rect();
+
+    // The record is at the call: below what was said before it, and above the
+    // reply that followed the answer.
+    assert!(
+        record.top() >= before.bottom(),
+        "the record at {} is not below the preamble ending at {}",
+        record.top(),
+        before.bottom()
+    );
+    assert!(
+        after.top() >= record.bottom(),
+        "the reply at {} is not below the record ending at {} - the record was \
+         pushed to the end of the transcript",
+        after.top(),
+        record.bottom()
+    );
 }
