@@ -116,3 +116,47 @@ async fn test_ui_command_autopilot_off_stops_the_run() {
 
     assert!(!app.session.autopilot_enabled, "autopilot was turned off");
 }
+
+/// An operation that leaves the status line alone must also leave its expiry
+/// state alone. `UiCommand::Template` only asks the frontend to open a dialog,
+/// so it is the one arm that changes no status: arming a timer for the status
+/// it found would let `poll_status_expiry` overwrite an untimed hint with
+/// "ready" a couple of seconds later.
+#[tokio::test]
+async fn test_ui_command_that_leaves_the_status_alone_does_not_arm_the_timer() {
+    const HINT: &str = "Press Ctrl+C first, then Ctrl+D to quit";
+
+    let mut app = support::make_app();
+    app.status = HINT.to_string();
+    assert!(
+        app.status_set_at.is_none(),
+        "the hint starts untimed, which is the case under test"
+    );
+
+    app.run_ui_command(UiCommand::Template).await;
+
+    assert_eq!(app.status, HINT, "the operation leaves the status alone");
+    assert!(
+        app.status_set_at.is_none(),
+        "an operation that leaves the status alone must not start an expiry timer"
+    );
+    app.poll_status_expiry();
+    assert_eq!(app.status, HINT);
+}
+
+/// A UI operation that does set a status still arms the timer, exactly as its
+/// typed `/command` does, so the fix above does not stop the "ready" transition.
+#[tokio::test]
+async fn test_ui_command_that_sets_a_status_still_arms_the_timer() {
+    let mut app = support::make_app();
+    app.status = "ready".to_string();
+    assert!(app.status_set_at.is_none());
+
+    app.run_ui_command(UiCommand::CopyTranscript).await;
+
+    assert_eq!(app.status, "clip: nothing to copy");
+    assert!(
+        app.status_set_at.is_some(),
+        "an operation that set the status must still arm its expiry"
+    );
+}

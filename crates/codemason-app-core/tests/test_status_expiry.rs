@@ -79,6 +79,84 @@ async fn test_slash_status_expiry_skips_if_status_changed() {
     assert!(app.status_set_at.is_none());
 }
 
+/// A slash command that leaves the status line alone (a panel toggle) must
+/// also leave its expiry state alone.
+///
+/// Arming a timer here would snapshot a status the command does not own and
+/// `poll_status_expiry` would then replace an untimed hint with "ready". An
+/// immediate status comparison cannot see that delayed overwrite, so this test
+/// starts from a non-ready status with no timer and checks both the status and
+/// the timer state.
+#[tokio::test]
+async fn test_panel_toggle_slash_command_does_not_arm_the_status_timer() {
+    const HINT: &str = "Press Ctrl+C first, then Ctrl+D to quit";
+
+    let mut app = make_app();
+    app.session.session_id = Some("s1".to_string());
+    app.status = HINT.to_string();
+    assert!(
+        app.status_set_at.is_none(),
+        "the hint starts untimed, which is the case under test"
+    );
+
+    app.execute_slash_command("/task").await;
+
+    assert_eq!(app.status, HINT, "the panel toggle leaves the status alone");
+    assert!(
+        app.status_set_at.is_none(),
+        "a command that leaves the status alone must not start an expiry timer"
+    );
+    // Nothing is pending, so a poll cannot overwrite the hint later either.
+    app.poll_status_expiry();
+    assert_eq!(app.status, HINT);
+}
+
+/// Every panel-only slash command spelling leaves an untimed status untimed,
+/// so no panel toggle can quietly expire a hint that was meant to stay.
+#[tokio::test]
+async fn test_every_panel_only_slash_command_preserves_the_status_timer() {
+    const HINT: &str = "Press Ctrl+C first, then Ctrl+D to quit";
+
+    for command in [
+        "/task",
+        "/log",
+        "/telemetry_panel",
+        "/memory show",
+        "/profile on",
+        "/perf on",
+    ] {
+        let mut app = make_app();
+        app.session.session_id = Some("s1".to_string());
+        app.status = HINT.to_string();
+
+        app.execute_slash_command(command).await;
+
+        assert_eq!(app.status, HINT, "{command} changed the status line");
+        assert!(
+            app.status_set_at.is_none(),
+            "{command} armed an expiry timer for a status it did not set"
+        );
+    }
+}
+
+/// A slash command that does set a status still arms the timer as before, so
+/// the fix above does not stop the ordinary "ready" transition.
+#[tokio::test]
+async fn test_status_set_by_a_slash_command_still_arms_the_timer() {
+    let mut app = make_app();
+    app.session.session_id = Some("s1".to_string());
+    app.status = "ready".to_string();
+    assert!(app.status_set_at.is_none());
+
+    app.execute_slash_command("/help").await;
+
+    assert_eq!(app.status, "help");
+    assert!(
+        app.status_set_at.is_some(),
+        "a command that set the status must still arm its expiry"
+    );
+}
+
 /// The expiry timer should not be armed for async-in-progress () statuses.
 #[test]
 fn test_slash_status_expiry_not_armed_for_async() {
