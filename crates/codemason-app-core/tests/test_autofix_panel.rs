@@ -261,6 +261,59 @@ fn test_autofix_panel_keeps_a_project_named_no_project_apart() {
 }
 
 #[test]
+fn test_autofix_panel_groups_by_key_whatever_the_row_order() {
+    // `AutofixPanelView::rows` is public, so a caller can hand over rows the
+    // builder did not order. A section is decided by the project id, not by
+    // which rows happen to sit next to each other, so one project split into
+    // two non-adjacent stretches is still one section - the same merge Copilot
+    // reported would otherwise come back by the side door.
+    let first = AutofixBinding {
+        project_id: "project-a".to_string(),
+        project_name: "app".to_string(),
+        ..binding(20, RemoteKind::GitHub)
+    };
+    let other = AutofixBinding {
+        project_id: "project-b".to_string(),
+        project_name: "app".to_string(),
+        ..binding(21, RemoteKind::GitHub)
+    };
+    let second = AutofixBinding {
+        project_id: "project-a".to_string(),
+        project_name: "app".to_string(),
+        ..binding(22, RemoteKind::GitHub)
+    };
+    let mut view = autofix_view(vec![first, other, second], None, now(), |_, _| 0);
+    // Built order is `20, 22, 21` (name, then id, then label); interleave the
+    // two projects into `20, 21, 22` so no project's rows are contiguous.
+    let mut rows = std::mem::take(&mut view.rows);
+    let position = |rows: &[codemason_app_core::autofix_panel::AutofixRow], label: &str| {
+        rows.iter()
+            .position(|row| row.label == label)
+            .expect("the row is listed")
+    };
+    let middle = rows.remove(position(&rows, "PR #21"));
+    let last = rows.remove(position(&rows, "PR #22"));
+    rows.insert(1, middle);
+    rows.push(last);
+    view.rows = rows;
+
+    let sections = view.sections();
+    assert_eq!(
+        sections.len(),
+        2,
+        "one project, one section, whatever the order"
+    );
+    assert_eq!(sections[0].key, Some("project-a"));
+    assert_eq!(
+        sections[0].rows.len(),
+        2,
+        "both of project-a's rows together"
+    );
+    assert_eq!(sections[1].key, Some("project-b"));
+    assert_eq!(sections[1].rows.len(), 1);
+}
+
+#[test]
 fn test_autofix_panel_orders_watching_then_paused_then_archived() {
     let archived = AutofixBinding {
         archived: true,

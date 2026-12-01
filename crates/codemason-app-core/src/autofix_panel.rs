@@ -400,10 +400,17 @@ impl AutofixPanelView {
     /// The rows grouped into one section per project, in draw order.
     ///
     /// Rows are grouped by [`AutofixRow::section_key`], the project id, so two
-    /// checkouts that share a display name get a section each. Rows are already
-    /// ordered by project, so the groups come out in display-name order and
-    /// each group keeps the row order (watching first); the rows with no
-    /// project id come last, together, under [`NO_PROJECT_LABEL`].
+    /// checkouts that share a display name get a section each, and the rows
+    /// with no project id take a `None` key that no real id can equal, so they
+    /// keep their own last section under [`NO_PROJECT_LABEL`].
+    ///
+    /// The grouping is decided by the key alone and not by the row order:
+    /// [`Self::rows`] is public, so a caller that hands over rows it has not
+    /// sorted still gets one section per project rather than two sections for
+    /// the same project. With the rows `autofix_view` builds - already ordered
+    /// by project name and then id - the sections come out in display-name
+    /// order, each keeping its row order (watching first), and the rows with
+    /// no project come last together.
     ///
     /// # Returns
     ///
@@ -414,9 +421,9 @@ impl AutofixPanelView {
         let mut sections: Vec<AutofixSection<'_>> = Vec::new();
         for row in &self.rows {
             let key = row.section_key();
-            match sections.last_mut() {
-                Some(section) if section.key == key => section.rows.push(row),
-                _ => sections.push(AutofixSection {
+            match sections.iter_mut().find(|section| section.key == key) {
+                Some(section) => section.rows.push(row),
+                None => sections.push(AutofixSection {
                     key,
                     project: row.section(),
                     rows: vec![row],
