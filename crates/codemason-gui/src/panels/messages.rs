@@ -1950,6 +1950,39 @@ fn draw_tool_lines(
         .widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{text}\n{status_label}")));
 }
 
+/// The open state of the row at `id`: the user's choice, if they made one,
+/// or `default_open` until they do.
+///
+/// The choice is kept with the collapse epoch it was last settled in.
+/// [`collapse_all`] bumps the epoch, so a row settled in an earlier epoch is
+/// closed here and its choice becomes "closed"; a row first drawn after the
+/// collapse takes `default_open` as before, so a reply streaming later still
+/// opens while it streams. The row is settled in the current epoch either
+/// way, so the next `collapse_all` closes it.
+fn row_open(ui: &mut egui::Ui, id: egui::Id, default_open: bool) -> bool {
+    let epoch = collapse_epoch(ui.ctx());
+    let key = id.with("open");
+    let (mut chosen, settled) = ui
+        .data(|d| d.get_temp::<(Option<bool>, u64)>(key))
+        .unwrap_or((None, epoch));
+    let collapsed = settled < epoch;
+    if collapsed {
+        chosen = Some(false);
+    }
+    let settled_now = (chosen, epoch);
+    if ui.data(|d| d.get_temp::<(Option<bool>, u64)>(key)) != Some(settled_now) {
+        ui.data_mut(|d| d.insert_temp(key, settled_now));
+    }
+    chosen.unwrap_or(default_open)
+}
+
+/// Record `chosen` as the user's choice for the row at `id`, settled in the
+/// current collapse epoch.
+fn set_row_open(ui: &mut egui::Ui, id: egui::Id, chosen: Option<bool>) {
+    let epoch = collapse_epoch(ui.ctx());
+    ui.data_mut(|d| d.insert_temp(id.with("open"), (chosen, epoch)));
+}
+
 /// A row that opens and closes the content under it: a disclosure triangle
 /// and `label`, as one click-only button that reports whether it is
 /// expanded. `extra` draws after the label on the same row. Whether it is
@@ -1967,21 +2000,8 @@ fn disclosure(
     default_open: bool,
     extra: impl FnOnce(&mut egui::Ui),
 ) -> bool {
-    // The flag is the user's choice, if they made one, kept with the collapse
-    // epoch it was last settled in. [`collapse_all`] bumps the epoch, so a
-    // row settled in an earlier epoch is closed here and its choice becomes
-    // "closed"; a row first drawn after the collapse takes `default_open`
-    // as before, so a reply streaming later still opens while it streams.
-    let epoch = collapse_epoch(ui.ctx());
-    let key = id.with("open");
-    let (mut chosen, settled) = ui
-        .data(|d| d.get_temp::<(Option<bool>, u64)>(key))
-        .unwrap_or((None, epoch));
-    let collapsed = settled < epoch;
-    if collapsed {
-        chosen = Some(false);
-    }
-    let mut open = chosen.unwrap_or(default_open);
+    let mut open = row_open(ui, id, default_open);
+    let mut clicked = false;
     ui.horizontal(|ui| {
         if let Some(icon) = icon {
             let size = egui::TextStyle::Body.resolve(ui.style()).size;
@@ -1997,16 +2017,7 @@ fn disclosure(
             );
         let size = vec2(row + space::XS + galley.size().x, row.max(galley.size().y));
         let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
-        if response.clicked() {
-            open = !open;
-            chosen = Some(open);
-        }
-        // Settle this row in the current epoch, so the next `collapse_all`
-        // closes it: a choice the user made, or the default it was drawn at.
-        let settled_now = (chosen, epoch);
-        if ui.data(|d| d.get_temp::<(Option<bool>, u64)>(key)) != Some(settled_now) {
-            ui.data_mut(|d| d.insert_temp(key, settled_now));
-        }
+        clicked |= response.clicked();
         if ui.is_rect_visible(rect) {
             // A triangle pointing right when closed, down when open.
             let icon = Rect::from_center_size(
@@ -2034,12 +2045,23 @@ fn disclosure(
             .accesskit_node_builder(response.id, |node| node.set_expanded(open));
         extra(ui);
     });
+    if clicked {
+        open = !open;
+        set_row_open(ui, id, Some(open));
+        // The row's own open flag changed under it, so the content below it
+        // is redrawn now rather than on the next frame.
+        ui.ctx().request_repaint();
+    }
     open
 }
 
-/// The most lines a thought may have and still open by itself; a longer
-/// one stays closed until the user opens it.
-pub const THINKING_AUTO_OPEN_LINES: usize = 3;
+/// The most lines of a thought a collapsed block shows before a
+/// [`THINKING_MORE_LABEL`] control.
+pub const THINKING_PREVIEW_LINES: usize = 5;
+
+/// The control under a thought cut short at [`THINKING_PREVIEW_LINES`], which
+/// shows the whole thought.
+pub const THINKING_MORE_LABEL: &str = "more...";
 
 /// The count shown to the right of a thinking row, e.g. "12 lines".
 #[must_use]
@@ -2051,39 +2073,67 @@ pub fn thinking_lines_label(count: usize) -> String {
     }
 }
 
-/// A thinking block, as [`ThinkingDisplay`] asks: hidden, in full, or under
-/// a "Thinking" row that shows the thought's line count. A thought of up to
-/// [`THINKING_AUTO_OPEN_LINES`] lines starts open; a longer one is always
-/// under a closed row, which only the user opens.
+/// A thinking block, as [`ThinkingDisplay`] asks: hidden, in full, or under a
+/// "Thinking" row that shows the thought's line count.
+///
+/// A collapsed thought always shows its first [`THINKING_PREVIEW_LINES`] lines
+/// in place; one with more lines ends in a [`THINKING_MORE_LABEL`] control that
+/// opens the whole thought in place. Collapsing the row again (on it, or with
+/// [`collapse_all`]) returns the block to that preview. A thought of up to
+/// [`THINKING_PREVIEW_LINES`] lines starts open, so it is never cut short.
 fn thinking_ui(ui: &mut egui::Ui, id: egui::Id, lines: &[StyledLine], style: BlockStyle<'_>) {
-    let full = |ui: &mut egui::Ui| {
-        let job = styled_to_layout_job(lines, style.palette, ui.available_width(), style.bold);
+    let draw = |ui: &mut egui::Ui, shown: &[StyledLine]| {
+        let job = styled_to_layout_job(shown, style.palette, ui.available_width(), style.bold);
         ui.add(egui::Label::new(job).wrap());
     };
-    let long = lines.len() > THINKING_AUTO_OPEN_LINES;
-    let row = |ui: &mut egui::Ui, default_open: bool| {
-        let count = thinking_lines_label(lines.len());
-        disclosure(
-            ui,
-            id,
-            THINKING_LABEL,
-            None,
-            style.palette,
-            default_open,
-            |ui| {
-                ui.label(egui::RichText::new(count).color(style.palette.muted));
-            },
-        )
-    };
+    let cut = lines.len() > THINKING_PREVIEW_LINES;
+    let preview = &lines[..lines.len().min(THINKING_PREVIEW_LINES)];
     match style.thinking {
         ThinkingDisplay::Hidden => {}
-        ThinkingDisplay::Expanded if !long => full(ui),
-        ThinkingDisplay::Expanded | ThinkingDisplay::Collapsed => {
-            if row(ui, !long) {
-                full(ui);
+        // Expanded shows every line at once, so there is nothing to cut.
+        ThinkingDisplay::Expanded => draw(ui, lines),
+        ThinkingDisplay::Collapsed => {
+            let count = thinking_lines_label(lines.len());
+            let open = disclosure(ui, id, THINKING_LABEL, None, style.palette, !cut, |ui| {
+                ui.label(egui::RichText::new(count).color(style.palette.muted));
+            });
+            draw(ui, if open { lines } else { preview });
+            if cut && !open && more_control(ui, id, style.palette) {
+                set_row_open(ui, id, Some(true));
+                ui.ctx().request_repaint();
             }
         }
     }
+}
+
+/// Draw the [`THINKING_MORE_LABEL`] control that opens the thought under the
+/// preview at `id`.
+///
+/// # Returns
+///
+/// Whether it was clicked.
+fn more_control(ui: &mut egui::Ui, id: egui::Id, palette: &Palette) -> bool {
+    let row = ui.text_style_height(&egui::TextStyle::Body);
+    let galley =
+        egui::WidgetText::from(egui::RichText::new(THINKING_MORE_LABEL).color(palette.link))
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Extend),
+                f32::INFINITY,
+                egui::TextStyle::Body,
+            );
+    ui.push_id(id.with("more"), |ui| {
+        let (rect, response) =
+            ui.allocate_exact_size(galley.size().max(vec2(row, row)), Sense::CLICK);
+        if ui.is_rect_visible(rect) {
+            ui.painter().galley(rect.left_top(), galley, palette.link);
+        }
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, THINKING_MORE_LABEL));
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_expanded(false));
+        response.clicked()
+    })
+    .inner
 }
 
 /// An activity row: its summary, a spinner while a call runs and the

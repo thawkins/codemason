@@ -225,9 +225,11 @@ browser) and highlighted code blocks. Your own turns appear in a card marked
 Tool calls fold into one row per run, such as "Read 4 files, edited 2 files,
 ran 1 command (12 s)"; click it to see each call. `/verbosity medium` folds
 only the model's reasoning and `/verbosity high` shows every call. Reasoning
-appears under a "Thinking" row with its line count at the right; a thought of
-3 lines or fewer starts open, a longer one stays closed until you click it.
-`/thinking-display show` shows short thoughts without a row and
+appears under a "Thinking" row with its line count at the right; a thought
+shows its first 5 lines, and a longer one ends in a `more...` link that opens
+the whole thought in place. Clicking the row (or "Collapse all") closes it back
+to that 5-line preview.
+`/thinking-display show` shows every thought in full without a row and
 `/thinking-display hide` removes them.
 
 Edits show their diff under the call, up to 10 lines; a longer diff ends in a

@@ -231,8 +231,9 @@ per-project state lives in `.codemason/`. Start with
   `~/.config/codemason/themes/`
   or `.codemason/themes/`. Tool calls fold into one activity row per run
   (`/verbosity low|medium|high`), reasoning sits under a collapsible Thinking
-  row (`/thinking-display`) whose line count shows at its right (a thought of 3
-  lines or fewer starts open, a longer one stays closed until you open it), and
+  row (`/thinking-display`) whose line count shows at its right (a thought shows
+  its first 5 lines, and a longer one ends in a `more...` control that opens the
+  rest in place; collapsing it again returns it to the preview), and
   edits show their diff, capped at 10 lines, with a Diff pane for reviewing
   changed files and diff or command previews in the permission dialog; a longer
   diff's **Open diff** button shows the message's diffs in a modal overlay with

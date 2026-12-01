@@ -11,7 +11,8 @@ use codemason_app_core::app::App;
 use codemason_app_core::transcript_prefs::{ThinkingDisplay, Verbosity};
 use codemason_gui::palette::palette_for;
 use codemason_gui::panels::messages::{
-    ACTIVITY_RUNNING_LABEL, MessagesView, THINKING_LABEL, collapse_all, thinking_lines_label,
+    ACTIVITY_RUNNING_LABEL, MessagesView, THINKING_LABEL, THINKING_MORE_LABEL, collapse_all,
+    thinking_lines_label,
 };
 use egui::accesskit::Role as A11yRole;
 use egui_kittest::Harness;
@@ -322,27 +323,86 @@ async fn test_collapse_all_closes_thinking_rows() {
 }
 
 #[tokio::test]
-async fn test_long_think_call_stays_closed_until_opened() {
+async fn test_long_think_call_shows_a_five_line_preview_and_opens_from_more() {
     let mut app = support::make_app();
     app.transcript_prefs.verbosity = Verbosity::High;
-    app.transcript_prefs.thinking = ThinkingDisplay::Expanded;
-    app.session.is_processing = true;
     app.session.messages = vec![reply(vec![think_call(
-        "first idea\nsecond idea\nthird idea\nfourth idea",
+        "idea one\nidea two\nidea three\nidea four\nidea five\nidea six\nidea seven",
     )])];
     let mut harness = harness(app);
     harness.run();
-    // Longer than three lines: closed, even expanded and streaming.
+    // Longer than the preview: closed, showing its first five lines and a
+    // `more...` control, with the rest of the thought held back.
     assert_eq!(expanded(&harness, THINKING_LABEL), Some(false));
-    assert!(harness.query_by_label_contains("fourth idea").is_none());
-    harness.get_by_label(&thinking_lines_label(4));
+    harness.get_by_label(&thinking_lines_label(7));
+    harness.get_by_label_contains("idea five");
+    assert!(harness.query_by_label_contains("idea six").is_none());
 
+    harness
+        .get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
+        .click();
+    harness.run();
+    // Open: the whole thought, and no `more...` control under it.
+    assert_eq!(expanded(&harness, THINKING_LABEL), Some(true));
+    harness.get_by_label_contains("idea seven");
+    assert!(
+        harness
+            .query_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
+            .is_none()
+    );
+
+    // Closing the row returns the block to the five-line preview.
     harness
         .get_by_role_and_label(A11yRole::Button, THINKING_LABEL)
         .click();
     harness.run();
-    assert_eq!(expanded(&harness, THINKING_LABEL), Some(true));
-    harness.get_by_label_contains("fourth idea");
+    assert_eq!(expanded(&harness, THINKING_LABEL), Some(false));
+    harness.get_by_label_contains("idea five");
+    assert!(harness.query_by_label_contains("idea seven").is_none());
+    harness.get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL);
+}
+
+#[tokio::test]
+async fn test_collapse_all_returns_a_long_thought_to_its_preview() {
+    let mut app = support::make_app();
+    app.transcript_prefs.verbosity = Verbosity::High;
+    app.session.messages = vec![reply(vec![think_call(
+        "idea one\nidea two\nidea three\nidea four\nidea five\nidea six",
+    )])];
+    let mut harness = harness(app);
+    harness.run();
+    harness
+        .get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
+        .click();
+    harness.run();
+    harness.get_by_label_contains("idea six");
+
+    collapse_all(&harness.ctx);
+    harness.run();
+    assert_eq!(expanded(&harness, THINKING_LABEL), Some(false));
+    harness.get_by_label_contains("idea five");
+    assert!(harness.query_by_label_contains("idea six").is_none());
+    harness.get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL);
+}
+
+#[tokio::test]
+async fn test_think_call_expanded_shows_the_whole_thought_without_a_row() {
+    let mut app = support::make_app();
+    app.transcript_prefs.verbosity = Verbosity::High;
+    app.transcript_prefs.thinking = ThinkingDisplay::Expanded;
+    app.session.messages = vec![reply(vec![think_call(
+        "idea one\nidea two\nidea three\nidea four\nidea five\nidea six",
+    )])];
+    let mut harness = harness(app);
+    harness.run();
+    // Expanded means in full: nothing to cut, so no row and no `more...`.
+    harness.get_by_label_contains("idea six");
+    assert!(harness.query_by_label(THINKING_LABEL).is_none());
+    assert!(
+        harness
+            .query_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -356,4 +416,9 @@ async fn test_short_think_call_opens_with_its_line_count() {
     assert_eq!(expanded(&harness, THINKING_LABEL), Some(true));
     harness.get_by_label_contains("three ideas");
     harness.get_by_label(&thinking_lines_label(3));
+    assert!(
+        harness
+            .query_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
+            .is_none()
+    );
 }
