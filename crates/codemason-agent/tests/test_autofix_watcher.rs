@@ -142,6 +142,12 @@ async fn github_pull(
     .await;
     get(
         server,
+        &format!("/repos/acme/app/commits/{sha}/check-suites"),
+        json!({ "check_suites": [] }),
+    )
+    .await;
+    get(
+        server,
         &format!("/repos/acme/app/commits/{sha}/statuses"),
         json!([]),
     )
@@ -321,6 +327,12 @@ async fn test_autofix_watcher_github_resolved_thread_does_not_wake() {
         &server,
         &format!("/repos/acme/app/commits/{SHA_A}/check-runs"),
         json!({ "check_runs": [] }),
+    )
+    .await;
+    get(
+        &server,
+        &format!("/repos/acme/app/commits/{SHA_A}/check-suites"),
+        json!({ "check_suites": [] }),
     )
     .await;
     get(
@@ -654,12 +666,16 @@ async fn test_autofix_watcher_on_resumes_a_paused_binding() {
 }
 
 /// A GitHub pull request with nothing failing, plus the given review bodies,
-/// issue (conversation) comments and check-run conclusions.
+/// issue (conversation) comments and check **suite** conclusions.
+///
+/// The last parameter is a list of suites, not check runs: a workflow that
+/// fails to start produces no check run at all, so `startup_failure` is only
+/// ever a suite conclusion (see `github_startup_failure_counts_as_ci`).
 async fn github_pull_with(
     server: &MockServer,
     reviews: Value,
     conversation: Value,
-    conclusions: &[(&str, &str)],
+    suites: &[(&str, &str)],
 ) {
     server.reset().await;
     get(
@@ -674,20 +690,26 @@ async fn github_pull_with(
         }),
     )
     .await;
-    let runs: Vec<Value> = conclusions
+    get(
+        server,
+        &format!("/repos/acme/app/commits/{SHA_A}/check-runs"),
+        json!({ "check_runs": [] }),
+    )
+    .await;
+    let suites: Vec<Value> = suites
         .iter()
         .enumerate()
-        .map(|(i, (name, conclusion))| {
+        .map(|(i, (app, conclusion))| {
             json!({
-                "id": 800 + i, "name": name, "status": "completed",
-                "conclusion": conclusion, "app": { "slug": "other-ci" }
+                "id": 900 + i, "status": "completed", "conclusion": conclusion,
+                "app": { "slug": "github-actions", "name": app }
             })
         })
         .collect();
     get(
         server,
-        &format!("/repos/acme/app/commits/{SHA_A}/check-runs"),
-        json!({ "check_runs": runs }),
+        &format!("/repos/acme/app/commits/{SHA_A}/check-suites"),
+        json!({ "check_suites": suites }),
     )
     .await;
     get(
@@ -786,10 +808,13 @@ async fn test_autofix_watcher_github_startup_failure_counts_as_ci() {
         &server,
         json!([]),
         json!([]),
-        // A workflow that never started a job, and one waiting on a human.
+        // A workflow that never started a job, one that succeeded, and one
+        // waiting on a human. The first is a check *suite* conclusion: a
+        // startup failure produces no check run at all.
         &[
-            ("broken-workflow", "startup_failure"),
-            ("awaiting-approval", "action_required"),
+            ("github-actions", "startup_failure"),
+            ("codeql", "success"),
+            ("github-actions", "action_required"),
         ],
     )
     .await;
@@ -798,13 +823,14 @@ async fn test_autofix_watcher_github_startup_failure_counts_as_ci() {
     assert_eq!(fired.len(), 1, "{fired:?}");
     assert_eq!(fired[0].0, "ci");
     assert!(
-        fired[0].2.contains("broken-workflow"),
+        fired[0].2.contains("failed to start"),
         "a startup failure is CI the session can fix: {}",
         fired[0].2
     );
     assert!(
-        !fired[0].2.contains("awaiting-approval"),
-        "a run waiting on a human is not a code fix: {}",
+        !fired[0].2.contains("codeql"),
+        "a suite that concluded successfully is not CI: {}",
         fired[0].2
     );
+    assert_eq!(watcher.tick().await.len(), 0, "a suite wakes once");
 }

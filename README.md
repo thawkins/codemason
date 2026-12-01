@@ -363,7 +363,8 @@ per-project state lives in `.codemason/`. Start with
   A session bound
   to a GitHub pull request or GitLab merge request (including GitHub
   Enterprise and self-managed GitLab) can run Auto-fix: it is woken when CI
-  fails (a GitHub workflow that never started a job counts), the branch
+  fails (a GitHub workflow that never started a job counts, read from the
+  check suite), the branch
   conflicts, or a reviewer comments - an inline review comment, a review
   body, an empty `Changes requested` review, a pull request conversation
   comment, or a GitLab merge request note - and pauses after a set number

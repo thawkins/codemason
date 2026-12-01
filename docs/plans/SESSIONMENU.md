@@ -138,8 +138,10 @@ Auto-fix
 - FR-17 What wakes a session (each one is a separate trigger):
   - CI: a check run / commit status (GitHub) or the head pipeline (GitLab)
     for the bound head SHA finishes failed. A GitHub workflow that never
-    started a job (`startup_failure`) counts; one left `action_required`
-    waits on a human and does not.
+    started a job (`startup_failure`) counts too; it is a check **suite**
+    conclusion, because a startup failure produces no check run, and it
+    carries no job so there is no log. A run or suite left `action_required`
+    waits on a human and does not count.
   - Conflicts: GitHub `mergeable == false` / `mergeable_state == dirty`;
     GitLab `detailed_merge_status == conflict` (or `has_conflicts`).
   - Review comments: a new unresolved review thread or comment on the PR/MR
@@ -493,8 +495,9 @@ M5 - Auto-fix watcher (1 week) - DONE
     rules of M4 apply) and is started once at TUI startup; `/autofix on`
     wakes it at once. One poll per bound request per tick (not batched per
     repository; NFR-01 batching and ETags are not done).
-  - Triggers: GitHub failed check runs (`failure`, `timed_out`,
-    `startup_failure`) and failed commit statuses, Actions job log tail;
+  - Triggers: GitHub failed check runs (`failure`, `timed_out`), failed check
+    suites (`startup_failure`; no job, so no log) and failed commit statuses,
+    Actions job log tail;
     `mergeable == false` or `mergeable_state == dirty`; inline review
     comments, review bodies (a `CHANGES_REQUESTED` one even with an empty
     body) and the PR's conversation comments by anyone but the token's user

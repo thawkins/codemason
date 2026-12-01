@@ -406,14 +406,7 @@ async fn github_snapshot(
     .await?;
     for run in &runs {
         let conclusion = run["conclusion"].as_str().unwrap_or_default();
-        // `startup_failure` is a workflow that never started a job (a bad
-        // workflow file, a missing secret): GitHub shows it red, and it is
-        // exactly the failure a session can fix. `action_required` is left
-        // out because it waits on a human approving the run, which no code
-        // change clears.
-        if run["status"] != "completed"
-            || !matches!(conclusion, "failure" | "timed_out" | "startup_failure")
-        {
+        if run["status"] != "completed" || !matches!(conclusion, "failure" | "timed_out") {
             continue;
         }
         let Some(id) = run["id"].as_u64() else {
@@ -425,6 +418,37 @@ async fn github_snapshot(
             text: format!("- job `{name}`"),
             log: actions_job_id(run).map(JobLog::GitHubJob),
         });
+    }
+    // A workflow that never starts a job produces no check run at all: GitHub
+    // records the failure on the **check suite** instead, as the conclusion
+    // `startup_failure` (a bad workflow file, a missing secret). It belongs in
+    // the suite list, which is why the check-run list above can never carry
+    // it. `action_required` is left out because it waits on a human approving
+    // the run, which no code change clears. A failed suite has no job, so
+    // there is no log to fetch.
+    let suites = github_list(
+        client,
+        &format!("/repos/{repo}/commits/{head_sha}/check-suites?"),
+        Some("check_suites"),
+    )
+    .await?;
+    for suite in &suites {
+        if suite["status"] != "completed" || suite["conclusion"] != "startup_failure" {
+            continue;
+        }
+        let Some(id) = suite["id"].as_u64() else {
+            continue;
+        };
+        // The suite carries no workflow name, only the app that owns it, so
+        // that is what the prompt can honestly name.
+        let app = suite["app"]["name"]
+            .as_str()
+            .or_else(|| suite["app"]["slug"].as_str())
+            .unwrap_or("CI");
+        failed.push(TriggerItem::new(
+            format!("suite:{id}"),
+            format!("- {app} has a workflow that failed to start (no job ran)"),
+        ));
     }
     let statuses = github_list(
         client,

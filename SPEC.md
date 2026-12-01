@@ -2778,12 +2778,14 @@ with the GUI polls each bound, open request every `vcs.autofix.poll_secs`
 (default 60, minimum 30) and at once after `/autofix on`. A poll reads the
 request's state and head commit and:
 
-- CI: GitHub check runs that concluded `failure`, `timed_out` or
-  `startup_failure` (a workflow that never started a job, which a bad
-  workflow file or a missing secret causes; a run left `action_required`
-  waits on a human and is left out) and the latest failed commit status per
-  context, with the tail of the Actions job log (the workflow job id is read
-  from the check run's `details_url`); GitLab failed jobs of the head
+- CI: GitHub check runs that concluded `failure` or `timed_out`, check
+  **suites** that concluded `startup_failure` (a workflow that never started a
+  job, which a bad workflow file or a missing secret causes - it produces no
+  check run at all, so it is only ever a suite conclusion), and the latest
+  failed commit status per context, with the tail of the Actions job log (the
+  workflow job id is read from the check run's `details_url`; a failed suite
+  has no job and so no log). A suite or run left `action_required` waits on a
+  human and is left out. GitLab: failed jobs of the head
   pipeline (jobs allowed to fail are skipped), with the tail of the job log.
   A log is downloaded only for a job that is about to wake the session, only
   its last 4 MiB are kept, and credentials are redacted (`redact_secrets`)

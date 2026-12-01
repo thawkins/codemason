@@ -11,10 +11,13 @@
 > `/autofix off` survives a rebind. Four missed triggers are closed in
 > `codemason-agent`'s `autofix.rs`: GitHub pull-request conversation comments
 > (`/issues/{n}/comments`, deduped `discussion:<id>`), a `CHANGES_REQUESTED`
-> review with an empty body, a check run concluded `startup_failure`, and
-> GitLab notes that are not resolvable. Over `main`: 11 files changed, 419
-> insertions, 61 deletions; 5 tests added (3 in `test_autofix_watcher`, 2 in
-> `test_request_binding`) and the GitLab note case extended.
+> review with an empty body, a GitHub workflow that failed to start
+> (`startup_failure`, read from the check **suite** list - that conclusion is
+> never recorded on a check run, which is what an earlier form of this change
+> got wrong), and GitLab notes that are not resolvable. Over `main`: 11 files
+> changed, 419 insertions, 61 deletions; 5 tests added (3 in
+> `test_autofix_watcher`, 2 in `test_request_binding`) and the GitLab note
+> case extended.
 > `cargo nextest run -p codemason-agent -p codemason-tools-vcs -p
 > codemason-config` runs **3,901** tests (1 skipped), all passing; `cargo fmt
 > --check`, `cargo clippy` for the three crates with `--all-targets` and the

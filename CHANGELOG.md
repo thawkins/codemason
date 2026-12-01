@@ -11,10 +11,13 @@
   empty body (GitHub lets a reviewer pick "Request changes" and leave the box
   blank) was dropped for being empty; a GitHub workflow that never started a
   job (`startup_failure`, from a bad workflow file or a missing secret) was
-  not counted as CI; and on GitLab only resolvable notes were read, so an
-  ordinary MR comment was ignored. All four now produce a trigger, deduped per
-  comment or job id as before, and the review summary reads `new review
-  comments or discussion notes`.
+  not counted as CI, because that conclusion is recorded on the check
+  **suite** and the poll read only check runs; and on GitLab only resolvable
+  notes were read, so an ordinary MR comment was ignored. All four now
+  produce a trigger - the startup failure through a second read of
+  `/commits/{sha}/check-suites` - deduped per comment, job or suite id as
+  before, and the review summary reads `new review comments or discussion
+  notes`.
 - Fixed: `test_context_panel_t015::test_history_growth_leaves_system_prompt_partition_stable` measured ambient repository state instead of the app's own inputs. `support::make_app` leaves `cwd_path` empty, and the system prompt build then reads project facts - `README.md`, `AGENTS.md` and friends, git status, custom agents, project skills - through *relative* paths that resolve against the test process's working directory, so the "before" and "after" snapshots could disagree whenever that directory changed between them (observed on Windows: 21 extra tokens). The test now pins `cwd_path` to an empty scratch project under `target/temp`, so both snapshots read identical content and the assertion measures only the history partition it is about.
 - Fixed: a `think` call's thought is no longer cut at the tool-result preview cap. `message_blocks::part_block` applied `activity::truncate_result_lines` to every tool call, so a thought longer than `RESULT_PREVIEW_MAX_LINES` (20) arrived at the transcript as 20 lines plus a `... N more lines` marker, and the rest was unreachable through both `more...` and `/thinking-display show`. A `think` call's lines are its header followed by the thought, which the transcript draws as thinking and opens in full, so `part_block` now leaves them uncut (resolved through `message_text::canonical_tool_name`, so a retired spelling is covered too); every other tool keeps the cap unchanged.
 
