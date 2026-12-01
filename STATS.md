@@ -17,6 +17,23 @@
 > `cargo fmt --check`, `cargo clippy -p codemason-gui --all-targets` and the
 > unwrap, silent-error and inline-test guards are clean.
 
+> **A thought past the result cap opens in full (unreleased).** No crate is
+> added or removed. `message_blocks::part_block` applied
+> `activity::truncate_result_lines` to every tool call, so a `think` call's
+> lines reached the transcript as the header, 20 thought lines
+> (`RESULT_PREVIEW_MAX_LINES`) and a `... N more lines` marker, and the rest was
+> out of reach of both `more...` and `/thinking-display show`. Those lines are
+> left uncut for a `think` call (resolved through
+> `message_text::canonical_tool_name`, so a retired spelling is covered too) and
+> every other tool keeps the cap. Over `main`: 9 files changed, 350 insertions,
+> 85 deletions (this fix alone 5 files, 135 insertions, 13 deletions, with 2
+> tests in `test_message_blocks` and 1 in `test_activity_rows`).
+> `cargo nextest run -p codemason-app-core -p codemason-gui` runs **4,430**
+> tests (16 skipped), all passing; each of the 3 new tests was confirmed to fail
+> with the fix removed. `cargo fmt --check`,
+> `cargo clippy -p codemason-app-core -p codemason-gui --all-targets` and the
+> unwrap, silent-error and inline-test guards are clean.
+
 > **Answered question card stays at the call (unreleased).** No crate is added
 > or removed. `App::on_question_requested` sets `SessionView::force_new_message`
 > when a question arrives, so the message carrying the `AskUserQuestion` call
