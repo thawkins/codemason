@@ -1704,6 +1704,105 @@ fn test_new_session_dialog_on_a_branch_draws_both_fields_and_tab_switches() {
 }
 
 #[test]
+fn test_new_session_dialog_tab_then_paste_in_one_frame_pastes_into_the_branch() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        let dialog = codemason_app_core::new_session_dialog::NewSessionDialog {
+            project_id: "p-1".to_string(),
+            project_name: "demo".to_string(),
+            branch: Some(codemason_app_core::input_field::InputField::with_text(
+                "focused_turing",
+            )),
+            name: codemason_app_core::input_field::InputField::with_text("peaceful_bohr"),
+            focus: codemason_app_core::new_session_dialog::Field::Name,
+            error: None,
+        };
+        app.sidebar.new_session = Some(dialog);
+    });
+    harness.run();
+
+    // Tab and the paste arrive in the same frame, as a fast Tab then Ctrl+V
+    // does. The paste belongs to the field the Tab selected.
+    let input = harness.input_mut();
+    input.events.push(key_event(egui::Key::Tab, true));
+    input.events.push(egui::Event::Paste("/fix".to_string()));
+    input.events.push(key_event(egui::Key::Tab, false));
+    harness.run();
+
+    let dialog = harness
+        .state()
+        .app()
+        .sidebar
+        .new_session
+        .clone()
+        .expect("still open");
+    assert_eq!(
+        dialog.focus,
+        codemason_app_core::new_session_dialog::Field::Branch,
+        "the Tab moved the keyboard to the branch"
+    );
+    assert_eq!(
+        dialog.branch.as_ref().map(|b| b.text().to_string()),
+        Some("focused_turing/fix".to_string()),
+        "the paste went into the branch the Tab selected"
+    );
+    assert_eq!(
+        dialog.name.text(),
+        "peaceful_bohr",
+        "the name the Tab left is untouched"
+    );
+    assert_eq!(harness.state().app().session.input, "", "not the prompt");
+}
+
+/// A paste, then a `Tab`, in one frame: the paste belongs to the field that
+/// had the keyboard when it was typed, and the `Tab` still moves on afterwards.
+#[test]
+fn test_new_session_dialog_paste_then_tab_in_one_frame_pastes_into_the_name() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        let dialog = codemason_app_core::new_session_dialog::NewSessionDialog {
+            project_id: "p-1".to_string(),
+            project_name: "demo".to_string(),
+            branch: Some(codemason_app_core::input_field::InputField::with_text(
+                "focused_turing",
+            )),
+            name: codemason_app_core::input_field::InputField::with_text("peaceful_bohr"),
+            focus: codemason_app_core::new_session_dialog::Field::Name,
+            error: None,
+        };
+        app.sidebar.new_session = Some(dialog);
+    });
+    harness.run();
+
+    let input = harness.input_mut();
+    input.events.push(egui::Event::Paste("/fix".to_string()));
+    input.events.push(key_event(egui::Key::Tab, true));
+    input.events.push(key_event(egui::Key::Tab, false));
+    harness.run();
+
+    let dialog = harness
+        .state()
+        .app()
+        .sidebar
+        .new_session
+        .clone()
+        .expect("still open");
+    assert_eq!(
+        dialog.name.text(),
+        "peaceful_bohr/fix",
+        "the paste went into the field that had the keyboard"
+    );
+    assert_eq!(
+        dialog.branch.as_ref().map(|b| b.text().to_string()),
+        Some("focused_turing".to_string()),
+        "the branch is untouched"
+    );
+    assert_eq!(
+        dialog.focus,
+        codemason_app_core::new_session_dialog::Field::Branch,
+        "the Tab still moved the keyboard"
+    );
+}
+
+#[test]
 fn test_new_session_dialog_draws_its_buttons_and_refusal() {
     let (_rt, _events, mut harness) = rig(|app| {
         let mut dialog = new_session(app);
