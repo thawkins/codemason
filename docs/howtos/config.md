@@ -901,14 +901,13 @@ start if any are present.
 
 ### 7.16 `memory`
 
-Memory system configuration: blocks, structured store, retrieval,
-auto-extraction, decay, and cross-project sharing.
+Memory system configuration: retrieval, auto-extraction, decay, and
+cross-project sharing. The `memory_store` / `memory_recall` / `memory_forget`
+tools are always available - there is no switch that closes the store.
 
 ```json
 {
   "memory": {
-    "enabled": true,
-    "structured": { "enabled": true },
     "retrieval": {
       "max_memories_per_prompt": 100,
       "max_memory_tokens": 4000,
@@ -936,16 +935,12 @@ auto-extraction, decay, and cross-project sharing.
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `enabled` | `bool` | `true` | Master switch for the memory system. When `false`, the memory tools refuse every call and nothing is injected into the system prompt. |
-| `structured` | `StructuredMemoryConfig` | `{ enabled: true }` | Structured store configuration. |
 | `retrieval` | `RetrievalConfig` | (see below) | Retrieval configuration for prompt injection. |
 | `auto_extract` | `AutoExtractConfig` | (see below) | Automatic memory extraction. |
 | `decay` | `DecayConfig` | (see below) | Confidence decay. |
 | `cross_project` | `CrossProjectConfig` | (see below) | Cross-project memory sharing. |
 
 #### Sub-schemas
-
-**`StructuredMemoryConfig`**: `enabled: bool` (default `true`). Setting it to `false` closes the structured store exactly as `memory.enabled: false` does, without disabling the other memory subsystems.
 
 **`RetrievalConfig`**:
 
@@ -977,6 +972,8 @@ auto-extraction, decay, and cross-project sharing.
 | `enabled` | `bool` | `false` | Whether cross-project memory sharing is enabled. When `false`, `memory_recall` searches only the current project's memories - it matches the session's working directory, its directory name, and any row left with an empty project key. When `true`, the search is not project-filtered at all. |
 | `search_global` | `bool` | `true` | Whether search includes global memories. |
 | `project_override` | `bool` | `true` | Whether project-specific blocks override global blocks with the same label. |
+
+Deletion follows the same switch. With `enabled: false` (the default), `memory_forget` deletes only rows the scoped search would have shown this session. With `enabled: true` a delete can reach another checkout's memories, but only when the call also passes `cross_project: true` - the switch says the store *may* be shared, the flag says this invocation intends to leave the project, and a cross-project delete needs both. Because the flag is a declared parameter of `memory_forget`, an unscoped delete is visible in the tool call rather than inherited from configuration; a `cross_project: true` with the switch off is refused and deletes nothing. All three memory tools are hardwired auto-approved and never prompt, in either mode, because they touch codemason's own SQLite store and never your working tree; the two-grant rule is what keeps that safe for the deleting one. Because the value crosses a data boundary, a project-local `.codemason/codemason.json` cannot set the `memory` section at all - it is dropped during the project merge - so a repository cannot turn sharing on for you.
 
 ---
 
@@ -2152,8 +2149,6 @@ need all of these — every section has defaults, so an empty `{}` is valid.
     },
 
     "memory": {
-      "enabled": true,
-      "structured": { "enabled": true },
       "retrieval": {
         "max_memories_per_prompt": 100,
         "max_memory_tokens": 4000,

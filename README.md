@@ -872,8 +872,7 @@ live in the user-global config. Rejected keys are logged at `warn!`.
     { "permission": "file:write", "pattern": "src/**", "action": "allow" }
   ],
   "memory": {
-    "enabled": true,
-    "structured": { "enabled": true }
+    "retrieval": { "max_memories_per_prompt": 100, "max_memory_tokens": 4000 }
   },
   "compaction": {
     "auto": true,

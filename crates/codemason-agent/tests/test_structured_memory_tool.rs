@@ -265,55 +265,9 @@ async fn test_memory_recall_sees_legacy_rows_with_no_project_key() {
 }
 
 #[tokio::test]
-async fn test_memory_tools_refuse_when_memory_is_disabled() {
-    // `memory.enabled` and `memory.structured.enabled` were accepted,
-    // documented and round-tripped, but nothing read them: setting either to
-    // false changed only the `/doctor` status line while the tools kept
-    // writing rows. The gate makes the switch mean what it says.
-    for disable in ["memory", "structured"] {
-        let storage = Arc::new(Storage::open_in_memory().expect("storage"));
-        let mut config = Config::default();
-        if disable == "memory" {
-            config.memory.enabled = false;
-        } else {
-            config.memory.structured.enabled = false;
-        }
-
-        let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", config);
-
-        let store_err = MemoryStoreTool
-            .execute(
-                json!({ "content": "should not be stored", "category": "fact" }),
-                &ctx,
-            )
-            .await
-            .expect_err("memory_store must refuse with the store disabled");
-        assert!(
-            store_err.to_string().contains("disabled by configuration"),
-            "{disable}: unexpected error: {store_err}"
-        );
-        assert_eq!(
-            storage.count_memories().expect("count"),
-            0,
-            "{disable}: nothing may be written by a refused call"
-        );
-
-        let recall_err = MemoryRecallTool
-            .execute(json!({ "query": "anything" }), &ctx)
-            .await
-            .expect_err("memory_recall must refuse with the store disabled");
-        assert!(
-            recall_err.to_string().contains("disabled by configuration"),
-            "{disable}: unexpected error: {recall_err}"
-        );
-    }
-}
-
-#[tokio::test]
 async fn test_memory_tools_work_without_an_explicit_config() {
-    // A missing `ctx.config` means "not configured", not "disabled": the gate
-    // is an operator's explicit opt-out, and harnesses that build a
-    // `ToolContext` by hand must keep working.
+    // There is no gate on the store any more: a hand-built `ToolContext` with no
+    // config and one built from a config both work.
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(storage.clone(), "sess-1");
 
@@ -392,9 +346,40 @@ async fn test_memory_forget_by_filter_is_scoped_to_the_project() {
 }
 
 #[tokio::test]
-async fn test_memory_forget_cross_project_opt_in_deletes_everywhere() {
-    // The documented escape hatch: an operator who enabled
-    // `memory.cross_project.enabled` gets the old unscoped behaviour.
+async fn test_memory_forget_cross_project_opt_in_and_flag_deletes_everywhere() {
+    // The documented escape hatch, and both halves of it: the operator enables
+    // `memory.cross_project.enabled` *and* the call says `cross_project: true`.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage
+        .create_memory("alpha fact", "fact", "test", 0.9, "/work/alpha", "s0", &[])
+        .expect("seed alpha");
+    storage
+        .create_memory("beta fact", "fact", "test", 0.9, "/work/beta", "s0", &[])
+        .expect("seed beta");
+
+    let mut config = Config::default();
+    config.memory.cross_project.enabled = true;
+    let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", config);
+
+    MemoryForgetTool
+        .execute(json!({ "category": "fact", "cross_project": true }), &ctx)
+        .await
+        .expect("cross-project delete");
+
+    assert_eq!(
+        storage.count_memories().expect("count"),
+        0,
+        "the opt-in plus an explicit flag restores the unscoped delete"
+    );
+}
+
+#[tokio::test]
+async fn test_memory_forget_opt_in_without_the_flag_stays_scoped() {
+    // The switch says the store *may* be shared; it is not authorization for a
+    // given call. A tool that is hardwired auto-approved (no prompt) must not
+    // inherit a widened scope from config the model never mentions, so an
+    // omitted flag keeps deletion inside the session's project even with
+    // sharing enabled.
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     storage
         .create_memory("alpha fact", "fact", "test", 0.9, "/work/alpha", "s0", &[])
@@ -410,12 +395,37 @@ async fn test_memory_forget_cross_project_opt_in_deletes_everywhere() {
     MemoryForgetTool
         .execute(json!({ "category": "fact" }), &ctx)
         .await
-        .expect("cross-project delete");
+        .expect("scoped delete");
 
+    let left = storage.list_all_memories(10).expect("list");
+    assert_eq!(left.len(), 1, "only this project's row is deleted");
+    assert_eq!(left[0].project, "/work/beta");
+}
+
+#[tokio::test]
+async fn test_memory_forget_cross_project_flag_without_the_switch_is_refused() {
+    // The other half: a `true` flag with sharing off is refused with the reason
+    // rather than silently narrowed, so the model cannot believe it ran an
+    // unscoped delete, and nothing is deleted.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    seed(&storage, "alpha fact", "/work/alpha");
+    seed(&storage, "beta fact", "/work/beta");
+
+    let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", Config::default());
+
+    let err = MemoryForgetTool
+        .execute(json!({ "category": "fact", "cross_project": true }), &ctx)
+        .await
+        .expect_err("an unscoped delete must need the operator switch too");
+    assert!(
+        err.to_string()
+            .contains("memory.cross_project.enabled is not set"),
+        "the refusal must name the missing switch: {err}"
+    );
     assert_eq!(
         storage.count_memories().expect("count"),
-        0,
-        "the opt-in restores the unscoped delete"
+        2,
+        "a refused call deletes nothing at all"
     );
 }
 

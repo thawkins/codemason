@@ -90,10 +90,14 @@ fn test_memory_tools_are_hardwired_auto_approved() {
     // which either interrupted the user for a note they would read later or,
     // on the 120-second timeout that counts as denial, silently discarded the
     // memory. That is why memories were almost never written.
+    //
+    // There is no configuration switch over their availability or their
+    // auto-approval: all three are on the list unconditionally.
+    let _guard = crate::global_env_lock();
     for tool in ["memory_store", "memory_recall", "memory_forget"] {
         assert!(
             is_hardwired_auto_approved_tool_for_test(tool),
-            "{tool} stores codemason's own notes, not the user's files, and must not prompt"
+            "{tool} stores codemason's own notes, not the user's files, and must never prompt"
         );
     }
     // An explicit list, not a `memory_` prefix: a future tool with that prefix

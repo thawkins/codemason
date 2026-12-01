@@ -23,8 +23,6 @@ fn make_storage_with_memories(dir: &std::path::Path, count: usize, content_len: 
 fn make_config(max_rows: usize, max_tokens: Option<usize>) -> Config {
     let mut config = Config::default();
     config.memory = MemoryConfig {
-        enabled: true,
-        structured: Default::default(),
         retrieval: RetrievalConfig {
             max_memories_per_prompt: max_rows,
             max_memory_tokens: max_tokens,
@@ -123,35 +121,17 @@ fn test_infinite_budget_includes_all_rows() {
 }
 
 #[test]
-fn test_disabled_memory_config_suppresses_prompt_section() {
-    // `memory.enabled` is the master switch and `memory.structured.enabled`
-    // gates this store specifically. Neither was read before, so disabling
-    // memory changed only the `/doctor` status line while the prompt kept
-    // injecting rows the operator had asked not to collect.
-    let dir = PathBuf::from("target/temp/test-memory-disabled");
+fn test_memory_section_is_injected_whenever_rows_exist() {
+    // The store has no on/off switch, so a configured memory section always
+    // injects the rows it can see.
+    let dir = PathBuf::from("target/temp/test-memory-always");
     let storage = make_storage_with_memories(&dir, 5, 20);
 
-    for disable in ["memory", "structured"] {
-        let mut config = make_config(50, None);
-        if disable == "memory" {
-            config.memory.enabled = false;
-        } else {
-            config.memory.structured.enabled = false;
-        }
-
-        let section = build_memory_prompt_section(&dir, Some(&storage), Some(&config.memory));
-        assert!(
-            section.is_empty(),
-            "{disable} disabled must suppress the section entirely; got {section}"
-        );
-    }
-
-    // The enabled default still injects.
     let config = make_config(50, None);
     let section = build_memory_prompt_section(&dir, Some(&storage), Some(&config.memory));
     assert!(
         section.contains("## Relevant Memories"),
-        "enabled config must still inject: {section}"
+        "a configured memory section must inject rows: {section}"
     );
 }
 
@@ -171,14 +151,13 @@ fn test_no_config_keeps_legacy_injection() {
     );
 }
 
-/// The memory-tools instruction follows the same switches as the tools.
+/// The memory-tools instruction is always present.
 ///
-/// `MEMORY_TOOLS_SECTION` tells the model to store and recall; the `general`
-/// agent's own prompt carries a one-line version of the same. Both were emitted
-/// unconditionally, so disabling memory left a prompt ordering calls that could
-/// only refuse.
+/// `MEMORY_TOOLS_SECTION` tells the model to store and recall, and the
+/// `general` agent's own prompt carries a one-line version of the same. The
+/// tools are always available, so both are emitted unconditionally.
 #[test]
-fn test_memory_instructions_follow_the_memory_switches() {
+fn test_memory_instructions_are_always_emitted() {
     let dir = tempfile::tempdir().expect("tempdir");
 
     let mut agent = AgentInfo::new("general", "g");
@@ -201,36 +180,15 @@ fn test_memory_instructions_follow_the_memory_switches() {
         )
     };
 
-    let enabled = build(&Config::default());
+    let prompt = build(&Config::default());
     assert!(
-        enabled.contains("## Memory Tools"),
-        "the section must be present while memory is on"
+        prompt.contains("## Memory Tools"),
+        "the section must be present"
     );
     assert!(
-        enabled.contains("Notes written now save a rediscovery later."),
-        "the general agent's reminder must be present while memory is on"
+        prompt.contains("Notes written now save a rediscovery later."),
+        "the general agent's reminder must be present"
     );
-
-    for disable in ["memory", "structured"] {
-        let mut config = Config::default();
-        if disable == "memory" {
-            config.memory.enabled = false;
-        } else {
-            config.memory.structured.enabled = false;
-        }
-
-        let prompt = build(&config);
-        assert!(
-            !prompt.contains("## Memory Tools"),
-            "{disable} disabled must drop the memory-tools section"
-        );
-        assert!(
-            !prompt.contains("Notes written now save a rediscovery later."),
-            "{disable} disabled must drop the general agent's reminder"
-        );
-        // The rest of the prompt is untouched.
-        assert!(prompt.contains("## Reasoning Tool"), "{disable}");
-    }
 
     // A non-`general` agent never carries the reminder, but keeps the section.
     let mut other = AgentInfo::new("rust-coder", "r");
@@ -256,11 +214,7 @@ fn test_memory_instructions_follow_the_memory_switches() {
     );
 }
 
-/// With no configuration at all, the sections stay as they were.
-///
-/// An absent config means "nothing was configured", which the tool gate treats
-/// as enabled; the prompt must agree, or a hand-built harness would lose the
-/// instruction while the tools still worked.
+/// With no configuration at all, the sections are unchanged.
 #[test]
 fn test_memory_instructions_survive_an_absent_config() {
     let dir = tempfile::tempdir().expect("tempdir");

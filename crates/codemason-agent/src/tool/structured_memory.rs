@@ -13,32 +13,6 @@ use super::{Tool, ToolContext, ToolOutput};
 use crate::event::Event;
 use crate::memory::store::{ForgetFilter, MEMORY_CATEGORIES, StructuredMemory};
 
-// -- Configuration gate --------------------------------------------------------
-
-/// Refuse a memory tool call when the operator turned the memory subsystem off.
-///
-/// `memory.enabled` and `memory.structured.enabled` were accepted, documented
-/// and round-tripped through the config file, but nothing read them: setting
-/// either to `false` changed only the `/doctor` status line, and the tools kept
-/// writing rows the operator had asked not to collect. Gating here makes the
-/// switch mean what it says.
-///
-/// A missing `ctx.config` (unit harnesses that build a `ToolContext` by hand)
-/// is treated as "not configured", so the tools keep working: the gate is an
-/// operator's explicit opt-out, not a requirement every caller must satisfy.
-fn ensure_memory_enabled(ctx: &ToolContext) -> Result<()> {
-    if let Some(config) = ctx.config.as_deref()
-        && (!config.memory.enabled || !config.memory.structured.enabled)
-    {
-        anyhow::bail!(
-            "The structured memory store is disabled by configuration \
-             (memory.enabled / memory.structured.enabled). Do not retry; continue \
-             without storing or reading memories."
-        );
-    }
-    Ok(())
-}
-
 // -- MemoryStoreTool -----------------------------------------------------------
 
 /// Tool for storing structured memories with category, tags, and confidence.
@@ -99,7 +73,6 @@ impl Tool for MemoryStoreTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
-        ensure_memory_enabled(ctx)?;
         let content = input["content"]
             .as_str()
             .context("Missing required 'content' parameter")?;
@@ -233,7 +206,6 @@ impl Tool for MemoryRecallTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
-        ensure_memory_enabled(ctx)?;
         let query = input["query"]
             .as_str()
             .context("Missing required 'query' parameter")?;
@@ -355,7 +327,10 @@ impl Tool for MemoryForgetTool {
              criterion is required as a safety measure: 'id' (integer), 'older_than_days' \
              (integer), 'max_confidence' (number 0.0-1.0), 'category' (string), or 'tags' \
              (array of strings). Returns the count of deleted memories. Common gotcha: \
-             calls with no criteria fail; be explicit about which memories to remove."
+             calls with no criteria fail; be explicit about which memories to remove. \
+             Deletion is confined to the current project; passing 'cross_project': true \
+             deletes from every project and is refused unless \
+             memory.cross_project.enabled is set."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -383,6 +358,12 @@ impl Tool for MemoryForgetTool {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "Delete memories that have ALL of these tags"
+                },
+                "cross_project": {
+                    "type": "boolean",
+                    "description": "Delete outside the current project. Refused unless \
+                                    memory.cross_project.enabled is set. Defaults to false, \
+                                    so an omitted flag always deletes within this project only."
                 }
             },
             "additionalProperties": false
@@ -393,7 +374,6 @@ impl Tool for MemoryForgetTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
-        ensure_memory_enabled(ctx)?;
         let storage = ctx
             .storage
             .as_ref()
@@ -408,10 +388,29 @@ impl Tool for MemoryForgetTool {
         // `memory_recall` shows, including the pre-fix rows with an empty
         // project key, which a session can read and must therefore be able to
         // remove.
-        let cross_project = ctx
+        //
+        // The operator switch alone is not authorization for the call: it says
+        // the store *may* be shared, not that this invocation intends to. A call
+        // that leaves the project must therefore say so itself with an explicit
+        // `cross_project: true`, which is visible in the tool call the user and
+        // the transcript can read, instead of inheriting a widened scope from
+        // config the model never mentions. Both are required; a `true` argument
+        // without the switch is refused with the reason rather than silently
+        // narrowed, so a model cannot believe it ran an unscoped delete.
+        let requested_unscoped = input["cross_project"].as_bool().unwrap_or(false);
+        let sharing_enabled = ctx
             .config
             .as_deref()
             .is_some_and(|c| c.memory.cross_project.enabled);
+        if requested_unscoped && !sharing_enabled {
+            anyhow::bail!(
+                "memory_forget with cross_project: true is refused: \
+                 memory.cross_project.enabled is not set, so deletion is confined to \
+                 this project ({})",
+                ctx.working_dir.display()
+            );
+        }
+        let cross_project = requested_unscoped && sharing_enabled;
 
         // Delete by specific ID.
         if let Some(id) = input["id"].as_i64() {
