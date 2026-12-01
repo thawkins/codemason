@@ -138,11 +138,12 @@ async fn bang_command_runs_and_records_output() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn memory_panel_toggle_refreshes_stats() {
     let (_g, _e, _t, mut app) = isolated_app();
+    let before = app.status.clone();
     app.execute_slash_command("/memory show").await;
-    assert_eq!(app.status, "memory panel visible");
-    // Toggling off runs the same refresh path and reports the hidden state.
+    // A panel toggle changes the panel and leaves the status line alone.
+    assert_eq!(app.status, before);
     app.execute_slash_command("/memory show").await;
-    assert_eq!(app.status, "memory panel hidden");
+    assert_eq!(app.status, before);
     assert_ne!(last_message(&app), "");
 }
 

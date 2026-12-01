@@ -1100,13 +1100,15 @@ async fn name_sets_then_clears_the_session_title() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn memory_show_toggles_panel_off() {
     let (_g, _e, _t, mut app) = isolated_app();
+    let before = app.status.clone();
 
     app.execute_slash_command("/memory show").await;
-    assert_eq!(app.status, "memory panel visible");
+    // FR-014: the panel toggles and the status line is left alone.
+    assert_eq!(app.status, before);
     assert!(app.show_memory);
 
     app.execute_slash_command("/memory show").await;
-    assert_eq!(app.status, "memory panel hidden");
+    assert_eq!(app.status, before);
     assert!(!app.show_memory);
 }
 

@@ -43,18 +43,13 @@ Use the slash command.
 
 ```
 From: /telemetry_panel
-telemetry panel visible
-```
-
-```
-From: /telemetry_panel
-telemetry panel hidden
+(The telemetry panel opens; a second /telemetry_panel hides it.)
 ```
 
 ## Output
 
-One status line: `telemetry panel visible` or `telemetry panel hidden`. While
-visible, the panel occupies the side-panel slot and other side panels close.
+The panel occupies the side-panel slot and other side panels close. The status
+line is left untouched, so it keeps whatever message it showed.
 
 ## Related
 

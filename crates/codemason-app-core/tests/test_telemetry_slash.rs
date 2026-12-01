@@ -240,17 +240,19 @@ async fn test_telemetry_unknown_subcommand_shows_usage() {
 async fn test_telemetry_panel_slash_command_toggles_panel() {
     let mut app = make_app();
     assert!(!app.show_telemetry);
+    let before = app.status.clone();
     app.execute_slash_command("/telemetry_panel").await;
     assert!(app.show_telemetry);
     assert!(!app.show_log);
     assert!(!app.show_profile);
     assert!(!app.show_tasks_panel);
     assert!(!app.show_memory);
-    assert_eq!(app.status, "telemetry panel visible");
+    // A panel toggle leaves the status line alone.
+    assert_eq!(app.status, before);
 
     app.execute_slash_command("/telemetry_panel").await;
     assert!(!app.show_telemetry);
-    assert_eq!(app.status, "telemetry panel hidden");
+    assert_eq!(app.status, before);
 }
 
 #[test]

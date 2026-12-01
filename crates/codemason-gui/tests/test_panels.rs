@@ -440,12 +440,14 @@ fn test_context_panel_alt_c_shows_and_hides_the_pane() {
     );
 
     // Alt+C brings the Context tab, with its breakdown, to the front and
-    // leaves the other side panels alone.
+    // leaves the other side panels alone. A panel toggle leaves the status
+    // line alone, so the status bar shows what it showed before.
+    let before = rig.harness.state().app().status.clone();
     alt(&mut rig.harness, egui::Key::C, "c");
     rig.harness.run();
     let app = rig.harness.state().app();
     assert!(app.show_context_panel);
-    assert_eq!(app.status, "context panel visible");
+    assert_eq!(app.status, before);
     assert!(app.show_log, "the log stays open");
     assert!(context_shown(&rig.harness));
     assert_eq!(
@@ -938,11 +940,12 @@ fn test_autofix_panel_alt_x_shows_and_hides_the_pane() {
     assert!(!autofix_shown(&rig.harness));
     assert!(rig.harness.state().layout().contains(&PaneId::Autofix));
 
+    let before = rig.harness.state().app().status.clone();
     alt(&mut rig.harness, egui::Key::X, "x");
     rig.harness.run();
     let app = rig.harness.state().app();
     assert!(app.show_autofix_panel);
-    assert_eq!(app.status, "autofix panel visible");
+    assert_eq!(app.status, before);
     assert!(autofix_shown(&rig.harness));
     assert_eq!(
         rig.harness.state().layout().panel_state(&PaneId::Autofix),

@@ -2266,11 +2266,6 @@ impl App {
             self.show_memory = false;
             self.show_telemetry = false;
         }
-        self.status = if enabled {
-            "profile panel visible".to_string()
-        } else {
-            "profile panel hidden".to_string()
-        };
         self.push_log_no_agent(
             LogLevel::Info,
             if enabled {
