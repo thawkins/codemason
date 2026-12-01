@@ -34,6 +34,26 @@ pub const EMPTY_TEXT: &str = "No tasks yet";
 /// The line under [`EMPTY_TEXT`]: what will fill the panel.
 pub const EMPTY_HINT: &str = "The agent lists its plan here.";
 
+/// The Tasks pane's dock tab title: the pane name and the number of tasks in
+/// the list, e.g. `Tasks (4)`.
+///
+/// The count is the cached rows' length, the same rows the panel draws, so the
+/// title never reads storage of its own: `App::refresh_tasks_cache` fills them
+/// when the cache is dirty, and the title refreshes it first exactly as the
+/// panel body does, so a tab drawn while another tab is in front is current.
+///
+/// # Arguments
+///
+/// * `app` - the App whose task cache is counted.
+///
+/// # Returns
+///
+/// The tab title.
+pub fn tab_title(app: &mut App) -> String {
+    app.refresh_tasks_cache();
+    format!("{TASKS_LABEL} ({})", app.session.tasks_cache_rows.len())
+}
+
 /// Width of the status column, the longest word (`blocked`) plus a space.
 const STATUS_W: usize = 8;
 

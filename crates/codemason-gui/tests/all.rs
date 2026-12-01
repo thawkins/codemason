@@ -88,6 +88,8 @@ pub fn permission_bits_enforced() -> bool {
 
 #[path = "test_activity_rows.rs"]
 mod test_activity_rows;
+#[path = "test_app_id.rs"]
+mod test_app_id;
 #[path = "test_bridge.rs"]
 mod test_bridge;
 #[path = "test_clipboard.rs"]
@@ -104,6 +106,8 @@ mod test_dialogs_more;
 mod test_diff_pane;
 #[path = "test_dock.rs"]
 mod test_dock;
+#[path = "test_dock_tab_counts.rs"]
+mod test_dock_tab_counts;
 #[path = "test_document_panes.rs"]
 mod test_document_panes;
 #[path = "test_external_edit.rs"]

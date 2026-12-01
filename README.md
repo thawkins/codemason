@@ -222,14 +222,18 @@ per-project state lives in `.codemason/`. Start with
   skills, memories and messages), the Auto-fix panel (a pinned tab beside the
   sessions sidebar, `Alt+X`: every PR/MR Auto-fix watches, with its mode,
   repository, branch, last wake-up and attempt counts, plus the watcher's own
-  state and any poll problems), agents and teams. The window opens maximized the
-  first time, then remembers its size, position and layout. It follows the
-  system's dark or light setting; `/theme` opens a picker over seven built-in
-  themes (dark, light, high contrast, Catppuccin Mocha, Gruvbox, Nord, Tokyo
-  Night), Up/Down previews a highlighted theme, Enter applies it and `e` opens
-  the editor on it, and your own themes are JSON files in
-  `~/.config/codemason/themes/`
-  or `.codemason/themes/`. Tool calls fold into one activity row per run
+  state and any poll problems), agents and teams. Each left-column tab title
+  carries what its pane holds, in parentheses: `Context (42%)` (the share of
+  the context window the last request used), `Auto-fix (2)` (the requests
+  Auto-fix watches), `Tasks (4)` and `Memory (12)` (the items in each pane),
+  and `Sessions (7)` as before; the Log and Profile tabs are named only. The
+  window opens maximized the first time, then remembers its size, position
+  and layout. It follows the system's dark or light setting; `/theme` opens a
+  picker over seven built-in themes (dark, light, high contrast, Catppuccin
+  Mocha, Gruvbox, Nord, Tokyo Night), Up/Down previews a highlighted theme,
+  Enter applies it and `e` opens the editor on it, and your own themes are
+  JSON files in `~/.config/codemason/themes/` or `.codemason/themes/`.
+  Tool calls fold into one activity row per run
   (`/verbosity low|medium|high`), reasoning sits under a collapsible Thinking
   row (`/thinking-display`) whose line count shows at its right (a thought shows
   its first 5 lines, and a longer one ends in a `more...` control that opens the

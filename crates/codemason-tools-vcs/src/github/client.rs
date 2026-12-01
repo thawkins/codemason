@@ -179,6 +179,50 @@ impl GitHubClient {
         self.handle_response(resp, path).await
     }
 
+    /// The GraphQL endpoint for this client's API host.
+    ///
+    /// GitHub.com serves GraphQL as a sibling of its REST root
+    /// (`https://api.github.com/graphql`). GitHub Enterprise serves REST under
+    /// `/api/v3` and GraphQL at `/api/graphql`, so that trailing `/v3` is
+    /// replaced rather than appended to.
+    #[must_use]
+    pub fn graphql_url(&self) -> String {
+        match self.base_url.strip_suffix("/api/v3") {
+            Some(root) => format!("{root}/api/graphql"),
+            None => format!("{}/graphql", self.base_url),
+        }
+    }
+
+    /// Run a GraphQL query and return the response body.
+    ///
+    /// GitHub's GraphQL API accepts only a **POST** carrying
+    /// `{"query": ..., "variables": ...}`. A bodyless `GET /graphql` is not an
+    /// error: it answers with the whole introspection schema, so a caller that
+    /// used GET would silently read `null` out of every field it asked for.
+    ///
+    /// A response carrying GraphQL `errors` is a failure even though HTTP
+    /// returned 200, so it is reported here instead of reaching the caller as
+    /// absent data.
+    pub async fn graphql(&self, query: &str, variables: &Value) -> Result<Value> {
+        let url = self.graphql_url();
+        let resp = self
+            .request(reqwest::Method::POST, &url)
+            .json(&serde_json::json!({ "query": query, "variables": variables }))
+            .send()
+            .await
+            .with_context(|| format!("GitHub GraphQL POST {url} failed"))?;
+
+        let body = self.handle_response(resp, &url).await?;
+        if let Some(errors) = body["errors"].as_array().filter(|e| !e.is_empty()) {
+            let message = errors
+                .first()
+                .and_then(|e| e["message"].as_str())
+                .unwrap_or("unknown error");
+            bail!("GitHub GraphQL error: {message}");
+        }
+        Ok(body)
+    }
+
     /// POST request to the GitHub API.
     pub async fn post(&self, path: &str, body: &Value) -> Result<Value> {
         let url = self.resolve_url(path);

@@ -50,6 +50,7 @@ use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::small_button;
 use crate::material::chip::{ChipKind, chip_dense};
 use crate::palette::Palette;
+use crate::panels::context::context_used_percent;
 use crate::styled_text::drawable;
 
 /// Accessible label of the status bar.
@@ -286,13 +287,6 @@ fn quota_color(percent: u32, palette: &Palette) -> Color32 {
     }
 }
 
-/// The share of the model's context window the last request used, in percent.
-fn context_percent(app: &App) -> Option<u64> {
-    let window = app.active_context_window_tokens()? as u64;
-    let used = app.session.last_input_tokens;
-    (window > 0 && used > 0).then(|| (used.saturating_mul(100) / window).min(100))
-}
-
 /// The bar: what the turn is doing, which model and agent it uses, and the
 /// states that need attention. Everything else is in [`details`].
 ///
@@ -384,7 +378,7 @@ fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand>
             false,
         );
     }
-    if let Some(percent) = context_percent(app) {
+    if let Some(percent) = context_used_percent(app) {
         item(ui, format!("Context: {percent}%"), palette.muted, false);
     }
     if let Some(percent) = app.quota_percent.map(|quota| quota as u32)

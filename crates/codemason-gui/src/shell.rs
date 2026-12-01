@@ -847,12 +847,24 @@ impl Shell {
             ..
         } = self;
         let sessions_tab = crate::panels::sessions::tab_title(app);
+        // Each left tab carries what it holds (`Context (42%)`,
+        // `Auto-fix (2)`, `Tasks (4)`, `Memory (12)`); Log and Profile are
+        // named only. Every title is built here, once per frame, because the
+        // dock asks for a label through an `Fn` closure.
+        let context_tab = crate::panels::context::tab_title(app);
+        let autofix_tab = crate::panels::autofix::tab_title(app);
+        let tasks_tab = crate::panels::tasks::tab_title(app);
+        let memory_tab = crate::panels::memory::tab_title(app);
         let output = DockArea::new(egui::Id::unique("codemason_dock")).show(
             ui,
             layout,
             &style,
             |pane: &PaneId| match pane {
                 PaneId::Sessions => sessions_tab.clone(),
+                PaneId::Context => context_tab.clone(),
+                PaneId::Autofix => autofix_tab.clone(),
+                PaneId::Tasks => tasks_tab.clone(),
+                PaneId::Memory => memory_tab.clone(),
                 other => other.label().to_string(),
             },
             |pane: &PaneId| pane.permissions(),

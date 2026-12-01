@@ -10,7 +10,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use codemason_tools_vcs::github::GitHubClient;
-use wiremock::matchers::{header, method, path};
+use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn client(server: &MockServer) -> GitHubClient {
@@ -105,6 +105,74 @@ async fn test_check_status_unauthorized_401() {
     let c = client(&server);
     let err = c.get("/unauth").await.unwrap_err().to_string();
     assert!(err.contains("authentication failed"), "got: {err}");
+}
+
+/// GitHub answers a bodyless `GET /graphql` with the whole introspection
+/// schema rather than an error, so the client must POST a query.
+#[tokio::test]
+async fn test_graphql_posts_the_query_and_returns_data() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_partial_json(serde_json::json!({
+            "query": "query($owner: String!) { repository(owner: $owner) { name } }",
+            "variables": { "owner": "acme" }
+        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "data": { "repository": { "name": "app" } } })),
+        )
+        .mount(&server)
+        .await;
+
+    let c = client(&server);
+    let body = c
+        .graphql(
+            "query($owner: String!) { repository(owner: $owner) { name } }",
+            &serde_json::json!({ "owner": "acme" }),
+        )
+        .await
+        .expect("graphql");
+    assert_eq!(body["data"]["repository"]["name"], "app");
+}
+
+/// GraphQL reports a query failure in an `errors` array while still answering
+/// HTTP 200, so the client must surface it rather than return the body for the
+/// caller to read `data` out of and find `null`.
+#[tokio::test]
+async fn test_graphql_errors_are_reported_not_read_as_absent_data() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": null,
+            "errors": [{ "message": "Could not resolve to a Repository" }]
+        })))
+        .mount(&server)
+        .await;
+
+    let c = client(&server);
+    let err = c
+        .graphql("query { viewer { login } }", &serde_json::json!({}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("Could not resolve to a Repository"),
+        "the GraphQL error message must reach the caller: {err}"
+    );
+}
+
+/// `github.com` serves GraphQL beside its REST root; GitHub Enterprise serves
+/// REST under `/api/v3` and GraphQL at `/api/graphql`.
+#[test]
+fn test_graphql_url_follows_the_rest_root() {
+    let dotcom = GitHubClient::with_base_url("https://api.github.com".to_string(), "t".to_string());
+    assert_eq!(dotcom.graphql_url(), "https://api.github.com/graphql");
+
+    let enterprise =
+        GitHubClient::with_base_url("https://ghe.example/api/v3".to_string(), "t".to_string());
+    assert_eq!(enterprise.graphql_url(), "https://ghe.example/api/graphql");
 }
 
 #[tokio::test]
