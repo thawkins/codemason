@@ -22,19 +22,39 @@ struct Rig {
     harness: Harness<'static, Shell>,
 }
 
-/// A request `number` of `session` in `repo`, open, on GitHub.
-fn request(session: &str, repo: &str, number: u64) -> SessionRequest {
+/// A request `number` of `session` in `repo`, open, on GitHub, titled `title`.
+fn request_titled(session: &str, repo: &str, number: u64, title: &str) -> SessionRequest {
     SessionRequest {
         session_id: session.to_string(),
         forge: "github".to_string(),
         host: "github.com".to_string(),
         repo: repo.to_string(),
         number,
-        title: format!("Fix {number}"),
+        title: title.to_string(),
         web_url: format!("https://github.com/{repo}/pull/{number}"),
         head_branch: format!("fix/{number}"),
         state: "open".to_string(),
     }
+}
+
+/// A request `number` of `session` in `repo`, open, on GitHub.
+fn request(session: &str, repo: &str, number: u64) -> SessionRequest {
+    request_titled(session, repo, number, &format!("Fix {number}"))
+}
+
+/// The text painted in the last frame, as `(text, rect)`.
+fn painted_texts(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some((
+                text.galley.job.text.clone(),
+                text.galley.rect.translate(text.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A scratch checkout named `name`: an empty directory with a `.git`
@@ -208,12 +228,41 @@ fn test_autofix_panel_supporting_line_is_painted_not_a_second_announcement() {
     // and browse navigation would read every request's details out a second
     // time after the link.
     let rig = rig();
-    assert_eq!(
-        rig.harness
-            .query_all_by_label_contains("github.com/acme/app - fix/1")
-            .count(),
-        0,
-        "the details are announced once, as the link's description"
+    // Every request on the pane, not just one: the duplicate would be the
+    // panel's own rule, so one request escaping it is one too many.
+    let details = rig
+        .harness
+        .state()
+        .app()
+        .autofix_panel
+        .rows
+        .iter()
+        .map(|row| format!("{} - {}", row.repo, row.branch))
+        .collect::<Vec<_>>();
+    assert_eq!(details.len(), 3, "the pane lists all three requests");
+    for detail in &details {
+        assert_eq!(
+            rig.harness.query_all_by_label_contains(detail).count(),
+            0,
+            "{detail} is announced once, as its link's description"
+        );
+    }
+    // Nothing is lost: the details are still painted under their headline, and
+    // still reach a screen reader as the link's description.
+    let texts = painted_texts(rig.harness.output());
+    for detail in &details {
+        assert!(
+            texts.iter().any(|(text, _)| text.starts_with(detail)),
+            "{detail} is painted"
+        );
+    }
+    let row = rig.harness.get_by_label_contains("PR #1 - Fix 1");
+    assert!(
+        row.accesskit_node()
+            .description()
+            .unwrap_or_default()
+            .contains(&details[0]),
+        "the painted line is the link's description"
     );
 }
 
@@ -260,6 +309,77 @@ fn test_autofix_panel_paused_entry_keeps_the_mode_in_its_column() {
     assert!(
         description.starts_with("waiting on you"),
         "the explanation leads the supporting line: {description}"
+    );
+}
+
+#[test]
+fn test_autofix_panel_paused_entry_layout_keeps_the_mode_off_a_long_title() {
+    // The layout regression the paused mode caused: `dense_row` reserves one
+    // fixed `DENSE_COLUMN` (52 pt) per trailing value and paints each value
+    // unclipped, so a value wider than its column runs left, under a headline
+    // that has already been cut at the column's edge. With the explanation in
+    // the column (`paused (waiting on you)`) the painted mode reached back over
+    // the title. The mode column now holds the mode's word alone, so the two
+    // painted texts never touch however long the title is.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let alpha = checkout("paused-long-title");
+    // A title far wider than the narrow pane, so the headline is cut at the
+    // mode column and any overhang lands on it.
+    let title = "Repair the connector catalogue's pagination and its retry budget";
+    bind_all(
+        &app.storage,
+        &[(
+            "s-paused-long".to_string(),
+            alpha,
+            request_titled("s-paused-long", "acme/app", 7, title),
+        )],
+    );
+    app.storage
+        .set_autofix_paused("s-paused-long", true)
+        .expect("pause the request");
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    let texts = painted_texts(rig.harness.output());
+    let headline = texts
+        .iter()
+        .find(|(text, _)| text.starts_with("PR #7 - "))
+        .map(|(_, rect)| *rect)
+        .expect("the headline is painted");
+    // The mode is the row's own trailing value: the text on the headline's
+    // line that is not the headline. Taking it by position rather than by its
+    // spelling is what lets this test fail on the *layout* - a mode wider than
+    // its column is still found, and its rectangle is what is wrong.
+    let mode = texts
+        .iter()
+        .find(|(text, rect)| {
+            !text.starts_with("PR #7 - ")
+                && text.starts_with("paused")
+                && (rect.top() - headline.top()).abs() < 1.0
+        })
+        .map(|(_, rect)| *rect)
+        .expect("the mode is painted on the headline's line");
+    assert!(
+        headline.right() <= mode.left(),
+        "the mode {mode:?} starts where the title {headline:?} ends"
+    );
+    // The explanation is on the supporting line, which spans the pane and is
+    // cut from the right, so it survives a cut instead of being cramped into
+    // the column.
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text.starts_with("waiting on you")),
+        "the explanation leads the painted supporting line"
+    );
+    assert!(
+        texts.iter().all(|(text, _)| !text.contains("paused (")),
+        "no painted text spells the mode out past its column"
     );
 }
 
