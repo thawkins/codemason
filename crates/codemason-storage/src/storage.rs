@@ -5798,6 +5798,125 @@ impl Storage {
         Ok(deleted)
     }
 
+    /// Deletes a structured memory by ID, only if it belongs to this project.
+    ///
+    /// [`Self::delete_memory`] has no project predicate, so a session in one
+    /// checkout could delete a memory recorded in an unrelated one. The
+    /// agent-facing `memory_forget` tool calls this instead whenever
+    /// `memory.cross_project.enabled` is `false` (its default), so deletion is
+    /// confined to the same rows [`Self::search_memories_for_project`] would
+    /// have shown the session - including the pre-fix rows that carry an empty
+    /// `project` key, which a session can recall and must therefore be able to
+    /// remove.
+    ///
+    /// Returns `false` both for an id that does not exist and for one that
+    /// belongs to another project; a caller that needs to tell those apart
+    /// reads the row with [`Self::get_memory`] first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the delete fails.
+    pub fn delete_memory_in_project(&self, id: i64, project_dir: &Path) -> Result<bool> {
+        // The predicate numbers its placeholders from `?2`, because `?1` is the
+        // id this delete is for.
+        let (clause, scope_params) = memory_project_scope(project_dir, 2);
+        let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(id)];
+        params_vec.extend(scope_params);
+        let sql = format!("DELETE FROM memories WHERE id = ?1 AND ({clause})");
+
+        let conn = lock_conn!(self)?;
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params_vec.iter().map(std::convert::AsRef::as_ref).collect();
+        let deleted = conn.execute(&sql, param_refs.as_slice())?;
+        Ok(deleted > 0)
+    }
+
+    /// Deletes structured memories matching filter criteria, only within this
+    /// project.
+    ///
+    /// The project-scoped sibling of [`Self::delete_memories_by_filter`], for
+    /// the same reason as [`Self::delete_memory_in_project`]: a filtered
+    /// delete with no project predicate erased matching notes from every
+    /// checkout, so `memory_forget({"category": "fact"})` in one repository
+    /// cleared them all.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no criteria are provided or the delete fails.
+    pub fn delete_memories_by_filter_in_project(
+        &self,
+        project_dir: &Path,
+        older_than_days: Option<u32>,
+        max_confidence: Option<f64>,
+        category: Option<&str>,
+        tags: Option<&[String]>,
+    ) -> Result<usize> {
+        if older_than_days.is_none()
+            && max_confidence.is_none()
+            && category.is_none()
+            && tags.is_none_or(<[std::string::String]>::is_empty)
+        {
+            anyhow::bail!("At least one filter criterion is required to delete memories");
+        }
+
+        // SEC-049: `older_than_days` is attacker-controlled; the fallible
+        // chrono constructors keep an out-of-range window an error rather
+        // than a panic inside the subtraction.
+        let cutoff = older_than_days
+            .map(|days| -> Result<String> {
+                let duration = chrono::Duration::try_days(i64::from(days))
+                    .context("memory retention duration out of range")?;
+                let dt = Utc::now()
+                    .checked_sub_signed(duration)
+                    .context("memory retention cutoff out of range")?;
+                Ok(dt.to_rfc3339())
+            })
+            .transpose()?;
+
+        let (scope_clause, scope_params) = memory_project_scope(project_dir, 1);
+
+        let mut conditions = vec![scope_clause];
+        let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> = scope_params;
+        let mut param_idx = params_vec.len() + 1;
+
+        if let Some(ref cutoff) = cutoff {
+            conditions.push(format!("updated_at < ?{param_idx}"));
+            params_vec.push(Box::new(cutoff.clone()));
+            param_idx += 1;
+        }
+        if let Some(max_conf) = max_confidence {
+            conditions.push(format!("confidence <= ?{param_idx}"));
+            params_vec.push(Box::new(max_conf));
+            param_idx += 1;
+        }
+        if let Some(cat) = category {
+            conditions.push(format!("category = ?{param_idx}"));
+            params_vec.push(Box::new(cat.to_string()));
+            param_idx += 1;
+        }
+        if let Some(tags) = tags
+            && !tags.is_empty()
+        {
+            let placeholders: Vec<String> = (0..tags.len())
+                .map(|i| format!("?{}", param_idx + i))
+                .collect();
+            conditions.push(format!(
+                "id IN (SELECT memory_id FROM memory_tags WHERE tag IN ({}) GROUP BY memory_id)",
+                placeholders.join(", ")
+            ));
+            for tag in tags {
+                params_vec.push(Box::new(tag.clone()));
+            }
+        }
+
+        let conn = lock_conn!(self)?;
+        let sql = format!("DELETE FROM memories WHERE {}", conditions.join(" AND "));
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params_vec.iter().map(std::convert::AsRef::as_ref).collect();
+        let deleted = conn.execute(&sql, param_refs.as_slice())?;
+        Ok(deleted)
+    }
+
     /// Updates the confidence score of a memory.
     ///
     /// # Errors
@@ -7806,13 +7925,50 @@ pub struct RunCostSummaryRow {
 /// The project's directory basename (the legacy project key), or `&str::default()`
 /// when the path has no final component.
 ///
-/// Shared by the three memory project-scope queries so the current (full-path)
-/// and legacy (basename) key rule lives in one place.
+/// Shared by the memory project-scope queries so the current (full-path) and
+/// legacy (basename) key rule lives in one place.
 fn project_name(project_dir: &Path) -> &str {
     project_dir
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("")
+}
+
+/// The SQL predicate, with its bound values, that confines a statement to one
+/// project's memories.
+///
+/// Scope follows [`Storage::list_memories_for_project`]: a row matches when its
+/// `project` column equals the full directory path or the directory basename
+/// (the legacy key format). A row with an empty `project` is admitted too - it
+/// is a pre-fix auto-extracted memory that a project-scoped recall still shows,
+/// so the session that can see it must also be able to delete it.
+///
+/// The clause numbers its placeholders from `first_param`, so a caller that
+/// binds other values first can place them ahead of the scope values.
+///
+/// The clause is **parenthesised**: it contains an `OR`, and a caller joins it
+/// to its other criteria with `AND`, where SQL's precedence would otherwise bind
+/// `a OR b AND c` as `a OR (b AND c)` and drop every criterion after the scope.
+fn memory_project_scope(
+    project_dir: &Path,
+    first_param: usize,
+) -> (String, Vec<Box<dyn rusqlite::types::ToSql>>) {
+    let full = project_dir.to_string_lossy().to_string();
+    let name = project_name(project_dir).to_string();
+    if name.is_empty() {
+        (
+            format!("(project = ?{first_param} OR project = '')"),
+            vec![Box::new(full)],
+        )
+    } else {
+        (
+            format!(
+                "(project IN (?{first_param}, ?{}) OR project = '')",
+                first_param + 1
+            ),
+            vec![Box::new(full), Box::new(name)],
+        )
+    }
 }
 
 /// Maps a SQL row to a [`MemoryRow`].

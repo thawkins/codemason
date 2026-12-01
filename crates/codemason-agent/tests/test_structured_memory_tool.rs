@@ -5,7 +5,9 @@
 
 use codemason_agent::event::EventBus;
 use codemason_agent::storage::Storage;
-use codemason_agent::tool::structured_memory::{MemoryRecallTool, MemoryStoreTool};
+use codemason_agent::tool::structured_memory::{
+    MemoryForgetTool, MemoryRecallTool, MemoryStoreTool,
+};
 use codemason_agent::tool::{Tool, ToolContext};
 use codemason_config::Config;
 use serde_json::json;
@@ -323,4 +325,117 @@ async fn test_memory_tools_work_without_an_explicit_config() {
         .await
         .expect("store should succeed without a config");
     assert_eq!(storage.count_memories().expect("count"), 1);
+}
+
+// -- memory_forget project scoping -------------------------------------------
+//
+// `memory_forget` is auto-approved (no interactive prompt), and
+// `delete_memory` / `delete_memories_by_filter` carry no project predicate, so
+// before this the tool erased matching notes from every checkout - the user's
+// entire memory store - on a model's guess. Deletion is now confined to the
+// session's project unless `memory.cross_project.enabled` is set.
+
+#[tokio::test]
+async fn test_memory_forget_by_id_is_scoped_to_the_project() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    seed(&storage, "alpha note", "/work/alpha");
+    let beta = storage
+        .create_memory("beta note", "fact", "test", 0.9, "/work/beta", "s0", &[])
+        .expect("seed beta");
+
+    let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", Config::default());
+
+    let err = MemoryForgetTool
+        .execute(json!({ "id": beta }), &ctx)
+        .await
+        .expect_err("another project's memory must not be deletable");
+    assert!(
+        err.to_string().contains("not found in this project"),
+        "the refusal must name the scope: {err}"
+    );
+    assert!(
+        storage.get_memory(beta).expect("get").is_some(),
+        "the other project's row survives"
+    );
+    assert_eq!(storage.count_memories().expect("count"), 2);
+}
+
+#[tokio::test]
+async fn test_memory_forget_by_filter_is_scoped_to_the_project() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage
+        .create_memory("alpha fact", "fact", "test", 0.9, "/work/alpha", "s0", &[])
+        .expect("seed alpha");
+    storage
+        .create_memory("beta fact", "fact", "test", 0.9, "/work/beta", "s0", &[])
+        .expect("seed beta");
+
+    let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", Config::default());
+
+    let out = MemoryForgetTool
+        .execute(json!({ "category": "fact" }), &ctx)
+        .await
+        .expect("scoped filter delete");
+
+    let meta = out.metadata.expect("metadata");
+    assert_eq!(
+        meta["count"], 1,
+        "only this project's matching row may be deleted: {}",
+        out.content
+    );
+    let left = storage.list_all_memories(10).expect("list");
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        left[0].project, "/work/beta",
+        "the other project's note is untouched"
+    );
+}
+
+#[tokio::test]
+async fn test_memory_forget_cross_project_opt_in_deletes_everywhere() {
+    // The documented escape hatch: an operator who enabled
+    // `memory.cross_project.enabled` gets the old unscoped behaviour.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage
+        .create_memory("alpha fact", "fact", "test", 0.9, "/work/alpha", "s0", &[])
+        .expect("seed alpha");
+    storage
+        .create_memory("beta fact", "fact", "test", 0.9, "/work/beta", "s0", &[])
+        .expect("seed beta");
+
+    let mut config = Config::default();
+    config.memory.cross_project.enabled = true;
+    let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", config);
+
+    MemoryForgetTool
+        .execute(json!({ "category": "fact" }), &ctx)
+        .await
+        .expect("cross-project delete");
+
+    assert_eq!(
+        storage.count_memories().expect("count"),
+        0,
+        "the opt-in restores the unscoped delete"
+    );
+}
+
+#[tokio::test]
+async fn test_memory_forget_reaches_legacy_empty_project_rows() {
+    // A row a scoped `memory_recall` can show must be deletable through the same
+    // scope, or a corrected memory could never be replaced.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    seed(&storage, "legacy note", "");
+
+    let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", Config::default());
+
+    MemoryForgetTool
+        .execute(json!({ "category": "fact" }), &ctx)
+        .await
+        .expect("legacy row delete");
+
+    assert_eq!(
+        storage.count_memories().expect("count"),
+        0,
+        "the empty-key row is visible to a scoped recall, so the scope covers it"
+    );
 }

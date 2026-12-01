@@ -432,3 +432,69 @@ fn session_end_handles_root_working_dir() {
     engine.on_session_end("s1", &[], &storage, &bus, Path::new("/"));
     assert_eq!(drain_candidates(&mut rx).len(), 0);
 }
+
+/// Identical content extracted in a second project is a second memory.
+///
+/// Duplicate detection searched the whole store and keyed its in-memory cache on
+/// the content alone, so the same sentence extracted in beta was discarded as a
+/// duplicate of alpha's copy - which beta could not recall in the first place,
+/// because `memory.cross_project.enabled` defaults to `false`. The candidate had
+/// to survive in both projects.
+#[test]
+fn duplicate_detection_is_scoped_to_each_project() {
+    // `require_confirmation: false` so the outcome is a stored row rather than an
+    // event: the assertion is about what reached the database.
+    let (engine, storage, bus, root) = fixture(true, false);
+
+    let alpha = root.path().join("alpha");
+    let beta = root.path().join("beta");
+    for dir in [&alpha, &beta] {
+        std::fs::create_dir_all(dir.join("tests")).expect("mkdir");
+    }
+
+    // Same file name and same content in two checkouts: the extracted candidate
+    // text is identical, only the project differs.
+    for dir in [&alpha, &beta] {
+        let path = dir.join("tests").join("dup.rs");
+        let input = json!({ "path": path.to_string_lossy(), "new_str": "fn x() {}" });
+        engine.on_tool_result("Edit", &input, "ok", true, "s1", &storage, &bus, dir);
+    }
+
+    assert_eq!(
+        storage.count_memories().expect("count"),
+        2,
+        "the same content in two projects is two memories, not one"
+    );
+    let rows = storage.list_all_memories(10).expect("list");
+    let mut projects: Vec<&str> = rows.iter().map(|m| m.project.as_str()).collect();
+    projects.sort_unstable();
+    assert_eq!(
+        projects,
+        vec![
+            alpha.to_string_lossy().to_string(),
+            beta.to_string_lossy().to_string()
+        ],
+        "each row is scoped to the project that produced it"
+    );
+}
+
+/// A genuine repeat inside one project is still suppressed.
+///
+/// The scoping fix must not disable dedup: two identical edits in the same
+/// checkout are still one memory.
+#[test]
+fn duplicate_detection_still_works_inside_one_project() {
+    let (engine, storage, bus, dir) = fixture(true, false);
+
+    let path = dir.path().join("tests").join("dup.rs");
+    let input = json!({ "path": path.to_string_lossy(), "new_str": "fn x() {}" });
+    for _ in 0..3 {
+        engine.on_tool_result("Edit", &input, "ok", true, "s1", &storage, &bus, dir.path());
+    }
+
+    assert_eq!(
+        storage.count_memories().expect("count"),
+        1,
+        "the project-scoped dedup still collapses a repeat in the same project"
+    );
+}

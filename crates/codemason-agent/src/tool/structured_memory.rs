@@ -399,9 +399,27 @@ impl Tool for MemoryForgetTool {
             .as_ref()
             .context("Structured memory requires storage (SQLite) but none is available")?;
 
+        // Deletion is confined to this project unless the operator opted into
+        // cross-project sharing. `delete_memory` and `delete_memories_by_filter`
+        // carry no project predicate, so `memory_forget({"category":"fact"})`
+        // erased matching notes from every checkout - and since these tools are
+        // auto-approved (no prompt), nothing stood between a model's guess and
+        // the user's whole memory store. The scoped calls match the same rows
+        // `memory_recall` shows, including the pre-fix rows with an empty
+        // project key, which a session can read and must therefore be able to
+        // remove.
+        let cross_project = ctx
+            .config
+            .as_deref()
+            .is_some_and(|c| c.memory.cross_project.enabled);
+
         // Delete by specific ID.
         if let Some(id) = input["id"].as_i64() {
-            let deleted = storage.delete_memory(id)?;
+            let deleted = if cross_project {
+                storage.delete_memory(id)?
+            } else {
+                storage.delete_memory_in_project(id, &ctx.working_dir)?
+            };
             if deleted {
                 let _ = ctx.event_bus.publish(Event::MemoryForgotten {
                     session_id: ctx.session_id.clone(),
@@ -412,7 +430,16 @@ impl Tool for MemoryForgetTool {
                     metadata: Some(json!({ "deleted": [id], "count": 1 })),
                 });
             }
-            anyhow::bail!("Memory {id} not found");
+            if cross_project {
+                anyhow::bail!("Memory {id} not found");
+            }
+            // Distinguish "no such row" from "another project's row" so the
+            // model gets a cause it can act on instead of retrying the same id.
+            anyhow::bail!(
+                "Memory {id} not found in this project ({}); deletion is scoped to \
+                 the current project unless memory.cross_project.enabled is set",
+                ctx.working_dir.display()
+            );
         }
 
         // Delete by filter.
@@ -449,12 +476,22 @@ impl Tool for MemoryForgetTool {
             ref tags,
         } = filter
         {
-            storage.delete_memories_by_filter(
-                older_than_days,
-                max_confidence,
-                category.as_deref(),
-                tags.as_deref(),
-            )?
+            if cross_project {
+                storage.delete_memories_by_filter(
+                    older_than_days,
+                    max_confidence,
+                    category.as_deref(),
+                    tags.as_deref(),
+                )?
+            } else {
+                storage.delete_memories_by_filter_in_project(
+                    &ctx.working_dir,
+                    older_than_days,
+                    max_confidence,
+                    category.as_deref(),
+                    tags.as_deref(),
+                )?
+            }
         } else {
             0
         };

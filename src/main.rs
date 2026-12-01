@@ -681,14 +681,28 @@ struct AgentServiceSettings {
 impl AgentServiceSettings {
     /// Read the agent-service settings from the configuration.
     ///
+    /// The memory switches are folded into the auto-extraction settings here,
+    /// because this is the only production site that builds an
+    /// [`codemason_agent::memory::ExtractionEngine`] and the engine reads only
+    /// its own `auto_extract` block. With `memory.enabled` or
+    /// `memory.structured.enabled` off, explicit `memory_store` calls already
+    /// refuse; automatic extraction has to stop for the same reason, or the
+    /// switch would be honoured only for what the model does by hand while
+    /// `auto_extract.require_confirmation: false` kept writing rows in the
+    /// background.
+    ///
     /// # Arguments
     /// * `config` - the loaded configuration.
     ///
     /// # Returns
     /// The memory auto-extraction and background-agent settings.
     fn from_config(config: &Config) -> Self {
+        let mut auto_extract_config = config.memory.auto_extract.clone();
+        if !config.memory.enabled || !config.memory.structured.enabled {
+            auto_extract_config.enabled = false;
+        }
         Self {
-            auto_extract_config: config.memory.auto_extract.clone(),
+            auto_extract_config,
             max_background_agents: config.experimental.max_background_agents,
             background_agent_timeout: config.experimental.background_agent_timeout,
         }

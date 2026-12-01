@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use codemason_agent::agent::build_memory_prompt_section;
+use codemason_agent::agent::{
+    AgentInfo, build_memory_prompt_section, build_system_prompt_with_storage_and_memory_and_config,
+};
 use codemason_config::{Config, MemoryConfig, config::RetrievalConfig};
 use codemason_storage::Storage;
 
@@ -167,4 +169,118 @@ fn test_no_config_keeps_legacy_injection() {
         section.contains("## Relevant Memories"),
         "without a memory config the legacy injection must be unchanged: {section}"
     );
+}
+
+/// The memory-tools instruction follows the same switches as the tools.
+///
+/// `MEMORY_TOOLS_SECTION` tells the model to store and recall; the `general`
+/// agent's own prompt carries a one-line version of the same. Both were emitted
+/// unconditionally, so disabling memory left a prompt ordering calls that could
+/// only refuse.
+#[test]
+fn test_memory_instructions_follow_the_memory_switches() {
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    let mut agent = AgentInfo::new("general", "g");
+    agent.max_steps = Some(5);
+    agent.prompt = Some("You are a coding agent.".into());
+
+    let build = |config: &Config| {
+        build_system_prompt_with_storage_and_memory_and_config(
+            &agent,
+            dir.path(),
+            "tree",
+            None,
+            Some(""),
+            Some(""),
+            None,
+            None,
+            None,
+            None,
+            Some(config),
+        )
+    };
+
+    let enabled = build(&Config::default());
+    assert!(
+        enabled.contains("## Memory Tools"),
+        "the section must be present while memory is on"
+    );
+    assert!(
+        enabled.contains("Notes written now save a rediscovery later."),
+        "the general agent's reminder must be present while memory is on"
+    );
+
+    for disable in ["memory", "structured"] {
+        let mut config = Config::default();
+        if disable == "memory" {
+            config.memory.enabled = false;
+        } else {
+            config.memory.structured.enabled = false;
+        }
+
+        let prompt = build(&config);
+        assert!(
+            !prompt.contains("## Memory Tools"),
+            "{disable} disabled must drop the memory-tools section"
+        );
+        assert!(
+            !prompt.contains("Notes written now save a rediscovery later."),
+            "{disable} disabled must drop the general agent's reminder"
+        );
+        // The rest of the prompt is untouched.
+        assert!(prompt.contains("## Reasoning Tool"), "{disable}");
+    }
+
+    // A non-`general` agent never carries the reminder, but keeps the section.
+    let mut other = AgentInfo::new("rust-coder", "r");
+    other.max_steps = Some(5);
+    other.prompt = Some("You are a Rust coder.".into());
+    let prompt = build_system_prompt_with_storage_and_memory_and_config(
+        &other,
+        dir.path(),
+        "tree",
+        None,
+        Some(""),
+        Some(""),
+        None,
+        None,
+        None,
+        None,
+        Some(&Config::default()),
+    );
+    assert!(prompt.contains("## Memory Tools"));
+    assert!(
+        !prompt.contains("Notes written now save a rediscovery later."),
+        "the reminder belongs to the general agent only"
+    );
+}
+
+/// With no configuration at all, the sections stay as they were.
+///
+/// An absent config means "nothing was configured", which the tool gate treats
+/// as enabled; the prompt must agree, or a hand-built harness would lose the
+/// instruction while the tools still worked.
+#[test]
+fn test_memory_instructions_survive_an_absent_config() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut agent = AgentInfo::new("general", "g");
+    agent.max_steps = Some(5);
+    agent.prompt = Some("You are a coding agent.".into());
+
+    let prompt = build_system_prompt_with_storage_and_memory_and_config(
+        &agent,
+        dir.path(),
+        "tree",
+        None,
+        Some(""),
+        Some(""),
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    assert!(prompt.contains("## Memory Tools"));
+    assert!(prompt.contains("Notes written now save a rediscovery later."));
 }

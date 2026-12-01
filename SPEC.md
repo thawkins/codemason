@@ -3313,11 +3313,32 @@ row stored before this scoping existed is still visible rather than silently
 orphaned. `memory.cross_project.enabled` (default `false`) lifts the project
 filter entirely; enabling it reproduces the old unscoped behaviour.
 
+The same scope governs **deletion**, not only recall. `memory_forget` deletes
+through `Storage::delete_memory_in_project` and
+`delete_memories_by_filter_in_project`, which carry the identical predicate, so
+a session can remove exactly the rows it could have read - including the
+empty-key legacy rows - and never another project's. Setting
+`memory.cross_project.enabled` is the only way to delete outside that scope.
+This matters because the tools are auto-approved: an unscoped delete reached no
+prompt between a model's guess and the user's whole store.
+
+Duplicate detection is scoped the same way. `ExtractionEngine` searches stored
+rows with the same project predicate and includes the project in its
+in-process content-hash key, so identical content extracted in a second checkout
+is a second memory rather than a discarded one - with cross-project recall off,
+the second project could neither see nor retrieve the first project's copy.
+
 **Configuration gate.** `memory.enabled` is the master switch and
 `memory.structured.enabled` gates the structured store. With either off, the
-three structured-memory tools refuse every call with a named cause and the
-system prompt injects no memory section at all. An absent config (a harness
-that builds a `ToolContext` by hand) means "not configured", not "disabled".
+three structured-memory tools refuse every call with a named cause, the system
+prompt injects no memory section and omits `MEMORY_TOOLS_SECTION` plus the
+`general` agent's one-line reminder (`agent::memory_tools_enabled`), and
+automatic extraction is switched off at the only production construction site
+(`AgentServiceSettings::from_config` folds the two switches into the extractor's
+own `enabled` flag) - otherwise `auto_extract.require_confirmation: false` kept
+writing rows in the background while explicit calls refused. An absent config (a
+harness that builds a `ToolContext` by hand) means "not configured", not
+"disabled", and keeps both the sections and the tools.
 
 **Permission.** The three structured-memory tools keep the permission categories
 they already declared - `memory_recall` reports `file:read` and `memory_store` /

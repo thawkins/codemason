@@ -317,3 +317,130 @@ fn search_memories_for_project_bumps_access_counts() {
         "a scoped search must bump access_count"
     );
 }
+
+#[test]
+fn delete_memory_in_project_removes_only_its_own_rows() {
+    // `delete_memory` has no project predicate, so a session in one checkout
+    // could delete a memory recorded in another. The scoped variant is what
+    // `memory_forget` calls while `memory.cross_project.enabled` is off.
+    let storage = storage();
+    let alpha = add(&storage, "alpha note", "/work/alpha");
+    let beta = add(&storage, "beta note", "/work/beta");
+
+    assert!(
+        !storage
+            .delete_memory_in_project(beta, Path::new("/work/alpha"))
+            .expect("delete"),
+        "another project's id must not be deletable from this project"
+    );
+    assert_eq!(
+        storage.count_memories().expect("count"),
+        2,
+        "nothing deleted"
+    );
+
+    assert!(
+        storage
+            .delete_memory_in_project(alpha, Path::new("/work/alpha"))
+            .expect("delete"),
+        "the session's own row must be deletable"
+    );
+    assert_eq!(storage.count_memories().expect("count"), 1);
+    assert!(
+        storage.get_memory(beta).expect("get").is_some(),
+        "the other project's row survives"
+    );
+}
+
+#[test]
+fn delete_memory_in_project_reaches_legacy_rows() {
+    // A row auto-extracted before the project-key fix carries `project = ""`.
+    // A project-scoped recall shows it, so the session must be able to remove
+    // it through the same scope.
+    let storage = storage();
+    let legacy = add(&storage, "legacy note", "");
+
+    assert!(
+        storage
+            .delete_memory_in_project(legacy, Path::new("/work/alpha"))
+            .expect("delete"),
+        "a row a scoped recall can see must be deletable through the same scope"
+    );
+    assert!(
+        storage.get_memory(legacy).expect("get").is_none(),
+        "the legacy row is gone"
+    );
+}
+
+#[test]
+fn delete_memories_by_filter_in_project_keeps_other_projects() {
+    // The reported bug: `memory_forget({"category": "fact"})` in one checkout
+    // erased matching notes from every checkout.
+    let storage = storage();
+    add(&storage, "alpha fact", "/work/alpha");
+    add(&storage, "beta fact", "/work/beta");
+
+    let deleted = storage
+        .delete_memories_by_filter_in_project(
+            Path::new("/work/alpha"),
+            None,
+            None,
+            Some("fact"),
+            None,
+        )
+        .expect("scoped delete");
+    assert_eq!(deleted, 1, "only this project's row is deleted");
+
+    let left = storage.list_all_memories(10).expect("list");
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].project, "/work/beta");
+}
+
+#[test]
+fn delete_memories_by_filter_in_project_requires_a_criterion() {
+    let storage = storage();
+    add(&storage, "alpha fact", "/work/alpha");
+
+    let err = storage
+        .delete_memories_by_filter_in_project(Path::new("/work/alpha"), None, None, None, None)
+        .expect_err("a criterion is required");
+    assert!(err.to_string().contains("At least one filter criterion"));
+    assert_eq!(
+        storage.count_memories().expect("count"),
+        1,
+        "a refused delete writes nothing"
+    );
+}
+
+#[test]
+fn delete_memories_by_filter_in_project_combines_scope_and_criteria() {
+    // The scope placeholder numbering must not collide with the criteria's, so
+    // check every criterion alongside the project predicate.
+    let storage = storage();
+    let tagged = storage
+        .create_memory(
+            "alpha tagged",
+            "fact",
+            "test",
+            0.2,
+            "/work/alpha",
+            "s1",
+            &["alpha-tag".to_string()],
+        )
+        .expect("create");
+    let untagged = add(&storage, "alpha other", "/work/alpha");
+    add(&storage, "alpha durable", "/work/alpha");
+
+    let deleted = storage
+        .delete_memories_by_filter_in_project(
+            Path::new("/work/alpha"),
+            None,
+            Some(0.5),
+            Some("fact"),
+            Some(&["alpha-tag".to_string()]),
+        )
+        .expect("scoped delete");
+    assert_eq!(deleted, 1, "only the row matching every criterion");
+    assert!(storage.get_memory(tagged).expect("get").is_none());
+    assert!(storage.get_memory(untagged).expect("get").is_some());
+}

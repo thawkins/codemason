@@ -700,10 +700,7 @@ pub fn create_builtin_agents() -> Vec<AgentInfo> {
              contents, and `read` (always with a `path`) to view file contents. \
              Do not shell out to `grep -r`, `rg` or `find`, and never edit a file with `sed`, \
              `awk` or shell redirection - use `Edit`/`multi_edit`/`Write`. \
-             Always prefer using tools to verify your assumptions rather than guessing. \
-             You have a persistent memory: `memory_store` a durable decision, preference, \
-             gotcha or procedure you learn, and `memory_recall` before working in an \
-             unfamiliar area. Notes written now save a rediscovery later.",
+             Always prefer using tools to verify your assumptions rather than guessing.",
         ),
         builtin_agent(
             "build",
@@ -2970,6 +2967,31 @@ const WEB_TOOLS_SECTION: &str = "## Web and MasterFetch Tools\n\n\
          - `mf_crawl` is best-first same-domain crawl; cap with `max_pages`, `max_total_chars`, \
            and `deadline_ms` to avoid runaway fetches.\n\n";
 
+/// Whether the structured-memory tools are usable under this configuration.
+///
+/// The tools refuse when `memory.enabled` or `memory.structured.enabled` is
+/// `false` (`tool::structured_memory::ensure_memory_enabled`), so this is the
+/// predicate the prompt uses to decide whether instructing the model to call
+/// them is honest. An absent config on both sides means "not configured", which
+/// the tool gate treats as enabled, so a hand-built harness keeps the sections
+/// the tool would honour.
+fn memory_tools_enabled(
+    memory_config: Option<&crate::MemoryConfig>,
+    config: Option<&codemason_config::Config>,
+) -> bool {
+    let from_memory = memory_config.is_some_and(|m| m.enabled && m.structured.enabled);
+    let from_config = config.is_some_and(|c| c.memory.enabled && c.memory.structured.enabled);
+    // Enabled when neither source is present at all (unconfigured), and
+    // otherwise when a source that is present says so.
+    (memory_config.is_none() && config.is_none()) || from_memory || from_config
+}
+
+/// The one-line memory reminder for an agent whose own prompt should mention
+/// the store (the `general` agent), emitted only while memory is enabled.
+const MEMORY_REMINDER_LINE: &str = "\n\nYou have a persistent memory: `memory_store` a durable \
+     decision, preference, gotcha or procedure you learn, and `memory_recall` before working in \
+     an unfamiliar area. Notes written now save a rediscovery later.";
+
 /// When and how to use the structured-memory tools.
 ///
 /// This section opens with the *obligation*, not the parameter list. Every
@@ -3086,6 +3108,14 @@ fn build_system_prompt_with_storage_inner(
     // Agent identity and role - substitute template variables used by custom agents.
     if let Some(ref agent_prompt) = agent.prompt {
         prompt.push_str(&expand_agent_prompt(agent_prompt, &context));
+        // The `general` agent's one-line memory reminder lives here rather than
+        // in its static prompt so it can follow the same configuration gate as
+        // `MEMORY_TOOLS_SECTION`: with structured memory off, every memory call
+        // refuses, and a reminder to "store a durable decision" can then only
+        // produce a failed tool call.
+        if agent.name == "general" && memory_tools_enabled(memory_config, config) {
+            prompt.push_str(MEMORY_REMINDER_LINE);
+        }
         prompt.push_str("\n\n");
     }
 
@@ -3187,7 +3217,17 @@ fn build_system_prompt_with_storage_inner(
     // The full schemas are in the tool list; these are compact references.
     prompt.push_str(FILE_TOOL_REFERENCE_SECTION);
     prompt.push_str(WEB_TOOLS_SECTION);
-    prompt.push_str(MEMORY_TOOLS_SECTION);
+    // The memory-tools section is an *instruction to call* the tools, so it is
+    // emitted only while structured memory is on: with `memory.enabled` or
+    // `memory.structured.enabled` off, every call refuses
+    // (`tool::structured_memory::ensure_memory_enabled`), and telling the model
+    // to store and recall memories it can never write or read wastes tokens and
+    // produces a stream of failed calls. Retrieval rows are suppressed in
+    // `build_memory_prompt_section` for the same switches; this covers the
+    // instruction itself.
+    if memory_tools_enabled(memory_config, config) {
+        prompt.push_str(MEMORY_TOOLS_SECTION);
+    }
     // The old standalone `question` tool was removed; `AskUserQuestion` is
     // the only interactive-question tool.
     prompt.push_str(ASK_USER_SECTION);

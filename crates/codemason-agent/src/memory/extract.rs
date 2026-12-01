@@ -202,7 +202,7 @@ impl ExtractionEngine {
             if let Some(candidate) =
                 Self::extract_pattern_from_edit(tool_name, input, result_content, working_dir)
             {
-                if !self.is_duplicate(&candidate.content, storage) {
+                if !self.is_duplicate(&candidate.content, storage, working_dir) {
                     self.process_candidate(candidate, session_id, storage, event_bus, working_dir);
                 }
             }
@@ -239,7 +239,7 @@ impl ExtractionEngine {
         let candidates = self.extract_session_summary(session_id, messages, working_dir);
 
         for candidate in candidates {
-            if !self.is_duplicate(&candidate.content, storage) {
+            if !self.is_duplicate(&candidate.content, storage, working_dir) {
                 self.process_candidate(candidate, session_id, storage, event_bus, working_dir);
             }
         }
@@ -515,8 +515,8 @@ impl ExtractionEngine {
              Subsequent execution succeeded, indicating the issue was resolved."
         );
 
-        // Check for duplicates.
-        if self.is_duplicate_content(&content, storage) {
+        // Check for duplicates, scoped to this project.
+        if self.is_duplicate_content(&content, storage, working_dir) {
             return None;
         }
 
@@ -626,9 +626,15 @@ impl ExtractionEngine {
 
     /// Check whether a candidate with similar content already exists in
     /// either the proposed set or the stored memories.
-    fn is_duplicate(&self, content: &str, storage: &Arc<Storage>) -> bool {
+    ///
+    /// Both checks are scoped by `working_dir`, because a memory belongs to the
+    /// project that produced it: identical content extracted in a second
+    /// checkout is a *different* memory, not a duplicate of the first, and with
+    /// cross-project recall off it would otherwise be discarded unseen and
+    /// unreachable (the second project could not read it back either).
+    fn is_duplicate(&self, content: &str, storage: &Arc<Storage>, working_dir: &Path) -> bool {
         // Check proposed hash set first (fast, in-memory).
-        let hash = Self::content_hash(content);
+        let hash = Self::content_hash(content, working_dir);
         {
             let proposed = self
                 .proposed_hashes
@@ -639,12 +645,17 @@ impl ExtractionEngine {
             }
         }
 
-        // Check stored memories via FTS5.
-        self.is_duplicate_content(content, storage)
+        // Check stored memories via FTS5, scoped to this project.
+        self.is_duplicate_content(content, storage, working_dir)
     }
 
-    /// Check if similar content exists in the structured memory store.
-    fn is_duplicate_content(&self, content: &str, storage: &Arc<Storage>) -> bool {
+    /// Check if similar content exists in this project's structured memories.
+    fn is_duplicate_content(
+        &self,
+        content: &str,
+        storage: &Arc<Storage>,
+        working_dir: &Path,
+    ) -> bool {
         // Extract a few key terms from the content for FTS search.
         let search_terms: Vec<&str> = content
             .split_whitespace()
@@ -657,7 +668,10 @@ impl ExtractionEngine {
         }
 
         let query = search_terms.join(" ");
-        match storage.search_memories(&query, None, None, 3, 0.0) {
+        // Scoped to this project (`cross_project: false`): an unscoped search
+        // saw every checkout's rows, so beta's identical note was dropped as a
+        // duplicate of alpha's even though beta could never recall alpha's.
+        match storage.search_memories_for_project(working_dir, &query, None, None, 3, 0.0, false) {
             Ok(results) => {
                 // Simple heuristic: if any existing memory has >70% word overlap, it's a dup.
                 for existing in &results {
@@ -680,14 +694,19 @@ impl ExtractionEngine {
         }
     }
 
-    /// Compute a simple hash of the content for dedup.
+    /// Compute a simple hash of the content for dedup, keyed by project.
+    ///
+    /// The project is part of the key so the same sentence extracted in two
+    /// checkouts is two memories rather than one: the cache must not answer
+    /// "already proposed" for a row that belongs to a different project.
     /// PERF-031: FxHash for the dedup cache key (non-adversarial).
-    fn content_hash(content: &str) -> u64 {
+    fn content_hash(content: &str, working_dir: &Path) -> u64 {
         use rustc_hash::FxHasher;
         use std::hash::Hasher;
         let mut hasher = FxHasher::default();
         // Normalise: lowercase, trim whitespace.
         let normalised = content.to_lowercase().trim().to_string();
+        std::hash::Hash::hash_slice(working_dir.to_string_lossy().as_bytes(), &mut hasher);
         std::hash::Hash::hash_slice(normalised.as_bytes(), &mut hasher);
         hasher.finish()
     }
@@ -737,7 +756,7 @@ impl ExtractionEngine {
         event_bus: &Arc<EventBus>,
         working_dir: &Path,
     ) {
-        let hash = Self::content_hash(&candidate.content);
+        let hash = Self::content_hash(&candidate.content, working_dir);
         {
             let mut proposed = self
                 .proposed_hashes
