@@ -31,7 +31,9 @@ use codemason_gui::dialogs::confirm::{
 };
 use codemason_gui::dialogs::context_menu::{CONTEXT_MENU_LABEL, item_label};
 use codemason_gui::dialogs::loop_setup::{AGENTS_LABEL, CHECKPOINTS_LABEL, LOOP_TITLE, START};
-use codemason_gui::dialogs::new_session::{CANCEL as CANCEL_NEW_SESSION, CREATE, NAME_LABEL};
+use codemason_gui::dialogs::new_session::{
+    BRANCH_LABEL, CANCEL as CANCEL_NEW_SESSION, CREATE, NAME_LABEL,
+};
 use codemason_gui::dialogs::pickers::{
     APPLY_THEME, CANCEL_THEME, CONFIG_SAVES_TITLE, ENTRIES_LABEL, HISTORY_TITLE, SELECT_ENTRY,
     THEME_TITLE,
@@ -1579,6 +1581,7 @@ fn new_session(app: &mut App) -> codemason_app_core::new_session_dialog::NewSess
         project_name: "demo".to_string(),
         branch: None,
         name: codemason_app_core::input_field::InputField::with_text("peaceful_bohr"),
+        focus: codemason_app_core::new_session_dialog::Field::Name,
         error: None,
     };
     app.sidebar.new_session = Some(dialog.clone());
@@ -1620,6 +1623,84 @@ fn test_new_session_dialog_typing_paste_and_esc() {
 
     type_key(&mut harness, egui::Key::Escape, None);
     assert!(harness.state().app().sidebar.new_session.is_none());
+}
+
+#[test]
+fn test_new_session_dialog_on_a_branch_draws_both_fields_and_tab_switches() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        let dialog = codemason_app_core::new_session_dialog::NewSessionDialog {
+            project_id: "p-1".to_string(),
+            project_name: "demo".to_string(),
+            branch: Some(codemason_app_core::input_field::InputField::with_text(
+                "focused_turing",
+            )),
+            name: codemason_app_core::input_field::InputField::with_text("peaceful_bohr"),
+            focus: codemason_app_core::new_session_dialog::Field::Name,
+            error: None,
+        };
+        app.sidebar.new_session = Some(dialog);
+    });
+    harness.run();
+    assert!(dialog_shown(
+        &harness,
+        "New session on branch focused_turing: demo"
+    ));
+    assert_eq!(
+        harness.get_by_label(NAME_LABEL).value().as_deref(),
+        Some("peaceful_bohr"),
+        "the name field shows the session's name"
+    );
+    assert_eq!(
+        harness.get_by_label(BRANCH_LABEL).value().as_deref(),
+        Some("focused_turing"),
+        "the branch field shows the branch"
+    );
+
+    // Typing goes to the name only until Tab moves the keyboard.
+    type_key(&mut harness, egui::Key::X, Some("x"));
+    let dialog = harness
+        .state()
+        .app()
+        .sidebar
+        .new_session
+        .clone()
+        .expect("still open");
+    assert_eq!(dialog.name.text(), "peaceful_bohrx");
+    assert_eq!(
+        dialog
+            .branch
+            .as_ref()
+            .map(|b| b.text().to_string())
+            .as_deref(),
+        Some("focused_turing"),
+        "the branch is untouched"
+    );
+
+    type_key(&mut harness, egui::Key::Tab, None);
+    type_key(&mut harness, egui::Key::Y, Some("y"));
+    let dialog = harness
+        .state()
+        .app()
+        .sidebar
+        .new_session
+        .clone()
+        .expect("still open");
+    assert_eq!(
+        dialog.focus,
+        codemason_app_core::new_session_dialog::Field::Branch,
+        "Tab moves to the branch field"
+    );
+    assert_eq!(
+        dialog.branch.as_ref().map(|b| b.text().to_string()),
+        Some("focused_turingy".to_string()),
+        "the branch takes the typing"
+    );
+    assert_eq!(
+        dialog.name.text(),
+        "peaceful_bohrx",
+        "the name is unchanged"
+    );
+    assert_eq!(harness.state().app().session.input, "", "not the prompt");
 }
 
 #[test]

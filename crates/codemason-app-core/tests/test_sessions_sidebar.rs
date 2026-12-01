@@ -150,8 +150,9 @@ async fn test_sessions_sidebar_b_on_a_heading_opens_the_new_session_dialog() {
     assert_eq!(dialog.project_id, project_id);
     assert_eq!(dialog.project_name, "My Shop");
     // The dialog starts on the branch the session gets its own worktree at,
-    // never replacing anything the prompt holds.
-    let branch = dialog.branch.clone().expect("a branch, not the worktree");
+    // never replacing anything the prompt holds. The name and the branch are
+    // separate fields that both start on it.
+    let branch = dialog.branch_name().expect("a branch, not the worktree");
     assert_eq!(dialog.session_name().as_deref(), Some(branch.as_str()));
     let (left, right) = branch.split_once('_').expect("adjective_surname");
     assert!(
