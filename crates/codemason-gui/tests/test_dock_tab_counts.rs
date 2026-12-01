@@ -21,6 +21,7 @@ use codemason_gui::panels::context::CONTEXT_LABEL;
 use codemason_gui::panels::log::LOG_LABEL;
 use codemason_gui::panels::memory::MEMORY_LABEL;
 use codemason_gui::panels::profile::PROFILE_LABEL;
+use codemason_gui::panels::sessions::SESSIONS_LABEL;
 use codemason_gui::panels::tasks::TASKS_LABEL;
 use codemason_storage::SessionRequest;
 use craft_keymap::Platform;
@@ -69,11 +70,12 @@ fn start_session(runtime: &tokio::runtime::Runtime, app: &mut App) -> String {
     app.session.session_id.clone().expect("session")
 }
 
-/// Whether a tab with `label` is drawn.
-fn tab(rig: &Rig, label: &str) -> bool {
+/// The labels of the tabs the dock actually drew, in strip order.
+fn drawn_tabs(rig: &Rig) -> Vec<String> {
     rig.harness
-        .query_by_role_and_label(Role::Tab, label)
-        .is_some()
+        .query_all_by_role(Role::Tab)
+        .map(|n| n.accesskit_node().label().unwrap_or_default())
+        .collect()
 }
 
 /// Give the App a known context window and a last request that used 42% of it.
@@ -216,6 +218,33 @@ fn test_memory_tab_title_counts_the_memories() {
     );
 }
 
+/// The title reports the project total, not the length of the panel's list:
+/// the panel draws at most `MEMORY_PANEL_LIMIT` (100) rows, so a project with
+/// more memories than that must still show its real count. Below the cap the
+/// two numbers agree and this test proves nothing.
+#[test]
+fn test_memory_tab_title_counts_past_the_panel_cap() {
+    let mut app = support::make_app();
+    let project = app.cwd_path.display().to_string();
+    for n in 0..105 {
+        app.storage
+            .create_memory(&format!("fact {n}"), "fact", "test", 0.9, &project, "", &[])
+            .expect("store memory");
+    }
+    app.memory_cache_dirty = true;
+    assert_eq!(
+        codemason_gui::panels::memory::tab_title(&mut app),
+        format!("{MEMORY_LABEL} (105)"),
+        "the title is the project total"
+    );
+    assert_eq!(
+        app.memory_cache_entries.len(),
+        100,
+        "the panel's list stops at MEMORY_PANEL_LIMIT, so the title cannot be \
+         reading it"
+    );
+}
+
 #[test]
 fn test_dock_draws_the_counted_tab_titles() {
     let rig = rig(|rt, app| {
@@ -246,32 +275,36 @@ fn test_dock_draws_the_counted_tab_titles() {
         app.memory_cache_dirty = true;
     });
 
-    assert!(tab(&rig, &format!("{CONTEXT_LABEL} (42%)")));
-    assert!(tab(&rig, &format!("{AUTOFIX_LABEL} (1)")));
-    assert!(tab(&rig, &format!("{TASKS_LABEL} (1)")));
-    let labels: Vec<String> = rig
-        .harness
-        .query_all_by_role(Role::Tab)
-        .map(|n| n.accesskit_node().label().unwrap_or_default())
-        .collect();
+    // All seven left tabs. Sessions carries a count of its own and is the tab
+    // the longer titles are most likely to push into the strip's overflow
+    // menu, so it is asserted with the rest.
+    let labels = drawn_tabs(&rig);
+    for expected in [
+        format!("{CONTEXT_LABEL} (42%)"),
+        format!("{AUTOFIX_LABEL} (1)"),
+        format!("{TASKS_LABEL} (1)"),
+        format!("{MEMORY_LABEL} (1)"),
+    ] {
+        assert!(
+            labels.contains(&expected),
+            "no `{expected}` tab drawn: {labels:?}"
+        );
+    }
+    let sessions_prefix = format!("{SESSIONS_LABEL} (");
     assert!(
-        tab(&rig, &format!("{MEMORY_LABEL} (1)")),
-        "tabs drawn: {labels:?}"
+        labels.iter().any(|l| l.starts_with(&sessions_prefix)),
+        "no `{sessions_prefix}N)` tab drawn: {labels:?}"
     );
 
     // Log and Profile are named only: they carry no count.
-    assert!(tab(&rig, LOG_LABEL));
-    assert!(tab(&rig, PROFILE_LABEL));
-    assert!(
-        rig.harness
-            .query_by_label_contains(&format!("{LOG_LABEL} ("))
-            .is_none(),
-        "the log tab has no count"
-    );
-    assert!(
-        rig.harness
-            .query_by_label_contains(&format!("{PROFILE_LABEL} ("))
-            .is_none(),
-        "the profile tab has no count"
-    );
+    for bare in [LOG_LABEL, PROFILE_LABEL] {
+        assert!(
+            labels.iter().any(|l| l == bare),
+            "no `{bare}` tab drawn: {labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|l| l.starts_with(&format!("{bare} ("))),
+            "the `{bare}` tab has a count: {labels:?}"
+        );
+    }
 }
