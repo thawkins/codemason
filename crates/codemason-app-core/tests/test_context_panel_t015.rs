@@ -129,6 +129,17 @@ fn test_history_growth_leaves_system_prompt_partition_stable() {
     // history partition and the aggregate; the system prompt (and its
     // skills/memory/AGENTS.md sub-breakdown) is unchanged by chat turns.
     let mut app = support::make_app();
+    // Pin the project root. `make_app` leaves `cwd_path` empty, and the system
+    // prompt then reads project facts through *relative* paths - README.md,
+    // AGENTS.md and friends, git status, custom agents, project skills - which
+    // resolve against the test process's own working directory. That measured
+    // ambient state the test never held constant, so the two snapshots could
+    // disagree (seen on Windows, where the read picked up 21 extra tokens
+    // between the calls). An empty scratch project makes every project-fact
+    // read constant and empty, so the comparison measures only the app's own
+    // history.
+    let project = crate::scratch_tempdir("context-panel-t015-");
+    app.cwd_path = project.path().to_path_buf();
     let before = app.context_partition_snapshot();
 
     app.session
