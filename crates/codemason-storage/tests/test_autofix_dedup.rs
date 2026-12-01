@@ -2,6 +2,8 @@
 //! atomically under `DedupScope::Ever`, and the recorded history belongs to
 //! one binding rather than to the session.
 
+use std::path::{Path, PathBuf};
+
 use codemason_storage::{DedupScope, SessionRequest, Storage};
 
 const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -32,6 +34,17 @@ fn bound(host: &str) -> Storage {
         .expect("bind request");
     assert!(storage.set_session_autofix("s", true).expect("on"));
     storage
+}
+
+/// A fresh, empty database file unique to `name`, under the git-ignored
+/// `target/temp/` tree so a test run leaves the repository untouched.
+fn db_path(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/autofix_dedup")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
+    std::fs::create_dir_all(&dir).expect("create fixture dir");
+    dir.join("codemason.db")
 }
 
 fn note(id: &str) -> Vec<String> {
@@ -223,5 +236,68 @@ fn test_autofix_dedup_unbind_drops_the_history() {
             .expect("read"),
         note("note:501"),
         "an unbound session keeps none of the old binding's dedup history"
+    );
+}
+
+#[test]
+fn test_autofix_dedup_ever_is_atomic_across_connections() {
+    // The reviewer's scenario: two codemason processes poll one binding
+    // across a push, so each holds its own connection and each takes its own
+    // `Ever` read. An in-memory `Storage` cannot show this - one handle
+    // serialises every call on its `Mutex<Connection>`, so the transaction
+    // is never entered concurrently. Two file-backed handles are two real
+    // connections on one database (WAL, separate writer locks), which is what
+    // makes the read-then-insert window reachable.
+    //
+    // `a` records the note at the old head; `b`, which started from the same
+    // clean state and takes its own read at a new head, must be refused. With
+    // the `Ever` arm's plain `INSERT OR IGNORE` and the per-head primary key,
+    // `b`'s insert lands under its own `head_sha` and the note wakes the
+    // session twice - the `NOT EXISTS` in the same immediate transaction is
+    // what makes the second one see the first.
+    let path = db_path("across_connections");
+    let a = Storage::open(&path).expect("open a");
+    a.create_session("s", "/work/project").expect("session");
+    a.set_session_request(&request("gitlab.example"))
+        .expect("bind");
+    assert!(a.set_session_autofix("s", true).expect("on"));
+
+    // The second "process": its own connection on the same file.
+    let b = Storage::open(&path).expect("open b");
+
+    assert_eq!(
+        a.record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record a"),
+        note("note:501"),
+        "the first process records the note"
+    );
+    assert!(
+        b.record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_B,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record b")
+        .is_empty(),
+        "a second connection on a new commit must not record the same note"
+    );
+
+    // And the other connection sees exactly one row, so the refusal is the
+    // recorded history rather than a lost write.
+    assert!(
+        b.new_autofix_items("s", SHA_B, "review", &note("note:501"), DedupScope::Ever)
+            .expect("read")
+            .is_empty(),
+        "the note is recorded once, for both connections"
     );
 }
