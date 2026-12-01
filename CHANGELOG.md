@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.187] - 2026-12-01
+
 Teams are led by team-leader sub-agents instead of the primary session, so
 several teams can run at once, and each leader and teammate is listed in the
 Sessions pane, where typing to it sends that agent a direct message.
