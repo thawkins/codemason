@@ -292,7 +292,54 @@ pub fn dense_item(
     trailing: &[&str],
 ) -> Response {
     dense_row(
-        ui, palette, indent, disclosure, swatch, headline, trailing, None,
+        ui,
+        palette,
+        indent,
+        disclosure,
+        swatch,
+        headline,
+        trailing,
+        RowKind::Plain,
+    )
+}
+
+/// Draw a dense row that opens something: [`dense_item`]'s layout, made
+/// clickable and reported as a link, so assistive technology hears the row
+/// as something that goes somewhere rather than as a static list entry.
+///
+/// The row shows the pointing-hand cursor while it is hovered, and the rest
+/// of the row behaves as [`dense_item`]'s does (the headline is cut at the
+/// trailing columns and hovering a cut one shows it whole).
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the row fills its available width.
+/// * `palette` - the colours.
+/// * `indent` - space before the row's content, in points.
+/// * `swatch` - the colour of the leading swatch, if any.
+/// * `headline` - the row's text, also its accessible name.
+/// * `trailing` - the value columns, left to right.
+///
+/// # Returns
+///
+/// The row's response; `clicked()` reports a click on it.
+pub fn dense_link(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    indent: f32,
+    swatch: Option<Color32>,
+    headline: &str,
+    trailing: &[&str],
+) -> Response {
+    dense_row(
+        ui,
+        palette,
+        indent,
+        Disclosure::None,
+        swatch,
+        headline,
+        trailing,
+        RowKind::Link,
     )
 }
 
@@ -329,12 +376,36 @@ pub fn dense_item_option(
         None,
         headline,
         &[],
-        Some(selected),
+        RowKind::Option(selected),
     )
 }
 
-/// Draw a dense row: [`dense_item`]'s layout, as a plain row when `option`
-/// is `None` and as a list-box option carrying its selection otherwise.
+/// How [`dense_row`] reports and behaves: a static row, an option of a list
+/// box, or a row that opens something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowKind {
+    /// A static legend row ([`dense_item`]), clickable only when it opens.
+    Plain,
+    /// One option of a list box, carrying whether it is selected.
+    Option(bool),
+    /// A row that opens something ([`dense_link`]).
+    Link,
+}
+
+impl RowKind {
+    /// Whether the row reacts to a click.
+    fn clickable(self, disclosure: Disclosure) -> bool {
+        matches!(self, Self::Option(_) | Self::Link) || disclosure != Disclosure::None
+    }
+
+    /// Whether the row is the selected list-box option.
+    fn selected(self) -> bool {
+        matches!(self, Self::Option(true))
+    }
+}
+
+/// Draw a dense row: [`dense_item`]'s layout, reported and behaving as
+/// `kind` says.
 fn dense_row(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -343,25 +414,31 @@ fn dense_row(
     swatch: Option<Color32>,
     headline: &str,
     trailing: &[&str],
-    option: Option<bool>,
+    kind: RowKind,
 ) -> Response {
     let m3 = &palette.m3;
-    let sense = if option.is_some() || disclosure != Disclosure::None {
+    let sense = if kind.clickable(disclosure) {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, response) =
+    let (rect, mut response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), DENSE_HEIGHT), sense);
     let name: String = std::iter::once(headline)
         .chain(trailing.iter().copied())
+        // An empty column (a blank value slot) adds nothing to the name, so
+        // the row does not report trailing whitespace to a screen reader.
+        .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("  ");
-    match option {
-        Some(selected) => response.widget_info(|| {
+    match kind {
+        RowKind::Option(selected) => response.widget_info(|| {
             WidgetInfo::selected(Role::ListBoxOption, ui.is_enabled(), selected, &name)
         }),
-        None => {
+        RowKind::Link => {
+            response.widget_info(|| WidgetInfo::labeled(Role::Link, ui.is_enabled(), &name));
+        }
+        RowKind::Plain => {
             response.widget_info(|| WidgetInfo::labeled(Role::ListItem, ui.is_enabled(), &name))
         }
     }
@@ -370,9 +447,10 @@ fn dense_row(
             node.set_expanded(disclosure == Disclosure::Expanded);
         });
     }
-    if let Some(selected) = option {
+    if matches!(kind, RowKind::Option(_)) {
         // egui passes `selected` on for tabs and options only; a list-box
         // option states it itself, so assistive technology hears it.
+        let selected = kind.selected();
         ui.ctx().accesskit_node_builder(response.id, |node| {
             node.set_selected(selected);
         });
@@ -381,16 +459,19 @@ fn dense_row(
         return response;
     }
     let content = content_colour(ui, palette, rgb(m3.on_surface));
-    let variant = content_colour(ui, palette, rgb(supporting_role(m3, option == Some(true))));
-    if option == Some(true) {
+    let variant = content_colour(ui, palette, rgb(supporting_role(m3, kind.selected())));
+    if kind.selected() {
         ui.painter().rect_filled(
             rect,
             CornerRadius::same(radius::XS),
             rgb(m3.secondary_container),
         );
     }
-    if option.is_some() || disclosure != Disclosure::None {
+    if kind.clickable(disclosure) {
         paint_state_layer(ui, &response, CornerRadius::same(radius::XS), content);
+    }
+    if matches!(kind, RowKind::Link) {
+        response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
     let centre_y = rect.center().y;
     let mut x = rect.left() + indent;
