@@ -7,11 +7,13 @@
 mod support;
 
 use codemason_agent::message::{Message, MessagePart, Role, ToolCallState, ToolCallStatus};
+use codemason_app_core::activity::RESULT_PREVIEW_MAX_LINES;
 use codemason_app_core::app::App;
 use codemason_app_core::transcript_prefs::{ThinkingDisplay, Verbosity};
 use codemason_gui::palette::palette_for;
 use codemason_gui::panels::messages::{
-    ACTIVITY_RUNNING_LABEL, MessagesView, THINKING_LABEL, collapse_all, thinking_lines_label,
+    ACTIVITY_RUNNING_LABEL, MessagesView, THINKING_LABEL, THINKING_MORE_LABEL, collapse_all,
+    thinking_lines_label,
 };
 use egui::accesskit::Role as A11yRole;
 use egui_kittest::Harness;
@@ -322,27 +324,131 @@ async fn test_collapse_all_closes_thinking_rows() {
 }
 
 #[tokio::test]
-async fn test_long_think_call_stays_closed_until_opened() {
+async fn test_long_think_call_shows_a_five_line_preview_and_opens_from_more() {
+    // Longer than the result preview's cap as well as the five-line preview,
+    // so `more...` is proved to reach a thought the tool-result cap would
+    // otherwise have cut: with a thought under the cap this test passes even
+    // against a block already truncated upstream.
+    let thought: String = (1..=RESULT_PREVIEW_MAX_LINES + 5)
+        .map(|i| format!("idea {i}\n"))
+        .collect();
     let mut app = support::make_app();
     app.transcript_prefs.verbosity = Verbosity::High;
-    app.transcript_prefs.thinking = ThinkingDisplay::Expanded;
-    app.session.is_processing = true;
-    app.session.messages = vec![reply(vec![think_call(
-        "first idea\nsecond idea\nthird idea\nfourth idea",
-    )])];
+    app.session.messages = vec![reply(vec![think_call(&thought)])];
     let mut harness = harness(app);
     harness.run();
-    // Longer than three lines: closed, even expanded and streaming.
+    // Longer than the preview: closed, showing its first five lines and a
+    // `more...` control, with the rest of the thought held back.
     assert_eq!(expanded(&harness, THINKING_LABEL), Some(false));
-    assert!(harness.query_by_label_contains("fourth idea").is_none());
-    harness.get_by_label(&thinking_lines_label(4));
+    harness.get_by_label(&thinking_lines_label(RESULT_PREVIEW_MAX_LINES + 5));
+    harness.get_by_label_contains("idea 5");
+    assert!(harness.query_by_label_contains("idea 6").is_none());
+    // No truncation marker from the tool-result cap anywhere in the block.
+    assert!(harness.query_by_label_contains("more lines").is_none());
 
+    harness
+        .get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
+        .click();
+    harness.run();
+    // Open: the whole thought, and no `more...` control under it.
+    assert_eq!(expanded(&harness, THINKING_LABEL), Some(true));
+    harness.get_by_label_contains(&format!("idea {}", RESULT_PREVIEW_MAX_LINES + 5));
+    assert!(harness.query_by_label_contains("more lines").is_none());
+    assert!(
+        harness
+            .query_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
+            .is_none()
+    );
+
+    // Closing the row returns the block to the five-line preview.
     harness
         .get_by_role_and_label(A11yRole::Button, THINKING_LABEL)
         .click();
     harness.run();
-    assert_eq!(expanded(&harness, THINKING_LABEL), Some(true));
-    harness.get_by_label_contains("fourth idea");
+    assert_eq!(expanded(&harness, THINKING_LABEL), Some(false));
+    harness.get_by_label_contains("idea 5");
+    assert!(
+        harness
+            .query_by_label_contains(&format!("idea {}", RESULT_PREVIEW_MAX_LINES + 5))
+            .is_none()
+    );
+    harness.get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL);
+}
+
+#[tokio::test]
+async fn test_collapse_all_returns_a_long_thought_to_its_preview() {
+    let mut app = support::make_app();
+    app.transcript_prefs.verbosity = Verbosity::High;
+    app.session.messages = vec![reply(vec![think_call(
+        "idea one\nidea two\nidea three\nidea four\nidea five\nidea six",
+    )])];
+    let mut harness = harness(app);
+    harness.run();
+    harness
+        .get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
+        .click();
+    harness.run();
+    harness.get_by_label_contains("idea six");
+
+    collapse_all(&harness.ctx);
+    harness.run();
+    assert_eq!(expanded(&harness, THINKING_LABEL), Some(false));
+    harness.get_by_label_contains("idea five");
+    assert!(harness.query_by_label_contains("idea six").is_none());
+    harness.get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL);
+}
+
+#[tokio::test]
+async fn test_think_call_expanded_shows_the_whole_thought_without_a_row() {
+    // Longer than the result preview's cap, so this proves `/thinking-display
+    // show` reaches a thought the cap would otherwise have cut.
+    let thought: String = (1..=RESULT_PREVIEW_MAX_LINES + 5)
+        .map(|i| format!("idea {i}\n"))
+        .collect();
+    let mut app = support::make_app();
+    app.transcript_prefs.verbosity = Verbosity::High;
+    app.transcript_prefs.thinking = ThinkingDisplay::Expanded;
+    app.session.messages = vec![reply(vec![think_call(&thought)])];
+    let mut harness = harness(app);
+    harness.run();
+    // Expanded means in full: nothing to cut, so no row and no `more...`.
+    harness.get_by_label_contains(&format!("idea {}", RESULT_PREVIEW_MAX_LINES + 5));
+    assert!(harness.query_by_label_contains("more lines").is_none());
+    assert!(harness.query_by_label(THINKING_LABEL).is_none());
+    assert!(
+        harness
+            .query_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn test_think_call_past_the_result_cap_opens_to_the_whole_thought() {
+    // The transcript cuts an ordinary tool result at
+    // `RESULT_PREVIEW_MAX_LINES`; a `think` call's thought is not cut, so
+    // `more...` reaches its every line.
+    let thought: String = (1..=RESULT_PREVIEW_MAX_LINES + 5)
+        .map(|i| format!("idea {i}\n"))
+        .collect();
+    let mut app = support::make_app();
+    app.transcript_prefs.verbosity = Verbosity::High;
+    app.session.messages = vec![reply(vec![think_call(&thought)])];
+    let mut harness = harness(app);
+    harness.run();
+
+    // Closed on its preview, with the rest of the thought held back.
+    assert_eq!(expanded(&harness, THINKING_LABEL), Some(false));
+    harness.get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL);
+    assert!(harness.query_by_label_contains("idea 6").is_none());
+    assert!(harness.query_by_label_contains("more lines").is_none());
+
+    harness
+        .get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
+        .click();
+    harness.run();
+    // Open: the last line of the thought, with no truncation marker anywhere.
+    harness.get_by_label_contains(&format!("idea {}", RESULT_PREVIEW_MAX_LINES + 5));
+    assert!(harness.query_by_label_contains("more lines").is_none());
 }
 
 #[tokio::test]
@@ -356,4 +462,9 @@ async fn test_short_think_call_opens_with_its_line_count() {
     assert_eq!(expanded(&harness, THINKING_LABEL), Some(true));
     harness.get_by_label_contains("three ideas");
     harness.get_by_label(&thinking_lines_label(3));
+    assert!(
+        harness
+            .query_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
+            .is_none()
+    );
 }

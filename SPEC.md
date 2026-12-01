@@ -2289,12 +2289,22 @@ edited 2 files, ran 1 command (12 s)"; tools are categorised by their
 canonical name), followed by a `Running` progress indicator while a call runs
 and the failure count in `state.error`; opened, it lists each call's lines and
 thinking. A tool block keeps its header and at most 20 result lines
-(`RESULT_PREVIEW_MAX_LINES`) plus "... N more lines". Reasoning follows
+(`RESULT_PREVIEW_MAX_LINES`) plus "... N more lines"; a `think` call is the
+one exception, because its lines after the header are the thought the
+`more...` control opens in full - `message_blocks::part_block` leaves a
+`think` call's lines uncut, so the cap cannot put part of the thought out of
+that control's reach. Reasoning follows
 `transcript_prefs.thinking`: `collapsed` shows a `Thinking` disclosure, `expanded`
-shows it in full, `hidden` omits it. A thought of up to 3 lines
-(`THINKING_AUTO_OPEN_LINES`) starts open; a longer one is always under a closed
-`Thinking` row, in `expanded` too, until the user opens it. Each `Thinking` row
-shows the thought's line count at its right. The same applies to a `think` tool call's thought (its
+shows it in full, `hidden` omits it. Each `Thinking` row
+shows the thought's line count at its right. A collapsed thought always shows
+its first 5 lines (`THINKING_PREVIEW_LINES`) in place, whatever its length; a
+longer one ends in a `more...` (`THINKING_MORE_LABEL`) control that opens the
+whole thought in place, so a thought of up to 5 lines is never cut short. The
+collapsed `Thinking` row starts open for such a thought and closed for a
+longer one, whose preview therefore starts closed; opening either row shows
+every line. Collapsing a row again (on the row itself, or through
+`messages::collapse_all`) returns the block to the 5-line preview. The same
+applies to a `think` tool call's thought (its
 header line stays) and to an activity group that holds only reasoning, which
 is drawn as its thinking blocks with no row of its own. Whether a row is open is kept per block
 (`messages::block_id`, from the message id and block index) and survives

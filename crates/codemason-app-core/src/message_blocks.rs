@@ -31,7 +31,7 @@ use codemason_agent::message::{Message, MessagePart, Role, ToolCallStatus};
 use codemason_types::sanitize_terminal::sanitize_terminal;
 
 use crate::message_lines::part_lines;
-use crate::message_text::{capitalize_tool_name, is_agent_notice};
+use crate::message_text::{canonical_tool_name, capitalize_tool_name, is_agent_notice};
 use crate::styled::StyledLine;
 
 /// Where a tool call is in its lifecycle.
@@ -426,17 +426,29 @@ fn part_block<S: BuildHasher>(
                 Role::Assistant | Role::Compaction => TranscriptBlock::Markdown(text),
             })
         }
-        MessagePart::ToolCall { tool, state, .. } => Some(TranscriptBlock::Tool {
-            lines: crate::activity::truncate_result_lines(lines()),
-            status_label: format!("{}: {}", capitalize_tool_name(tool), state.status),
-            name: tool.clone(),
-            state: match state.status {
-                ToolCallStatus::Pending | ToolCallStatus::Running => ToolState::Running,
-                ToolCallStatus::Completed => ToolState::Done,
-                ToolCallStatus::Error => ToolState::Failed,
-            },
-            duration_ms: state.duration_ms,
-        }),
+        MessagePart::ToolCall { tool, state, .. } => {
+            // A `think` call's lines are its header followed by the thought,
+            // which the transcript draws as thinking and opens in full from
+            // its `more...` control, so the result preview's cap must not
+            // apply: truncating it here would put the rest of the thought out
+            // of reach of that control. Every other tool keeps the cap.
+            let lines = if canonical_tool_name(tool) == "think" {
+                lines()
+            } else {
+                crate::activity::truncate_result_lines(lines())
+            };
+            Some(TranscriptBlock::Tool {
+                lines,
+                status_label: format!("{}: {}", capitalize_tool_name(tool), state.status),
+                name: tool.clone(),
+                state: match state.status {
+                    ToolCallStatus::Pending | ToolCallStatus::Running => ToolState::Running,
+                    ToolCallStatus::Completed => ToolState::Done,
+                    ToolCallStatus::Error => ToolState::Failed,
+                },
+                duration_ms: state.duration_ms,
+            })
+        }
         MessagePart::Reasoning { .. } => {
             let lines = lines();
             (!lines.is_empty()).then_some(TranscriptBlock::Thinking(lines))

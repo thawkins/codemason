@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use codemason_agent::message::{
     ImageData, Message, MessagePart, Role, ToolCallState, ToolCallStatus,
 };
+use codemason_app_core::activity::RESULT_PREVIEW_MAX_LINES;
 use codemason_app_core::message_blocks::{TranscriptBlock, message_to_blocks};
+use codemason_app_core::styled::StyledLine;
 use serde_json::json;
 
 fn blocks(msg: &Message) -> Vec<TranscriptBlock> {
@@ -217,4 +219,74 @@ fn test_message_blocks_reference_links_resolve_across_code_blocks() {
         split_code_blocks(plain),
         [TranscriptBlock::Markdown(plain.to_string())]
     );
+}
+
+/// A tool block's lines, panicking when the message makes something else.
+fn tool_lines(msg: &Message) -> Vec<String> {
+    let blocks = blocks(msg);
+    let [TranscriptBlock::Tool { lines, .. }] = blocks.as_slice() else {
+        panic!("tool block expected: {blocks:?}");
+    };
+    lines.iter().map(StyledLine::text).collect()
+}
+
+#[test]
+fn test_message_blocks_keep_a_whole_think_thought_past_the_result_cap() {
+    // The transcript draws a `think` call's lines after its header as thinking,
+    // opened in full from its `more...` control, so the result preview's cap
+    // must not cut the thought: only the header plus every thought line.
+    let thought: String = (1..=RESULT_PREVIEW_MAX_LINES + 5)
+        .map(|i| format!("idea {i}\n"))
+        .collect();
+    let msg = Message::new(
+        "s",
+        Role::Assistant,
+        vec![MessagePart::ToolCall {
+            tool: "think".to_string(),
+            call_id: "t1".to_string(),
+            state: Box::new(ToolCallState {
+                status: ToolCallStatus::Completed,
+                input: json!({"thought": thought}),
+                output: Some(json!({"thought": thought})),
+                error: None,
+                duration_ms: Some(1),
+            }),
+        }],
+    );
+    let lines = tool_lines(&msg);
+    assert_eq!(lines.len(), 1 + RESULT_PREVIEW_MAX_LINES + 5, "{lines:?}");
+    assert!(
+        lines.iter().all(|l| !l.contains("more lines")),
+        "no truncation marker: {lines:?}"
+    );
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(format!("  idea {}", RESULT_PREVIEW_MAX_LINES + 5).as_str())
+    );
+}
+
+#[test]
+fn test_message_blocks_still_cap_an_ordinary_tool_result() {
+    // Every other tool keeps the preview's cap, counted in one marker line.
+    let summary: String = (1..=RESULT_PREVIEW_MAX_LINES + 5)
+        .map(|i| format!("row {i}\n"))
+        .collect();
+    let msg = Message::new(
+        "s",
+        Role::Assistant,
+        vec![MessagePart::ToolCall {
+            tool: "agent_complete".to_string(),
+            call_id: "c1".to_string(),
+            state: Box::new(ToolCallState {
+                status: ToolCallStatus::Completed,
+                input: json!({"summary": summary}),
+                output: Some(json!({"summary": summary})),
+                error: None,
+                duration_ms: Some(1),
+            }),
+        }],
+    );
+    let lines = tool_lines(&msg);
+    assert_eq!(lines.len(), 1 + RESULT_PREVIEW_MAX_LINES + 1, "{lines:?}");
+    assert_eq!(lines.last().map(String::as_str), Some("  ... 5 more lines"));
 }

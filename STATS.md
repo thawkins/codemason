@@ -2,6 +2,38 @@
 
 **Version:** 1.0.185
 
+> **A collapsed thought shows a five-line preview (unreleased).** No crate is
+> added or removed. A collapsed thought in the transcript now draws its first 5
+> lines in place instead of holding the whole thought behind a closed `Thinking`
+> row, and a longer one ends in a `more...` control that opens the whole thought
+> in place; collapsing the row again (on the row, or with **Collapse all**)
+> returns it to that preview. `THINKING_AUTO_OPEN_LINES` (3) is replaced by
+> `THINKING_PREVIEW_LINES` (5) and `THINKING_MORE_LABEL`, the `disclosure` row's
+> open state moves into `messages::row_open`/`messages::set_row_open` so the row
+> and the `more...` control agree on it, and `thinking_lines_label` is exported
+> for the row's count. Over `main`: 6 files changed, 200 insertions, 72
+> deletions; 3 thinking tests in `test_activity_rows` replace 1, and 1 is
+> extended. `cargo nextest run -p codemason-gui` runs **820** tests, all passing;
+> `cargo fmt --check`, `cargo clippy -p codemason-gui --all-targets` and the
+> unwrap, silent-error and inline-test guards are clean.
+
+> **A thought past the result cap opens in full (unreleased).** No crate is
+> added or removed. `message_blocks::part_block` applied
+> `activity::truncate_result_lines` to every tool call, so a `think` call's
+> lines reached the transcript as the header, 20 thought lines
+> (`RESULT_PREVIEW_MAX_LINES`) and a `... N more lines` marker, and the rest was
+> out of reach of both `more...` and `/thinking-display show`. Those lines are
+> left uncut for a `think` call (resolved through
+> `message_text::canonical_tool_name`, so a retired spelling is covered too) and
+> every other tool keeps the cap. Over `main`: 9 files changed, 350 insertions,
+> 85 deletions (this fix alone 5 files, 135 insertions, 13 deletions, with 2
+> tests in `test_message_blocks` and 1 in `test_activity_rows`).
+> `cargo nextest run -p codemason-app-core -p codemason-gui` runs **4,430**
+> tests (16 skipped), all passing; each of the 3 new tests was confirmed to fail
+> with the fix removed. `cargo fmt --check`,
+> `cargo clippy -p codemason-app-core -p codemason-gui --all-targets` and the
+> unwrap, silent-error and inline-test guards are clean.
+
 > **Answered question card stays at the call (unreleased).** No crate is added
 > or removed. `App::on_question_requested` sets `SessionView::force_new_message`
 > when a question arrives, so the message carrying the `AskUserQuestion` call
