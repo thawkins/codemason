@@ -9,7 +9,7 @@ use codemason_agent::autofix::WatcherHeartbeat;
 use codemason_agent::project::RemoteKind;
 use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{
-    AutofixMode, AutofixWatcherView, autofix_view, is_watched, request_label,
+    AutofixMode, AutofixWatcherView, NO_PROJECT_LABEL, autofix_view, is_watched, request_label,
 };
 use codemason_storage::{AutofixBinding, AutofixState, SessionRequest};
 
@@ -44,6 +44,8 @@ fn binding(number: u64, forge: RemoteKind) -> AutofixBinding {
         },
         archived: false,
         session_title: format!("Session {number}"),
+        project_id: "project-codemason".to_string(),
+        project_name: "codemason".to_string(),
     }
 }
 
@@ -131,6 +133,184 @@ fn test_autofix_panel_row_reports_its_engagement() {
         "gitlab.example.com/owner/repo - fix/gl",
         "the repo, the branch and no wake-up yet"
     );
+}
+
+#[test]
+fn test_autofix_panel_sections_the_rows_by_project() {
+    // Two requests in one project and one in another: each project gets its
+    // own section, the projects in name order and each section's rows keeping
+    // their watching-first order.
+    let mut second = binding(2, RemoteKind::GitHub);
+    second.project_id = "project-zeta".to_string();
+    second.project_name = "zeta".to_string();
+    let mut third = binding(3, RemoteKind::GitHub);
+    third.project_id = "project-zeta".to_string();
+    third.project_name = "zeta".to_string();
+    let view = autofix_view(
+        vec![paused(third), binding(1, RemoteKind::GitHub), second],
+        None,
+        now(),
+        |_, _| 0,
+    );
+    let sections = view.sections();
+    assert_eq!(sections.len(), 2, "one section per project");
+    assert_eq!(sections[0].project, "codemason");
+    let first: Vec<&str> = sections[0]
+        .rows
+        .iter()
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(first, ["PR #1"]);
+    assert_eq!(sections[1].project, "zeta");
+    let second: Vec<&str> = sections[1]
+        .rows
+        .iter()
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(second, ["PR #2", "PR #3"], "watching first, then paused");
+    // The plain text carries each heading above its own rows.
+    let lines = view.text_lines();
+    assert_eq!(lines[2], "codemason");
+    assert_eq!(lines[5], "zeta");
+    assert_eq!(lines[6], "PR #2 - Fix 2 [on open]");
+}
+
+#[test]
+fn test_autofix_panel_lists_a_projectless_session_under_no_project() {
+    // A session whose project record is gone still has a request: it is
+    // listed under `No project` rather than dropped or given a blank heading.
+    let orphan = AutofixBinding {
+        project_id: String::new(),
+        project_name: String::new(),
+        ..binding(5, RemoteKind::GitHub)
+    };
+    let view = autofix_view(vec![orphan], None, now(), |_, _| 0);
+    assert_eq!(view.rows[0].section(), NO_PROJECT_LABEL);
+    let sections = view.sections();
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0].project, NO_PROJECT_LABEL);
+
+    // A named project sorts before the rows that have none, so the section
+    // without a name is always the last one.
+    let named = AutofixBinding {
+        project_id: "project-alpha".to_string(),
+        project_name: "alpha".to_string(),
+        ..binding(6, RemoteKind::GitHub)
+    };
+    let nameless = AutofixBinding {
+        project_id: String::new(),
+        project_name: String::new(),
+        ..binding(7, RemoteKind::GitHub)
+    };
+    let view = autofix_view(vec![nameless, named], None, now(), |_, _| 0);
+    let projects: Vec<&str> = view.sections().iter().map(|s| s.project).collect();
+    assert_eq!(projects, ["alpha", NO_PROJECT_LABEL]);
+}
+
+#[test]
+fn test_autofix_panel_keeps_same_named_projects_apart() {
+    // Two projects can share a display name (`/work/app` and `/other/app`), so
+    // the section is decided by the project id: one heading each, a count each.
+    let here = AutofixBinding {
+        project_id: "project-app-here".to_string(),
+        project_name: "app".to_string(),
+        ..binding(8, RemoteKind::GitHub)
+    };
+    let there = AutofixBinding {
+        project_id: "project-app-there".to_string(),
+        project_name: "app".to_string(),
+        ..binding(9, RemoteKind::GitHub)
+    };
+    let view = autofix_view(vec![there, here], None, now(), |_, _| 0);
+    let sections = view.sections();
+    assert_eq!(sections.len(), 2, "two projects, not one merged section");
+    assert_eq!(sections[0].project, "app");
+    assert_eq!(sections[1].project, "app");
+    assert_ne!(
+        sections[0].key, sections[1].key,
+        "the headings are told apart by id"
+    );
+    assert_eq!(sections[0].rows.len(), 1);
+    assert_eq!(sections[1].rows.len(), 1);
+}
+
+#[test]
+fn test_autofix_panel_keeps_a_project_named_no_project_apart() {
+    // A real project may be called `No project`; the rows whose session has no
+    // project still get their own last section, not merged into it.
+    let real = AutofixBinding {
+        project_id: "project-literally-called-no-project".to_string(),
+        project_name: NO_PROJECT_LABEL.to_string(),
+        ..binding(10, RemoteKind::GitHub)
+    };
+    let orphan = AutofixBinding {
+        project_id: String::new(),
+        project_name: String::new(),
+        ..binding(11, RemoteKind::GitHub)
+    };
+    let view = autofix_view(vec![orphan, real], None, now(), |_, _| 0);
+    let sections = view.sections();
+    assert_eq!(sections.len(), 2, "the names collide, the keys do not");
+    assert_eq!(sections[0].key, Some("project-literally-called-no-project"));
+    assert_eq!(
+        sections[1].key, None,
+        "the orphaned rows have no project id"
+    );
+    assert_eq!(sections[0].rows[0].label, "PR #10");
+    assert_eq!(sections[1].rows[0].label, "PR #11");
+}
+
+#[test]
+fn test_autofix_panel_groups_by_key_whatever_the_row_order() {
+    // `AutofixPanelView::rows` is public, so a caller can hand over rows the
+    // builder did not order. A section is decided by the project id, not by
+    // which rows happen to sit next to each other, so one project split into
+    // two non-adjacent stretches is still one section - the same merge Copilot
+    // reported would otherwise come back by the side door.
+    let first = AutofixBinding {
+        project_id: "project-a".to_string(),
+        project_name: "app".to_string(),
+        ..binding(20, RemoteKind::GitHub)
+    };
+    let other = AutofixBinding {
+        project_id: "project-b".to_string(),
+        project_name: "app".to_string(),
+        ..binding(21, RemoteKind::GitHub)
+    };
+    let second = AutofixBinding {
+        project_id: "project-a".to_string(),
+        project_name: "app".to_string(),
+        ..binding(22, RemoteKind::GitHub)
+    };
+    let mut view = autofix_view(vec![first, other, second], None, now(), |_, _| 0);
+    // Built order is `20, 22, 21` (name, then id, then label); interleave the
+    // two projects into `20, 21, 22` so no project's rows are contiguous.
+    let mut rows = std::mem::take(&mut view.rows);
+    let position = |rows: &[codemason_app_core::autofix_panel::AutofixRow], label: &str| {
+        rows.iter()
+            .position(|row| row.label == label)
+            .expect("the row is listed")
+    };
+    let middle = rows.remove(position(&rows, "PR #21"));
+    let last = rows.remove(position(&rows, "PR #22"));
+    rows.insert(1, middle);
+    rows.push(last);
+    view.rows = rows;
+
+    let sections = view.sections();
+    assert_eq!(
+        sections.len(),
+        2,
+        "one project, one section, whatever the order"
+    );
+    assert_eq!(sections[0].key, Some("project-a"));
+    assert_eq!(
+        sections[0].rows.len(),
+        2,
+        "both of project-a's rows together"
+    );
+    assert_eq!(sections[1].key, Some("project-b"));
+    assert_eq!(sections[1].rows.len(), 1);
 }
 
 #[test]

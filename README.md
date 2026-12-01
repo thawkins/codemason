@@ -220,8 +220,10 @@ per-project state lives in `.codemason/`. Start with
   sessions sidebar, `Alt+C`: what the next request sends to the model, as a
   stacked usage bar and one row per partition that opens to list its tools,
   skills, memories and messages), the Auto-fix panel (a pinned tab beside the
-  sessions sidebar, `Alt+X`: every PR/MR Auto-fix watches, with its mode,
-  repository, branch, last wake-up and attempt counts, plus the watcher's own
+  sessions sidebar, `Alt+X`: every PR/MR Auto-fix watches, sectioned by the
+  project its session belongs to and headed by that project's name and count,
+  with each request's mode, repository, branch, last wake-up and attempt
+  counts - a click opens the request in the browser - plus the watcher's own
   state and any poll problems), agents and teams. Each left-column tab title
   carries what its pane holds, in parentheses: `Context (42%)` (the share of
   the context window the last request used), `Auto-fix (2)` (the requests
@@ -363,8 +365,14 @@ per-project state lives in `.codemason/`. Start with
   A session bound
   to a GitHub pull request or GitLab merge request (including GitHub
   Enterprise and self-managed GitLab) can run Auto-fix: it is woken when CI
-  fails, the branch conflicts, or a reviewer comments, and pauses after a
-  set number of tries (`/autofix`). Project headings and multi-selections
+  fails (a GitHub workflow that never started a job counts, read from the
+  check suite), the branch
+  conflicts, or a reviewer comments - an inline review comment, a review
+  body, an empty `Changes requested` review, a pull request conversation
+  comment, or a GitLab merge request note - and pauses after a set number
+  of tries (`/autofix`). A request the agent creates is watched from the
+  start (`vcs.autofix.default_on: false` binds it unwatched). Project
+  headings and multi-selections
   (`v` or `Ctrl`+click) have their own menus; a project's `Properties` sets
   its description, the execution backend its new sessions use and their
   model, each falling back to the global setting. Each session row shows

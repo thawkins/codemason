@@ -11,9 +11,14 @@
 //!
 //! - a header with the watcher's state, its last poll and its cadence;
 //! - a count line: how many requests are watched and how many are paused;
+//! - one section per project ([`codemason_app_core::autofix_panel::AutofixSection`]),
+//!   headed by the project's name and how many requests it holds;
 //! - one row per request Auto-fix is engaged with, with a state swatch
 //!   (running, paused, or archived) and its Auto-fix mode, its repository and
-//!   branch, the last wake-up and the wake-up counts;
+//!   branch, the last wake-up and the wake-up counts. A row is a
+//!   [`crate::material::list::dense_link`]: a click opens the request's page in
+//!   the browser through `App::open_url`, the same way the sessions sidebar's
+//!   request list opens one;
 //! - the watcher's poll problems, when its last poll had any.
 //!
 //! With nothing watched it says what will fill the panel ([`EMPTY_TEXT`],
@@ -22,11 +27,11 @@
 //! Dependencies: `codemason-app-core` and `egui`.
 
 use codemason_app_core::app::App;
-use codemason_app_core::autofix_panel::AutofixMode;
+use codemason_app_core::autofix_panel::{AutofixMode, AutofixRow};
 use egui::{Color32, RichText, Role};
 
 use super::rows::label_panel;
-use crate::material::list::{DENSE_HEIGHT, Disclosure, dense_item};
+use crate::material::list::{DENSE_HEIGHT, Disclosure, dense_item, dense_link};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
@@ -130,11 +135,20 @@ fn problems(ui: &mut egui::Ui, app: &App, palette: &Palette) {
     }
 }
 
-/// Draw one watched request.
-fn row(ui: &mut egui::Ui, app: &App, index: usize, palette: &Palette) {
-    let Some(request) = app.autofix_panel.rows.get(index) else {
-        return;
-    };
+/// Draw one project's heading: the project's name and how many requests are
+/// listed under it, above that section's rows.
+fn section_heading(ui: &mut egui::Ui, project: &str, count: usize, palette: &Palette) {
+    ui.label(
+        RichText::new(format!("{project} ({count})"))
+            .size(text_size::BODY)
+            .strong()
+            .color(rgb(palette.m3.on_surface)),
+    );
+}
+
+/// Draw one watched request, returning its response so the caller can open
+/// it when it is clicked.
+fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> egui::Response {
     let swatch = row_colour(
         request.watched,
         request.mode == AutofixMode::Paused,
@@ -142,11 +156,10 @@ fn row(ui: &mut egui::Ui, app: &App, index: usize, palette: &Palette) {
         palette,
     );
     let attempts = request.attempts_text();
-    dense_item(
+    let response = dense_link(
         ui,
         palette,
         0.0,
-        Disclosure::None,
         Some(swatch),
         &request.headline(),
         &[request.mode.label(), &attempts],
@@ -156,6 +169,7 @@ fn row(ui: &mut egui::Ui, app: &App, index: usize, palette: &Palette) {
             .size(text_size::SMALL)
             .color(rgb(palette.m3.on_surface_variant)),
     );
+    response
 }
 
 /// Draw the Auto-fix panel into `ui`.
@@ -182,6 +196,7 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     if moved {
         area = area.vertical_scroll_offset(f32::from(offset) * DENSE_HEIGHT);
     }
+    let mut to_open: Option<String> = None;
     let output = area.show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = space::XS / 2.0;
         egui::Frame::new()
@@ -203,9 +218,18 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                     );
                     return;
                 }
-                let count = app.autofix_panel.rows.len();
-                for index in 0..count {
-                    row(ui, app, index, palette);
+                // The rows are sectioned by project, so a session's request
+                // sits with the other requests of the same checkout.
+                for (index, section) in app.autofix_panel.sections().into_iter().enumerate() {
+                    if index > 0 {
+                        ui.add_space(space::SM);
+                    }
+                    section_heading(ui, section.project, section.rows.len(), palette);
+                    for request in &section.rows {
+                        if row(ui, request, palette).clicked() {
+                            to_open = Some(request.url.clone());
+                        }
+                    }
                 }
             });
     });
@@ -216,4 +240,11 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         Role::List,
         AUTOFIX_LABEL,
     );
+    // Opening the request is a side effect of the frame, so it runs after the
+    // panel is drawn: a browser launch cannot cut the drawing short.
+    if let Some(url) = to_open
+        && let Err(e) = app.open_url(&url)
+    {
+        app.status = e;
+    }
 }

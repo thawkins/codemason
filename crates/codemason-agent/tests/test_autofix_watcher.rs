@@ -142,6 +142,12 @@ async fn github_pull(
     .await;
     get(
         server,
+        &format!("/repos/acme/app/commits/{sha}/check-suites"),
+        json!({ "check_suites": [] }),
+    )
+    .await;
+    get(
+        server,
         &format!("/repos/acme/app/commits/{sha}/statuses"),
         json!([]),
     )
@@ -149,6 +155,7 @@ async fn github_pull(
     get(server, "/user", json!({ "login": "bot" })).await;
     get(server, "/repos/acme/app/pulls/7/comments", comments).await;
     get(server, "/repos/acme/app/pulls/7/reviews", json!([])).await;
+    get(server, "/repos/acme/app/issues/7/comments", json!([])).await;
     graphql(server, review_threads(&[])).await;
 }
 
@@ -324,6 +331,12 @@ async fn test_autofix_watcher_github_resolved_thread_does_not_wake() {
     .await;
     get(
         &server,
+        &format!("/repos/acme/app/commits/{SHA_A}/check-suites"),
+        json!({ "check_suites": [] }),
+    )
+    .await;
+    get(
+        &server,
         &format!("/repos/acme/app/commits/{SHA_A}/statuses"),
         json!([]),
     )
@@ -341,6 +354,7 @@ async fn test_autofix_watcher_github_resolved_thread_does_not_wake() {
     )
     .await;
     get(&server, "/repos/acme/app/pulls/7/reviews", json!([])).await;
+    get(&server, "/repos/acme/app/issues/7/comments", json!([])).await;
     graphql(&server, review_threads(&[("PRRT_1", &["PRRC_done"])])).await;
 
     let fired = triggers(&watcher.tick().await);
@@ -442,7 +456,14 @@ async fn test_autofix_watcher_gitlab_pipeline_conflict_and_notes() {
         review.contains("carol on `src/main.rs:4`"),
         "a note on page 2 is read: {review}"
     );
-    assert!(!review.contains("Already done.") && !review.contains("Nice."));
+    assert!(
+        !review.contains("Already done."),
+        "a resolved note is answered and must not wake the session: {review}"
+    );
+    assert!(
+        review.contains("dave") && review.contains("Nice."),
+        "an MR comment that is not resolvable is still a note to act on: {review}"
+    );
     assert_eq!(
         watcher.tick().await.len(),
         0,
@@ -642,4 +663,174 @@ async fn test_autofix_watcher_on_resumes_a_paused_binding() {
         "the item that paused it is sent"
     );
     assert_eq!(watcher.tick().await.len(), 0, "and only once");
+}
+
+/// A GitHub pull request with nothing failing, plus the given review bodies,
+/// issue (conversation) comments and check **suite** conclusions.
+///
+/// The last parameter is a list of suites, not check runs: a workflow that
+/// fails to start produces no check run at all, so `startup_failure` is only
+/// ever a suite conclusion (see `github_startup_failure_counts_as_ci`).
+async fn github_pull_with(
+    server: &MockServer,
+    reviews: Value,
+    conversation: Value,
+    suites: &[(&str, &str)],
+) {
+    server.reset().await;
+    get(
+        server,
+        "/repos/acme/app/pulls/7",
+        json!({
+            "number": 7, "state": "open", "title": "Fix", "merged_at": null,
+            "html_url": "https://github.com/acme/app/pull/7",
+            "head": { "ref": "fix", "sha": SHA_A, "repo": { "full_name": "acme/app" } },
+            "base": { "ref": "main" },
+            "mergeable": true, "mergeable_state": "clean"
+        }),
+    )
+    .await;
+    get(
+        server,
+        &format!("/repos/acme/app/commits/{SHA_A}/check-runs"),
+        json!({ "check_runs": [] }),
+    )
+    .await;
+    let suites: Vec<Value> = suites
+        .iter()
+        .enumerate()
+        .map(|(i, (app, conclusion))| {
+            json!({
+                "id": 900 + i, "status": "completed", "conclusion": conclusion,
+                "app": { "slug": "github-actions", "name": app }
+            })
+        })
+        .collect();
+    get(
+        server,
+        &format!("/repos/acme/app/commits/{SHA_A}/check-suites"),
+        json!({ "check_suites": suites }),
+    )
+    .await;
+    get(
+        server,
+        &format!("/repos/acme/app/commits/{SHA_A}/statuses"),
+        json!([]),
+    )
+    .await;
+    get(server, "/user", json!({ "login": "bot" })).await;
+    get(server, "/repos/acme/app/pulls/7/comments", json!([])).await;
+    get(server, "/repos/acme/app/pulls/7/reviews", reviews).await;
+    get(server, "/repos/acme/app/issues/7/comments", conversation).await;
+    graphql(server, review_threads(&[])).await;
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_conversation_comment_wakes() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    github_pull_with(
+        &server,
+        json!([]),
+        json!([
+            { "id": 601, "user": { "login": "alice" },
+              "body": "Please also cover the empty-input case." },
+            { "id": 602, "user": { "login": "bot" }, "body": "On it." }
+        ]),
+        &[],
+    )
+    .await;
+
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_eq!(fired[0].0, "review");
+    assert!(
+        fired[0]
+            .2
+            .contains("Please also cover the empty-input case."),
+        "a PR conversation comment wakes the session: {}",
+        fired[0].2
+    );
+    assert!(
+        !fired[0].2.contains("On it."),
+        "the token's own conversation comment is left out: {}",
+        fired[0].2
+    );
+    assert!(
+        fired[0].2.contains("never resolve review threads"),
+        "the prompt keeps its guard rails: {}",
+        fired[0].2
+    );
+    assert_eq!(watcher.tick().await.len(), 0, "each comment wakes once");
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_changes_requested_without_body_wakes() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    github_pull_with(
+        &server,
+        json!([
+            // "Request changes" with the box left blank: no body, still a
+            // request the session must act on.
+            { "id": 701, "state": "CHANGES_REQUESTED", "user": { "login": "alice" },
+              "body": "" },
+            // A plain comment review with no body carries nothing to act on.
+            { "id": 702, "state": "COMMENTED", "user": { "login": "bob" }, "body": "" }
+        ]),
+        json!([]),
+        &[],
+    )
+    .await;
+
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert!(
+        fired[0].2.contains("alice requested changes"),
+        "an empty CHANGES_REQUESTED review still wakes the session: {}",
+        fired[0].2
+    );
+    assert!(
+        !fired[0].2.contains("bob"),
+        "an empty COMMENTED review carries nothing: {}",
+        fired[0].2
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_startup_failure_counts_as_ci() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    github_pull_with(
+        &server,
+        json!([]),
+        json!([]),
+        // A workflow that never started a job, one that succeeded, and one
+        // waiting on a human. The first is a check *suite* conclusion: a
+        // startup failure produces no check run at all.
+        &[
+            ("github-actions", "startup_failure"),
+            ("codeql", "success"),
+            ("github-actions", "action_required"),
+        ],
+    )
+    .await;
+
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_eq!(fired[0].0, "ci");
+    assert!(
+        fired[0].2.contains("failed to start"),
+        "a startup failure is CI the session can fix: {}",
+        fired[0].2
+    );
+    assert!(
+        !fired[0].2.contains("codeql"),
+        "a suite that concluded successfully is not CI: {}",
+        fired[0].2
+    );
+    assert_eq!(watcher.tick().await.len(), 0, "a suite wakes once");
 }
