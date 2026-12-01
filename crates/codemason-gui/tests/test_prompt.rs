@@ -446,6 +446,39 @@ fn test_queue_entry_delete_button_removes_only_that_entry() {
 }
 
 #[test]
+fn test_queue_entry_delete_button_sits_before_its_own_entry() {
+    let (_rt, mut harness) = rig(|app| {
+        busy_with_provider(app);
+        for text in ["first queued", "second queued"] {
+            app.session.input_queue.push_back(QueuedInput {
+                text: text.to_string(),
+                image_paths: Vec::new(),
+            });
+        }
+    });
+    harness.run();
+
+    // Each button leads its own entry: it starts at the row's left edge and
+    // the entry's text follows it, so the button is never mistaken for the
+    // next row's.
+    let first = harness.get_by_label_contains("first queued").rect();
+    let second = harness.get_by_label_contains("second queued").rect();
+    for (index, text_rect) in [(0, first), (1, second)] {
+        let button = harness.get_by_label(&delete_entry_label(index)).rect();
+        assert!(
+            button.right() <= text_rect.left() + 0.5,
+            "button {} ends left of its entry's text: {button:?} vs {text_rect:?}",
+            index + 1
+        );
+        assert!(
+            text_rect.y_range().contains(button.center().y),
+            "button {} is on its own entry's row",
+            index + 1
+        );
+    }
+}
+
+#[test]
 fn test_queue_entry_delete_button_disappears_with_the_last_entry() {
     let (_rt, mut harness) = rig(|app| {
         busy_with_provider(app);

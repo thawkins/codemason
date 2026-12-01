@@ -87,7 +87,7 @@ pub fn queue_ui(ui: &mut egui::Ui, app: &mut App) {
 /// The queued prompts, oldest first. While the menu's `Show` panel is open
 /// its highlighted entry is marked.
 ///
-/// Each row carries a delete button at its right end, which removes that one
+/// Each row carries a delete button before its text, which removes that one
 /// entry through [`App::queue_remove_entry`]; the click is acted on after the
 /// list is drawn, so the queue is not mutated while it is being read.
 fn queue_list(ui: &mut egui::Ui, app: &mut App) {
@@ -124,33 +124,30 @@ fn queue_list(ui: &mut egui::Ui, app: &mut App) {
     }
 }
 
-/// Draw one queued entry's row: its `text`, truncated at the pane's edge, and
-/// its delete button at the row's right end.
+/// Draw one queued entry's row: its delete button first, so it reads as part of
+/// that entry rather than of the next one, then its `text`, truncated at the
+/// pane's edge.
 ///
-/// The row is laid out from the right, so the button takes its width first and
-/// the label is what gives way in a narrow pane.
+/// The button is drawn first, so it keeps its place at the row's start and the
+/// label is what gives way in a narrow pane.
 ///
 /// # Returns
 ///
 /// Whether the row's delete button was clicked.
 fn queue_entry_row(ui: &mut egui::Ui, palette: &Palette, text: &str, index: usize) -> bool {
-    let (_, clicked) = egui::Sides::new().shrink_left().truncate().show(
-        ui,
-        |ui| {
-            ui.label(text);
-        },
-        |ui| {
-            icon_button_inline(
-                ui,
-                palette,
-                IconButtonKind::Standard,
-                Icon::Cross,
-                &delete_entry_label(index),
-                None,
-            )
-            .clicked()
-        },
-    );
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        clicked = icon_button_inline(
+            ui,
+            palette,
+            IconButtonKind::Standard,
+            Icon::Cross,
+            &delete_entry_label(index),
+            None,
+        )
+        .clicked();
+        ui.add(egui::Label::new(text).truncate());
+    });
     clicked
 }
 
