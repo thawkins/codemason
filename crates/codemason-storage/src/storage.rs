@@ -2330,8 +2330,16 @@ impl Storage {
     /// ```
     pub fn set_session_request(&self, request: &SessionRequest) -> Result<()> {
         let mut conn = lock_conn!(self)?;
-        // The binding and its history row are written together.
-        let tx = conn.transaction()?;
+        // The binding and its history row are written together. IMMEDIATE, not
+        // the default DEFERRED: the decision below is a read (`previous`) that
+        // the writes then act on, and a deferred transaction upgrades its read
+        // snapshot on the first write. If another process bound this session
+        // in between, that upgrade fails with `SQLITE_BUSY_SNAPSHOT`, which
+        // `busy_timeout` cannot wait out because retrying the upgrade can never
+        // succeed without a fresh snapshot. Taking the write lock up front
+        // serialises the two binds instead, so the loser waits and then sees
+        // the winner's binding rather than failing.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         // Is this a rebind to a *different* request? The dedup history and the
         // attempt streak describe one binding, not one session, so they are
         // dropped when the binding changes: without that, a session rebound

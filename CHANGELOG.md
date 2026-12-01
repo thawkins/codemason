@@ -44,7 +44,16 @@
   does removing the binding: unbinding is the other way a binding ends, so
   leaving its rows behind let a session unbound and then bound to the second
   instance carry the first one's `note:501` into it. Re-binding the request
-  already bound keeps them.
+  already bound keeps them. (3) That rebind reset is decided from a read
+  (`previous` in `set_session_request`), and the transaction was DEFERRED, so
+  the decision's read snapshot and the writes that act on it could disagree:
+  if another codemason process bound the same session in between, the upgrade
+  to a write failed with `SQLITE_BUSY_SNAPSHOT`, which `busy_timeout` cannot
+  wait out because no retry of the upgrade can succeed without a fresh
+  snapshot. The bind now takes the write lock up front with `BEGIN IMMEDIATE`,
+  the same way `record_autofix_wakeup` already did, so two racing binds
+  serialise: the loser waits out `busy_timeout` and then sees the winner's
+  binding instead of failing.
 - Fixed: `memory_forget` prompted when cross-project deletion was enabled. It was auto-approved only while `memory.cross_project.enabled` was `false`, so an operator who opted into sharing put a 120-second interactive prompt in front of every delete - whose timeout counts as denial, silently discarding the request. All three structured-memory tools are now hardwired auto-approved unconditionally (`session::permissions::MEMORY_TOOLS`), because they touch codemason's own SQLite store and never the user's working tree; the deleting one stays safe because its reach is bounded by the tool itself rather than by the prompt (see the two-grant rule below). The `codemason_config::memory` process-wide flag, its `sync_runtime_flags` wiring and the per-dispatch sync are deleted with it.
 - Fixed: Auto-fix missed changes that should have woken the session.
   `codemason_agent::autofix` read only inline review comments and review
