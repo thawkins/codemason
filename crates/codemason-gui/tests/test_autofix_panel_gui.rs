@@ -193,11 +193,73 @@ fn test_autofix_panel_entry_second_line_describes_the_link_without_repeating_it(
     );
     assert!(
         !description.contains("waiting on you"),
-        "the supporting line does not repeat the Auto-fix mode: {description}"
+        "a request Auto-fix runs is not waiting on anyone: {description}"
     );
     assert!(
         label.contains("PR #1 - Fix 1"),
         "the name is the first line"
+    );
+}
+
+#[test]
+fn test_autofix_panel_supporting_line_is_painted_not_a_second_announcement() {
+    // The supporting line's words are the link's description. Painting it as
+    // a label as well would put the same text in the accessibility tree twice,
+    // and browse navigation would read every request's details out a second
+    // time after the link.
+    let rig = rig();
+    assert_eq!(
+        rig.harness
+            .query_all_by_label_contains("github.com/acme/app - fix/1")
+            .count(),
+        0,
+        "the details are announced once, as the link's description"
+    );
+}
+
+#[test]
+fn test_autofix_panel_paused_entry_keeps_the_mode_in_its_column() {
+    // `paused` sits in the row's one fixed-width trailing column, which every
+    // other row shares. Spelling out what it means there - `paused (waiting on
+    // you)` - made the value wider than the column and painted it straight
+    // under a long title, so the mode column carries the word alone and the
+    // explanation leads the supporting line, which has the pane's width.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let alpha = checkout("paused-alpha");
+    bind_all(
+        &app.storage,
+        &[(
+            "s-paused".to_string(),
+            alpha,
+            request("s-paused", "acme/app", 7),
+        )],
+    );
+    // Paused after too many tries: waiting on the reader, not doing anything.
+    app.storage
+        .set_autofix_paused("s-paused", true)
+        .expect("pause the request");
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    let row = rig.harness.get_by_label_contains("PR #7 - Fix 7");
+    let label = row.accesskit_node().label().unwrap_or_default();
+    let description = row.accesskit_node().description().unwrap_or_default();
+    assert!(
+        label.contains("paused"),
+        "the column says the mode: {label}"
+    );
+    assert!(
+        !label.contains("waiting on you"),
+        "the column holds the mode alone, never an explanation: {label}"
+    );
+    assert!(
+        description.starts_with("waiting on you"),
+        "the explanation leads the supporting line: {description}"
     );
 }
 

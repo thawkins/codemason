@@ -37,6 +37,7 @@ use codemason_app_core::autofix_panel::{AutofixMode, AutofixRow, AutofixWatcherV
 use egui::{Align, Color32, Label, Layout, RichText, Role};
 
 use super::rows::label_panel;
+use crate::material::elided_galley;
 use crate::material::list::{DENSE_HEIGHT, Disclosure, HEADLINE_INDENT, dense_item, dense_link};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
@@ -260,9 +261,16 @@ fn section_heading(ui: &mut egui::Ui, project: &str, count: usize, palette: &Pal
     );
 }
 
-/// The facts about one request worth a second line, in reading order: where
-/// it is, the state it is in once it is no longer open, what woke it last and
-/// its wake-up counts.
+/// The facts about one request worth a second line, in reading order: whether
+/// it is waiting on the reader, where it is, the state it is in once it is no
+/// longer open, what woke it last and its wake-up counts.
+///
+/// What a paused mode *means* belongs here rather than in the row's mode
+/// column: that column is a fixed [`crate::material::list::DENSE_COLUMN`]
+/// shared with every other row, so an explanation in it would be cramped
+/// against a long title or cut away entirely. The line has the pane's whole
+/// width and is cut from the right, so the first fact listed is the one that
+/// always survives.
 ///
 /// # Arguments
 ///
@@ -271,10 +279,14 @@ fn section_heading(ui: &mut egui::Ui, project: &str, count: usize, palette: &Pal
 /// # Returns
 ///
 /// The parts, e.g. `["github.com/acme/app - fix/1", "merged", "CI failed",
-/// "ci 2"]`. Where the request lives is always one part, so the line is never
-/// empty.
+/// "ci 2"]`, led by `"waiting on you"` for a paused request. Where the request
+/// lives is always one part, so the line is never empty.
 fn facts(request: &AutofixRow) -> Vec<String> {
-    let mut parts = vec![format!("{} - {}", request.repo, request.branch)];
+    let mut parts = Vec::new();
+    if request.mode == AutofixMode::Paused {
+        parts.push("waiting on you".to_string());
+    }
+    parts.push(format!("{} - {}", request.repo, request.branch));
     if request.state != "open" && !request.state.is_empty() {
         parts.push(request.state.clone());
     }
@@ -305,21 +317,17 @@ fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> egui::Resp
         request.archived,
         palette,
     );
-    // A paused request is waiting on the reader rather than doing anything
-    // on its own, so its mode says so where the mode sits.
-    let mode = request.mode.label();
-    let mode = if request.mode == AutofixMode::Paused {
-        format!("{mode} (waiting on you)")
-    } else {
-        mode.to_string()
-    };
+    // The mode column is one fixed-width column shared with every other row,
+    // so it carries the mode's own word and nothing else: `paused (waiting on
+    // you)` would be wider than the column and run under a long title. What
+    // the mode means is the first of the [`facts`] below.
     let response = dense_link(
         ui,
         palette,
         0.0,
         Some(swatch),
         &request.headline(),
-        &[&mode],
+        &[request.mode.label()],
     );
     let facts = facts(request);
     let details = facts.join("  -  ");
@@ -329,17 +337,54 @@ fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> egui::Resp
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_description(details.clone());
     });
-    ui.horizontal(|ui| {
-        ui.add_space(HEADLINE_INDENT);
-        ui.add(
-            Label::new(
-                RichText::new(&details)
-                    .size(text_size::SMALL)
-                    .color(rgb(palette.m3.on_surface_variant)),
-            )
-            .truncate(),
-        );
-    });
+    supporting(ui, palette, &details);
+    response
+}
+
+/// Paint an entry's supporting line under its link: `details` in the caption
+/// size, indented to the headline's column and cut with an ellipsis at the
+/// pane's edge.
+///
+/// The line is painted, not added as a label. Its words are already the
+/// link's description, so a label would put the same text in the accessibility
+/// tree a second time and browse navigation would announce it again;
+/// [`crate::material::list::list_item_with`] paints its own supporting line for
+/// the same reason. Nothing is lost to a screen reader, and hovering a cut
+/// line still shows it whole.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the line takes the pane's width.
+/// * `palette` - the colours.
+/// * `details` - what the line says.
+///
+/// # Returns
+///
+/// The line's response; it is inert, and carries the full text as hover text
+/// when the line was cut.
+fn supporting(ui: &mut egui::Ui, palette: &Palette, details: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::Vec2::new(ui.available_width(), DENSE_HEIGHT),
+        egui::Sense::hover(),
+    );
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let colour = rgb(palette.m3.on_surface_variant);
+    let left = rect.left() + HEADLINE_INDENT;
+    let galley = elided_galley(
+        ui,
+        details,
+        egui::FontId::proportional(text_size::SMALL),
+        colour,
+        (rect.right() - left).max(0.0),
+    );
+    let cut = galley.elided;
+    let pos = egui::pos2(left, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(pos, galley, colour);
+    if cut {
+        return response.on_hover_text(details);
+    }
     response
 }
 
