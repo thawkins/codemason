@@ -90,6 +90,8 @@ pub fn permission_bits_enforced() -> bool {
 mod test_activity_rows;
 #[path = "test_app_id.rs"]
 mod test_app_id;
+#[path = "test_autofix_panel_gui.rs"]
+mod test_autofix_panel_gui;
 #[path = "test_bridge.rs"]
 mod test_bridge;
 #[path = "test_clipboard.rs"]

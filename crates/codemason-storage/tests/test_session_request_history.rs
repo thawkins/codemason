@@ -425,3 +425,61 @@ fn test_session_request_history_migrates_a_v14_database() {
         .expect("write");
     assert_eq!(storage.request_problems().expect("read").len(), 1);
 }
+
+#[test]
+fn test_session_request_history_bindings_read_the_sessions_project() {
+    // The Auto-fix panel sections its rows by project, so every binding
+    // carries the name of the project its session belongs to.
+    let alpha = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/codemason-storage-request-project")
+        .join("alpha");
+    let beta = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/codemason-storage-request-project")
+        .join("beta");
+    for dir in [&alpha, &beta] {
+        std::fs::create_dir_all(dir.join(".git")).expect("create checkout");
+    }
+    let storage = Storage::open_in_memory().expect("storage");
+    storage
+        .create_session("a", &alpha.display().to_string())
+        .expect("a");
+    storage
+        .create_session("b", &beta.display().to_string())
+        .expect("b");
+    storage
+        .set_session_request(&request("a", 1, "open"))
+        .expect("a's request");
+    storage
+        .set_session_request(&request("b", 2, "open"))
+        .expect("b's request");
+
+    let bindings = storage.autofix_bindings().expect("bindings");
+    assert_eq!(bindings.len(), 2);
+    // Ordered by session id, so `a` comes first.
+    assert_eq!(bindings[0].request.session_id, "a");
+    assert_eq!(bindings[0].project_name, "alpha");
+    assert_eq!(bindings[1].project_name, "beta");
+}
+
+#[test]
+fn test_session_request_history_binding_without_a_session_has_no_project() {
+    // A binding whose session row is gone (archived and pruned) still reads:
+    // it lists, with no project rather than a missing row.
+    let storage = Storage::open_in_memory().expect("storage");
+    let guard = storage.conn_lock_for_test().expect("lock");
+    guard
+        .execute_batch(
+            "INSERT INTO session_requests \
+             (session_id, forge, host, repo, number, title, web_url, head_branch, state, \
+              updated_at) \
+             VALUES ('gone', 'github', 'github.com', 'acme/app', 4, 'Fix', \
+              'https://github.com/acme/app/pull/4', 'b4', 'open', '2026-05-05T10:00:00Z');",
+        )
+        .expect("insert an orphan binding");
+    drop(guard);
+
+    let bindings = storage.autofix_bindings().expect("bindings");
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].project_name, "");
+    assert_eq!(bindings[0].session_title, "");
+}

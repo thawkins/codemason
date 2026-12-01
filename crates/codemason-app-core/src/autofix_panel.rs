@@ -25,6 +25,9 @@ use codemason_storage::AutofixBinding;
 /// The attempt kinds the watcher counts, in reporting order.
 pub const ATTEMPT_KINDS: [&str; 3] = ["ci", "conflict", "review"];
 
+/// The section a request whose session has no project is listed under.
+pub const NO_PROJECT_LABEL: &str = "No project";
+
 /// How Auto-fix treats a bound request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AutofixMode {
@@ -217,6 +220,8 @@ pub struct AutofixRow {
     pub session_id: String,
     /// The bound session's title; empty when untitled.
     pub session_title: String,
+    /// The project the bound session belongs to; empty when it has none.
+    pub project: String,
     /// `PR #12` / `MR !5`.
     pub label: String,
     /// The request's title when last seen.
@@ -242,6 +247,21 @@ pub struct AutofixRow {
 }
 
 impl AutofixRow {
+    /// The section heading this row is listed under: its project, or
+    /// [`NO_PROJECT_LABEL`] when its session belongs to none.
+    ///
+    /// # Returns
+    ///
+    /// The project name.
+    #[must_use]
+    pub fn section(&self) -> &str {
+        if self.project.is_empty() {
+            NO_PROJECT_LABEL
+        } else {
+            &self.project
+        }
+    }
+
     /// The row's headline: the request label and its title.
     ///
     /// # Returns
@@ -326,28 +346,66 @@ impl AutofixPanelView {
     ///
     /// # Returns
     ///
-    /// One line per header line and per row.
+    /// The header lines, then one line per section heading and per row.
     #[must_use]
     pub fn text_lines(&self) -> Vec<String> {
         let mut lines = vec![self.watcher.summary(), self.counts()];
         for problem in &self.watcher.problems {
             lines.push(format!("problem: {problem}"));
         }
-        for row in &self.rows {
-            lines.push(format!(
-                "{} [{} {}]",
-                row.headline(),
-                row.mode.label(),
-                row.state
-            ));
-            lines.push(row.details());
-            let attempts = row.attempts_text();
-            if !attempts.is_empty() {
-                lines.push(attempts);
+        for section in self.sections() {
+            lines.push(section.project.to_string());
+            for row in &section.rows {
+                lines.push(format!(
+                    "{} [{} {}]",
+                    row.headline(),
+                    row.mode.label(),
+                    row.state
+                ));
+                lines.push(row.details());
+                let attempts = row.attempts_text();
+                if !attempts.is_empty() {
+                    lines.push(attempts);
+                }
             }
         }
         lines
     }
+
+    /// The rows grouped into one section per project, in draw order.
+    ///
+    /// [`AutofixRow::project`] is the section a row belongs to; rows are
+    /// already ordered by project, so the groups come out in name order and
+    /// each group keeps the row order (watching first).
+    ///
+    /// # Returns
+    ///
+    /// One [`AutofixSection`] per project with rows, none when nothing is
+    /// watched.
+    #[must_use]
+    pub fn sections(&self) -> Vec<AutofixSection<'_>> {
+        let mut sections: Vec<AutofixSection<'_>> = Vec::new();
+        for row in &self.rows {
+            let project = row.section();
+            match sections.last_mut() {
+                Some(section) if section.project == project => section.rows.push(row),
+                _ => sections.push(AutofixSection {
+                    project,
+                    rows: vec![row],
+                }),
+            }
+        }
+        sections
+    }
+}
+
+/// The rows of one project, as the panel lists them under its heading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutofixSection<'a> {
+    /// The project's name, or [`NO_PROJECT_LABEL`] when the session has none.
+    pub project: &'a str,
+    /// The project's rows, watching first.
+    pub rows: Vec<&'a AutofixRow>,
 }
 
 /// Build the panel's view.
@@ -383,6 +441,7 @@ pub fn autofix_view(
         rows.push(AutofixRow {
             session_id: binding.request.session_id.clone(),
             session_title: binding.session_title.clone(),
+            project: binding.project_name.clone(),
             label: request_label(&binding),
             title: binding.request.title.clone(),
             url: binding.request.web_url.clone(),
@@ -397,7 +456,20 @@ pub fn autofix_view(
         });
     }
     rows.sort_by(|a, b| {
-        (a.mode.rank(), a.archived, &a.label).cmp(&(b.mode.rank(), b.archived, &b.label))
+        (
+            a.project.is_empty(),
+            a.project.as_str(),
+            a.mode.rank(),
+            a.archived,
+            &a.label,
+        )
+            .cmp(&(
+                b.project.is_empty(),
+                b.project.as_str(),
+                b.mode.rank(),
+                b.archived,
+                &b.label,
+            ))
     });
     let watched_count = rows.iter().filter(|row| row.watched).count();
     let paused_count = rows

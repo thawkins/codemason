@@ -2843,8 +2843,9 @@ impl Storage {
             "SELECT r.session_id, r.forge, r.host, r.repo, r.number, r.title, r.web_url, \
              r.head_branch, r.state, r.autofix, r.autofix_paused, r.head_sha, \
              r.last_polled_at, r.last_trigger, s.archived_at IS NOT NULL, \
-             COALESCE(s.title, '') \
+             COALESCE(s.title, ''), COALESCE(p.name, '') \
              FROM session_requests r LEFT JOIN sessions s ON s.id = r.session_id \
+             LEFT JOIN projects p ON p.id = s.project_id \
              ORDER BY r.session_id",
         )?;
         let rows = stmt
@@ -2870,6 +2871,7 @@ impl Storage {
                     },
                     archived: r.get(14)?,
                     session_title: r.get(15)?,
+                    project_name: r.get(16)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -7186,6 +7188,8 @@ pub struct AutofixBinding {
     pub archived: bool,
     /// The bound session's title; empty when untitled.
     pub session_title: String,
+    /// The bound session's project name; empty when the project is gone.
+    pub project_name: String,
 }
 
 /// Auto-fix state of a bound session (spec SESSIONMENU FR-16, FR-19).

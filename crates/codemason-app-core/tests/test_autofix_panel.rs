@@ -9,7 +9,7 @@ use codemason_agent::autofix::WatcherHeartbeat;
 use codemason_agent::project::RemoteKind;
 use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{
-    AutofixMode, AutofixWatcherView, autofix_view, is_watched, request_label,
+    AutofixMode, AutofixWatcherView, NO_PROJECT_LABEL, autofix_view, is_watched, request_label,
 };
 use codemason_storage::{AutofixBinding, AutofixState, SessionRequest};
 
@@ -44,6 +44,7 @@ fn binding(number: u64, forge: RemoteKind) -> AutofixBinding {
         },
         archived: false,
         session_title: format!("Session {number}"),
+        project_name: "codemason".to_string(),
     }
 }
 
@@ -131,6 +132,73 @@ fn test_autofix_panel_row_reports_its_engagement() {
         "gitlab.example.com/owner/repo - fix/gl",
         "the repo, the branch and no wake-up yet"
     );
+}
+
+#[test]
+fn test_autofix_panel_sections_the_rows_by_project() {
+    // Two requests in one project and one in another: each project gets its
+    // own section, the projects in name order and each section's rows keeping
+    // their watching-first order.
+    let mut second = binding(2, RemoteKind::GitHub);
+    second.project_name = "zeta".to_string();
+    let mut third = binding(3, RemoteKind::GitHub);
+    third.project_name = "zeta".to_string();
+    let view = autofix_view(
+        vec![paused(third), binding(1, RemoteKind::GitHub), second],
+        None,
+        now(),
+        |_, _| 0,
+    );
+    let sections = view.sections();
+    assert_eq!(sections.len(), 2, "one section per project");
+    assert_eq!(sections[0].project, "codemason");
+    let first: Vec<&str> = sections[0]
+        .rows
+        .iter()
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(first, ["PR #1"]);
+    assert_eq!(sections[1].project, "zeta");
+    let second: Vec<&str> = sections[1]
+        .rows
+        .iter()
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(second, ["PR #2", "PR #3"], "watching first, then paused");
+    // The plain text carries each heading above its own rows.
+    let lines = view.text_lines();
+    assert_eq!(lines[2], "codemason");
+    assert_eq!(lines[5], "zeta");
+    assert_eq!(lines[6], "PR #2 - Fix 2 [on open]");
+}
+
+#[test]
+fn test_autofix_panel_lists_a_projectless_session_under_no_project() {
+    // A session whose project record is gone still has a request: it is
+    // listed under `No project` rather than dropped or given a blank heading.
+    let orphan = AutofixBinding {
+        project_name: String::new(),
+        ..binding(5, RemoteKind::GitHub)
+    };
+    let view = autofix_view(vec![orphan], None, now(), |_, _| 0);
+    assert_eq!(view.rows[0].section(), NO_PROJECT_LABEL);
+    let sections = view.sections();
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0].project, NO_PROJECT_LABEL);
+
+    // A named project sorts before the rows that have none, so the section
+    // without a name is always the last one.
+    let named = AutofixBinding {
+        project_name: "alpha".to_string(),
+        ..binding(6, RemoteKind::GitHub)
+    };
+    let nameless = AutofixBinding {
+        project_name: String::new(),
+        ..binding(7, RemoteKind::GitHub)
+    };
+    let view = autofix_view(vec![nameless, named], None, now(), |_, _| 0);
+    let projects: Vec<&str> = view.sections().iter().map(|s| s.project).collect();
+    assert_eq!(projects, ["alpha", NO_PROJECT_LABEL]);
 }
 
 #[test]
