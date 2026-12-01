@@ -214,6 +214,8 @@ mod test_runtime_context;
 mod test_sessions_request_popup;
 #[path = "test_sessions_row_actions_gui.rs"]
 mod test_sessions_row_actions_gui;
+#[path = "test_sessions_row_tooltip.rs"]
+mod test_sessions_row_tooltip;
 #[path = "test_sessions_team_rows_gui.rs"]
 mod test_sessions_team_rows_gui;
 #[path = "test_side_panels.rs"]
