@@ -41,6 +41,52 @@ pub const CONTEXT_LABEL: &str = "Context";
 /// Indent of the rows listed under an open row, in points.
 const ITEM_INDENT: f32 = 16.0;
 
+/// The Context pane's dock tab title: the pane name and the share of the
+/// context window used, e.g. `Context (42%)`. Before the first turn of a
+/// session, or while the model's window is unknown, there is no percentage to
+/// show and the title is the bare name.
+///
+/// The figure is [`context_used_percent`], the same one the status bar shows,
+/// computed without touching disk (the tab is drawn on every frame).
+///
+/// # Arguments
+///
+/// * `app` - the App whose context usage is read.
+///
+/// # Returns
+///
+/// The tab title.
+#[must_use]
+pub fn tab_title(app: &App) -> String {
+    match context_used_percent(app) {
+        Some(percent) => format!("{CONTEXT_LABEL} ({percent}%)"),
+        None => CONTEXT_LABEL.to_string(),
+    }
+}
+
+/// The share of the model's context window the last request used, in whole
+/// percent, or `None` when the model's window is unknown or no request has
+/// been sent yet.
+///
+/// The status bar labels this figure `Context: N%`. It is the
+/// provider-reported input token count over the window, not the panel's
+/// own estimate of the partitions, and it reads only cached values, so it is
+/// cheap enough for a tab title drawn every frame.
+///
+/// # Arguments
+///
+/// * `app` - the App whose context usage is read.
+///
+/// # Returns
+///
+/// The percentage, capped at 100, or `None` when there is nothing to report.
+#[must_use]
+pub fn context_used_percent(app: &App) -> Option<u64> {
+    let window = app.active_context_window_tokens()? as u64;
+    let used = app.session.last_input_tokens;
+    (window > 0 && used > 0).then(|| (used.saturating_mul(100) / window).min(100))
+}
+
 /// The swatch and bar colour of `category`.
 ///
 /// # Arguments
