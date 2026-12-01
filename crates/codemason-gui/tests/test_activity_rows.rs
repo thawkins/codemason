@@ -325,19 +325,26 @@ async fn test_collapse_all_closes_thinking_rows() {
 
 #[tokio::test]
 async fn test_long_think_call_shows_a_five_line_preview_and_opens_from_more() {
+    // Longer than the result preview's cap as well as the five-line preview,
+    // so `more...` is proved to reach a thought the tool-result cap would
+    // otherwise have cut: with a thought under the cap this test passes even
+    // against a block already truncated upstream.
+    let thought: String = (1..=RESULT_PREVIEW_MAX_LINES + 5)
+        .map(|i| format!("idea {i}\n"))
+        .collect();
     let mut app = support::make_app();
     app.transcript_prefs.verbosity = Verbosity::High;
-    app.session.messages = vec![reply(vec![think_call(
-        "idea one\nidea two\nidea three\nidea four\nidea five\nidea six\nidea seven",
-    )])];
+    app.session.messages = vec![reply(vec![think_call(&thought)])];
     let mut harness = harness(app);
     harness.run();
     // Longer than the preview: closed, showing its first five lines and a
     // `more...` control, with the rest of the thought held back.
     assert_eq!(expanded(&harness, THINKING_LABEL), Some(false));
-    harness.get_by_label(&thinking_lines_label(7));
-    harness.get_by_label_contains("idea five");
-    assert!(harness.query_by_label_contains("idea six").is_none());
+    harness.get_by_label(&thinking_lines_label(RESULT_PREVIEW_MAX_LINES + 5));
+    harness.get_by_label_contains("idea 5");
+    assert!(harness.query_by_label_contains("idea 6").is_none());
+    // No truncation marker from the tool-result cap anywhere in the block.
+    assert!(harness.query_by_label_contains("more lines").is_none());
 
     harness
         .get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
@@ -345,7 +352,8 @@ async fn test_long_think_call_shows_a_five_line_preview_and_opens_from_more() {
     harness.run();
     // Open: the whole thought, and no `more...` control under it.
     assert_eq!(expanded(&harness, THINKING_LABEL), Some(true));
-    harness.get_by_label_contains("idea seven");
+    harness.get_by_label_contains(&format!("idea {}", RESULT_PREVIEW_MAX_LINES + 5));
+    assert!(harness.query_by_label_contains("more lines").is_none());
     assert!(
         harness
             .query_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
@@ -358,8 +366,12 @@ async fn test_long_think_call_shows_a_five_line_preview_and_opens_from_more() {
         .click();
     harness.run();
     assert_eq!(expanded(&harness, THINKING_LABEL), Some(false));
-    harness.get_by_label_contains("idea five");
-    assert!(harness.query_by_label_contains("idea seven").is_none());
+    harness.get_by_label_contains("idea 5");
+    assert!(
+        harness
+            .query_by_label_contains(&format!("idea {}", RESULT_PREVIEW_MAX_LINES + 5))
+            .is_none()
+    );
     harness.get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL);
 }
 
