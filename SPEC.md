@@ -2289,7 +2289,11 @@ edited 2 files, ran 1 command (12 s)"; tools are categorised by their
 canonical name), followed by a `Running` progress indicator while a call runs
 and the failure count in `state.error`; opened, it lists each call's lines and
 thinking. A tool block keeps its header and at most 20 result lines
-(`RESULT_PREVIEW_MAX_LINES`) plus "... N more lines". Reasoning follows
+(`RESULT_PREVIEW_MAX_LINES`) plus "... N more lines"; a `think` call is the
+one exception, because its lines after the header are the thought the
+`more...` control opens in full - `message_blocks::part_block` leaves a
+`think` call's lines uncut, so the cap cannot put part of the thought out of
+that control's reach. Reasoning follows
 `transcript_prefs.thinking`: `collapsed` shows a `Thinking` disclosure, `expanded`
 shows it in full, `hidden` omits it. Each `Thinking` row
 shows the thought's line count at its right. A collapsed thought always shows

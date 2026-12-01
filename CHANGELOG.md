@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed: a `think` call's thought is no longer cut at the tool-result preview cap. `message_blocks::part_block` applied `activity::truncate_result_lines` to every tool call, so a thought longer than `RESULT_PREVIEW_MAX_LINES` (20) arrived at the transcript as 20 lines plus a `... N more lines` marker, and the rest was unreachable through both `more...` and `/thinking-display show`. A `think` call's lines are its header followed by the thought, which the transcript draws as thinking and opens in full, so `part_block` now leaves them uncut (resolved through `message_text::canonical_tool_name`, so a retired spelling is covered too); every other tool keeps the cap unchanged.
+
 ### Changed
 
 - Changed: a collapsed thought in the transcript now shows its first 5 lines (`messages::THINKING_PREVIEW_LINES`) in place instead of holding the whole thought behind a closed `Thinking` row. A thought with more lines ends in a `more...` control (`messages::THINKING_MORE_LABEL`, a click-only `Button` reporting its `expanded` state) that opens the whole thought in place; closing the row again - on the row itself, or with **Collapse all expanded blocks** - returns the block to that 5-line preview, so a collapse always lands on the same view. The `Thinking` row keeps its line count at its right and still starts open for a thought of up to 5 lines and closed for a longer one, so a longer thought's preview starts closed with its `more...` control. `/thinking-display show` is unchanged: at `expanded` every line is drawn at once and neither the row nor the `more...` control appears, because there is nothing to cut. `messages::THINKING_AUTO_OPEN_LINES` (3) is removed; `THINKING_PREVIEW_LINES` (5) is what decides a cut, and the shared open-state helpers `messages::row_open`/`messages::set_row_open` keep every disclosure row's choice in one place, so the `more...` control and the row agree on it.

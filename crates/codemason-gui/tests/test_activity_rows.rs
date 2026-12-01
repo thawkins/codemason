@@ -7,6 +7,7 @@
 mod support;
 
 use codemason_agent::message::{Message, MessagePart, Role, ToolCallState, ToolCallStatus};
+use codemason_app_core::activity::RESULT_PREVIEW_MAX_LINES;
 use codemason_app_core::app::App;
 use codemason_app_core::transcript_prefs::{ThinkingDisplay, Verbosity};
 use codemason_gui::palette::palette_for;
@@ -403,6 +404,35 @@ async fn test_think_call_expanded_shows_the_whole_thought_without_a_row() {
             .query_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn test_think_call_past_the_result_cap_opens_to_the_whole_thought() {
+    // The transcript cuts an ordinary tool result at
+    // `RESULT_PREVIEW_MAX_LINES`; a `think` call's thought is not cut, so
+    // `more...` reaches its every line.
+    let thought: String = (1..=RESULT_PREVIEW_MAX_LINES + 5)
+        .map(|i| format!("idea {i}\n"))
+        .collect();
+    let mut app = support::make_app();
+    app.transcript_prefs.verbosity = Verbosity::High;
+    app.session.messages = vec![reply(vec![think_call(&thought)])];
+    let mut harness = harness(app);
+    harness.run();
+
+    // Closed on its preview, with the rest of the thought held back.
+    assert_eq!(expanded(&harness, THINKING_LABEL), Some(false));
+    harness.get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL);
+    assert!(harness.query_by_label_contains("idea 6").is_none());
+    assert!(harness.query_by_label_contains("more lines").is_none());
+
+    harness
+        .get_by_role_and_label(A11yRole::Button, THINKING_MORE_LABEL)
+        .click();
+    harness.run();
+    // Open: the last line of the thought, with no truncation marker anywhere.
+    harness.get_by_label_contains(&format!("idea {}", RESULT_PREVIEW_MAX_LINES + 5));
+    assert!(harness.query_by_label_contains("more lines").is_none());
 }
 
 #[tokio::test]
