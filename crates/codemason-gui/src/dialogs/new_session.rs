@@ -6,10 +6,11 @@
 //! between the name and (for a session on its own branch) the branch, `Enter`
 //! starts the session - in the project the dialog was opened on and, for a
 //! session on its own branch, in a fresh worktree at the branch shown - and
-//! `Esc` cancels. The typing keys reach the App through the router, as in the
-//! TUI; a `Tab` and a paste are taken in the frame's own order
-//! ([`prepare`]), so a paste that follows a `Tab` in one frame lands in the
-//! field that `Tab` selected.
+//! `Esc` cancels. Every one of those reaches the App through the router, as in
+//! the TUI, in the order the frame holds them: a paste is rewritten as the
+//! text it holds ([`prepare`]), so a paste that follows a `Tab` in one frame
+//! lands in the field that `Tab` selected and a paste that precedes it in the
+//! field that `Tab` was leaving.
 //!
 //! The fields are drawn as Material outlined fields showing what the App
 //! holds; a supporting line above them says whether the session gets its own
@@ -56,69 +57,38 @@ const WORKTREE_HINT: &str = "Runs in the project's worktree";
 /// The keys the dialog answers to.
 const HINT: &str = "Tab next field  Enter create  Esc cancel";
 
-/// One input event this frame, taken out of `input.events` so it is applied
-/// in the order the frame holds it.
-enum Step {
-    /// `Tab` / `Shift+Tab`: the keyboard moves to the other field.
-    Focus(Key),
-    /// `Paste`: its text goes into the field that has the keyboard.
-    Paste(String),
-}
-
-/// Send this frame's focus moves and pastes to the App, in the order the frame
-/// holds them, so a paste lands in the field a `Tab` before it selected.
+/// Rewrite this frame's pastes as the text they hold, so they go through the
+/// router in their own place in the frame.
 ///
-/// Both are taken here rather than left to the router: `Event::Paste` is not a
-/// key press, so the router never sees it, and a `Tab` left to the router would
-/// move the keyboard only after this function had already pasted, which put
-/// `Tab` then `Paste` in one frame into the field the `Tab` was leaving
-/// (`App::handle_paste_text` for the paste,
-/// `new_session_dialog::handle_key` for the focus move).
+/// `egui` turns `Ctrl+V` into an `Event::Paste`, which is not a key press, so
+/// the router never forwards it. Taking the pastes out here and inserting them
+/// straight away would put every one of them before the frame's `Tab` and
+/// before the frame's typing, so `Tab` then `Ctrl+V` in one frame pasted into
+/// the field the `Tab` was leaving. Rewritten as an `Event::Text`, a paste is
+/// delivered as the characters it holds, in the position the frame holds it:
+/// the field that has the keyboard at that point takes it
+/// (`new_session_dialog::handle_key`), a `Tab` before it has already moved the
+/// keyboard, a `Tab` after it has not, and the ordinary typing around it lands
+/// where it was typed.
+///
+/// The dialog is one of the App's input locks, so the prompt behind it takes
+/// none of this.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context, before the router reads input.
 /// * `app` - the App whose `New session` dialog is open.
 pub fn prepare(ctx: &egui::Context, app: &mut App) {
-    let Some(on_branch) = app
-        .sidebar
-        .new_session
-        .as_ref()
-        .map(|dialog| dialog.branch.is_some())
-    else {
+    if app.sidebar.new_session.is_none() {
         return;
-    };
-    let mut steps = Vec::new();
-    ctx.input_mut(|input| {
-        let mut keep = Vec::with_capacity(input.events.len());
-        for event in std::mem::take(&mut input.events) {
-            match &event {
-                egui::Event::Paste(text) => steps.push(Step::Paste(text.clone())),
-                // A dialog with no branch has one field, so `Tab` keeps its
-                // usual meaning and stays for the router.
-                egui::Event::Key {
-                    key: egui::Key::Tab,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } if on_branch => steps.push(Step::Focus(if modifiers.shift {
-                    Key::BackTab
-                } else {
-                    Key::Tab
-                })),
-                _ => keep.push(event),
-            }
-        }
-        input.events = keep;
-    });
-    for step in steps {
-        match step {
-            Step::Focus(key) => {
-                codemason_app_core::new_session_dialog::handle_key(app, plain(key));
-            }
-            Step::Paste(text) => app.handle_paste_text(&text),
-        }
     }
+    ctx.input_mut(|input| {
+        for event in &mut input.events {
+            if let egui::Event::Paste(text) = event {
+                *event = egui::Event::Text(text.clone());
+            }
+        }
+    });
 }
 
 /// Draw the `New session` dialog while the App shows it.

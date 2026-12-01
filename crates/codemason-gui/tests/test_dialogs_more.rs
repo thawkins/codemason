@@ -1802,6 +1802,58 @@ fn test_new_session_dialog_paste_then_tab_in_one_frame_pastes_into_the_name() {
     );
 }
 
+/// A typed character, then a `Tab`, in one frame: the character belongs to the
+/// field that had the keyboard when it was typed, and the `Tab` still moves on
+/// afterwards. The paste handling must not reorder these.
+#[test]
+fn test_new_session_dialog_typed_then_tab_in_one_frame_types_into_the_name() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        let dialog = codemason_app_core::new_session_dialog::NewSessionDialog {
+            project_id: "p-1".to_string(),
+            project_name: "demo".to_string(),
+            branch: Some(codemason_app_core::input_field::InputField::with_text(
+                "focused_turing",
+            )),
+            name: codemason_app_core::input_field::InputField::with_text("peaceful_bohr"),
+            focus: codemason_app_core::new_session_dialog::Field::Name,
+            error: None,
+        };
+        app.sidebar.new_session = Some(dialog);
+    });
+    harness.run();
+
+    let input = harness.input_mut();
+    input.events.push(key_event(egui::Key::X, true));
+    input.events.push(egui::Event::Text("x".to_string()));
+    input.events.push(key_event(egui::Key::X, false));
+    input.events.push(key_event(egui::Key::Tab, true));
+    input.events.push(key_event(egui::Key::Tab, false));
+    harness.run();
+
+    let dialog = harness
+        .state()
+        .app()
+        .sidebar
+        .new_session
+        .clone()
+        .expect("still open");
+    assert_eq!(
+        dialog.name.text(),
+        "peaceful_bohrx",
+        "the typed character went into the field that had the keyboard"
+    );
+    assert_eq!(
+        dialog.branch.as_ref().map(|b| b.text().to_string()),
+        Some("focused_turing".to_string()),
+        "the branch the Tab selected took none of the typing"
+    );
+    assert_eq!(
+        dialog.focus,
+        codemason_app_core::new_session_dialog::Field::Branch,
+        "the Tab still moved the keyboard"
+    );
+}
+
 #[test]
 fn test_new_session_dialog_draws_its_buttons_and_refusal() {
     let (_rt, _events, mut harness) = rig(|app| {
