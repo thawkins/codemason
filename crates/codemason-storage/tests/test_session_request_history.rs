@@ -459,6 +459,13 @@ fn test_session_request_history_bindings_read_the_sessions_project() {
     assert_eq!(bindings[0].request.session_id, "a");
     assert_eq!(bindings[0].project_name, "alpha");
     assert_eq!(bindings[1].project_name, "beta");
+    // The id comes along too: it, not the name, is what tells two projects
+    // apart.
+    assert!(!bindings[0].project_id.is_empty(), "the project id is read");
+    assert_ne!(
+        bindings[0].project_id, bindings[1].project_id,
+        "two checkouts are two projects"
+    );
 }
 
 #[test]
@@ -481,5 +488,6 @@ fn test_session_request_history_binding_without_a_session_has_no_project() {
     let bindings = storage.autofix_bindings().expect("bindings");
     assert_eq!(bindings.len(), 1);
     assert_eq!(bindings[0].project_name, "");
+    assert_eq!(bindings[0].project_id, "", "no session, so no project id");
     assert_eq!(bindings[0].session_title, "");
 }

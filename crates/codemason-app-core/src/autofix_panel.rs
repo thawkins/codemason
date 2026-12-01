@@ -220,6 +220,12 @@ pub struct AutofixRow {
     pub session_id: String,
     /// The bound session's title; empty when untitled.
     pub session_title: String,
+    /// The id of the project the bound session belongs to; empty when the
+    /// session or its project record is gone.
+    ///
+    /// Sections are keyed by this, never by [`Self::project`]: a display name
+    /// is not unique, so two checkouts called `app` are two projects.
+    pub project_id: String,
     /// The project the bound session belongs to; empty when it has none.
     pub project: String,
     /// `PR #12` / `MR !5`.
@@ -255,10 +261,29 @@ impl AutofixRow {
     /// The project name.
     #[must_use]
     pub fn section(&self) -> &str {
-        if self.project.is_empty() {
+        if self.project_id.is_empty() {
             NO_PROJECT_LABEL
         } else {
             &self.project
+        }
+    }
+
+    /// The key that decides which section the row joins.
+    ///
+    /// A project id, so two checkouts with the same display name stay apart.
+    /// A row whose session has no project record has no id, and `None` can
+    /// never equal an id, so a real project called [`NO_PROJECT_LABEL`] cannot
+    /// take the orphaned rows.
+    ///
+    /// # Returns
+    ///
+    /// The project id, or `None` when the bound session has no project.
+    #[must_use]
+    pub fn section_key(&self) -> Option<&str> {
+        if self.project_id.is_empty() {
+            None
+        } else {
+            Some(&self.project_id)
         }
     }
 
@@ -374,9 +399,11 @@ impl AutofixPanelView {
 
     /// The rows grouped into one section per project, in draw order.
     ///
-    /// [`AutofixRow::project`] is the section a row belongs to; rows are
-    /// already ordered by project, so the groups come out in name order and
-    /// each group keeps the row order (watching first).
+    /// Rows are grouped by [`AutofixRow::section_key`], the project id, so two
+    /// checkouts that share a display name get a section each. Rows are already
+    /// ordered by project, so the groups come out in display-name order and
+    /// each group keeps the row order (watching first); the rows with no
+    /// project id come last, together, under [`NO_PROJECT_LABEL`].
     ///
     /// # Returns
     ///
@@ -386,11 +413,12 @@ impl AutofixPanelView {
     pub fn sections(&self) -> Vec<AutofixSection<'_>> {
         let mut sections: Vec<AutofixSection<'_>> = Vec::new();
         for row in &self.rows {
-            let project = row.section();
+            let key = row.section_key();
             match sections.last_mut() {
-                Some(section) if section.project == project => section.rows.push(row),
+                Some(section) if section.key == key => section.rows.push(row),
                 _ => sections.push(AutofixSection {
-                    project,
+                    key,
+                    project: row.section(),
                     rows: vec![row],
                 }),
             }
@@ -402,6 +430,12 @@ impl AutofixPanelView {
 /// The rows of one project, as the panel lists them under its heading.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutofixSection<'a> {
+    /// What identifies the project: its id, or `None` for the section of rows
+    /// whose session has no project record.
+    ///
+    /// Two sections never share a key, which a display name alone could not
+    /// promise.
+    pub key: Option<&'a str>,
     /// The project's name, or [`NO_PROJECT_LABEL`] when the session has none.
     pub project: &'a str,
     /// The project's rows, watching first.
@@ -441,6 +475,7 @@ pub fn autofix_view(
         rows.push(AutofixRow {
             session_id: binding.request.session_id.clone(),
             session_title: binding.session_title.clone(),
+            project_id: binding.project_id.clone(),
             project: binding.project_name.clone(),
             label: request_label(&binding),
             title: binding.request.title.clone(),
@@ -457,15 +492,17 @@ pub fn autofix_view(
     }
     rows.sort_by(|a, b| {
         (
-            a.project.is_empty(),
+            a.project_id.is_empty(),
             a.project.as_str(),
+            a.project_id.as_str(),
             a.mode.rank(),
             a.archived,
             &a.label,
         )
             .cmp(&(
-                b.project.is_empty(),
+                b.project_id.is_empty(),
                 b.project.as_str(),
+                b.project_id.as_str(),
                 b.mode.rank(),
                 b.archived,
                 &b.label,

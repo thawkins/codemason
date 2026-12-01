@@ -44,6 +44,7 @@ fn binding(number: u64, forge: RemoteKind) -> AutofixBinding {
         },
         archived: false,
         session_title: format!("Session {number}"),
+        project_id: "project-codemason".to_string(),
         project_name: "codemason".to_string(),
     }
 }
@@ -140,8 +141,10 @@ fn test_autofix_panel_sections_the_rows_by_project() {
     // own section, the projects in name order and each section's rows keeping
     // their watching-first order.
     let mut second = binding(2, RemoteKind::GitHub);
+    second.project_id = "project-zeta".to_string();
     second.project_name = "zeta".to_string();
     let mut third = binding(3, RemoteKind::GitHub);
+    third.project_id = "project-zeta".to_string();
     third.project_name = "zeta".to_string();
     let view = autofix_view(
         vec![paused(third), binding(1, RemoteKind::GitHub), second],
@@ -177,6 +180,7 @@ fn test_autofix_panel_lists_a_projectless_session_under_no_project() {
     // A session whose project record is gone still has a request: it is
     // listed under `No project` rather than dropped or given a blank heading.
     let orphan = AutofixBinding {
+        project_id: String::new(),
         project_name: String::new(),
         ..binding(5, RemoteKind::GitHub)
     };
@@ -189,16 +193,71 @@ fn test_autofix_panel_lists_a_projectless_session_under_no_project() {
     // A named project sorts before the rows that have none, so the section
     // without a name is always the last one.
     let named = AutofixBinding {
+        project_id: "project-alpha".to_string(),
         project_name: "alpha".to_string(),
         ..binding(6, RemoteKind::GitHub)
     };
     let nameless = AutofixBinding {
+        project_id: String::new(),
         project_name: String::new(),
         ..binding(7, RemoteKind::GitHub)
     };
     let view = autofix_view(vec![nameless, named], None, now(), |_, _| 0);
     let projects: Vec<&str> = view.sections().iter().map(|s| s.project).collect();
     assert_eq!(projects, ["alpha", NO_PROJECT_LABEL]);
+}
+
+#[test]
+fn test_autofix_panel_keeps_same_named_projects_apart() {
+    // Two projects can share a display name (`/work/app` and `/other/app`), so
+    // the section is decided by the project id: one heading each, a count each.
+    let here = AutofixBinding {
+        project_id: "project-app-here".to_string(),
+        project_name: "app".to_string(),
+        ..binding(8, RemoteKind::GitHub)
+    };
+    let there = AutofixBinding {
+        project_id: "project-app-there".to_string(),
+        project_name: "app".to_string(),
+        ..binding(9, RemoteKind::GitHub)
+    };
+    let view = autofix_view(vec![there, here], None, now(), |_, _| 0);
+    let sections = view.sections();
+    assert_eq!(sections.len(), 2, "two projects, not one merged section");
+    assert_eq!(sections[0].project, "app");
+    assert_eq!(sections[1].project, "app");
+    assert_ne!(
+        sections[0].key, sections[1].key,
+        "the headings are told apart by id"
+    );
+    assert_eq!(sections[0].rows.len(), 1);
+    assert_eq!(sections[1].rows.len(), 1);
+}
+
+#[test]
+fn test_autofix_panel_keeps_a_project_named_no_project_apart() {
+    // A real project may be called `No project`; the rows whose session has no
+    // project still get their own last section, not merged into it.
+    let real = AutofixBinding {
+        project_id: "project-literally-called-no-project".to_string(),
+        project_name: NO_PROJECT_LABEL.to_string(),
+        ..binding(10, RemoteKind::GitHub)
+    };
+    let orphan = AutofixBinding {
+        project_id: String::new(),
+        project_name: String::new(),
+        ..binding(11, RemoteKind::GitHub)
+    };
+    let view = autofix_view(vec![orphan, real], None, now(), |_, _| 0);
+    let sections = view.sections();
+    assert_eq!(sections.len(), 2, "the names collide, the keys do not");
+    assert_eq!(sections[0].key, Some("project-literally-called-no-project"));
+    assert_eq!(
+        sections[1].key, None,
+        "the orphaned rows have no project id"
+    );
+    assert_eq!(sections[0].rows[0].label, "PR #10");
+    assert_eq!(sections[1].rows[0].label, "PR #11");
 }
 
 #[test]
