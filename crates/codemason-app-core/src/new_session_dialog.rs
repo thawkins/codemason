@@ -210,6 +210,11 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
 
 /// Puts pasted `text` in the focused field.
 ///
+/// Called in the paste's own place in the GUI's frame: the frontend rewrites
+/// `Event::Paste` as `Event::Text` rather than draining it ahead of the
+/// router, so a `Tab` before the paste has already moved `focus` here and a
+/// `Tab` after it has not.
+///
 /// # Returns
 ///
 /// `true` when the dialog is open (the paste is its own), `false` otherwise.

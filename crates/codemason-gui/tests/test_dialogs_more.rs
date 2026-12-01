@@ -1854,6 +1854,59 @@ fn test_new_session_dialog_typed_then_tab_in_one_frame_types_into_the_name() {
     );
 }
 
+/// Two pastes with a `Tab` between them, all in one frame: each paste belongs
+/// to the field that had the keyboard at its own place in the frame, which is
+/// only true when navigation and pastes are applied in the order they arrived.
+/// Draining the pastes ahead of the `Tab` puts both in the name.
+#[test]
+fn test_new_session_dialog_paste_tab_paste_in_one_frame_splits_across_the_fields() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        let dialog = codemason_app_core::new_session_dialog::NewSessionDialog {
+            project_id: "p-1".to_string(),
+            project_name: "demo".to_string(),
+            branch: Some(codemason_app_core::input_field::InputField::with_text(
+                "focused_turing",
+            )),
+            name: codemason_app_core::input_field::InputField::with_text("peaceful_bohr"),
+            focus: codemason_app_core::new_session_dialog::Field::Name,
+            error: None,
+        };
+        app.sidebar.new_session = Some(dialog);
+    });
+    harness.run();
+
+    let input = harness.input_mut();
+    input.events.push(egui::Event::Paste("-one".to_string()));
+    input.events.push(key_event(egui::Key::Tab, true));
+    input.events.push(egui::Event::Paste("-two".to_string()));
+    input.events.push(key_event(egui::Key::Tab, false));
+    harness.run();
+
+    let dialog = harness
+        .state()
+        .app()
+        .sidebar
+        .new_session
+        .clone()
+        .expect("still open");
+    assert_eq!(
+        dialog.name.text(),
+        "peaceful_bohr-one",
+        "the paste before the Tab went into the name that had the keyboard"
+    );
+    assert_eq!(
+        dialog.branch.as_ref().map(|b| b.text().to_string()),
+        Some("focused_turing-two".to_string()),
+        "the paste after the Tab went into the branch the Tab selected"
+    );
+    assert_eq!(
+        dialog.focus,
+        codemason_app_core::new_session_dialog::Field::Branch,
+        "the Tab still moved the keyboard"
+    );
+    assert_eq!(harness.state().app().session.input, "", "not the prompt");
+}
+
 #[test]
 fn test_new_session_dialog_draws_its_buttons_and_refusal() {
     let (_rt, _events, mut harness) = rig(|app| {
