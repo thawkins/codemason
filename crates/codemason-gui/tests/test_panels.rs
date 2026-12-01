@@ -951,8 +951,16 @@ fn test_autofix_panel_alt_x_shows_and_hides_the_pane() {
         rig.harness.state().layout().panel_state(&PaneId::Autofix),
         PanelState::Front
     );
-    rig.harness.get_by_label_contains("Auto-fix watcher");
-    rig.harness.get_by_label_contains("Watcher never started");
+    // The header reports the watcher's state and the age of its last poll,
+    // one named strip each. It counts requests only once there is one, so a
+    // blank pane does not say "nothing watched" twice.
+    rig.harness.get_by_label("Watcher");
+    rig.harness.get_by_label_contains("never started");
+    rig.harness.get_by_label("Last poll");
+    assert!(
+        rig.harness.query_by_label("Requests").is_none(),
+        "an empty panel does not restate the count"
+    );
     rig.harness
         .get_by_label_contains("No pull or merge request is watched");
 
