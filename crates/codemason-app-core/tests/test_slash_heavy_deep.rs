@@ -220,8 +220,9 @@ async fn memory_show_with_rows_renders_categories() {
         )
         .expect("store memory");
 
+    let before = app.status.clone();
     app.execute_slash_command("/memory show").await;
-    assert_eq!(app.status, "memory panel visible");
+    assert_eq!(app.status, before);
     let text = last_message(&app);
     assert!(text.contains("From: /memory show"), "text: {text}");
     assert!(text.contains("remembered fact"), "text: {text}");

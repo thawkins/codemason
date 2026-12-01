@@ -75,11 +75,13 @@ fn registry_models(app: &App) -> Vec<(String, String, usize)> {
 async fn tc001_alt_c_toggles_panel_open_and_closed() {
     let mut app = support::make_app();
     assert!(!app.show_context_panel, "precondition: panel starts hidden");
+    // Toggling the panel leaves the status line alone.
+    let before = app.status.clone();
 
     // Step 1: the first Alt+C opens the panel.
     press_alt_c(&mut app).await;
     assert!(app.show_context_panel, "step 1: panel opens");
-    assert_eq!(app.status, "context panel visible");
+    assert_eq!(app.status, before);
 
     // Step 2: a right-hand panel appears; the chat area shrinks.
     let first = draw_effects(&mut app, 100, 30);
@@ -91,7 +93,7 @@ async fn tc001_alt_c_toggles_panel_open_and_closed() {
     // Step 3: the second Alt+C closes it; full width returns.
     press_alt_c(&mut app).await;
     assert!(!app.show_context_panel, "step 3: panel closes");
-    assert_eq!(app.status, "context panel hidden");
+    assert_eq!(app.status, before);
     draw_effects(&mut app, 100, 30);
 
     // Step 5: the third Alt+C reopens it in the same place (the plan's step 4

@@ -99,7 +99,7 @@ Panel behaviour:
 - Opens or closes the memory side panel.
 - Opening the panel closes the log, profile, tasks, and telemetry panels
   (side panels are mutually exclusive).
-- The status line reports `memory panel visible` or `memory panel hidden`.
+- The status line is left untouched, so it keeps whatever message it showed.
 
 Transcript summary (printed alongside the panel toggle):
 

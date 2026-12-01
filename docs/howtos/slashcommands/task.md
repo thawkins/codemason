@@ -41,8 +41,7 @@ Valid statuses for `update` and the `list` filter are the session tracker's
 
 ```
 From: /task
-tasks panel visible
-(The panel opens; a second bare /task hides it.)
+(The panel opens; a second bare /task hides it. The status line is untouched.)
 ```
 
 ```
@@ -74,8 +73,8 @@ TaskGet returns the full record: description, owner, blocked_by.
 
 ## Output
 
-The bare form prints `tasks panel visible` or `tasks panel hidden`. `list`
-renders the task table with status icons `[wait]` pending, `[sync]` in
+The bare form toggles the Tasks side panel and leaves the status line alone.
+`list` renders the task table with status icons `[wait]` pending, `[sync]` in
 progress, `[ok]` completed. The add/update/get forms show the tool's result
 in the message window.
 

@@ -150,9 +150,11 @@ fn test_profile_panel_shows_profiler_table() {
     focus_prompt(&mut rig);
     assert!(!shown(&rig, Role::Table, PROFILE_LABEL));
 
-    // Alt+P runs app-core's ToggleProfile, which turns the profiler on.
+    // Alt+P runs app-core's ToggleProfile, which turns the profiler on and
+    // leaves the status line alone.
+    let before = rig.harness.state().app().status.clone();
     alt(&mut rig, egui::Key::P, "p");
-    assert_eq!(rig.harness.state().app().status, "profile panel visible");
+    assert_eq!(rig.harness.state().app().status, before);
     assert!(shown(&rig, Role::Table, PROFILE_LABEL));
     rig.harness.get_by_label_contains("sorted by self time");
     rig.harness.get_by_label_contains("operation");
@@ -175,9 +177,11 @@ fn test_tasks_panel_lists_tasks() {
     });
     focus_prompt(&mut rig);
 
-    // Alt+I runs app-core's ToggleTasksPanel, which marks the cache dirty.
+    // Alt+I runs app-core's ToggleTasksPanel, which marks the cache dirty and
+    // leaves the status line alone.
+    let before = rig.harness.state().app().status.clone();
     alt(&mut rig, egui::Key::I, "i");
-    assert_eq!(rig.harness.state().app().status, "tasks panel visible");
+    assert_eq!(rig.harness.state().app().status, before);
     assert!(shown(&rig, Role::List, TASKS_LABEL));
     rig.harness
         .get_by_label_contains("todo    #t-1 Write the parser");

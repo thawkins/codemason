@@ -69,14 +69,15 @@ async fn test_toggle_memory_flips_show_memory_flag() {
 
 #[tokio::test]
 async fn test_toggle_memory_status_message_reflects_state() {
-    // FR-014: the status bar message reflects the new panel state.
+    // FR-014: a panel toggle leaves the status bar's message untouched.
     let mut app = make_app();
+    let before = app.status.clone();
     app.handle_key_event(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT))
         .await;
-    assert_eq!(app.status, "memory panel visible");
+    assert_eq!(app.status, before);
     app.handle_key_event(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT))
         .await;
-    assert_eq!(app.status, "memory panel hidden");
+    assert_eq!(app.status, before);
 }
 
 // =============================================================================

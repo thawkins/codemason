@@ -554,14 +554,16 @@ async fn test_slash_agent_no_args_opens_dialog() {
 async fn test_slash_log_toggles_panel() {
     let mut app = make_app();
     assert!(!app.show_log, "log should be hidden initially");
+    let before = app.status.clone();
 
     app.execute_slash_command("/log").await;
     assert!(app.show_log, "log should be visible after first toggle");
-    assert_eq!(app.status, "log panel visible");
+    // A panel toggle leaves the status line alone.
+    assert_eq!(app.status, before);
 
     app.execute_slash_command("/log").await;
     assert!(!app.show_log, "log should be hidden after second toggle");
-    assert_eq!(app.status, "log panel hidden");
+    assert_eq!(app.status, before);
 }
 
 #[tokio::test]
@@ -791,11 +793,12 @@ async fn test_slash_profile_on_enables_profiler_panel() {
 
     let mut app = make_app();
     assert!(!app.show_profile, "profile should be hidden initially");
+    let before = app.status.clone();
 
     app.execute_slash_command("/profile on").await;
 
     assert!(app.show_profile, "profile should be visible after enabling");
-    assert_eq!(app.status, "profile panel visible");
+    assert_eq!(app.status, before);
 
     agent_loop_profiler().set_enabled(false);
 }
@@ -806,6 +809,7 @@ async fn test_slash_profile_off_disables_profiler_panel() {
 
     let mut app = make_app();
     app.show_profile = true;
+    let before = app.status.clone();
 
     app.execute_slash_command("/profile off").await;
 
@@ -813,7 +817,7 @@ async fn test_slash_profile_off_disables_profiler_panel() {
         !app.show_profile,
         "profile should be hidden after disabling"
     );
-    assert_eq!(app.status, "profile panel hidden");
+    assert_eq!(app.status, before);
 }
 
 #[tokio::test]
@@ -822,11 +826,12 @@ async fn test_alt_p_toggles_profiler_panel() {
 
     let mut app = make_app();
     assert!(!app.show_profile, "profile should be hidden initially");
+    let before = app.status.clone();
 
     app.handle_key_event(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT))
         .await;
     assert!(app.show_profile, "profile should be visible after Alt+P");
-    assert_eq!(app.status, "profile panel visible");
+    assert_eq!(app.status, before);
 
     app.handle_key_event(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT))
         .await;
@@ -834,7 +839,7 @@ async fn test_alt_p_toggles_profiler_panel() {
         !app.show_profile,
         "profile should be hidden after second Alt+P"
     );
-    assert_eq!(app.status, "profile panel hidden");
+    assert_eq!(app.status, before);
 
     agent_loop_profiler().set_enabled(false);
 }
@@ -4339,20 +4344,22 @@ async fn test_slash_task_toggles_panel() {
         !app.show_tasks_panel,
         "tasks panel should be hidden initially"
     );
+    let before = app.status.clone();
 
     app.execute_slash_command("/task").await;
     assert!(
         app.show_tasks_panel,
         "tasks panel should be visible after /task"
     );
-    assert_eq!(app.status, "tasks panel visible");
+    // A panel toggle leaves the status line alone.
+    assert_eq!(app.status, before);
 
     app.execute_slash_command("/task").await;
     assert!(
         !app.show_tasks_panel,
         "tasks panel should be hidden after second /task"
     );
-    assert_eq!(app.status, "tasks panel hidden");
+    assert_eq!(app.status, before);
 }
 
 #[tokio::test]
@@ -4544,20 +4551,22 @@ async fn test_slash_task_unknown_subcommand_shows_help() {
 async fn test_slash_task_toggles_panel_with_tasks_status() {
     // FR-019: /task toggles the Tasks side panel.
     let mut app = make_app();
+    let before = app.status.clone();
 
     app.execute_slash_command("/task").await;
     assert!(
         app.show_tasks_panel,
         "tasks panel should be visible after /task"
     );
-    assert_eq!(app.status, "tasks panel visible");
+    // A panel toggle leaves the status line alone.
+    assert_eq!(app.status, before);
 
     app.execute_slash_command("/task").await;
     assert!(
         !app.show_tasks_panel,
         "tasks panel should be hidden after second /task"
     );
-    assert_eq!(app.status, "tasks panel hidden");
+    assert_eq!(app.status, before);
 }
 
 #[tokio::test]

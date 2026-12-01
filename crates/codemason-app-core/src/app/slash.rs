@@ -6117,11 +6117,6 @@ Be concise but comprehensive. This will be injected into future agent sessions a
                     self.show_telemetry = false;
                     self.spool_log_window_history();
                 }
-                self.status = if self.show_log {
-                    "log panel visible".to_string()
-                } else {
-                    "log panel hidden".to_string()
-                };
             }
             "help" => {
                 self.append_assistant_text(
@@ -6195,11 +6190,6 @@ Usage: `/log [clear subagents|panics|research|editlog|logwindow|help]`",
                 self.show_memory = false;
                 self.show_telemetry = false;
             }
-            self.status = if self.show_tasks_panel {
-                "tasks panel visible".to_string()
-            } else {
-                "tasks panel hidden".to_string()
-            };
         } else {
             let sub = args.split_whitespace().next().unwrap_or("");
             let rest = args
@@ -6295,11 +6285,6 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
             self.show_tasks_panel = false;
             self.show_memory = false;
         }
-        self.status = if self.show_telemetry {
-            "telemetry panel visible".to_string()
-        } else {
-            "telemetry panel hidden".to_string()
-        };
     }
 
     /// Run the `/profile` slash command.
@@ -11764,11 +11749,6 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     self.show_tasks_panel = false;
                     self.show_telemetry = false;
                 }
-                self.status = if self.show_memory {
-                    "memory panel visible".to_string()
-                } else {
-                    "memory panel hidden".to_string()
-                };
 
                 let mut output = String::from("From: /memory show\n\n");
 

@@ -582,22 +582,12 @@ impl App {
                 // pinned tab beside the sessions sidebar, so it leaves the
                 // other side panels alone.
                 self.set_context_panel_shown(!self.show_context_panel);
-                self.status = if self.show_context_panel {
-                    "context panel visible".to_string()
-                } else {
-                    "context panel hidden".to_string()
-                };
             }
             InputAction::ToggleAutofixPanel => {
                 // Toggle the Auto-fix panel (Alt+X). Like the Context pane it
                 // is a pinned tab beside the sessions sidebar, so it leaves
                 // the other side panels alone.
                 self.set_autofix_panel_shown(!self.show_autofix_panel);
-                self.status = if self.show_autofix_panel {
-                    "autofix panel visible".to_string()
-                } else {
-                    "autofix panel hidden".to_string()
-                };
             }
             InputAction::ToggleEditLog => self.toggle_edit_log_from_key(),
             InputAction::ToggleGcf => self.toggle_gcf_from_key(),
@@ -1051,11 +1041,6 @@ impl App {
                 self.context_menu = None;
             }
         }
-        self.status = if self.show_log {
-            "log panel visible".to_string()
-        } else {
-            "log panel hidden".to_string()
-        };
     }
 
     /// Toggle the profile side panel (`ToggleProfile`), clearing
@@ -1118,11 +1103,6 @@ impl App {
                 self.context_menu = None;
             }
         }
-        self.status = if self.show_tasks_panel {
-            "tasks panel visible".to_string()
-        } else {
-            "tasks panel hidden".to_string()
-        };
     }
 
     /// Toggle the Memory side panel (`ToggleMemory`, Alt+M).
@@ -1154,11 +1134,6 @@ impl App {
                 self.context_menu = None;
             }
         }
-        self.status = if self.show_memory {
-            "memory panel visible".to_string()
-        } else {
-            "memory panel hidden".to_string()
-        };
     }
 
     /// Toggle autopilot mode from the `Alt+O` key (`ToggleAutopilot`).
