@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use codemason_agent::agent::build_memory_prompt_section;
+use codemason_agent::agent::{
+    AgentInfo, build_memory_prompt_section, build_system_prompt_with_storage_and_memory_and_config,
+};
 use codemason_config::{Config, MemoryConfig, config::RetrievalConfig};
 use codemason_storage::Storage;
 
@@ -21,8 +23,6 @@ fn make_storage_with_memories(dir: &std::path::Path, count: usize, content_len: 
 fn make_config(max_rows: usize, max_tokens: Option<usize>) -> Config {
     let mut config = Config::default();
     config.memory = MemoryConfig {
-        enabled: true,
-        structured: Default::default(),
         retrieval: RetrievalConfig {
             max_memories_per_prompt: max_rows,
             max_memory_tokens: max_tokens,
@@ -118,4 +118,123 @@ fn test_infinite_budget_includes_all_rows() {
         kept, 7,
         "with max_memory_tokens=None and max_memories_per_prompt=100, all 7 rows should be injected; got {kept}\n{section}"
     );
+}
+
+#[test]
+fn test_memory_section_is_injected_whenever_rows_exist() {
+    // The store has no on/off switch, so a configured memory section always
+    // injects the rows it can see.
+    let dir = PathBuf::from("target/temp/test-memory-always");
+    let storage = make_storage_with_memories(&dir, 5, 20);
+
+    let config = make_config(50, None);
+    let section = build_memory_prompt_section(&dir, Some(&storage), Some(&config.memory));
+    assert!(
+        section.contains("## Relevant Memories"),
+        "a configured memory section must inject rows: {section}"
+    );
+}
+
+#[test]
+fn test_no_config_keeps_legacy_injection() {
+    // A missing config means "nothing was configured", not "memory is off":
+    // the config gate in `build_memory_prompt_section` is an operator's explicit
+    // opt-out, so a caller that passes no config keeps the pre-gate behaviour
+    // and still injects.
+    let dir = PathBuf::from("target/temp/test-memory-no-config");
+    let storage = make_storage_with_memories(&dir, 3, 20);
+
+    let section = build_memory_prompt_section(&dir, Some(&storage), None);
+    assert!(
+        section.contains("## Relevant Memories"),
+        "without a memory config the legacy injection must be unchanged: {section}"
+    );
+}
+
+/// The memory-tools instruction is always present.
+///
+/// `MEMORY_TOOLS_SECTION` tells the model to store and recall, and the
+/// `general` agent's own prompt carries a one-line version of the same. The
+/// tools are always available, so both are emitted unconditionally.
+#[test]
+fn test_memory_instructions_are_always_emitted() {
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    let mut agent = AgentInfo::new("general", "g");
+    agent.max_steps = Some(5);
+    agent.prompt = Some("You are a coding agent.".into());
+
+    let build = |config: &Config| {
+        build_system_prompt_with_storage_and_memory_and_config(
+            &agent,
+            dir.path(),
+            "tree",
+            None,
+            Some(""),
+            Some(""),
+            None,
+            None,
+            None,
+            None,
+            Some(config),
+        )
+    };
+
+    let prompt = build(&Config::default());
+    assert!(
+        prompt.contains("## Memory Tools"),
+        "the section must be present"
+    );
+    assert!(
+        prompt.contains("Notes written now save a rediscovery later."),
+        "the general agent's reminder must be present"
+    );
+
+    // A non-`general` agent never carries the reminder, but keeps the section.
+    let mut other = AgentInfo::new("rust-coder", "r");
+    other.max_steps = Some(5);
+    other.prompt = Some("You are a Rust coder.".into());
+    let prompt = build_system_prompt_with_storage_and_memory_and_config(
+        &other,
+        dir.path(),
+        "tree",
+        None,
+        Some(""),
+        Some(""),
+        None,
+        None,
+        None,
+        None,
+        Some(&Config::default()),
+    );
+    assert!(prompt.contains("## Memory Tools"));
+    assert!(
+        !prompt.contains("Notes written now save a rediscovery later."),
+        "the reminder belongs to the general agent only"
+    );
+}
+
+/// With no configuration at all, the sections are unchanged.
+#[test]
+fn test_memory_instructions_survive_an_absent_config() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut agent = AgentInfo::new("general", "g");
+    agent.max_steps = Some(5);
+    agent.prompt = Some("You are a coding agent.".into());
+
+    let prompt = build_system_prompt_with_storage_and_memory_and_config(
+        &agent,
+        dir.path(),
+        "tree",
+        None,
+        Some(""),
+        Some(""),
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    assert!(prompt.contains("## Memory Tools"));
+    assert!(prompt.contains("Notes written now save a rediscovery later."));
 }

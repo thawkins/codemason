@@ -2957,10 +2957,45 @@ const WEB_TOOLS_SECTION: &str = "## Web and MasterFetch Tools\n\n\
          - `mf_crawl` is best-first same-domain crawl; cap with `max_pages`, `max_total_chars`, \
            and `deadline_ms` to avoid runaway fetches.\n\n";
 
-/// Memory tool parameters, categories, confidence scale and tags.
+/// The one-line memory reminder for an agent whose own prompt should mention
+/// the store (the `general` agent).
+const MEMORY_REMINDER_LINE: &str = "\n\nYou have a persistent memory: `memory_store` a durable \
+     decision, preference, gotcha or procedure you learn, and `memory_recall` before working in \
+     an unfamiliar area. Notes written now save a rediscovery later.";
+
+/// When and how to use the structured-memory tools.
+///
+/// This section opens with the *obligation*, not the parameter list. Every
+/// other section that changes behaviour (`SUBAGENT_COMPLETION_SECTION`,
+/// `VCS_SAFETY_SECTION`, `FILE_READING_SECTION`) is imperative, and the earlier
+/// wording here was descriptive only: it explained the categories and the
+/// confidence scale but never said that the agent should store anything, so
+/// models treated `memory_store` as an optional utility they had no reason to
+/// reach for. The parameter notes are kept, subordinate to the instruction.
 const MEMORY_TOOLS_SECTION: &str = "## Memory Tools\n\n\
-         Structured memories (`memory_store`, `memory_recall`, `memory_forget`) are stored in \
-         SQLite with category, tags, and confidence.\n\n\
+         You have a persistent memory that outlives this session. **Use it.** \
+         A memory written today saves a rediscovery tomorrow.\n\n\
+         **Store a memory** with `memory_store` whenever you learn something \
+         that will still be true next week and that you would otherwise have \
+         to work out again:\n\
+         - a decision and *why* it was made (`pattern`, `insight`)\n\
+         - a preference the user stated about style, tooling or process (`preference`)\n\
+         - a non-obvious fact about the project: layout, build oddity, env requirement (`fact`)\n\
+         - a bug's cause and the fix that worked (`error`)\n\
+         - a repeatable procedure you worked out (`workflow`)\n\
+         - a gotcha that cost you time - the thing you wish you had known at the start (`insight`)\n\n\
+         Do **not** store: what the code already says, transient state, secrets, \
+         credentials or anything the user asked you to keep out of logs. One \
+         memory per durable idea; three focused entries beat one sprawling note.\n\n\
+         **Call `memory_recall` before** you start work in an unfamiliar area, \
+         before you make a decision that feels like it has been made before, and \
+         whenever the user refers to something you do not remember. Skip it for \
+         trivial edits; otherwise the cost of a search is far below the cost of \
+         repeating a mistake.\n\n\
+         Update rather than duplicate: if `memory_recall` returns a memory that \
+         is now wrong, `memory_forget` it by `id` and store the corrected one.\n\n\
+         Structured memories (`memory_store`, `memory_recall`, `memory_forget`) \
+         are stored in SQLite with category, tags, and confidence.\n\
          - `memory_store` required parameters: `content`, `category`. Optional: `tags` (array \
            of lowercase/hyphen strings), `confidence` (0.0-1.0, default 0.7), `source`.\n\
          - Categories: `fact`, `pattern`, `preference`, `insight`, `error`, `workflow`.\n\
@@ -3044,6 +3079,11 @@ fn build_system_prompt_with_storage_inner(
     // Agent identity and role - substitute template variables used by custom agents.
     if let Some(ref agent_prompt) = agent.prompt {
         prompt.push_str(&expand_agent_prompt(agent_prompt, &context));
+        // The `general` agent's one-line memory reminder lives here rather than
+        // in its static prompt so it is emitted with the agent's own prompt.
+        if agent.name == "general" {
+            prompt.push_str(MEMORY_REMINDER_LINE);
+        }
         prompt.push_str("\n\n");
     }
 

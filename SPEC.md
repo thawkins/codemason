@@ -1655,9 +1655,7 @@ provider entry (`thinking`, `env`, `models`) still merges.
     { "permission": "file:write", "pattern": "src/**", "action": "allow" }
   ],
   "memory": {
-    "enabled": true,
-    "structured": { "enabled": true },
-    "semantic": { "enabled": false, "dimensions": 384 }
+    "retrieval": { "max_memories_per_prompt": 100, "max_memory_tokens": 4000 }
   },
   // OpenCode-derived summarisation compaction (recommended).
   // Compaction triggers when estimated request tokens exceed the configured
@@ -3316,6 +3314,57 @@ filtering is available via `/codeindex lang <language>`.
 
 Recall over the structured store is full-text (SQLite FTS5); there is no
 embedding-based similarity tier.
+
+**Project scope.** Every structured row carries a `project` key. `memory_store`
+writes the session's working directory into it, and the automatic extractor
+writes the same key from the run's `working_dir`. `memory_recall` searches only
+the current project: it matches the working directory, that directory's
+basename (the key legacy rows used), and any row left with an empty key, so a
+row stored before this scoping existed is still visible rather than silently
+orphaned. `memory.cross_project.enabled` (default `false`) lifts the project
+filter entirely; enabling it reproduces the old unscoped behaviour.
+
+The same scope governs **deletion**, not only recall. `memory_forget` deletes
+through `Storage::delete_memory_in_project` and
+`delete_memories_by_filter_in_project`, which carry the identical predicate, so
+a session can remove exactly the rows it could have read - including the
+empty-key legacy rows - and never another project's.
+
+Leaving that scope needs **two** grants, because the tool is auto-approved and
+therefore has no prompt to catch a widened delete. The operator sets
+`memory.cross_project.enabled`, which says the store *may* be shared; and the
+call itself passes `cross_project: true`, which says this invocation intends to
+leave the project. The second is a declared parameter of `memory_forget`, so a
+cross-project delete is visible in the tool call the transcript records instead
+of being inherited from configuration the model never mentions. Each grant is
+refused without the other: with sharing off, `cross_project: true` is an error
+naming the missing switch and deletes nothing; with sharing on and the flag
+omitted, deletion stays inside the session's project.
+
+Duplicate detection is scoped the same way. `ExtractionEngine` searches stored
+rows with the same project predicate and includes the project in its
+in-process content-hash key, so identical content extracted in a second checkout
+is a second memory rather than a discarded one - with cross-project recall off,
+the second project could neither see nor retrieve the first project's copy.
+
+**Permission.** The three structured-memory tools keep the permission categories
+they already declared - `memory_recall` reports `file:read` and `memory_store` /
+`memory_forget` report `file:write` - so the FR-028 category vocabulary and the
+FR-030 family counts are unchanged. All three are hardwired auto-approved
+(`session::permissions::MEMORY_TOOLS`): they write to codemason's own SQLite
+store and never to the user's working tree, and they are called while the agent
+works, so an interactive prompt would either interrupt the user for a note they
+will not read yet or - on the 120-second timeout that counts as denial - discard
+the memory. The list is an explicit set of tool names, not a `memory_` prefix
+test.
+
+**Always available.** There is no configuration switch over the structured
+store. `memory_store`, `memory_recall` and `memory_forget` are always registered
+and always execute; the system prompt always carries `MEMORY_TOOLS_SECTION` and
+the `general` agent's one-line reminder; and the prompt always injects the
+rows `memory.retrieval` allows. Automatic extraction remains controlled by
+its own `memory.auto_extract` block, which is a data-collection policy, not a
+gate on the tools.
 
 ### 9.2 Memory Operations
 

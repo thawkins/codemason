@@ -351,13 +351,27 @@ where
 /// prompt). Covers codeindex tools, team tools, sub-agent tools
 /// (`new_agent`, `cancel_agent`, `list_agents`, `wait_agents`,
 /// `agent_complete`), the four `Task*` tools (T-011, FR-017),
-/// `AskUserQuestion`, and the read-only introspection tools (`model_info`,
-/// `codemason_info`, `tool_info`, `commands_info`, `autofix_status`).
+/// `AskUserQuestion`, the three structured-memory tools and the
+/// read-only introspection tools (`model_info`, `codemason_info`, `tool_info`,
+/// `commands_info`, `autofix_status`).
+///
+/// The memory tools are auto-approved because a prompt defeats their purpose.
+/// They write to codemason's own SQLite store, never to the user's working
+/// tree, so they cannot corrupt a checkout; and they are called *while the
+/// agent works*, so an interactive prompt on each call either interrupts the
+/// user for a note they will not read until later or - on the 120-second
+/// timeout, which counts as denial - silently discards the memory the model
+/// was trying to preserve. Before this list named them, `memory_store`
+/// declared `file:write` and reached the prompt on every call, which is why
+/// memories were almost never written. Deleting across projects is not covered
+/// by that reasoning: it needs the operator switch and an explicit
+/// `cross_project: true` in the call itself (see [`MEMORY_TOOLS`]).
 pub fn is_hardwired_auto_approved_tool(tool_name: &str) -> bool {
     is_hardwired_codeindex_tool(tool_name)
         || tool_name.starts_with("team_")
         || AUTO_APPROVED_AGENT_TOOLS.contains(&tool_name)
         || TASK_TOOLS.contains(&tool_name)
+        || MEMORY_TOOLS.contains(&tool_name)
         || tool_name == "AskUserQuestion"
         || tool_name == "model_info"
         || tool_name == "codemason_info"
@@ -387,6 +401,27 @@ pub fn is_hardwired_codeindex_tool(tool_name: &str) -> bool {
 /// doing so, so the rename (spec `uniformtools`) replaced it with the explicit
 /// set the registry actually registers.
 const TASK_TOOLS: &[&str] = &["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"];
+
+/// The structured-memory tools that are always auto-approved, by their
+/// registered names.
+///
+/// An explicit list rather than a `memory_` prefix test, for the reason given
+/// on [`TASK_TOOLS`]: a prefix would auto-approve any future tool that happens
+/// to start with those seven characters, including one that does write the
+/// working tree. All three are listed: they touch codemason's own SQLite store
+/// and never the user's working tree.
+///
+/// Why that stays true for the destructive one: `memory_forget` is only
+/// auto-approved because the reach of its deletion is bounded by the tool
+/// itself, not by the prompt. It deletes within the session's project by
+/// default, and it leaves that scope only when the operator has set
+/// `memory.cross_project.enabled` *and* the call itself passes
+/// `cross_project: true` - the flag is in the tool schema, so the widened
+/// delete is visible in the call record rather than inherited from config. A
+/// `true` flag without the switch is refused, so no call reaches every
+/// project by accident. Anything wider than that would need a prompt, and this
+/// list would have to lose the entry.
+const MEMORY_TOOLS: &[&str] = &["memory_store", "memory_recall", "memory_forget"];
 
 const AUTO_APPROVED_AGENT_TOOLS: &[&str] = &[
     "new_agent",

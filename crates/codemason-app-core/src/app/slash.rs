@@ -12303,18 +12303,10 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 .map(|c| c.memory)
                 .unwrap_or_default();
             lines.push(format!(
-                "{} memory system (blocks={}, structured={})",
-                if memory_config.enabled {
-                    "[ok]"
-                } else {
-                    "[i]  disabled"
-                },
-                if memory_config.enabled {
-                    "enabled"
-                } else {
-                    "disabled"
-                },
-                if memory_config.structured.enabled {
+                "{} memory system (retrieval cap={}, auto-extract={})",
+                "[ok]",
+                memory_config.retrieval.max_memories_per_prompt,
+                if memory_config.auto_extract.enabled {
                     "enabled"
                 } else {
                     "disabled"

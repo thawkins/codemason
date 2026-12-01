@@ -3969,25 +3969,21 @@ impl Config {
 
 /// Memory system configuration.
 ///
-/// Controls the behaviour of the persistent memory system including
-/// structured SQLite storage and context retrieval.
+/// Controls the behaviour of the persistent memory system: retrieval into the
+/// system prompt, automatic extraction, confidence decay and cross-project
+/// sharing. The `memory_store` / `memory_recall` / `memory_forget` tools are
+/// always available; there is no switch that closes the store.
 ///
 /// Override in `codemason.json`:
 /// ```json
 /// {
 ///   "memory": {
-///     "enabled": true
+///     "retrieval": { "max_memory_tokens": 4000 }
 ///   }
 /// }
 /// ```
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MemoryConfig {
-    /// Whether the memory system is enabled.
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    /// Structured store configuration.
-    #[serde(default)]
-    pub structured: StructuredMemoryConfig,
     /// Retrieval configuration for prompt injection.
     #[serde(default)]
     pub retrieval: RetrievalConfig,
@@ -4000,33 +3996,6 @@ pub struct MemoryConfig {
     /// Cross-project memory sharing configuration.
     #[serde(default)]
     pub cross_project: CrossProjectConfig,
-}
-
-impl Default for MemoryConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            structured: StructuredMemoryConfig::default(),
-            retrieval: RetrievalConfig::default(),
-            auto_extract: AutoExtractConfig::default(),
-            decay: DecayConfig::default(),
-            cross_project: CrossProjectConfig::default(),
-        }
-    }
-}
-
-/// Structured memory store configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StructuredMemoryConfig {
-    /// Whether the structured store is enabled.
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-}
-
-impl Default for StructuredMemoryConfig {
-    fn default() -> Self {
-        Self { enabled: true }
-    }
 }
 
 /// Retrieval configuration for injecting memories into the system prompt.

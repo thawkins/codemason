@@ -83,6 +83,33 @@ fn test_hardwired_auto_approved_rejects_untrusted_tools() {
 }
 
 #[test]
+fn test_memory_tools_are_hardwired_auto_approved() {
+    // The three structured-memory tools write to codemason's own SQLite store,
+    // never to the working tree, and they are called *while the agent works*.
+    // Left off this list they reached the interactive prompt on every call -
+    // which either interrupted the user for a note they would read later or,
+    // on the 120-second timeout that counts as denial, silently discarded the
+    // memory. That is why memories were almost never written.
+    //
+    // There is no configuration switch over their availability or their
+    // auto-approval: all three are on the list unconditionally.
+    let _guard = crate::global_env_lock();
+    for tool in ["memory_store", "memory_recall", "memory_forget"] {
+        assert!(
+            is_hardwired_auto_approved_tool_for_test(tool),
+            "{tool} stores codemason's own notes, not the user's files, and must never prompt"
+        );
+    }
+    // An explicit list, not a `memory_` prefix: a future tool with that prefix
+    // must be classified on its own merits, not auto-approved by name shape.
+    assert!(
+        !is_hardwired_auto_approved_tool_for_test("memory_write"),
+        "the retired file-block tool must not be auto-approved by name shape"
+    );
+    assert!(!is_hardwired_auto_approved_tool_for_test("memory_snapshot"));
+}
+
+#[test]
 fn test_is_interactive_tool_only_ask_user() {
     assert!(is_interactive_tool("AskUserQuestion"));
     assert!(!is_interactive_tool("Bash"));

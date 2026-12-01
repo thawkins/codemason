@@ -35,7 +35,7 @@ optional items.
 | storage database | `[ok]` / `[err]` | SQLite journal mode and db path |
 | provider / model | `[ok]` / `[warn]` | provider name, source (env/database/auto-discovered), model, health state |
 | memory directory | `[ok]` / `[err]` | `~/.codemason/memory/` |
-| memory system | `[ok]` / note when disabled | blocks/structured/semantic flags |
+| memory system | `[ok]` | retrieval cap and auto-extract state |
 | project `.codemason/` | `[ok]` / `[err]` | created if missing |
 | project guidelines | `[ok]` / note | AGENTS.md path, or global fallback, or absent |
 | MCP servers | `[ok]` / note | count of configured MCP servers (optional) |

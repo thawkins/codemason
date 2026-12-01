@@ -5454,6 +5454,13 @@ impl Storage {
     /// Returns the most recently updated/highest-confidence matches first.
     /// Increments `access_count` and updates `last_accessed` for returned results.
     ///
+    /// The agent-facing `memory_recall` tool does **not** use this: it calls
+    /// [`Self::search_memories_for_project`], because an unscoped search let a
+    /// session read another checkout's notes. This remains the across-everything
+    /// query - used by cross-project recall, by the HTTP `/memory/search` route
+    /// (which carries no project notion) and by the extraction engine's
+    /// duplicate check, where cross-project dedup is desirable.
+    ///
     /// # Errors
     ///
     /// Returns an error if the query fails.
@@ -5465,11 +5472,67 @@ impl Storage {
         limit: usize,
         min_confidence: f64,
     ) -> Result<Vec<MemoryRow>> {
-        // C-4: the SELECT is a pure read, so use the read-only connection.
-        // The access-count update below runs after the read lock has been
-        // released; that matters when the storage is in-memory and the reader
-        // falls back to the writer connection, because re-entering the same
-        // `Mutex` would deadlock.
+        self.search_memories_in_scope(&[], query, categories, tags, limit, min_confidence)
+    }
+
+    /// Search structured memories scoped to one project.
+    ///
+    /// [`Self::search_memories`] has no project predicate at all, so the
+    /// agent-facing `memory_recall` tool returned every project's notes: a
+    /// session in one checkout could read and quote memories recorded in
+    /// another. `memory.cross_project.enabled` (default `false`) was accepted,
+    /// documented and read by nothing; it is consulted here, so the default now
+    /// means "this project only" and enabling it opts into the old
+    /// across-everything behaviour.
+    ///
+    /// `project_dir` is matched the same way [`Self::list_memories_for_project`]
+    /// matches it - the full path or the directory basename - and rows with an
+    /// empty `project` are admitted as well, which is what auto-extracted
+    /// memories carried before they were given a real project key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn search_memories_for_project(
+        &self,
+        project_dir: &Path,
+        query: &str,
+        categories: Option<&[String]>,
+        tags: Option<&[String]>,
+        limit: usize,
+        min_confidence: f64,
+        cross_project: bool,
+    ) -> Result<Vec<MemoryRow>> {
+        if cross_project {
+            return self.search_memories(query, categories, tags, limit, min_confidence);
+        }
+        let full = project_dir.to_string_lossy().to_string();
+        let name = project_name(project_dir).to_string();
+        self.search_memories_in_scope(
+            &[full, name],
+            query,
+            categories,
+            tags,
+            limit,
+            min_confidence,
+        )
+    }
+
+    /// [`Self::search_memories`] with a project predicate.
+    ///
+    /// `scope` holds the `project` values a row may carry; rows with an empty
+    /// `project` are always admitted too (see
+    /// [`Self::search_memories_for_project`]). An empty `scope` means "no
+    /// project filter" and is equivalent to [`Self::search_memories`].
+    fn search_memories_in_scope(
+        &self,
+        scope: &[String],
+        query: &str,
+        categories: Option<&[String]>,
+        tags: Option<&[String]>,
+        limit: usize,
+        min_confidence: f64,
+    ) -> Result<Vec<MemoryRow>> {
         let rows: Vec<MemoryRow> = {
             let conn = lock_conn_read!(self)?;
 
@@ -5483,15 +5546,31 @@ impl Storage {
                 return Ok(Vec::new());
             }
 
-            let mut sql = format!(
-                "SELECT e.id, e.content, e.category, e.source, e.confidence,
-                        e.project, e.session_id, e.created_at, e.updated_at,
-                        e.access_count, e.last_accessed
-                 FROM memories e
-                 WHERE 1=1"
-            );
+            let mut sql = format!("SELECT {SQL_MEMORY_COLUMNS} FROM memories e WHERE 1=1");
             let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
             let mut param_index = 1;
+
+            let scope_values: Vec<&String> = scope.iter().filter(|s| !s.is_empty()).collect();
+            if !scope_values.is_empty() {
+                let placeholders: Vec<String> = scope_values
+                    .iter()
+                    .map(|_| {
+                        let p = format!("?{param_index}");
+                        param_index += 1;
+                        p
+                    })
+                    .collect();
+                // An empty `project` is a pre-fix auto-extracted row that never
+                // carried a key; keep those visible so they are not silently
+                // orphaned by the scoping fix.
+                sql.push_str(&format!(
+                    " AND (e.project IN ({}) OR e.project = '')",
+                    placeholders.join(", ")
+                ));
+                for value in scope_values {
+                    params_vec.push(Box::new(value.clone()));
+                }
+            }
 
             if let Some(cats) = categories
                 && !cats.is_empty()
@@ -5532,7 +5611,7 @@ impl Storage {
             }
 
             sql.push_str(&format!(
-                " ORDER BY updated_at DESC, confidence DESC LIMIT ?{param_index}"
+                " ORDER BY e.updated_at DESC, e.confidence DESC LIMIT ?{param_index}"
             ));
             params_vec.push(Box::new(limit as i64));
 
@@ -5544,28 +5623,34 @@ impl Storage {
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
 
-        // Increment access count for returned results after the read lock is no
-        // longer held. On in-memory databases the read path falls back to the
-        // writer connection, so a nested `lock_conn!` here would deadlock the
-        // same `Mutex` while it is still held by the read guard.
-        if !rows.is_empty() {
-            let conn = lock_conn!(self)?;
-            for row in &rows {
-                let now = Utc::now().to_rfc3339();
-                // ANTIPAT D-1: a failed counter update was discarded with `let _ =`,
-                // contradicting `increment_memory_access`, which propagates `?`. Log
-                // the cause so a broken access counter is diagnosable, without
-                // failing the whole search for a best-effort bookkeeping write.
-                if let Err(e) = conn.execute(
-                    "UPDATE memories SET access_count = access_count + 1, last_accessed = ?1 WHERE id = ?2",
-                    params![now, row.id],
-                ) {
-                    tracing::warn!(error = %e, memory_id = %row.id, "memory access-count bump failed");
-                }
+        self.bump_memory_access_counts(&rows)?;
+        Ok(rows)
+    }
+
+    /// Increment the access counter of every returned memory.
+    ///
+    /// Runs after the read lock is released: on an in-memory database the read
+    /// path falls back to the writer connection, so a nested `lock_conn!` while
+    /// the read guard is still held would deadlock the same `Mutex`.
+    fn bump_memory_access_counts(&self, rows: &[MemoryRow]) -> Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let conn = lock_conn!(self)?;
+        for row in rows {
+            let now = Utc::now().to_rfc3339();
+            // ANTIPAT D-1: a failed counter update was discarded with `let _ =`,
+            // contradicting `increment_memory_access`, which propagates `?`. Log
+            // the cause so a broken access counter is diagnosable, without
+            // failing the whole search for a best-effort bookkeeping write.
+            if let Err(e) = conn.execute(
+                "UPDATE memories SET access_count = access_count + 1, last_accessed = ?1 WHERE id = ?2",
+                params![now, row.id],
+            ) {
+                tracing::warn!(error = %e, memory_id = %row.id, "memory access-count bump failed");
             }
         }
-
-        Ok(rows)
+        Ok(())
     }
 
     /// Lists recent structured memories for a project, ordered by recency
@@ -5713,6 +5798,125 @@ impl Storage {
             )?
         };
 
+        Ok(deleted)
+    }
+
+    /// Deletes a structured memory by ID, only if it belongs to this project.
+    ///
+    /// [`Self::delete_memory`] has no project predicate, so a session in one
+    /// checkout could delete a memory recorded in an unrelated one. The
+    /// agent-facing `memory_forget` tool calls this instead whenever
+    /// `memory.cross_project.enabled` is `false` (its default), so deletion is
+    /// confined to the same rows [`Self::search_memories_for_project`] would
+    /// have shown the session - including the pre-fix rows that carry an empty
+    /// `project` key, which a session can recall and must therefore be able to
+    /// remove.
+    ///
+    /// Returns `false` both for an id that does not exist and for one that
+    /// belongs to another project; a caller that needs to tell those apart
+    /// reads the row with [`Self::get_memory`] first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the delete fails.
+    pub fn delete_memory_in_project(&self, id: i64, project_dir: &Path) -> Result<bool> {
+        // The predicate numbers its placeholders from `?2`, because `?1` is the
+        // id this delete is for.
+        let (clause, scope_params) = memory_project_scope(project_dir, 2);
+        let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(id)];
+        params_vec.extend(scope_params);
+        let sql = format!("DELETE FROM memories WHERE id = ?1 AND ({clause})");
+
+        let conn = lock_conn!(self)?;
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params_vec.iter().map(std::convert::AsRef::as_ref).collect();
+        let deleted = conn.execute(&sql, param_refs.as_slice())?;
+        Ok(deleted > 0)
+    }
+
+    /// Deletes structured memories matching filter criteria, only within this
+    /// project.
+    ///
+    /// The project-scoped sibling of [`Self::delete_memories_by_filter`], for
+    /// the same reason as [`Self::delete_memory_in_project`]: a filtered
+    /// delete with no project predicate erased matching notes from every
+    /// checkout, so `memory_forget({"category": "fact"})` in one repository
+    /// cleared them all.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no criteria are provided or the delete fails.
+    pub fn delete_memories_by_filter_in_project(
+        &self,
+        project_dir: &Path,
+        older_than_days: Option<u32>,
+        max_confidence: Option<f64>,
+        category: Option<&str>,
+        tags: Option<&[String]>,
+    ) -> Result<usize> {
+        if older_than_days.is_none()
+            && max_confidence.is_none()
+            && category.is_none()
+            && tags.is_none_or(<[std::string::String]>::is_empty)
+        {
+            anyhow::bail!("At least one filter criterion is required to delete memories");
+        }
+
+        // SEC-049: `older_than_days` is attacker-controlled; the fallible
+        // chrono constructors keep an out-of-range window an error rather
+        // than a panic inside the subtraction.
+        let cutoff = older_than_days
+            .map(|days| -> Result<String> {
+                let duration = chrono::Duration::try_days(i64::from(days))
+                    .context("memory retention duration out of range")?;
+                let dt = Utc::now()
+                    .checked_sub_signed(duration)
+                    .context("memory retention cutoff out of range")?;
+                Ok(dt.to_rfc3339())
+            })
+            .transpose()?;
+
+        let (scope_clause, scope_params) = memory_project_scope(project_dir, 1);
+
+        let mut conditions = vec![scope_clause];
+        let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> = scope_params;
+        let mut param_idx = params_vec.len() + 1;
+
+        if let Some(ref cutoff) = cutoff {
+            conditions.push(format!("updated_at < ?{param_idx}"));
+            params_vec.push(Box::new(cutoff.clone()));
+            param_idx += 1;
+        }
+        if let Some(max_conf) = max_confidence {
+            conditions.push(format!("confidence <= ?{param_idx}"));
+            params_vec.push(Box::new(max_conf));
+            param_idx += 1;
+        }
+        if let Some(cat) = category {
+            conditions.push(format!("category = ?{param_idx}"));
+            params_vec.push(Box::new(cat.to_string()));
+            param_idx += 1;
+        }
+        if let Some(tags) = tags
+            && !tags.is_empty()
+        {
+            let placeholders: Vec<String> = (0..tags.len())
+                .map(|i| format!("?{}", param_idx + i))
+                .collect();
+            conditions.push(format!(
+                "id IN (SELECT memory_id FROM memory_tags WHERE tag IN ({}) GROUP BY memory_id)",
+                placeholders.join(", ")
+            ));
+            for tag in tags {
+                params_vec.push(Box::new(tag.clone()));
+            }
+        }
+
+        let conn = lock_conn!(self)?;
+        let sql = format!("DELETE FROM memories WHERE {}", conditions.join(" AND "));
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params_vec.iter().map(std::convert::AsRef::as_ref).collect();
+        let deleted = conn.execute(&sql, param_refs.as_slice())?;
         Ok(deleted)
     }
 
@@ -7732,13 +7936,50 @@ pub struct RunCostSummaryRow {
 /// The project's directory basename (the legacy project key), or `&str::default()`
 /// when the path has no final component.
 ///
-/// Shared by the three memory project-scope queries so the current (full-path)
-/// and legacy (basename) key rule lives in one place.
+/// Shared by the memory project-scope queries so the current (full-path) and
+/// legacy (basename) key rule lives in one place.
 fn project_name(project_dir: &Path) -> &str {
     project_dir
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("")
+}
+
+/// The SQL predicate, with its bound values, that confines a statement to one
+/// project's memories.
+///
+/// Scope follows [`Storage::list_memories_for_project`]: a row matches when its
+/// `project` column equals the full directory path or the directory basename
+/// (the legacy key format). A row with an empty `project` is admitted too - it
+/// is a pre-fix auto-extracted memory that a project-scoped recall still shows,
+/// so the session that can see it must also be able to delete it.
+///
+/// The clause numbers its placeholders from `first_param`, so a caller that
+/// binds other values first can place them ahead of the scope values.
+///
+/// The clause is **parenthesised**: it contains an `OR`, and a caller joins it
+/// to its other criteria with `AND`, where SQL's precedence would otherwise bind
+/// `a OR b AND c` as `a OR (b AND c)` and drop every criterion after the scope.
+fn memory_project_scope(
+    project_dir: &Path,
+    first_param: usize,
+) -> (String, Vec<Box<dyn rusqlite::types::ToSql>>) {
+    let full = project_dir.to_string_lossy().to_string();
+    let name = project_name(project_dir).to_string();
+    if name.is_empty() {
+        (
+            format!("(project = ?{first_param} OR project = '')"),
+            vec![Box::new(full)],
+        )
+    } else {
+        (
+            format!(
+                "(project IN (?{first_param}, ?{}) OR project = '')",
+                first_param + 1
+            ),
+            vec![Box::new(full), Box::new(name)],
+        )
+    }
 }
 
 /// Maps a SQL row to a [`MemoryRow`].

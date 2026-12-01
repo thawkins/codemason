@@ -232,17 +232,28 @@ impl Tool for MemoryRecallTool {
             })
             .filter(|t: &Vec<String>| !t.is_empty());
 
+        // Scope the search to this project unless the operator opted into
+        // cross-project recall. `memory.cross_project.enabled` is documented as
+        // defaulting to `false` and was read by nothing, so an unscoped search
+        // was the effective behaviour - a session could read and quote memories
+        // recorded in an unrelated checkout.
         let storage = ctx
             .storage
             .as_ref()
             .context("Structured memory requires storage (SQLite) but none is available")?;
+        let cross_project = ctx
+            .config
+            .as_deref()
+            .is_some_and(|c| c.memory.cross_project.enabled);
 
-        let entries = storage.search_memories(
+        let entries = storage.search_memories_for_project(
+            &ctx.working_dir,
             query,
             categories.as_deref(),
             tags.as_deref(),
             limit,
             min_confidence,
+            cross_project,
         )?;
 
         // Emit event.
@@ -316,7 +327,10 @@ impl Tool for MemoryForgetTool {
              criterion is required as a safety measure: 'id' (integer), 'older_than_days' \
              (integer), 'max_confidence' (number 0.0-1.0), 'category' (string), or 'tags' \
              (array of strings). Returns the count of deleted memories. Common gotcha: \
-             calls with no criteria fail; be explicit about which memories to remove."
+             calls with no criteria fail; be explicit about which memories to remove. \
+             Deletion is confined to the current project; passing 'cross_project': true \
+             deletes from every project and is refused unless \
+             memory.cross_project.enabled is set."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -344,6 +358,12 @@ impl Tool for MemoryForgetTool {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "Delete memories that have ALL of these tags"
+                },
+                "cross_project": {
+                    "type": "boolean",
+                    "description": "Delete outside the current project. Refused unless \
+                                    memory.cross_project.enabled is set. Defaults to false, \
+                                    so an omitted flag always deletes within this project only."
                 }
             },
             "additionalProperties": false
@@ -359,9 +379,46 @@ impl Tool for MemoryForgetTool {
             .as_ref()
             .context("Structured memory requires storage (SQLite) but none is available")?;
 
+        // Deletion is confined to this project unless the operator opted into
+        // cross-project sharing. `delete_memory` and `delete_memories_by_filter`
+        // carry no project predicate, so `memory_forget({"category":"fact"})`
+        // erased matching notes from every checkout - and since these tools are
+        // auto-approved (no prompt), nothing stood between a model's guess and
+        // the user's whole memory store. The scoped calls match the same rows
+        // `memory_recall` shows, including the pre-fix rows with an empty
+        // project key, which a session can read and must therefore be able to
+        // remove.
+        //
+        // The operator switch alone is not authorization for the call: it says
+        // the store *may* be shared, not that this invocation intends to. A call
+        // that leaves the project must therefore say so itself with an explicit
+        // `cross_project: true`, which is visible in the tool call the user and
+        // the transcript can read, instead of inheriting a widened scope from
+        // config the model never mentions. Both are required; a `true` argument
+        // without the switch is refused with the reason rather than silently
+        // narrowed, so a model cannot believe it ran an unscoped delete.
+        let requested_unscoped = input["cross_project"].as_bool().unwrap_or(false);
+        let sharing_enabled = ctx
+            .config
+            .as_deref()
+            .is_some_and(|c| c.memory.cross_project.enabled);
+        if requested_unscoped && !sharing_enabled {
+            anyhow::bail!(
+                "memory_forget with cross_project: true is refused: \
+                 memory.cross_project.enabled is not set, so deletion is confined to \
+                 this project ({})",
+                ctx.working_dir.display()
+            );
+        }
+        let cross_project = requested_unscoped && sharing_enabled;
+
         // Delete by specific ID.
         if let Some(id) = input["id"].as_i64() {
-            let deleted = storage.delete_memory(id)?;
+            let deleted = if cross_project {
+                storage.delete_memory(id)?
+            } else {
+                storage.delete_memory_in_project(id, &ctx.working_dir)?
+            };
             if deleted {
                 let _ = ctx.event_bus.publish(Event::MemoryForgotten {
                     session_id: ctx.session_id.clone(),
@@ -372,7 +429,16 @@ impl Tool for MemoryForgetTool {
                     metadata: Some(json!({ "deleted": [id], "count": 1 })),
                 });
             }
-            anyhow::bail!("Memory {id} not found");
+            if cross_project {
+                anyhow::bail!("Memory {id} not found");
+            }
+            // Distinguish "no such row" from "another project's row" so the
+            // model gets a cause it can act on instead of retrying the same id.
+            anyhow::bail!(
+                "Memory {id} not found in this project ({}); deletion is scoped to \
+                 the current project unless memory.cross_project.enabled is set",
+                ctx.working_dir.display()
+            );
         }
 
         // Delete by filter.
@@ -409,12 +475,22 @@ impl Tool for MemoryForgetTool {
             ref tags,
         } = filter
         {
-            storage.delete_memories_by_filter(
-                older_than_days,
-                max_confidence,
-                category.as_deref(),
-                tags.as_deref(),
-            )?
+            if cross_project {
+                storage.delete_memories_by_filter(
+                    older_than_days,
+                    max_confidence,
+                    category.as_deref(),
+                    tags.as_deref(),
+                )?
+            } else {
+                storage.delete_memories_by_filter_in_project(
+                    &ctx.working_dir,
+                    older_than_days,
+                    max_confidence,
+                    category.as_deref(),
+                    tags.as_deref(),
+                )?
+            }
         } else {
             0
         };

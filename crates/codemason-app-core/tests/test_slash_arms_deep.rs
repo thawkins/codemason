@@ -1375,7 +1375,7 @@ async fn doctor_reports_provider_model_and_guidelines() {
         temp.path().join(".codemason/codemason.json"),
         r#"{
             "defaultAgent": "general",
-            "memory": { "enabled": false, "structured": { "enabled": false } }
+            "memory": { "retrieval": { "max_memories_per_prompt": 42 } }
         }"#,
     )
     .expect("write project config");
@@ -1420,7 +1420,7 @@ async fn doctor_reports_provider_model_and_guidelines() {
     );
     assert!(report.contains("code index: disabled"), "report: {report}");
     assert!(
-        report.contains("memory system (blocks="),
+        report.contains("memory system (retrieval cap="),
         "report: {report}"
     );
 
