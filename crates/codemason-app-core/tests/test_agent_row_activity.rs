@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use codemason_agent::permission::PermissionRequest;
 use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 use codemason_agent::team::{MemberStatus, TeamMember, TeamStore};
 use codemason_app_core::agent_rows::{activity_label, awaits_user, is_active, tooltip};
@@ -268,6 +269,69 @@ async fn test_agent_row_activity_awaits_user() {
         !awaits_user(&app, &subagent),
         "the sub-agent's own session does not wait"
     );
+}
+
+#[tokio::test]
+async fn test_agent_row_activity_subagent_question_marks_the_asking_row() {
+    // A sub-agent's session asks its own question. The question is filed in the
+    // window's queue while the *parent* session is focused, so the mark must
+    // follow the `session_id` the request names, not the view holding it: the
+    // blocked sub-agent's row is marked and stops claiming to be active, and
+    // the focused session's row is not marked.
+    let ws = workspace("subagent_question");
+    let (mut app, primary) = app_with_primary(&ws);
+    let sub = child(&app, &ws, &primary, SessionKind::Subagent);
+    app.active_tasks
+        .push(task(&primary, &sub, "explore", TaskStatus::Running));
+    app.session.is_processing = true;
+    app.session
+        .questions
+        .push(codemason_app_core::app::PendingQuestion::new(
+            codemason_app_core::app::QuestionRequest {
+                id: "q-sub".to_string(),
+                session_id: sub.clone(),
+                question: "which file?".to_string(),
+                options: vec!["a".to_string()],
+                default_index: None,
+                expire_at_ms: None,
+                secret: false,
+            },
+        ));
+    let rows = fresh_rows(&mut app);
+    let session = row(
+        &rows,
+        |r| matches!(r, SidebarRow::Session { id, .. } if *id == primary),
+    );
+    let subagent = row(&rows, |r| matches!(r, SidebarRow::SubAgent { .. }));
+    assert!(
+        awaits_user(&app, &subagent),
+        "the asking sub-agent's row is marked"
+    );
+    assert!(
+        !is_active(&app, &subagent),
+        "a sub-agent blocked on its question is not active"
+    );
+    tooltip_agrees(&app, &subagent, false);
+    assert!(
+        !awaits_user(&app, &session),
+        "the focused session is not the one that asked"
+    );
+    assert!(is_active(&app, &session), "the focused session still runs");
+
+    // The same holds for a permission prompt a sub-agent raises.
+    app.session.questions.clear();
+    app.session.permission_queue.push_back(PermissionRequest {
+        id: "perm-sub".to_string(),
+        session_id: sub.clone(),
+        permission: "bash".to_string(),
+        patterns: vec!["rm -rf target/temp/x".to_string()],
+        metadata: serde_json::Value::Null,
+        tool_call_id: None,
+    });
+    assert!(awaits_user(&app, &subagent), "the blocked sub-agent");
+    assert!(!awaits_user(&app, &session), "the focused session");
+    app.session.permission_queue.clear();
+    assert!(!awaits_user(&app, &subagent), "nothing pending again");
 }
 
 #[tokio::test]
