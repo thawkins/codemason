@@ -20,6 +20,11 @@ question is drawn as a card in the transcript of the session that asked it,
 so it does not block the window, and a timed question settles on its default
 (an option question) or as a dismissal (a free-text one) after 6000 seconds.
 
+The card stays where it was asked: it is anchored directly after the message
+that carries the `AskUserQuestion` call, and that message ends at the call, so
+the reply the model writes once you answer is drawn *below* the answered card
+rather than the card being pushed past it to the end of the transcript.
+
 **Arguments**
 
 | Argument | Type | Required | Description | Typical value |

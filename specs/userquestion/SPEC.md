@@ -260,6 +260,12 @@ notation, uniquely numbered (`FR-NNN`) and classified by template.
 
 `When the user focuses a session that has pending questions, the system shall draw one widget per pending question in that session's transcript, anchored directly after the message the question was asked in, in arrival order within one anchor; a question whose anchor message is no longer in the transcript shall be drawn at the top of the transcript, and in no case shall a widget be drawn after messages that followed the question.`
 
+The message a question is anchored to shall end at the `AskUserQuestion` call:
+any assistant text the turn produces after the question is answered shall be
+appended to a message of its own, so the anchor continues to name the point of
+the call and the settled record is never left below content that was said after
+the answer.
+
 ### FR-014 - Expiry with options (event-driven)
 
 `When a pending question carrying options reaches its deadline, the system shall publish its resolved default option as the answer and settle the widget as timed out.`

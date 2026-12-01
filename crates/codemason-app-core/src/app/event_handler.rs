@@ -1561,6 +1561,15 @@ impl App {
                 })
                 .anchored(anchor),
             );
+            // Close the asking message at the call. The anchor above is only
+            // the point of the call if the message ends there: a turn that
+            // carries on after it (the reply the model writes once the answer
+            // returns) would otherwise append into that same message, growing
+            // it past the widget and drawing the settled record below
+            // continuation text that was actually said after the answer. With
+            // the break set, the reply starts its own message and the anchor
+            // keeps meaning "here is where the question was asked".
+            self.session.force_new_message = true;
             // Each question owns its draft, selection and answer-delay stamp,
             // so nothing has to be reset when another arrives. The answer delay
             // starts when a frontend first draws the widget

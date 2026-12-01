@@ -2,6 +2,20 @@
 
 **Version:** 1.0.185
 
+> **Answered question card stays at the call (unreleased).** No crate is added
+> or removed. `App::on_question_requested` sets `SessionView::force_new_message`
+> when a question arrives, so the message carrying the `AskUserQuestion` call
+> ends at the call and the anchored settled record is never left below the reply
+> the model writes once the answer returns (FR-013, FR-005). Over `main`: 12
+> files changed, 437 insertions, 5 deletions; one test file added
+> (`test_question_anchor`, 4 tests) plus a rendered-geometry test in
+> `codemason-gui`'s `test_question_settled`. `cargo nextest run -p
+> codemason-app-core -p codemason-gui` runs **4,408** tests, all passing; the
+> 4 anchor tests and the placement test were each confirmed to fail without the
+> fix. `cargo fmt --check`, `cargo clippy --all-targets`, the unwrap,
+> silent-error, inline-test, env-isolation and dead-code-reason guards and the
+> doc-link check are clean.
+
 > **Red pull-request badge for a request that cannot land (unreleased).** No
 > crate is added or removed. A session row's request badge is drawn red
 > (`PrState::Failing`, `palette.error`) once its newest request's CI failed or
