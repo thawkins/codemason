@@ -388,16 +388,20 @@ async fn test_collapse_all_returns_a_long_thought_to_its_preview() {
 
 #[tokio::test]
 async fn test_think_call_expanded_shows_the_whole_thought_without_a_row() {
+    // Longer than the result preview's cap, so this proves `/thinking-display
+    // show` reaches a thought the cap would otherwise have cut.
+    let thought: String = (1..=RESULT_PREVIEW_MAX_LINES + 5)
+        .map(|i| format!("idea {i}\n"))
+        .collect();
     let mut app = support::make_app();
     app.transcript_prefs.verbosity = Verbosity::High;
     app.transcript_prefs.thinking = ThinkingDisplay::Expanded;
-    app.session.messages = vec![reply(vec![think_call(
-        "idea one\nidea two\nidea three\nidea four\nidea five\nidea six",
-    )])];
+    app.session.messages = vec![reply(vec![think_call(&thought)])];
     let mut harness = harness(app);
     harness.run();
     // Expanded means in full: nothing to cut, so no row and no `more...`.
-    harness.get_by_label_contains("idea six");
+    harness.get_by_label_contains(&format!("idea {}", RESULT_PREVIEW_MAX_LINES + 5));
+    assert!(harness.query_by_label_contains("more lines").is_none());
     assert!(harness.query_by_label(THINKING_LABEL).is_none());
     assert!(
         harness
