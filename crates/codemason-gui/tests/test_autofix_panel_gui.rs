@@ -171,3 +171,64 @@ fn test_autofix_panel_draws_no_links_when_nothing_is_watched() {
         "an empty panel has no request to open"
     );
 }
+
+#[test]
+fn test_autofix_panel_entry_second_line_describes_the_link_without_repeating_it() {
+    // The entry is one link and one supporting line. The supporting line is
+    // the link's description, so the row keeps one name and one action, and
+    // it carries only what the first line does not: the first line already
+    // says the request's title and its Auto-fix mode, so the second line adds
+    // where the request is and nothing the reader has just read.
+    let rig = rig();
+    let row = rig.harness.get_by_label_contains("PR #1 - Fix 1");
+    let label = row.accesskit_node().label().unwrap_or_default();
+    let description = row.accesskit_node().description().unwrap_or_default();
+    assert!(
+        description.contains("github.com/acme/app - fix/1"),
+        "the supporting line says where the request is: {description}"
+    );
+    assert!(
+        !description.contains("Fix 1"),
+        "the supporting line does not repeat the title: {description}"
+    );
+    assert!(
+        !description.contains("waiting on you"),
+        "the supporting line does not repeat the Auto-fix mode: {description}"
+    );
+    assert!(
+        label.contains("PR #1 - Fix 1"),
+        "the name is the first line"
+    );
+}
+
+#[test]
+fn test_autofix_panel_header_is_three_named_strips_that_fit_the_pane() {
+    // The header used to be one long sentence (`Watcher running - last poll
+    // .. - every 60s - pauses after 3 - last poll: 2 watched, 1 triggered`),
+    // which wrapped over ragged lines in the narrow pane. It is now three
+    // named strips, each of which fits the pane's width.
+    let rig = rig();
+    let list = rig.harness.get_by_role_and_label(Role::List, AUTOFIX_LABEL);
+    let pane = list.rect();
+    for caption in ["Watcher", "Last poll", "Requests"] {
+        let strip = rig.harness.get_by_label(caption);
+        assert!(
+            strip.rect().right() <= pane.right() + 0.5,
+            "{caption} stays inside the pane"
+        );
+        assert!(
+            strip.rect().top() >= pane.top() - 0.5 && strip.rect().bottom() <= pane.bottom() + 0.5,
+            "{caption} stays inside the pane vertically"
+        );
+    }
+    // The strips are three rows, not one sentence: each starts below the one
+    // before it.
+    let watcher = rig.harness.get_by_label("Watcher").rect();
+    let poll = rig.harness.get_by_label("Last poll").rect();
+    let requests = rig.harness.get_by_label("Requests").rect();
+    assert!(
+        watcher.top() < poll.top(),
+        "the poll strip is under the state"
+    );
+    assert!(poll.top() < requests.top(), "the counts are under the poll");
+}

@@ -57,6 +57,14 @@ const DISCLOSURE_SLOT: f32 = 14.0;
 /// Gap between a [`dense_item`]'s leading parts, in points.
 const DENSE_GAP: f32 = 6.0;
 
+/// Space before a [`dense_row`]'s headline, in points: the disclosure slot
+/// and the swatch, whether or not the row has either.
+///
+/// A caller that draws a second line under a [`dense_link`] indents it by
+/// this so the line starts under the headline rather than ragged to the left
+/// of it.
+pub const HEADLINE_INDENT: f32 = DISCLOSURE_SLOT + SWATCH_SIZE + DENSE_GAP;
+
 /// Whether a [`dense_item`] opens to show rows under it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disclosure {
