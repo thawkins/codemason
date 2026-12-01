@@ -4297,6 +4297,12 @@ Usage: `/telemetry help|on|off|setup|counters|logs [<level>]`",
         // Retain the raw slash command in input history so users can recall it later.
         self.add_to_history(raw.to_string());
 
+        // Remember the status line and the expiry state that owns it, so a
+        // command that leaves the status alone can leave the timer alone too.
+        let status_before = self.status.clone();
+        let expiry_before = self.status_set_at;
+        let snapshot_before = std::mem::take(&mut self.status_snapshot);
+
         // Call the original implementation moved to an inner function.
         Box::pin(self.execute_slash_command_inner(raw)).await;
 
@@ -4307,9 +4313,20 @@ Usage: `/telemetry help|on|off|setup|counters|logs [<level>]`",
             return;
         }
 
-        // Arm the status auto-expiry timer so the indicator transitions to
-        // "ready" after a short grace period (see poll_status_expiry).
-        self.arm_status_expiry();
+        if self.status == status_before {
+            // The command did not change the status line - a panel toggle is
+            // the common case - so it must not start an expiry timer for it.
+            // Arming here would snapshot a value this command does not own and
+            // `poll_status_expiry` would overwrite an untimed hint (for example
+            // "Press Ctrl+C first, then Ctrl+D to quit") with "ready" a couple
+            // of seconds later. Put back the timer state the status already had.
+            self.status_set_at = expiry_before;
+            self.status_snapshot = snapshot_before;
+        } else {
+            // Arm the status auto-expiry timer so the indicator transitions to
+            // "ready" after a short grace period (see poll_status_expiry).
+            self.arm_status_expiry();
+        }
 
         let end_lines = self.assistant_output_lines();
         let added = end_lines.saturating_sub(start_lines);
@@ -6117,11 +6134,6 @@ Be concise but comprehensive. This will be injected into future agent sessions a
                     self.show_telemetry = false;
                     self.spool_log_window_history();
                 }
-                self.status = if self.show_log {
-                    "log panel visible".to_string()
-                } else {
-                    "log panel hidden".to_string()
-                };
             }
             "help" => {
                 self.append_assistant_text(
@@ -6195,11 +6207,6 @@ Usage: `/log [clear subagents|panics|research|editlog|logwindow|help]`",
                 self.show_memory = false;
                 self.show_telemetry = false;
             }
-            self.status = if self.show_tasks_panel {
-                "tasks panel visible".to_string()
-            } else {
-                "tasks panel hidden".to_string()
-            };
         } else {
             let sub = args.split_whitespace().next().unwrap_or("");
             let rest = args
@@ -6295,11 +6302,6 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
             self.show_tasks_panel = false;
             self.show_memory = false;
         }
-        self.status = if self.show_telemetry {
-            "telemetry panel visible".to_string()
-        } else {
-            "telemetry panel hidden".to_string()
-        };
     }
 
     /// Run the `/profile` slash command.
@@ -11764,11 +11766,6 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     self.show_tasks_panel = false;
                     self.show_telemetry = false;
                 }
-                self.status = if self.show_memory {
-                    "memory panel visible".to_string()
-                } else {
-                    "memory panel hidden".to_string()
-                };
 
                 let mut output = String::from("From: /memory show\n\n");
 

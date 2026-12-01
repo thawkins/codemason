@@ -10,7 +10,7 @@
 > files changed, 437 insertions, 5 deletions; one test file added
 > (`test_question_anchor`, 4 tests) plus a rendered-geometry test in
 > `codemason-gui`'s `test_question_settled`. `cargo nextest run -p
-> codemason-app-core -p codemason-gui` runs **4,408** tests, all passing; the
+> codemason-app-core -p codemason-gui` runs **4,414** tests, all passing; the
 > 4 anchor tests and the placement test were each confirmed to fail without the
 > fix. `cargo fmt --check`, `cargo clippy --all-targets`, the unwrap,
 > silent-error, inline-test, env-isolation and dead-code-reason guards and the

@@ -100,8 +100,15 @@ impl App {
     /// status line and log entry are identical to a typed command's; only the
     /// queueing and the text parsing are skipped. The status auto-expiry timer
     /// is armed afterwards (as after a typed command), and is a no-op for a
-    /// command that started background work.
+    /// command that started background work or that left the status alone.
     pub async fn run_ui_command(&mut self, command: UiCommand) {
+        // Remember the status line and the expiry state that owns it, so an
+        // operation that leaves the status alone can leave the timer alone too
+        // (see the arm below, and `App::execute_slash_command`).
+        let status_before = self.status.clone();
+        let expiry_before = self.status_set_at;
+        let snapshot_before = std::mem::take(&mut self.status_snapshot);
+
         match command {
             UiCommand::NewSession => {
                 // A new session asks for its name first, as the project
@@ -180,9 +187,20 @@ impl App {
                 let _ = self.set_yolo_enabled(on);
             }
         }
-        // As a typed command does: the status returns to "ready" after the
-        // grace period. `arm_status_expiry` leaves `[wait]` and `[warn]` alone.
-        self.arm_status_expiry();
+        if self.status == status_before {
+            // The operation did not change the status line, so it must not
+            // start an expiry timer for it: arming would snapshot a value this
+            // operation does not own and `poll_status_expiry` would overwrite
+            // an untimed hint with "ready". Put back the timer state the status
+            // already had.
+            self.status_set_at = expiry_before;
+            self.status_snapshot = snapshot_before;
+        } else {
+            // As a typed command does: the status returns to "ready" after the
+            // grace period. `arm_status_expiry` leaves `[wait]` and `[warn]`
+            // alone.
+            self.arm_status_expiry();
+        }
     }
 
     /// Turn GCF tool-result encoding on or off, persisting the choice.

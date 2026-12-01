@@ -199,13 +199,15 @@ async fn cost_without_samples_is_unavailable() {
 #[tokio::test]
 async fn profile_on_and_off_toggle_panel() {
     let mut app = app();
+    let before = app.status.clone();
     app.execute_slash_command("/profile on").await;
     assert!(app.show_profile, "profile panel should be on");
-    assert_eq!(app.status, "profile panel visible");
+    // A panel toggle leaves the status line alone (FR-014).
+    assert_eq!(app.status, before);
 
     app.execute_slash_command("/profile off").await;
     assert!(!app.show_profile, "profile panel should be off");
-    assert_eq!(app.status, "profile panel hidden");
+    assert_eq!(app.status, before);
 }
 
 #[tokio::test]

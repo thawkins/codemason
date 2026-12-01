@@ -202,9 +202,11 @@ async fn spawn_unknown_agent_is_rejected() {
 async fn log_toggles_panel_and_help() {
     let mut app = app();
     app.show_log = false;
+    let before = app.status.clone();
     app.execute_slash_command("/log").await;
     assert!(app.show_log, "log panel should toggle on");
-    assert_eq!(app.status, "log panel visible");
+    // A panel toggle leaves the status line alone.
+    assert_eq!(app.status, before);
 
     app.execute_slash_command("/log help").await;
     assert_eq!(app.status, "log: help");
