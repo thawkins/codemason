@@ -449,10 +449,26 @@ fn test_rename_event_via_worker() {
     })
     .unwrap();
 
-    std::thread::sleep(Duration::from_millis(600));
-
-    let stats = handle.stats();
-    assert!(stats.batches_processed >= 1);
+    // Poll for the worker to process the batch instead of relying on a fixed
+    // sleep: on a loaded CI runner (Windows CI took ~578 s for the suite)
+    // thread scheduling latency can exceed the sleep window and the batch has
+    // not been processed when the counter is read.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let stats = handle.stats();
+        if stats.batches_processed >= 1 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the rename should have been processed as a batch \
+             (batches_processed={}, files_indexed={}, files_removed={})",
+            stats.batches_processed,
+            stats.files_indexed,
+            stats.files_removed
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 
     handle.stop();
 }
