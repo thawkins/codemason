@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Changed: the left column's dock tab titles now carry what each pane holds, in parentheses. `Context (42%)` shows the share of the model's context window the last request used (the figure the status bar labels `Context: 42%`, so the two never disagree); `Auto-fix (2)` shows how many PR/MR requests Auto-fix watches; `Tasks (4)` and `Memory (12)` show the item counts of their panes (Memory reports the project total, not the capped list length). `Sessions (7)` is unchanged, and the Log and Profile tabs stay bare names. Each title is built once per frame from a cache, refreshing that cache first only when it is dirty, so a tab drawn while another is in front is current and no frame issues a query of its own (`panels::{context,autofix,tasks,memory}::tab_title`; `panels::status_bar` now shares `panels::context::context_used_percent`).
+
 ## [1.0.187] - 2026-12-01
 
 Teams are led by team-leader sub-agents instead of the primary session, so

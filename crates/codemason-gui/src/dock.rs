@@ -99,7 +99,12 @@ impl PaneId {
         Self::Diff,
     ];
 
-    /// The pane's name: its tab text and the accessible label of its panel.
+    /// The pane's name, and the accessible label of its panel.
+    ///
+    /// A pane whose dock tab carries a count draws a title built by its own
+    /// module (`crate::panels::sessions::tab_title` and its siblings for
+    /// Context, Auto-fix, Tasks and Memory); this is the bare name those
+    /// titles are built from.
     ///
     /// # Returns
     ///

@@ -278,8 +278,21 @@ async fn resolved_github_threads(
     number: u64,
 ) -> Result<std::collections::HashSet<String>, FetchError> {
     let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
-    let path = format!("/graphql?owner={owner}&name={name}&number={number}");
-    let body = match client.get(&path).await {
+    // GraphQL takes the arguments as variables, never as query-string
+    // parameters: a bodyless GET answers with the introspection schema, which
+    // parses fine and yields no `reviewThreads`, silently reporting every
+    // comment as unresolved.
+    const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
+        repository(owner: $owner, name: $name) { \
+            pullRequest(number: $number) { \
+                reviewThreads(first: 100) { \
+                    nodes { isResolved comments(first: 100) { nodes { id } } } \
+                } \
+            } \
+        } \
+    }";
+    let variables = serde_json::json!({ "owner": owner, "name": name, "number": number });
+    let body = match client.graphql(QUERY, &variables).await {
         Ok(body) => body,
         Err(e) => {
             // A rate limit is a poll-wide condition: surface it so the

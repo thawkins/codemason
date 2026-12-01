@@ -44,6 +44,27 @@ pub const EMPTY_TEXT: &str = "No memories for this project yet";
 /// The line under [`EMPTY_TEXT`]: what will fill the panel.
 pub const EMPTY_HINT: &str = "The agent saves what it learns here.";
 
+/// The Memory pane's dock tab title: the pane name and the number of memories
+/// the project has, e.g. `Memory (12)`.
+///
+/// The count is `App::memory_cache_count`, the project total the panel's own
+/// count line reports (not the length of the capped list), so a project with
+/// more memories than the panel lists still shows its real total. The title
+/// refreshes the cache first exactly as the panel body does, so a tab drawn
+/// while another tab is in front is current.
+///
+/// # Arguments
+///
+/// * `app` - the App whose memory cache is counted.
+///
+/// # Returns
+///
+/// The tab title.
+pub fn tab_title(app: &mut App) -> String {
+    app.refresh_memory_cache();
+    format!("{MEMORY_LABEL} ({})", app.memory_cache_count)
+}
+
 /// The key hint under the list, worded as the Agents window's legend.
 pub const KEY_HINT: &str = "Up/Down select  Enter open  Del delete";
 

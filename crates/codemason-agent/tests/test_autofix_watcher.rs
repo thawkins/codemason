@@ -11,7 +11,7 @@ use codemason_storage::{SessionRequest, Storage};
 use codemason_tools_vcs::github::client::GitHubClient;
 use codemason_tools_vcs::gitlab::GitLabClient;
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path, query_param};
+use wiremock::matchers::{body_partial_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -79,6 +79,25 @@ async fn get(server: &MockServer, at: &str, body: Value) {
         .await;
 }
 
+/// Mounts the GraphQL endpoint and answers with `body`.
+///
+/// Matched on **POST** carrying a `variables` object, because that is the only
+/// shape GitHub accepts: a bodyless `GET /graphql` answers with the
+/// introspection schema, so a GET-based implementation would parse a valid
+/// response holding no `reviewThreads` at all. An earlier fixture here matched
+/// GET and returned the nested shape directly, which made a broken GET-based
+/// implementation look correct.
+async fn graphql(server: &MockServer, body: Value) {
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_partial_json(
+            json!({ "variables": { "owner": "acme", "name": "app", "number": 7 } }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(server)
+        .await;
+}
+
 /// Mounts a GitHub pull request at `sha` with the given failed check-run
 /// ids, conflict flag and review comments.
 async fn github_pull(
@@ -130,7 +149,7 @@ async fn github_pull(
     get(server, "/user", json!({ "login": "bot" })).await;
     get(server, "/repos/acme/app/pulls/7/comments", comments).await;
     get(server, "/repos/acme/app/pulls/7/reviews", json!([])).await;
-    get(server, "/graphql", review_threads(&[])).await;
+    graphql(server, review_threads(&[])).await;
 }
 
 /// A GraphQL `reviewThreads` response whose `resolved` threads hold comments
@@ -322,12 +341,7 @@ async fn test_autofix_watcher_github_resolved_thread_does_not_wake() {
     )
     .await;
     get(&server, "/repos/acme/app/pulls/7/reviews", json!([])).await;
-    get(
-        &server,
-        "/graphql",
-        review_threads(&[("PRRT_1", &["PRRC_done"])]),
-    )
-    .await;
+    graphql(&server, review_threads(&[("PRRT_1", &["PRRC_done"])])).await;
 
     let fired = triggers(&watcher.tick().await);
     let kinds: Vec<&str> = fired.iter().map(|(k, _, _)| k.as_str()).collect();

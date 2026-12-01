@@ -39,6 +39,28 @@ pub const EMPTY_TEXT: &str = "No pull or merge request is watched";
 /// The line under [`EMPTY_TEXT`]: where a request comes from.
 pub const EMPTY_HINT: &str = "Open a PR/MR, then /autofix on in its session.";
 
+/// The Auto-fix pane's dock tab title: the pane name and how many requests
+/// Auto-fix watches, e.g. `Auto-fix (2)`.
+///
+/// The count is the sessions sidebar's cached watch list
+/// (`App::sidebar.watched_requests`), the same set `Storage::autofix_watch_list`
+/// returns for the watcher, so the tab needs no query of its own: the sidebar
+/// refreshes that cache when a binding changes. The tab title refreshes it
+/// first when the sidebar is dirty, because a tab is drawn whether or not the
+/// sidebar is in front.
+///
+/// # Arguments
+///
+/// * `app` - the App whose watched requests are counted.
+///
+/// # Returns
+///
+/// The tab title.
+pub fn tab_title(app: &mut App) -> String {
+    codemason_app_core::sessions_sidebar_state::refresh_if_dirty(app);
+    format!("{AUTOFIX_LABEL} ({})", app.sidebar.watched_requests.len())
+}
+
 /// The swatch colour of a row: success while the watcher polls it, warning
 /// while Auto-fix waits on the user, muted once it is not watched.
 ///
