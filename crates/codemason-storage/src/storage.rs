@@ -2739,15 +2739,28 @@ impl Storage {
 
     /// Removes session `session_id`'s binding; a no-op when it has none.
     ///
+    /// The session's dedup history and attempt streak go with it, in the same
+    /// transaction. They describe one binding, exactly as they do for a
+    /// rebind (see [`Storage::set_session_request`]), so a session unbound and
+    /// then bound to another request must not carry the first request's ids
+    /// into the second: `note:501` on two GitLab instances is two notes, and
+    /// keeping the row would silently suppress the new one.
+    ///
     /// # Errors
     ///
     /// Returns an error if the delete fails.
     pub fn clear_session_request(&self, session_id: &str) -> Result<()> {
-        let conn = lock_conn!(self)?;
-        conn.execute(
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction()?;
+        tx.execute(
             "DELETE FROM session_requests WHERE session_id = ?1",
             params![session_id],
         )?;
+        tx.execute(
+            "DELETE FROM autofix_events WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -7537,8 +7550,10 @@ pub struct AutofixState {
 pub enum DedupScope {
     /// An item is new once per head commit.
     HeadCommit,
-    /// An item is new once per session: it is never reported again, however
-    /// many commits are pushed afterwards.
+    /// An item is new once per binding: it is never reported again, however
+    /// many commits are pushed afterwards. The recorded rows are dropped when
+    /// the binding changes or is removed, so "once" means once for *this*
+    /// request, not for the session's whole history.
     Ever,
 }
 

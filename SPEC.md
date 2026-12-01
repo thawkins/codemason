@@ -2819,8 +2819,9 @@ those per commit re-presented every comment the agent had just answered as new
 each time it pushed, spending the attempt cap on an `isOutdated` note until
 Auto-fix paused. That history belongs to the binding rather than to the
 session: binding a *different* request (a different forge, host, repository or
-number) clears the session's `autofix_events` rows in the same transaction, so
-a session rebound between two hosts that both have `note:501` sees the second
+number) clears the session's `autofix_events` rows in the same transaction, and
+so does removing the binding, so a session rebound between two hosts that both
+have `note:501` - or unbound and then bound to the second host - sees that
 host's note, and the attempt streak - keyed the same way - starts again.
 Re-binding the request already bound keeps the history. Each kind with new
 items

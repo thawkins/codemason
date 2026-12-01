@@ -40,8 +40,11 @@
   have `note:501` silently suppressed the second instance's new note, and its
   attempt streak carried over. Binding a *different* request - now comparing
   forge and host as well as repo and number - clears the session's
-  `autofix_events` rows in the same transaction as the binding write;
-  re-binding the request already bound keeps them.
+  `autofix_events` rows in the same transaction as the binding write, and so
+  does removing the binding: unbinding is the other way a binding ends, so
+  leaving its rows behind let a session unbound and then bound to the second
+  instance carry the first one's `note:501` into it. Re-binding the request
+  already bound keeps them.
 - Fixed: `memory_forget` prompted when cross-project deletion was enabled. It was auto-approved only while `memory.cross_project.enabled` was `false`, so an operator who opted into sharing put a 120-second interactive prompt in front of every delete - whose timeout counts as denial, silently discarding the request. All three structured-memory tools are now hardwired auto-approved unconditionally (`session::permissions::MEMORY_TOOLS`), because they touch codemason's own SQLite store and never the user's working tree; the deleting one stays safe because its reach is bounded by the tool itself rather than by the prompt (see the two-grant rule below). The `codemason_config::memory` process-wide flag, its `sync_runtime_flags` wiring and the per-dispatch sync are deleted with it.
 - Fixed: Auto-fix missed changes that should have woken the session.
   `codemason_agent::autofix` read only inline review comments and review

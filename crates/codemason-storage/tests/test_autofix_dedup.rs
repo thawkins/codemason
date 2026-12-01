@@ -194,3 +194,34 @@ fn test_autofix_dedup_history_belongs_to_the_binding_not_the_session() {
         "re-binding the same request keeps what it already acted on"
     );
 }
+
+#[test]
+fn test_autofix_dedup_unbind_drops_the_history() {
+    // Unbinding is the other way a binding ends, so it drops the history for
+    // the same reason a rebind does: the rows describe one binding, and a
+    // session with no binding must not keep any. The read is taken right after
+    // the unbind, because that is where the leftover is visible - a later
+    // rebind would delete the rows anyway (it sees no previous binding and
+    // starts clean), and would hide the leak rather than prove its absence.
+    let storage = bound("gitlab.example");
+    storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+
+    storage.clear_session_request("s").expect("unbind");
+
+    assert_eq!(
+        storage
+            .new_autofix_items("s", SHA_A, "review", &note("note:501"), DedupScope::Ever)
+            .expect("read"),
+        note("note:501"),
+        "an unbound session keeps none of the old binding's dedup history"
+    );
+}

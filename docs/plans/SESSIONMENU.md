@@ -499,7 +499,8 @@ M5 - Auto-fix watcher (1 week) - DONE
     `last_trigger`, `autofix_resumed_at`; new `autofix_events` table. Rebinding keeps the on/off setting; paused state,
     head commit and dedup history are kept only when the same request (forge,
     host, repo and number) is bound again, and binding a different one clears
-    the session's `autofix_events` rows in the same transaction.
+    the session's `autofix_events` rows in the same transaction - as does
+    removing the binding.
     Deleting a session deletes its `autofix_events` rows.
   - `vcs.autofix { poll_secs, max_attempts, default_on }` (global config
     only, like `vcs.github`). `default_on` applies when a session is bound
