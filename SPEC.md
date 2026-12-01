@@ -1766,7 +1766,7 @@ provider entry (`thinking`, `env`, `models`) still merges.
         { "host": "github.example.com", "api_url": "https://github.example.com/api/v3" }
       ]
     },
-    "autofix": { "poll_secs": 60, "max_attempts": 3, "default_on": false }
+    "autofix": { "poll_secs": 60, "max_attempts": 3, "default_on": true }
   }
 }
 ```
@@ -2767,26 +2767,37 @@ that is neither github.com nor configured, or a GitLab host other than the
 configured instance, gets no API client. Wording follows the host: PR / `#`
 on GitHub, MR / `!` on GitLab.
 
-**Auto-fix** (`crates/codemason-agent/src/autofix.rs`). With Auto-fix on
-(default off; `vcs.autofix.default_on` turns it on for a session's first
-binding), one watcher task started with the GUI polls each bound, open
-request every `vcs.autofix.poll_secs` (default 60, minimum 30) and at once
-after `/autofix on`. A poll reads the request's state and head commit and:
+**Auto-fix** (`crates/codemason-agent/src/autofix.rs`). A pull/merge
+request the agent creates - `github_create_pr`, `gitlab_create_mr`,
+`autofix_add`, or `gh pr create` / `glab mr create` in a `Bash` call - is
+bound to the session and **watched from the start**: Auto-fix is on for the
+session's first binding unless `vcs.autofix.default_on` is set to `false`.
+A session that already had a binding keeps its own Auto-fix setting, so a
+rebind never re-enables it behind the user's back. One watcher task started
+with the GUI polls each bound, open request every `vcs.autofix.poll_secs`
+(default 60, minimum 30) and at once after `/autofix on`. A poll reads the
+request's state and head commit and:
 
-- CI: GitHub check runs that concluded `failure` or `timed_out` and the
-  latest failed commit status per context, with the tail of the Actions job
-  log (the workflow job id is read from the check run's `details_url`);
-  GitLab failed jobs of the head pipeline (jobs allowed to fail are
-  skipped), with the tail of the job log. A log is downloaded only for a
-  job that is about to wake the session, only its last 4 MiB are kept, and
-  credentials are redacted (`redact_secrets`) before it reaches the prompt.
+- CI: GitHub check runs that concluded `failure`, `timed_out` or
+  `startup_failure` (a workflow that never started a job, which a bad
+  workflow file or a missing secret causes; a run left `action_required`
+  waits on a human and is left out) and the latest failed commit status per
+  context, with the tail of the Actions job log (the workflow job id is read
+  from the check run's `details_url`); GitLab failed jobs of the head
+  pipeline (jobs allowed to fail are skipped), with the tail of the job log.
+  A log is downloaded only for a job that is about to wake the session, only
+  its last 4 MiB are kept, and credentials are redacted (`redact_secrets`)
+  before it reaches the prompt.
 - Conflicts: GitHub `mergeable == false` or `mergeable_state == dirty`;
   GitLab `detailed_merge_status == conflict` or `has_conflicts`.
-- Review: GitHub inline review comments and review bodies, GitLab
-  unresolved resolvable notes, by anyone other than the token's user. When
-  the token's user cannot be read (a GitHub App installation token cannot
-  call `/user`), review comments are skipped and CI and conflicts still
-  fire.
+- Review: GitHub inline review comments, review bodies and the pull
+  request's conversation comments (`/issues/{n}/comments`), GitLab
+  unresolved resolvable notes and MR comments that are not resolvable, by
+  anyone other than the token's user. A review whose state is
+  `CHANGES_REQUESTED` counts even with an empty body (GitHub lets a
+  reviewer pick "Request changes" and leave the box blank). When the
+  token's user cannot be read (a GitHub App installation token cannot call
+  `/user`), review comments are skipped and CI and conflicts still fire.
 
 Every list endpoint is read page by page (up to 10 pages of 100). A poll's
 result and its wake-ups are stored only while the session is still bound

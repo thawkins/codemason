@@ -4326,7 +4326,9 @@ pub struct VcsAutofixConfig {
     /// default 3, at least 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_attempts: Option<u32>,
-    /// Whether a new binding starts with Auto-fix on; default `false`.
+    /// Whether a new binding starts with Auto-fix on; default `true`, so a
+    /// pull/merge request the agent creates is watched without the user
+    /// asking. Set it to `false` to bind without watching.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_on: Option<bool>,
 }
@@ -4348,7 +4350,7 @@ impl VcsAutofixConfig {
     /// Whether new bindings start with Auto-fix on.
     #[must_use]
     pub fn default_on(&self) -> bool {
-        self.default_on.unwrap_or(false)
+        self.default_on.unwrap_or(true)
     }
 }
 

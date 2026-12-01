@@ -131,15 +131,22 @@ Auto-fix
   Auto-fix unavailable for that session with a status-line reason.
 - FR-16 Toggle: `/autofix on|off` per session, plus a menu entry
   `Auto-fix: on/off` in the first group when the session has a binding.
-  Default off; `vcs.autofix.default_on` turns it on for new bindings.
-  Persisted per session.
+  On by default for a session's first binding (a request the agent just
+  created is watched from the start); `vcs.autofix.default_on: false`
+  makes new bindings start off. A bind never changes an existing
+  session's setting. Persisted per session.
 - FR-17 What wakes a session (each one is a separate trigger):
   - CI: a check run / commit status (GitHub) or the head pipeline (GitLab)
-    for the bound head SHA finishes failed.
+    for the bound head SHA finishes failed. A GitHub workflow that never
+    started a job (`startup_failure`) counts; one left `action_required`
+    waits on a human and does not.
   - Conflicts: GitHub `mergeable == false` / `mergeable_state == dirty`;
     GitLab `detailed_merge_status == conflict` (or `has_conflicts`).
   - Review comments: a new unresolved review thread or comment on the PR/MR
-    by someone other than the token's user.
+    by someone other than the token's user, the PR/MR conversation
+    comments, and a `CHANGES_REQUESTED` review even with an empty body
+    (GitLab: any note that is not resolvable as well as unresolved
+    resolvable ones).
   Each trigger fires once per (head SHA, trigger, item id), so a failure is
   not re-reported until a new commit is pushed.
 - FR-18 Wake-up: the watcher injects a user-role message into the bound
@@ -478,19 +485,24 @@ M5 - Auto-fix watcher (1 week) - DONE
     Deleting a session deletes its `autofix_events` rows.
   - `vcs.autofix { poll_secs, max_attempts, default_on }` (global config
     only, like `vcs.github`). `default_on` applies when a session is bound
-    for the first time, by a create tool or by `/autofix bind`.
+    for the first time, by a create tool or by `/autofix bind`; it now
+    defaults to `true`, so a request the agent creates is watched from the
+    start, and `false` makes new bindings start unwatched.
   - `codemason_agent::autofix::AutofixWatcher` takes a source resolver (the
     TUI passes `PullRequestCounts::source_for`, so the GHES and GitLab host
     rules of M4 apply) and is started once at TUI startup; `/autofix on`
     wakes it at once. One poll per bound request per tick (not batched per
     repository; NFR-01 batching and ETags are not done).
-  - Triggers: GitHub failed check runs (`failure`, `timed_out`) and failed
-    commit statuses, Actions job log tail; `mergeable == false` or
-    `mergeable_state == dirty`; inline review comments and review bodies by
-    anyone but the token's user (REST, so dedup on id per R1). GitLab head
+  - Triggers: GitHub failed check runs (`failure`, `timed_out`,
+    `startup_failure`) and failed commit statuses, Actions job log tail;
+    `mergeable == false` or `mergeable_state == dirty`; inline review
+    comments, review bodies (a `CHANGES_REQUESTED` one even with an empty
+    body) and the PR's conversation comments by anyone but the token's user
+    (REST, so dedup on id per R1). GitLab head
     pipeline failed jobs (`allow_failure` jobs left out) with the job log
     tail; `detailed_merge_status == conflict` or `has_conflicts`;
-    unresolved resolvable notes by anyone but the token's user.
+    unresolved resolvable notes, and notes that are not resolvable, by
+    anyone but the token's user.
   - Attempts are wake-ups per kind per head commit; the next one pauses
     Auto-fix (`paused` event, `#!` glyph) until `/autofix on`. R3's
     `max_daily` is not done.

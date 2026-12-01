@@ -7,6 +7,13 @@
 //! [`crate::storage::StorageBackend::bind_session_request`]. Binding is a
 //! convenience: a failure is logged and never fails the tool.
 //!
+//! Auto-fix is turned on for a request the agent just created, because a
+//! session that opened a pull/merge request wants its CI failures, conflicts
+//! and review comments brought back to it; `vcs.autofix.default_on = false`
+//! in the config turns that off. A binding the session already had keeps its
+//! own setting (see `Storage::bind_session_request`), so a rebind never
+//! silently re-enables Auto-fix the user turned off.
+//!
 //! A request opened from the shell (`gh pr create`, `glab mr create` in a
 //! `Bash` call) is bound the same way by [`bind_from_shell`], which reads
 //! the request's URL from the command's output.
@@ -41,10 +48,12 @@ pub fn bind_created(ctx: &ToolContext, mut request: SessionRequest) {
     };
     request.session_id.clone_from(&ctx.session_id);
     request.host = host;
+    // Auto-fix on for a request the agent just created, unless the config
+    // turns it off (`vcs.autofix.default_on = false`).
     let autofix_default = ctx
         .config
         .as_ref()
-        .is_some_and(|c| c.vcs.autofix.default_on());
+        .is_none_or(|c| c.vcs.autofix.default_on());
     if let Err(e) = storage.bind_session_request(&request, autofix_default) {
         tracing::debug!(error = %e, number = request.number, "request not bound to session");
     }

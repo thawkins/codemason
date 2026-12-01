@@ -2,6 +2,24 @@
 
 **Version:** 1.0.185
 
+> **Auto-fix watches a request the agent creates (unreleased).** No crate is
+> added or removed. `VcsAutofixConfig::default_on` defaults to `true`, so the
+> request `github_create_pr`, `gitlab_create_mr`, `autofix_add` or a
+> `gh pr create` / `glab mr create` in a `Bash` call binds is polled from the
+> start; `vcs.autofix.default_on: false` restores binding-without-watching, and
+> `Storage::bind_session_request` still keeps a session's own setting, so
+> `/autofix off` survives a rebind. Four missed triggers are closed in
+> `codemason-agent`'s `autofix.rs`: GitHub pull-request conversation comments
+> (`/issues/{n}/comments`, deduped `discussion:<id>`), a `CHANGES_REQUESTED`
+> review with an empty body, a check run concluded `startup_failure`, and
+> GitLab notes that are not resolvable. Over `main`: 11 files changed, 419
+> insertions, 61 deletions; 5 tests added (3 in `test_autofix_watcher`, 2 in
+> `test_request_binding`) and the GitLab note case extended.
+> `cargo nextest run -p codemason-agent -p codemason-tools-vcs -p
+> codemason-config` runs **3,901** tests (1 skipped), all passing; `cargo fmt
+> --check`, `cargo clippy` for the three crates with `--all-targets` and the
+> unwrap, silent-error and doc-link guards are clean.
+
 > **A collapsed thought shows a five-line preview (unreleased).** No crate is
 > added or removed. A collapsed thought in the transcript now draws its first 5
 > lines in place instead of holding the whole thought behind a closed `Thinking`

@@ -4,12 +4,33 @@
 
 ### Fixed
 
+- Fixed: Auto-fix missed changes that should have woken the session.
+  `codemason_agent::autofix` read only inline review comments and review
+  bodies, so a reviewer asking for work in the pull request's **conversation**
+  (`/issues/{n}/comments`) woke nothing; a `CHANGES_REQUESTED` review with an
+  empty body (GitHub lets a reviewer pick "Request changes" and leave the box
+  blank) was dropped for being empty; a GitHub workflow that never started a
+  job (`startup_failure`, from a bad workflow file or a missing secret) was
+  not counted as CI; and on GitLab only resolvable notes were read, so an
+  ordinary MR comment was ignored. All four now produce a trigger, deduped per
+  comment or job id as before, and the review summary reads `new review
+  comments or discussion notes`.
 - Fixed: `test_context_panel_t015::test_history_growth_leaves_system_prompt_partition_stable` measured ambient repository state instead of the app's own inputs. `support::make_app` leaves `cwd_path` empty, and the system prompt build then reads project facts - `README.md`, `AGENTS.md` and friends, git status, custom agents, project skills - through *relative* paths that resolve against the test process's working directory, so the "before" and "after" snapshots could disagree whenever that directory changed between them (observed on Windows: 21 extra tokens). The test now pins `cwd_path` to an empty scratch project under `target/temp`, so both snapshots read identical content and the assertion measures only the history partition it is about.
 - Fixed: a `think` call's thought is no longer cut at the tool-result preview cap. `message_blocks::part_block` applied `activity::truncate_result_lines` to every tool call, so a thought longer than `RESULT_PREVIEW_MAX_LINES` (20) arrived at the transcript as 20 lines plus a `... N more lines` marker, and the rest was unreachable through both `more...` and `/thinking-display show`. A `think` call's lines are its header followed by the thought, which the transcript draws as thinking and opens in full, so `part_block` now leaves them uncut (resolved through `message_text::canonical_tool_name`, so a retired spelling is covered too); every other tool keeps the cap unchanged.
 
 ### Changed
 
 - Changed: the delete cross on a queued input entry now leads its row instead of trailing it. `panels/queue.rs::queue_entry_row` was an `egui::Sides` row laid out from the right (label left, button right), which put the cross at the pane's edge where it read as belonging to the entry *below* it; it is now one horizontal row with the inline `Icon::Cross` button (`material::icon_button::icon_button_inline`) drawn first and the numbered preview as a `Label::truncate()` after it, so each cross sits immediately before the prompt it removes and the label still gives way at the pane's edge. Removal itself is unchanged: the click is acted on after the list is read, through `App::queue_remove_entry(index)`.
+- Changed: a pull/merge request the agent creates is **watched from the
+  start**. `github_create_pr`, `gitlab_create_mr`, `autofix_add` and
+  `gh pr create` / `glab mr create` in a `Bash` call all bind the request to
+  the session, but the binding left Auto-fix off unless
+  `vcs.autofix.default_on` was configured, so nothing ever polled it.
+  `VcsAutofixConfig::default_on` now defaults to `true`, so CI failures,
+  conflicts and review comments come back to the session that opened the
+  request; `vcs.autofix.default_on: false` restores binding-without-watching.
+  A session that already had a binding keeps its own Auto-fix setting, so
+  `/autofix off` is never undone by a later bind.
 - Changed: a collapsed thought in the transcript now shows its first 5 lines (`messages::THINKING_PREVIEW_LINES`) in place instead of holding the whole thought behind a closed `Thinking` row. A thought with more lines ends in a `more...` control (`messages::THINKING_MORE_LABEL`, a click-only `Button` reporting its `expanded` state) that opens the whole thought in place; closing the row again - on the row itself, or with **Collapse all expanded blocks** - returns the block to that 5-line preview, so a collapse always lands on the same view. The `Thinking` row keeps its line count at its right and still starts open for a thought of up to 5 lines and closed for a longer one, so a longer thought's preview starts closed with its `more...` control. `/thinking-display show` is unchanged: at `expanded` every line is drawn at once and neither the row nor the `more...` control appears, because there is nothing to cut. `messages::THINKING_AUTO_OPEN_LINES` (3) is removed; `THINKING_PREVIEW_LINES` (5) is what decides a cut, and the shared open-state helpers `messages::row_open`/`messages::set_row_open` keep every disclosure row's choice in one place, so the `more...` control and the row agree on it.
 - Changed: the left column's dock tab titles now carry what each pane holds, in parentheses. `Context (42%)` shows the share of the model's context window the last request used (the figure the status bar labels `Context: 42%`, so the two never disagree); `Auto-fix (2)` shows how many PR/MR requests Auto-fix watches; `Tasks (4)` and `Memory (12)` show the item counts of their panes (Memory reports the project total, not the capped list length). `Sessions (7)` is unchanged, and the Log and Profile tabs stay bare names. Each title is built once per frame from a cache, refreshing that cache first only when it is dirty, so a tab drawn while another is in front is current and no frame issues a query of its own (`panels::{context,autofix,tasks,memory}::tab_title`; `panels::status_bar` now shares `panels::context::context_used_percent`).
 

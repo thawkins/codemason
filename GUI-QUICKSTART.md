@@ -1317,23 +1317,25 @@ The same actions as commands: `/session unread`, `/session fork`,
 
 Auto-fix wakes a session when its pull request (GitHub) or merge request
 (GitLab) needs work: CI failed, the branch has merge conflicts, or someone
-left a review comment. The session gets a message describing the problem
+commented - a review comment, a `CHANGES_REQUESTED` review, or a note in
+the PR/MR conversation. The session gets a message describing the problem
 (with the end of the failing job's log) and fixes it like any other prompt.
 
 GitHub (github.com):
 
 1. Make sure `GITHUB_TOKEN` is set, or log in with `/github login`.
 2. Ask the agent to open a pull request; `github_create_pr` (or
-   `gh pr create` in a shell command) binds it to the session. For an existing one, run `/autofix bind 67` (or `/autofix bind`
-   for the open PR of the session's branch, or paste its URL).
-3. Run `/autofix on`, or press `X` in the session menu.
+   `gh pr create` in a shell command) binds it to the session **and turns
+   Auto-fix on**. For an existing one, run `/autofix bind 67` (or `/autofix bind`
+   for the open PR of the session's branch, or paste its URL) and then
+   `/autofix on`, or press `X` in the session menu.
 
 GitLab (gitlab.com or your own instance):
 
 1. Set up GitLab with `/gitlab setup` (or `GITLAB_URL` and `GITLAB_TOKEN`).
-2. Let the agent open a merge request with `gitlab_create_mr`, or run
-   `/autofix bind !12`.
-3. Run `/autofix on`.
+2. Let the agent open a merge request with `gitlab_create_mr`; it is
+   watched from the start. For an existing one, run
+   `/autofix bind !12` and then `/autofix on`.
 
 The row shows `#`, and the status bar shows lines like
 `PR #67 auto-fix: CI failed (attempt 1/3)`. If the session is busy, the
@@ -1354,7 +1356,7 @@ project's), with the token in `GH_ENTERPRISE_TOKEN`:
     "github": {
       "hosts": [{ "host": "github.example.com", "api_url": "https://github.example.com/api/v3" }]
     },
-    "autofix": { "poll_secs": 60, "max_attempts": 3, "default_on": false }
+    "autofix": { "poll_secs": 60, "max_attempts": 3, "default_on": true }
   }
 }
 ```

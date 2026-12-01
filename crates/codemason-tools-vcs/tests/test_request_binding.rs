@@ -174,3 +174,79 @@ fn test_request_binding_flags_come_from_the_create_command_only() {
     assert_eq!(request.title, "T");
     assert_eq!(request.head_branch, "b");
 }
+
+#[test]
+fn test_request_binding_created_request_turns_autofix_on() {
+    // A request the agent just created is watched: no config at all is the
+    // default, and the default watches.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage.create_session("s", "/nonexistent").expect("s");
+    bind_created(
+        &ctx("s", Some(Arc::clone(&storage))),
+        created(7, "https://github.com/acme/app/pull/7"),
+    );
+    assert!(
+        storage
+            .session_autofix("s")
+            .expect("read")
+            .expect("bound")
+            .enabled,
+        "a PR the agent opened is watched without the user asking"
+    );
+
+    // `vcs.autofix.default_on = false` binds it unwatched.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage.create_session("t", "/nonexistent").expect("t");
+    let mut vcs_ctx = ctx("t", Some(Arc::clone(&storage)));
+    vcs_ctx.config = Some(Arc::new(codemason_config::Config::default()));
+    bind_created(&vcs_ctx, created(8, "https://github.com/acme/app/pull/8"));
+    assert!(
+        storage
+            .session_autofix("t")
+            .expect("read")
+            .expect("bound")
+            .enabled,
+        "a default config watches"
+    );
+
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage.create_session("u", "/nonexistent").expect("u");
+    let mut off = codemason_config::Config::default();
+    off.vcs.autofix.default_on = Some(false);
+    let mut vcs_ctx = ctx("u", Some(Arc::clone(&storage)));
+    vcs_ctx.config = Some(Arc::new(off));
+    bind_created(&vcs_ctx, created(9, "https://github.com/acme/app/pull/9"));
+    assert!(
+        !storage
+            .session_autofix("u")
+            .expect("read")
+            .expect("bound")
+            .enabled,
+        "the config can keep a created request unwatched"
+    );
+}
+
+#[test]
+fn test_request_binding_rebind_keeps_autofix_off() {
+    // Turning Auto-fix off must survive a later bind of the same session: a
+    // rebind does not silently re-enable it.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage.create_session("s", "/nonexistent").expect("s");
+    bind_created(
+        &ctx("s", Some(Arc::clone(&storage))),
+        created(7, "https://github.com/acme/app/pull/7"),
+    );
+    storage.set_session_autofix("s", false).expect("off");
+    bind_created(
+        &ctx("s", Some(Arc::clone(&storage))),
+        created(9, "https://github.com/acme/app/pull/9"),
+    );
+    assert!(
+        !storage
+            .session_autofix("s")
+            .expect("read")
+            .expect("bound")
+            .enabled,
+        "a session bound again keeps the user's Auto-fix setting"
+    );
+}
