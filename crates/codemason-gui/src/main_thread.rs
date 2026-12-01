@@ -30,8 +30,38 @@ use craft_window::restore::{Monitor, MonitorKey};
 use crate::platform::window::{self, WindowGeometry};
 use crate::{GuiLaunchError, Shell, bridge, dock, keys, signal};
 
-/// Window title and eframe application name.
+/// Window title, shown in the title bar and in the desktop's window list.
 const APP_NAME: &str = "codemason";
+
+/// The window's application id, and so the name of the desktop entry that
+/// launches it: `cdmn.desktop`.
+///
+/// A dock, a taskbar and the desktop's window list match a window to a
+/// `.desktop` file by this id - the window belongs to the launcher whose file
+/// name is `<id>.desktop` and whose `StartupWMClass` is `<id>`. A window whose
+/// id matches no entry is listed under no launcher at all (GNOME's dash, for
+/// one, shows no running dot and no icon for it) and can only be reached with
+/// Alt+Tab, so this must stay equal to the file name and `StartupWMClass` of
+/// `scripts/cdmn.desktop`. It is deliberately not [`APP_NAME`]: the id is an
+/// identity, the title is what a person reads.
+pub const APP_ID: &str = "cdmn";
+
+/// The viewport `run_window` opens: the window's title and its application
+/// id.
+///
+/// eframe copies [`APP_ID`] into the window's Wayland `app_id`, which winit
+/// applies when it creates the window and which cannot be changed afterwards,
+/// so it has to be set here rather than once the window exists.
+///
+/// # Returns
+///
+/// The default viewport builder with its title and app id set.
+#[must_use]
+pub fn window_viewport() -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_title(APP_NAME)
+        .with_app_id(APP_ID)
+}
 
 /// Everything the main thread needs to show one GUI session.
 pub struct GuiLaunch {
@@ -152,7 +182,7 @@ fn run_window(launch: GuiLaunch) -> Result<(), GuiLaunchError> {
     // Who draws the window frame, decided once: the app's title strip is
     // the title bar where the desktop allows it ([`crate::title_bar`]).
     let frame = crate::title_bar::decide_frame().frame;
-    let viewport = geometry.viewport(egui::ViewportBuilder::default().with_title(APP_NAME));
+    let viewport = geometry.viewport(window_viewport());
     let native_options = eframe::NativeOptions {
         viewport: craft_window::policy::apply(viewport, &frame),
         ..Default::default()
