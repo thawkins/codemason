@@ -204,7 +204,7 @@ async fn test_new_session_dialog_on_a_branch_creates_its_worktree() {
 
     new_session_dialog::open(&mut app, &project.id, true).expect("open");
     let dialog = app.sidebar.new_session.clone().expect("open");
-    let branch = dialog.branch.clone().expect("a branch");
+    let branch = dialog.branch_name().expect("a branch");
     assert!(
         dialog.title().contains(&branch),
         "the title names the branch: {}",
@@ -273,6 +273,114 @@ async fn test_new_session_dialog_stays_open_when_the_checkout_is_outside_the_roo
             .error
             .as_deref()
             .is_some_and(|e| e.contains("outside")),
+        "error: {:?}",
+        dialog.error
+    );
+    assert_eq!(app.session.session_id, before, "nothing was created");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_new_session_dialog_name_and_branch_are_edited_independently() {
+    // The permitted roots depend on process-global state (see
+    // `support::allow_session_root`).
+    let _env = crate::global_env_lock();
+    let (mut app, project, _base) = app_with_project("independent");
+    let before = app.session.session_id.clone();
+
+    new_session_dialog::open(&mut app, &project.id, true).expect("open");
+    let dialog = app.sidebar.new_session.clone().expect("open");
+    let proposed = dialog.branch_name().expect("a branch");
+    assert_eq!(
+        dialog.session_name().as_deref(),
+        Some(proposed.as_str()),
+        "both fields start on the same name"
+    );
+    assert_eq!(dialog.focus, new_session_dialog::Field::Name);
+
+    // Typing edits the name only; the branch keeps its own text.
+    app.handle_key(key(Key::Char('!'))).await;
+    let dialog = app.sidebar.new_session.clone().expect("still open");
+    assert_eq!(
+        dialog.session_name().as_deref(),
+        Some(format!("{proposed}!").as_str()),
+        "the name takes the typing"
+    );
+    assert_eq!(
+        dialog.branch_name().as_deref(),
+        Some(proposed.as_str()),
+        "the branch is untouched"
+    );
+
+    // Tab moves the keyboard to the branch field, which now takes the typing.
+    app.handle_key(key(Key::Tab)).await;
+    let dialog = app.sidebar.new_session.clone().expect("still open");
+    assert_eq!(dialog.focus, new_session_dialog::Field::Branch);
+    app.handle_key(key(Key::Char('x'))).await;
+    let dialog = app.sidebar.new_session.clone().expect("still open");
+    assert_eq!(
+        dialog.branch_name().as_deref(),
+        Some(format!("{proposed}x").as_str()),
+        "the branch takes the typing"
+    );
+    assert_eq!(
+        dialog.session_name().as_deref(),
+        Some(format!("{proposed}!").as_str()),
+        "the name no longer changes"
+    );
+    assert!(
+        dialog.title().contains(&format!("{proposed}x")),
+        "the title follows the branch field: {}",
+        dialog.title()
+    );
+
+    // Enter starts the session under one name and on the other branch.
+    app.handle_key(key(Key::Enter)).await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let id = app.session.session_id.clone().expect("focused session");
+    let checkout = app
+        .storage
+        .session_checkout(&id)
+        .expect("get")
+        .expect("checkout");
+    assert_eq!(
+        checkout.branch.as_deref(),
+        Some(format!("{proposed}x").as_str()),
+        "the branch field names the branch"
+    );
+    assert_eq!(
+        app.storage
+            .get_session(&id)
+            .expect("get")
+            .expect("row")
+            .title,
+        format!("{proposed}!"),
+        "the name field names the session"
+    );
+}
+
+#[tokio::test]
+async fn test_new_session_dialog_blank_branch_is_refused() {
+    let (mut app, project, base) = app_with_project("blank_branch");
+    support::allow_session_root(&app, &base);
+    let before = app.session.session_id.clone();
+
+    new_session_dialog::open(&mut app, &project.id, true).expect("open");
+    if let Some(dialog) = app.sidebar.new_session.as_mut() {
+        dialog.branch = Some(codemason_app_core::input_field::InputField::new());
+    }
+    app.handle_key(key(Key::Enter)).await;
+
+    let dialog = app
+        .sidebar
+        .new_session
+        .as_ref()
+        .expect("the dialog stays open");
+    assert!(
+        dialog
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("branch")),
         "error: {:?}",
         dialog.error
     );

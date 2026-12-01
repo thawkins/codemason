@@ -5,7 +5,10 @@
 //! the project the dialog was opened on; `Esc` cancels. When the dialog was
 //! opened for `New session on branch` it also gives the session its own git
 //! worktree, on a branch picked (`branch`) when the dialog opened, so a fresh
-//! random branch is proposed and never one that already exists.
+//! random branch is proposed and never one that already exists. That mode
+//! shows the branch as a second, independently editable field: both start on
+//! the same random name, and `Tab` / `Shift+Tab` move the keyboard between
+//! them, so naming the session no longer renames the branch.
 //!
 //! The dialog replaces the `/session new ...` line the menu and the ribbon
 //! used to type into the prompt: that line landed in the prompt of whichever
@@ -22,6 +25,26 @@ use crate::branch_names;
 use crate::input_event::{Key, KeyInput};
 use crate::input_field::InputField;
 
+/// The field that has the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    /// The session's name.
+    Name,
+    /// The branch a session with its own worktree is created at.
+    Branch,
+}
+
+impl Field {
+    /// The other field, wrapping: `Tab` and `Shift+Tab` between [`Self::Name`]
+    /// and [`Self::Branch`].
+    fn step(self) -> Self {
+        match self {
+            Self::Name => Self::Branch,
+            Self::Branch => Self::Name,
+        }
+    }
+}
+
 /// The open `New session` dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSessionDialog {
@@ -29,12 +52,14 @@ pub struct NewSessionDialog {
     pub project_id: String,
     /// Its name, for the title.
     pub project_name: String,
-    /// The branch the session gets its own worktree at; `None` starts it in
-    /// the project's own worktree.
-    pub branch: Option<String>,
+    /// The branch the session gets its own worktree at, typed in the dialog;
+    /// `None` starts it in the project's own worktree.
+    pub branch: Option<InputField>,
     /// The name typed for the session; blank leaves it untitled, and it is
     /// then named from its first prompt as before.
     pub name: InputField,
+    /// The field with the keyboard.
+    pub focus: Field,
     /// Why the last attempt failed, shown inside the dialog.
     pub error: Option<String>,
 }
@@ -44,10 +69,19 @@ impl NewSessionDialog {
     /// a session with its own worktree, the branch.
     #[must_use]
     pub fn title(&self) -> String {
-        match &self.branch {
+        match self.branch_name() {
             Some(branch) => format!("New session on branch {branch}: {}", self.project_name),
             None => format!("New session: {}", self.project_name),
         }
+    }
+
+    /// The branch to create the session's worktree at: the branch field's
+    /// text, trimmed, or `None` when the dialog is not on a branch or the
+    /// branch field is blank.
+    #[must_use]
+    pub fn branch_name(&self) -> Option<String> {
+        let branch = self.branch.as_ref()?.text().trim();
+        (!branch.is_empty()).then(|| branch.to_string())
     }
 
     /// The name to give the session: the field's text, trimmed, or `None`
@@ -57,11 +91,20 @@ impl NewSessionDialog {
         let name = self.name.text().trim();
         (!name.is_empty()).then(|| name.to_string())
     }
+
+    /// The field with the keyboard, for editing; `None` while the branch
+    /// field is focused in a dialog that has no branch.
+    fn focused_field_mut(&mut self) -> Option<&mut InputField> {
+        match self.focus {
+            Field::Name => Some(&mut self.name),
+            Field::Branch => self.branch.as_mut(),
+        }
+    }
 }
 
 /// Opens the dialog for project `project_id`, with a fresh random name in its
-/// field; with `on_branch` the session also gets its own worktree on a random
-/// branch that does not exist yet.
+/// fields; with `on_branch` the session also gets its own worktree on a random
+/// branch that does not exist yet, proposed in a second field of its own.
 ///
 /// # Errors
 ///
@@ -76,16 +119,17 @@ pub fn open(app: &mut App, project_id: &str, on_branch: bool) -> Result<(), Stri
         let taken = branch_names_in(&project.worktree);
         branch_names::unused_branch_name(|name| taken.contains(name))
     });
-    // A session with its own worktree is named after its branch; the name
-    // starts as a readable random one either way.
+    // Both fields start on the same random readable name; each is edited on
+    // its own afterwards, so naming the session does not rename the branch.
     let name = branch
         .clone()
         .unwrap_or_else(branch_names::random_branch_name);
     app.sidebar.new_session = Some(NewSessionDialog {
         project_id: project.id,
         project_name: project.name,
-        branch,
+        branch: branch.map(InputField::with_text),
         name: InputField::with_text(name),
+        focus: Field::Name,
         error: None,
     });
     // The dialog has the keyboard now, so the sidebar gives it up: typing
@@ -112,7 +156,12 @@ fn confirm(app: &mut App) {
         }
     };
     let name = dialog.session_name();
-    match app.open_new_session_in_project(&project, dialog.branch.as_deref(), name.as_deref()) {
+    let branch = dialog.branch_name();
+    if dialog.branch.is_some() && branch.is_none() {
+        fail(app, "the branch cannot be blank".to_string());
+        return;
+    }
+    match app.open_new_session_in_project(&project, branch.as_deref(), name.as_deref()) {
         Ok(()) => {
             app.sidebar.new_session = None;
             app.sidebar.focused = false;
@@ -131,6 +180,10 @@ fn fail(app: &mut App, message: String) {
 
 /// Handles a key while the dialog is open.
 ///
+/// `Tab` and `Shift+Tab` move the keyboard between the name and, for a
+/// session on a branch, the branch field; every other key edits the focused
+/// field.
+///
 /// # Returns
 ///
 /// `true` when the dialog is open (it consumes every key), `false` otherwise.
@@ -141,15 +194,26 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
     match key.key {
         Key::Esc => app.sidebar.new_session = None,
         Key::Enter => confirm(app),
+        Key::Tab | Key::BackTab if dialog.branch.is_some() => {
+            dialog.focus = dialog.focus.step();
+            dialog.error = None;
+        }
         _ => {
-            dialog.name.handle_key(key);
+            if let Some(field) = dialog.focused_field_mut() {
+                field.handle_key(key);
+            }
             dialog.error = None;
         }
     }
     true
 }
 
-/// Puts pasted `text` in the name field.
+/// Puts pasted `text` in the focused field.
+///
+/// Called in the paste's own place in the GUI's frame: the frontend rewrites
+/// `Event::Paste` as `Event::Text` rather than draining it ahead of the
+/// router, so a `Tab` before the paste has already moved `focus` here and a
+/// `Tab` after it has not.
 ///
 /// # Returns
 ///
@@ -158,8 +222,10 @@ pub fn handle_paste(app: &mut App, text: &str) -> bool {
     let Some(dialog) = app.sidebar.new_session.as_mut() else {
         return false;
     };
-    for c in text.chars().filter(|c| !c.is_control()) {
-        dialog.name.insert_char(c);
+    if let Some(field) = dialog.focused_field_mut() {
+        for c in text.chars().filter(|c| !c.is_control()) {
+            field.insert_char(c);
+        }
     }
     dialog.error = None;
     true

@@ -1289,10 +1289,13 @@ sessions (`D`, asks once). Greyed items cannot run right now.
 
 New session (`N`) and New session on branch (`B`) open the **New session**
 dialog: one field, already holding a fresh random name such as
-`peaceful_bohr` (`B` also proposes the new branch's name, shown in the
-title). `Enter` starts the session in the project, named as typed - a blank
-name leaves it titled from its first prompt - and on `B` it gets its own
-git worktree at that branch; `Esc` cancels and keeps your draft prompt. The
+`peaceful_bohr`. `B` adds a second field for the branch, and both start on
+the same fresh random branch name (also shown in the title); `Tab` /
+`Shift+Tab` move between the two, so the session's name and the branch are
+edited independently. `Enter` starts the session in the project, named as
+typed - a blank name leaves it titled from its first prompt - and on `B` it
+gets its own git worktree at the branch in the branch field (a blank branch
+is refused); `Esc` cancels and keeps your draft prompt. The
 dialog runs the same backend as `/session new --project <name> [--branch
 <branch>]` without typing a command, so it takes effect at once instead of
 waiting behind a running turn. The ribbon's `New session` does the same, and

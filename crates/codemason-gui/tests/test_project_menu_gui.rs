@@ -538,7 +538,7 @@ async fn test_project_menu_new_session_on_branch_asks_for_the_name_then_branches
     app.handle_key_event(key(KeyCode::Char('b'))).await;
 
     let dialog = app.sidebar.new_session.clone().expect("the dialog is open");
-    let branch = dialog.branch.clone().expect("a branch");
+    let branch = dialog.branch_name().expect("a branch");
     assert_eq!(
         dialog.session_name().as_deref(),
         Some(branch.as_str()),
