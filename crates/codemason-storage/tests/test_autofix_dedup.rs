@@ -184,8 +184,7 @@ fn test_autofix_dedup_history_belongs_to_the_binding_not_the_session() {
         "the old binding's attempt streak does not carry over"
     );
 
-    // Rebinding to the request already bound keeps the history: that is a
-    // refresh of the same binding (title, state, head branch), not a new one.
+    // Record the second instance's note, so re-binding can be shown to keep it.
     storage
         .record_autofix_wakeup(
             &request("gitlab.internal"),
@@ -196,6 +195,9 @@ fn test_autofix_dedup_history_belongs_to_the_binding_not_the_session() {
             DedupScope::Ever,
         )
         .expect("record");
+
+    // Rebinding to the request already bound keeps the history: that is a
+    // refresh of the same binding (title, state, head branch), not a new one.
     storage
         .set_session_request(&request("gitlab.internal"))
         .expect("rebind same");
@@ -236,6 +238,53 @@ fn test_autofix_dedup_unbind_drops_the_history() {
             .expect("read"),
         note("note:501"),
         "an unbound session keeps none of the old binding's dedup history"
+    );
+}
+
+#[test]
+fn test_autofix_dedup_reset_reaches_the_write_path() {
+    // The rows the rebind drops are the ones `Ever` consults, so the reset has
+    // to reach the *write* path too - that is where a wake-up is published. The
+    // second GitLab instance's `note:501` arrives on a different commit, so the
+    // old binding's row would still match it (scope keys on
+    // `(session_id, kind, item_id)` and ignores the head commit) and the note
+    // would be suppressed for good rather than for one commit. Removing the
+    // `DELETE FROM autofix_events` in `set_session_request` fails this.
+    //
+    // Unbinding is deliberately not looped in here: it drops the rows as well,
+    // but any later bind deletes them again, so a bind-then-record assertion
+    // cannot tell whether `clear_session_request` did its own delete.
+    // `test_autofix_dedup_unbind_drops_the_history` reads right after the unbind
+    // for that reason.
+    let storage = bound("gitlab.example");
+    storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+
+    storage
+        .set_session_request(&request("gitlab.internal"))
+        .expect("rebind");
+
+    assert_eq!(
+        storage
+            .record_autofix_wakeup(
+                &request("gitlab.internal"),
+                SHA_B,
+                "review",
+                &note("note:501"),
+                "x",
+                DedupScope::Ever,
+            )
+            .expect("record"),
+        note("note:501"),
+        "the second instance's note is published on a new commit"
     );
 }
 
