@@ -8,10 +8,15 @@
 //! the TUI sends it as a user message (or queues it when the session is
 //! busy).
 //!
-//! - Dedup: each item (a failed job, the conflict, a comment) fires once per
-//!   head commit, recorded in storage (`autofix_events`), so a restart
-//!   neither loses nor repeats a trigger, and a second codemason process that
-//!   loses the insert race does not wake the session again.
+//! - Dedup: each item is recorded in storage (`autofix_events`) once it has
+//!   woken the session, so a restart neither loses nor repeats a trigger, and
+//!   a second codemason process that loses the insert race does not wake the
+//!   session again. How far back an item is looked for depends on what it
+//!   describes ([`TriggerKind::dedup_scope`]): a job or a conflict is a result
+//!   about one commit and is new again on the next commit; a review comment is
+//!   a request from a person and is reported once for the life of the binding,
+//!   because the usual answer to it - a new commit - must not present it as
+//!   new again.
 //! - Attempt cap: at most `max_attempts` wake-ups per trigger kind per head
 //!   commit; one more pauses Auto-fix and tells the user instead.
 //! - Lifecycle: a merged or closed request is reported once and is no
@@ -38,7 +43,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use codemason_storage::{SessionRequest, Storage};
+use codemason_storage::{DedupScope, SessionRequest, Storage};
 use serde_json::Value;
 use tokio::sync::Notify;
 
@@ -83,6 +88,28 @@ impl TriggerKind {
             Self::Ci => "CI failed",
             Self::Conflict => "merge conflict",
             Self::Review => "new review comments or discussion notes",
+        }
+    }
+
+    /// How far back an item of this kind is looked for before it counts as
+    /// new.
+    ///
+    /// CI and conflict items describe one commit's state and are keyed by a
+    /// per-commit id (a check run, a pipeline job, the conflict itself), so
+    /// they dedup per head commit: a new commit is a new result worth
+    /// reporting.
+    ///
+    /// Review items are requests from a person, keyed by the comment's own
+    /// id, and the answer to one is a new commit. Deduping those per commit
+    /// made every push re-present the comments it answered as new - waking
+    /// the session about an `isOutdated` comment it had already fixed and
+    /// spending the attempt cap on it until Auto-fix paused. They dedup for
+    /// the life of the binding instead.
+    #[must_use]
+    pub const fn dedup_scope(self) -> DedupScope {
+        match self {
+            Self::Ci | Self::Conflict => DedupScope::HeadCommit,
+            Self::Review => DedupScope::Ever,
         }
     }
 }
@@ -985,9 +1012,13 @@ impl AutofixWatcher {
     ) -> anyhow::Result<Option<Event>> {
         let session_id = binding.session_id.as_str();
         let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
-        let fresh =
-            self.storage
-                .new_autofix_items(session_id, &snap.head_sha, kind.as_str(), &ids)?;
+        let fresh = self.storage.new_autofix_items(
+            session_id,
+            &snap.head_sha,
+            kind.as_str(),
+            &ids,
+            kind.dedup_scope(),
+        )?;
         if fresh.is_empty() {
             return Ok(None);
         }

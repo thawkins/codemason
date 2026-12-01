@@ -2804,10 +2804,16 @@ result and its wake-ups are stored only while the session is still bound
 to the same request with Auto-fix on, checked in the same write, so
 rebinding or `/autofix off` during a poll wins.
 
-Each new item (job, conflict, comment) fires once per head commit; the
-items already acted on are stored in `autofix_events`, so a restart neither
-loses nor repeats a trigger, and a second codemason process that loses the
-insert race does not wake the session again. Each kind with new items
+Each new item is stored in `autofix_events` once it has woken the session, so a
+restart neither loses nor repeats a trigger, and a second codemason process
+that loses the insert race does not wake the session again. How far back an
+item is looked for depends on what it describes: a job, check run, status or
+conflicting branch is a result about one commit and is new again on the next
+commit, while a review comment, review or conversation comment is a request
+from a person and is reported once for the life of the binding - deduping
+those per commit re-presented every comment the agent had just answered as new
+each time it pushed, spending the attempt cap on an `isOutdated` note until
+Auto-fix paused. Each kind with new items
 publishes `Event::AutofixTrigger { session_id, kind, summary, prompt }`. The
 GUI sends the prompt to the session as a user message, or queues it when
 the session is busy; a session that is not open is opened in the

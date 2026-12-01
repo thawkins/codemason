@@ -149,8 +149,12 @@ Auto-fix
     comments, and a `CHANGES_REQUESTED` review even with an empty body
     (GitLab: any note that is not resolvable as well as unresolved
     resolvable ones).
-  Each trigger fires once per (head SHA, trigger, item id), so a failure is
-  not re-reported until a new commit is pushed.
+  Each trigger is deduped by (trigger, item id) for as far back as the item
+  describes: a job, check run or conflicting branch is keyed per head SHA, so
+  a failure is not re-reported until a new commit is pushed; a review or
+  conversation comment is keyed for the life of the binding, because the
+  answer to it is a new commit and a per-SHA key made every push re-present
+  the comments it had just answered.
 - FR-18 Wake-up: the watcher injects a user-role message into the bound
   session ("CI failed on PR #67: job `clippy` ... Fix it, commit and push.")
   with the failing job names and a log tail (GitLab job log, GitHub Actions
@@ -507,8 +511,9 @@ M5 - Auto-fix watcher (1 week) - DONE
     unresolved resolvable notes, and notes that are not resolvable, by
     anyone but the token's user.
   - Attempts are wake-ups per kind per head commit; the next one pauses
-    Auto-fix (`paused` event, `#!` glyph) until `/autofix on`. R3's
-    `max_daily` is not done.
+    Auto-fix (`paused` event, `#!` glyph) until `/autofix on`. A review comment
+    is deduped for the life of the binding, so a push cannot re-spend an
+    attempt on a comment it already answered. R3's `max_daily` is not done.
   - `Event::AutofixTrigger { session_id, kind, summary, prompt }`. The TUI
     sends the prompt as a user message, queues it when the session is busy,
     and opens a session that is not open in the background first. A

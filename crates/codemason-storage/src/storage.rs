@@ -2958,8 +2958,24 @@ impl Storage {
         Ok(changed > 0)
     }
 
-    /// The items of `kind` at `head_sha` not yet acted on for session
-    /// `session_id`, in the order given (dedup, FR-17).
+    /// The `items` of `kind` not yet acted on for session `session_id`, in
+    /// the order given (dedup, FR-17).
+    ///
+    /// What counts as "already acted on" is `scope`'s business, and this is
+    /// the whole reason the scope exists: see [`DedupScope`].
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session Auto-fix wakes.
+    /// * `head_sha` - the request's head commit at this poll; read only for
+    ///   [`DedupScope::HeadCommit`].
+    /// * `kind` - the trigger kind's stored spelling.
+    /// * `items` - the item ids found by this poll.
+    /// * `scope` - how far back to look for an item already acted on.
+    ///
+    /// # Returns
+    ///
+    /// The subset of `items` this poll may act on.
     ///
     /// # Errors
     ///
@@ -2970,15 +2986,30 @@ impl Storage {
         head_sha: &str,
         kind: &str,
         items: &[String],
+        scope: DedupScope,
     ) -> Result<Vec<String>> {
         let conn = lock_conn_read!(self)?;
-        let mut stmt = conn.prepare_cached(
-            "SELECT 1 FROM autofix_events \
-             WHERE session_id = ?1 AND head_sha = ?2 AND kind = ?3 AND item_id = ?4",
-        )?;
+        // One statement per scope rather than a nullable predicate: SQLite
+        // would then never use the primary key's `head_sha` column, and
+        // `(session_id, head_sha, kind, item_id)` is exactly the lookup a
+        // per-commit poll makes on every tick.
+        let mut stmt = match scope {
+            DedupScope::HeadCommit => conn.prepare_cached(
+                "SELECT 1 FROM autofix_events \
+                 WHERE session_id = ?1 AND head_sha = ?2 AND kind = ?3 AND item_id = ?4",
+            )?,
+            DedupScope::Ever => conn.prepare_cached(
+                "SELECT 1 FROM autofix_events \
+                 WHERE session_id = ?1 AND kind = ?2 AND item_id = ?3",
+            )?,
+        };
         let mut fresh = Vec::new();
         for item in items {
-            if !stmt.exists(params![session_id, head_sha, kind, item])? {
+            let known = match scope {
+                DedupScope::HeadCommit => stmt.exists(params![session_id, head_sha, kind, item])?,
+                DedupScope::Ever => stmt.exists(params![session_id, kind, item])?,
+            };
+            if !known {
                 fresh.push(item.clone());
             }
         }
@@ -7416,6 +7447,31 @@ pub struct AutofixState {
     pub last_polled_at: Option<String>,
     /// Summary of the last wake-up.
     pub last_trigger: Option<String>,
+}
+
+/// How far back [`Storage::new_autofix_items`] looks for an item already
+/// acted on (spec SESSIONMENU FR-17).
+///
+/// The two scopes exist because the two populations of trigger item are not
+/// alike:
+///
+/// - A job, a check run, a status or a failed pipeline job is a *result*
+///   about one commit. Its id is only meaningful for that commit, and a new
+///   commit deserves to be reported even when the same job fails again, so
+///   these dedup per head commit.
+/// - A review comment, a review, or a conversation comment is a *request*
+///   made by a person. Its id is meaningful for the whole request, and the
+///   natural answer to it is a new commit - which is exactly when a
+///   per-commit scope would present it as new all over again, re-waking the
+///   session about a comment it already answered and spending the attempt
+///   cap on it. These dedup for the life of the binding instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DedupScope {
+    /// An item is new once per head commit.
+    HeadCommit,
+    /// An item is new once per session: it is never reported again, however
+    /// many commits are pushed afterwards.
+    Ever,
 }
 
 /// A user-defined sidebar section (spec SESSIONMENU FR-11).

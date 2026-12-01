@@ -4,6 +4,24 @@
 
 ### Fixed
 
+- Fixed: Auto-fix re-woke the session about review comments it had already
+  answered. Dedup was keyed on `(session, head_sha, kind, item_id)` for every
+  trigger kind, but a review comment's id is meaningful for the whole request,
+  not for one commit - and the answer to a comment is precisely *a new commit*.
+  So each push re-presented every comment the agent had just fixed as new, at
+  `attempt 1/3` again, until the third push reached `max_attempts` and paused
+  Auto-fix on an `isOutdated` note nobody still needed to act on. A trigger
+  item now declares its own dedup scope (`codemason_storage::DedupScope`,
+  returned by `TriggerKind::dedup_scope`): CI, conflict, check-run and
+  pipeline-job items stay per head commit, because they describe one commit's
+  result and a new commit deserves to be reported even when the same job fails
+  again; review, conversation and note items dedup for the life of the binding.
+  The scope is a required argument of `Storage::new_autofix_items`, so a new
+  trigger kind cannot silently inherit the wrong behaviour. Re-firing is a
+  regression test now:
+  `test_autofix_watcher_review_comment_does_not_re_fire_on_a_new_commit` pushes
+  a second commit with the same comment and asserts no wake-up and no attempt
+  recorded, then proves a genuinely new comment still fires.
 - Fixed: `memory_forget` prompted when cross-project deletion was enabled. It was auto-approved only while `memory.cross_project.enabled` was `false`, so an operator who opted into sharing put a 120-second interactive prompt in front of every delete - whose timeout counts as denial, silently discarding the request. All three structured-memory tools are now hardwired auto-approved unconditionally (`session::permissions::MEMORY_TOOLS`), because they touch codemason's own SQLite store and never the user's working tree; the deleting one stays safe because its reach is bounded by the tool itself rather than by the prompt (see the two-grant rule below). The `codemason_config::memory` process-wide flag, its `sync_runtime_flags` wiring and the per-dispatch sync are deleted with it.
 - Fixed: Auto-fix missed changes that should have woken the session.
   `codemason_agent::autofix` read only inline review comments and review
