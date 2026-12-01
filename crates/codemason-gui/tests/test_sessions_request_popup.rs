@@ -1,9 +1,9 @@
 //! The sessions sidebar's request chip and popup
 //! (`codemason_gui::panels::sessions`): a session row with pull requests
-//! describes them, resting on it opens a popup listing every request newest
-//! first with each one's diff size when it is known and an eye on the one
-//! Auto-fix is watching, and a click in the
-//! popup opens that request's page.
+//! describes them, resting on it opens a popup whose top-left corner sits at
+//! the point the pointer meets the row, listing every request newest first
+//! with each one's diff size when it is known and an eye on the one Auto-fix
+//! is watching, and a click in the popup opens that request's page.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -42,6 +42,12 @@ fn request(session: &str, number: u64, state: &str) -> SessionRequest {
 /// A window with the sessions sidebar shown and the open session having had
 /// requests #1 (merged) and then #2 (open).
 fn rig() -> Rig {
+    rig_with_requests(2)
+}
+
+/// A window with the sessions sidebar shown and the open session having had
+/// `count` requests: #1 merged, then #2 onward open, newest last.
+fn rig_with_requests(count: u64) -> Rig {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let mut app = {
         let _enter = runtime.enter();
@@ -51,14 +57,14 @@ fn rig() -> Rig {
     app.sidebar.launch_log = Some(Vec::new());
     runtime.block_on(app.execute_slash_command("/session new"));
     let id = app.session.session_id.clone().expect("a session");
-    app.storage
-        .set_session_request(&request(&id, 1, "merged"))
-        .expect("request 1");
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    app.storage
-        .set_session_request(&request(&id, 2, "open"))
-        .expect("request 2");
-    // The session is bound to #2 (the last one recorded) with Auto-fix on.
+    for number in 1..=count {
+        let state = if number == 1 { "merged" } else { "open" };
+        app.storage
+            .set_session_request(&request(&id, number, state))
+            .unwrap_or_else(|e| panic!("request {number}: {e}"));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // The session is bound to the last one recorded, with Auto-fix on.
     assert!(app.storage.set_session_autofix(&id, true).expect("autofix"));
     // Only #1's diff size has been read.
     app.storage
@@ -118,13 +124,34 @@ fn test_sessions_request_row_describes_its_requests() {
 fn test_sessions_request_popup_lists_and_opens_requests() {
     let mut rig = rig();
     let row = rig.harness.get_by_label(&rig.title).rect();
-    rig.harness.hover_at(row.center());
+    let rest = row.center();
+    rig.harness.hover_at(rest);
     // Rest on the row past the tooltip delay.
     rig.harness.run_steps(60);
     let newest = rig.harness.get_by_label_contains(&entry_label(2)).rect();
     let older = rig.harness.get_by_label_contains(&entry_label(1)).rect();
     assert!(newest.top() < older.top(), "newest first");
-    assert!(newest.left() >= row.right(), "the popup is beside the row");
+    // The popup's top-left corner sits at the point the pointer meets the
+    // row, not beside it: its first line (the row's status, which heads the
+    // popup) starts just inside that corner, and each entry's text starts at
+    // the popup's left edge.
+    rig.harness.get_by_label(&format!("Session {}", rig.title));
+    let status = rig
+        .harness
+        .get_by_label(&format!("Session {}", rig.title))
+        .rect();
+    assert!(
+        status.top() >= rest.y - 1.0 && status.top() <= rest.y + 16.0,
+        "the popup opens at the pointer's height: {} vs {}",
+        status.top(),
+        rest.y
+    );
+    assert!(
+        (newest.left() - rest.x).abs() < 2.0,
+        "the popup's left edge is at the pointer: {} vs {}",
+        newest.left(),
+        rest.x
+    );
     // The diff size shows where it is known, and nothing where it is not.
     rig.harness
         .get_by_label_contains(&format!("{} (merged, 30 added, 4 removed)", entry_label(1)));
@@ -227,4 +254,46 @@ fn test_sessions_request_popup_shows_the_status_tooltip() {
     // The row's status tooltip heads the popup that replaces it.
     rig.harness.get_by_label(&format!("Session {}", rig.title));
     rig.harness.get_by_label("Status: idle");
+}
+
+#[test]
+fn test_sessions_request_popup_grows_to_show_every_request_it_lists() {
+    // The popup is tall enough for the whole list it draws (up to
+    // `POPUP_ROWS`), so a session with several requests shows at least five
+    // of them whole instead of being clipped to a few by the popup's
+    // first-pass size.
+    use codemason_gui::material::list::TWO_LINE_HEIGHT;
+    use codemason_gui::panels::sessions::REQUESTS_LABEL;
+
+    let mut rig = rig_with_requests(7);
+    let row = rig.harness.get_by_label(&rig.title).rect();
+    rig.harness.hover_at(row.center());
+    rig.harness.run_steps(60);
+    let list = rig
+        .harness
+        .get_by_role_and_label(egui::accesskit::Role::List, REQUESTS_LABEL)
+        .rect();
+    // At least the five requests the popup must always be able to show.
+    let needed = 5.0 * TWO_LINE_HEIGHT;
+    assert!(
+        list.height() >= needed - 1.0,
+        "five requests are shown whole, not cut off: {} vs {needed}",
+        list.height()
+    );
+    // Every listed request is inside the list, and whole.
+    for number in 1..=7 {
+        let rect = rig
+            .harness
+            .get_by_label_contains(&entry_label(number))
+            .rect();
+        assert!(
+            (rect.height() - TWO_LINE_HEIGHT).abs() < 0.5,
+            "request {number} is a whole two-line entry: {}",
+            rect.height()
+        );
+        assert!(
+            rect.top() >= list.top() && rect.bottom() <= list.bottom() + 1.0,
+            "request {number} is inside the list: {rect:?} in {list:?}"
+        );
+    }
 }

@@ -55,7 +55,9 @@
 //! state, repository and number, and its diff size (`+120 -7`, GitHub only)
 //! once the history refresh has read it; an eye marks the request Auto-fix
 //! watches, and a click opens it in the browser ([`App::open_url`]). The
-//! popup stays open while the pointer moves onto it.
+//! popup's top-left corner sits at the point on the row the pointer rests
+//! on, and it stays open while the pointer is on it, closing once the
+//! pointer leaves both it and its row.
 //!
 //! Every action is app-core's: a click calls
 //! [`click_row`] (switches to the session, opens a new one, starts the
@@ -162,8 +164,8 @@ pub fn section_gap_height(row_height: f32) -> f32 {
 pub struct SessionsView {
     /// The cursor row drawn last frame, to scroll it into view once it moves.
     last_cursor: Option<usize>,
-    /// The session whose request popup is open, and the row it hangs from.
-    popup: Option<(String, Rect)>,
+    /// The request popup that is open, if any.
+    popup: Option<OpenPopup>,
     /// Where the request popup was drawn last frame.
     popup_rect: Option<Rect>,
 }
@@ -1289,38 +1291,60 @@ fn popup_id() -> Id {
 /// Width of the request popup, in points.
 const POPUP_WIDTH: f32 = 340.0;
 
-/// How many requests the popup shows before it scrolls.
+/// How many requests the popup shows before it scrolls. It is above the five
+/// a session is expected to list, so a handful of requests is always shown
+/// whole.
 const POPUP_ROWS: f32 = 7.0;
 
+/// The request popup that is open between frames.
+#[derive(Debug, Clone)]
+struct OpenPopup {
+    /// The session whose requests it lists.
+    session_id: String,
+    /// The point on the row the popup's top-left corner is pinned to: where
+    /// the pointer was when it opened.
+    anchor: Pos2,
+}
+
 /// Which session's request popup is open, if any, after this frame's
-/// pointer: the popup stays open while the pointer is on it or crossing to
-/// it from its row; resting on a row with requests opens that row's (at
-/// once while another popup is open, otherwise after the tooltip delay).
+/// pointer: the popup stays open while the pointer is on it or still on its
+/// row; resting on a row with requests opens that row's (at once while
+/// another popup is open, otherwise after the tooltip delay), its top-left
+/// corner at the point the pointer meets the row.
 fn popup_target(
     ui: &egui::Ui,
     hovered: Option<(String, Rect)>,
-    open: Option<(String, Rect)>,
+    open: Option<OpenPopup>,
     popup_rect: Option<Rect>,
-) -> Option<(String, Rect)> {
+) -> Option<OpenPopup> {
     let pointer = ui.ctx().pointer_hover_pos();
     let inside = |rect: Rect| pointer.is_some_and(|p| rect.contains(p));
-    if let (Some(row), Some(popup)) = (open.as_ref(), popup_rect) {
-        let bridge =
-            Rect::from_x_y_ranges(row.1.right()..=popup.left(), row.1.y_range()).expand(4.0);
-        // On its own row, follow the row's current rectangle, so a scroll
-        // or a sidebar resize moves the popup with it.
-        if let Some(current) = hovered.as_ref().filter(|h| h.0 == row.0) {
-            return Some(current.clone());
+    if let Some(open) = open.as_ref() {
+        // Still on its own row: the popup keeps the corner the pointer
+        // rested on, so it does not slide out from under a click.
+        if hovered.as_ref().is_some_and(|h| h.0 == open.session_id) {
+            return Some(open.clone());
         }
-        if inside(popup.expand(4.0)) || inside(bridge) {
-            return open;
+        if popup_rect.is_some_and(|popup| inside(popup.expand(4.0))) {
+            return Some(open.clone());
         }
     }
-    let hovered = hovered?;
+    let (session_id, row) = hovered?;
     let delay = ui.style().interaction.tooltip_delay;
     let rested = ui.input(|i| i.pointer.time_since_last_movement()) >= delay;
     if open.is_some() || rested {
-        Some(hovered)
+        // The pointer's own point on the row; the row's centre when the
+        // pointer is not on it (a keyboard-opened row, say).
+        let anchor = pointer.map_or_else(
+            || row.center(),
+            |p| {
+                pos2(
+                    p.x.clamp(row.left(), row.right()),
+                    p.y.clamp(row.top(), row.bottom()),
+                )
+            },
+        );
+        Some(OpenPopup { session_id, anchor })
     } else {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f32(delay));
@@ -1328,8 +1352,8 @@ fn popup_target(
     }
 }
 
-/// Draw the request popup for `requests` beside `row`, and open the
-/// request clicked in it.
+/// Draw the request popup for `requests`, its top-left corner at `anchor`,
+/// and open the request clicked in it.
 ///
 /// The popup is a Material menu surface ([`menu_frame`]) holding one
 /// [`list_item`] per request: its title is the item's headline, its state,
@@ -1337,6 +1361,11 @@ fn popup_target(
 /// text. The eye and the state glyph are painted into the item's leading and
 /// trailing room, so the rows are the same items the rest of the window
 /// lists with.
+///
+/// # Arguments
+///
+/// * `anchor` - where the popup's top-left corner goes; the window's edge
+///   moves it back into view, so a popup opened near an edge still shows.
 ///
 /// # Returns
 ///
@@ -1347,14 +1376,19 @@ fn request_popup(
     session_id: &str,
     status: &[String],
     requests: &[RequestEntry],
-    row: Rect,
+    anchor: Pos2,
     palette: &Palette,
 ) -> Rect {
     let mut chosen = None;
     let response = egui::Area::new(popup_id().with("area"))
         .order(egui::Order::Foreground)
-        .fixed_pos(row.right_top() + Vec2::new(4.0, 0.0))
+        .fixed_pos(anchor)
         .constrain(true)
+        // The area sizes itself from what it drew last frame, so this first
+        // pass must be roomy enough for the whole status-and-list surface:
+        // the default would cap the popup's height and cut rows off the
+        // bottom. The list's own `POPUP_ROWS` limit is the real bound.
+        .default_size(vec2(POPUP_WIDTH, ctx.content_rect().height()))
         .show(ctx, |ui| {
             menu_frame(palette).show(ui, |ui| {
                 ui.set_width(POPUP_WIDTH);
@@ -1955,10 +1989,11 @@ impl SessionsView {
         let ctx = ui.ctx().clone();
         let open = self.popup.take();
         let target = popup_target(ui, hovered, open, self.popup_rect);
-        let Some((id, row)) = target else {
+        let Some(target) = target else {
             self.popup_rect = None;
             return;
         };
+        let id = target.session_id.clone();
         let Some(requests) = app.sidebar.request_history.get(&id).cloned() else {
             self.popup_rect = None;
             return;
@@ -1986,9 +2021,15 @@ impl SessionsView {
             .map(|r| tooltip(app, r))
             .unwrap_or_default();
         self.popup_rect = Some(request_popup(
-            &ctx, app, &id, &status, &entries, row, palette,
+            &ctx,
+            app,
+            &id,
+            &status,
+            &entries,
+            target.anchor,
+            palette,
         ));
-        self.popup = Some((id, row));
+        self.popup = Some(target);
     }
 }
 
