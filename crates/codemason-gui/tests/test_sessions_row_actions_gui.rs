@@ -31,6 +31,9 @@ use egui_kittest::kittest::{NodeT, Queryable};
 /// A running window and its runtime.
 struct Rig {
     _runtime: tokio::runtime::Runtime,
+    /// The agent-event queue the window drains each frame, so a test can send
+    /// an event exactly as the event bridge does.
+    events: tokio::sync::mpsc::UnboundedSender<codemason_agent::event::Event>,
     harness: Harness<'static, Shell>,
 }
 
@@ -64,9 +67,41 @@ fn rig(test: &str) -> Rig {
     rig_with(test, |_, _| {})
 }
 
+/// [`rig`] at `size`, with the open session titled `title` (so a narrow
+/// sidebar can be driven with a row wider than its column).
+fn rig_sized(test: &str, size: egui::Vec2, title: &str) -> Rig {
+    let mut rig = rig_at(test, size, |_, _| {});
+    let id = rig
+        .harness
+        .state()
+        .app()
+        .session
+        .session_id
+        .clone()
+        .expect("the open session");
+    rig.harness
+        .state()
+        .app()
+        .storage
+        .update_session(&id, title)
+        .expect("title");
+    rig.harness.state_mut().app_mut().sidebar.dirty = true;
+    rig.harness.run();
+    rig
+}
+
 /// [`rig`], with `extra` given the app and the primary session id before
 /// the window opens.
 fn rig_with(test: &str, extra: impl FnOnce(&mut codemason_app_core::app::App, &str)) -> Rig {
+    rig_at(test, egui::vec2(1400.0, 900.0), extra)
+}
+
+/// [`rig_with`] at window `size`.
+fn rig_at(
+    test: &str,
+    size: egui::Vec2,
+    extra: impl FnOnce(&mut codemason_app_core::app::App, &str),
+) -> Rig {
     let ws = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/temp/test_sessions_row_actions_gui")
         .join(test);
@@ -116,18 +151,19 @@ fn rig_with(test: &str, extra: impl FnOnce(&mut codemason_app_core::app::App, &s
     });
     extra(&mut app, &primary);
     app.sidebar.dirty = true;
-    let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let (events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = tui_log_channel(64);
     let shell = Shell::new(app)
         .with_keymap(default_keymap(Platform::Linux))
         .with_sources(events, logs, runtime.handle().clone());
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(1400.0, 900.0))
+        .with_size(size)
         .allow_missing_glyphs()
         .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
     harness.run();
     Rig {
         _runtime: runtime,
+        events: events_tx,
         harness,
     }
 }
@@ -499,4 +535,186 @@ fn test_sessions_awaiting_gui_mark_sits_beside_the_spinner_only_when_waiting() {
         mark.left() >= indicator.right() - 1.0 && mark.left() <= indicator.right() + 8.0,
         "the mark sits immediately right of the spinner: {mark:?} beside {indicator:?}"
     );
+}
+
+#[test]
+fn test_sessions_awaiting_gui_marks_a_pending_ask_user_question() {
+    // The reported case: a session blocked on `AskUserQuestion` (not a
+    // permission request) must be marked too. The question arrives the way the
+    // tool publishes it, through the event queue the window drains.
+    let mut rig = rig("awaiting_question");
+    let primary = rig
+        .harness
+        .state()
+        .app()
+        .session
+        .session_id
+        .clone()
+        .expect("the open session");
+    rig.events
+        .send(codemason_agent::event::Event::QuestionRequested {
+            session_id: primary,
+            request_id: "q-awaiting".to_string(),
+            question: "Which branch?".to_string(),
+            options: vec!["main".to_string()],
+            default_index: Some(0),
+            secret: false,
+        })
+        .expect("send the question");
+    rig.harness.run();
+    assert_eq!(
+        rig.harness.state().app().session.questions.len(),
+        1,
+        "the question reached the app"
+    );
+    assert_eq!(
+        rig.harness.query_all_by_label(AWAITING_LABEL).count(),
+        1,
+        "a session waiting on a question is marked"
+    );
+    // The glyph must actually reach the frame, in a bright colour: an
+    // accesskit node with nothing painted behind it is not a visible mark.
+    let (text, colour) = painted_mark(&rig).expect("the mark is painted");
+    assert_eq!(text, "!");
+    let (r, g, b, _) = colour.to_tuple();
+    let (r, g, b) = (f32::from(r), f32::from(g), f32::from(b));
+    let luma = 0.299f32.mul_add(r, 0.587f32.mul_add(g, 0.114 * b));
+    assert!(luma > 120.0, "the mark is bright: {colour:?}");
+    assert!(
+        r >= b && g >= b,
+        "the mark is yellow rather than grey or blue: {colour:?}"
+    );
+}
+
+/// The painted `!` of the awaiting-user mark in the last frame: its text and
+/// colour.
+fn painted_mark(rig: &Rig) -> Option<(String, egui::Color32)> {
+    rig.harness
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.job.text == "!" => {
+                let colour = text.galley.job.sections.first()?.format.color;
+                Some(("!".to_string(), colour))
+            }
+            _ => None,
+        })
+}
+
+#[test]
+fn test_sessions_awaiting_gui_mark_is_painted_in_a_narrow_sidebar() {
+    // The real Sessions pane is the left column of the dock, a fifth to a
+    // third of the window wide, and a session title is frequently long. The
+    // mark's slot must survive a row with no spare width, so this pins a
+    // window narrow enough that the row is tighter than its own text.
+    let mut rig = rig_sized(
+        "awaiting_narrow",
+        egui::vec2(420.0, 700.0),
+        "a session title long enough to fill the whole narrow sidebar",
+    );
+    let primary = rig
+        .harness
+        .state()
+        .app()
+        .session
+        .session_id
+        .clone()
+        .expect("the open session");
+    rig.events
+        .send(codemason_agent::event::Event::QuestionRequested {
+            session_id: primary,
+            request_id: "q-narrow".to_string(),
+            question: "Which branch?".to_string(),
+            options: vec!["main".to_string()],
+            default_index: Some(0),
+            secret: false,
+        })
+        .expect("send the question");
+    rig.harness.run();
+    assert!(
+        painted_mark(&rig).is_some(),
+        "the mark is painted in a narrow sidebar"
+    );
+    // It must be visible, not painted under the row's own title: the `!`
+    // rectangle has to sit clear of the title text and inside the row.
+    let mark = rig.harness.get_by_label(AWAITING_LABEL).rect();
+    let title = painted_text(&rig, "a session");
+    assert!(
+        mark.right() <= title.left() + 0.5,
+        "the mark {mark:?} is clear of the title {title:?}"
+    );
+}
+
+#[test]
+fn test_sessions_awaiting_gui_subagent_question_marks_the_asking_row() {
+    // A sub-agent's own `AskUserQuestion` arrives while the parent session is
+    // focused, so the question is filed in the window's queue. The mark must
+    // land on the row of the session that asked - the blocked `explore`
+    // sub-agent - and its spinner must stop, not on the parent's row.
+    let mut rig = rig("awaiting_subagent");
+    let sub = rig
+        .harness
+        .state()
+        .app()
+        .active_tasks
+        .iter()
+        .find(|t| t.agent_name == "explore")
+        .map(|t| t.child_session_id.clone())
+        .expect("the sub-agent's session");
+    rig.events
+        .send(codemason_agent::event::Event::QuestionRequested {
+            session_id: sub,
+            request_id: "q-sub".to_string(),
+            question: "Which file?".to_string(),
+            options: vec!["main.rs".to_string()],
+            default_index: Some(0),
+            secret: false,
+        })
+        .expect("send the question");
+    rig.harness.run();
+    assert_eq!(
+        rig.harness.query_all_by_label(AWAITING_LABEL).count(),
+        1,
+        "exactly one row is marked: the one that asked"
+    );
+    let mark = rig.harness.get_by_label(AWAITING_LABEL).rect();
+    // The mark is on the `explore` sub-agent row's line, beside its indicator.
+    let agent = painted_text(&rig, "explore");
+    assert!(
+        (mark.center().y - agent.center().y).abs() < 2.0,
+        "the mark {mark:?} sits on the asking sub-agent's row {agent:?}"
+    );
+    let indicator = indicator_on(&rig, agent.center().y);
+    assert!(
+        mark.left() >= indicator.right() - 1.0 && mark.left() <= indicator.right() + 8.0,
+        "the mark sits immediately right of the sub-agent's spinner: \
+         {mark:?} beside {indicator:?}"
+    );
+    // Its spinner is idle: a blocked agent is not working.
+    assert_eq!(
+        rig.harness
+            .query_all_by_label("Active")
+            .map(|node| node.rect())
+            .filter(|rect| (rect.center().y - agent.center().y).abs() < 2.0)
+            .count(),
+        0,
+        "the blocked sub-agent's row does not spin"
+    );
+}
+
+/// The rectangle of the text drawn for `needle` in the last frame, matched by
+/// its start (a row's atoms are painted as one string).
+fn painted_text(rig: &Rig, needle: &str) -> egui::Rect {
+    rig.harness
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.job.text.starts_with(needle) => {
+                Some(text.galley.rect.translate(text.pos.to_vec2()))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{needle:?} is painted"))
 }

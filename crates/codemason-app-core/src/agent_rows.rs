@@ -1257,10 +1257,31 @@ fn shell_tooltip(app: &App, task_id: &str) -> Vec<String> {
     lines
 }
 
-/// Whether session `id`'s open view (if any) is waiting on the user: a
-/// permission request or a question is pending.
-fn waiting_on_user(app: &App, id: &str) -> bool {
-    view_of(app, id).is_some_and(|v| v.attention() == crate::app::Attention::Waiting)
+/// Whether a permission request or a question is pending for session `id`.
+///
+/// The pending requests of the whole window are read, not just those of
+/// `id`'s own open view: a question or permission prompt asked by a
+/// sub-agent's session arrives in the window's queue while the *focused* view
+/// is the one that owns the queue, so a view-keyed test would mark the wrong
+/// row (the focused session) and leave the blocked sub-agent's row spinning.
+/// Each request carries the session it belongs to, so the mark follows the
+/// session that is actually blocked, whether it is focused, parked in the
+/// background, or a sub-agent with no view of its own.
+///
+/// # Arguments
+///
+/// * `app` - for the window's pending questions and permission requests.
+/// * `id` - the session id read from a row.
+///
+/// # Returns
+///
+/// `true` while a request of session `id` waits on the user.
+fn pending_for(app: &App, id: &str) -> bool {
+    let in_view = |view: &SessionView| {
+        view.permission_queue.iter().any(|r| r.session_id == id)
+            || view.questions.iter().any(|q| q.request.session_id == id)
+    };
+    in_view(&app.session) || app.background.iter().any(in_view)
 }
 
 /// Whether the agent of `row` is waiting on the user right now: its session
@@ -1279,14 +1300,12 @@ fn waiting_on_user(app: &App, id: &str) -> bool {
 #[must_use]
 pub fn awaits_user(app: &App, row: &SidebarRow) -> bool {
     match row {
-        SidebarRow::Session { id, .. } | SidebarRow::SubAgent { id, .. } => {
-            waiting_on_user(app, id)
-        }
-        SidebarRow::TeamLeader { session_id, .. } => waiting_on_user(app, session_id),
+        SidebarRow::Session { id, .. } | SidebarRow::SubAgent { id, .. } => pending_for(app, id),
+        SidebarRow::TeamLeader { session_id, .. } => pending_for(app, session_id),
         SidebarRow::Teammate {
             session_id: Some(id),
             ..
-        } => waiting_on_user(app, id),
+        } => pending_for(app, id),
         SidebarRow::FinishedSubAgent { .. }
         | SidebarRow::ShellTask { .. }
         | SidebarRow::Teammate {
@@ -1319,17 +1338,17 @@ pub fn awaits_user(app: &App, row: &SidebarRow) -> bool {
 pub fn is_active(app: &App, row: &SidebarRow) -> bool {
     match row {
         SidebarRow::Session { id, .. } => {
-            view_of(app, id).is_some_and(|v| v.attention() == crate::app::Attention::Running)
+            view_of(app, id).is_some_and(|v| v.is_processing) && !pending_for(app, id)
         }
         SidebarRow::SubAgent { task_id, id, .. } => {
             app.active_tasks
                 .iter()
                 .any(|t| &t.id == task_id && t.status == TaskStatus::Running)
-                && !waiting_on_user(app, id)
+                && !pending_for(app, id)
         }
         SidebarRow::TeamLeader { session_id, .. } => {
             task_of(app, session_id).is_some_and(|t| t.status == TaskStatus::Running)
-                && !waiting_on_user(app, session_id)
+                && !pending_for(app, session_id)
         }
         SidebarRow::Teammate {
             session_id, status, ..
@@ -1337,7 +1356,7 @@ pub fn is_active(app: &App, row: &SidebarRow) -> bool {
             *status == MemberStatus::Working
                 && session_id
                     .as_deref()
-                    .is_some_and(|id| !waiting_on_user(app, id))
+                    .is_some_and(|id| !pending_for(app, id))
         }
         SidebarRow::ShellTask { task_id, .. } => shell_running(app, task_id),
         SidebarRow::FinishedSubAgent { .. }
