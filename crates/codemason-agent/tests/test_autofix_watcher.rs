@@ -7,7 +7,7 @@ use codemason_agent::autofix::{AutofixWatcher, SourceResolver};
 use codemason_agent::event::{Event, EventBus};
 use codemason_agent::project::requests::RequestSource;
 use codemason_config::VcsAutofixConfig;
-use codemason_storage::{SessionRequest, Storage};
+use codemason_storage::{DedupScope, SessionRequest, Storage};
 use codemason_tools_vcs::github::client::GitHubClient;
 use codemason_tools_vcs::gitlab::GitLabClient;
 use serde_json::{Value, json};
@@ -688,11 +688,18 @@ fn test_autofix_watcher_stale_results_are_dropped() {
     );
     let now = storage.session_request("s").expect("read").expect("bound");
     assert_eq!((now.number, now.state.as_str()), (8, "open"));
-    assert_eq!(
+    assert!(
         storage
-            .record_autofix_wakeup(&old, SHA_A, "ci", &["check:1".to_string()], "x")
-            .expect("record"),
-        0,
+            .record_autofix_wakeup(
+                &old,
+                SHA_A,
+                "ci",
+                &["check:1".to_string()],
+                "x",
+                DedupScope::HeadCommit,
+            )
+            .expect("record")
+            .is_empty(),
         "a trigger for the old request is dropped"
     );
 
@@ -702,11 +709,18 @@ fn test_autofix_watcher_stale_results_are_dropped() {
             .record_autofix_poll(&rebound, "open", "Other", SHA_A)
             .expect("poll")
     );
-    assert_eq!(
+    assert!(
         storage
-            .record_autofix_wakeup(&rebound, SHA_A, "ci", &["check:1".to_string()], "x")
-            .expect("record"),
-        0,
+            .record_autofix_wakeup(
+                &rebound,
+                SHA_A,
+                "ci",
+                &["check:1".to_string()],
+                "x",
+                DedupScope::HeadCommit,
+            )
+            .expect("record")
+            .is_empty(),
         "turning Auto-fix off during a poll prevents the wake-up"
     );
 }

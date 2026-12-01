@@ -22,6 +22,26 @@
   `test_autofix_watcher_review_comment_does_not_re_fire_on_a_new_commit` pushes
   a second commit with the same comment and asserts no wake-up and no attempt
   recorded, then proves a genuinely new comment still fires.
+- Fixed: two gaps in that binding-lifetime dedup, both found in review of the
+  change. (1) The scope was applied only by the preliminary read in
+  `new_autofix_items`, so two codemason processes polling the same session
+  either side of a push could both see a comment as fresh and both insert it
+  under their own head commit - the per-head primary key allows that. The
+  recording write (`Storage::record_autofix_wakeup`) now takes the same
+  `DedupScope`, runs in a `BEGIN IMMEDIATE` transaction, and applies it again:
+  the `Ever` arm inserts `WHERE NOT EXISTS (session_id, kind, item_id)`, which
+  also sees its own transaction's earlier inserts. It returns the subset it
+  actually recorded rather than a count, so the caller can no longer publish a
+  wake-up whose items a concurrent poll had already claimed, and a wake-up that
+  recorded nothing no longer overwrites `last_trigger`. (2) The recorded
+  history was scoped to the session, but `note:501` is only unique inside one
+  request: neither `set_session_request` nor `clear_session_request` cleared
+  `autofix_events`, so a session rebound between two GitLab instances that both
+  have `note:501` silently suppressed the second instance's new note, and its
+  attempt streak carried over. Binding a *different* request - now comparing
+  forge and host as well as repo and number - clears the session's
+  `autofix_events` rows in the same transaction as the binding write;
+  re-binding the request already bound keeps them.
 - Fixed: `memory_forget` prompted when cross-project deletion was enabled. It was auto-approved only while `memory.cross_project.enabled` was `false`, so an operator who opted into sharing put a 120-second interactive prompt in front of every delete - whose timeout counts as denial, silently discarding the request. All three structured-memory tools are now hardwired auto-approved unconditionally (`session::permissions::MEMORY_TOOLS`), because they touch codemason's own SQLite store and never the user's working tree; the deleting one stays safe because its reach is bounded by the tool itself rather than by the prompt (see the two-grant rule below). The `codemason_config::memory` process-wide flag, its `sync_runtime_flags` wiring and the per-dispatch sync are deleted with it.
 - Fixed: Auto-fix missed changes that should have woken the session.
   `codemason_agent::autofix` read only inline review comments and review

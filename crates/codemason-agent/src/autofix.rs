@@ -11,12 +11,17 @@
 //! - Dedup: each item is recorded in storage (`autofix_events`) once it has
 //!   woken the session, so a restart neither loses nor repeats a trigger, and
 //!   a second codemason process that loses the insert race does not wake the
-//!   session again. How far back an item is looked for depends on what it
-//!   describes ([`TriggerKind::dedup_scope`]): a job or a conflict is a result
-//!   about one commit and is new again on the next commit; a review comment is
-//!   a request from a person and is reported once for the life of the binding,
-//!   because the usual answer to it - a new commit - must not present it as
-//!   new again.
+//!   session again. The read (`new_autofix_items`) only shapes the prompt; the
+//!   scope is applied again inside the recording write's single immediate
+//!   transaction, so two polls landing either side of a push cannot both
+//!   record the same item. How far back an item is looked for depends on what
+//!   it describes ([`TriggerKind::dedup_scope`]): a job or a conflict is a
+//!   result about one commit and is new again on the next commit; a review
+//!   comment is a request from a person and is reported once for the life of
+//!   the binding, because the usual answer to it - a new commit - must not
+//!   present it as new again. That history belongs to the binding, not to the
+//!   session: binding a different request clears it, so a rebind between two
+//!   hosts cannot have one host's note suppress the other's.
 //! - Attempt cap: at most `max_attempts` wake-ups per trigger kind per head
 //!   commit; one more pauses Auto-fix and tells the user instead.
 //! - Lifecycle: a merged or closed request is reported once and is no
@@ -1054,14 +1059,19 @@ impl AutofixWatcher {
                 None => item.text.clone(),
             });
         }
-        if self.storage.record_autofix_wakeup(
+        // Dedup is decided again inside this write, in one immediate
+        // transaction: the `new_autofix_items` read above only shapes the
+        // prompt, and two polls landing either side of a push could both have
+        // seen the same comment as fresh.
+        let recorded = self.storage.record_autofix_wakeup(
             binding,
             &snap.head_sha,
             kind.as_str(),
             &fresh,
             &summary,
-        )? == 0
-        {
+            kind.dedup_scope(),
+        )?;
+        if recorded.is_empty() {
             // Another process recorded these first, or the binding changed
             // or Auto-fix was turned off meanwhile.
             return Ok(None);

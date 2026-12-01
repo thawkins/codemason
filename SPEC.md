@@ -2806,14 +2806,24 @@ rebinding or `/autofix off` during a poll wins.
 
 Each new item is stored in `autofix_events` once it has woken the session, so a
 restart neither loses nor repeats a trigger, and a second codemason process
-that loses the insert race does not wake the session again. How far back an
+that loses the insert race does not wake the session again. The preliminary
+read only shapes the prompt: the dedup scope is applied *again* inside the
+recording write, whose transaction is `BEGIN IMMEDIATE`, so two polls landing
+either side of a push cannot both see the same item as fresh and both record
+it under their own head commit. How far back an
 item is looked for depends on what it describes: a job, check run, status or
 conflicting branch is a result about one commit and is new again on the next
 commit, while a review comment, review or conversation comment is a request
 from a person and is reported once for the life of the binding - deduping
 those per commit re-presented every comment the agent had just answered as new
 each time it pushed, spending the attempt cap on an `isOutdated` note until
-Auto-fix paused. Each kind with new items
+Auto-fix paused. That history belongs to the binding rather than to the
+session: binding a *different* request (a different forge, host, repository or
+number) clears the session's `autofix_events` rows in the same transaction, so
+a session rebound between two hosts that both have `note:501` sees the second
+host's note, and the attempt streak - keyed the same way - starts again.
+Re-binding the request already bound keeps the history. Each kind with new
+items
 publishes `Event::AutofixTrigger { session_id, kind, summary, prompt }`. The
 GUI sends the prompt to the session as a user message, or queues it when
 the session is busy; a session that is not open is opened in the

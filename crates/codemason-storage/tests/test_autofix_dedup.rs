@@ -1,0 +1,196 @@
+//! Auto-fix dedup (spec SESSIONMENU FR-17, R2): the write path decides dedup
+//! atomically under `DedupScope::Ever`, and the recorded history belongs to
+//! one binding rather than to the session.
+
+use codemason_storage::{DedupScope, SessionRequest, Storage};
+
+const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn request(host: &str) -> SessionRequest {
+    SessionRequest {
+        session_id: "s".to_string(),
+        forge: "gitlab".to_string(),
+        host: host.to_string(),
+        repo: "group/project".to_string(),
+        number: 7,
+        title: "Fix".to_string(),
+        web_url: format!("https://{host}/group/project/-/merge_requests/7"),
+        head_branch: "fix".to_string(),
+        state: "open".to_string(),
+    }
+}
+
+/// Binds `s` to `request(host)` with Auto-fix on, as a fresh binding.
+fn bound(host: &str) -> Storage {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage
+        .create_session("s", "/work/project")
+        .expect("session");
+    storage
+        .set_session_request(&request(host))
+        .expect("bind request");
+    assert!(storage.set_session_autofix("s", true).expect("on"));
+    storage
+}
+
+fn note(id: &str) -> Vec<String> {
+    vec![id.to_string()]
+}
+
+#[test]
+fn test_autofix_dedup_ever_is_rejected_at_the_write_path_on_a_new_commit() {
+    // The preliminary read in `new_autofix_items` cannot be the only gate: two
+    // polls landing either side of a push both see the comment as fresh, and a
+    // per-head primary key would then let both inserts through. The write path
+    // applies the same scope inside one immediate transaction, which is what
+    // this pins - a different head commit must not buy a second wake-up.
+    let storage = bound("gitlab.example");
+
+    let first = storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+    assert_eq!(
+        first,
+        note("note:501"),
+        "the first wake-up records the note"
+    );
+
+    let second = storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_B,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+    assert!(
+        second.is_empty(),
+        "a new commit does not make an already recorded note fresh again: {second:?}"
+    );
+
+    // The rejection is the scope's, not the table's: the same id is a new item
+    // under per-commit dedup, which is what CI and conflict need.
+    let per_commit = storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_B,
+            "ci",
+            &note("note:501"),
+            "x",
+            DedupScope::HeadCommit,
+        )
+        .expect("record");
+    assert_eq!(per_commit, note("note:501"), "per-commit dedup still fires");
+
+    assert!(
+        storage
+            .new_autofix_items("s", SHA_B, "review", &note("note:501"), DedupScope::Ever)
+            .expect("read")
+            .is_empty(),
+        "the read agrees with what the write path recorded"
+    );
+}
+
+#[test]
+fn test_autofix_dedup_ever_records_an_item_once_per_call() {
+    // Two items in one wake-up, then the same two again: the `NOT EXISTS` sees
+    // this transaction's own insert, so a repeated id is not recorded twice and
+    // the returned subset is what the caller must report.
+    let storage = bound("gitlab.example");
+    let items = vec!["note:501".to_string(), "note:501".to_string()];
+
+    let recorded = storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &items,
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+    assert_eq!(recorded, note("note:501"), "recorded once: {recorded:?}");
+
+    let again = storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &items,
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+    assert!(again.is_empty(), "a replay records nothing: {again:?}");
+}
+
+#[test]
+fn test_autofix_dedup_history_belongs_to_the_binding_not_the_session() {
+    // `note:501` is only unique inside one request. Rebinding `s` from one
+    // GitLab instance to another must therefore start a new dedup history, or
+    // the second instance's genuinely new note is suppressed by the first
+    // instance's id - and its attempt streak, which is keyed the same way.
+    let storage = bound("gitlab.example");
+    storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+
+    storage
+        .set_session_request(&request("gitlab.internal"))
+        .expect("rebind");
+
+    assert_eq!(
+        storage
+            .new_autofix_items("s", SHA_A, "review", &note("note:501"), DedupScope::Ever)
+            .expect("read"),
+        note("note:501"),
+        "the other instance's note of the same id is new"
+    );
+    assert_eq!(
+        storage
+            .autofix_attempts("s", SHA_A, "review")
+            .expect("attempts"),
+        0,
+        "the old binding's attempt streak does not carry over"
+    );
+
+    // Rebinding to the request already bound keeps the history: that is a
+    // refresh of the same binding (title, state, head branch), not a new one.
+    storage
+        .record_autofix_wakeup(
+            &request("gitlab.internal"),
+            SHA_A,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+    storage
+        .set_session_request(&request("gitlab.internal"))
+        .expect("rebind same");
+    assert!(
+        storage
+            .new_autofix_items("s", SHA_A, "review", &note("note:501"), DedupScope::Ever)
+            .expect("read")
+            .is_empty(),
+        "re-binding the same request keeps what it already acted on"
+    );
+}
