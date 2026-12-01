@@ -59,6 +59,10 @@
 //! on, and it stays open while the pointer is on it, closing once the
 //! pointer leaves both it and its row.
 //!
+//! A row's plain tooltip starts at that same point ([`row_tooltip`]): egui's
+//! `Response::on_hover_text` would anchor it to the row's bottom-left corner,
+//! which a row filling the pane's width puts at the pane's own left edge.
+//!
 //! Every action is app-core's: a click calls
 //! [`click_row`] (switches to the session, opens a new one, starts the
 //! filter or toggles a section; `Ctrl`+click toggles the selection) and a
@@ -1282,6 +1286,35 @@ fn paint_pr_glyph(painter: &egui::Painter, rect: Rect, colour: Color32) {
     painter.line_segment([tip, tip + Vec2::new(barb, barb)], stroke);
 }
 
+/// Show `text` as `response`'s tooltip, its top-left corner at the point the
+/// pointer meets the row.
+///
+/// egui's [`Response::on_hover_text`] anchors a tooltip to its widget's
+/// bottom-left corner. A session row fills the pane's width, so that corner
+/// is the pane's left edge, and the tooltip opened there instead of under the
+/// pointer that asked for it. The anchor here is the pointer itself, so the
+/// tooltip starts where the row was entered - the same corner the request
+/// popup ([`request_popup`]) pins.
+///
+/// # Arguments
+///
+/// * `response` - the row the tooltip describes; it is shown while that row
+///   is hovered, after the style's tooltip delay, and follows the pointer
+///   across the row.
+/// * `text` - the tooltip's lines, one per line.
+fn row_tooltip(response: &egui::Response, text: &str) {
+    egui::Tooltip::for_enabled(response)
+        .at_pointer()
+        .gap(0.0)
+        .show(|ui| {
+            // As `on_hover_text` does: the `Area` auto-sizes itself, and left
+            // to its own devices it would shrink a tooltip whose content
+            // changes.
+            ui.set_max_width(ui.spacing().tooltip_width);
+            ui.add(egui::Label::new(text));
+        });
+}
+
 /// Id of the request popup's open state: the session it is for and the
 /// row it hangs from.
 fn popup_id() -> Id {
@@ -1719,7 +1752,7 @@ impl SessionsView {
                             hovered_requests = Some((id.clone(), response.rect));
                         }
                     } else {
-                        response.response.clone().on_hover_text(details.join("\n"));
+                        row_tooltip(&response, &details.join("\n"));
                     }
                 }
                 // Every other agent row (and a shell task) has the status
@@ -1731,7 +1764,7 @@ impl SessionsView {
                         ui.ctx().accesskit_node_builder(response.id, |node| {
                             node.set_description(description);
                         });
-                        response.response.clone().on_hover_text(lines.join("\n"));
+                        row_tooltip(&response, &lines.join("\n"));
                     }
                 }
                 if let Some(control) =
