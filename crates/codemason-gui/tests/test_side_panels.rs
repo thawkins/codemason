@@ -184,9 +184,9 @@ fn test_tasks_panel_lists_tasks() {
     assert_eq!(rig.harness.state().app().status, before);
     assert!(shown(&rig, Role::List, TASKS_LABEL));
     rig.harness
-        .get_by_label_contains("todo    #t-1 Write the parser");
+        .get_by_label_contains("todo    Write the parser");
     rig.harness
-        .get_by_label_contains("done    #t-2 Ship the release");
+        .get_by_label_contains("done    Ship the release");
 }
 
 #[test]

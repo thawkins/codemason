@@ -3,7 +3,9 @@
 //! app-core keeps the rows (`session.tasks_cache_rows`, refreshed by
 //! `App::refresh_tasks_cache` only when a task event marked it dirty, and
 //! forced dirty when `Alt+I` shows the panel). This panel draws them as the
-//! TUI's tasks panel orders them: `status #id title`. The status is a short
+//! TUI's tasks panel orders them: `status title`, without the task's id (the
+//! TUI printed `status #id title`; the id is internal and means nothing to the
+//! reader). The status is a short
 //! word in a fixed-width column (`todo` yellow, `active` cyan, `done` green,
 //! `blocked` red) so every title starts in the same column; the title is
 //! body text (muted once done), followed by the owner in brackets, a red
@@ -88,15 +90,11 @@ fn lines(app: &App, palette: &Palette) -> Vec<Line> {
             status_presentation(&row.status.to_lowercase(), palette)
         };
         let done = matches!(row.status.as_str(), "completed" | "done");
-        let id = format!("#{} ", row.id);
-        let lead = STATUS_W + id.chars().count();
-        let mut line = Line::new()
-            .push(format!("{word:<STATUS_W$}"), color)
-            .push(id, palette.muted)
-            .push(
-                row.title.clone(),
-                if done { palette.muted } else { palette.text },
-            );
+        let lead = STATUS_W;
+        let mut line = Line::new().push(format!("{word:<STATUS_W$}"), color).push(
+            row.title.clone(),
+            if done { palette.muted } else { palette.text },
+        );
         if let Some(owner) = row.owner.as_deref().filter(|o| !o.is_empty()) {
             line = line.push(format!(" ({owner})"), palette.muted);
         }
