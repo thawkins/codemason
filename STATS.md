@@ -93,6 +93,17 @@
 > `cargo check --workspace --all-targets` and clippy for the two crates are
 > clean.
 
+> **The queue delete cross leads its row (unreleased).** No crate, file or public
+> item is added. `panels/queue.rs::queue_entry_row` swaps its right-laid
+> `egui::Sides` row for one horizontal row, button first, and the two doc
+> comments that described the button's place are corrected (+16/-22 lines);
+> `test_prompt.rs` gains `test_queue_entry_delete_button_sits_before_its_own_entry`
+> (+33). Over `main`: 2 files changed, 52 insertions, 22 deletions. `cargo nextest
+> run -p codemason-gui -E 'test(test_prompt::)'` runs **42**, all passing;
+> `cargo fmt --check` and `cargo clippy -p codemason-gui --all-targets` are clean.
+> The new test was proved to fail against the previous layout (button at x=757,
+> text at x=243).
+>
 > **Per-entry delete on the queued list (unreleased).** No crate or file is
 > added. Each queued entry listed above the GUI prompt gains a delete button;
 > `panels/queue.rs` gains `queue_entry_row` and `delete_entry_label` (+60/-13
