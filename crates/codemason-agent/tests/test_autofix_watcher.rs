@@ -99,6 +99,74 @@ async fn graphql(server: &MockServer, body: Value) {
         .await;
 }
 
+/// Mounts one page of `reviewThreads`, selected by its `threadsAfter` cursor.
+///
+/// Higher priority than [`graphql`], whose partial match on the repository is
+/// satisfied by every page of the same pull request and would otherwise answer
+/// them all with the same body.
+async fn graphql_threads_after(server: &MockServer, after: Value, body: Value) {
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_partial_json(
+            json!({ "variables": { "threadsAfter": after } }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+/// Mounts one page of one review thread's comments, selected by the thread id
+/// and the `after` cursor that follow the first page.
+///
+/// Higher priority for the same reason as [`graphql_threads_after`]: the
+/// generic mount matches the repository variables every request carries, so
+/// without it this page would be answered by the thread list instead.
+async fn graphql_thread_comments_after(
+    server: &MockServer,
+    thread: &str,
+    after: &str,
+    body: Value,
+) {
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_partial_json(
+            json!({ "variables": { "thread": thread, "after": after } }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+/// A `reviewThreads` page with explicit `pageInfo`, so a test can make the list
+/// span pages. `nodes` is a JSON array of thread objects.
+fn threads_page(nodes: Value, has_next: bool, end_cursor: Option<&str>) -> Value {
+    json!({ "data": { "repository": { "pullRequest": { "reviewThreads": {
+        "pageInfo": { "hasNextPage": has_next, "endCursor": end_cursor },
+        "nodes": nodes
+    } } } } })
+}
+
+/// A thread node whose comment list spans pages: the first page is `first` and
+/// says whether another page follows.
+fn thread_with_more_comments(
+    id: &str,
+    resolved: bool,
+    first: Value,
+    has_next: bool,
+    end_cursor: &str,
+) -> Value {
+    json!({
+        "id": id,
+        "isResolved": resolved,
+        "comments": {
+            "pageInfo": { "hasNextPage": has_next, "endCursor": end_cursor },
+            "nodes": first
+        }
+    })
+}
+
 /// Mounts a GitHub pull request at `sha` with the given failed check-run
 /// ids, conflict flag and review comments.
 async fn github_pull(
@@ -162,6 +230,10 @@ async fn github_pull(
 
 /// A GraphQL `reviewThreads` response whose `resolved` threads hold comments
 /// with the given node ids.
+///
+/// Both connections carry a `pageInfo`, because the real response does and the
+/// reader treats a missing one as an unread list: a page that cannot be shown to
+/// be the last one is not the last one.
 fn review_threads(resolved: &[(&str, &[&str])]) -> Value {
     let nodes: Vec<Value> = resolved
         .iter()
@@ -170,6 +242,7 @@ fn review_threads(resolved: &[(&str, &[&str])]) -> Value {
                 "id": thread_id,
                 "isResolved": true,
                 "comments": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": comment_ids
                         .iter()
                         .map(|id| json!({ "id": id }))
@@ -178,7 +251,10 @@ fn review_threads(resolved: &[(&str, &[&str])]) -> Value {
             })
         })
         .collect();
-    json!({ "data": { "repository": { "pullRequest": { "reviewThreads": { "nodes": nodes } } } } })
+    json!({ "data": { "repository": { "pullRequest": { "reviewThreads": {
+        "pageInfo": { "hasNextPage": false, "endCursor": null },
+        "nodes": nodes
+    } } } } })
 }
 
 /// `(kind, summary, prompt)` of each trigger event.
@@ -1070,16 +1146,22 @@ impl GithubPoll<'_> {
                 json!({
                     "id": format!("PRRT_{i}"),
                     "isResolved": resolved,
-                    "comments": { "nodes": [
-                        { "id": node_id, "author": { "login": author } }
-                    ] }
+                    "comments": {
+                        "pageInfo": { "hasNextPage": false, "endCursor": null },
+                        "nodes": [
+                            { "id": node_id, "author": { "login": author } }
+                        ]
+                    }
                 })
             })
             .collect();
         graphql(
             server,
             json!({ "data": { "repository": { "pullRequest": {
-                "reviewThreads": { "nodes": nodes }
+                "reviewThreads": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": nodes
+                }
             } } } }),
         )
         .await;
@@ -1423,4 +1505,228 @@ async fn test_autofix_watcher_gitlab_ready_waits_for_an_unresolved_note() {
     )
     .await;
     assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+/// A GitLab MR at `sha` with the given head pipeline, `detailed_merge_status`
+/// and discussions, and nothing else (no token-user surprises, no jobs).
+async fn gitlab_mr(server: &MockServer, sha: &str, pipeline: Value, discussions: Value) {
+    let project = "/api/v4/projects/group%2Fproject";
+    server.reset().await;
+    get(
+        server,
+        &format!("{project}/merge_requests/7"),
+        json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": sha,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "detailed_merge_status": "mergeable", "draft": false,
+            "head_pipeline": pipeline
+        }),
+    )
+    .await;
+    get(server, "/api/v4/user", json!({ "username": "bot" })).await;
+    get(
+        server,
+        &format!("{project}/merge_requests/7/discussions"),
+        discussions,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_gitlab_ready_needs_a_pipeline_for_the_head_commit() {
+    // "checks are green" is a claim about this commit's pipeline, so the notice
+    // needs that pipeline to exist and to have succeeded. Deriving readiness
+    // from "no failed job was found" is not the same thing: a merge request
+    // pushed a moment ago has no pipeline yet, a pipeline can belong to the
+    // previous commit, and `manual`/`skipped` are not successes.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+
+    for (label, pipeline) in [
+        ("no pipeline at all", Value::Null),
+        (
+            "a pipeline for the previous commit",
+            json!({ "id": 90, "status": "success", "sha": SHA_B }),
+        ),
+        (
+            "a pipeline waiting on a manual action",
+            json!({ "id": 90, "status": "manual", "sha": SHA_A }),
+        ),
+        (
+            "a skipped pipeline",
+            json!({ "id": 90, "status": "skipped", "sha": SHA_A }),
+        ),
+        (
+            "a pipeline with no commit recorded",
+            json!({ "id": 90, "status": "success" }),
+        ),
+    ] {
+        gitlab_mr(&server, SHA_A, pipeline, json!([])).await;
+        assert!(
+            watcher.tick().await.is_empty(),
+            "{label} is not evidence that this commit is green, so nothing is reported"
+        );
+    }
+
+    // The head pipeline succeeds: now there is something to announce.
+    gitlab_mr(
+        &server,
+        SHA_A,
+        json!({ "id": 90, "status": "success", "sha": SHA_A }),
+        json!([]),
+    )
+    .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_ready_waits_for_the_last_review_thread_page() {
+    // A pull request with more review threads than one page. The first page must
+    // not be mistaken for the whole list: the reviewer's inline comment is held
+    // by a resolved thread that lives on the second page, so reading page 1
+    // alone leaves that comment looking unanswered for ever and the notice is
+    // never published on a request that is in fact settled.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll {
+        comments: &[(501, "PRRC_theirs", "alice")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    // Page 1: a resolved thread holding a comment the poll never saw inline, so
+    // it resolves nothing that matters here.
+    graphql_threads_after(
+        &server,
+        json!(null),
+        threads_page(
+            json!([{
+                "id": "PRRT_1",
+                "isResolved": true,
+                "comments": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [ { "id": "PRRC_unrelated", "author": { "login": "alice" } } ]
+                }
+            }]),
+            true,
+            Some("cursor-2"),
+        ),
+    )
+    .await;
+    // Page 2: the resolved thread that actually answers `PRRC_theirs`.
+    graphql_threads_after(
+        &server,
+        json!("cursor-2"),
+        threads_page(
+            json!([{
+                "id": "PRRT_2",
+                "isResolved": true,
+                "comments": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [ { "id": "PRRC_theirs", "author": { "login": "alice" } } ]
+                }
+            }]),
+            false,
+            Some("cursor-2"),
+        ),
+    )
+    .await;
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["ready"],
+        "every page of the thread list is read, so the answered comment is \
+         recognised as answered"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_ready_waits_for_the_last_comment_page() {
+    // A thread whose comments span pages. Its first page can hold only the
+    // agent's own replies, which would read as "the agent's own thread, nothing
+    // outstanding" - but the reviewer's comment is on the second page, and a
+    // request with an open unanswered review is not ready.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll::default().mount(&server).await;
+    graphql_threads_after(
+        &server,
+        json!(null),
+        threads_page(
+            json!([thread_with_more_comments(
+                "PRRT_1",
+                false,
+                json!([ { "id": "PRRC_mine", "author": { "login": "bot" } } ]),
+                true,
+                "comment-cursor-2",
+            )]),
+            false,
+            Some("thread-cursor"),
+        ),
+    )
+    .await;
+    graphql_thread_comments_after(
+        &server,
+        "PRRT_1",
+        "comment-cursor-2",
+        json!({ "data": { "node": { "comments": {
+            "pageInfo": { "hasNextPage": false, "endCursor": null },
+            "nodes": [ { "id": "PRRC_theirs", "author": { "login": "alice" } } ]
+        } } } }),
+    )
+    .await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "the reviewer's comment is on the thread's second page, so the request \
+         has an open thread and is not ready"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_ready_is_unread_when_a_thread_has_more_pages() {
+    // The comment pages cannot be walked to the end: the list is unread, and an
+    // unread list is never reported ready. Reading only page 1 would pass this
+    // thread - every comment on it is the agent's own - and announce a request
+    // whose remaining comments nobody has seen.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll::default().mount(&server).await;
+    graphql_threads_after(
+        &server,
+        json!(null),
+        threads_page(
+            json!([thread_with_more_comments(
+                "PRRT_1",
+                false,
+                json!([ { "id": "PRRC_mine", "author": { "login": "bot" } } ]),
+                true,
+                "comment-cursor-2",
+            )]),
+            false,
+            Some("thread-cursor"),
+        ),
+    )
+    .await;
+    // The second comment page fails. It outranks the generic mount, which would
+    // otherwise answer it with the thread list and let the walk finish.
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_partial_json(
+            json!({ "variables": { "thread": "PRRT_1" } }),
+        ))
+        .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a thread whose comments could not all be read is not a settled thread"
+    );
 }

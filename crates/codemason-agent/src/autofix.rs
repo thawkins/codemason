@@ -47,11 +47,21 @@
 //!   still running, no conflict, no unresolved review thread, no outstanding
 //!   "request changes" - a [`READY_KIND`] notice is published once per head
 //!   commit with no prompt, so the user is told the request can land instead
-//!   of the poll being silent. A plain conversation comment or a
-//!   non-resolvable GitLab note does not hold it back: the forge does not gate
-//!   a merge on one and it never resolves. Anything unknown (no token user, an
-//!   unread thread list) is never reported as ready, and a commit the session
-//!   was woken about is never reported ready - the commit carrying the fix is.
+//!   of the poll being silent. CI has to be a positive result for that commit
+//!   rather than the absence of a failure: on GitLab the head commit needs a
+//!   successful pipeline, because a missing, older-commit, `manual`, `skipped`
+//!   or job-less failed pipeline supports no "green" claim and `mergeable`
+//!   alone is reported for a merge request whose pipeline is optional. The
+//!   review-thread list and each thread's comments are walked to their last
+//!   page: an unread page would leave an answered comment looking outstanding
+//!   for ever, or let another author's comment pass as the agent's own. A plain
+//!   conversation comment or a non-resolvable GitLab note does not hold it
+//!   back: the forge does not gate a merge on one and it never resolves.
+//!   Anything unknown (no token user, an unread thread list) is never reported
+//!   as ready, and a commit the session was woken about is never reported
+//!   ready - the commit carrying the fix is. Both of those are decided in the
+//!   recording write's own transaction, so a second process cannot slip a
+//!   wake-up in between.
 //!
 //! Depends on the GitHub and GitLab clients in `codemason-tools-vcs` and the
 //! request helpers in [`crate::project::requests`].
@@ -335,6 +345,93 @@ struct ReviewThreads {
     known: bool,
 }
 
+/// `(has_next_page, end_cursor)` of one Relay connection page, or `None` when
+/// the response carries no `pageInfo` at all.
+///
+/// A missing `pageInfo` is never read as "no more pages": the request always
+/// asks for it, so its absence means the shape was not the one asked for, and
+/// a page that cannot be shown to be the last one is not the last one.
+fn page_info(connection: &Value) -> Option<(bool, Option<String>)> {
+    let info = &connection["pageInfo"];
+    if !info.is_object() {
+        return None;
+    }
+    Some((
+        info["hasNextPage"] == Value::Bool(true),
+        info["endCursor"].as_str().map(str::to_string),
+    ))
+}
+
+/// Every comment node of one review thread, following the connection's
+/// `hasNextPage`.
+///
+/// # Returns
+///
+/// The thread's comments, or `None` when the list could not be read to its
+/// end - which the caller must treat as unread rather than as empty. A comment
+/// the walk never saw would count as outstanding for ever, and an unanswered
+/// thread's later page could pass as the token user's own.
+///
+/// # Errors
+///
+/// Returns [`FetchError::RateLimited`] if a page was refused for rate limiting;
+/// any other failure is reported as `None` (an unread page), so a poll degrades
+/// instead of losing its CI and conflict triggers too.
+async fn github_thread_comments(
+    client: &codemason_tools_vcs::github::client::GitHubClient,
+    thread: &Value,
+) -> Result<Option<Vec<Value>>, FetchError> {
+    const QUERY: &str = "query($thread: ID!, $after: String) { \
+        node(id: $thread) { ... on PullRequestReviewThread { \
+            comments(first: 100, after: $after) { \
+                pageInfo { hasNextPage endCursor } \
+                nodes { id author { login } } \
+            } \
+        } } \
+    }";
+    let connection = &thread["comments"];
+    let Some((has_next, cursor)) = page_info(connection) else {
+        return Ok(None);
+    };
+    let mut comments: Vec<Value> = connection["nodes"].as_array().cloned().unwrap_or_default();
+    let mut has_next = has_next;
+    let mut cursor = cursor;
+    for _ in 1..MAX_PAGES {
+        if !has_next {
+            return Ok(Some(comments));
+        }
+        let Some(thread_id) = thread["id"].as_str() else {
+            return Ok(None);
+        };
+        let Some(after) = cursor.clone() else {
+            return Ok(None);
+        };
+        let variables = serde_json::json!({ "thread": thread_id, "after": after });
+        let body = match client.graphql(QUERY, &variables).await {
+            Ok(body) => body,
+            Err(e) => {
+                if let FetchError::RateLimited(text) = api_error(&e) {
+                    return Err(FetchError::RateLimited(text));
+                }
+                tracing::debug!(
+                    error = %e,
+                    "autofix: GitHub review-thread comments unreadable past the first page"
+                );
+                return Ok(None);
+            }
+        };
+        let connection = &body["data"]["node"]["comments"];
+        let Some((next, next_cursor)) = page_info(connection) else {
+            return Ok(None);
+        };
+        comments.extend(connection["nodes"].as_array().cloned().unwrap_or_default());
+        has_next = next;
+        cursor = next_cursor;
+    }
+    // Ran out of pages with more still to read: the list is not complete.
+    Ok((!has_next).then_some(comments))
+}
+
 /// The review-thread state of a pull request, read over GraphQL because the
 /// REST comment list carries no resolved state.
 ///
@@ -342,6 +439,16 @@ struct ReviewThreads {
 /// limit) yields [`ReviewThreads::known`] false with a `debug` record rather
 /// than an error, so a poll degrades to the previous behaviour (every comment
 /// counts, deduped by id) instead of losing its CI and conflict triggers too.
+///
+/// Both connections are walked to their end. A pull request can hold more than
+/// one page of threads and a thread more than one page of comments, and
+/// stopping at the first page is not a smaller answer but a wrong one: a
+/// comment in an unread page is missing from [`ReviewThreads::resolved`] and so
+/// counts as an outstanding review for ever (a request that can never be
+/// reported ready), and a thread whose later page went unread could pass as the
+/// token user's own (a request reported ready with someone else's comment still
+/// open). Traversal that does not reach the end within [`MAX_PAGES`] requests
+/// therefore reports the list as unread, never as empty.
 async fn github_review_threads(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     repo: &str,
@@ -353,63 +460,101 @@ async fn github_review_threads(
     // parameters: a bodyless GET answers with the introspection schema, which
     // parses fine and yields no `reviewThreads`, silently reporting every
     // comment as unresolved.
-    const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
+    const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, \
+        $threadsAfter: String) { \
         repository(owner: $owner, name: $name) { \
             pullRequest(number: $number) { \
-                reviewThreads(first: 100) { \
-                    nodes { isResolved comments(first: 100) { \
+                reviewThreads(first: 100, after: $threadsAfter) { \
+                    pageInfo { hasNextPage endCursor } \
+                    nodes { id isResolved comments(first: 100) { \
+                        pageInfo { hasNextPage endCursor } \
                         nodes { id author { login } } } } \
                 } \
             } \
         } \
     }";
-    let variables = serde_json::json!({ "owner": owner, "name": name, "number": number });
-    let body = match client.graphql(QUERY, &variables).await {
-        Ok(body) => body,
-        Err(e) => {
-            // A rate limit is a poll-wide condition: surface it so the
-            // heartbeat records it.
-            if let FetchError::RateLimited(text) = api_error(&e) {
-                return Err(FetchError::RateLimited(text));
-            }
-            tracing::debug!(
-                error = %e,
-                "autofix: GitHub review-thread state unavailable; resolved threads are not detected"
-            );
-            return Ok(ReviewThreads::default());
-        }
-    };
-    let Some(threads) =
-        body["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"].as_array()
-    else {
-        tracing::debug!("autofix: GitHub review-thread response carries no thread list");
-        return Ok(ReviewThreads::default());
-    };
     let mut state = ReviewThreads {
         resolved: HashSet::new(),
         unresolved: 0,
         known: true,
     };
-    for thread in threads {
-        let comments = thread["comments"]["nodes"]
-            .as_array()
-            .map_or(&[][..], Vec::as_slice);
-        if thread["isResolved"] == Value::Bool(true) {
-            for comment in comments {
-                if let Some(id) = comment["id"].as_str() {
-                    state.resolved.insert(id.to_string());
+    let mut after: Option<String> = None;
+    let mut pages = 0u32;
+    loop {
+        pages += 1;
+        let variables = serde_json::json!({
+            "owner": owner,
+            "name": name,
+            "number": number,
+            "threadsAfter": after,
+        });
+        let body = match client.graphql(QUERY, &variables).await {
+            Ok(body) => body,
+            Err(e) => {
+                // A rate limit is a poll-wide condition: surface it so the
+                // heartbeat records it.
+                if let FetchError::RateLimited(text) = api_error(&e) {
+                    return Err(FetchError::RateLimited(text));
                 }
+                tracing::debug!(
+                    error = %e,
+                    "autofix: GitHub review-thread state unavailable; resolved threads are not detected"
+                );
+                return Ok(ReviewThreads::default());
             }
-            continue;
+        };
+        let connection = &body["data"]["repository"]["pullRequest"]["reviewThreads"];
+        let Some(threads) = connection["nodes"].as_array() else {
+            tracing::debug!("autofix: GitHub review-thread response carries no thread list");
+            return Ok(ReviewThreads::default());
+        };
+        for thread in threads {
+            let Some(comments) = github_thread_comments(client, thread).await? else {
+                tracing::debug!(
+                    "autofix: GitHub review-thread comments unread to their end; \
+                     the thread list is not complete"
+                );
+                return Ok(ReviewThreads::default());
+            };
+            if thread["isResolved"] == Value::Bool(true) {
+                for comment in &comments {
+                    if let Some(id) = comment["id"].as_str() {
+                        state.resolved.insert(id.to_string());
+                    }
+                }
+                continue;
+            }
+            // A thread is the agent's own only when every comment in it is: an
+            // author the response does not name is not assumed to be the
+            // token's user, because that would let an unreadable thread pass as
+            // settled.
+            let mine = comments
+                .iter()
+                .all(|c| c["author"]["login"].as_str() == Some(me));
+            if !mine {
+                state.unresolved += 1;
+            }
         }
-        // A thread is the agent's own only when every comment in it is: an
-        // author the response does not name is not assumed to be the token's
-        // user, because that would let an unreadable thread pass as settled.
-        let mine = comments
-            .iter()
-            .all(|c| c["author"]["login"].as_str() == Some(me));
-        if !mine {
-            state.unresolved += 1;
+        let Some((has_next, cursor)) = page_info(connection) else {
+            tracing::debug!(
+                "autofix: GitHub review-thread page carries no pageInfo; \
+                 the thread list is not known to be complete"
+            );
+            return Ok(ReviewThreads::default());
+        };
+        if !has_next {
+            break;
+        }
+        match cursor {
+            Some(cursor) if pages < MAX_PAGES => after = Some(cursor),
+            _ => {
+                tracing::debug!(
+                    pages,
+                    "autofix: GitHub review-thread list runs past the page cap; \
+                     the thread list is not known to be complete"
+                );
+                return Ok(ReviewThreads::default());
+            }
         }
     }
     Ok(state)
@@ -755,9 +900,15 @@ async fn gitlab_snapshot(
     // CI: the failed jobs of the head pipeline, when it is for the head
     // commit and has failed.
     let pipeline = &mr["head_pipeline"];
-    let pipeline_for_head = pipeline["sha"].as_str().is_none_or(|s| s == head_sha);
+    let pipeline_status = pipeline["status"].as_str().unwrap_or_default();
+    // Wake-ups are attributed generously and readiness strictly, so the two
+    // questions get two predicates. A pipeline whose commit cannot be read is
+    // still worth looking at (the agent takes a look and the attempt cap bounds
+    // it), but it is not evidence about this commit.
+    let pipeline_may_be_head = pipeline["sha"].as_str().is_none_or(|s| s == head_sha);
+    let pipeline_for_head = pipeline["sha"].as_str() == Some(head_sha.as_str());
     let mut failed = Vec::new();
-    if pipeline["status"] == "failed" && pipeline_for_head {
+    if pipeline["status"] == "failed" && pipeline_may_be_head {
         if let Some(pipeline_id) = pipeline["id"].as_u64() {
             let jobs = gitlab_list(
                 client,
@@ -780,15 +931,15 @@ async fn gitlab_snapshot(
             }
         }
     }
-    // A pipeline still working through its stages has no verdict yet, so it
-    // holds readiness back even though it has failed no job.
-    let ci_in_flight = pipeline_for_head
-        && matches!(
-            pipeline["status"].as_str().unwrap_or_default(),
-            "created" | "waiting_for_resource" | "preparing" | "pending" | "running" | "scheduled"
-        );
-    let ci_failed = !failed.is_empty();
     push_kind(&mut items, TriggerKind::Ci, failed);
+    // Readiness needs positive evidence about this exact commit, not the absence
+    // of a failure: a pipeline that is missing (not created yet for a
+    // just-pushed commit), belongs to an older commit, is `manual` or `skipped`,
+    // or failed without returning an actionable job all leave the "checks are
+    // green" claim unsupported. `mergeable` alone does not carry it either -
+    // GitLab reports it for an MR whose pipeline is optional, so a red pipeline
+    // can sit behind a mergeable status.
+    let ci_succeeded = pipeline_for_head && pipeline_status == "success";
 
     // GitLab's own verdict, from the detailed merge status when the
     // installation reports one and from the older `merge_status` otherwise.
@@ -867,8 +1018,7 @@ async fn gitlab_snapshot(
         }
     }
     push_kind(&mut items, TriggerKind::Review, comments);
-    let ready =
-        forge_mergeable && !conflicted && !ci_failed && !ci_in_flight && unresolved_resolvable == 0;
+    let ready = forge_mergeable && !conflicted && ci_succeeded && unresolved_resolvable == 0;
     Ok(snapshot(info, head_sha, items, ready))
 }
 
@@ -1177,6 +1327,12 @@ impl AutofixWatcher {
     /// silent; that is the price of never reporting a request ready while it
     /// is being worked on.
     ///
+    /// That condition and the dedup are both applied by
+    /// [`Storage::record_autofix_ready_notice`] inside its own immediate
+    /// transaction, not read here first: another process polling the same
+    /// binding can record a wake-up for this commit between any read and the
+    /// write, and the notice would then be published over work in progress.
+    ///
     /// # Arguments
     ///
     /// * `binding` - the polled binding.
@@ -1199,36 +1355,18 @@ impl AutofixWatcher {
             return None;
         }
         let session_id = binding.session_id.as_str();
-        for kind in [TriggerKind::Ci, TriggerKind::Conflict, TriggerKind::Review] {
-            match self
-                .storage
-                .autofix_attempts(session_id, &snap.head_sha, kind.as_str())
-            {
-                Ok(0) => {}
-                Ok(_) => return None,
-                Err(e) => {
-                    tracing::warn!(error = %e, session_id, "autofix: could not read attempts");
-                    return None;
-                }
-            }
-        }
         // Worded to claim only what was checked: a comment that is not part of
         // a review thread (a PR conversation comment, a GitLab note that cannot
         // be resolved) is not a review thread and does not hold a merge back.
         let summary = format!(
             "{request} ready to merge: checks are green, no conflicts, no unresolved review threads"
         );
-        let item = "ready".to_string();
-        // The recording write applies the dedup scope in its own transaction,
-        // so no preliminary read is needed: an item already recorded for this
-        // commit comes back as an empty result.
-        let recorded = match self.storage.record_autofix_wakeup(
+        let recorded = match self.storage.record_autofix_ready_notice(
             binding,
             &snap.head_sha,
             READY_KIND,
-            std::slice::from_ref(&item),
+            "ready",
             &summary,
-            DedupScope::HeadCommit,
         ) {
             Ok(recorded) => recorded,
             Err(e) => {
@@ -1236,7 +1374,7 @@ impl AutofixWatcher {
                 return None;
             }
         };
-        if recorded.is_empty() {
+        if !recorded {
             return None;
         }
         Some(Event::AutofixTrigger {

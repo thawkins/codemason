@@ -2875,13 +2875,23 @@ outstanding: no inline comment outside a resolved review thread, no open
 review thread with a comment by someone other than the token's user, and no
 reviewer who asked for changes and has not since approved or whose review
 has not been dismissed (a later plain `COMMENTED` review leaves that verdict
-standing, as GitHub does). GitLab requires
+standing, as GitHub does). The review-thread walk and each thread's comment
+walk both follow `pageInfo` to their last page, because a comment in an
+unread page is missing from the resolved set and would count as outstanding
+for ever, while a thread whose later page went unread could pass as the
+token user's own; traversal that does not reach the end within the page cap
+reports the list as unread rather than as empty. GitLab requires
 `detailed_merge_status == mergeable` (or,
 where the installation does not report it, `merge_status == can_be_merged`
-with no `has_conflicts`), a head pipeline that has finished and not failed
-(a pipeline still `created`/`pending`/`running`/`scheduled`/`preparing`/
-`waiting_for_resource` has no verdict yet), and no open resolvable
-discussion. A pull-request conversation comment and a GitLab note that is
+with no `has_conflicts`), **and a successful head pipeline** - a positive
+result for that exact commit, never merely the absence of a failed job, so a
+missing pipeline (nothing has run yet for a just-pushed commit), a pipeline
+whose `sha` is another commit, a `manual` or `skipped` pipeline, and a failed
+pipeline that returned no actionable job all leave "checks are green"
+unsupported. `mergeable` does not carry that on its own, because GitLab
+reports it for a merge request whose pipeline is optional. It also requires
+no open resolvable discussion. A pull-request conversation comment and a
+GitLab note that is
 not resolvable do **not** hold it back: neither forge gates a merge on one
 and neither ever resolves, so counting them would make ready unreachable for
 any request anyone had commented on. The state is fail-closed: no token user
@@ -2891,7 +2901,17 @@ state is never announced as mergeable. The notice is deduped per head commit
 on the item id `ready` under the `ready` kind - a new commit is a new verdict
 - and is suppressed entirely for a commit the session was already woken
 about, so the commit that carries the fix is the one whose merge decision is
-announced rather than a commit the agent is still working on.
+announced rather than a commit the agent is still working on. That
+suppression and the dedup are both decided inside
+`Storage::record_autofix_ready_notice`'s own immediate transaction, alongside
+the "still bound, still on, not paused" guard: a second process can record a
+CI, conflict or review wake-up for the same commit between any read the
+watcher took and its write, and publishing the notice then would tell the
+user to land a commit the agent is in the middle of changing. The window it
+reads is the one `autofix_attempts` counts, `autofix_resumed_at` included, so
+`/autofix on` clears the suppression exactly as it clears the attempt
+history.
+
 
 Each new item is stored in `autofix_events` once it has woken the session, so a
 restart neither loses nor repeats a trigger, and a second codemason process
