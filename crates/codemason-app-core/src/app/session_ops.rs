@@ -5983,11 +5983,18 @@ impl App {
     /// quotes around the whole token, a `"` inside it escaped). A folder keeps
     /// its trailing separator, which is what makes
     /// [`codemason_agent::reference::parse::FileRef`] classify it as a folder
-    /// rather than a file.
+    /// rather than a file - and that separator is always `/`, because
+    /// `classify_ref` recognises a directory by a trailing `/` and on Windows
+    /// `MAIN_SEPARATOR` is `\`, so a native separator would name a path the
+    /// resolver never reads as a folder.
+    ///
+    /// The mention is separated from whatever preceded the cursor by a space: a
+    /// `@` that follows an alphanumeric character is read as an email address
+    /// and skipped, so `Summarise@/path` would attach nothing.
     fn mention_path(&mut self, path: &std::path::Path) {
         let mut token = path.to_string_lossy().into_owned();
-        if path.is_dir() && !token.ends_with(std::path::MAIN_SEPARATOR) {
-            token.push(std::path::MAIN_SEPARATOR);
+        if path.is_dir() && !token.ends_with('/') {
+            token.push('/');
         }
         if token.chars().any(char::is_whitespace) {
             // The parser reads the quoted token's text literally apart from
@@ -5995,7 +6002,21 @@ impl App {
             let escaped = token.replace('\\', "\\\\").replace('"', "\\\"");
             token = format!("\"{escaped}\"");
         }
-        self.insert_text_at_cursor(&format!("@{token} "));
+        // A separator before the mention, unless the buffer already ends in
+        // whitespace (or the mention opens the message).
+        let before = self.cursor_byte_pos();
+        let needs_space = self
+            .session
+            .input
+            .get(..before)
+            .and_then(|text| text.chars().next_back())
+            .is_some_and(|last| !last.is_whitespace());
+        let mention = if needs_space {
+            format!(" @{token} ")
+        } else {
+            format!("@{token} ")
+        };
+        self.insert_text_at_cursor(&mention);
         self.push_log_no_agent(
             LogLevel::Info,
             format!("[attach] Reference added: @{token}"),

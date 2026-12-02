@@ -219,3 +219,26 @@ fn test_an_unquoted_reference_is_unchanged_by_the_quoted_rule() {
     assert_eq!(refs[0].raw, "src/main.rs");
     assert_eq!(refs[1].raw, "lib/");
 }
+
+#[test]
+fn test_quoted_reference_keeps_a_backslash_that_is_not_an_escape() {
+    // Only `\"` and `\\` are escapes. A typed Windows path must keep its
+    // separators instead of collapsing `\m` and `\f` into the letters after
+    // them, which produced a path nothing could resolve.
+    let refs = parse_refs(r#"Look at @"C:\my notes\file.txt" please"#);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].raw, r"C:\my notes\file.txt");
+    assert!(
+        matches!(&refs[0].kind, FileRef::File(p) if p == &PathBuf::from(r"C:\my notes\file.txt")),
+        "the separators survive: {:?}",
+        refs[0].kind
+    );
+}
+
+#[test]
+fn test_quoted_reference_backslash_escapes_still_work() {
+    // The two documented escapes are unchanged.
+    let refs = parse_refs(r#"@"a\"b\\c.md""#);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].raw, r#"a"b\c.md"#);
+}

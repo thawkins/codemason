@@ -2150,8 +2150,12 @@ Summarise @notes/2024-quarterly.txt and list @my notes/plan.md
 
 An `@` reference may be quoted to hold a space, `@"my notes/plan.md"` (the quotes
 are not part of the path), and may name a line range: `@src/a.rs#20-45` sends only
-those lines. Typing `@` in the prompt opens a completion menu over the session's
-folder.
+those lines. Inside the quotes only `\"` and `\\` are escapes, so a path written
+with its own backslashes (`@"C:\my notes\file.txt"`) keeps them. **Add folder**
+writes the folder with a trailing `/` on every platform, because that is what
+makes the reference a folder, and a mention added after a word is separated from
+it by a space so it is not read as an email address. Typing `@` in the prompt
+opens a completion menu over the session's folder.
 
 Staged images sit above the prompt as **removable thumbnails**, one per image:
 

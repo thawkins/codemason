@@ -233,19 +233,28 @@ pub fn parse_refs(input: &str) -> Vec<ParsedRef> {
 }
 
 /// Resolve a quoted reference's escapes: `\"` is a literal quote and `\\` a
-/// literal backslash; every other character stands for itself.
+/// literal backslash. A backslash before anything else is literal, so a typed
+/// Windows path such as `@"C:\my notes\file.txt"` keeps its separators instead
+/// of losing them - `\m` and `\f` are not escapes this grammar defines.
 fn unescape_quoted(inner: &str) -> String {
     let mut out = String::with_capacity(inner.len());
-    let mut chars = inner.chars();
+    let mut chars = inner.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some(next) => out.push(next),
-                // A trailing backslash stands for itself.
-                None => out.push('\\'),
-            }
-        } else {
+        if c != '\\' {
             out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('"') | Some('\\') => {
+                // Escaped: consume it and write it literally.
+                if let Some(escaped) = chars.next() {
+                    out.push(escaped);
+                }
+            }
+            // Not an escape this grammar defines (a Windows separator, say):
+            // the backslash stands for itself and the next character is read
+            // on its own.
+            _ => out.push('\\'),
         }
     }
     out

@@ -1336,3 +1336,58 @@ fn test_plus_button_toggles_its_menu_closed() {
         "a second press on + closes the menu"
     );
 }
+
+#[test]
+fn test_escape_closing_the_attach_menu_does_not_stop_the_turn() {
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = std::sync::Arc::clone(&cancel);
+    let (_rt, mut harness) = rig(move |app| {
+        busy_with_provider(app);
+        app.session.cancel_flag = Some(flag);
+    });
+    harness.run();
+
+    // The prompt holds the keyboard, which is where Esc stops a turn; the
+    // menu takes it first, so the turn must survive.
+    focus_prompt(&mut harness);
+    harness.get_by_label(ATTACH_MENU_LABEL).click();
+    harness.run();
+    assert_eq!(
+        harness.query_all_by_label(ADD_FILES_LABEL).count(),
+        1,
+        "the menu is open"
+    );
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+
+    assert_eq!(
+        harness.query_all_by_label(ADD_FILES_LABEL).count(),
+        0,
+        "Esc closes the menu"
+    );
+    assert!(
+        !cancel.load(std::sync::atomic::Ordering::Relaxed),
+        "the Esc that closed the menu must not also stop the running turn"
+    );
+}
+
+#[test]
+fn test_escape_without_the_attach_menu_still_stops_the_turn() {
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = std::sync::Arc::clone(&cancel);
+    let (_rt, mut harness) = rig(move |app| {
+        busy_with_provider(app);
+        app.session.cancel_flag = Some(flag);
+    });
+    harness.run();
+
+    focus_prompt(&mut harness);
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+
+    assert!(
+        cancel.load(std::sync::atomic::Ordering::Relaxed),
+        "a plain Esc still halts the agent"
+    );
+}

@@ -1154,7 +1154,11 @@ the picture is silently lost.
   it. `compaction::convert::messages_to_chat_messages` in particular converts a
   stored `ImageUrl` part through it rather than writing the file path into the
   `url` field; a file that cannot be read is dropped with a `warn!` instead of
-  being sent as a path.
+  being sent as a path. A part that already holds a URL rather than a file path -
+  what `chat_messages_to_messages` stores in `ImageData::path` for a `data:` or
+  `https:` image - is passed through unchanged, so a compaction round trip keeps
+  the images the provider had already accepted instead of trying to read their
+  URL as a file.
 - **Media type.** `app::image_mime_type` maps every extension `is_image_path`
   accepts (`png`, `jpg`/`jpeg`, `gif`, `webp`, `bmp`, `tiff`/`tif`, `svg`), with
   `image/png` for a path with no extension (a rasterised SVG, a pasted clipboard
@@ -1164,10 +1168,12 @@ the picture is silently lost.
   project temp directory, and a stored message keeps only its path. The startup
   sweep therefore asks `Storage::referenced_attachment_paths` first and keeps
   every file a stored message still names
-  (`app_core::clipboard::prune_unreferenced_clipboard_temp_files`), falling back
-  to the plain age sweep only when that read fails. Sweeping by age alone deleted
-  files under messages that still referenced them, so resuming an older session
-  sent the turn without its picture.
+  (`app_core::clipboard::prune_unreferenced_clipboard_temp_files`), and sweeps
+  nothing at all when that read fails: without the list it cannot tell a
+  referenced paste from an orphan, and the row it could not read is exactly the
+  one whose attachment is unrecoverable once the file is gone. Sweeping by age
+  alone deleted files under messages that still referenced them, so resuming an
+  older session sent the turn without its picture.
 
 Two honesty rules go with them: an image that has vanished by send time is
 logged rather than silently skipped, and when the active model's catalogue entry

@@ -147,6 +147,51 @@ fn set_attach_menu_open(ctx: &egui::Context, open: bool) {
     ctx.data_mut(|d| d.insert_temp(attach_menu_id(), open));
 }
 
+/// Close the attach menu from an Esc the frame's input carries, and consume
+/// that Esc.
+///
+/// This runs before any widget reads input, so the Esc reaches the menu and
+/// nothing else: routing it on would stop a running turn (Esc is stop), and a
+/// completion popup that handled the key first would leave the menu open
+/// behind it. Other keys are left in place, so typing continues to reach the
+/// prompt.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before the widgets read input.
+///
+/// # Returns
+///
+/// `true` when the Esc closed the menu, so the caller knows the key was taken.
+fn close_attach_menu_on_escape(ctx: &egui::Context) -> bool {
+    if !attach_menu_open(ctx) {
+        return false;
+    }
+    let mut escaped = false;
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            let is_escape = matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    ..
+                }
+            );
+            if is_escape {
+                escaped = true;
+            }
+            !is_escape
+        });
+    });
+    if !escaped {
+        return false;
+    }
+    set_attach_menu_open(ctx, false);
+    ctx.request_repaint();
+    true
+}
+
 /// The most text rows the prompt editor grows to before it scrolls.
 const MAX_ROWS: f32 = 8.0;
 
@@ -268,6 +313,12 @@ impl PromptInput {
         }
         let id = prompt_id();
         let focused_id = ctx.memory(|m| m.focused());
+        // An Esc that dismisses the attach menu is the menu's, not the App's:
+        // taken here, before the router sees it, it closes the menu without
+        // also stopping the running turn. A modal keeps its own Esc.
+        if !crate::dialogs::locks_prompt(app) {
+            close_attach_menu_on_escape(ctx);
+        }
         // A locked prompt (a modal owns the keys) takes no typing; the App
         // gets every key, and a dialog's own text field keeps its typing.
         if crate::dialogs::locks_prompt(app) {
@@ -790,8 +841,10 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
 /// same native dialogs the ribbon's **Insert > Images** does.
 ///
 /// A click outside the menu, or Esc, closes it without choosing anything. The
-/// prompt keeps its own keyboard while the menu is open, so typing continues to
-/// reach it.
+/// Esc is consumed in [`close_attach_menu_on_escape`] before the key router
+/// sees it, so dismissing the menu never stops the running turn. The prompt
+/// keeps its own keyboard while the menu is open, so typing continues to reach
+/// it.
 ///
 /// # Arguments
 ///
@@ -833,15 +886,15 @@ fn attach_menu(ui: &mut egui::Ui, anchor: egui::Rect, palette: &Palette) {
     if let Some(intent) = chosen {
         files::request(&ctx, intent);
     } else {
-        // A press anywhere outside the menu closes it, as does Esc.
+        // A press anywhere outside the menu closes it. Esc is taken earlier,
+        // in `prepare`, so it cannot also stop the running turn.
         let outside = ctx.input(|i| {
             i.pointer.any_pressed()
                 && i.pointer
                     .interact_pos()
                     .is_some_and(|pos| !area.response.rect.contains(pos) && !anchor.contains(pos))
         });
-        let escaped = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        close = outside || escaped;
+        close = outside;
     }
     if close {
         set_attach_menu_open(&ctx, false);

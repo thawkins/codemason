@@ -393,10 +393,12 @@ fn test_attach_menu_files_entry_stages_an_image_and_mentions_other_files() {
     // ...and the other file is named in the prompt as a reference, which is
     // how codemason gives the model a text file.
     let text = prompt_text(&harness);
-    assert!(
-        text.contains(&format!("@{}", notes.display())),
-        "the non-image file is mentioned as a reference: {text:?}"
-    );
+    let refs = codemason_agent::reference::parse::parse_refs(&text);
+    assert_eq!(refs.len(), 1, "exactly one reference: {text:?}");
+    match &refs[0].kind {
+        codemason_agent::reference::parse::FileRef::File(parsed) => assert_eq!(parsed, &notes),
+        other => panic!("the text file is a file reference, not {other:?}"),
+    }
 }
 
 #[test]
@@ -411,13 +413,19 @@ fn test_attach_menu_folder_entry_mentions_the_folder() {
     choose_from_attach_menu(&mut harness, ADD_FOLDER_LABEL);
 
     let text = prompt_text(&harness);
-    // A folder keeps its trailing separator so the reference resolver reads it
-    // as a folder; a name with a space is quoted so it stays one token.
-    let expected = format!("@\"{}{}\"", folder.display(), std::path::MAIN_SEPARATOR);
-    assert!(
-        text.contains(&expected),
-        "the folder is mentioned, quoted and with its separator: {text:?}, expected {expected:?}"
-    );
+    // The mention must read back as a directory reference to the chosen
+    // folder - a trailing `/` is what makes it one - and a name with a space
+    // is quoted so it stays a single token. Comparing the parsed reference
+    // rather than the raw text keeps the check true on Windows, where the
+    // path's own `\` separators are escaped inside the quotes.
+    let refs = codemason_agent::reference::parse::parse_refs(&text);
+    assert_eq!(refs.len(), 1, "exactly one reference: {text:?}");
+    match &refs[0].kind {
+        codemason_agent::reference::parse::FileRef::Directory(parsed) => {
+            assert_eq!(parsed, &folder, "the reference names the chosen folder")
+        }
+        other => panic!("the folder is a directory reference, not {other:?}"),
+    }
     assert!(
         harness.state().app().session.pending_attachments.is_empty(),
         "a folder is not an image attachment"

@@ -443,3 +443,58 @@ fn test_prune_keeps_a_pasted_image_a_message_still_refers_to() {
     );
     assert!(!orphan.exists(), "an unreferenced old paste is removed");
 }
+
+#[test]
+fn test_prune_leaves_pasted_images_alone_when_the_reference_scan_fails() {
+    use codemason_app_core::clipboard::prune_unreferenced_clipboard_temp_files;
+    use std::io::Write;
+    use std::time::{Duration, SystemTime};
+
+    // A row whose `parts` JSON cannot be parsed makes the scan fail. The
+    // pruner cannot then tell a referenced paste from an orphan, and the one
+    // message it could not read is exactly the one whose image is lost for
+    // good if its file goes - so nothing is swept this run.
+    let storage = codemason_agent::storage::Storage::open_in_memory().expect("storage");
+    storage
+        .create_session("sess-1", "/tmp/project")
+        .expect("session");
+    {
+        let conn = storage.conn_lock_for_test().expect("conn");
+        conn.execute(
+            "INSERT INTO messages (id, session_id, role, parts, created_at, updated_at) \
+             VALUES ('m-bad', 'sess-1', 'user', 'not json', '2024-01-01T00:00:00Z', \
+             '2024-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("insert malformed row");
+    }
+    assert!(
+        storage.referenced_attachment_paths().is_err(),
+        "the malformed row must make the scan fail"
+    );
+
+    // The pruner sweeps the pasted-image directory, so an old paste there is
+    // what it would delete; the override points at this test's own scratch
+    // directory so no other test's files are in range.
+    let dir = tempfile::tempdir().unwrap().keep();
+    codemason_app_core::clipboard::set_paste_dir_override(Some(dir.clone()));
+    let paste = dir.join(format!(
+        "codemason_paste_scanfail_{}.png",
+        std::process::id()
+    ));
+    let mut f = std::fs::File::create(&paste).expect("create paste");
+    f.write_all(b"fake png").expect("write");
+    drop(f);
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    filetime::set_file_mtime(&paste, filetime::FileTime::from_system_time(old)).expect("set mtime");
+
+    let removed =
+        prune_unreferenced_clipboard_temp_files(&storage, Duration::from_mins(1)).expect("sweep");
+    assert_eq!(removed, 0, "a failed scan removes nothing");
+    assert!(
+        paste.exists(),
+        "the old paste survives the failed scan; deleting it would lose an image"
+    );
+    let _ = std::fs::remove_file(&paste);
+    codemason_app_core::clipboard::set_paste_dir_override(None);
+}

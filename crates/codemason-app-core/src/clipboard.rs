@@ -467,8 +467,11 @@ pub fn prune_clipboard_temp_files_in_keeping(
 ///
 /// The startup sweep uses this rather than [`prune_clipboard_temp_files`], so an
 /// attachment from an older session survives and can be shown, and resent, when
-/// that session is resumed. A storage read that fails falls back to the plain
-/// age sweep (a broken database must not pin every paste forever) and says so.
+/// that session is resumed. A storage read that fails sweeps nothing and says
+/// so: the pruner cannot tell a referenced paste from an orphan without the
+/// list, and one malformed message row would otherwise take every old pasted
+/// image with it - a message whose scan failed is exactly the one whose
+/// attachment cannot be recovered once the file is gone.
 ///
 /// # Arguments
 ///
@@ -477,7 +480,8 @@ pub fn prune_clipboard_temp_files_in_keeping(
 ///
 /// # Returns
 ///
-/// The number of files removed.
+/// The number of files removed: zero, with a warning logged, when the reference
+/// scan fails.
 pub fn prune_unreferenced_clipboard_temp_files(
     storage: &codemason_agent::storage::Storage,
     max_age: Duration,
@@ -487,12 +491,24 @@ pub fn prune_unreferenced_clipboard_temp_files(
         Err(e) => {
             tracing::warn!(
                 error = %e,
-                "cannot read stored attachments; pruning pasted images by age alone"
+                "cannot read stored attachments; leaving pasted images alone this run"
             );
-            Vec::new()
+            return Ok(0);
         }
     };
-    prune_clipboard_temp_files_in_keeping(&project_temp_dir(), max_age, &keep)
+    prune_clipboard_temp_files_in_keeping(&paste_dir(), max_age, &keep)
+}
+
+/// The directory pasted images are saved in: the test override when one is set
+/// (see [`set_paste_dir_override`]), else the project `target/temp/`.
+///
+/// # Returns
+///
+/// The directory, which the caller may not assume exists.
+fn paste_dir() -> PathBuf {
+    PASTE_DIR_OVERRIDE
+        .with(|d| d.borrow().clone())
+        .unwrap_or_else(project_temp_dir)
 }
 
 /// The longest side, in pixels, an SVG attachment is rasterised to.
