@@ -7,7 +7,7 @@ use codemason_agent::autofix::{AutofixWatcher, SourceResolver};
 use codemason_agent::event::{Event, EventBus};
 use codemason_agent::project::requests::RequestSource;
 use codemason_config::VcsAutofixConfig;
-use codemason_storage::{SessionRequest, Storage};
+use codemason_storage::{DedupScope, SessionRequest, Storage};
 use codemason_tools_vcs::github::client::GitHubClient;
 use codemason_tools_vcs::gitlab::GitLabClient;
 use serde_json::{Value, json};
@@ -472,6 +472,78 @@ async fn test_autofix_watcher_gitlab_pipeline_conflict_and_notes() {
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_review_comment_does_not_re_fire_on_a_new_commit() {
+    // The answer to a review comment is a commit. Deduping the comment per
+    // head commit therefore presented the comment it answered as new on
+    // every push: the session was woken about an `isOutdated` note it had
+    // already fixed, and the attempt cap was spent on it until Auto-fix
+    // paused. A comment is a request, so it is reported once for the life of
+    // the binding; CI and conflict stay per commit (see
+    // `test_autofix_watcher_ci_failure_fires_once_per_commit`).
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    let comments = json!([
+        { "id": 501, "user": { "login": "alice" }, "path": "src/lib.rs", "line": 12,
+          "body": "Please rename this." }
+    ]);
+    github_pull(&server, SHA_A, &[], false, comments.clone()).await;
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_eq!(fired[0].0, "review");
+    assert!(
+        fired[0].1.contains("attempt 1/3"),
+        "the first comment spends one attempt: {:?}",
+        fired[0]
+    );
+
+    // The agent answers it and pushes: same comment, same thread, new commit.
+    github_pull(&server, SHA_B, &[], false, comments).await;
+    let after_push = triggers(&watcher.tick().await);
+    assert!(
+        after_push.is_empty(),
+        "a comment already acted on must not wake the session again on a new \
+         commit: {after_push:?}"
+    );
+
+    // The cap is what made the defect visible - three pushes paused Auto-fix
+    // - so prove the streak did not advance either.
+    let attempts = storage
+        .autofix_attempts("s", SHA_B, "review")
+        .expect("attempts");
+    assert_eq!(attempts, 0, "no attempt is recorded at the new commit");
+
+    // A genuinely new comment still wakes the session on that commit.
+    github_pull(
+        &server,
+        SHA_B,
+        &[],
+        false,
+        json!([
+            { "id": 501, "user": { "login": "alice" }, "path": "src/lib.rs", "line": 12,
+              "body": "Please rename this." },
+            { "id": 503, "user": { "login": "bob" }, "path": "src/lib.rs", "line": 30,
+              "body": "Also cover the empty case." }
+        ]),
+    )
+    .await;
+    let fresh = triggers(&watcher.tick().await);
+    assert_eq!(fresh.len(), 1, "{fresh:?}");
+    assert_eq!(fresh[0].0, "review");
+    assert!(
+        fresh[0].2.contains("Also cover the empty case."),
+        "the new comment is reported: {}",
+        fresh[0].2
+    );
+    assert!(
+        !fresh[0].2.contains("Please rename this."),
+        "the answered comment is not repeated in the same wake-up: {}",
+        fresh[0].2
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_merged_request_stops() {
     let server = MockServer::start().await;
     let storage = storage_with_binding("github", "acme/app");
@@ -616,11 +688,18 @@ fn test_autofix_watcher_stale_results_are_dropped() {
     );
     let now = storage.session_request("s").expect("read").expect("bound");
     assert_eq!((now.number, now.state.as_str()), (8, "open"));
-    assert_eq!(
+    assert!(
         storage
-            .record_autofix_wakeup(&old, SHA_A, "ci", &["check:1".to_string()], "x")
-            .expect("record"),
-        0,
+            .record_autofix_wakeup(
+                &old,
+                SHA_A,
+                "ci",
+                &["check:1".to_string()],
+                "x",
+                DedupScope::HeadCommit,
+            )
+            .expect("record")
+            .is_empty(),
         "a trigger for the old request is dropped"
     );
 
@@ -630,11 +709,18 @@ fn test_autofix_watcher_stale_results_are_dropped() {
             .record_autofix_poll(&rebound, "open", "Other", SHA_A)
             .expect("poll")
     );
-    assert_eq!(
+    assert!(
         storage
-            .record_autofix_wakeup(&rebound, SHA_A, "ci", &["check:1".to_string()], "x")
-            .expect("record"),
-        0,
+            .record_autofix_wakeup(
+                &rebound,
+                SHA_A,
+                "ci",
+                &["check:1".to_string()],
+                "x",
+                DedupScope::HeadCommit,
+            )
+            .expect("record")
+            .is_empty(),
         "turning Auto-fix off during a poll prevents the wake-up"
     );
 }

@@ -11,6 +11,47 @@ mod support;
 
 use codemason_app_core::app::ContextPartitionSnapshot;
 
+/// A scratch project directory that is its own git repository with one commit.
+///
+/// `make_app` leaves `App.cwd_path` empty, so the system prompt reads the
+/// project facts - README.md, AGENTS.md, git status and log, custom agents,
+/// project skills - through *relative* paths, resolving against the test
+/// process's own working directory rather than a project the test controls.
+/// Pinning `cwd_path` to an empty scratch directory is not enough: that
+/// directory sits *inside* the codemason checkout, so `git status --short` and
+/// `git log` walk up to the real repository and report its churn, which moves
+/// between two calls (seen on Windows CI, 7385 vs 7409 tokens). A repository of
+/// the scratch project's own makes every git read resolve inside it, and
+/// nothing changes it while the test runs.
+fn scratch_project() -> tempfile::TempDir {
+    let project = crate::scratch_tempdir("context-panel-t015-");
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(project.path())
+            // Ignore the developer's global and system git config, so signing,
+            // hooks and init defaults cannot change what the prompt reads.
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(project.path().join("README.md"), "# scratch project\n").expect("write README");
+    git(&["add", "README.md"]);
+    git(&["commit", "--quiet", "-m", "scratch project"]);
+    project
+}
+
 fn snapshot(
     system: u64,
     catalog: u64,
@@ -129,16 +170,10 @@ fn test_history_growth_leaves_system_prompt_partition_stable() {
     // history partition and the aggregate; the system prompt (and its
     // skills/memory/AGENTS.md sub-breakdown) is unchanged by chat turns.
     let mut app = support::make_app();
-    // Pin the project root. `make_app` leaves `cwd_path` empty, and the system
-    // prompt then reads project facts through *relative* paths - README.md,
-    // AGENTS.md and friends, git status, custom agents, project skills - which
-    // resolve against the test process's own working directory. That measured
-    // ambient state the test never held constant, so the two snapshots could
-    // disagree (seen on Windows, where the read picked up 21 extra tokens
-    // between the calls). An empty scratch project makes every project-fact
-    // read constant and empty, so the comparison measures only the app's own
-    // history.
-    let project = crate::scratch_tempdir("context-panel-t015-");
+    // Pin the project root to a scratch project that is its own git repository,
+    // so every project-fact read in the system prompt is constant (see
+    // `scratch_project`) and the comparison measures only the app's own history.
+    let project = scratch_project();
     app.cwd_path = project.path().to_path_buf();
     let before = app.context_partition_snapshot();
 

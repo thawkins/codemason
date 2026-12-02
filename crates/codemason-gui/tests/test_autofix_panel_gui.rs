@@ -22,19 +22,39 @@ struct Rig {
     harness: Harness<'static, Shell>,
 }
 
-/// A request `number` of `session` in `repo`, open, on GitHub.
-fn request(session: &str, repo: &str, number: u64) -> SessionRequest {
+/// A request `number` of `session` in `repo`, open, on GitHub, titled `title`.
+fn request_titled(session: &str, repo: &str, number: u64, title: &str) -> SessionRequest {
     SessionRequest {
         session_id: session.to_string(),
         forge: "github".to_string(),
         host: "github.com".to_string(),
         repo: repo.to_string(),
         number,
-        title: format!("Fix {number}"),
+        title: title.to_string(),
         web_url: format!("https://github.com/{repo}/pull/{number}"),
         head_branch: format!("fix/{number}"),
         state: "open".to_string(),
     }
+}
+
+/// A request `number` of `session` in `repo`, open, on GitHub.
+fn request(session: &str, repo: &str, number: u64) -> SessionRequest {
+    request_titled(session, repo, number, &format!("Fix {number}"))
+}
+
+/// The text painted in the last frame, as `(text, rect)`.
+fn painted_texts(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some((
+                text.galley.job.text.clone(),
+                text.galley.rect.translate(text.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A scratch checkout named `name`: an empty directory with a `.git`
@@ -170,4 +190,227 @@ fn test_autofix_panel_draws_no_links_when_nothing_is_watched() {
         0,
         "an empty panel has no request to open"
     );
+}
+
+#[test]
+fn test_autofix_panel_entry_second_line_describes_the_link_without_repeating_it() {
+    // The entry is one link and one supporting line. The supporting line is
+    // the link's description, so the row keeps one name and one action, and
+    // it carries only what the first line does not: the first line already
+    // says the request's title and its Auto-fix mode, so the second line adds
+    // where the request is and nothing the reader has just read.
+    let rig = rig();
+    let row = rig.harness.get_by_label_contains("PR #1 - Fix 1");
+    let label = row.accesskit_node().label().unwrap_or_default();
+    let description = row.accesskit_node().description().unwrap_or_default();
+    assert!(
+        description.contains("github.com/acme/app - fix/1"),
+        "the supporting line says where the request is: {description}"
+    );
+    assert!(
+        !description.contains("Fix 1"),
+        "the supporting line does not repeat the title: {description}"
+    );
+    assert!(
+        !description.contains("waiting on you"),
+        "a request Auto-fix runs is not waiting on anyone: {description}"
+    );
+    assert!(
+        label.contains("PR #1 - Fix 1"),
+        "the name is the first line"
+    );
+}
+
+#[test]
+fn test_autofix_panel_supporting_line_is_painted_not_a_second_announcement() {
+    // The supporting line's words are the link's description. Painting it as
+    // a label as well would put the same text in the accessibility tree twice,
+    // and browse navigation would read every request's details out a second
+    // time after the link.
+    let rig = rig();
+    // Every request on the pane, not just one: the duplicate would be the
+    // panel's own rule, so one request escaping it is one too many.
+    let details = rig
+        .harness
+        .state()
+        .app()
+        .autofix_panel
+        .rows
+        .iter()
+        .map(|row| format!("{} - {}", row.repo, row.branch))
+        .collect::<Vec<_>>();
+    assert_eq!(details.len(), 3, "the pane lists all three requests");
+    for detail in &details {
+        assert_eq!(
+            rig.harness.query_all_by_label_contains(detail).count(),
+            0,
+            "{detail} is announced once, as its link's description"
+        );
+    }
+    // Nothing is lost: the details are still painted under their headline, and
+    // still reach a screen reader as the link's description.
+    let texts = painted_texts(rig.harness.output());
+    for detail in &details {
+        assert!(
+            texts.iter().any(|(text, _)| text.starts_with(detail)),
+            "{detail} is painted"
+        );
+    }
+    let row = rig.harness.get_by_label_contains("PR #1 - Fix 1");
+    assert!(
+        row.accesskit_node()
+            .description()
+            .unwrap_or_default()
+            .contains(&details[0]),
+        "the painted line is the link's description"
+    );
+}
+
+#[test]
+fn test_autofix_panel_paused_entry_keeps_the_mode_in_its_column() {
+    // `paused` sits in the row's one fixed-width trailing column, which every
+    // other row shares. Spelling out what it means there - `paused (waiting on
+    // you)` - made the value wider than the column and painted it straight
+    // under a long title, so the mode column carries the word alone and the
+    // explanation leads the supporting line, which has the pane's width.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let alpha = checkout("paused-alpha");
+    bind_all(
+        &app.storage,
+        &[(
+            "s-paused".to_string(),
+            alpha,
+            request("s-paused", "acme/app", 7),
+        )],
+    );
+    // Paused after too many tries: waiting on the reader, not doing anything.
+    app.storage
+        .set_autofix_paused("s-paused", true)
+        .expect("pause the request");
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    let row = rig.harness.get_by_label_contains("PR #7 - Fix 7");
+    let label = row.accesskit_node().label().unwrap_or_default();
+    let description = row.accesskit_node().description().unwrap_or_default();
+    assert!(
+        label.contains("paused"),
+        "the column says the mode: {label}"
+    );
+    assert!(
+        !label.contains("waiting on you"),
+        "the column holds the mode alone, never an explanation: {label}"
+    );
+    assert!(
+        description.starts_with("waiting on you"),
+        "the explanation leads the supporting line: {description}"
+    );
+}
+
+#[test]
+fn test_autofix_panel_paused_entry_layout_keeps_the_mode_off_a_long_title() {
+    // The layout regression the paused mode caused: `dense_row` reserves one
+    // fixed `DENSE_COLUMN` (52 pt) per trailing value and paints each value
+    // unclipped, so a value wider than its column runs left, under a headline
+    // that has already been cut at the column's edge. With the explanation in
+    // the column (`paused (waiting on you)`) the painted mode reached back over
+    // the title. The mode column now holds the mode's word alone, so the two
+    // painted texts never touch however long the title is.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let alpha = checkout("paused-long-title");
+    // A title far wider than the narrow pane, so the headline is cut at the
+    // mode column and any overhang lands on it.
+    let title = "Repair the connector catalogue's pagination and its retry budget";
+    bind_all(
+        &app.storage,
+        &[(
+            "s-paused-long".to_string(),
+            alpha,
+            request_titled("s-paused-long", "acme/app", 7, title),
+        )],
+    );
+    app.storage
+        .set_autofix_paused("s-paused-long", true)
+        .expect("pause the request");
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    let texts = painted_texts(rig.harness.output());
+    let headline = texts
+        .iter()
+        .find(|(text, _)| text.starts_with("PR #7 - "))
+        .map(|(_, rect)| *rect)
+        .expect("the headline is painted");
+    // The mode is the row's own trailing value: the text on the headline's
+    // line that is not the headline. Taking it by position rather than by its
+    // spelling is what lets this test fail on the *layout* - a mode wider than
+    // its column is still found, and its rectangle is what is wrong.
+    let mode = texts
+        .iter()
+        .find(|(text, rect)| {
+            !text.starts_with("PR #7 - ")
+                && text.starts_with("paused")
+                && (rect.top() - headline.top()).abs() < 1.0
+        })
+        .map(|(_, rect)| *rect)
+        .expect("the mode is painted on the headline's line");
+    assert!(
+        headline.right() <= mode.left(),
+        "the mode {mode:?} starts where the title {headline:?} ends"
+    );
+    // The explanation is on the supporting line, which spans the pane and is
+    // cut from the right, so it survives a cut instead of being cramped into
+    // the column.
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text.starts_with("waiting on you")),
+        "the explanation leads the painted supporting line"
+    );
+    assert!(
+        texts.iter().all(|(text, _)| !text.contains("paused (")),
+        "no painted text spells the mode out past its column"
+    );
+}
+
+#[test]
+fn test_autofix_panel_header_is_three_named_strips_that_fit_the_pane() {
+    // The header used to be one long sentence (`Watcher running - last poll
+    // .. - every 60s - pauses after 3 - last poll: 2 watched, 1 triggered`),
+    // which wrapped over ragged lines in the narrow pane. It is now three
+    // named strips, each of which fits the pane's width.
+    let rig = rig();
+    let list = rig.harness.get_by_role_and_label(Role::List, AUTOFIX_LABEL);
+    let pane = list.rect();
+    for caption in ["Watcher", "Last poll", "Requests"] {
+        let strip = rig.harness.get_by_label(caption);
+        assert!(
+            strip.rect().right() <= pane.right() + 0.5,
+            "{caption} stays inside the pane"
+        );
+        assert!(
+            strip.rect().top() >= pane.top() - 0.5 && strip.rect().bottom() <= pane.bottom() + 0.5,
+            "{caption} stays inside the pane vertically"
+        );
+    }
+    // The strips are three rows, not one sentence: each starts below the one
+    // before it.
+    let watcher = rig.harness.get_by_label("Watcher").rect();
+    let poll = rig.harness.get_by_label("Last poll").rect();
+    let requests = rig.harness.get_by_label("Requests").rect();
+    assert!(
+        watcher.top() < poll.top(),
+        "the poll strip is under the state"
+    );
+    assert!(poll.top() < requests.top(), "the counts are under the poll");
 }

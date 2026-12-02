@@ -21,8 +21,8 @@ pub use project::{
 pub use snapshot::{IncrementalSnapshot, Snapshot};
 pub use storage::{
     AutofixBinding, AutofixState, BackgroundTaskRow, ConversationStats, CronEventRow, CycleError,
-    DiffStats, InitiativeMilestone, InitiativeRow, KgEntityRow, KgRelationshipRow, MemoryRow,
-    MessageSearchResult, ProjectSessions, RequestKey, RequestProblem, RunCostSummaryRow,
+    DedupScope, DiffStats, InitiativeMilestone, InitiativeRow, KgEntityRow, KgRelationshipRow,
+    MemoryRow, MessageSearchResult, ProjectSessions, RequestKey, RequestProblem, RunCostSummaryRow,
     SCHEMA_VERSION, SessionKind, SessionRequest, SessionRow, SessionSearchParams, SidebarSection,
     Storage, TaskDerived, TaskRow, TaskUpdateParams, TaskView, compute_task_dag, decrypt_key,
     detect_cycle, encrypt_key,

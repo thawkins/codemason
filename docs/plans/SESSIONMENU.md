@@ -149,8 +149,17 @@ Auto-fix
     comments, and a `CHANGES_REQUESTED` review even with an empty body
     (GitLab: any note that is not resolvable as well as unresolved
     resolvable ones).
-  Each trigger fires once per (head SHA, trigger, item id), so a failure is
-  not re-reported until a new commit is pushed.
+  Each trigger is deduped by (trigger, item id) for as far back as the item
+  describes: a job, check run or conflicting branch is keyed per head SHA, so
+  a failure is not re-reported until a new commit is pushed; a review or
+  conversation comment is keyed for the life of the binding, because the
+  answer to it is a new commit and a per-SHA key made every push re-present
+  the comments it had just answered. The scope is applied inside the
+  recording write's `BEGIN IMMEDIATE` transaction as well as by the
+  preliminary read, so two polls either side of a push cannot both record the
+  same item. The recorded history belongs to the binding: binding a different
+  request clears the session's `autofix_events` rows, so a rebind between two
+  hosts that both have `note:501` does not have one suppress the other.
 - FR-18 Wake-up: the watcher injects a user-role message into the bound
   session ("CI failed on PR #67: job `clippy` ... Fix it, commit and push.")
   with the failing job names and a log tail (GitLab job log, GitHub Actions
@@ -237,6 +246,11 @@ CREATE TABLE IF NOT EXISTS autofix_events (         -- dedup + attempt count
     item_id TEXT NOT NULL, fired_at TEXT NOT NULL,
     PRIMARY KEY (session_id, head_sha, kind, item_id));
 ```
+  `DedupScope::Ever` (review) additionally checks
+  `NOT EXISTS (session_id, kind, item_id)` in the same statement, so the
+  primary key's `head_sha` cannot buy a second row for the same comment on a
+  later commit. `DedupScope::HeadCommit` (CI, conflict) keeps the plain
+  `INSERT OR IGNORE` on that key.
 
 - Like `pinned`, the new session columns stay out of `SessionRow`; they get
   their own getters/setters (`set_session_unread`, `unread_session_ids`,
@@ -482,8 +496,11 @@ M5 - Auto-fix watcher (1 week) - DONE
 - Done as planned, with these details:
   - Storage (schema 10, 11 after review): `session_requests` gains
     `autofix`, `autofix_paused`, `head_sha`, `last_polled_at`,
-    `last_trigger`, `autofix_resumed_at`; new `autofix_events` table. Rebinding keeps the on/off setting; paused state
-    and head commit are kept only when the same request is bound again.
+    `last_trigger`, `autofix_resumed_at`; new `autofix_events` table. Rebinding keeps the on/off setting; paused state,
+    head commit and dedup history are kept only when the same request (forge,
+    host, repo and number) is bound again, and binding a different one clears
+    the session's `autofix_events` rows in the same transaction - as does
+    removing the binding.
     Deleting a session deletes its `autofix_events` rows.
   - `vcs.autofix { poll_secs, max_attempts, default_on }` (global config
     only, like `vcs.github`). `default_on` applies when a session is bound
@@ -507,8 +524,9 @@ M5 - Auto-fix watcher (1 week) - DONE
     unresolved resolvable notes, and notes that are not resolvable, by
     anyone but the token's user.
   - Attempts are wake-ups per kind per head commit; the next one pauses
-    Auto-fix (`paused` event, `#!` glyph) until `/autofix on`. R3's
-    `max_daily` is not done.
+    Auto-fix (`paused` event, `#!` glyph) until `/autofix on`. A review comment
+    is deduped for the life of the binding, so a push cannot re-spend an
+    attempt on a comment it already answered. R3's `max_daily` is not done.
   - `Event::AutofixTrigger { session_id, kind, summary, prompt }`. The TUI
     sends the prompt as a user message, queues it when the session is busy,
     and opens a session that is not open in the background first. A
@@ -549,8 +567,10 @@ Risks and open questions
   without resolved state, so a resolved thread could re-trigger. Mitigation:
   dedup on comment id, so each comment triggers at most once.
 - R2 Two codemason processes with the same session open would both poll and
-  both wake it. Mitigation: the `autofix_events` primary key makes the
-  second insert fail, and only the inserter publishes.
+  both wake it. Mitigation: the recording write runs in a `BEGIN IMMEDIATE`
+  transaction and applies the dedup scope there (not only in the preliminary
+  read), so the second process sees the first's rows and records nothing;
+  only the process whose write recorded at least one item publishes.
 - R3 An agent that pushes a "fix" that does not fix CI burns attempts per
   SHA forever (each push is a new SHA). Proposal: also cap total wake-ups per
   binding per day (`max_daily`, default 10).
