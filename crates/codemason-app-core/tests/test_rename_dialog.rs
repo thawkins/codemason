@@ -183,3 +183,118 @@ async fn test_sidebar_f2_opens_the_dialog() {
     assert_eq!(app.session.input, "", "nothing is typed into the prompt");
     assert!(!app.sidebar.focused, "focus leaves the sidebar");
 }
+
+#[tokio::test]
+async fn test_rename_dialog_refuses_to_open_for_a_missing_session() {
+    let (mut app, _a, _b) = app_with_sidebar().await;
+
+    let error = rename_dialog::open(&mut app, "no-such-session")
+        .expect_err("a missing session has nothing to rename");
+
+    assert!(
+        error.contains("no longer exists"),
+        "the refusal says the session is gone: {error}"
+    );
+    assert!(
+        app.sidebar.rename.is_none(),
+        "the dialog does not open over a session that cannot be saved"
+    );
+}
+
+#[tokio::test]
+async fn test_rename_dialog_survives_a_session_deleted_while_open() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.storage.update_session(&b, "Gone soon").expect("title");
+
+    rename_dialog::open(&mut app, &b).expect("open");
+    app.storage.delete_session(&b).expect("delete");
+    for c in "New name".chars() {
+        press(&mut app, key(Key::Char(c))).await;
+    }
+    press(&mut app, key(Key::Enter)).await;
+
+    let dialog = app
+        .sidebar
+        .rename
+        .as_ref()
+        .expect("the dialog stays open: the rename did not land");
+    assert!(
+        dialog.error.is_some(),
+        "the dialog says why the name was not saved"
+    );
+}
+
+/// `Ctrl+A` on an empty field must not leave an anchor that eats the next
+/// character typed.
+#[tokio::test]
+async fn test_rename_dialog_clears_the_anchor_left_by_select_all_on_empty() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.storage.update_session(&b, "Named").expect("title");
+
+    rename_dialog::open(&mut app, &b).expect("open");
+    // Clear the field, then select all of the now-empty text.
+    press(&mut app, key(Key::Backspace)).await;
+    press(
+        &mut app,
+        KeyInput {
+            key: Key::Char('a'),
+            mods: Modifiers::CTRL,
+        },
+    )
+    .await;
+    for c in "ab".chars() {
+        press(&mut app, key(Key::Char(c))).await;
+    }
+
+    let dialog = app.sidebar.rename.as_ref().expect("open");
+    assert_eq!(
+        dialog.name.text(),
+        "ab",
+        "both characters survive select-all on an empty field"
+    );
+}
+
+/// A run finishing while the dialog is open must not turn the dialog's first
+/// `Enter` into a banner dismissal.
+#[tokio::test]
+async fn test_rename_dialog_enter_saves_even_with_the_run_cost_banner_showing() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.storage.update_session(&b, "Old name").expect("title");
+
+    rename_dialog::open(&mut app, &b).expect("open");
+    for c in "Typed".chars() {
+        press(&mut app, key(Key::Char(c))).await;
+    }
+    // The run completes now, so the banner is up when the user presses Enter.
+    app.session.run_cost_banner = Some("run complete".to_string());
+    press(&mut app, key(Key::Enter)).await;
+
+    assert!(
+        app.sidebar.rename.is_none(),
+        "the Enter saved and closed the dialog"
+    );
+    assert!(
+        app.session.run_cost_banner.is_none(),
+        "the banner was still dismissed"
+    );
+    let row = app.storage.get_session(&b).expect("get").expect("row");
+    assert_eq!(row.title, "Typed");
+}
+
+/// The same for `Esc`: cancelling is the dialog's, not the banner's.
+#[tokio::test]
+async fn test_rename_dialog_esc_cancels_even_with_the_run_cost_banner_showing() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.storage.update_session(&b, "Keep me").expect("title");
+
+    rename_dialog::open(&mut app, &b).expect("open");
+    for c in "other".chars() {
+        press(&mut app, key(Key::Char(c))).await;
+    }
+    app.session.run_cost_banner = Some("run complete".to_string());
+    press(&mut app, key(Key::Esc)).await;
+
+    assert!(app.sidebar.rename.is_none(), "the Esc cancelled the dialog");
+    let row = app.storage.get_session(&b).expect("get").expect("row");
+    assert_eq!(row.title, "Keep me", "the title is unchanged");
+}

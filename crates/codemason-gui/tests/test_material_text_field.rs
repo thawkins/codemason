@@ -4,7 +4,9 @@
 #[path = "support_material.rs"]
 mod support_material;
 
-use codemason_gui::material::text_field::{HEIGHT, label_floats, outlined_text_field};
+use codemason_gui::material::text_field::{
+    HEIGHT, label_floats, outlined_text_field, outlined_value,
+};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -107,6 +109,7 @@ fn test_material_text_field_outlined_value_shows_its_value_read_only() {
                 true,
                 None,
                 false,
+                None,
             );
             assert!((field.rect.height() - HEIGHT).abs() < 0.5);
         });
@@ -134,5 +137,111 @@ fn test_material_text_field_value_caret_follows_text_and_stays_inside() {
     assert!(
         overflow.right() <= input.right() + 0.01,
         "the caret stays in the field"
+    );
+}
+
+/// The `RectShape`s of the last frame, in paint order.
+fn painted_rects(output: &egui::FullOutput) -> Vec<egui::epaint::RectShape> {
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect) => Some(rect.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A value the caller has selected must draw its selection, and the caret must
+/// sit at the caller's position rather than after all the text.
+///
+/// Without [`ValueCursor`] the field drew its caret at the end of the value and
+/// no selection, so a title selected for replacement looked ready to append:
+/// the caller could not tell that typing would overwrite it.
+#[test]
+fn test_material_text_field_outlined_value_draws_the_callers_selection_and_caret() {
+    use codemason_gui::material::text_field::ValueCursor;
+    let palette = support_material::palette();
+    let selected = ValueCursor {
+        cursor: 5,
+        selection: Some((0, 5)),
+    };
+    let harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 120.0))
+        .build_ui(move |ui| {
+            outlined_value(
+                ui,
+                &palette,
+                "Session name",
+                "alpha",
+                true,
+                None,
+                false,
+                Some(selected),
+            );
+        });
+
+    let rects = painted_rects(harness.output());
+    let selection_fill = codemason_gui::palette::rgb(palette.m3.secondary_container);
+    let caret_fill = codemason_gui::palette::rgb(palette.m3.primary);
+    let selected = rects
+        .iter()
+        .find(|r| r.fill == selection_fill)
+        .expect("the selected run is drawn behind the text");
+    assert!(
+        selected.rect.width() > 1.0,
+        "the selection spans the selected characters, not an empty point: {:?}",
+        selected.rect
+    );
+    let caret = rects
+        .iter()
+        .find(|r| r.fill == caret_fill)
+        .expect("an active field draws its caret");
+    assert!(
+        (caret.rect.width() - codemason_gui::material::text_field::CARET_WIDTH).abs() < 0.01,
+        "the caret is one bar wide"
+    );
+    // Selecting the whole value puts the caret at the end of the text, which
+    // is also where the old always-at-the-end caret sat, so the selection is
+    // the assertion that this test can fail on.
+}
+
+/// A caret moved left of the end must be drawn left of where the text ends.
+#[test]
+fn test_material_text_field_outlined_value_draws_a_caret_short_of_the_end() {
+    use codemason_gui::material::text_field::ValueCursor;
+    let palette = support_material::palette();
+    let caret_colour = codemason_gui::palette::rgb(palette.m3.primary);
+    let caret_left = |cursor: usize| {
+        let harness = support_material::builder()
+            .with_size(egui::vec2(400.0, 120.0))
+            .build_ui(move |ui| {
+                outlined_value(
+                    ui,
+                    &palette,
+                    "Session name",
+                    "alphabet",
+                    true,
+                    None,
+                    false,
+                    Some(ValueCursor {
+                        cursor,
+                        selection: None,
+                    }),
+                );
+            });
+        painted_rects(harness.output())
+            .iter()
+            .find(|r| r.fill == caret_colour)
+            .expect("the caret is drawn")
+            .rect
+            .left()
+    };
+
+    let at_home = caret_left(0);
+    let at_end = caret_left(8);
+    assert!(
+        at_home < at_end,
+        "Home puts the caret before the end of the text: {at_home} vs {at_end}"
     );
 }
