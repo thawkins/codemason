@@ -67,17 +67,28 @@
 //!
 //! # The buttons left of the field
 //!
-//! Left of the field, first in the row, two dense Material icon buttons: the
+//! Left of the field, first in the row, three dense Material icon buttons: the
 //! one nearest the field ([`SCROLL_TO_BOTTOM_LABEL`]) jumps the transcript to
 //! its end, so the last line sits at the bottom of the window
-//! ([`crate::panels::messages::scroll_to_bottom`]), and the one before it
+//! ([`crate::panels::messages::scroll_to_bottom`]), the one before it
 //! ([`COLLAPSE_ALL_LABEL`]) closes every open block
-//! ([`crate::panels::messages::collapse_all`]). Both are drawn whether or not
-//! they have anything to act on, so the field never moves, and they sit before
-//! the queue counter so neither shifts the other.
+//! ([`crate::panels::messages::collapse_all`]), and the first ([`ATTACH_MENU_LABEL`],
+//! a `+`) opens the attach menu ([`attach_menu`]). All three are drawn whether
+//! or not they have anything to act on, so the field never moves, and they sit
+//! before the queue counter so none shifts another.
+//!
+//! The `+` button sits immediately left of the field. Its menu has two entries:
+//! **add files or pictures** ([`ADD_FILES_LABEL`]) opens the window's file
+//! dialog for any number of files - an image is staged as an image attachment,
+//! anything else is named in the prompt as an `@` reference - and **add
+//! folder** ([`ADD_FOLDER_LABEL`]) opens the folder dialog and names the chosen
+//! folder in the prompt as an `@` reference, which the reference resolver lists
+//! when the turn is sent. Both go through [`files::request`], so the shell opens
+//! the same native dialogs, and the same app-core actions, as the ribbon's
+//! **Insert > Images**.
 //!
 //! Dependencies: `codemason-app-core` (the App state), `craft-ui` (the IME
-//! composer), this crate's Material components, and `egui`.
+//! composer), this crate's Material components and file dialogs, and `egui`.
 
 use codemason_app_core::app::{App, SelectionPane};
 use craft_ui::ime::Composer;
@@ -92,12 +103,49 @@ use crate::keys::{Focus, is_key_text, is_prompt_app_key, is_prompt_edit_key, to_
 use crate::material;
 use crate::material::icon_button::{IconButtonKind, icon_button_inline};
 use crate::material::list::dense_item_option;
-use crate::material::menu::menu_frame;
+use crate::material::menu::{menu_frame, menu_item};
 use crate::palette::Palette;
 use crate::panels::messages::{COLLAPSE_ALL_LABEL, SCROLL_TO_BOTTOM_LABEL};
+use crate::platform::files::{self, FileIntent};
 
 /// Accessible label of the prompt input.
 pub const PROMPT_LABEL: &str = "Prompt";
+
+/// Accessible label of the button that opens the attach menu.
+pub const ATTACH_MENU_LABEL: &str = "Add files, pictures or a folder";
+
+/// Accessible label of the menu surface itself: distinct from the button that
+/// opens it, so a query for the button finds exactly one node while the menu
+/// is open.
+pub const ATTACH_MENU_SURFACE_LABEL: &str = "Attach menu";
+
+/// The attach menu's **add files or pictures** entry, and its accessible name.
+pub const ADD_FILES_LABEL: &str = "Add files or pictures";
+
+/// The attach menu's **add folder** entry, and its accessible name.
+pub const ADD_FOLDER_LABEL: &str = "Add folder";
+
+/// Gap between the `+` button and its menu, in points.
+const ATTACH_MENU_GAP: f32 = 4.0;
+
+/// Narrowest the `+` menu is drawn, in points, so its two entries do not
+/// crowd the pointer.
+const ATTACH_MENU_MIN_WIDTH: f32 = 220.0;
+
+/// The egui memory slot of the attach menu's open state.
+fn attach_menu_id() -> Id {
+    Id::unique("codemason_prompt_attach_menu")
+}
+
+/// Whether the attach menu is open.
+fn attach_menu_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(attach_menu_id()).unwrap_or(false))
+}
+
+/// Open or close the attach menu.
+fn set_attach_menu_open(ctx: &egui::Context, open: bool) {
+    ctx.data_mut(|d| d.insert_temp(attach_menu_id(), open));
+}
 
 /// The most text rows the prompt editor grows to before it scrolls.
 const MAX_ROWS: f32 = 8.0;
@@ -599,7 +647,10 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
         .unwrap_or_default();
     let scrolls = text_height > max_height;
     let palette = crate::palette::palette_for(app, ui.ctx());
-    let controls = |ui: &mut egui::Ui| {
+    // The `+` button reports whether it was pressed; the menu is drawn after
+    // the row, over it, anchored to the button.
+    let mut attach_button: Option<egui::Response> = None;
+    let mut controls = |ui: &mut egui::Ui| {
         // Left of the field and first in the row, so they never move when the
         // queue counter appears, and their row stays one text row tall.
         if icon_button_inline(
@@ -626,6 +677,22 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
         {
             crate::panels::messages::collapse_all(ui.ctx());
         }
+        // Immediately left of the field, last in the row: the attach menu.
+        // It is drawn whether or not the prompt is editable, so the field
+        // never shifts, but it opens no menu while a dialog owns the window.
+        let button = icon_button_inline(
+            ui,
+            &palette,
+            IconButtonKind::Standard,
+            Icon::Add,
+            ATTACH_MENU_LABEL,
+            attach_menu_open(ui.ctx()).then_some(true),
+        );
+        if button.clicked() {
+            let open = !attach_menu_open(ui.ctx());
+            set_attach_menu_open(ui.ctx(), open);
+        }
+        attach_button = Some(button);
     };
     let counter = |ui: &mut egui::Ui| {
         if queued > 0 {
@@ -700,6 +767,85 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
     }
     if editable {
         completion_popup(ui, app, visible);
+    }
+    // The `+` menu is drawn last so it lies over the field it belongs to.
+    if attach_menu_open(ui.ctx())
+        && let Some(button) = attach_button.as_ref()
+    {
+        attach_menu(ui, button.rect, &palette);
+    } else if attach_menu_open(ui.ctx()) {
+        // The button was not drawn this frame (another pane took the prompt's
+        // place); close the menu rather than leave it floating with no anchor.
+        set_attach_menu_open(ui.ctx(), false);
+    }
+}
+
+/// The `+` button's menu, drawn above the button at `anchor`.
+///
+/// It holds the two entries the prompt offers for adding material to the next
+/// message: **add files or pictures** opens the window's file dialog and
+/// attaches what is chosen (an image as an image part, anything else as an `@`
+/// reference), and **add folder** opens the folder dialog and names the folder
+/// in the prompt. Both run through [`files::request`], so the shell opens the
+/// same native dialogs the ribbon's **Insert > Images** does.
+///
+/// A click outside the menu, or Esc, closes it without choosing anything. The
+/// prompt keeps its own keyboard while the menu is open, so typing continues to
+/// reach it.
+///
+/// # Arguments
+///
+/// * `ui` - the ui the prompt was drawn in (the menu is drawn in a foreground
+///   `Area`, so it is not clipped by the pane).
+/// * `anchor` - the `+` button's rectangle; the menu's bottom-left sits at its
+///   top-left, so it opens upwards from the dock's bottom edge.
+/// * `palette` - the colours.
+fn attach_menu(ui: &mut egui::Ui, anchor: egui::Rect, palette: &Palette) {
+    let ctx = ui.ctx().clone();
+    // Above the button: the prompt sits on the dock's bottom edge, so a menu
+    // below it would open off screen.
+    let at = egui::pos2(anchor.left(), anchor.top() - ATTACH_MENU_GAP);
+    let mut chosen: Option<FileIntent> = None;
+    let area = egui::Area::new(attach_menu_id().with("surface"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(at)
+        .pivot(egui::Align2::LEFT_BOTTOM)
+        .show(&ctx, |ui| {
+            menu_frame(palette).show(ui, |ui| {
+                ui.set_min_width(ATTACH_MENU_MIN_WIDTH);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let inner = ui.vertical(|ui| {
+                    if menu_item(ui, palette, Some(Icon::Image), ADD_FILES_LABEL, None).clicked() {
+                        chosen = Some(FileIntent::AttachFiles);
+                    }
+                    if menu_item(ui, palette, Some(Icon::NewFolder), ADD_FOLDER_LABEL, None)
+                        .clicked()
+                    {
+                        chosen = Some(FileIntent::AttachFolder);
+                    }
+                });
+                inner.response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Menu, true, ATTACH_MENU_SURFACE_LABEL)
+                });
+            });
+        });
+    let mut close = chosen.is_some();
+    if let Some(intent) = chosen {
+        files::request(&ctx, intent);
+    } else {
+        // A press anywhere outside the menu closes it, as does Esc.
+        let outside = ctx.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|pos| !area.response.rect.contains(pos) && !anchor.contains(pos))
+        });
+        let escaped = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        close = outside || escaped;
+    }
+    if close {
+        set_attach_menu_open(&ctx, false);
+        ctx.request_repaint();
     }
 }
 

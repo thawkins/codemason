@@ -2137,6 +2137,22 @@ or paste an image to attach it from the clipboard, or use **File > Attach
 Images...** for the native file dialog. Transcript text is not selectable; `/clip`
 copies the whole transcript.
 
+The **`+`** button at the left end of the prompt is the other way in. It opens a
+menu with two entries: **Add files or pictures** (the native file dialog) and
+**Add folder** (the folder dialog). A picture you choose is staged as an image,
+exactly as `Alt+V` stages one; any other file or a folder is written into the
+prompt as an `@` reference instead, so it is read when you send the turn rather
+than pasted into the prompt now:
+
+```
+Summarise @notes/2024-quarterly.txt and list @my notes/plan.md
+```
+
+An `@` reference may be quoted to hold a space, `@"my notes/plan.md"` (the quotes
+are not part of the path), and may name a line range: `@src/a.rs#20-45` sends only
+those lines. Typing `@` in the prompt opens a completion menu over the session's
+folder.
+
 Staged images sit above the prompt as **removable thumbnails**, one per image:
 
 - **Double-click** a thumbnail to open that image at full size (**Actual size** /
@@ -2147,6 +2163,13 @@ Staged images sit above the prompt as **removable thumbnails**, one per image:
   which one it is and remove it. Double-clicking a name does nothing.
 - Staged images scroll sideways once they fill the row rather than squeezing the
   editor.
+
+A staged image is sent to the model as image data, not as a file name, and it is
+costed at a flat 1 000 tokens rather than by its size on disk. The model has to
+be able to see it: if the model you are on has no vision, the log names it when
+the image is sent, so pick a vision model with `/model` rather than assuming the
+attachment is broken. PNG, JPEG, GIF, WebP, BMP, TIFF and SVG are all accepted;
+each is labelled with its own media type when it is sent.
 
 Images and diagrams in the transcript:
 

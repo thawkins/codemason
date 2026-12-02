@@ -122,11 +122,21 @@ fn json_serialized_len(value: &serde_json::Value) -> usize {
 /// Estimate the token count of a single [`ChatMessage`].
 ///
 /// Sums the byte length of the role string and every content part (text, tool
-/// use input, tool result content, image URL), divides by [`CHARS_PER_TOKEN`],
-/// and adds [`MESSAGE_OVERHEAD_TOKENS`] for the JSON envelope.
+/// use input, tool result content), divides by [`CHARS_PER_TOKEN`], and adds
+/// [`MESSAGE_OVERHEAD_TOKENS`] for the JSON envelope.
+///
+/// An image part is charged [`IMAGE_TOKEN_ESTIMATE`] rather than the length of
+/// its `data:` URI. A vision model is billed for the *pixels* it is shown, which
+/// is roughly a thousand tokens for an ordinary screenshot, while the base64
+/// payload that carries them is hundreds of kilobytes: charging the URI made one
+/// attached screenshot estimate as ~166 000 tokens, so pre-send compaction fired
+/// on the very first turn after `Alt+V` and summarised the conversation - and the
+/// image with it - before the model ever saw it. The image is still *detected* by
+/// its URI length (see [`message_content_bytes`]); only its cost is per-image.
 #[must_use]
 pub fn estimate_message_tokens(message: &ChatMessage) -> usize {
     let mut bytes = message.role.len();
+    let mut images = 0usize;
     match &message.content {
         ChatContent::Text(text) => bytes += text.len(),
         ChatContent::Parts(parts) => {
@@ -141,13 +151,15 @@ pub fn estimate_message_tokens(message: &ChatMessage) -> usize {
                         content,
                         ..
                     } => bytes += tool_use_id.len() + content.len(),
-                    ContentPart::ImageUrl { url } => bytes += url.len(),
+                    ContentPart::ImageUrl { .. } => images += 1,
                     ContentPart::Reasoning { text, .. } => bytes += text.len(),
                 }
             }
         }
     }
-    estimate_text_tokens_from_bytes(bytes) + MESSAGE_OVERHEAD_TOKENS
+    estimate_text_tokens_from_bytes(bytes)
+        + MESSAGE_OVERHEAD_TOKENS
+        + images.saturating_mul(IMAGE_TOKEN_ESTIMATE)
 }
 
 /// Estimate the token cost of a slice of tool definitions.

@@ -15,7 +15,9 @@ use std::path::PathBuf;
 
 use codemason_gui::dialogs::shortcuts::SHORTCUTS_TITLE;
 use codemason_gui::material::thumbnail::REMOVE_LABEL;
-use codemason_gui::panels::prompt::{ATTACHMENTS_LABEL, SLASH_LABEL};
+use codemason_gui::panels::prompt::{
+    ADD_FILES_LABEL, ADD_FOLDER_LABEL, ATTACH_MENU_LABEL, ATTACHMENTS_LABEL, SLASH_LABEL,
+};
 
 use codemason_app_core::app::{App, ConfiguredProvider, ProviderSource, QueuedInput};
 use codemason_app_core::log_channel::tui_log_channel;
@@ -1251,5 +1253,86 @@ fn test_prompt_takes_typing_back_from_a_focused_thumbnail() {
     assert!(
         prompt(&harness).is_focused(),
         "the prompt holds the focus after typing"
+    );
+}
+
+// ===========================================================================
+// The `+` attach button immediately left of the field
+// ===========================================================================
+
+#[test]
+fn test_prompt_has_a_plus_attach_button() {
+    let (_rt, mut harness) = rig(|_| {});
+    harness.run();
+
+    // The button is drawn whether or not anything is staged, so the field
+    // never moves as attachments come and go.
+    harness.get_by_label(ATTACH_MENU_LABEL);
+    // Its menu starts closed, so neither entry is on screen yet.
+    assert_eq!(
+        harness.query_all_by_label(ADD_FILES_LABEL).count(),
+        0,
+        "the menu starts closed"
+    );
+}
+
+#[test]
+fn test_plus_button_sits_immediately_left_of_the_field() {
+    let (_rt, mut harness) = rig(|_| {});
+    harness.run();
+
+    let button = harness.get_by_label(ATTACH_MENU_LABEL);
+    let field = prompt(&harness);
+    let button_rect = button.rect();
+    let field_rect = field.rect();
+    assert!(
+        button_rect.right() <= field_rect.left() + 1.0,
+        "the + button is left of the field: {button_rect:?} vs {field_rect:?}"
+    );
+    // Immediately left: no other control sits between them, which the small
+    // gap confirms. Material's inline buttons have an 18-point box.
+    let gap = field_rect.left() - button_rect.right();
+    assert!(
+        gap < 24.0,
+        "the + button is adjacent to the field, not merely somewhere left: gap {gap}"
+    );
+}
+
+#[test]
+fn test_plus_button_opens_a_menu_with_the_two_entries() {
+    let (_rt, mut harness) = rig(|_| {});
+    harness.run();
+
+    harness.get_by_label(ATTACH_MENU_LABEL).click();
+    harness.run();
+
+    assert_eq!(
+        harness.query_all_by_label(ADD_FILES_LABEL).count(),
+        1,
+        "the menu holds 'add files or pictures'"
+    );
+    assert_eq!(
+        harness.query_all_by_label(ADD_FOLDER_LABEL).count(),
+        1,
+        "the menu holds 'add folder'"
+    );
+}
+
+#[test]
+fn test_plus_button_toggles_its_menu_closed() {
+    let (_rt, mut harness) = rig(|_| {});
+    harness.run();
+
+    harness.get_by_label(ATTACH_MENU_LABEL).click();
+    harness.run();
+    harness.get_by_label(ADD_FILES_LABEL);
+
+    // A second press on the button closes the menu instead of reopening it.
+    harness.get_by_label(ATTACH_MENU_LABEL).click();
+    harness.run();
+    assert_eq!(
+        harness.query_all_by_label(ADD_FILES_LABEL).count(),
+        0,
+        "a second press on + closes the menu"
     );
 }

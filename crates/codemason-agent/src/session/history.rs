@@ -976,16 +976,13 @@ pub(crate) async fn parts_to_chat_content(parts: &[MessagePart]) -> ChatContent 
                 let mime_type = img.mime_type.clone();
                 let path_display = img.path.display().to_string();
                 let path = img.path.clone();
-                match tokio::task::spawn_blocking(move || std::fs::read(&path)).await {
-                    Ok(Ok(bytes)) => {
-                        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                        content_parts.push(ContentPart::ImageUrl {
-                            url: format!("data:{mime_type};base64,{b64}"),
-                        });
-                    }
-                    Ok(Err(e)) => {
-                        warn!(path = %path_display, error = %e, "failed to read image attachment");
-                    }
+                match tokio::task::spawn_blocking(move || {
+                    image_part_to_image_url(&path, &mime_type)
+                })
+                .await
+                {
+                    Ok(Some(part)) => content_parts.push(part),
+                    Ok(None) => {}
                     Err(e) => {
                         warn!(path = %path_display, error = %e, "spawn_blocking task failed");
                     }
@@ -995,6 +992,51 @@ pub(crate) async fn parts_to_chat_content(parts: &[MessagePart]) -> ChatContent 
     }
 
     ChatContent::Parts(content_parts)
+}
+
+/// Encode the image file at `path` as the `data:` URI a provider reads.
+///
+/// This is the single place an image attachment becomes wire content, shared by
+/// the async history path ([`parts_to_chat_content`]) and the compaction
+/// round trip (`compaction::convert::messages_to_chat_messages`). Both must
+/// produce the same thing: an earlier version of the compaction path wrote the
+/// file's *filesystem path* as the `ImageUrl`, so after a compaction the model
+/// was handed `…/target/temp/codemason_paste_abc.png` where the image bytes
+/// belonged and reported that it could not see the picture.
+///
+/// A file that cannot be read is logged and yields `None`: the part is dropped
+/// rather than sent as a path, and the turn still goes out with its text.
+///
+/// # Arguments
+///
+/// * `path` - the image file.
+/// * `mime_type` - the MIME type recorded on the attachment.
+///
+/// # Returns
+///
+/// The `data:<mime>;base64,<bytes>` part, or `None` when the file could not be
+/// read.
+#[must_use]
+pub(crate) fn image_part_to_image_url(
+    path: &std::path::Path,
+    mime_type: &str,
+) -> Option<ContentPart> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            Some(ContentPart::ImageUrl {
+                url: format!("data:{mime_type};base64,{b64}"),
+            })
+        }
+        Err(e) => {
+            warn!(
+                path = %path.display(),
+                error = %e,
+                "failed to read image attachment; sending the turn without it"
+            );
+            None
+        }
+    }
 }
 
 /// Detects whether the user's original message requested file creation or

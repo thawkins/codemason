@@ -124,6 +124,9 @@ fn parse_line_range(spec: &str) -> Option<(u32, u32)> {
 /// Rules:
 /// - `@` followed by non-whitespace characters forms a reference
 /// - `@` preceded by an alphanumeric char is NOT a reference (e.g. `user@example.com`)
+/// - A reference may be quoted (`@"my notes/a b.md"`), which is how a path that
+///   holds a space stays one token; the quotes are optional and are not part
+///   of the path
 /// - References ending with `/` are classified as directories
 /// - References starting with `http://` or `https://` are URLs
 /// - References containing `/` or `.` are treated as file paths
@@ -137,6 +140,11 @@ fn parse_line_range(spec: &str) -> Option<(u32, u32)> {
 /// let refs = parse_refs("Check @src/main.rs please");
 /// assert_eq!(refs.len(), 1);
 /// assert!(matches!(refs[0].kind, FileRef::File(_)));
+///
+/// // A quoted path keeps its space, and the quotes are not part of it.
+/// let quoted = parse_refs(r#"Look at @"my notes/todo list.md" please"#);
+/// assert_eq!(quoted.len(), 1);
+/// assert_eq!(quoted[0].raw, "my notes/todo list.md");
 /// ```
 #[must_use]
 pub fn parse_refs(input: &str) -> Vec<ParsedRef> {
@@ -155,6 +163,40 @@ pub fn parse_refs(input: &str) -> Vec<ParsedRef> {
 
             let start = i; // position of '@'
             i += 1; // skip the '@'
+
+            // A quoted reference runs to its closing quote, so a path holding a
+            // space stays one token instead of ending at the space. An
+            // unclosed quote is not a quoted reference: it is read as an
+            // ordinary token, which is what the user typed.
+            if i < len && bytes[i] == b'"' {
+                let mut j = i + 1;
+                let mut escaped = false;
+                while j < len {
+                    match bytes[j] {
+                        b'\\' if !escaped => escaped = true,
+                        b'"' if !escaped => break,
+                        _ => escaped = false,
+                    }
+                    j += 1;
+                }
+                if j < len {
+                    // `i` is the opening quote, `j` the closing one.
+                    let raw = unescape_quoted(&input[i + 1..j]);
+                    if !raw.is_empty() {
+                        let (path, range) = split_line_range(&raw)
+                            .map_or((raw.as_str(), None), |(p, r)| (p, Some(r)));
+                        let kind = classify_ref(path);
+                        refs.push(ParsedRef {
+                            raw,
+                            kind,
+                            span: start..j + 1,
+                            range,
+                        });
+                    }
+                    i = j + 1;
+                    continue;
+                }
+            }
 
             // Collect non-whitespace chars after '@'
             let ref_start = i;
@@ -188,6 +230,25 @@ pub fn parse_refs(input: &str) -> Vec<ParsedRef> {
     }
 
     refs
+}
+
+/// Resolve a quoted reference's escapes: `\"` is a literal quote and `\\` a
+/// literal backslash; every other character stands for itself.
+fn unescape_quoted(inner: &str) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some(next) => out.push(next),
+                // A trailing backslash stands for itself.
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Classify a raw reference string into a [`FileRef`] variant.

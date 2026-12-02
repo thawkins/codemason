@@ -337,3 +337,109 @@ fn test_is_image_path_rejects_non_image() {
     assert!(!is_image_path(Path::new("script.rs")));
     assert!(!is_image_path(Path::new("noext")));
 }
+
+// =========================================================================
+// image_mime_type
+// =========================================================================
+
+#[test]
+fn test_image_mime_type_matches_the_file_it_names() {
+    use codemason_app_core::app::image_mime_type;
+    use std::path::Path;
+
+    // Every format `is_image_path` accepts has its own type: the provider is
+    // told this, and a wrong answer makes it decode the payload as another
+    // format and reject the image.
+    for (name, expected) in [
+        ("shot.png", "image/png"),
+        ("shot.jpg", "image/jpeg"),
+        ("shot.jpeg", "image/jpeg"),
+        ("shot.gif", "image/gif"),
+        ("shot.webp", "image/webp"),
+        ("shot.bmp", "image/bmp"),
+        ("shot.tiff", "image/tiff"),
+        ("shot.tif", "image/tiff"),
+        ("shot.svg", "image/svg+xml"),
+    ] {
+        assert_eq!(
+            image_mime_type(Path::new(name)),
+            expected,
+            "{name} must be labelled {expected}"
+        );
+    }
+}
+
+#[test]
+fn test_image_mime_type_is_case_insensitive() {
+    use codemason_app_core::app::image_mime_type;
+    use std::path::Path;
+
+    assert_eq!(image_mime_type(Path::new("PHOTO.PNG")), "image/png");
+    assert_eq!(image_mime_type(Path::new("photo.JpEg")), "image/jpeg");
+    assert_eq!(image_mime_type(Path::new("photo.WEBP")), "image/webp");
+}
+
+#[test]
+fn test_image_mime_type_of_an_extensionless_paste_is_png() {
+    use codemason_app_core::app::image_mime_type;
+    use std::path::Path;
+
+    // A pasted clipboard image and a rasterised SVG are both written as PNG,
+    // and neither is required to carry an extension.
+    assert_eq!(
+        image_mime_type(Path::new("codemason_paste_abc")),
+        "image/png"
+    );
+}
+
+#[test]
+fn test_image_mime_type_never_labels_a_webp_as_jpeg() {
+    use codemason_app_core::app::image_mime_type;
+    use std::path::Path;
+
+    // The regression this guards: everything that was not PNG or GIF used to
+    // be labelled `image/jpeg`, so a WebP, BMP or TIFF attachment was decoded
+    // as JPEG by the provider and refused.
+    for name in ["a.webp", "a.bmp", "a.tiff", "a.tif"] {
+        assert_ne!(
+            image_mime_type(Path::new(name)),
+            "image/jpeg",
+            "{name} must not be labelled JPEG"
+        );
+    }
+}
+
+// =========================================================================
+// prune ... keeping referenced attachments
+// =========================================================================
+
+#[test]
+fn test_prune_keeps_a_pasted_image_a_message_still_refers_to() {
+    use codemason_app_core::clipboard::prune_clipboard_temp_files_in_keeping;
+    use std::io::Write;
+    use std::time::{Duration, SystemTime};
+
+    let dir = tempfile::tempdir().unwrap().keep();
+    let kept = dir.join("codemason_paste_kept.png");
+    let orphan = dir.join("codemason_paste_orphan.png");
+    for path in [&kept, &orphan] {
+        let mut f = std::fs::File::create(path).unwrap();
+        f.write_all(b"fake").unwrap();
+    }
+    // Both are old enough to be swept.
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    for path in [&kept, &orphan] {
+        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(old)).unwrap();
+    }
+
+    let keep = vec![kept.clone()];
+    let removed =
+        prune_clipboard_temp_files_in_keeping(&dir, Duration::from_mins(1), &keep).unwrap();
+
+    assert_eq!(removed, 1, "only the unreferenced paste is removed");
+    assert!(
+        kept.exists(),
+        "an attachment a stored message names is kept, however old"
+    );
+    assert!(!orphan.exists(), "an unreferenced old paste is removed");
+}

@@ -27,7 +27,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -3557,6 +3557,38 @@ impl Storage {
             params![now, msg.session_id],
         )?;
         Ok(())
+    }
+
+    /// The image-attachment file paths every stored message still refers to.
+    ///
+    /// Pasted images live in a scratch directory
+    /// (`<cwd>/target/temp/codemason_paste_*.png`) that is pruned by age, but a
+    /// stored message keeps only the path: deleting the file leaves the message
+    /// pointing at nothing, so replaying that session sends the turn without the
+    /// picture and the model says it cannot see it. The pruner asks this first
+    /// and keeps every file still named here.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails, or if a row's `parts` JSON cannot be
+    /// parsed - a scan that silently skipped those rows would let the pruner
+    /// delete an image the row it could not read still needs.
+    pub fn referenced_attachment_paths(&self) -> Result<Vec<PathBuf>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached("SELECT parts FROM messages")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut paths = Vec::new();
+        for parts_json in rows {
+            let parts: Vec<MessagePart> = serde_json::from_str(&parts_json)?;
+            for part in parts {
+                if let MessagePart::Image(image) = part {
+                    paths.push(image.path);
+                }
+            }
+        }
+        Ok(paths)
     }
 
     /// Retrieves all messages for a session, ordered chronologically.

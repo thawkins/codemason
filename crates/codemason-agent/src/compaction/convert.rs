@@ -174,9 +174,17 @@ pub(crate) fn messages_to_chat_messages(messages: &[Message]) -> Vec<LlmChatMess
                     });
                 }
                 MessagePart::Image(img) => {
-                    parts.push(ContentPart::ImageUrl {
-                        url: img.path.to_string_lossy().to_string(),
-                    });
+                    // The image must reach the wire as the bytes it holds, not as
+                    // its filesystem path: writing the path here handed the model
+                    // a filename where the picture belonged, so after any
+                    // compaction it said it could not see the attached image.
+                    // The async history path builds the same `data:` URI through
+                    // `image_part_to_image_url`, so the two cannot disagree.
+                    if let Some(part) =
+                        crate::session::history::image_part_to_image_url(&img.path, &img.mime_type)
+                    {
+                        parts.push(part);
+                    }
                 }
                 MessagePart::ToolCall {
                     tool,

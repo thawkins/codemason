@@ -30,8 +30,8 @@ use crate::app::state::{
     ContextMenuState, ContextPartitionSnapshot, FileMenuEntry, FileMenuState, LlmRequestStat,
     LlmStatsSummary, LogEntry, LogLevel, PendingQuestion, PluginStoreBrowser,
     PluginStoreInstallResult, ProviderSetupStep, QuestionOutcome, QueuedInput, SelectionPane,
-    SettledQuestion, StorePane, atomic_config_update, is_image_path, percent_decode_path,
-    save_clipboard_image_to_temp,
+    SettledQuestion, StorePane, atomic_config_update, image_mime_type, is_image_path,
+    percent_decode_path, save_clipboard_image_to_temp,
 };
 
 use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
@@ -1112,6 +1112,22 @@ impl App {
                 .collect();
             format!("[attach {}] {}", names.join(", "), text)
         };
+        // A model whose catalogue entry says it has no vision cannot see an
+        // attached image, and every provider answers that in its own words - or
+        // by silently ignoring the part, which reads as "the model cannot access
+        // the image". Say it here, naming the model, so the user knows to switch
+        // models rather than debugging the attachment.
+        if !image_paths.is_empty() && self.selected_model_vision() == Some(false) {
+            let model = self
+                .session
+                .selected_model
+                .as_deref()
+                .unwrap_or("this model");
+            self.push_log_no_agent(
+                LogLevel::Warn,
+                format!("[attach] {model} does not declare vision; it may not be able to see the attached image(s) - switch model with /model"),
+            );
+        }
         let msg = Message::user_text(&sid, &display_text);
         self.session.messages.push(msg);
         self.session.last_prompt = text.clone();
@@ -1178,30 +1194,31 @@ impl App {
                 }
             } else {
                 let mut parts: Vec<codemason_agent::message::MessagePart> = image_paths
-                    .into_iter()
-                    .filter(|p| p.exists())
+                    .iter()
+                    .filter(|p| {
+                        // A staged image can be gone by send time (a temp file
+                        // pruned, a file moved). Skipping it silently made the
+                        // model answer as though no image had been attached,
+                        // which reads as "the model cannot see images"; say so
+                        // instead.
+                        if p.exists() {
+                            return true;
+                        }
+                        tracing::warn!(
+                            path = %p.display(),
+                            "attached image no longer exists; sending without it"
+                        );
+                        false
+                    })
                     .map(|p| {
-                        let mime = if p
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .map(|e| e.eq_ignore_ascii_case("png"))
-                            .unwrap_or(false)
-                        {
-                            "image/png"
-                        } else if p
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .map(|e| e.eq_ignore_ascii_case("gif"))
-                            .unwrap_or(false)
-                        {
-                            "image/gif"
-                        } else {
-                            "image/jpeg"
-                        };
+                        // The MIME type is what the provider is told these bytes
+                        // are, so it must match the file: guessing JPEG for
+                        // everything that was not PNG or GIF made a WebP, BMP or
+                        // TIFF attachment undecodable on the provider side.
                         codemason_agent::message::MessagePart::Image(Box::new(
                             codemason_agent::message::ImageData {
-                                mime_type: mime.to_string(),
-                                path: p,
+                                mime_type: image_mime_type(p).to_string(),
+                                path: p.clone(),
                             },
                         ))
                     })
@@ -5878,6 +5895,102 @@ impl App {
             return false;
         }
         self.stage_image_path(path.to_path_buf(), "file dialog")
+    }
+
+    /// Attach a chosen file to the next message, whatever kind it is.
+    ///
+    /// This is what the prompt's `+` menu's **add files or pictures** entry
+    /// runs for each chosen path, and it is the one place the two kinds are
+    /// told apart:
+    ///
+    /// * an image ([`is_image_path`]) is staged as an image part, exactly as
+    ///   [`Self::attach_image_path`] stages one, so the model is shown the
+    ///   picture;
+    /// * any other file is named in the prompt as an `@` mention, which is how
+    ///   codemason already hands a file to the model as text (the reference
+    ///   resolver reads it when the turn is dispatched). Nothing is read here:
+    ///   the file is mentioned, not inlined, so a huge log or binary does not
+    ///   land in the prompt until the user sends it.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - the chosen file.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the file was attached as an image, `false` when it was
+    /// mentioned as a reference instead (or did not exist, which is logged).
+    pub fn attach_file_path(&mut self, path: &std::path::Path) -> bool {
+        if !path.exists() {
+            self.push_log_no_agent(
+                LogLevel::Warn,
+                format!("[attach] No such file: {}", path.display()),
+            );
+            return false;
+        }
+        if is_image_path(path) {
+            return self.attach_image_path(path);
+        }
+        self.mention_path(path);
+        false
+    }
+
+    /// Attach a chosen folder to the next message.
+    ///
+    /// A folder cannot be an image part, so it is named in the prompt as an
+    /// `@` mention: the reference resolver lists the folder's tree when the
+    /// turn is dispatched (see `reference::resolve::resolve_directory`), which
+    /// is how the model is given a folder today. The mention is inserted at
+    /// the cursor, in the same quoted form the `@` completion menu uses.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - the chosen folder.
+    ///
+    /// # Returns
+    ///
+    /// Whether the folder was attached. A path that is not a directory is not
+    /// attached, and that is logged.
+    pub fn attach_folder_path(&mut self, path: &std::path::Path) -> bool {
+        if !path.is_dir() {
+            self.push_log_no_agent(
+                LogLevel::Warn,
+                format!("[attach] Not a folder: {}", path.display()),
+            );
+            return false;
+        }
+        self.mention_path(path);
+        self.push_log_no_agent(
+            LogLevel::Info,
+            format!("[attach] Folder mentioned: {}", path.display()),
+        );
+        true
+    }
+
+    /// Put an `@` mention of `path` into the prompt at the cursor.
+    ///
+    /// A path with a space would end an unquoted mention at the space, so it is
+    /// written in the quoted form the parser reads (`@"my notes/todo list.md"`,
+    /// quotes around the whole token, a `"` inside it escaped). A folder keeps
+    /// its trailing separator, which is what makes
+    /// [`codemason_agent::reference::parse::FileRef`] classify it as a folder
+    /// rather than a file.
+    fn mention_path(&mut self, path: &std::path::Path) {
+        let mut token = path.to_string_lossy().into_owned();
+        if path.is_dir() && !token.ends_with(std::path::MAIN_SEPARATOR) {
+            token.push(std::path::MAIN_SEPARATOR);
+        }
+        if token.chars().any(char::is_whitespace) {
+            // The parser reads the quoted token's text literally apart from
+            // backslash escapes, so a `"` or `\` inside the path is escaped.
+            let escaped = token.replace('\\', "\\\\").replace('"', "\\\"");
+            token = format!("\"{escaped}\"");
+        }
+        self.insert_text_at_cursor(&format!("@{token} "));
+        self.push_log_no_agent(
+            LogLevel::Info,
+            format!("[attach] Reference added: @{token}"),
+        );
     }
 
     /// Add an existing image file to the pending attachments, warning when

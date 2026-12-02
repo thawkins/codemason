@@ -330,6 +330,23 @@ impl App {
             .or(self.session.selected_model_ctx_window.filter(|w| *w > 0))
     }
 
+    /// Whether the model that will serve the next request declares vision, or
+    /// `None` when the active model cannot be resolved at all.
+    ///
+    /// A model whose catalogue entry says it has no vision cannot see an
+    /// attached image: the request still carries the image part, and the
+    /// provider either refuses it or answers as though nothing was attached,
+    /// which the user reads as "the model cannot access my image". Knowing the
+    /// answer here lets the send path say so, and name the model, instead of
+    /// letting the model report it.
+    pub(crate) fn selected_model_vision(&self) -> Option<bool> {
+        let model = self.session.selected_model.as_deref()?;
+        let (provider_id, model_id) = model.split_once('/')?;
+        self.provider_registry
+            .resolve_model(provider_id, model_id)
+            .map(|m| m.capabilities.vision)
+    }
+
     pub(crate) fn parse_thinking_level_setting(value: &str) -> Option<ThinkingLevel> {
         match value.trim().to_ascii_lowercase().as_str() {
             "auto" => Some(ThinkingLevel::Auto),

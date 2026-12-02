@@ -1135,6 +1135,45 @@ and removes the turn's messages; `/redo` reverses it
 - **Limits.** Both commands refuse while the agent is running. Changes outside
   the work tree, ignored files and external side effects are not undone.
 
+### 3.11 Image Attachments (`ContentPart::ImageUrl`)
+
+An image reaches the model as a `ContentPart::ImageUrl` whose `url` is a
+`data:<mime>;base64,<bytes>` URI, so four things along that path have to agree or
+the picture is silently lost.
+
+- **Costing.** The compaction estimator charges an image part a flat
+  `IMAGE_TOKEN_ESTIMATE` (1 000) per image
+  (`crates/codemason-agent/src/compaction/estimator.rs`), never the length of its
+  data URI. A data URI is roughly a third of the file size in characters, so a
+  500 KB screenshot otherwise estimates as ~166 000 tokens and trips the
+  compaction trigger on the very turn that carries it: the conversation is
+  summarised and the summary is sent in place of the picture, which reads to the
+  user as "the model cannot see my image".
+- **Construction.** Every path that builds a request uses one function,
+  `session::history::image_part_to_image_url`, which reads the file and encodes
+  it. `compaction::convert::messages_to_chat_messages` in particular converts a
+  stored `ImageUrl` part through it rather than writing the file path into the
+  `url` field; a file that cannot be read is dropped with a `warn!` instead of
+  being sent as a path.
+- **Media type.** `app::image_mime_type` maps every extension `is_image_path`
+  accepts (`png`, `jpg`/`jpeg`, `gif`, `webp`, `bmp`, `tiff`/`tif`, `svg`), with
+  `image/png` for a path with no extension (a rasterised SVG, a pasted clipboard
+  image). A provider decodes the payload as the type it is told, so a wrong type
+  is a rejection the user cannot distinguish from a missing file.
+- **Lifetime.** A pasted image is written to `codemason_paste_*.png` in the
+  project temp directory, and a stored message keeps only its path. The startup
+  sweep therefore asks `Storage::referenced_attachment_paths` first and keeps
+  every file a stored message still names
+  (`app_core::clipboard::prune_unreferenced_clipboard_temp_files`), falling back
+  to the plain age sweep only when that read fails. Sweeping by age alone deleted
+  files under messages that still referenced them, so resuming an older session
+  sent the turn without its picture.
+
+Two honesty rules go with them: an image that has vanished by send time is
+logged rather than silently skipped, and when the active model's catalogue entry
+says it has no vision (`App::selected_model_vision`), sending an image logs the
+model name instead of leaving the user to conclude the attachment was broken.
+
 ## 4. Security & Permissions
 
 ### 4.1 Permission Security Layers
@@ -2514,6 +2553,18 @@ cap), and tags the block `<file path=".." lines="20-45">`. The
 `@` file menu closes once a `#` follows the path, so Enter sends the mention
 rather than replacing it.
 
+**Quoted references.** A mention may be quoted, `@"my notes/todo list.md"`,
+which is how a path holding a space stays one token: `parse_refs` reads to the
+closing quote (`\"` inside it is a literal quote, `\\` a literal backslash) and
+the quotes are not part of the path (`ParsedRef::raw` is the inner text). The
+quotes are optional, so `@src/a.rs` is unchanged, and a `#from-to` range still
+applies inside them (`@"a b.rs#20-45"`). An unclosed quote is not a quoted
+reference: it is read as the ordinary token the user typed, so a lone `@"` does
+not swallow the rest of the prompt. Because app-core writes a mention in that
+same quoted form when it puts a path in the prompt, an attach of a file whose
+name holds a space is read back as one reference rather than a path cut at the
+space.
+
 **External editor.** `/editor` and the action `prompt.editor` (leader `e`)
 edit the prompt in `$VISUAL`, else `$EDITOR`
 (`external_editor::edit_in_external_editor`): the prompt is written to a
@@ -2572,7 +2623,7 @@ reasoning only when the provider's wire profile replays it (`echo_reasoning`). A
 | About dialog | The ribbon's **Help** tab has an **About** entry, and the macOS app menu's About opens the same dialog (`dialogs::about`). It shows the CodeMason primary lockup (the dark-on-light PNG on a light theme, the light-on-dark one on a dark theme), the workspace version and a link to the GitHub repository. It is drawn with the shared Material modal sizing (`dialogs::material_modal_response`), so it narrows to the window, the logo scales with it and the content scrolls past the window's height. Close, `Esc` or a click outside dismisses it. While it is open the shell routes no keys to the App and gates the native menu as modal (`dialogs::locks_prompt` gains `about::is_open`), so a shortcut cannot act on the session behind it. Whether it is open is egui memory, not App state |
 | Swarm dialog | The ribbon's **Agent** tab has a **Swarm** entry after **Loop** (`MenuAction::Swarm`), which opens a Material dialog (`dialogs::swarm`) with one outlined text field for the prompt and **Cancel** / **Ok** actions. Ok, or Enter in the field, hands the trimmed goal to `App::start_swarm` - the entry point `/swarm <goal>` also calls, with the text as a value rather than a command line; Ok is disabled for a blank prompt. `start_swarm` refuses before it arms anything, so a blank goal, a swarm already running or a session with no model leaves no swarm state behind and a later attempt is accepted (the decomposed goal arrives through `session.swarm_result` and is driven on by the next poll). Cancel, `Esc` or a click outside closes it without running anything. While it is open the shell routes no keys to the App and gates the native menu as modal. Whether it is open, and the prompt so far, are egui memory, not App state |
 | Template dialog | The ribbon's **Insert** tab has a **Template** entry (`UiCommand::Template`), which the shell turns into `dialogs::template::open` because applying a template needs two things a click cannot carry: which template, and the text substituted for its `{{arguments}}` placeholder. It draws a Material dialog (`dialogs::template`) with a list of the templates found for the focused session's directory (personal and project, re-scanned each frame), an outlined arguments field and **Cancel** / **Apply** actions. Apply with a template highlighted closes it and hands the name, the rendered text and the declared placeholders to `App::apply_template` - the backend `/template <name> [args]` reaches - so the message window gets the same report and the prompt is filled with the rendered text, cursor at the end, ready to edit or send. Apply is disabled while no template is listed. Cancel, `Esc` or a click outside closes it changing nothing. Whether it is open, the highlight and the typed arguments are egui memory, not App state |
-| Prompt | Multi-line editor with slash-command and `@` file completion. It has no visible label; it starts one row tall, grows with its text, and scrolls once the text is taller than eight rows or half the window. Its outlined field sits on the dock's bottom edge, level with the Sessions panel, with 8 points of padding; the prompt pane is fitted to the field's height each frame (`dock::fit_prompt`), so it grows and shrinks at its top only. `Enter` sends; `Shift+Enter` or `Alt+Enter` inserts a new line. The input queue is listed above it. Images staged for the next message (`pending_attachments`, from a paste, `Alt+V` or the file dialog) are drawn above it as **removable thumbnails** (`panels/prompt.rs::attachments_row` over `material/thumbnail.rs`): one 64-point picture per image in a `outline_variant` frame, with a filled `Icon::Cross` close mark (a 32-point `icon_button_dense` hit target, labelled `Remove image`) over its top-right corner. The mark calls `App::remove_pending_attachment`, which drops that one list entry and leaves the file on disk, because an attachment is usually the user's own image; an index past the end removes nothing and is not an error, since a click can outrun the list by a frame. A **double click** on a loaded picture opens it at full size through `dialogs/image_view::open` - the entry point the transcript's images already use, so Close, Actual size and Fit to window behave identically - and the attachment stays staged. The picture senses with `Sense::CLICK` rather than `Sense::click()`, so it reports a double click without becoming focusable and `Tab` never lands on a thumbnail. An image the window cannot decode is drawn as its file name in the same frame, so a broken attachment can still be seen and removed, and it reports no double click. The strip is one horizontally scrolling row, so many attachments stay above the prompt instead of pushing the editor off the pane |
+| Prompt | Multi-line editor with slash-command and `@` file completion. It has no visible label; it starts one row tall, grows with its text, and scrolls once the text is taller than eight rows or half the window. Its outlined field sits on the dock's bottom edge, level with the Sessions panel, with 8 points of padding; the prompt pane is fitted to the field's height each frame (`dock::fit_prompt`), so it grows and shrinks at its top only. `Enter` sends; `Shift+Enter` or `Alt+Enter` inserts a new line. The input queue is listed above it. Images staged for the next message (`pending_attachments`, from a paste, `Alt+V` or the file dialog) are drawn above it as **removable thumbnails** (`panels/prompt.rs::attachments_row` over `material/thumbnail.rs`): one 64-point picture per image in a `outline_variant` frame, with a filled `Icon::Cross` close mark (a 32-point `icon_button_dense` hit target, labelled `Remove image`) over its top-right corner. The mark calls `App::remove_pending_attachment`, which drops that one list entry and leaves the file on disk, because an attachment is usually the user's own image; an index past the end removes nothing and is not an error, since a click can outrun the list by a frame. A **double click** on a loaded picture opens it at full size through `dialogs/image_view::open` - the entry point the transcript's images already use, so Close, Actual size and Fit to window behave identically - and the attachment stays staged. The picture senses with `Sense::CLICK` rather than `Sense::click()`, so it reports a double click without becoming focusable and `Tab` never lands on a thumbnail. An image the window cannot decode is drawn as its file name in the same frame, so a broken attachment can still be seen and removed, and it reports no double click. The strip is one horizontally scrolling row, so many attachments stay above the prompt instead of pushing the editor off the pane. At the left end of the field sits a `+` button (`ATTACH_MENU_LABEL`, drawn whether or not the prompt is editable so the field never shifts) that opens the attach menu above itself (`panels/prompt.rs::attach_menu`, a foreground `Area` so the pane cannot clip it): **Add files or pictures** opens the native file dialog and **Add folder** the folder dialog, both through `files::request`, the same dialogs the ribbon's **Insert > Images** uses. A chosen image is staged as an image part (`App::attach_file_path` -> `attach_image_path`); any other file or folder is named in the prompt as an `@` mention at the cursor (`App::attach_folder_path`, `mention_path`), never inlined, so a huge log or a binary is not read until the turn is sent. A path holding a space is written in the quoted form the parser reads (`@"my notes/a b.md"`) and a folder keeps its trailing separator, which is what makes it classify as a folder. A click outside the menu or Esc closes it without choosing, and the prompt keeps its keyboard while it is open |
 | Queue | Not shown. The `Queue` dock pane is always closed (`dock::pane_wanted`); the input queue is listed above the prompt and `Alt+Q` opens queue control. Each queued row (`panels/queue.rs::queue_entry_row`) is one horizontal row that leads with its inline `Icon::Cross` icon button (`material::icon_button::icon_button_inline`), labelled `Delete queued entry <n>` (`delete_entry_label`), followed by the numbered preview label truncated at the pane's edge. The button is drawn first so it reads as belonging to the entry beside it rather than to the entry below, and so it keeps its place when a narrow pane makes the label give way. A click calls `App::queue_remove_entry(index)` after the list has been read, so the list is never mutated while it is being drawn; that is the same removal path the `Show` panel's `Del` takes through `queue_show_delete_selected`, so the log line, the highlight clamp and the panel closing on an emptied queue hold for both |
 | Permission dialog | Modal approval dialog with live countdown (120 s) |
 | Question block | `AskUserQuestion` is an inline card in the asking session's transcript (options or free text, per-question draft and selection, masked for a secret question, countdown when timed) plus a settled record once it is answered, dismissed or timed out; the anchor message ends at the call, so the reply the model writes after the answer is drawn below the record instead of pushing it down the transcript; there is no window-modal question dialog (spec `userquestion`) |
