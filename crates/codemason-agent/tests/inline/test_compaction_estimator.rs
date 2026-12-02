@@ -7,10 +7,10 @@
 //! cargo does not also try to compile it as a standalone integration test.
 
 use codemason_config::compaction::CompactionConfig;
-use codemason_types::llm::{ChatContent, ChatMessage, ToolDefinition};
+use codemason_types::llm::{ChatContent, ChatMessage, ContentPart, ToolDefinition};
 
 use crate::compaction::estimator::{
-    compaction_threshold, effective_request_tokens, estimate_message_tokens,
+    IMAGE_TOKEN_ESTIMATE, compaction_threshold, effective_request_tokens, estimate_message_tokens,
     estimate_request_tokens, estimate_text_tokens, evaluate_trigger,
 };
 
@@ -40,6 +40,42 @@ fn test_estimate_text_tokens_rounds() {
 fn test_estimate_message_tokens_includes_overhead() {
     let msg = user_msg("abcdefgh"); // role 4 + content 8 = 12 bytes -> round(12/4)=3 + 10 overhead
     assert_eq!(estimate_message_tokens(&msg), 13);
+}
+
+#[test]
+fn test_estimate_message_tokens_charges_an_image_per_image_not_per_byte() {
+    // A pasted screenshot travels as a `data:` URI of a few hundred kilobytes.
+    // Charging its length made one image estimate as ~166 000 tokens, which
+    // fired pre-send compaction on the turn that attached it - summarising the
+    // conversation, and the image with it, before the model ever saw it.
+    let big = format!("data:image/png;base64,{}", "A".repeat(664_000));
+    let with_image = |url: &str| ChatMessage {
+        role: "user".to_string(),
+        content: ChatContent::Parts(vec![
+            ContentPart::Text {
+                text: "what is this?".to_string(),
+            },
+            ContentPart::ImageUrl {
+                url: url.to_string(),
+            },
+        ]),
+    };
+    let small = estimate_message_tokens(&with_image("data:image/png;base64,AAAA"));
+    let large = estimate_message_tokens(&with_image(&big));
+    assert_eq!(
+        small, large,
+        "an image costs the same however many bytes carry it"
+    );
+    assert!(
+        large < IMAGE_TOKEN_ESTIMATE * 2,
+        "one image must not cost like a whole document: {large}"
+    );
+    // The image term is present at all: the same message without it is cheaper.
+    let text_only = user_msg("what is this?");
+    assert!(
+        large > estimate_message_tokens(&text_only),
+        "an image part adds its own cost"
+    );
 }
 
 #[test]

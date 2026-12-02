@@ -13,6 +13,29 @@ use crate::message::{ImageData, Message, MessagePart, Role, ToolCallState, ToolC
 /// A location of an assistant [`MessagePart::ToolCall`] awaiting its result.
 type PendingToolUse = (usize, usize);
 
+/// The image URL a [`MessagePart::Image`] was built from, when its `path` holds
+/// one instead of naming a file.
+///
+/// [`chat_messages_to_messages`] stores an [`ContentPart::ImageUrl`]'s URL in
+/// `ImageData::path`, because the internal message has no other field for it.
+/// Both compaction paths round-trip through that conversion, so
+/// [`messages_to_chat_messages`] must hand such a part back out unchanged:
+/// reading a `data:` or `https:` URL as a filesystem path fails, and dropping
+/// the part would lose an image the provider had already accepted.
+///
+/// # Arguments
+///
+/// * `path` - the attachment's recorded path.
+///
+/// # Returns
+///
+/// The URL, or `None` when `path` names a file to be read.
+fn existing_image_url(path: &std::path::Path) -> Option<String> {
+    let text = path.to_str()?;
+    let is_url = text.starts_with("data:") || codemason_types::strutil::is_http_url(text);
+    is_url.then(|| text.to_string())
+}
+
 /// Convert provider-facing [`ChatMessage`]s into the internal [`Message`]
 /// representation used by the compaction runner.
 ///
@@ -174,9 +197,29 @@ pub(crate) fn messages_to_chat_messages(messages: &[Message]) -> Vec<LlmChatMess
                     });
                 }
                 MessagePart::Image(img) => {
-                    parts.push(ContentPart::ImageUrl {
-                        url: img.path.to_string_lossy().to_string(),
-                    });
+                    // The image must reach the wire as the bytes it holds, not as
+                    // its filesystem path: writing the path here handed the model
+                    // a filename where the picture belonged, so after any
+                    // compaction it said it could not see the attached image.
+                    // The async history path builds the same `data:` URI through
+                    // `image_part_to_image_url`, so the two cannot disagree.
+                    //
+                    // A part `chat_messages_to_messages` built carries its URL in
+                    // `path` instead of naming a file, so it is passed back out
+                    // unchanged: reading a `data:` or `https:` URL as a file
+                    // fails, and dropping that part loses an image every
+                    // round trip through compaction would otherwise keep.
+                    if let Some(part) = existing_image_url(&img.path)
+                        .map(|url| ContentPart::ImageUrl { url })
+                        .or_else(|| {
+                            crate::session::history::image_part_to_image_url(
+                                &img.path,
+                                &img.mime_type,
+                            )
+                        })
+                    {
+                        parts.push(part);
+                    }
                 }
                 MessagePart::ToolCall {
                     tool,

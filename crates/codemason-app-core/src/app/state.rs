@@ -122,6 +122,36 @@ pub fn is_image_path(path: &std::path::Path) -> bool {
     )
 }
 
+/// The MIME type of the image at `path`, from its extension.
+///
+/// This is the `media_type`/`mimeType` the provider is told the bytes are, so a
+/// wrong answer makes the provider decode the payload as a different format and
+/// reject it ("could not process image"). Every format [`is_image_path`] accepts
+/// therefore has its own arm: guessing `image/jpeg` for anything that was not
+/// PNG or GIF labelled a WebP, BMP or TIFF attachment as JPEG, which no provider
+/// decodes. The fallback is `image/png`, the format a rasterised SVG and a pasted
+/// clipboard image are written in, and is only reached for a path with no
+/// extension at all.
+#[must_use]
+pub fn image_mime_type(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("tiff" | "tif") => "image/tiff",
+        Some("svg") => "image/svg+xml",
+        // `png`, and a path with no extension (a PNG written by
+        // `clipboard_image_to_temp` or by the SVG rasteriser).
+        _ => "image/png",
+    }
+}
+
 /// Decode `%XX` percent-encoding in a file-URI path component.
 ///
 /// Decodes percent-encoded bytes into raw bytes and constructs a [`PathBuf`].

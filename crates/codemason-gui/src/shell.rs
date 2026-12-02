@@ -1364,6 +1364,13 @@ impl Shell {
     /// answers wait.
     fn apply_file_answers(&mut self, ctx: &egui::Context) {
         self.files.bind(ctx);
+        // A panel asked for a dialog while drawing (the prompt's `+` menu), so
+        // it is queued here, where the window's dialogs live.
+        for intent in files::take_requested(ctx) {
+            let start = &self.app.cwd_path;
+            let start = (!start.as_os_str().is_empty()).then_some(start.as_path());
+            self.files.ask(intent, start);
+        }
         let Some(sources) = self.sources.as_ref() else {
             return;
         };

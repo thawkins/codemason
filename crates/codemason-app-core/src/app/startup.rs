@@ -141,9 +141,12 @@ impl super::App {
         mut timings: StartupTimings,
     ) {
         // One-time, best-effort sweep of orphaned pasted-image temp files;
-        // individual errors are logged.
-        let _ = crate::clipboard::prune_clipboard_temp_files(
+        // individual errors are logged. A paste a stored message still refers
+        // to is kept: the message holds only its path, so deleting the file
+        // would leave that session unable to show (or resend) the image.
+        let _ = crate::clipboard::prune_unreferenced_clipboard_temp_files(
             // INTENTIONAL: best-effort cache prune
+            &self.storage,
             crate::clipboard::CLIPBOARD_TEMP_MAX_AGE,
         );
         if let Some(ref mut app_stages) = self.startup_timings {

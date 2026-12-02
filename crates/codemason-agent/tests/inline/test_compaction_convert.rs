@@ -248,3 +248,99 @@ fn test_many_tool_calls_pair_in_one_pass() {
         );
     }
 }
+
+/// A `data:` URI the round trip must hand back out unchanged.
+const DATA_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
+
+#[test]
+fn test_image_data_uri_survives_a_compaction_round_trip() {
+    // The pre-send and emergency compactions both convert the conversation to
+    // chat messages and back. `chat_messages_to_messages` keeps an image's URL
+    // in `ImageData::path`, so reading that as a file on the way out would fail
+    // (there is no such file) and drop the image the provider had already
+    // accepted - the attachment would vanish from the very next request.
+    let chat = vec![ChatMessage {
+        role: "user".to_string(),
+        content: ChatContent::Parts(vec![ContentPart::ImageUrl {
+            url: DATA_URI.to_string(),
+        }]),
+    }];
+
+    let messages = chat_messages_to_messages(&chat);
+    assert_eq!(messages.len(), 1, "one message");
+
+    let chat_again = messages_to_chat_messages(&messages);
+    let urls: Vec<&str> = chat_again
+        .iter()
+        .flat_map(|m| match &m.content {
+            ChatContent::Parts(parts) => parts
+                .iter()
+                .filter_map(|p| match p {
+                    ContentPart::ImageUrl { url } => Some(url.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            ChatContent::Text(_) => Vec::new(),
+        })
+        .collect();
+    assert_eq!(
+        urls,
+        vec![DATA_URI],
+        "the data URI is passed through, not read as a path"
+    );
+}
+
+#[test]
+fn test_image_http_url_survives_a_compaction_round_trip() {
+    let url = "https://example.com/shot.png";
+    let chat = vec![ChatMessage {
+        role: "user".to_string(),
+        content: ChatContent::Parts(vec![ContentPart::ImageUrl {
+            url: url.to_string(),
+        }]),
+    }];
+
+    let messages = chat_messages_to_messages(&chat);
+    let chat_again = messages_to_chat_messages(&messages);
+    let carried = chat_again.iter().any(|m| match &m.content {
+        ChatContent::Parts(parts) => parts
+            .iter()
+            .any(|p| matches!(p, ContentPart::ImageUrl { url: u } if u == url)),
+        ChatContent::Text(_) => false,
+    });
+    assert!(carried, "an https image URL is passed through unchanged");
+}
+
+#[test]
+fn test_an_image_file_that_cannot_be_read_is_dropped() {
+    // A path that names no file still yields no image part: the turn goes out
+    // with its text rather than with a filename where the picture belonged.
+    let msg = Message {
+        id: "m1".to_string(),
+        session_id: "s1".to_string(),
+        role: Role::User,
+        parts: vec![
+            MessagePart::Text {
+                text: "see attached".to_string(),
+            },
+            MessagePart::Image(Box::new(codemason_types::message::ImageData {
+                mime_type: "image/png".to_string(),
+                path: std::path::PathBuf::from("/nonexistent/codemason/missing.png"),
+            })),
+        ],
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+        edit_seq: 0,
+    };
+    let chat = messages_to_chat_messages(&[msg]);
+    let has_image = chat.iter().any(|m| match &m.content {
+        ChatContent::Parts(parts) => parts
+            .iter()
+            .any(|p| matches!(p, ContentPart::ImageUrl { .. })),
+        ChatContent::Text(_) => false,
+    });
+    assert!(
+        !has_image,
+        "an unreadable image is dropped, not sent as a path"
+    );
+}

@@ -381,9 +381,32 @@ pub fn prune_clipboard_temp_files(max_age: Duration) -> std::io::Result<usize> {
 ///
 /// This is the testable implementation; [`prune_clipboard_temp_files`] uses the
 /// project `target/temp/` directory.
+///
+/// Every pasted image is kept, however old, while a stored message still refers
+/// to it (`Storage::referenced_attachment_paths`): the message carries the
+/// file's path and nothing else, so deleting the file under it turns a
+/// screenshot the user attached into a picture the model can no longer see when
+/// that session is resumed.
 pub fn prune_clipboard_temp_files_in(
     dir: &std::path::Path,
     max_age: Duration,
+) -> std::io::Result<usize> {
+    prune_clipboard_temp_files_in_keeping(dir, max_age, &[])
+}
+
+/// [`prune_clipboard_temp_files_in`] with the paths a caller knows are still
+/// referenced, so a test (or a frontend holding its own history) can protect
+/// them without a database.
+///
+/// # Arguments
+///
+/// * `dir` - the directory to sweep.
+/// * `max_age` - how old an unreferenced paste must be to be removed.
+/// * `keep` - paths never removed, however old.
+pub fn prune_clipboard_temp_files_in_keeping(
+    dir: &std::path::Path,
+    max_age: Duration,
+    keep: &[std::path::PathBuf],
 ) -> std::io::Result<usize> {
     let mut removed = 0usize;
     let now = std::time::SystemTime::now();
@@ -404,6 +427,10 @@ pub fn prune_clipboard_temp_files_in(
         if !name_str.starts_with("codemason_paste_")
             || !name_str.to_ascii_lowercase().ends_with(".png")
         {
+            continue;
+        }
+        let path = entry.path();
+        if keep.iter().any(|kept| kept == &path) {
             continue;
         }
         let meta = match entry.metadata() {
@@ -433,6 +460,55 @@ pub fn prune_clipboard_temp_files_in(
     }
 
     Ok(removed)
+}
+
+/// Delete the old pasted images in the project temp directory that no stored
+/// message refers to, keeping every one that a message still needs.
+///
+/// The startup sweep uses this rather than [`prune_clipboard_temp_files`], so an
+/// attachment from an older session survives and can be shown, and resent, when
+/// that session is resumed. A storage read that fails sweeps nothing and says
+/// so: the pruner cannot tell a referenced paste from an orphan without the
+/// list, and one malformed message row would otherwise take every old pasted
+/// image with it - a message whose scan failed is exactly the one whose
+/// attachment cannot be recovered once the file is gone.
+///
+/// # Arguments
+///
+/// * `storage` - the store whose messages name the attachments to keep.
+/// * `max_age` - how old an unreferenced paste must be to be removed.
+///
+/// # Returns
+///
+/// The number of files removed: zero, with a warning logged, when the reference
+/// scan fails.
+pub fn prune_unreferenced_clipboard_temp_files(
+    storage: &codemason_agent::storage::Storage,
+    max_age: Duration,
+) -> std::io::Result<usize> {
+    let keep = match storage.referenced_attachment_paths() {
+        Ok(paths) => paths,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "cannot read stored attachments; leaving pasted images alone this run"
+            );
+            return Ok(0);
+        }
+    };
+    prune_clipboard_temp_files_in_keeping(&paste_dir(), max_age, &keep)
+}
+
+/// The directory pasted images are saved in: the test override when one is set
+/// (see [`set_paste_dir_override`]), else the project `target/temp/`.
+///
+/// # Returns
+///
+/// The directory, which the caller may not assume exists.
+fn paste_dir() -> PathBuf {
+    PASTE_DIR_OVERRIDE
+        .with(|d| d.borrow().clone())
+        .unwrap_or_else(project_temp_dir)
 }
 
 /// The longest side, in pixels, an SVG attachment is rasterised to.

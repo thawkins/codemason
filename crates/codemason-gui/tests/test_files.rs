@@ -309,3 +309,125 @@ fn test_unavailable_dialog_is_logged_and_changes_nothing_else() {
             .any(|l| l.contains("could not be shown: no portal"))
     );
 }
+
+// ===========================================================================
+// The prompt's `+` menu asks for the same dialogs
+// ===========================================================================
+
+/// The prompt's text, as the accessibility tree reports it.
+fn prompt_text(harness: &Harness<'static, Shell>) -> String {
+    use egui::accesskit::Role;
+    harness
+        .get_by_role_and_label(
+            Role::MultilineTextInput,
+            codemason_gui::panels::prompt::PROMPT_LABEL,
+        )
+        .value()
+        .unwrap_or_default()
+}
+
+/// Open the prompt's `+` menu and click one of its entries.
+fn choose_from_attach_menu(harness: &mut Harness<'static, Shell>, entry: &str) {
+    use codemason_gui::panels::prompt::ATTACH_MENU_LABEL;
+    harness.run();
+    harness.get_by_label(ATTACH_MENU_LABEL).click();
+    harness.run();
+    harness.get_by_label(entry).click();
+    harness.run();
+}
+
+#[test]
+fn test_attach_menu_files_entry_asks_for_any_files() {
+    use codemason_gui::panels::prompt::ADD_FILES_LABEL;
+
+    let (_runtime, mut harness, requests) = rig(Answer::Cancelled);
+    choose_from_attach_menu(&mut harness, ADD_FILES_LABEL);
+
+    let requests = requests.borrow();
+    assert_eq!(requests.len(), 1, "one dialog was asked for: {requests:?}");
+    let Request::File(dialog) = &requests[0] else {
+        panic!("a file dialog was asked: {:?}", requests[0]);
+    };
+    assert_eq!(dialog.kind, Kind::Open { multiple: true });
+    assert!(
+        dialog.filters.is_empty(),
+        "any kind of file may be chosen, so no filter narrows it: {:?}",
+        dialog.filters
+    );
+}
+
+#[test]
+fn test_attach_menu_folder_entry_asks_for_a_folder() {
+    use codemason_gui::panels::prompt::ADD_FOLDER_LABEL;
+
+    let (_runtime, mut harness, requests) = rig(Answer::Cancelled);
+    choose_from_attach_menu(&mut harness, ADD_FOLDER_LABEL);
+
+    let requests = requests.borrow();
+    assert_eq!(requests.len(), 1, "one dialog was asked for: {requests:?}");
+    let Request::File(dialog) = &requests[0] else {
+        panic!("a file dialog was asked: {:?}", requests[0]);
+    };
+    assert_eq!(dialog.kind, Kind::Folder);
+}
+
+#[test]
+fn test_attach_menu_files_entry_stages_an_image_and_mentions_other_files() {
+    use codemason_gui::panels::prompt::ADD_FILES_LABEL;
+
+    let dir = scratch("attach-menu-files");
+    let image = dir.join("shot.png");
+    let notes = dir.join("notes.txt");
+    std::fs::write(&image, b"png").expect("write image");
+    std::fs::write(&notes, b"body").expect("write text");
+    let (_runtime, mut harness, _requests) = rig(Answer::Paths(vec![image.clone(), notes.clone()]));
+
+    choose_from_attach_menu(&mut harness, ADD_FILES_LABEL);
+
+    // The image is staged as an attachment the model is shown...
+    assert_eq!(
+        harness.state().app().session.pending_attachments,
+        vec![image],
+        "the image is staged as an attachment"
+    );
+    // ...and the other file is named in the prompt as a reference, which is
+    // how codemason gives the model a text file.
+    let text = prompt_text(&harness);
+    let refs = codemason_agent::reference::parse::parse_refs(&text);
+    assert_eq!(refs.len(), 1, "exactly one reference: {text:?}");
+    match &refs[0].kind {
+        codemason_agent::reference::parse::FileRef::File(parsed) => assert_eq!(parsed, &notes),
+        other => panic!("the text file is a file reference, not {other:?}"),
+    }
+}
+
+#[test]
+fn test_attach_menu_folder_entry_mentions_the_folder() {
+    use codemason_gui::panels::prompt::ADD_FOLDER_LABEL;
+
+    let dir = scratch("attach-menu-folder");
+    let folder = dir.join("src tree");
+    std::fs::create_dir_all(&folder).expect("create folder");
+    let (_runtime, mut harness, _requests) = rig(Answer::Paths(vec![folder.clone()]));
+
+    choose_from_attach_menu(&mut harness, ADD_FOLDER_LABEL);
+
+    let text = prompt_text(&harness);
+    // The mention must read back as a directory reference to the chosen
+    // folder - a trailing `/` is what makes it one - and a name with a space
+    // is quoted so it stays a single token. Comparing the parsed reference
+    // rather than the raw text keeps the check true on Windows, where the
+    // path's own `\` separators are escaped inside the quotes.
+    let refs = codemason_agent::reference::parse::parse_refs(&text);
+    assert_eq!(refs.len(), 1, "exactly one reference: {text:?}");
+    match &refs[0].kind {
+        codemason_agent::reference::parse::FileRef::Directory(parsed) => {
+            assert_eq!(parsed, &folder, "the reference names the chosen folder")
+        }
+        other => panic!("the folder is a directory reference, not {other:?}"),
+    }
+    assert!(
+        harness.state().app().session.pending_attachments.is_empty(),
+        "a folder is not an image attachment"
+    );
+}

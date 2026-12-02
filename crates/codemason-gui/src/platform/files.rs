@@ -1,21 +1,24 @@
 //! Native file dialogs for the window, built on craft-dialogs.
 //!
-//! The GUI asks for a path in the three places the terminal frontend has
-//! the user type one (from the ribbon's File and Insert tabs,
-//! [`crate::ribbon`]):
+//! The GUI asks for a path in the places the terminal frontend has the user
+//! type one (the ribbon's File and Insert tabs, [`crate::ribbon`], and the
+//! prompt's `+` menu, [`crate::panels::prompt`]):
 //!
 //! | [`FileIntent`] | Dialog | Typed TUI path it stands for |
 //! |---|---|---|
 //! | [`FileIntent::Attach`] | Open, several images | an image path staged for the next message (`Alt+V` with a path on the clipboard) |
+//! | [`FileIntent::AttachFiles`] | Open, several files of any kind | the prompt `+` menu's **add files or pictures**: an image staged as an attachment, anything else named as an `@` reference |
+//! | [`FileIntent::AttachFolder`] | Folder | the prompt `+` menu's **add folder**: the folder named as an `@` reference |
 //! | [`FileIntent::OpenProject`] | Folder | `/project add <path>` |
 //! | [`FileIntent::NewProjectDir`] | Folder | `/session new <path>` (`App::new_session_in_dir`, its path branch), the directory `/new` then scaffolds into |
 //!
-//! [`apply_answer`] hands a chosen path to the same app-core action the
-//! typed path reaches (`App::attach_image_path`, `App::new_session_in_dir`,
-//! `App::add_project`), so the two frontends cannot drift. No folder is ever
-//! parsed as command text: a name with spaces, quotes or a leading `--` is
-//! the folder it names. A cancelled dialog changes nothing; one that could
-//! not be shown is logged as a warning.
+//! [`apply_answer`] hands a chosen path to the same app-core action the typed
+//! path reaches (`App::attach_image_path`, `App::attach_file_path`,
+//! `App::attach_folder_path`, `App::new_session_in_dir`, `App::add_project`),
+//! so the two frontends cannot drift. No folder is ever parsed as command
+//! text: a name with spaces, quotes or a leading `--` is the folder it names.
+//! A cancelled dialog changes nothing; one that could not be shown is logged
+//! as a warning.
 //!
 //! [`FileDialogs`] never blocks the event loop: [`FileDialogs::ask`] queues
 //! a request, [`FileDialogs::show_pending`] shows it at the end of a frame
@@ -45,6 +48,15 @@ const IMAGE_EXTENSIONS: &[&str] = &[
 pub enum FileIntent {
     /// Stage the chosen images as attachments for the next message.
     Attach,
+    /// Attach any chosen files to the next message: an image becomes an image
+    /// attachment, anything else is mentioned as an `@` reference
+    /// (`App::attach_file_path`). This is the prompt `+` menu's **add files or
+    /// pictures** entry.
+    AttachFiles,
+    /// Attach the chosen folder to the next message as an `@` reference
+    /// (`App::attach_folder_path`). This is the prompt `+` menu's **add
+    /// folder** entry.
+    AttachFolder,
     /// Register the chosen folder as a project (`/project add`).
     OpenProject,
     /// Start a session in the chosen folder (`/session new`), where `/new`
@@ -61,14 +73,17 @@ impl FileIntent {
     ///
     /// # Returns
     ///
-    /// The craft-dialogs request: several images for [`Self::Attach`], one
-    /// folder for the others.
+    /// The craft-dialogs request: several images for [`Self::Attach`], any
+    /// number of any kind of file for [`Self::AttachFiles`], one folder for
+    /// the rest.
     #[must_use]
     pub fn dialog(self, start: Option<&Path>) -> FileDialog {
         let dialog = match self {
             Self::Attach => FileDialog::open_many()
                 .title("Attach images")
                 .filter("Images", IMAGE_EXTENSIONS),
+            Self::AttachFiles => FileDialog::open_many().title("Add files or pictures"),
+            Self::AttachFolder => FileDialog::folder().title("Add folder"),
             Self::OpenProject => FileDialog::folder().title("Open project"),
             Self::NewProjectDir => {
                 FileDialog::folder().title("Choose the folder for the new project")
@@ -79,6 +94,45 @@ impl FileIntent {
             None => dialog,
         }
     }
+}
+
+/// The egui memory slot of the dialogs a panel asked for this frame.
+fn requested_id() -> egui::Id {
+    egui::Id::unique("codemason_file_dialog_requests")
+}
+
+/// Ask the window to show a file dialog of `intent`.
+///
+/// A panel draws without owning the window's [`FileDialogs`], so it cannot
+/// queue one itself: it records the intent here and the shell opens it after
+/// drawing ([`take_requested`]), exactly as the ribbon's own items do. The
+/// prompt's `+` menu asks this way, so its two entries run the same dialogs and
+/// the same app-core actions as the ribbon's **Insert > Images**.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `intent` - what the chosen path is for.
+pub fn request(ctx: &egui::Context, intent: FileIntent) {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<FileIntent>>(requested_id())
+            .push(intent);
+    });
+    ctx.request_repaint();
+}
+
+/// Take the dialogs the panels asked for this frame, in order.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+///
+/// # Returns
+///
+/// The intents in the order they were asked for; the queue is left empty.
+pub fn take_requested(ctx: &egui::Context) -> Vec<FileIntent> {
+    ctx.data_mut(|d| d.remove_temp::<Vec<FileIntent>>(requested_id()))
+        .unwrap_or_default()
 }
 
 /// The window's file dialogs: the queued requests, the one on screen and
@@ -223,6 +277,19 @@ pub async fn apply_answer(app: &mut App, intent: FileIntent, answer: Answer) {
             for path in &paths {
                 app.attach_image_path(path);
             }
+            return;
+        }
+        FileIntent::AttachFiles => {
+            // One entry point for both kinds: an image is staged as an image
+            // part, anything else is mentioned as an `@` reference, so the model
+            // is given the file either way.
+            for path in &paths {
+                app.attach_file_path(path);
+            }
+            return;
+        }
+        FileIntent::AttachFolder => {
+            app.attach_folder_path(first);
             return;
         }
         FileIntent::NewProjectDir => {

@@ -133,3 +133,112 @@ fn test_dotfile() {
     assert_eq!(refs.len(), 1);
     assert!(matches!(refs[0].kind, FileRef::File(_)));
 }
+
+// ---------------------------------------------------------------------------
+// Quoted references: a path that holds a space stays one token
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_quoted_reference_keeps_its_space() {
+    let refs = parse_refs(r#"Look at @"my notes/todo list.md" please"#);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].raw, "my notes/todo list.md");
+    assert!(
+        matches!(&refs[0].kind, FileRef::File(p) if p == &PathBuf::from("my notes/todo list.md")),
+        "the quoted path is one file reference: {:?}",
+        refs[0].kind
+    );
+}
+
+#[test]
+fn test_quoted_directory_keeps_its_trailing_separator() {
+    // The trailing separator is what makes a reference a folder.
+    let refs = parse_refs(r#"Add @"src tree/""#);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].raw, "src tree/");
+    assert!(
+        matches!(&refs[0].kind, FileRef::Directory(p) if p == &PathBuf::from("src tree")),
+        "a quoted folder is a directory reference: {:?}",
+        refs[0].kind
+    );
+}
+
+#[test]
+fn test_quoted_reference_span_covers_the_quotes() {
+    // Replacing the span must remove the whole quoted token, quotes included.
+    let input = r#"Look at @"my file.md" now"#;
+    let refs = parse_refs(input);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(&input[refs[0].span.clone()], r#"@"my file.md""#);
+}
+
+#[test]
+fn test_quoted_reference_unescapes_the_quote_and_backslash() {
+    // A path that itself holds a quote is escaped inside the quoted token.
+    let refs = parse_refs(r#"@"a\"b.md""#);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].raw, r#"a"b.md"#);
+
+    let refs = parse_refs(r#"@"a\\b.md""#);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].raw, r"a\b.md");
+}
+
+#[test]
+fn test_unclosed_quote_is_an_ordinary_token() {
+    // The user is still typing: read it as a plain token, not a quoted one
+    // that silently swallowed the rest of the line.
+    let refs = parse_refs(r"@src/main.rs and more");
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].raw, "src/main.rs");
+}
+
+#[test]
+fn test_quoted_reference_still_takes_a_line_range() {
+    let refs = parse_refs(r#"@"src/a b.rs#20-45""#);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].raw, "src/a b.rs#20-45");
+    assert_eq!(refs[0].range, Some((20, 45)));
+    assert!(
+        matches!(&refs[0].kind, FileRef::File(p) if p == &PathBuf::from("src/a b.rs")),
+        "the range is not part of the path: {:?}",
+        refs[0].kind
+    );
+}
+
+#[test]
+fn test_empty_quoted_reference_is_ignored() {
+    assert_eq!(parse_refs(r#"@"" "#), [] as [ParsedRef; 0]);
+}
+
+#[test]
+fn test_an_unquoted_reference_is_unchanged_by_the_quoted_rule() {
+    // The ordinary form must behave exactly as before.
+    let refs = parse_refs("Look at @src/main.rs and @lib/ now");
+    assert_eq!(refs.len(), 2);
+    assert_eq!(refs[0].raw, "src/main.rs");
+    assert_eq!(refs[1].raw, "lib/");
+}
+
+#[test]
+fn test_quoted_reference_keeps_a_backslash_that_is_not_an_escape() {
+    // Only `\"` and `\\` are escapes. A typed Windows path must keep its
+    // separators instead of collapsing `\m` and `\f` into the letters after
+    // them, which produced a path nothing could resolve.
+    let refs = parse_refs(r#"Look at @"C:\my notes\file.txt" please"#);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].raw, r"C:\my notes\file.txt");
+    assert!(
+        matches!(&refs[0].kind, FileRef::File(p) if p == &PathBuf::from(r"C:\my notes\file.txt")),
+        "the separators survive: {:?}",
+        refs[0].kind
+    );
+}
+
+#[test]
+fn test_quoted_reference_backslash_escapes_still_work() {
+    // The two documented escapes are unchanged.
+    let refs = parse_refs(r#"@"a\"b\\c.md""#);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].raw, r#"a"b\c.md"#);
+}
