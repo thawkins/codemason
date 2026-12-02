@@ -1518,8 +1518,9 @@ was created from (or reuses the branch's open one), binds it and turns
 Auto-fix on. The sidebar row's pull-request count turns green when bound (its
 request list marks the watched request with an eye) and amber
 when Auto-fix has paused after 3 tries on one commit (`/autofix on` resumes). It
-stops when the request is merged or closed, and never merges, force-pushes
-or resolves review threads. GitHub Enterprise Server hosts and the Auto-fix
+stops when the request is merged or closed, and never merges or force-pushes;
+its wake-up asks the agent to resolve the review threads it has addressed.
+GitHub Enterprise Server hosts and the Auto-fix
 settings go under `vcs` in your global `codemason.json` (a project's config
 cannot set them); the enterprise token comes from `GH_ENTERPRISE_TOKEN`:
 
