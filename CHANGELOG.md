@@ -4,6 +4,56 @@
 
 ### Fixed
 
+- Fixed: Auto-fix re-woke the session about review comments it had already
+  answered. Dedup was keyed on `(session, head_sha, kind, item_id)` for every
+  trigger kind, but a review comment's id is meaningful for the whole request,
+  not for one commit - and the answer to a comment is precisely *a new commit*.
+  So each push re-presented every comment the agent had just fixed as new, at
+  `attempt 1/3` again, until the third push reached `max_attempts` and paused
+  Auto-fix on an `isOutdated` note nobody still needed to act on. A trigger
+  item now declares its own dedup scope (`codemason_storage::DedupScope`,
+  returned by `TriggerKind::dedup_scope`): CI, conflict, check-run and
+  pipeline-job items stay per head commit, because they describe one commit's
+  result and a new commit deserves to be reported even when the same job fails
+  again; review, conversation and note items dedup for the life of the binding.
+  The scope is a required argument of `Storage::new_autofix_items`, so a new
+  trigger kind cannot silently inherit the wrong behaviour. Re-firing is a
+  regression test now:
+  `test_autofix_watcher_review_comment_does_not_re_fire_on_a_new_commit` pushes
+  a second commit with the same comment and asserts no wake-up and no attempt
+  recorded, then proves a genuinely new comment still fires.
+- Fixed: two gaps in that binding-lifetime dedup, both found in review of the
+  change. (1) The scope was applied only by the preliminary read in
+  `new_autofix_items`, so two codemason processes polling the same session
+  either side of a push could both see a comment as fresh and both insert it
+  under their own head commit - the per-head primary key allows that. The
+  recording write (`Storage::record_autofix_wakeup`) now takes the same
+  `DedupScope`, runs in a `BEGIN IMMEDIATE` transaction, and applies it again:
+  the `Ever` arm inserts `WHERE NOT EXISTS (session_id, kind, item_id)`, which
+  also sees its own transaction's earlier inserts. It returns the subset it
+  actually recorded rather than a count, so the caller can no longer publish a
+  wake-up whose items a concurrent poll had already claimed, and a wake-up that
+  recorded nothing no longer overwrites `last_trigger`. (2) The recorded
+  history was scoped to the session, but `note:501` is only unique inside one
+  request: neither `set_session_request` nor `clear_session_request` cleared
+  `autofix_events`, so a session rebound between two GitLab instances that both
+  have `note:501` silently suppressed the second instance's new note, and its
+  attempt streak carried over. Binding a *different* request - now comparing
+  forge and host as well as repo and number - clears the session's
+  `autofix_events` rows in the same transaction as the binding write, and so
+  does removing the binding: unbinding is the other way a binding ends, so
+  leaving its rows behind let a session unbound and then bound to the second
+  instance carry the first one's `note:501` into it. Re-binding the request
+  already bound keeps them. (3) That rebind reset is decided from a read
+  (`previous` in `set_session_request`), and the transaction was DEFERRED, so
+  the decision's read snapshot and the writes that act on it could disagree:
+  if another codemason process bound the same session in between, the upgrade
+  to a write failed with `SQLITE_BUSY_SNAPSHOT`, which `busy_timeout` cannot
+  wait out because no retry of the upgrade can succeed without a fresh
+  snapshot. The bind now takes the write lock up front with `BEGIN IMMEDIATE`,
+  the same way `record_autofix_wakeup` already did, so two racing binds
+  serialise: the loser waits out `busy_timeout` and then sees the winner's
+  binding instead of failing.
 - Fixed: `memory_forget` prompted when cross-project deletion was enabled. It was auto-approved only while `memory.cross_project.enabled` was `false`, so an operator who opted into sharing put a 120-second interactive prompt in front of every delete - whose timeout counts as denial, silently discarding the request. All three structured-memory tools are now hardwired auto-approved unconditionally (`session::permissions::MEMORY_TOOLS`), because they touch codemason's own SQLite store and never the user's working tree; the deleting one stays safe because its reach is bounded by the tool itself rather than by the prompt (see the two-grant rule below). The `codemason_config::memory` process-wide flag, its `sync_runtime_flags` wiring and the per-dispatch sync are deleted with it.
 - Fixed: Auto-fix missed changes that should have woken the session.
   `codemason_agent::autofix` read only inline review comments and review
@@ -19,7 +69,7 @@
   `/commits/{sha}/check-suites` - deduped per comment, job or suite id as
   before, and the review summary reads `new review comments or discussion
   notes`.
-- Fixed: `test_context_panel_t015::test_history_growth_leaves_system_prompt_partition_stable` measured ambient repository state instead of the app's own inputs. `support::make_app` leaves `cwd_path` empty, and the system prompt build then reads project facts - `README.md`, `AGENTS.md` and friends, git status, custom agents, project skills - through *relative* paths that resolve against the test process's working directory, so the "before" and "after" snapshots could disagree whenever that directory changed between them (observed on Windows: 21 extra tokens). The test now pins `cwd_path` to an empty scratch project under `target/temp`, so both snapshots read identical content and the assertion measures only the history partition it is about.
+- Fixed: `test_context_panel_t015::test_history_growth_leaves_system_prompt_partition_stable` measured ambient repository state instead of the app's own inputs. `support::make_app` leaves `cwd_path` empty, and the system prompt build then reads project facts - `README.md`, `AGENTS.md` and friends, git status, custom agents, project skills - through *relative* paths that resolve against the test process's working directory, so the "before" and "after" snapshots could disagree whenever that directory changed between them. Pinning `cwd_path` to an empty scratch project under `target/temp` was not enough: that directory is still *inside* the codemason checkout, so `read_git_status`'s `git status --short` and `git log` walk up to the real repository and report its churn, which changes under a run - the cause of the 7385 vs 7409 token failure on Windows CI, reproduced locally (7476 vs 7488) by churning one untracked file at the repository root while the test ran. The test's scratch project is now a git repository of its own with one committed README, so every git read resolves inside it and nothing the test does not control can move it; the global and system git config are ignored so signing, hooks and init defaults cannot add either. The assertions are unchanged.
 - Fixed: a `think` call's thought is no longer cut at the tool-result preview cap. `message_blocks::part_block` applied `activity::truncate_result_lines` to every tool call, so a thought longer than `RESULT_PREVIEW_MAX_LINES` (20) arrived at the transcript as 20 lines plus a `... N more lines` marker, and the rest was unreachable through both `more...` and `/thinking-display show`. A `think` call's lines are its header followed by the thought, which the transcript draws as thinking and opens in full, so `part_block` now leaves them uncut (resolved through `message_text::canonical_tool_name`, so a retired spelling is covered too); every other tool keeps the cap unchanged.
 - Fixed: `memory_recall` returned every project's notes. `Storage::search_memories` carries no project predicate, and the tool called it directly, so a session in one checkout could read and quote memories recorded in an unrelated one - the documented default `memory.cross_project.enabled: false` was never enforced. The tool now calls the new `Storage::search_memories_for_project`, which matches the session's working directory, its directory basename (the legacy key format), and rows left with an empty project key, and only searches without a project filter when the operator opts in.
 - Fixed: auto-extracted memories were stored against an empty project key. `ExtractionEngine::process_candidate` sourced the project from a `get_setting("project_name")` that nothing ever writes, so every row it auto-stored landed with `project = ""` and no project scope - not the prompt injection, not `list_memories_for_project`, not `clear_memories_for_project` - could ever find it again. The extractor now takes the run's `working_dir`, the same key `memory_store` writes and `list_memories_for_project` reads. Rows already stored with an empty key stay visible through the scoped search, so the fix does not orphan existing memories.

@@ -1,0 +1,419 @@
+//! Auto-fix dedup (spec SESSIONMENU FR-17, R2): the write path decides dedup
+//! atomically under `DedupScope::Ever`, and the recorded history belongs to
+//! one binding rather than to the session.
+
+use std::path::{Path, PathBuf};
+
+use codemason_storage::{DedupScope, SessionRequest, Storage};
+
+const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn request(host: &str) -> SessionRequest {
+    SessionRequest {
+        session_id: "s".to_string(),
+        forge: "gitlab".to_string(),
+        host: host.to_string(),
+        repo: "group/project".to_string(),
+        number: 7,
+        title: "Fix".to_string(),
+        web_url: format!("https://{host}/group/project/-/merge_requests/7"),
+        head_branch: "fix".to_string(),
+        state: "open".to_string(),
+    }
+}
+
+/// Binds `s` to `request(host)` with Auto-fix on, as a fresh binding.
+fn bound(host: &str) -> Storage {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage
+        .create_session("s", "/work/project")
+        .expect("session");
+    storage
+        .set_session_request(&request(host))
+        .expect("bind request");
+    assert!(storage.set_session_autofix("s", true).expect("on"));
+    storage
+}
+
+/// A fresh, empty database file unique to `name`, under the git-ignored
+/// `target/temp/` tree so a test run leaves the repository untouched.
+fn db_path(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/autofix_dedup")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
+    std::fs::create_dir_all(&dir).expect("create fixture dir");
+    dir.join("codemason.db")
+}
+
+fn note(id: &str) -> Vec<String> {
+    vec![id.to_string()]
+}
+
+#[test]
+fn test_autofix_dedup_ever_is_rejected_at_the_write_path_on_a_new_commit() {
+    // The preliminary read in `new_autofix_items` cannot be the only gate: two
+    // polls landing either side of a push both see the comment as fresh, and a
+    // per-head primary key would then let both inserts through. The write path
+    // applies the same scope inside one immediate transaction, which is what
+    // this pins - a different head commit must not buy a second wake-up.
+    let storage = bound("gitlab.example");
+
+    let first = storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+    assert_eq!(
+        first,
+        note("note:501"),
+        "the first wake-up records the note"
+    );
+
+    let second = storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_B,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+    assert!(
+        second.is_empty(),
+        "a new commit does not make an already recorded note fresh again: {second:?}"
+    );
+
+    // The rejection is the scope's, not the table's: the same id is a new item
+    // under per-commit dedup, which is what CI and conflict need.
+    let per_commit = storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_B,
+            "ci",
+            &note("note:501"),
+            "x",
+            DedupScope::HeadCommit,
+        )
+        .expect("record");
+    assert_eq!(per_commit, note("note:501"), "per-commit dedup still fires");
+
+    assert!(
+        storage
+            .new_autofix_items("s", SHA_B, "review", &note("note:501"), DedupScope::Ever)
+            .expect("read")
+            .is_empty(),
+        "the read agrees with what the write path recorded"
+    );
+}
+
+#[test]
+fn test_autofix_dedup_ever_records_an_item_once_per_call() {
+    // Two items in one wake-up, then the same two again: the `NOT EXISTS` sees
+    // this transaction's own insert, so a repeated id is not recorded twice and
+    // the returned subset is what the caller must report.
+    let storage = bound("gitlab.example");
+    let items = vec!["note:501".to_string(), "note:501".to_string()];
+
+    let recorded = storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &items,
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+    assert_eq!(recorded, note("note:501"), "recorded once: {recorded:?}");
+
+    let again = storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &items,
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+    assert!(again.is_empty(), "a replay records nothing: {again:?}");
+}
+
+#[test]
+fn test_autofix_dedup_history_belongs_to_the_binding_not_the_session() {
+    // `note:501` is only unique inside one request. Rebinding `s` from one
+    // GitLab instance to another must therefore start a new dedup history, or
+    // the second instance's genuinely new note is suppressed by the first
+    // instance's id - and its attempt streak, which is keyed the same way.
+    let storage = bound("gitlab.example");
+    storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+
+    storage
+        .set_session_request(&request("gitlab.internal"))
+        .expect("rebind");
+
+    assert_eq!(
+        storage
+            .new_autofix_items("s", SHA_A, "review", &note("note:501"), DedupScope::Ever)
+            .expect("read"),
+        note("note:501"),
+        "the other instance's note of the same id is new"
+    );
+    assert_eq!(
+        storage
+            .autofix_attempts("s", SHA_A, "review")
+            .expect("attempts"),
+        0,
+        "the old binding's attempt streak does not carry over"
+    );
+
+    // Record the second instance's note, so re-binding can be shown to keep it.
+    storage
+        .record_autofix_wakeup(
+            &request("gitlab.internal"),
+            SHA_A,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+
+    // Rebinding to the request already bound keeps the history: that is a
+    // refresh of the same binding (title, state, head branch), not a new one.
+    storage
+        .set_session_request(&request("gitlab.internal"))
+        .expect("rebind same");
+    assert!(
+        storage
+            .new_autofix_items("s", SHA_A, "review", &note("note:501"), DedupScope::Ever)
+            .expect("read")
+            .is_empty(),
+        "re-binding the same request keeps what it already acted on"
+    );
+}
+
+#[test]
+fn test_autofix_dedup_unbind_drops_the_history() {
+    // Unbinding is the other way a binding ends, so it drops the history for
+    // the same reason a rebind does: the rows describe one binding, and a
+    // session with no binding must not keep any. The read is taken right after
+    // the unbind, because that is where the leftover is visible - a later
+    // rebind would delete the rows anyway (it sees no previous binding and
+    // starts clean), and would hide the leak rather than prove its absence.
+    let storage = bound("gitlab.example");
+    storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+
+    storage.clear_session_request("s").expect("unbind");
+
+    assert_eq!(
+        storage
+            .new_autofix_items("s", SHA_A, "review", &note("note:501"), DedupScope::Ever)
+            .expect("read"),
+        note("note:501"),
+        "an unbound session keeps none of the old binding's dedup history"
+    );
+}
+
+#[test]
+fn test_autofix_dedup_reset_reaches_the_write_path() {
+    // The rows the rebind drops are the ones `Ever` consults, so the reset has
+    // to reach the *write* path too - that is where a wake-up is published. The
+    // second GitLab instance's `note:501` arrives on a different commit, so the
+    // old binding's row would still match it (scope keys on
+    // `(session_id, kind, item_id)` and ignores the head commit) and the note
+    // would be suppressed for good rather than for one commit. Removing the
+    // `DELETE FROM autofix_events` in `set_session_request` fails this.
+    //
+    // Unbinding is deliberately not looped in here: it drops the rows as well,
+    // but any later bind deletes them again, so a bind-then-record assertion
+    // cannot tell whether `clear_session_request` did its own delete.
+    // `test_autofix_dedup_unbind_drops_the_history` reads right after the unbind
+    // for that reason.
+    let storage = bound("gitlab.example");
+    storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record");
+
+    storage
+        .set_session_request(&request("gitlab.internal"))
+        .expect("rebind");
+
+    assert_eq!(
+        storage
+            .record_autofix_wakeup(
+                &request("gitlab.internal"),
+                SHA_B,
+                "review",
+                &note("note:501"),
+                "x",
+                DedupScope::Ever,
+            )
+            .expect("record"),
+        note("note:501"),
+        "the second instance's note is published on a new commit"
+    );
+}
+
+#[test]
+fn test_autofix_dedup_ever_is_atomic_across_connections() {
+    // The reviewer's scenario: two codemason processes poll one binding
+    // across a push, so each holds its own connection and each takes its own
+    // `Ever` read. An in-memory `Storage` cannot show this - one handle
+    // serialises every call on its `Mutex<Connection>`, so the transaction
+    // is never entered concurrently. Two file-backed handles are two real
+    // connections on one database (WAL, separate writer locks), which is what
+    // makes the read-then-insert window reachable.
+    //
+    // `a` records the note at the old head; `b`, which started from the same
+    // clean state and takes its own read at a new head, must be refused. With
+    // the `Ever` arm's plain `INSERT OR IGNORE` and the per-head primary key,
+    // `b`'s insert lands under its own `head_sha` and the note wakes the
+    // session twice - the `NOT EXISTS` in the same immediate transaction is
+    // what makes the second one see the first.
+    let path = db_path("across_connections");
+    let a = Storage::open(&path).expect("open a");
+    a.create_session("s", "/work/project").expect("session");
+    a.set_session_request(&request("gitlab.example"))
+        .expect("bind");
+    assert!(a.set_session_autofix("s", true).expect("on"));
+
+    // The second "process": its own connection on the same file.
+    let b = Storage::open(&path).expect("open b");
+
+    assert_eq!(
+        a.record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record a"),
+        note("note:501"),
+        "the first process records the note"
+    );
+    assert!(
+        b.record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_B,
+            "review",
+            &note("note:501"),
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record b")
+        .is_empty(),
+        "a second connection on a new commit must not record the same note"
+    );
+
+    // And the other connection sees exactly one row, so the refusal is the
+    // recorded history rather than a lost write.
+    assert!(
+        b.new_autofix_items("s", SHA_B, "review", &note("note:501"), DedupScope::Ever)
+            .expect("read")
+            .is_empty(),
+        "the note is recorded once, for both connections"
+    );
+}
+
+#[test]
+fn test_autofix_dedup_ever_survives_both_reads_before_either_write() {
+    // The reviewer's ordering, stated exactly: a push lands between the two
+    // polls, so `a` reads the note as fresh at the old head and `b` reads the
+    // same note as fresh at the new head - *both preliminary reads happen
+    // before either process writes*. The read cannot be the gate for that,
+    // because the two reads are at different `head_sha` values and each one
+    // is honestly empty at the moment it is taken. The per-head primary key
+    // would then accept both inserts and the session would wake twice.
+    //
+    // What refuses `b` is the `Ever` arm's `NOT EXISTS`, evaluated inside the
+    // publishing transaction against the rows `a` has just committed; with a
+    // plain `INSERT OR IGNORE` both inserts land and this test fails. What it
+    // adds over `test_autofix_dedup_ever_is_atomic_across_connections` is the
+    // *reads*: there `b` goes straight to the write path, so the test would
+    // pass even if the caller were allowed to trust its read. Here both reads
+    // genuinely return the note as fresh and only one poll may publish, which
+    // is the reviewer's "both read the same comment as fresh at different
+    // SHAs" ordering.
+    let path = db_path("both_reads_first");
+    let a = Storage::open(&path).expect("open a");
+    a.create_session("s", "/work/project").expect("session");
+    a.set_session_request(&request("gitlab.example"))
+        .expect("bind");
+    assert!(a.set_session_autofix("s", true).expect("on"));
+    let b = Storage::open(&path).expect("open b");
+
+    // Both polls see the comment as fresh: `a` before the push, `b` after it.
+    let read_by_a = a
+        .new_autofix_items("s", SHA_A, "review", &note("note:501"), DedupScope::Ever)
+        .expect("read a");
+    let read_by_b = b
+        .new_autofix_items("s", SHA_B, "review", &note("note:501"), DedupScope::Ever)
+        .expect("read b");
+    assert_eq!(read_by_a, note("note:501"), "a reads it as fresh");
+    assert_eq!(read_by_b, note("note:501"), "b reads it as fresh too");
+
+    // `a` publishes first; `b` then publishes on the strength of its own,
+    // now stale, read.
+    assert_eq!(
+        a.record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &read_by_a,
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record a"),
+        note("note:501"),
+        "the first poll to publish wakes the session"
+    );
+    assert!(
+        b.record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_B,
+            "review",
+            &read_by_b,
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record b")
+        .is_empty(),
+        "the second poll's stale read is not a licence to record the note again"
+    );
+}

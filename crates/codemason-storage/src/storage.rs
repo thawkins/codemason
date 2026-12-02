@@ -2300,8 +2300,8 @@ impl Storage {
 
     /// Binds a session to a pull/merge request, replacing any earlier
     /// binding (SESSIONMENU FR-14). The session's Auto-fix on/off setting is
-    /// kept; its paused state and last-seen head commit are kept only when
-    /// the same request is bound again.
+    /// kept; its paused state, last-seen head commit and dedup history are
+    /// kept only when the same request is bound again.
     ///
     /// # Errors
     ///
@@ -2330,16 +2330,49 @@ impl Storage {
     /// ```
     pub fn set_session_request(&self, request: &SessionRequest) -> Result<()> {
         let mut conn = lock_conn!(self)?;
-        // The binding and its history row are written together.
-        let tx = conn.transaction()?;
+        // The binding and its history row are written together. IMMEDIATE, not
+        // the default DEFERRED: the decision below is a read (`previous`) that
+        // the writes then act on, and a deferred transaction upgrades its read
+        // snapshot on the first write. If another process bound this session
+        // in between, that upgrade fails with `SQLITE_BUSY_SNAPSHOT`, which
+        // `busy_timeout` cannot wait out because retrying the upgrade can never
+        // succeed without a fresh snapshot. Taking the write lock up front
+        // serialises the two binds instead, so the loser waits and then sees
+        // the winner's binding rather than failing.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // Is this a rebind to a *different* request? The dedup history and the
+        // attempt streak describe one binding, not one session, so they are
+        // dropped when the binding changes: without that, a session rebound
+        // between two GitLab instances that both have `note:501` suppressed the
+        // second instance's note, because the first one's id was still recorded
+        // against the session. `forge` and `host` are part of the identity for
+        // the same reason - `o/r#7` on two hosts is two requests.
+        let previous: Option<(String, String, String, i64)> = tx
+            .query_row(
+                "SELECT forge, host, repo, number FROM session_requests WHERE session_id = ?1",
+                params![request.session_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        // Keep the history only for the request already bound. A first bind,
+        // or one after `clear_session_request`, drops whatever an earlier
+        // binding left behind.
+        let keep_history = previous.is_some_and(|(forge, host, repo, number)| {
+            forge == request.forge
+                && host == request.host
+                && repo == request.repo
+                && number == i64::try_from(request.number).unwrap_or(i64::MAX)
+        });
         tx.execute(
             "INSERT INTO session_requests \
              (session_id, forge, host, repo, number, title, web_url, head_branch, state, \
               updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
              ON CONFLICT(session_id) DO UPDATE SET \
               autofix_paused = CASE WHEN number = excluded.number AND repo = excluded.repo \
+                  AND forge = excluded.forge AND host = excluded.host \
                   THEN autofix_paused ELSE 0 END, \
               head_sha = CASE WHEN number = excluded.number AND repo = excluded.repo \
+                  AND forge = excluded.forge AND host = excluded.host \
                   THEN head_sha ELSE NULL END, \
               forge = excluded.forge, host = excluded.host, repo = excluded.repo, \
               number = excluded.number, title = excluded.title, web_url = excluded.web_url, \
@@ -2358,6 +2391,14 @@ impl Storage {
                 Utc::now().to_rfc3339()
             ],
         )?;
+        if !keep_history {
+            // Same transaction as the binding write, so a poll can never see
+            // the new request with the old request's history.
+            tx.execute(
+                "DELETE FROM autofix_events WHERE session_id = ?1",
+                params![request.session_id],
+            )?;
+        }
         tx.execute(
             "INSERT INTO session_request_history \
              (session_id, forge, host, repo, number, title, web_url, head_branch, state, \
@@ -2706,15 +2747,28 @@ impl Storage {
 
     /// Removes session `session_id`'s binding; a no-op when it has none.
     ///
+    /// The session's dedup history and attempt streak go with it, in the same
+    /// transaction. They describe one binding, exactly as they do for a
+    /// rebind (see [`Storage::set_session_request`]), so a session unbound and
+    /// then bound to another request must not carry the first request's ids
+    /// into the second: `note:501` on two GitLab instances is two notes, and
+    /// keeping the row would silently suppress the new one.
+    ///
     /// # Errors
     ///
     /// Returns an error if the delete fails.
     pub fn clear_session_request(&self, session_id: &str) -> Result<()> {
-        let conn = lock_conn!(self)?;
-        conn.execute(
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction()?;
+        tx.execute(
             "DELETE FROM session_requests WHERE session_id = ?1",
             params![session_id],
         )?;
+        tx.execute(
+            "DELETE FROM autofix_events WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -2958,8 +3012,38 @@ impl Storage {
         Ok(changed > 0)
     }
 
-    /// The items of `kind` at `head_sha` not yet acted on for session
-    /// `session_id`, in the order given (dedup, FR-17).
+    /// The `items` of `kind` not yet acted on for session `session_id`, in
+    /// the order given (dedup, FR-17).
+    ///
+    /// What counts as "already acted on" is `scope`'s business, and this is
+    /// the whole reason the scope exists: see [`DedupScope`].
+    ///
+    /// This is a preliminary read only. Two polls landing either side of a push
+    /// can both see the same item as fresh here, so
+    /// [`Storage::record_autofix_wakeup`] applies `scope` a second time, inside
+    /// the recording write's immediate transaction; that write, not this read,
+    /// is the gate that refuses the second poll.
+    ///
+    /// [`DedupScope::Ever`] ignores `head_sha` and so reads back every commit of
+    /// the binding. That is safe because the rows describe one binding rather
+    /// than one session: [`Storage::set_session_request`] drops them in the same
+    /// transaction as the binding write when the request changes, and
+    /// [`Storage::clear_session_request`] drops them when it is removed. A
+    /// session rebound between two hosts therefore starts a clean history, and
+    /// one host's note id cannot suppress the other's.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session Auto-fix wakes.
+    /// * `head_sha` - the request's head commit at this poll; read only for
+    ///   [`DedupScope::HeadCommit`].
+    /// * `kind` - the trigger kind's stored spelling.
+    /// * `items` - the item ids found by this poll.
+    /// * `scope` - how far back to look for an item already acted on.
+    ///
+    /// # Returns
+    ///
+    /// The subset of `items` this poll may act on.
     ///
     /// # Errors
     ///
@@ -2970,15 +3054,30 @@ impl Storage {
         head_sha: &str,
         kind: &str,
         items: &[String],
+        scope: DedupScope,
     ) -> Result<Vec<String>> {
         let conn = lock_conn_read!(self)?;
-        let mut stmt = conn.prepare_cached(
-            "SELECT 1 FROM autofix_events \
-             WHERE session_id = ?1 AND head_sha = ?2 AND kind = ?3 AND item_id = ?4",
-        )?;
+        // One statement per scope rather than a nullable predicate: SQLite
+        // would then never use the primary key's `head_sha` column, and
+        // `(session_id, head_sha, kind, item_id)` is exactly the lookup a
+        // per-commit poll makes on every tick.
+        let mut stmt = match scope {
+            DedupScope::HeadCommit => conn.prepare_cached(
+                "SELECT 1 FROM autofix_events \
+                 WHERE session_id = ?1 AND head_sha = ?2 AND kind = ?3 AND item_id = ?4",
+            )?,
+            DedupScope::Ever => conn.prepare_cached(
+                "SELECT 1 FROM autofix_events \
+                 WHERE session_id = ?1 AND kind = ?2 AND item_id = ?3",
+            )?,
+        };
         let mut fresh = Vec::new();
         for item in items {
-            if !stmt.exists(params![session_id, head_sha, kind, item])? {
+            let known = match scope {
+                DedupScope::HeadCommit => stmt.exists(params![session_id, head_sha, kind, item])?,
+                DedupScope::Ever => stmt.exists(params![session_id, kind, item])?,
+            };
+            if !known {
                 fresh.push(item.clone());
             }
         }
@@ -3011,11 +3110,18 @@ impl Storage {
     /// request with Auto-fix on and not paused (checked in the same
     /// transaction).
     ///
+    /// This is where dedup is actually decided. [`Storage::new_autofix_items`]
+    /// is only a preliminary read whose answer the caller uses to build the
+    /// prompt; `scope` is applied again here, inside one immediate
+    /// transaction, so two processes that both saw an item as fresh cannot
+    /// both record it.
+    ///
     /// # Returns
     ///
-    /// How many of `items` were newly recorded. `0` means another process
-    /// recorded them first (spec SESSIONMENU R2) or the binding changed, so
-    /// the caller must not wake the session.
+    /// The items this call newly recorded, which may be a strict subset of
+    /// `items`. An empty result means another process recorded them first
+    /// (spec SESSIONMENU R2) or the binding changed, so the caller must not
+    /// wake the session.
     ///
     /// # Errors
     ///
@@ -3027,10 +3133,17 @@ impl Storage {
         kind: &str,
         items: &[String],
         summary: &str,
-    ) -> Result<usize> {
+        scope: DedupScope,
+    ) -> Result<Vec<String>> {
         let session_id = binding.session_id.as_str();
         let mut conn = lock_conn!(self)?;
-        let tx = conn.transaction()?;
+        // IMMEDIATE, not the default DEFERRED: with a deferred transaction
+        // each process would take its read snapshot before the other's
+        // insert, so two polls landing either side of a push both see the
+        // comment as unrecorded and both insert it under their own head
+        // SHA - one comment, two wake-ups. `Ever` needs the read and the
+        // insert to be a single step.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let current: bool = tx
             .prepare_cached(
                 "SELECT 1 FROM session_requests WHERE session_id = ?1 AND repo = ?2 \
@@ -3045,23 +3158,44 @@ impl Storage {
                 binding.host
             ])?;
         if !current {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         let fired_at = Utc::now().to_rfc3339();
-        let mut inserted = 0;
+        let mut recorded = Vec::new();
         for item in items {
-            inserted += tx.execute(
-                "INSERT OR IGNORE INTO autofix_events \
-                 (session_id, head_sha, kind, item_id, fired_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![session_id, head_sha, kind, item, fired_at],
+            let inserted = match scope {
+                DedupScope::HeadCommit => tx.execute(
+                    "INSERT OR IGNORE INTO autofix_events \
+                     (session_id, head_sha, kind, item_id, fired_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![session_id, head_sha, kind, item, fired_at],
+                )?,
+                // The `NOT EXISTS` is what makes `Ever` atomic: it sees this
+                // transaction's own inserts, so neither a second item in
+                // `items` nor a second process can record the same id twice.
+                DedupScope::Ever => tx.execute(
+                    "INSERT INTO autofix_events \
+                     (session_id, head_sha, kind, item_id, fired_at) \
+                     SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS ( \
+                         SELECT 1 FROM autofix_events \
+                         WHERE session_id = ?1 AND kind = ?3 AND item_id = ?4)",
+                    params![session_id, head_sha, kind, item, fired_at],
+                )?,
+            };
+            if inserted > 0 {
+                recorded.push(item.clone());
+            }
+        }
+        // A wake-up that recorded nothing never happened, so it has no
+        // "last trigger" to remember.
+        if !recorded.is_empty() {
+            tx.execute(
+                "UPDATE session_requests SET last_trigger = ?2 WHERE session_id = ?1",
+                params![session_id, summary],
             )?;
         }
-        tx.execute(
-            "UPDATE session_requests SET last_trigger = ?2 WHERE session_id = ?1",
-            params![session_id, summary],
-        )?;
         tx.commit()?;
-        Ok(inserted)
+        Ok(recorded)
     }
 
     /// The top-level session of `session_id`: follows `parent_id` up from a
@@ -7416,6 +7550,33 @@ pub struct AutofixState {
     pub last_polled_at: Option<String>,
     /// Summary of the last wake-up.
     pub last_trigger: Option<String>,
+}
+
+/// How far back [`Storage::new_autofix_items`] looks for an item already
+/// acted on (spec SESSIONMENU FR-17).
+///
+/// The two scopes exist because the two populations of trigger item are not
+/// alike:
+///
+/// - A job, a check run, a status or a failed pipeline job is a *result*
+///   about one commit. Its id is only meaningful for that commit, and a new
+///   commit deserves to be reported even when the same job fails again, so
+///   these dedup per head commit.
+/// - A review comment, a review, or a conversation comment is a *request*
+///   made by a person. Its id is meaningful for the whole request, and the
+///   natural answer to it is a new commit - which is exactly when a
+///   per-commit scope would present it as new all over again, re-waking the
+///   session about a comment it already answered and spending the attempt
+///   cap on it. These dedup for the life of the binding instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DedupScope {
+    /// An item is new once per head commit.
+    HeadCommit,
+    /// An item is new once per binding: it is never reported again, however
+    /// many commits are pushed afterwards. The recorded rows are dropped when
+    /// the binding changes or is removed, so "once" means once for *this*
+    /// request, not for the session's whole history.
+    Ever,
 }
 
 /// A user-defined sidebar section (spec SESSIONMENU FR-11).

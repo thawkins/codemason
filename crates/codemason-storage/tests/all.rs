@@ -40,6 +40,8 @@ mod test_activity_rollback;
 mod test_activity_termination;
 #[path = "test_activity_tool_call.rs"]
 mod test_activity_tool_call;
+#[path = "test_autofix_dedup.rs"]
+mod test_autofix_dedup;
 #[path = "test_automation_runs_table.rs"]
 mod test_automation_runs_table;
 #[path = "test_background_tasks_crud.rs"]
