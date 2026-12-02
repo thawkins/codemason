@@ -249,6 +249,70 @@ fn test_arrows_reach_the_dialog_over_a_hidden_editor_field() {
 }
 
 #[test]
+fn test_a_composing_field_behind_the_dialog_keeps_none_of_its_keys() {
+    // An input method composing in a field the dialog has hidden would take
+    // the keys of its composition out of the frame before the router sees
+    // them, so the Enter that confirms its word would never answer the dialog.
+    // The field's composer must be told nothing is focused while the dialog
+    // asks, so the Enter reaches the dialog and takes its default `Cancel`.
+    let (_runtime, mut harness) = rig(|app| {
+        app.open_theme_editor("nord");
+    });
+    harness.run();
+    harness
+        .get_by_label(&codemason_gui::dialogs::theme_editor::hex_label("accent"))
+        .click();
+    harness.run();
+    // The composition is already running in the field when the dialog opens:
+    // that is the state a platform input method leaves it in, and the one that
+    // makes its next Enter the composition's rather than the dialog's.
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Ime(egui::ImeEvent::Preedit {
+            text: "ni".to_string(),
+            active_range_chars: None,
+        }));
+    harness.step();
+    // The Enter that confirms the composed word arrives in the same frame the
+    // dialog opens, while the field behind it still holds the focus: the field
+    // loses it only on the frame after. This is the one frame in which the
+    // field can take the dialog's key, so the test must aim at it.
+    harness.state_mut().app_mut().request_quit();
+    harness.input_mut().events.extend([
+        egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    harness.step();
+    harness.step();
+
+    assert!(
+        !shown(&harness),
+        "Enter reached the dialog rather than the hidden field's composition"
+    );
+    assert!(
+        harness.state().app().is_running,
+        "Enter took the dialog's default `Cancel`"
+    );
+    assert!(
+        harness.state().app().theme_editor.is_some(),
+        "the editor came back with the answer"
+    );
+}
+
+#[test]
 fn test_an_open_overlay_does_not_take_the_dialogs_keys() {
     // The About overlay renders after the quit confirmation in the shell, so
     // while the dialog asks it is not drawn and holds no keys: the question is
