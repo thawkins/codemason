@@ -1103,7 +1103,8 @@ fn prompt(request: &str, snap: &Snapshot, kind: TriggerKind, details: &[String])
     };
     format!(
         "Auto-fix: {what} on {request} \"{}\" (branch `{}`, commit {short_sha}).\n\n{}\n\n{ask} \
-         Never merge the {request}, never force-push, and never resolve review threads.",
+         Never merge the {request} and never force-push; always resolve review threads \
+         once you have addressed them.",
         snap.title,
         snap.source_branch,
         details.join("\n")

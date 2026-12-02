@@ -169,10 +169,11 @@ Auto-fix
   `on_notification` hook with `CODEMASON_NOTIFICATION_KIND=autofix`.
 - FR-19 Guard rails: at most `vcs.autofix.max_attempts` (default 3) wake-ups
   per trigger kind per head SHA; after that the session is marked needing the
-  user and Auto-fix pauses for that PR/MR. Auto-fix never merges, never
-  force-pushes, and never resolves review threads on its own; the wake-up
-  prompt says so. It runs under the session's normal permission mode, so a
-  push still prompts unless the session is in a mode that allows it.
+  user and Auto-fix pauses for that PR/MR. Auto-fix never merges and never
+  force-pushes on its own; the wake-up prompt says so, and it tells the agent
+  to resolve the review threads it has addressed. It runs under the session's
+  normal permission mode, so a push still prompts unless the session is in a
+  mode that allows it.
 - FR-20 Lifecycle: when the PR/MR is merged or closed, the watcher stops,
   the binding stays (read-only) so `Open PR/MR` still works, and the status
   line says "PR #67 merged". Archiving or deleting the session stops the
