@@ -957,10 +957,10 @@ fn elapsed(since: chrono::DateTime<chrono::Utc>) -> String {
     format_duration_compact((chrono::Utc::now() - since).num_seconds())
 }
 
-/// The `Steps:` line of session `session_id`, when it has made any.
-fn steps_line(app: &App, session_id: &str) -> Option<String> {
+/// The number of steps session `session_id` has made, or `None` for none.
+fn steps(app: &App, session_id: &str) -> Option<u64> {
     let steps = app.event_bus.current_tool_calls(session_id);
-    (steps > 0).then(|| format!("Steps: {steps}"))
+    (steps > 0).then_some(steps)
 }
 
 /// A task status in words.
@@ -983,21 +983,165 @@ pub fn finished_hint(status: &TaskStatus) -> String {
     format!("({})", task_status_words(status))
 }
 
-/// A run's execution contract in words.
+/// A run's execution contract in words, for a `Contract` fact's value.
 fn contract_words(detached: bool, background: bool) -> &'static str {
     if detached {
-        "Contract: detached (fire and forget)"
+        "detached (fire and forget)"
     } else if background {
-        "Contract: background (bg)"
+        "background (bg)"
     } else {
-        "Contract: foreground (fg)"
+        "foreground (fg)"
     }
 }
 
-/// The status tooltip of `row`, one line per item: its name, agent type,
-/// status, model, elapsed time, steps, task counts, messages and a pending
-/// plan, as far as each applies to the row. Fields that do not apply are
-/// left out. Rows that are not agent rows have none.
+/// How a row's state line reads, so the window can colour it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TipTone {
+    /// Working right now: the cyan of the row's turning indicator.
+    Active,
+    /// Blocked on the user: the warning colour of the row's `!`.
+    Waiting,
+    /// Stopped or failed, and needing attention.
+    Alert,
+    /// Resting: idle, paused, finished or cancelled.
+    Resting,
+}
+
+/// One labelled fact in a row's tooltip, e.g. `Backend: Docker container`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TipField {
+    /// The fact's label, e.g. `Backend`.
+    pub label: &'static str,
+    /// Its value, e.g. `Docker container`.
+    pub value: String,
+}
+
+impl TipField {
+    /// A fact of `label` and `value`.
+    ///
+    /// # Arguments
+    ///
+    /// * `label` - the fact's label.
+    /// * `value` - what it says.
+    #[must_use]
+    pub fn new(label: &'static str, value: impl Into<String>) -> Self {
+        Self {
+            label,
+            value: value.into(),
+        }
+    }
+}
+
+/// A row's status tooltip: what the row is, what it is doing now, and the
+/// facts that apply to it.
+///
+/// It is one line of state rather than three. A row used to say its status,
+/// its activity and its attention separately, so a working session read
+/// `Status: running`, `Activity: Active` and `Running`; the state line says
+/// what those three were trying to say once, and a fact that only repeats
+/// the heading (an agent type equal to the name in it) is left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowTip {
+    /// What the row is, e.g. `Session Write the parser` or `Sub-agent
+    /// explore`.
+    pub heading: String,
+    /// What it is doing now, in a word or two: `running`, `waiting for you`.
+    pub state: String,
+    /// How the state line is coloured.
+    pub tone: TipTone,
+    /// The facts that apply to it, in reading order.
+    pub fields: Vec<TipField>,
+    /// What can be done with it, when that is worth saying: `Open to watch it
+    /// and message it`.
+    pub hint: Option<String>,
+}
+
+impl RowTip {
+    /// A tip of `heading`, doing `state`.
+    #[must_use]
+    fn new(heading: impl Into<String>, state: impl Into<String>, tone: TipTone) -> Self {
+        Self {
+            heading: heading.into(),
+            state: state.into(),
+            tone,
+            fields: Vec::new(),
+            hint: None,
+        }
+    }
+
+    /// The tip as plain lines - the heading, `Status: <state>`, `label:
+    /// value` for each fact, then the hint - as the request popup's head and
+    /// the row's accessible description read it.
+    #[must_use]
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::with_capacity(self.fields.len() + 3);
+        lines.push(self.heading.clone());
+        lines.push(format!("Status: {}", self.state));
+        lines.extend(
+            self.fields
+                .iter()
+                .map(|field| format!("{}: {}", field.label, field.value)),
+        );
+        if let Some(hint) = self.hint.as_deref() {
+            lines.push(hint.to_string());
+        }
+        lines
+    }
+}
+
+/// The status tooltip of `row`: what it is, what it is doing now and the
+/// facts that apply to it. Fields that do not apply are left out, and a fact
+/// that only repeats the heading is not stated twice. Rows that are not
+/// agent rows have none.
+///
+/// # Arguments
+///
+/// * `app` - for the live task, team and view state.
+/// * `row` - a row from [`build_rows`].
+///
+/// # Returns
+///
+/// The tip, or `None` for a row with no tooltip.
+#[must_use]
+pub fn tip(app: &App, row: &SidebarRow) -> Option<RowTip> {
+    match row {
+        SidebarRow::Session { id, title, .. } => Some(session_tip(app, id, title)),
+        SidebarRow::SubAgent { task_id, id, .. } => Some(subagent_tip(app, task_id, id)),
+        SidebarRow::FinishedSubAgent { task_id, .. } => Some(finished_tip(app, task_id)),
+        SidebarRow::TeamLeader {
+            session_id,
+            team_name,
+            state,
+            suspended,
+            ..
+        } => Some(leader_tip(app, session_id, team_name, *state, *suspended)),
+        SidebarRow::Teammate {
+            team_name,
+            agent_id,
+            name,
+            status,
+            waiting_for,
+            session_id,
+            ..
+        } => Some(teammate_tip(
+            app,
+            team_name,
+            agent_id,
+            name,
+            *status,
+            waiting_for,
+            session_id.is_none(),
+        )),
+        SidebarRow::ShellTask { task_id, .. } => Some(shell_tip(app, task_id)),
+        SidebarRow::NewSession
+        | SidebarRow::Spacer
+        | SidebarRow::Search
+        | SidebarRow::Header { .. } => None,
+    }
+}
+
+/// The plain lines of [`tip`], for a surface that draws text rather than the
+/// window's tooltip card.
 ///
 /// # Arguments
 ///
@@ -1009,98 +1153,81 @@ fn contract_words(detached: bool, background: bool) -> &'static str {
 /// The lines; empty for a row with no tooltip.
 #[must_use]
 pub fn tooltip(app: &App, row: &SidebarRow) -> Vec<String> {
-    let mut lines = kind_tooltip(app, row);
-    if !lines.is_empty() {
-        // The activity line follows the status line (or the name), in the
-        // words of the row's activity indicator.
-        let at = lines
-            .iter()
-            .position(|l| l.starts_with("Status: "))
-            .map_or(1, |i| i + 1)
-            .min(lines.len());
-        let active = is_active(app, row);
-        lines.insert(at, format!("Activity: {}", activity_label(active)));
-    }
-    lines
+    tip(app, row).map(|tip| tip.lines()).unwrap_or_default()
 }
 
-/// The lines of [`tooltip`] before the `Activity:` line goes in.
-fn kind_tooltip(app: &App, row: &SidebarRow) -> Vec<String> {
-    match row {
-        SidebarRow::Session { id, title, .. } => session_tooltip(app, id, title),
-        SidebarRow::SubAgent { task_id, id, .. } => subagent_tooltip(app, task_id, id),
-        SidebarRow::FinishedSubAgent { task_id, .. } => finished_tooltip(app, task_id),
-        SidebarRow::TeamLeader {
-            session_id,
-            team_name,
-            state,
-            suspended,
-            ..
-        } => leader_tooltip(app, session_id, team_name, *state, *suspended),
-        SidebarRow::Teammate {
-            team_name,
-            agent_id,
-            name,
-            status,
-            waiting_for,
-            session_id,
-            ..
-        } => teammate_tooltip(
-            app,
-            team_name,
-            agent_id,
-            name,
-            *status,
-            waiting_for,
-            session_id.is_none(),
-        ),
-        SidebarRow::ShellTask { task_id, .. } => shell_tooltip(app, task_id),
-        SidebarRow::NewSession
-        | SidebarRow::Spacer
-        | SidebarRow::Search
-        | SidebarRow::Header { .. } => Vec::new(),
+/// What session `id` is doing now, and how its state line reads. Waiting on
+/// the user outranks working, which outranks a halted or failed run, which
+/// outranks an unread background finish; a session that is none of those is
+/// idle.
+fn session_state(app: &App, id: &str, view: Option<&SessionView>) -> (&'static str, TipTone) {
+    if pending_for(app, id) {
+        return ("waiting for you", TipTone::Waiting);
     }
+    if view.is_some_and(|view| view.is_processing) {
+        return ("running", TipTone::Active);
+    }
+    if view.is_some_and(|view| view.agent_halted) {
+        return ("paused (halted; Run resumes it)", TipTone::Resting);
+    }
+    if view.is_some_and(|view| view.errored) {
+        return ("failed", TipTone::Alert);
+    }
+    if app.sidebar.unread.contains(id) {
+        return ("unread", TipTone::Resting);
+    }
+    ("idle", TipTone::Resting)
 }
 
-/// A principal session's lines.
-fn session_tooltip(app: &App, id: &str, title: &str) -> Vec<String> {
-    let mut lines = vec![format!("Session {title}")];
-    if let Some(view) = view_of(app, id) {
-        lines.push(format!("Agent type: {}", view.agent_name));
-        let status = if view.is_processing {
-            "running"
-        } else if view.agent_halted {
-            "paused (halted; Run resumes it)"
-        } else {
-            "idle"
-        };
-        lines.push(format!("Status: {status}"));
+/// A principal session's tip: its title, what it is doing, then its agent,
+/// model and step count.
+fn session_tip(app: &App, id: &str, title: &str) -> RowTip {
+    let view = view_of(app, id);
+    let (state, tone) = session_state(app, id, view);
+    let mut tip = RowTip::new(format!("Session {title}"), state, tone);
+    if let Some(view) = view {
+        tip.fields.push(TipField::new("Agent", &view.agent_name));
         if app.session.session_id.as_deref() == Some(id)
             && let Some(model) = app.active_model_ref_string()
         {
-            lines.push(format!("Model: {model}"));
+            tip.fields.push(TipField::new("Model", model));
         }
     }
-    lines.extend(steps_line(app, id));
-    lines
+    if let Some(steps) = steps(app, id) {
+        tip.fields.push(TipField::new("Steps", steps.to_string()));
+    }
+    tip
 }
 
-/// A running sub-agent's lines: what the Agents pane's columns showed.
-fn subagent_tooltip(app: &App, task_id: &str, session_id: &str) -> Vec<String> {
+/// A running sub-agent's tip: its agent's name, what it is doing, then the
+/// facts the Agents pane's columns showed.
+fn subagent_tip(app: &App, task_id: &str, session_id: &str) -> RowTip {
     let Some(task) = app.active_tasks.iter().find(|t| t.id == task_id) else {
-        return vec!["Sub-agent".to_string()];
+        return RowTip::new("Sub-agent", "running", TipTone::Active);
     };
-    let mut lines = vec![
-        format!("Sub-agent {}", task.agent_name),
-        format!("Agent type: {}", task.agent_name),
-        format!("Status: {}", task_status_words(&task.status)),
-    ];
+    let (state, tone) = if pending_for(app, session_id) {
+        ("waiting for you", TipTone::Waiting)
+    } else {
+        match task.status {
+            TaskStatus::Running => ("running", TipTone::Active),
+            TaskStatus::Suspended => ("paused", TipTone::Resting),
+            TaskStatus::Terminating => ("stopping", TipTone::Resting),
+            TaskStatus::Failed => ("failed", TipTone::Alert),
+            TaskStatus::TimedOut => ("timed out", TipTone::Alert),
+            TaskStatus::Cancelled => ("cancelled", TipTone::Resting),
+            TaskStatus::Completed => ("done", TipTone::Resting),
+        }
+    };
+    let mut tip = RowTip::new(format!("Sub-agent {}", task.agent_name), state, tone);
+    // `Sub-agent explore` already names the agent type, so it is not
+    // repeated as a fact.
     if app
         .custom_agent_defs
         .iter()
         .any(|def| def.agent_info.name == task.agent_name)
     {
-        lines.push("Custom agent (defined in your agents folder)".to_string());
+        tip.fields
+            .push(TipField::new("Defined in", "your agents folder"));
     }
     if app
         .session
@@ -1108,76 +1235,97 @@ fn subagent_tooltip(app: &App, task_id: &str, session_id: &str) -> Vec<String> {
         .iter()
         .any(|m| m.session_id.as_deref() == Some(session_id))
     {
-        lines.push("Runs a teammate's session".to_string());
+        tip.fields
+            .push(TipField::new("Runs", "a teammate's session"));
     }
     if task.waiter_count > 0 {
-        lines.push(format!("Waiters: {}", task.waiter_count));
+        tip.fields
+            .push(TipField::new("Waiters", task.waiter_count.to_string()));
     }
-    lines.push(contract_words(task.detached, task.background).to_string());
-    lines.push(format!("Elapsed: {}", elapsed(task.created_at)));
-    lines.extend(steps_line(app, session_id));
-    lines.push(format!(
-        "Task: {}",
-        task.task_prompt.lines().next().unwrap_or_default()
+    tip.fields.push(TipField::new(
+        "Contract",
+        contract_words(task.detached, task.background),
     ));
-    lines
-}
-
-/// A finished sub-agent's lines.
-fn finished_tooltip(app: &App, task_id: &str) -> Vec<String> {
-    let Some(done) = app.agents_history.iter().find(|t| t.id == task_id) else {
-        return vec!["Finished sub-agent".to_string()];
-    };
-    let mut lines = vec![
-        format!("Sub-agent {}", done.agent_name),
-        format!("Agent type: {}", done.agent_name),
-        format!("Status: {}", task_status_words(&done.status)),
-        contract_words(done.detached, done.background).to_string(),
-        format!(
-            "Ran for: {}",
-            format_duration_compact(i64::try_from(done.duration_secs()).unwrap_or(i64::MAX))
-        ),
-    ];
-    if let Some(note) = done.durable_copy_absence() {
-        lines.push(note.to_string());
+    tip.fields
+        .push(TipField::new("Elapsed", elapsed(task.created_at)));
+    if let Some(steps) = steps(app, session_id) {
+        tip.fields.push(TipField::new("Steps", steps.to_string()));
     }
-    lines.push("Open to read its output".to_string());
-    lines
+    tip.fields.push(TipField::new(
+        "Task",
+        task.task_prompt.lines().next().unwrap_or_default(),
+    ));
+    tip
 }
 
-/// A leader's lines.
-fn leader_tooltip(
+/// A finished sub-agent's tip.
+fn finished_tip(app: &App, task_id: &str) -> RowTip {
+    let Some(done) = app.agents_history.iter().find(|t| t.id == task_id) else {
+        return RowTip::new("Finished sub-agent", "finished", TipTone::Resting);
+    };
+    let tone = if matches!(done.status, TaskStatus::Failed | TaskStatus::TimedOut) {
+        TipTone::Alert
+    } else {
+        TipTone::Resting
+    };
+    let mut tip = RowTip::new(
+        format!("Sub-agent {}", done.agent_name),
+        task_status_words(&done.status),
+        tone,
+    );
+    tip.fields.push(TipField::new(
+        "Contract",
+        contract_words(done.detached, done.background),
+    ));
+    tip.fields.push(TipField::new(
+        "Ran for",
+        format_duration_compact(i64::try_from(done.duration_secs()).unwrap_or(i64::MAX)),
+    ));
+    if let Some(note) = done.durable_copy_absence() {
+        tip.fields.push(TipField::new("Report", note));
+    }
+    tip.hint = Some("Open to read its output".to_string());
+    tip
+}
+
+/// A leader's tip.
+fn leader_tip(
     app: &App,
     session_id: &str,
     team_name: &str,
     state: LeaderState,
     suspended: bool,
-) -> Vec<String> {
+) -> RowTip {
     let leader = leader_of(app, session_id);
-    let mut lines = vec![leader_label(team_name)];
-    if let Some(agent) = leader.and_then(|l| l.agent_name.as_deref()) {
-        lines.push(format!("Agent type: {agent}"));
-    }
-    let status = match (state, suspended) {
-        (LeaderState::Running, true) => "paused",
-        (LeaderState::Running, false) => "running",
-        (LeaderState::Crashed, _) => "stopped (its team is still active)",
-        (LeaderState::Done, _) => "done",
+    let (word, tone) = match (state, suspended) {
+        (LeaderState::Running, true) => ("paused", TipTone::Resting),
+        (LeaderState::Running, false) => ("running", TipTone::Active),
+        (LeaderState::Crashed, _) => ("stopped, team still active", TipTone::Alert),
+        (LeaderState::Done, _) => ("done", TipTone::Resting),
     };
-    lines.push(format!("Status: {status}"));
+    let mut tip = RowTip::new(leader_label(team_name), word, tone);
+    if let Some(agent) = leader.and_then(|l| l.agent_name.as_deref()) {
+        tip.fields.push(TipField::new("Agent", agent));
+    }
     if let Some(leader) = leader.filter(|l| l.team_active) {
-        lines.push(format!("Teammates: {}", leader.teammates.len()));
+        tip.fields.push(TipField::new(
+            "Teammates",
+            leader.teammates.len().to_string(),
+        ));
     }
     if let Some(task) = task_of(app, session_id) {
-        lines.push(format!("Elapsed: {}", elapsed(task.created_at)));
+        tip.fields
+            .push(TipField::new("Elapsed", elapsed(task.created_at)));
     }
-    lines.extend(steps_line(app, session_id));
-    lines.push("Open to watch it and message it".to_string());
-    lines
+    if let Some(steps) = steps(app, session_id) {
+        tip.fields.push(TipField::new("Steps", steps.to_string()));
+    }
+    tip.hint = Some("Open to watch it and message it".to_string());
+    tip
 }
 
-/// A teammate's lines.
-fn teammate_tooltip(
+/// A teammate's tip.
+fn teammate_tip(
     app: &App,
     team_name: &str,
     agent_id: &str,
@@ -1185,7 +1333,7 @@ fn teammate_tooltip(
     status: MemberStatus,
     waiting_for: &[String],
     unstarted: bool,
-) -> Vec<String> {
+) -> RowTip {
     let mate = app
         .sidebar
         .leaders
@@ -1193,33 +1341,45 @@ fn teammate_tooltip(
         .filter(|l| l.team_name == team_name)
         .flat_map(|l| l.teammates.iter())
         .find(|m| m.agent_id == agent_id);
-    let mut lines = vec![format!("Teammate {name}")];
+    let mut tip = RowTip::new(
+        format!("Teammate {name}"),
+        status.display_label(),
+        teammate_tone(status),
+    );
     if let Some(mate) = mate {
-        lines.push(format!("Agent type: {}", mate.agent_type));
+        tip.fields.push(TipField::new("Agent", &mate.agent_type));
     }
-    lines.push(if status == MemberStatus::Blocked {
-        "Blocked: waiting for the subtasks it depends on to finish".to_string()
-    } else {
-        format!("Status: {}", status.display_label())
-    });
+    if status == MemberStatus::Blocked {
+        tip.fields.push(TipField::new(
+            "Blocked",
+            "waiting for the subtasks it depends on to finish",
+        ));
+    }
     if !waiting_for.is_empty() {
-        lines.push(format!("Waiting for: {}", waiting_for.join(", ")));
+        tip.fields
+            .push(TipField::new("Waiting for", waiting_for.join(", ")));
     }
     if status == MemberStatus::PlanPending {
-        lines.push("Plan awaiting approval (right-click to approve or reject)".to_string());
+        tip.fields.push(TipField::new(
+            "Plan",
+            "awaiting approval (right-click to approve or reject)",
+        ));
     }
     if let Some(mate) = mate {
-        lines.push(format!(
-            "Model: {}",
-            mate.model.as_deref().unwrap_or("(inherited)")
+        tip.fields.push(TipField::new(
+            "Model",
+            mate.model.as_deref().unwrap_or("(inherited)"),
         ));
-        lines.push(format!("Elapsed: {}", elapsed(mate.created_at)));
-        if let Some(sid) = mate.session_id.as_deref() {
-            lines.extend(steps_line(app, sid));
+        tip.fields
+            .push(TipField::new("Elapsed", elapsed(mate.created_at)));
+        if let Some(sid) = mate.session_id.as_deref()
+            && let Some(steps) = steps(app, sid)
+        {
+            tip.fields.push(TipField::new("Steps", steps.to_string()));
         }
-        lines.push(format!(
-            "Tasks: {} claimed, {} done",
-            mate.claimed, mate.done
+        tip.fields.push(TipField::new(
+            "Tasks",
+            format!("{} claimed, {} done", mate.claimed, mate.done),
         ));
     }
     if let Some((sent, received)) = app
@@ -1227,34 +1387,65 @@ fn teammate_tooltip(
         .team_message_counts
         .get(&(team_name.to_string(), agent_id.to_string()))
     {
-        lines.push(format!("Messages: {sent} sent, {received} received"));
+        tip.fields.push(TipField::new(
+            "Messages",
+            format!("{sent} sent, {received} received"),
+        ));
     }
-    lines.push(if unstarted {
+    tip.hint = Some(if unstarted {
         "Not started yet, so it cannot be opened; it starts when it is unblocked".to_string()
     } else {
         "Open to watch it and message it".to_string()
     });
-    lines
+    tip
 }
 
-/// A background shell task's lines: they open with `Background shell
-/// task`, so it is never mistaken for an agent.
-fn shell_tooltip(app: &App, task_id: &str) -> Vec<String> {
-    let mut lines = vec!["Background shell task".to_string()];
+/// How a teammate in `status` reads on its state line: the tone, with the
+/// word taken from [`MemberStatus::display_label`], which FR-033 makes the
+/// single mapping from a status to the words for it.
+fn teammate_tone(status: MemberStatus) -> TipTone {
+    match status {
+        MemberStatus::Working => TipTone::Active,
+        MemberStatus::PlanPending | MemberStatus::Blocked => TipTone::Waiting,
+        MemberStatus::Failed => TipTone::Alert,
+        MemberStatus::Spawning
+        | MemberStatus::Idle
+        | MemberStatus::Suspended
+        | MemberStatus::ShuttingDown
+        | MemberStatus::Stopped => TipTone::Resting,
+    }
+}
+
+/// A background shell task's tip: its command heads it, so it is never
+/// mistaken for an agent.
+fn shell_tip(app: &App, task_id: &str) -> RowTip {
     let Some(task) = app.bg_tasks.iter().find(|t| t.id == task_id) else {
-        return lines;
+        return RowTip::new("Background shell task", "running", TipTone::Active);
     };
-    lines.push(format!("Command: {}", task.command));
-    lines.push(format!("Status: {}", task.status));
+    let (state, tone) = match task.status.as_str() {
+        "running" => ("running", TipTone::Active),
+        "failed" => ("failed", TipTone::Alert),
+        "cancelled" => ("cancelled", TipTone::Resting),
+        _ => ("done", TipTone::Resting),
+    };
+    let mut tip = RowTip::new(
+        format!(
+            "Background shell task: {}",
+            task.command.lines().next().unwrap_or_default()
+        ),
+        state,
+        tone,
+    );
     let end = task.completed_at.unwrap_or_else(chrono::Utc::now);
-    lines.push(format!(
-        "Elapsed: {}",
-        format_duration_compact((end - task.created_at).num_seconds())
+    tip.fields.push(TipField::new(
+        "Elapsed",
+        format_duration_compact((end - task.created_at).num_seconds()),
     ));
     if let Some(code) = task.exit_code {
-        lines.push(format!("Exit code: {code}"));
+        tip.fields
+            .push(TipField::new("Exit code", code.to_string()));
     }
-    lines
+    tip
 }
 
 /// Whether a permission request or a question is pending for session `id`.
@@ -1367,8 +1558,7 @@ pub fn is_active(app: &App, row: &SidebarRow) -> bool {
     }
 }
 
-/// The accessible name of a row's activity indicator, and the word its
-/// tooltip's `Activity:` line uses.
+/// The accessible name of a row's activity indicator.
 #[must_use]
 pub const fn activity_label(active: bool) -> &'static str {
     if active { "Active" } else { "Idle" }

@@ -2,7 +2,7 @@
 //! (`agent_rows::is_active`): its loop is working right now (a turn in
 //! flight, a running shell process), as opposed to waiting on the user,
 //! blocked, paused, idle, finished or crashed. The row's activity indicator
-//! and its tooltip's status line follow it.
+//! and the state line of its tooltip follow it.
 //!
 //! Teams are written under the git-ignored
 //! `target/temp/test_agent_row_activity/` tree only.
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use codemason_agent::permission::PermissionRequest;
 use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 use codemason_agent::team::{MemberStatus, TeamMember, TeamStore};
-use codemason_app_core::agent_rows::{activity_label, awaits_user, is_active, tooltip};
+use codemason_app_core::agent_rows::{TipTone, activity_label, awaits_user, is_active, tip};
 use codemason_app_core::app::{App, BgTaskView, CompletedTaskRow};
 use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows, refresh_if_dirty};
 use codemason_storage::SessionKind;
@@ -90,11 +90,36 @@ fn row(rows: &[SidebarRow], pick: impl Fn(&SidebarRow) -> bool) -> SidebarRow {
     rows.iter().find(|r| pick(r)).cloned().expect("row listed")
 }
 
-/// Whether the row's tooltip agrees with `active`.
+/// Whether the row's tooltip agrees with `active`: its one state line says
+/// the agent is working exactly when it is. The state word differs per row
+/// kind (`running`, `working`, `blocked`, ...), so it is the tone that has to
+/// agree; the words are checked per kind in `test_agent_row_actions`.
 fn tooltip_agrees(app: &App, row: &SidebarRow, active: bool) {
-    let lines = tooltip(app, row);
-    let want = format!("Activity: {}", activity_label(active));
-    assert!(lines.contains(&want), "{want} in {lines:?}");
+    let tip = tip(app, row).expect("an agent row has a tooltip");
+    let want = if active {
+        TipTone::Active
+    } else {
+        TipTone::Resting
+    };
+    if active {
+        assert_eq!(tip.tone, want, "{} in {tip:?}", tip.state);
+    } else {
+        assert_ne!(
+            tip.tone,
+            TipTone::Active,
+            "not reported as working: {} in {tip:?}",
+            tip.state
+        );
+    }
+    // The indicator's word and the tooltip's state line agree, so a row's
+    // arrow and its tooltip never tell two stories.
+    assert_eq!(
+        tip.tone == TipTone::Active,
+        activity_label(active) == "Active",
+        "{} against {} in {tip:?}",
+        tip.state,
+        activity_label(active)
+    );
 }
 
 #[tokio::test]

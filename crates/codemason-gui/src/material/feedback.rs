@@ -1,5 +1,5 @@
 //! Material Design 3 feedback components: slider, linear and circular
-//! progress indicators, plain tooltip and snackbar.
+//! progress indicators, plain and card tooltips and snackbar.
 //!
 //! - [`slider`] edits a value in a range by dragging, clicking the track, or
 //!   the arrow keys while focused.
@@ -12,11 +12,13 @@
 //!   segment per part, on the progress indicator's track; [`swatch`] is the
 //!   matching legend square.
 //! - [`plain_tooltip`] shows a short `inverse_surface` label under a
-//!   hovered widget.
+//!   hovered widget; [`card_tooltip`] shows a heading, a coloured state line
+//!   and labelled facts, for a widget with more to say than one line.
 //! - [`snackbar`] shows a message with an optional action at the bottom
 //!   centre of the window.
 //!
-//! Dependencies: `egui`, and this crate's palette and metrics.
+//! Dependencies: `egui`, `codemason-app-core` (the tip a card tooltip draws)
+//! and this crate's palette and metrics.
 
 use std::ops::RangeInclusive;
 use std::time::Duration;
@@ -29,6 +31,7 @@ use egui::{
 use super::{HOVER_OPACITY, content_colour, label_large, paint_focus_ring};
 use crate::metrics::{radius, text_size};
 use crate::palette::{Palette, rgb};
+use codemason_app_core::agent_rows::{RowTip, TipTone};
 
 /// Height of the slider's touch area, in points.
 pub const SLIDER_HEIGHT: f32 = 44.0;
@@ -389,6 +392,140 @@ pub fn plain_tooltip(response: Response, palette: &Palette, text: &str) -> Respo
             });
     }
     response
+}
+
+/// The colour a [`TipTone`] state line is drawn in: a working agent's cyan
+/// (`palette.info`, as its turning indicator), a blocked one's warning, a
+/// failed one's error, and a resting one's `on_surface_variant`.
+///
+/// # Arguments
+///
+/// * `tone` - how the state reads.
+/// * `palette` - the colours.
+///
+/// # Returns
+///
+/// The state line's colour.
+#[must_use]
+pub fn tip_tone_colour(tone: TipTone, palette: &Palette) -> egui::Color32 {
+    match tone {
+        TipTone::Active => palette.info,
+        TipTone::Waiting => palette.warning,
+        TipTone::Alert => palette.error,
+        TipTone::Resting => rgb(palette.m3.on_surface_variant),
+    }
+}
+
+/// Diameter of the dot before a tooltip card's state line, in points.
+const TIP_DOT: f32 = 6.0;
+
+/// Show `tip` as a tooltip card beside `response` while it is hovered, its
+/// top-left corner at the point the pointer meets the widget.
+///
+/// The card is the plain tooltip's `inverse_surface` surface (extra-small
+/// corners, 8 by 6 points of padding) with a hierarchy a list of `Label:
+/// value` lines cannot give: the heading in `inverse_on_surface`, the state
+/// line under it preceded by a dot in its own tone, then one row per fact with
+/// its label in `inverse_primary` and its value in `inverse_on_surface`. Long
+/// values wrap within the style's tooltip width.
+///
+/// The state word itself stays in `inverse_on_surface` rather than taking its
+/// tone colour: only `inverse_on_surface` and `inverse_primary` are checked
+/// against `inverse_surface` for contrast ([`M3Roles::contrast_failures`]), so
+/// the tone is carried by the dot, which repeats what the word already says.
+///
+/// The caller owns when the tooltip is shown and where its corner goes.
+/// egui's own tooltip machinery anchors a tooltip to its widget's bottom-left
+/// corner, which a widget filling the width of a pane puts at the pane's own
+/// left edge; anchoring at the pointer needs the pointer, so
+/// [`card_tooltip`] takes the anchor the caller measured.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `tip` - what the card says.
+/// * `anchor` - where the card's top-left corner goes; the window's edge
+///   moves it back into view.
+/// * `palette` - the colours.
+///
+/// # Returns
+///
+/// The card's rectangle.
+pub fn card_tooltip(
+    ctx: &egui::Context,
+    tip: &RowTip,
+    anchor: egui::Pos2,
+    palette: &Palette,
+) -> Rect {
+    let m3 = &palette.m3;
+    let content = rgb(m3.inverse_on_surface);
+    let labels = rgb(m3.inverse_primary);
+    let shown = Area::new(Id::unique("material_tooltip_card"))
+        .order(Order::Tooltip)
+        .fixed_pos(anchor)
+        .constrain(true)
+        .interactable(false)
+        .show(ctx, |ui| {
+            ui.set_max_width(ui.spacing().tooltip_width);
+            Frame::new()
+                .fill(rgb(m3.inverse_surface))
+                .corner_radius(CornerRadius::same(radius::XS))
+                .inner_margin(Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(
+                        egui::RichText::new(&tip.heading)
+                            .size(text_size::BODY)
+                            .strong()
+                            .color(content),
+                    );
+                    ui.horizontal(|ui| {
+                        let (dot, _) = ui.allocate_exact_size(Vec2::splat(TIP_DOT), Sense::hover());
+                        ui.painter().circle_filled(
+                            dot.center(),
+                            TIP_DOT / 2.0,
+                            tip_tone_colour(tip.tone, palette),
+                        );
+                        ui.label(
+                            egui::RichText::new(&tip.state)
+                                .size(text_size::SMALL)
+                                .color(content),
+                        );
+                    });
+                    if tip.fields.is_empty() && tip.hint.is_none() {
+                        return;
+                    }
+                    ui.add_space(2.0);
+                    egui::Grid::new("material_tooltip_card_fields")
+                        .num_columns(2)
+                        .spacing([8.0, 2.0])
+                        .show(ui, |ui| {
+                            for field in &tip.fields {
+                                ui.label(
+                                    egui::RichText::new(field.label)
+                                        .size(text_size::SMALL)
+                                        .color(labels),
+                                );
+                                ui.label(
+                                    egui::RichText::new(&field.value)
+                                        .size(text_size::SMALL)
+                                        .color(content),
+                                );
+                                ui.end_row();
+                            }
+                        });
+                    if let Some(hint) = tip.hint.as_deref() {
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new(hint)
+                                .size(text_size::SMALL)
+                                .italics()
+                                .color(labels),
+                        );
+                    }
+                });
+        });
+    shown.response.rect
 }
 
 /// Show a snackbar at the bottom centre of the window.

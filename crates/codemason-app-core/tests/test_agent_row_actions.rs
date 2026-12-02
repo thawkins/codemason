@@ -477,9 +477,11 @@ async fn test_agent_row_actions_shell_task_row_is_not_an_agent() {
     };
     assert_eq!(shell_label(command), "shell: cargo build --release");
     let lines = tooltip(&app, &rows[at]);
+    // The command heads the tip, so a shell task is never mistaken for an
+    // agent; its status is the one-line state under the heading.
     assert_eq!(
         lines.first().map(String::as_str),
-        Some("Background shell task")
+        Some("Background shell task: cargo build --release")
     );
     assert!(lines.iter().any(|l| l == "Status: running"), "{lines:?}");
     assert!(!lines.iter().any(|l| l.starts_with("Exit code")));
@@ -689,7 +691,7 @@ fn plan_menu(test: &str) -> (App, PathBuf) {
     assert!(
         lines
             .iter()
-            .any(|l| l.starts_with("Plan awaiting approval")),
+            .any(|l| l == "Plan: awaiting approval (right-click to approve or reject)"),
         "{lines:?}"
     );
     (app, dir)
@@ -772,11 +774,14 @@ async fn test_agent_row_actions_tooltips_per_row_kind() {
 
     let session = &rows[row_at(&rows, |r| matches!(r, SidebarRow::Session { .. }))];
     let lines = tooltip(&app, session);
-    assert!(
-        lines.iter().any(|l| l == "Agent type: general"),
-        "{lines:?}"
-    );
+    assert!(lines.iter().any(|l| l == "Agent: general"), "{lines:?}");
     assert!(lines.iter().any(|l| l == "Status: running"), "{lines:?}");
+    // The state line says what three lines used to: there is no separate
+    // `Activity:` line repeating the status in other words.
+    assert!(
+        !lines.iter().any(|l| l.starts_with("Activity:")),
+        "one line of state, not two: {lines:?}"
+    );
 
     let sub_row = &rows[row_at(&rows, |r| matches!(r, SidebarRow::SubAgent { .. }))];
     let lines = tooltip(&app, sub_row);
@@ -790,12 +795,18 @@ async fn test_agent_row_actions_tooltips_per_row_kind() {
         assert!(lines.iter().any(|l| l == want), "{want} in {lines:?}");
     }
     assert!(lines.iter().any(|l| l.starts_with("Elapsed: ")));
+    // `Sub-agent explore` already names the agent type, so it is not
+    // repeated as a fact.
+    assert!(
+        !lines.iter().any(|l| l.starts_with("Agent:")),
+        "the heading already names the agent: {lines:?}"
+    );
 
     let lead = &rows[row_at(&rows, |r| matches!(r, SidebarRow::TeamLeader { .. }))];
     let lines = tooltip(&app, lead);
     for want in [
         "team-leader: alpha",
-        "Agent type: team-leader",
+        "Agent: team-leader",
         "Status: running",
         "Teammates: 1",
     ] {
@@ -806,7 +817,8 @@ async fn test_agent_row_actions_tooltips_per_row_kind() {
     let lines = tooltip(&app, mate);
     for want in [
         "Teammate rev",
-        "Agent type: reviewer",
+        "Agent: reviewer",
+        "Status: blocked",
         "Blocked: waiting for the subtasks it depends on to finish",
         "Model: (inherited)",
         "Tasks: 0 claimed, 0 done",
