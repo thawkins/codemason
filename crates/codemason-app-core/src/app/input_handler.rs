@@ -420,10 +420,15 @@ impl App {
             // dead mid-run, or its `Enter`/`Esc` answer swallowed by the
             // banner's dismissal.
             let is_confirm = self.row_action_confirm_open();
+            // The `Rename session` dialog is the same case: it owns the
+            // keyboard and answers `Enter` (save) and `Esc` (cancel), and a
+            // run finishing while it is open must not turn its first answer
+            // into a banner dismissal.
+            let is_rename = self.sidebar.rename.is_some();
             // The always-on quit keys (Ctrl+C/Ctrl+D) also fall through, so
             // quitting works identically while the cost banner is showing
             // (LOW-6).
-            if !is_plain_char && !is_confirm && !input::is_global_quit_key(key) {
+            if !is_plain_char && !is_confirm && !is_rename && !input::is_global_quit_key(key) {
                 return KeyRoute::Handled;
             }
         }

@@ -133,6 +133,7 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::Properties => row(Surface::Dialog, open_properties),
         ActiveDialog::SessionMenu => row(Surface::Menu, open_session_menu),
         ActiveDialog::NewSession => row(Surface::Dialog, open_new_session),
+        ActiveDialog::Rename => row(Surface::Dialog, open_rename),
         ActiveDialog::RowAction => row(Surface::Dialog, open_row_action),
         ActiveDialog::MemoryDelete => row(Surface::Dialog, open_memory_delete),
         ActiveDialog::MemoryClear => row(Surface::Dialog, open_memory_clear),
@@ -175,6 +176,7 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::Properties,
     ActiveDialog::SessionMenu,
     ActiveDialog::NewSession,
+    ActiveDialog::Rename,
     ActiveDialog::RowAction,
     ActiveDialog::MemoryDelete,
     ActiveDialog::MemoryClear,
@@ -568,6 +570,23 @@ fn open_new_session(app: &mut App) -> String {
         .as_ref()
         .map(codemason_app_core::new_session_dialog::NewSessionDialog::title)
         .expect("the dialog is open")
+}
+
+/// The `Rename session` dialog, opened for a session it lists.
+fn open_rename(app: &mut App) -> String {
+    app.storage
+        .create_session_with(
+            "s-rename",
+            "/nonexistent/sweep",
+            None,
+            codemason_storage::SessionKind::Interactive,
+        )
+        .expect("session");
+    app.storage
+        .update_session("s-rename", "Old title")
+        .expect("title");
+    codemason_app_core::rename_dialog::open(app, "s-rename").expect("open");
+    codemason_gui::dialogs::rename::rename_title().to_string()
 }
 
 /// The sidebar's session menu.

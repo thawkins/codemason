@@ -37,6 +37,7 @@ pub mod open_in;
 pub mod palette;
 pub mod permission_preview;
 pub mod project_properties;
+pub mod rename_dialog;
 pub mod research_adapter;
 pub mod research_progress;
 pub mod session_menu;

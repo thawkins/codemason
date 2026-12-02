@@ -320,6 +320,7 @@ fn server_url_prompt(
                 true,
                 prompt.error.as_deref(),
                 prompt.error.is_some(),
+                None,
             );
             ui.add_space(crate::metrics::space::MD);
             dialog_actions(ui, |ui| {

@@ -32,7 +32,7 @@ use codemason_app_core::project_properties::{Choice, Field};
 
 use super::{material_actions, material_hint, material_modal, plain, send_key};
 use crate::material::list::list_item;
-use crate::material::text_field::outlined_value;
+use crate::material::text_field::{ValueCursor, outlined_value};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -146,6 +146,12 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     chosen(&dialog.models, dialog.model),
                 ),
             ] {
+                // Only the description is typed into; the two choice fields
+                // hold no caret of their own, so they draw none.
+                let cursor = (field == Field::Description).then_some(ValueCursor {
+                    cursor: dialog.caret,
+                    selection: None,
+                });
                 outlined_value(
                     ui,
                     &palette,
@@ -154,6 +160,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     dialog.focus == field,
                     None,
                     false,
+                    cursor,
                 );
                 ui.add_space(space::LG);
             }

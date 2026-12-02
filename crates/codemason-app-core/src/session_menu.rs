@@ -62,7 +62,7 @@ pub enum MenuAction {
     TogglePin,
     /// Mark the session unread, or read again (same as `u`).
     ToggleUnread,
-    /// Focus the session and prefill `/session rename` (same as `F2`).
+    /// Open the `Rename session` dialog (same as `F2`).
     Rename,
     /// Copy the transcript into a new session (same as `f`).
     Fork,
@@ -925,10 +925,7 @@ fn dispatch_session(app: &mut App, session_id: &str, action: MenuAction) -> Resu
             .map(|message| app.status = format!("autofix: {message}")),
         MenuAction::TogglePin => app.toggle_session_pin(session_id),
         MenuAction::ToggleUnread => app.toggle_session_unread(session_id),
-        MenuAction::Rename => {
-            crate::sessions_sidebar_state::begin_rename(app, session_id);
-            Ok(())
-        }
+        MenuAction::Rename => crate::rename_dialog::open(app, session_id),
         MenuAction::Fork => app.fork_session_by_id(session_id),
         MenuAction::Archive => app.archive_session_by_id(session_id),
         MenuAction::Delete => app.request_delete_session(session_id),

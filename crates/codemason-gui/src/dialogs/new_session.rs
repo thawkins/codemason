@@ -29,7 +29,7 @@ use codemason_app_core::input_event::Key;
 use codemason_app_core::new_session_dialog::Field;
 
 use super::{material_actions, material_hint, material_modal, plain};
-use crate::material::text_field::outlined_value;
+use crate::material::text_field::{ValueCursor, outlined_value};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -133,6 +133,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 dialog.focus == Field::Name,
                 None,
                 false,
+                Some(ValueCursor::of(&dialog.name)),
             );
             if let Some(branch) = &dialog.branch {
                 ui.add_space(space::SM);
@@ -144,6 +145,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     dialog.focus == Field::Branch,
                     None,
                     false,
+                    Some(ValueCursor::of(branch)),
                 );
             }
             if let Some(error) = dialog.error.as_deref() {

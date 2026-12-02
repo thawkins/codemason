@@ -35,7 +35,7 @@ use super::{
 };
 use crate::material::chip::{ChipKind, chip};
 use crate::material::list::list_item;
-use crate::material::text_field::outlined_value;
+use crate::material::text_field::{ValueCursor, outlined_value};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -181,6 +181,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 state.active_field == goal_field,
                 None,
                 false,
+                state.field_ref(goal_field).map(ValueCursor::of),
             );
             ui.add_space(space::MD);
             for pair in TEXT_FIELDS[1..].chunks(2) {
@@ -194,6 +195,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                             state.active_field == *field,
                             None,
                             false,
+                            state.field_ref(*field).map(ValueCursor::of),
                         );
                     }
                 });
