@@ -148,7 +148,7 @@ pub fn list_item_with<R>(
         supporting,
         trailing,
         selected,
-        ListColors::normal(palette),
+        ListColors::for_state(palette, selected),
         slot,
     )
 }
@@ -187,7 +187,13 @@ impl ListColors {
         }
     }
 
-    /// The same colours with a selected item's headline: `on_secondary_container`.
+    /// A selected item's colours: `on_secondary_container` for both the
+    /// headline and the supporting line, on `secondary_container`.
+    ///
+    /// Both lines take `on_secondary_container`, as
+    /// [`supporting_role`] gives it, rather than keeping `on_surface_variant`:
+    /// that role is checked against the `surface` roles, and on
+    /// `secondary_container` it falls below AA in several themes.
     ///
     /// # Arguments
     ///
@@ -200,7 +206,30 @@ impl ListColors {
     pub fn selected(palette: &Palette) -> Self {
         Self {
             content: rgb(palette.m3.on_secondary_container),
-            ..Self::normal(palette)
+            variant: rgb(palette.m3.on_secondary_container),
+            selected_fill: Some(rgb(palette.m3.secondary_container)),
+        }
+    }
+
+    /// The colours of an item on the window's own surfaces, selected or not.
+    ///
+    /// This is what [`list_item`] and [`list_item_with`] draw with, so a
+    /// selected row takes its own ink rather than the ordinary one.
+    ///
+    /// # Arguments
+    ///
+    /// * `palette` - the colours.
+    /// * `selected` - whether the item is the selected one.
+    ///
+    /// # Returns
+    ///
+    /// [`Self::selected`] for the selected row, [`Self::normal`] otherwise.
+    #[must_use]
+    pub fn for_state(palette: &Palette, selected: bool) -> Self {
+        if selected {
+            Self::selected(palette)
+        } else {
+            Self::normal(palette)
         }
     }
 }

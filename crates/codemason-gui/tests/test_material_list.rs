@@ -5,11 +5,120 @@
 mod support_material;
 
 use codemason_gui::material::list::{
-    DENSE_HEIGHT, Disclosure, ONE_LINE_HEIGHT, TWO_LINE_HEIGHT, dense_item, dense_item_option,
-    dense_link, list_item,
+    DENSE_HEIGHT, Disclosure, ListColors, ONE_LINE_HEIGHT, TWO_LINE_HEIGHT, dense_item,
+    dense_item_option, dense_link, list_item, list_item_inked,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
+
+/// The painted text shapes of the last frame, as `(text, colour)`.
+fn painted_texts(output: &egui::FullOutput) -> Vec<(String, egui::Color32)> {
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some((text.galley.job.text.clone(), text.fallback_color)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The colour the last frame painted `text` in.
+fn painted_colour(output: &egui::FullOutput, text: &str) -> egui::Color32 {
+    painted_texts(output)
+        .into_iter()
+        .find(|(painted, _)| painted == text)
+        .unwrap_or_else(|| panic!("{text} was not painted"))
+        .1
+}
+
+#[test]
+fn test_material_list_item_selected_row_takes_the_on_secondary_container_ink() {
+    // A selected row sits on `secondary_container`, so both its lines take
+    // `on_secondary_container`: `on_surface` and `on_surface_variant` are only
+    // checked against the `surface` roles and fall below AA on that fill in
+    // several themes. The ordinary row keeps them.
+    let palette = support_material::palette();
+    let harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 200.0))
+        .build_ui(move |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            list_item(ui, &palette, "glm-5.2", Some("plain"), Some("1M"), false);
+            list_item(ui, &palette, "GPT-4o", Some("picked"), Some("2M"), true);
+        });
+    let selected_ink = codemason_gui::palette::rgb(palette.m3.on_secondary_container);
+    let plain_ink = codemason_gui::palette::rgb(palette.m3.on_surface);
+    let plain_variant = codemason_gui::palette::rgb(palette.m3.on_surface_variant);
+    // The selected row's headline, second line and trailing text.
+    for text in ["GPT-4o", "picked", "2M"] {
+        assert_eq!(
+            painted_colour(harness.output(), text),
+            selected_ink,
+            "a selected row's {text} takes on_secondary_container"
+        );
+    }
+    // The ordinary row keeps the roles an item on the surface takes.
+    assert_eq!(painted_colour(harness.output(), "glm-5.2"), plain_ink);
+    for text in ["plain", "1M"] {
+        assert_eq!(painted_colour(harness.output(), text), plain_variant);
+    }
+}
+
+#[test]
+fn test_material_list_colors_for_state_follows_the_selection() {
+    let palette = support_material::palette();
+    let plain = ListColors::for_state(&palette, false);
+    assert_eq!(
+        plain.content,
+        codemason_gui::palette::rgb(palette.m3.on_surface)
+    );
+    assert_eq!(
+        plain.variant,
+        codemason_gui::palette::rgb(palette.m3.on_surface_variant)
+    );
+    let picked = ListColors::for_state(&palette, true);
+    let expected = codemason_gui::palette::rgb(palette.m3.on_secondary_container);
+    assert_eq!(picked.content, expected);
+    assert_eq!(
+        picked.variant, expected,
+        "the second line takes the same ink as the headline on a selected row"
+    );
+    assert_eq!(
+        picked.selected_fill,
+        Some(codemason_gui::palette::rgb(palette.m3.secondary_container))
+    );
+}
+
+#[test]
+fn test_material_list_inked_item_paints_the_ink_it_is_given() {
+    // A list item on a surface whose fill is not one of the `surface` roles - a
+    // tooltip card's `inverse_surface` - is drawn in the caller's ink instead.
+    let palette = support_material::palette();
+    let ink = ListColors {
+        content: egui::Color32::from_rgb(10, 20, 30),
+        variant: egui::Color32::from_rgb(40, 50, 60),
+        selected_fill: None,
+    };
+    let harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 200.0))
+        .build_ui(move |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            list_item_inked(
+                ui,
+                &palette,
+                "request 1",
+                Some("merged"),
+                Some("30 added"),
+                false,
+                ink,
+                |_| (),
+            );
+        });
+    assert_eq!(painted_colour(harness.output(), "request 1"), ink.content);
+    for text in ["merged", "30 added"] {
+        assert_eq!(painted_colour(harness.output(), text), ink.variant);
+    }
+}
 
 #[test]
 fn test_material_list_item_heights_and_selected_state() {

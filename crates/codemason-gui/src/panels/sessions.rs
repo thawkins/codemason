@@ -181,9 +181,6 @@ pub struct SessionsView {
     card: Option<OpenCard>,
     /// Where that card was drawn last frame.
     card_rect: Option<Rect>,
-    /// What that card said, kept for the frames the pointer is on the card
-    /// itself rather than on its row.
-    card_tip: Option<RowTip>,
 }
 
 /// Pull/merge request state of a session, as its row's badge shows it.
@@ -1438,6 +1435,49 @@ fn card_target(
     Some((session_id, anchor))
 }
 
+/// What a session row's card says: the agent facts [`tip`] reads for it, then
+/// the session's own facts under them.
+///
+/// The session's own facts (its age, backend, branch and requests) join the
+/// agent facts the tip already read, so related facts sit together instead of
+/// in two appended lists.
+///
+/// # Arguments
+///
+/// * `app` - the App whose sidebar holds the row's facts.
+/// * `row` - a row from [`build_rows`]; anything else has no card.
+///
+/// # Returns
+///
+/// The session's id and its tip, or `None` when `row` is not a session row.
+fn row_card_tip(app: &App, row: &SidebarRow) -> Option<(String, RowTip)> {
+    let SidebarRow::Session {
+        id,
+        updated_at,
+        branch,
+        requests,
+        ..
+    } = row
+    else {
+        return None;
+    };
+    let mut row_tip = tip(app, row).unwrap_or_else(|| RowTip {
+        heading: format!("Session {id}"),
+        state: String::new(),
+        tone: TipTone::Resting,
+        fields: Vec::new(),
+        hint: None,
+    });
+    row_tip.fields.extend(session_fields(
+        app,
+        id,
+        updated_at,
+        branch.as_deref(),
+        *requests,
+    ));
+    Some((id.clone(), row_tip))
+}
+
 /// One request as the card lists it.
 #[derive(Debug, Clone)]
 struct RequestEntry {
@@ -1854,34 +1894,8 @@ impl SessionsView {
                         node.set_expanded(!*collapsed);
                     });
                 }
-                if let SidebarRow::Session {
-                    id,
-                    updated_at,
-                    branch,
-                    requests,
-                    ..
-                } = row
-                {
-                    paint_session_row(ui, app, &response, id, palette);
-                    // One card says what the row is, what it is doing and the
-                    // facts that apply to it; the session's own facts (its
-                    // age, backend, branch and requests) join the agent facts
-                    // the tip already read, so related facts sit together
-                    // instead of in two appended lists.
-                    let mut row_tip = tip(app, row).unwrap_or_else(|| RowTip {
-                        heading: format!("Session {id}"),
-                        state: String::new(),
-                        tone: TipTone::Resting,
-                        fields: Vec::new(),
-                        hint: None,
-                    });
-                    row_tip.fields.extend(session_fields(
-                        app,
-                        id,
-                        updated_at,
-                        branch.as_deref(),
-                        *requests,
-                    ));
+                if let Some((id, row_tip)) = row_card_tip(app, row) {
+                    paint_session_row(ui, app, &response, &id, palette);
                     // The badges are only painted: give assistive
                     // technology what they say.
                     let description = row_tip.lines().join(", ");
@@ -1893,7 +1907,7 @@ impl SessionsView {
                     // lists what it has opened. The tip goes with it, so the
                     // card costs no second pass over the sidebar.
                     if response.hovered() {
-                        hovered_card = Some((id.clone(), response.rect, row_tip));
+                        hovered_card = Some((id, response.rect, row_tip));
                     }
                 }
                 // Every other agent row (and a shell task) has the status
@@ -1985,7 +1999,7 @@ impl SessionsView {
         if animating {
             ui.ctx().request_repaint_after(ACTIVITY_FRAME);
         }
-        self.show_row_card(ui, app, hovered_card, palette);
+        self.show_row_card(ui, app, &rows, hovered_card, palette);
         if let Some((index, ctrl)) = clicked {
             click_row(app, index, ctrl);
             ui.ctx().request_repaint();
@@ -2157,11 +2171,20 @@ impl SessionsView {
     /// Open, keep or close the session row's card for this frame's pointer
     /// ([`card_target`]) and draw it.
     ///
+    /// A card whose pointer has walked onto it describes the row it came from
+    /// as that row is now, not as it was when the card opened: the row can
+    /// start running, finish or ask for permission while the pointer is on the
+    /// card, and the card would otherwise keep stating the old facts. A row
+    /// that has gone closes the card.
+    ///
     /// # Arguments
     ///
     /// * `ui` - the Sessions pane's body.
     /// * `app` - the App whose sidebar holds the row's facts and requests; a
     ///   request clicked in the card is opened through it.
+    /// * `rows` - this frame's rows, which the open card's own row is read
+    ///   from when the pointer is on the card rather than on that row. A row
+    ///   scrolled out of the viewport is still in here.
     /// * `hovered` - the session row under the pointer, its rectangle, and what
     ///   its card says.
     /// * `palette` - the colours.
@@ -2169,6 +2192,7 @@ impl SessionsView {
         &mut self,
         ui: &egui::Ui,
         app: &mut App,
+        rows: &[SidebarRow],
         hovered: Option<(String, Rect, RowTip)>,
         palette: &Palette,
     ) {
@@ -2184,13 +2208,20 @@ impl SessionsView {
             self.card_rect = None;
             return;
         };
-        // A card kept open while the pointer is on it still needs the tip, and
-        // the row it came from is the loop's only when the pointer is on that
-        // row: an open card keeps the tip it drew last frame instead.
+        // A card kept open while the pointer is on it reads its tip from the
+        // row itself: the loop's tip is this frame's only when the pointer is
+        // on that row, and a tip kept from an earlier frame would state what
+        // the session was doing then.
         let tip = match hovered.filter(|(id, _, _)| *id == session_id) {
             Some((_, _, tip)) => tip,
-            None => match self.card_tip.take() {
-                Some(tip) => tip,
+            None => match rows
+                .iter()
+                .find(|row| matches!(row, SidebarRow::Session { id, .. } if *id == session_id))
+                .and_then(|row| row_card_tip(app, row))
+            {
+                Some((_, tip)) => tip,
+                // The row has gone (its project was archived, say): nothing
+                // is left to describe, so the card closes.
                 None => {
                     self.card_rect = None;
                     return;
@@ -2208,7 +2239,6 @@ impl SessionsView {
             anchor,
             palette,
         ));
-        self.card_tip = Some(tip);
         self.card = Some(OpenCard {
             session_id,
             anchor,

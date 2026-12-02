@@ -267,6 +267,66 @@ fn test_sessions_card_heads_the_requests_with_the_row_facts() {
 }
 
 #[test]
+fn test_sessions_card_follows_its_row_while_the_pointer_is_on_the_card() {
+    // The pointer walks onto the card to scroll its list or click a request,
+    // and the row it came from carries on: it can start running, ask for
+    // permission or finish while the pointer sits there. The card states the
+    // row as it is now, not as it was when the card opened.
+    let mut rig = rig();
+    let row = rig.harness.get_by_label(&rig.title).rect();
+    rig.harness.hover_at(row.center());
+    rig.harness.run_steps(60);
+    // The session is idle, and the card says so.
+    rig.harness.get_by_label("idle");
+    let oldest = rig.harness.get_by_label_contains(&entry_label(1)).rect();
+    rig.harness.hover_at(oldest.center());
+    rig.harness.run();
+
+    // The session starts working while the pointer is on the card.
+    rig.harness.state_mut().app_mut().session.is_processing = true;
+    rig.harness.run_steps(3);
+
+    // The card is still open - the pointer has not left it - and its state
+    // line has moved on with the row.
+    rig.harness.get_by_label_contains(&entry_label(1));
+    rig.harness.get_by_label("running");
+    assert!(
+        rig.harness.query_by_label("idle").is_none(),
+        "the card no longer states the state it opened with"
+    );
+}
+
+#[test]
+fn test_sessions_card_closes_when_its_row_goes() {
+    // A row can leave the sidebar while its card is open - a filter hides it,
+    // its project is archived - and there is then nothing left to describe, so
+    // the card closes rather than keeping the vanished row's facts on screen.
+    let mut rig = rig();
+    let row = rig.harness.get_by_label(&rig.title).rect();
+    rig.harness.hover_at(row.center());
+    rig.harness.run_steps(60);
+    let oldest = rig.harness.get_by_label_contains(&entry_label(1)).rect();
+    rig.harness.hover_at(oldest.center());
+    rig.harness.run();
+    rig.harness.get_by_label_contains(&entry_label(1));
+
+    // A filter that matches no session takes the row out of the sidebar.
+    rig.harness.state_mut().app_mut().sidebar.filter = "no session matches this".to_string();
+    rig.harness.run_steps(3);
+
+    assert!(
+        rig.harness.query_by_label_contains("acme/app #").is_none(),
+        "the card closes with the row it described"
+    );
+    assert!(
+        rig.harness
+            .query_by_label(&format!("Session {}", rig.title))
+            .is_none(),
+        "and draws no card at all"
+    );
+}
+
+#[test]
 fn test_sessions_card_opens_for_a_row_with_no_requests() {
     // Every session row opens the same card, so a row with no requests says
     // what it is doing in it rather than opening a different surface.
