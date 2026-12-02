@@ -1,14 +1,16 @@
 //! Tests for `codemason_gui::material::feedback` and the shared material
 //! helpers: the slider follows clicks and arrow keys and stays in range, the
-//! progress indicator's size, the snackbar's action, and elevation shadows.
+//! progress indicator's size, the snackbar's action, the tooltip card's
+//! heading, state and facts, and elevation shadows.
 
 #[path = "support_material.rs"]
 mod support_material;
 
+use codemason_app_core::agent_rows::{RowTip, TipField, TipTone};
 use codemason_gui::material::elevation_shadow;
 use codemason_gui::material::feedback::{
-    CIRCULAR_SIZE, STACKED_TRACK_HEIGHT, SWATCH_SIZE, TRACK_HEIGHT, circular_progress,
-    linear_progress, slider, snackbar, stacked_progress, swatch,
+    CIRCULAR_SIZE, STACKED_TRACK_HEIGHT, SWATCH_SIZE, TRACK_HEIGHT, card_tooltip,
+    circular_progress, linear_progress, slider, snackbar, stacked_progress, swatch,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -134,4 +136,123 @@ fn test_material_feedback_elevation_shadows_grow_with_level() {
         .map(|level| elevation_shadow(level, &palette).blur)
         .collect();
     assert!(blurs.windows(2).all(|pair| pair[0] < pair[1]), "{blurs:?}");
+}
+
+#[test]
+fn test_material_feedback_card_tooltip_shows_heading_state_and_facts() {
+    let palette = support_material::palette();
+    let tip = RowTip {
+        heading: "Session Write the parser".to_string(),
+        state: "waiting for you".to_string(),
+        tone: TipTone::Waiting,
+        fields: vec![
+            TipField::new("Agent", "general"),
+            TipField::new("Backend", "Docker container"),
+        ],
+        hint: Some("Open to watch it and message it".to_string()),
+    };
+    let harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 300.0))
+        .build_ui(move |ui| {
+            card_tooltip(ui.ctx(), &tip, egui::pos2(10.0, 10.0), &palette);
+        });
+    // Each part is its own label, so a screen reader reads the heading, what
+    // the row is doing, one row per fact and the hint - not one run-on line.
+    harness.get_by_label("Session Write the parser");
+    harness.get_by_label("waiting for you");
+    harness.get_by_label("Agent");
+    harness.get_by_label("general");
+    harness.get_by_label("Backend");
+    harness.get_by_label("Docker container");
+    harness.get_by_label("Open to watch it and message it");
+}
+
+#[test]
+fn test_material_feedback_card_tooltip_waits_for_the_pointer_to_rest() {
+    // egui holds its own tooltips back until the pointer has rested for
+    // `tooltip_delay`; a card drawn the instant a widget is hovered flashed off
+    // every row as the pointer swept down a pane. Crossing a row shows
+    // nothing, resting on it shows the card, and the wait schedules the frame
+    // that draws it.
+    let palette = support_material::palette();
+    let tip = RowTip {
+        heading: "Session a".to_string(),
+        state: "running".to_string(),
+        tone: TipTone::Active,
+        fields: Vec::new(),
+        hint: None,
+    };
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 300.0))
+        .build_ui(move |ui| {
+            let (row, response) =
+                ui.allocate_exact_size(egui::vec2(600.0, 40.0), egui::Sense::hover());
+            if response.hovered() {
+                card_tooltip(ui.ctx(), &tip, row.left_top(), &palette);
+            }
+        });
+    let inside = egui::pos2(300.0, 20.0);
+    harness.hover_at(inside);
+    // The frame the pointer arrives on and the one after it: the pointer is
+    // still travelling and the delay has not run, so nothing is drawn.
+    for _ in 0..2 {
+        harness.step();
+        assert!(
+            harness.query_by_label("Session a").is_none(),
+            "a card shown before the pointer rested"
+        );
+    }
+    // The card schedules the frame that draws it, so a still pointer that
+    // generates no input still sees it.
+    harness.run_steps(8);
+    harness.get_by_label("Session a");
+}
+
+#[test]
+fn test_material_feedback_card_tooltip_opens_where_it_is_anchored() {
+    let palette = support_material::palette();
+    let tip = RowTip {
+        heading: "Session a".to_string(),
+        state: "running".to_string(),
+        tone: TipTone::Active,
+        fields: Vec::new(),
+        hint: None,
+    };
+    let anchor = egui::pos2(200.0, 120.0);
+    let harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 300.0))
+        .build_ui(move |ui| {
+            card_tooltip(ui.ctx(), &tip, anchor, &palette);
+        });
+    // The card starts at the anchor it was given, not at the corner of a
+    // widget: a row filling a pane would otherwise open its tooltip at the
+    // pane's own left edge. The heading sits inside the card's padding.
+    let heading = harness.get_by_label("Session a").rect();
+    let (pad_x, pad_y) = (8.0, 6.0);
+    assert!(
+        (heading.left() - (anchor.x + pad_x)).abs() < 2.0
+            && (heading.top() - (anchor.y + pad_y)).abs() < 2.0,
+        "the card starts at {anchor:?} and insets its heading by {pad_x}/{pad_y}: {heading:?}"
+    );
+}
+
+#[test]
+fn test_material_feedback_card_tooltip_says_only_what_it_has() {
+    let palette = support_material::palette();
+    let tip = RowTip {
+        heading: "Shell".to_string(),
+        state: "done".to_string(),
+        tone: TipTone::Resting,
+        fields: Vec::new(),
+        hint: None,
+    };
+    let harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 300.0))
+        .build_ui(move |ui| {
+            card_tooltip(ui.ctx(), &tip, egui::pos2(10.0, 10.0), &palette);
+        });
+    // A tip with no facts is just its heading and state: no empty grid, and
+    // no filler row standing in for a fact it does not have.
+    harness.get_by_label("Shell");
+    harness.get_by_label("done");
 }

@@ -75,7 +75,12 @@ fn test_sessions_row_tooltip_opens_at_the_pointer() {
     // Rest on the row past the tooltip delay.
     rig.harness.run_steps(60);
 
-    let tooltip = rig.harness.get_by_label_contains("Backend:").rect();
+    // The card's own heading is what locates it: the row's title, headed by
+    // `Session `.
+    let tooltip = rig
+        .harness
+        .get_by_label(&format!("Session {}", rig.title))
+        .rect();
     assert!(
         (tooltip.left() - rest.x).abs() < 8.0,
         "the tooltip's left edge is at the pointer: {} vs {} (the row starts at {})",

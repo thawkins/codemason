@@ -28,7 +28,7 @@
 //! applies) and a trash can. A click on either opens app-core's yes/no
 //! confirmation (`agent_rows::request`); nothing acts before `Yes`. A
 //! disabled control still keeps its clicks from the row under it. Each
-//! row's tooltip is its `agent_rows::tooltip`.
+//! row's tooltip is its `agent_rows::tip`.
 //!
 //! At the start of the row, before its text, every agent row has an
 //! activity indicator (`material::icon_button::activity_indicator`, a
@@ -59,9 +59,14 @@
 //! on, and it stays open while the pointer is on it, closing once the
 //! pointer leaves both it and its row.
 //!
-//! A row's plain tooltip starts at that same point ([`row_tooltip`]): egui's
-//! `Response::on_hover_text` would anchor it to the row's bottom-left corner,
-//! which a row filling the pane's width puts at the pane's own left edge.
+//! A row's plain tooltip is a Material card ([`card_tooltip`]) starting at
+//! that same point rather than at the corner `Response::on_hover_text` anchors
+//! to, which on a row filling the pane's width is the pane's own left edge. It
+//! waits for the pointer to rest, as egui's own tooltips do, so sweeping down
+//! the pane does not flash a card off every row on the way. It says the row's
+//! heading, its state on one line - not the three a `Status:`, `Activity:` and
+//! attention line used to spend on one fact - then one row per fact that
+//! applies, and no fact that only repeats the heading or the row.
 //!
 //! Every action is app-core's: a click calls
 //! [`click_row`] (switches to the session, opens a new one, starts the
@@ -88,8 +93,8 @@
 
 use codemason_agent::team::MemberStatus;
 use codemason_app_core::agent_rows::{
-    AgentTarget, AgentVerb, RowRequest, Toggle, awaits_user, confirm_label, finished_hint,
-    is_active, request, target_of, toggle_of, tooltip,
+    AgentTarget, AgentVerb, RowRequest, RowTip, TipField, TipTone, Toggle, awaits_user,
+    confirm_label, finished_hint, is_active, request, target_of, tip, toggle_of,
 };
 use codemason_app_core::app::{App, Attention};
 use codemason_app_core::geometry::Area;
@@ -109,6 +114,7 @@ use egui::{
 use crate::dialogs::session_menu;
 use crate::icons::{Icon, icon_label};
 use crate::material::DISABLED_CONTENT_OPACITY;
+use crate::material::feedback::card_tooltip;
 use crate::material::icon_button::{
     Activity, PaintedIcon, activity_indicator, painted_icon_button,
 };
@@ -328,18 +334,6 @@ pub const fn backend_name(kind: ExecutionBackendKind) -> &'static str {
     }
 }
 
-/// The words for an attention state in a session's tooltip, or `None` when
-/// the session is idle.
-fn attention_words(attention: Attention) -> Option<&'static str> {
-    match attention {
-        Attention::Waiting => Some("Waiting for you"),
-        Attention::Running => Some("Running"),
-        Attention::Error => Some("Failed"),
-        Attention::Unread => Some("Unread"),
-        Attention::Idle => None,
-    }
-}
-
 /// The colour of a session's attention dot, or `None` when it is idle.
 fn attention_colour(attention: Attention, palette: &Palette) -> Option<Color32> {
     match attention {
@@ -351,9 +345,18 @@ fn attention_colour(attention: Attention, palette: &Palette) -> Option<Color32> 
     }
 }
 
-/// What a session row says beyond its title: age, attention, backend,
-/// branch and requests, one per line. It is the row's tooltip and, joined,
-/// its accessible description.
+/// What a session row says beyond its title and agent: how long ago it was
+/// last active, and - when they apply - the backend it runs on, its branch and
+/// its pull/merge requests.
+///
+/// A fact that would only restate the row is left out. An idle session is
+/// backed by the local machine, which is where the window itself runs, so
+/// `Backend` is stated only for a session running somewhere else. A session
+/// with no requests says nothing about them, rather than `0` on every row.
+///
+/// The attention state is not here: the row's tooltip already says what the
+/// session is doing on its state line, so `Running`, `Waiting for you` and
+/// `Unread` are not stated a second time.
 ///
 /// # Arguments
 ///
@@ -365,8 +368,77 @@ fn attention_colour(attention: Attention, palette: &Palette) -> Option<Color32> 
 ///
 /// # Returns
 ///
-/// The lines, e.g. `["Updated 3h ago", "Backend: Podman container",
-/// "Pull requests: 0"]`.
+/// The facts, e.g. `[Updated 3h ago, Branch feature/x, Requests 2]`.
+#[must_use]
+pub fn session_fields(
+    app: &App,
+    id: &str,
+    updated_at: &str,
+    branch: Option<&str>,
+    requests: Option<i64>,
+) -> Vec<TipField> {
+    let age = relative_age(updated_at, chrono::Utc::now());
+    let mut fields = vec![TipField::new(
+        "Updated",
+        if age == "now" {
+            "just now".to_string()
+        } else {
+            format!("{age} ago")
+        },
+    )];
+    let backend = backend_of(app, id);
+    if backend != ExecutionBackendKind::Local {
+        fields.push(TipField::new("Backend", backend_name(backend)));
+    }
+    if let Some(branch) = branch {
+        // Requests whose source is this branch are worth telling apart from
+        // the session's whole history, so they are counted beside it.
+        let value = match requests.filter(|n| *n > 0) {
+            Some(n) => format!("{branch} ({n} requests from it)"),
+            None => branch.to_string(),
+        };
+        fields.push(TipField::new("Branch", value));
+    }
+    let badge = pr_badge(app, id);
+    let state = match badge.state {
+        PrState::None | PrState::Past | PrState::Failing => String::new(),
+        PrState::Active => " (one bound)".to_string(),
+        PrState::Paused => " (one bound, Auto-fix waiting on you)".to_string(),
+        PrState::Merged => " (merged)".to_string(),
+    };
+    let mut value = format!("{}{state}", badge.count);
+    // Name what is wrong, so a red badge says why rather than only that
+    // something is.
+    if matches!(badge.state, PrState::Failing) {
+        let labels = newest_request_problem(app, id).labels();
+        value.push_str(&format!(
+            " ({} cannot land: {})",
+            labels.len(),
+            labels.join(", ")
+        ));
+    }
+    // Nothing has happened with a request, and nothing is wrong with one: the
+    // row's own request icon already says there are none.
+    if badge.count > 0 || matches!(badge.state, PrState::Failing) {
+        fields.push(TipField::new("Requests", value));
+    }
+    fields
+}
+
+/// The facts of [`session_fields`] as plain `label: value` lines, for a
+/// surface that draws text rather than the window's tooltip card.
+///
+/// # Arguments
+///
+/// * `app` - the App whose cached sidebar data is read.
+/// * `id` - the session id.
+/// * `updated_at` - the session's RFC 3339 last-activity time.
+/// * `branch` - the session's branch, if it has one.
+/// * `requests` - requests whose source is `branch`, when known.
+///
+/// # Returns
+///
+/// The lines, e.g. `["Updated: 3h ago", "Branch: feature/x"]`.
 #[must_use]
 pub fn session_details(
     app: &App,
@@ -375,43 +447,10 @@ pub fn session_details(
     branch: Option<&str>,
     requests: Option<i64>,
 ) -> Vec<String> {
-    let age = relative_age(updated_at, chrono::Utc::now());
-    let mut lines = vec![if age == "now" {
-        "Updated just now".to_string()
-    } else {
-        format!("Updated {age} ago")
-    }];
-    if let Some(words) = attention_words(attention_of(app, id)) {
-        lines.push(words.to_string());
-    }
-    lines.push(format!("Backend: {}", backend_name(backend_of(app, id))));
-    if let Some(branch) = branch {
-        match requests.filter(|n| *n > 0) {
-            Some(n) => lines.push(format!("Branch: {branch} ({n} requests from it)")),
-            None => lines.push(format!("Branch: {branch}")),
-        }
-    }
-    let badge = pr_badge(app, id);
-    let state = match badge.state {
-        PrState::None | PrState::Past => "",
-        PrState::Active => " (one bound)",
-        PrState::Paused => " (one bound, Auto-fix waiting on you)",
-        PrState::Merged => " (merged)",
-        PrState::Failing => "",
-    };
-    let mut line = format!("Pull requests: {}{state}", badge.count);
-    // Name what is wrong, so a red badge says why rather than only that
-    // something is.
-    if matches!(badge.state, PrState::Failing) {
-        let labels = newest_request_problem(app, id).labels();
-        line.push_str(&format!(
-            " ({} cannot land: {})",
-            labels.len(),
-            labels.join(", ")
-        ));
-    }
-    lines.push(line);
-    lines
+    session_fields(app, id, updated_at, branch, requests)
+        .iter()
+        .map(|field| format!("{}: {}", field.label, field.value))
+        .collect()
 }
 
 /// The id of a session row's attention-dot slot.
@@ -1286,33 +1325,32 @@ fn paint_pr_glyph(painter: &egui::Painter, rect: Rect, colour: Color32) {
     painter.line_segment([tip, tip + Vec2::new(barb, barb)], stroke);
 }
 
-/// Show `text` as `response`'s tooltip, its top-left corner at the point the
-/// pointer meets the row.
+/// Where a row's popup or tooltip is anchored: the point the pointer meets
+/// `row`.
 ///
-/// egui's [`Response::on_hover_text`] anchors a tooltip to its widget's
+/// egui's [`egui::Response::on_hover_text`] anchors a tooltip to its widget's
 /// bottom-left corner. A session row fills the pane's width, so that corner
 /// is the pane's left edge, and the tooltip opened there instead of under the
 /// pointer that asked for it. The anchor here is the pointer itself, so the
-/// tooltip starts where the row was entered - the same corner the request
+/// surface starts where the row was entered - the same corner the request
 /// popup ([`request_popup`]) pins.
 ///
 /// # Arguments
 ///
-/// * `response` - the row the tooltip describes; it is shown while that row
-///   is hovered, after the style's tooltip delay, and follows the pointer
-///   across the row.
-/// * `text` - the tooltip's lines, one per line.
-fn row_tooltip(response: &egui::Response, text: &str) {
-    egui::Tooltip::for_enabled(response)
-        .at_pointer()
-        .gap(0.0)
-        .show(|ui| {
-            // As `on_hover_text` does: the `Area` auto-sizes itself, and left
-            // to its own devices it would shrink a tooltip whose content
-            // changes.
-            ui.set_max_width(ui.spacing().tooltip_width);
-            ui.add(egui::Label::new(text));
-        });
+/// * `ui` - for this frame's pointer.
+/// * `row` - the row the surface describes.
+///
+/// # Returns
+///
+/// The anchor, clamped onto `row`, or `None` when there is no pointer to
+/// anchor to.
+fn row_anchor(ui: &egui::Ui, row: Rect) -> Option<Pos2> {
+    ui.ctx().pointer_hover_pos().map(|p| {
+        pos2(
+            p.x.clamp(row.left(), row.right()),
+            p.y.clamp(row.top(), row.bottom()),
+        )
+    })
 }
 
 /// Id of the request popup's open state: the session it is for and the
@@ -1731,8 +1769,19 @@ impl SessionsView {
                 } = row
                 {
                     paint_session_row(ui, app, &response, id, palette);
-                    let mut details = tooltip(app, row);
-                    details.extend(session_details(
+                    // One card says what the row is, what it is doing and the
+                    // facts that apply to it; the session's own facts (its
+                    // age, backend, branch and requests) join the agent facts
+                    // the tip already read, so related facts sit together
+                    // instead of in two appended lists.
+                    let mut row_tip = tip(app, row).unwrap_or_else(|| RowTip {
+                        heading: format!("Session {id}"),
+                        state: String::new(),
+                        tone: TipTone::Resting,
+                        fields: Vec::new(),
+                        hint: None,
+                    });
+                    row_tip.fields.extend(session_fields(
                         app,
                         id,
                         updated_at,
@@ -1741,7 +1790,7 @@ impl SessionsView {
                     ));
                     // The badges are only painted: give assistive
                     // technology what they say.
-                    let description = details.join(", ");
+                    let description = row_tip.lines().join(", ");
                     ui.ctx().accesskit_node_builder(response.id, |node| {
                         node.set_description(description);
                     });
@@ -1751,20 +1800,25 @@ impl SessionsView {
                         if response.hovered() {
                             hovered_requests = Some((id.clone(), response.rect));
                         }
-                    } else {
-                        row_tooltip(&response, &details.join("\n"));
+                    } else if response.hovered()
+                        && let Some(anchor) = row_anchor(ui, response.rect)
+                    {
+                        card_tooltip(ui.ctx(), &row_tip, anchor, palette);
                     }
                 }
                 // Every other agent row (and a shell task) has the status
                 // tooltip of `agent_rows`, which is also its description.
-                if !matches!(row, SidebarRow::Session { .. }) {
-                    let lines = tooltip(app, row);
-                    if !lines.is_empty() {
-                        let description = lines.join(", ");
-                        ui.ctx().accesskit_node_builder(response.id, |node| {
-                            node.set_description(description);
-                        });
-                        row_tooltip(&response, &lines.join("\n"));
+                if !matches!(row, SidebarRow::Session { .. })
+                    && let Some(tip) = tip(app, row)
+                {
+                    let description = tip.lines().join(", ");
+                    ui.ctx().accesskit_node_builder(response.id, |node| {
+                        node.set_description(description);
+                    });
+                    if response.hovered()
+                        && let Some(anchor) = row_anchor(ui, response.rect)
+                    {
+                        card_tooltip(ui.ctx(), &tip, anchor, palette);
                     }
                 }
                 if let Some(control) =
@@ -2048,10 +2102,31 @@ impl SessionsView {
                 }
             })
             .collect();
+        // The popup that replaces a row's tooltip is headed by the same lines
+        // the tooltip card shows, so a session with requests still says what
+        // it is and what it is doing.
         let status = build_rows(app)
             .iter()
-            .find(|r| matches!(r, SidebarRow::Session { id: row_id, .. } if *row_id == id))
-            .map(|r| tooltip(app, r))
+            .find_map(|r| match r {
+                SidebarRow::Session {
+                    id: row_id,
+                    updated_at,
+                    branch,
+                    requests,
+                    ..
+                } if *row_id == id => {
+                    let mut row_tip = tip(app, r)?;
+                    row_tip.fields.extend(session_fields(
+                        app,
+                        &id,
+                        updated_at,
+                        branch.as_deref(),
+                        *requests,
+                    ));
+                    Some(row_tip.lines())
+                }
+                _ => None,
+            })
             .unwrap_or_default();
         self.popup_rect = Some(request_popup(
             &ctx,

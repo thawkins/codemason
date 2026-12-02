@@ -383,7 +383,7 @@ async fn test_sessions_sidebar_details_say_a_request_is_merged() {
     let now = chrono::Utc::now().to_rfc3339();
     let details = session_details(&app, &a, &now, None, None);
     assert!(
-        details.contains(&"Pull requests: 1 (merged)".to_string()),
+        details.contains(&"Requests: 1 (merged)".to_string()),
         "{details:?}"
     );
 }
@@ -511,7 +511,7 @@ async fn test_sessions_sidebar_details_name_why_a_request_cannot_land() {
     let details = session_details(&app, &a, &now, None, None);
     let line = details
         .iter()
-        .find(|line| line.starts_with("Pull requests:"))
+        .find(|line| line.starts_with("Requests:"))
         .expect("a request line");
     assert!(
         line.contains("cannot land: CI failed, merge conflict"),
@@ -549,7 +549,7 @@ async fn test_sessions_sidebar_session_details_name_backend_and_requests() {
     let details = session_details(&app, &a, &now, Some("feature/x"), Some(2));
     assert_eq!(
         details.first().map(String::as_str),
-        Some("Updated just now")
+        Some("Updated: just now")
     );
     assert!(
         details.contains(&"Backend: Docker container".to_string()),
@@ -559,7 +559,19 @@ async fn test_sessions_sidebar_session_details_name_backend_and_requests() {
         details.contains(&"Branch: feature/x (2 requests from it)".to_string()),
         "{details:?}"
     );
-    assert_eq!(details.last().map(String::as_str), Some("Pull requests: 0"));
+    // A session with no requests says nothing about them: the row's own
+    // request icon already shows there are none, so `Requests: 0` is not
+    // repeated on every row.
+    assert_eq!(
+        details.last().map(String::as_str),
+        Some("Branch: feature/x (2 requests from it)"),
+        "no empty request line: {details:?}"
+    );
+    // The local machine is where the window itself runs, so it is the one
+    // backend that needs no line of its own.
+    app.sidebar.backends.remove(&a);
+    let local = session_details(&app, &a, &now, None, None);
+    assert_eq!(local, vec!["Updated: just now".to_string()], "{local:?}");
 }
 
 #[test]

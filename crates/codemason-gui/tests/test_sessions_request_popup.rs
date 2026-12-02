@@ -113,7 +113,7 @@ fn test_sessions_request_row_describes_its_requests() {
         .unwrap_or_default()
         .to_string();
     assert!(
-        description.contains("Pull requests: 2 (one bound)"),
+        description.contains("Requests: 2 (one bound)"),
         "{description}"
     );
     // Nothing is listed until the pointer rests on the row.
