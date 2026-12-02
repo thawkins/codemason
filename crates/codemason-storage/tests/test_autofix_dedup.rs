@@ -350,3 +350,70 @@ fn test_autofix_dedup_ever_is_atomic_across_connections() {
         "the note is recorded once, for both connections"
     );
 }
+
+#[test]
+fn test_autofix_dedup_ever_survives_both_reads_before_either_write() {
+    // The reviewer's ordering, stated exactly: a push lands between the two
+    // polls, so `a` reads the note as fresh at the old head and `b` reads the
+    // same note as fresh at the new head - *both preliminary reads happen
+    // before either process writes*. The read cannot be the gate for that,
+    // because the two reads are at different `head_sha` values and each one
+    // is honestly empty at the moment it is taken. The per-head primary key
+    // would then accept both inserts and the session would wake twice.
+    //
+    // What refuses `b` is the `Ever` arm's `NOT EXISTS`, evaluated inside the
+    // publishing transaction against the rows `a` has just committed; with a
+    // plain `INSERT OR IGNORE` both inserts land and this test fails. What it
+    // adds over `test_autofix_dedup_ever_is_atomic_across_connections` is the
+    // *reads*: there `b` goes straight to the write path, so the test would
+    // pass even if the caller were allowed to trust its read. Here both reads
+    // genuinely return the note as fresh and only one poll may publish, which
+    // is the reviewer's "both read the same comment as fresh at different
+    // SHAs" ordering.
+    let path = db_path("both_reads_first");
+    let a = Storage::open(&path).expect("open a");
+    a.create_session("s", "/work/project").expect("session");
+    a.set_session_request(&request("gitlab.example"))
+        .expect("bind");
+    assert!(a.set_session_autofix("s", true).expect("on"));
+    let b = Storage::open(&path).expect("open b");
+
+    // Both polls see the comment as fresh: `a` before the push, `b` after it.
+    let read_by_a = a
+        .new_autofix_items("s", SHA_A, "review", &note("note:501"), DedupScope::Ever)
+        .expect("read a");
+    let read_by_b = b
+        .new_autofix_items("s", SHA_B, "review", &note("note:501"), DedupScope::Ever)
+        .expect("read b");
+    assert_eq!(read_by_a, note("note:501"), "a reads it as fresh");
+    assert_eq!(read_by_b, note("note:501"), "b reads it as fresh too");
+
+    // `a` publishes first; `b` then publishes on the strength of its own,
+    // now stale, read.
+    assert_eq!(
+        a.record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "review",
+            &read_by_a,
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record a"),
+        note("note:501"),
+        "the first poll to publish wakes the session"
+    );
+    assert!(
+        b.record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_B,
+            "review",
+            &read_by_b,
+            "x",
+            DedupScope::Ever,
+        )
+        .expect("record b")
+        .is_empty(),
+        "the second poll's stale read is not a licence to record the note again"
+    );
+}
