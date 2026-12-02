@@ -168,6 +168,47 @@ fn test_material_feedback_card_tooltip_shows_heading_state_and_facts() {
 }
 
 #[test]
+fn test_material_feedback_card_tooltip_waits_for_the_pointer_to_rest() {
+    // egui holds its own tooltips back until the pointer has rested for
+    // `tooltip_delay`; a card drawn the instant a widget is hovered flashed off
+    // every row as the pointer swept down a pane. Crossing a row shows
+    // nothing, resting on it shows the card, and the wait schedules the frame
+    // that draws it.
+    let palette = support_material::palette();
+    let tip = RowTip {
+        heading: "Session a".to_string(),
+        state: "running".to_string(),
+        tone: TipTone::Active,
+        fields: Vec::new(),
+        hint: None,
+    };
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 300.0))
+        .build_ui(move |ui| {
+            let (row, response) =
+                ui.allocate_exact_size(egui::vec2(600.0, 40.0), egui::Sense::hover());
+            if response.hovered() {
+                card_tooltip(ui.ctx(), &tip, row.left_top(), &palette);
+            }
+        });
+    let inside = egui::pos2(300.0, 20.0);
+    harness.hover_at(inside);
+    // The frame the pointer arrives on and the one after it: the pointer is
+    // still travelling and the delay has not run, so nothing is drawn.
+    for _ in 0..2 {
+        harness.step();
+        assert!(
+            harness.query_by_label("Session a").is_none(),
+            "a card shown before the pointer rested"
+        );
+    }
+    // The card schedules the frame that draws it, so a still pointer that
+    // generates no input still sees it.
+    harness.run_steps(8);
+    harness.get_by_label("Session a");
+}
+
+#[test]
 fn test_material_feedback_card_tooltip_opens_where_it_is_anchored() {
     let palette = support_material::palette();
     let tip = RowTip {

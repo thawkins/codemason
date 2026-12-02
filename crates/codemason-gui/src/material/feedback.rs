@@ -434,11 +434,16 @@ const TIP_DOT: f32 = 6.0;
 /// against `inverse_surface` for contrast ([`M3Roles::contrast_failures`]), so
 /// the tone is carried by the dot, which repeats what the word already says.
 ///
-/// The caller owns when the tooltip is shown and where its corner goes.
-/// egui's own tooltip machinery anchors a tooltip to its widget's bottom-left
-/// corner, which a widget filling the width of a pane puts at the pane's own
-/// left edge; anchoring at the pointer needs the pointer, so
-/// [`card_tooltip`] takes the anchor the caller measured.
+/// The caller owns where the card's corner goes, and whether the widget is
+/// hovered. egui's own tooltip machinery anchors a tooltip to its widget's
+/// bottom-left corner, which a widget filling the width of a pane puts at the
+/// pane's own left edge; anchoring at the pointer needs the pointer, so
+/// [`card_tooltip`] takes the anchor the caller measured. egui also holds a
+/// tooltip back until the pointer has rested for
+/// [`TooltipDelay`](egui::style::Interaction::tooltip_delay); this helper
+/// repeats that here rather than re-implementing egui's tooltip, because a
+/// card that ignored the delay appeared the instant the pointer crossed a
+/// row, so sweeping down the pane flashed a card off every row on the way.
 ///
 /// # Arguments
 ///
@@ -450,17 +455,17 @@ const TIP_DOT: f32 = 6.0;
 ///
 /// # Returns
 ///
-/// The card's rectangle.
-pub fn card_tooltip(
-    ctx: &egui::Context,
-    tip: &RowTip,
-    anchor: egui::Pos2,
-    palette: &Palette,
-) -> Rect {
+/// Nothing. The card is drawn only once the pointer has rested for the
+/// configured delay; until then a repaint is scheduled for the moment it
+/// expires, and nothing is drawn.
+pub fn card_tooltip(ctx: &egui::Context, tip: &RowTip, anchor: egui::Pos2, palette: &Palette) {
+    if !rested_before_showing(ctx) {
+        return;
+    }
     let m3 = &palette.m3;
     let content = rgb(m3.inverse_on_surface);
     let labels = rgb(m3.inverse_primary);
-    let shown = Area::new(Id::unique("material_tooltip_card"))
+    Area::new(Id::unique("material_tooltip_card"))
         .order(Order::Tooltip)
         .fixed_pos(anchor)
         .constrain(true)
@@ -525,7 +530,102 @@ pub fn card_tooltip(
                     }
                 });
         });
-    shown.response.rect
+    remember_tooltip_shown(ctx);
+}
+
+/// Whether the pointer has rested long enough for a tooltip, or a tooltip was
+/// showing so recently that the next one opens at once.
+///
+/// This is the rule egui's own tooltips follow: wait
+/// [`tooltip_delay`](egui::style::Interaction::tooltip_delay) after the
+/// pointer last moved, hold off while it is still travelling
+/// ([`show_tooltips_only_when_still`](egui::style::Interaction::show_tooltips_only_when_still)),
+/// and skip both once a tooltip
+/// has been shown within [`tooltip_grace_time`](egui::style::Interaction::tooltip_grace_time),
+/// so moving from one row to the next shows the next card straight away.
+///
+/// A frame in which the wait is not yet over schedules a repaint for the
+/// moment it is, because a still pointer generates no frames of its own and
+/// nothing else would ask for one.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+///
+/// # Returns
+///
+/// `true` when the card should be drawn this frame.
+fn rested_before_showing(ctx: &egui::Context) -> bool {
+    // A harness or the widget inspector holds the window still, so the pointer
+    // is always considered rested there.
+    if ctx.memory(|mem| mem.everything_is_visible()) {
+        return true;
+    }
+    let (tooltip_grace_time, tooltip_delay, only_when_still) = {
+        let interaction = &ctx.global_style().interaction;
+        (
+            interaction.tooltip_grace_time,
+            interaction.tooltip_delay,
+            interaction.show_tooltips_only_when_still,
+        )
+    };
+    let since_tooltip = last_tooltip_age(ctx);
+    if since_tooltip < tooltip_grace_time {
+        return true;
+    }
+    let (moved_for, still, scrolling) = ctx.input(|i| {
+        (
+            i.pointer.time_since_last_movement(),
+            i.pointer.is_still(),
+            i.is_scrolling(),
+        )
+    });
+    if only_when_still && (!still || scrolling) {
+        // Wait for the pointer to stop; its own movement wakes the window.
+        return false;
+    }
+    if moved_for < tooltip_delay {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f32(
+            tooltip_delay - moved_for,
+        ));
+        return false;
+    }
+    true
+}
+
+/// How many seconds ago the last card was drawn, or
+/// [`f32::INFINITY`] when none has been.
+///
+/// The card records its own showing time, because egui's record
+/// (`Tooltip::seconds_since_last_tooltip`) belongs to its own tooltips and a
+/// card drawn here never touches it.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+///
+/// # Returns
+///
+/// The age of the last card, in seconds.
+fn last_tooltip_age(ctx: &egui::Context) -> f32 {
+    let shown_at = ctx.data(|data| data.get_temp::<f64>(card_shown_at_id()));
+    let now = ctx.input(|i| i.time);
+    shown_at.map_or(f32::INFINITY, |shown_at| (now - shown_at) as f32)
+}
+
+/// The id the last card's showing time is stored under.
+fn card_shown_at_id() -> Id {
+    Id::unique("material_tooltip_card_shown_at")
+}
+
+/// Remember that a card was drawn now, so the next one skips the delay.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+fn remember_tooltip_shown(ctx: &egui::Context) {
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|data| data.insert_temp(card_shown_at_id(), now));
 }
 
 /// Show a snackbar at the bottom centre of the window.

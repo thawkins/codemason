@@ -359,6 +359,106 @@ async fn test_agent_row_activity_subagent_question_marks_the_asking_row() {
     assert!(!awaits_user(&app, &subagent), "nothing pending again");
 }
 
+/// A question pending for `session_id`, as a session's own loop raises one.
+fn ask(app: &mut App, session_id: &str) {
+    app.session
+        .questions
+        .push(codemason_app_core::app::PendingQuestion::new(
+            codemason_app_core::app::QuestionRequest {
+                id: "q-ask".to_string(),
+                session_id: session_id.to_string(),
+                question: "go on?".to_string(),
+                options: vec!["yes".to_string()],
+                default_index: None,
+                expire_at_ms: None,
+                secret: false,
+            },
+        ));
+}
+
+#[tokio::test]
+async fn test_agent_row_activity_leader_and_teammate_waiting_outranks_running() {
+    // A leader and a started teammate park their loop on the same permission
+    // request or question a session does. Their status still reads `running` /
+    // `working`, so a state line decided per kind reported them as busy while
+    // the pane painted the `!` that says they wait on the user. The state line
+    // now follows `awaits_user` for every row kind, so the mark and the tip
+    // cannot disagree.
+    let ws = workspace("waiting_team");
+    let (mut app, primary) = app_with_primary(&ws);
+    let leader = child(&app, &ws, &primary, SessionKind::Subagent);
+    let mate_session = child(&app, &ws, &leader, SessionKind::Teammate);
+    let mut store = TeamStore::create("alpha", &leader, &ws, true).expect("team");
+    let mut member = TeamMember::new("rev", "tm-001", "general");
+    member.session_id = Some(mate_session.clone());
+    member.status = MemberStatus::Working;
+    store.config.members.push(member);
+    store.save().expect("save team");
+    app.active_tasks
+        .push(task(&primary, &leader, "team-leader", TaskStatus::Running));
+    let rows = fresh_rows(&mut app);
+    let lead = row(&rows, |r| matches!(r, SidebarRow::TeamLeader { .. }));
+    let mate = row(&rows, |r| matches!(r, SidebarRow::Teammate { .. }));
+    assert_eq!(tip(&app, &lead).expect("leader tip").state, "running");
+    assert_eq!(tip(&app, &mate).expect("teammate tip").state, "working");
+
+    // The leader's own session asks; its row waits, and the teammate that is
+    // still working is untouched.
+    ask(&mut app, &leader);
+    let lead_tip = tip(&app, &lead).expect("leader tip");
+    assert_eq!(lead_tip.state, "waiting for you");
+    assert_eq!(lead_tip.tone, TipTone::Waiting);
+    assert!(awaits_user(&app, &lead), "the pane marks it with `!`");
+    assert_eq!(
+        tip(&app, &mate).expect("teammate tip").state,
+        "working",
+        "another member's question is not its own"
+    );
+
+    // The teammate's own session asks; now that row waits instead.
+    app.session.questions.clear();
+    ask(&mut app, &mate_session);
+    let mate_tip = tip(&app, &mate).expect("teammate tip");
+    assert_eq!(mate_tip.state, "waiting for you");
+    assert_eq!(mate_tip.tone, TipTone::Waiting);
+    assert!(awaits_user(&app, &mate), "the pane marks it with `!`");
+    assert_eq!(
+        tip(&app, &lead).expect("leader tip").state,
+        "running",
+        "the leader is not the one that asked"
+    );
+}
+
+#[tokio::test]
+async fn test_agent_row_activity_unread_reads_the_live_view() {
+    // `handle_background_event` sets `SessionView::unread` when a background
+    // turn finishes, and `attention_of` - which decides the row's attention
+    // dot - reads that flag as well as the cached sidebar set. A state line
+    // that read only the set called an unread row idle while its own dot said
+    // unread, for as long as the two disagreed.
+    let ws = workspace("unread");
+    let (mut app, primary) = app_with_primary(&ws);
+    let rows = fresh_rows(&mut app);
+    let pick = |r: &SidebarRow| matches!(r, SidebarRow::Session { id, .. } if *id == primary);
+    let session = row(&rows, pick);
+    assert_eq!(tip(&app, &session).expect("session tip").state, "idle");
+
+    // The live view alone: the cached set has not been refreshed yet.
+    app.session.unread = true;
+    assert_eq!(
+        tip(&app, &session).expect("session tip").state,
+        "unread",
+        "the live view's flag is what the attention dot reads"
+    );
+    app.session.unread = false;
+    assert_eq!(tip(&app, &session).expect("session tip").state, "idle");
+
+    // The cached set alone still counts, so a session with no open view is
+    // reported unread from it.
+    app.sidebar.unread.insert(primary.clone());
+    assert_eq!(tip(&app, &session).expect("session tip").state, "unread");
+}
+
 #[tokio::test]
 async fn test_agent_row_activity_shell_task() {
     let ws = workspace("shell");

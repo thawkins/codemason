@@ -994,6 +994,12 @@ fn contract_words(detached: bool, background: bool) -> &'static str {
     }
 }
 
+/// The state line of a row its session is waiting on the user for: a
+/// permission request or a question is pending. It outranks every status the
+/// row would otherwise report, because the run cannot go on without an
+/// answer.
+pub const WAITING_FOR_YOU: &str = "waiting for you";
+
 /// How a row's state line reads, so the window can colour it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TipTone {
@@ -1104,17 +1110,17 @@ impl RowTip {
 /// The tip, or `None` for a row with no tooltip.
 #[must_use]
 pub fn tip(app: &App, row: &SidebarRow) -> Option<RowTip> {
-    match row {
-        SidebarRow::Session { id, title, .. } => Some(session_tip(app, id, title)),
-        SidebarRow::SubAgent { task_id, id, .. } => Some(subagent_tip(app, task_id, id)),
-        SidebarRow::FinishedSubAgent { task_id, .. } => Some(finished_tip(app, task_id)),
+    let mut tip = match row {
+        SidebarRow::Session { id, title, .. } => session_tip(app, id, title),
+        SidebarRow::SubAgent { task_id, id, .. } => subagent_tip(app, task_id, id),
+        SidebarRow::FinishedSubAgent { task_id, .. } => finished_tip(app, task_id),
         SidebarRow::TeamLeader {
             session_id,
             team_name,
             state,
             suspended,
             ..
-        } => Some(leader_tip(app, session_id, team_name, *state, *suspended)),
+        } => leader_tip(app, session_id, team_name, *state, *suspended),
         SidebarRow::Teammate {
             team_name,
             agent_id,
@@ -1123,7 +1129,7 @@ pub fn tip(app: &App, row: &SidebarRow) -> Option<RowTip> {
             waiting_for,
             session_id,
             ..
-        } => Some(teammate_tip(
+        } => teammate_tip(
             app,
             team_name,
             agent_id,
@@ -1131,13 +1137,24 @@ pub fn tip(app: &App, row: &SidebarRow) -> Option<RowTip> {
             *status,
             waiting_for,
             session_id.is_none(),
-        )),
-        SidebarRow::ShellTask { task_id, .. } => Some(shell_tip(app, task_id)),
+        ),
+        SidebarRow::ShellTask { task_id, .. } => shell_tip(app, task_id),
         SidebarRow::NewSession
         | SidebarRow::Spacer
         | SidebarRow::Search
-        | SidebarRow::Header { .. } => None,
+        | SidebarRow::Header { .. } => return None,
+    };
+    // A row whose session waits on the user says so, whatever its own status
+    // would otherwise report. A leader or a teammate parks its loop on the
+    // permission request or the question exactly as a session does, so it is
+    // no longer `running` / `working` - the pane marks all of them with `!`
+    // ([`awaits_user`]), and the state line has to agree with that mark
+    // rather than being decided again, kind by kind.
+    if awaits_user(app, row) {
+        tip.state = WAITING_FOR_YOU.to_string();
+        tip.tone = TipTone::Waiting;
     }
+    Some(tip)
 }
 
 /// The plain lines of [`tip`], for a surface that draws text rather than the
@@ -1160,9 +1177,15 @@ pub fn tooltip(app: &App, row: &SidebarRow) -> Vec<String> {
 /// the user outranks working, which outranks a halted or failed run, which
 /// outranks an unread background finish; a session that is none of those is
 /// idle.
+///
+/// An unread finish is read from the live view as well as from the cached
+/// sidebar set: `handle_background_event` sets `SessionView::unread` when a
+/// background turn finishes, and `attention_of` - which decides the row's
+/// attention dot - reads that flag independently of the set. Reading only the
+/// set could therefore call a row idle in the same frame its dot says unread.
 fn session_state(app: &App, id: &str, view: Option<&SessionView>) -> (&'static str, TipTone) {
     if pending_for(app, id) {
-        return ("waiting for you", TipTone::Waiting);
+        return (WAITING_FOR_YOU, TipTone::Waiting);
     }
     if view.is_some_and(|view| view.is_processing) {
         return ("running", TipTone::Active);
@@ -1173,7 +1196,7 @@ fn session_state(app: &App, id: &str, view: Option<&SessionView>) -> (&'static s
     if view.is_some_and(|view| view.errored) {
         return ("failed", TipTone::Alert);
     }
-    if app.sidebar.unread.contains(id) {
+    if app.sidebar.unread.contains(id) || view.is_some_and(|view| view.unread) {
         return ("unread", TipTone::Resting);
     }
     ("idle", TipTone::Resting)
@@ -1201,22 +1224,22 @@ fn session_tip(app: &App, id: &str, title: &str) -> RowTip {
 
 /// A running sub-agent's tip: its agent's name, what it is doing, then the
 /// facts the Agents pane's columns showed.
+///
+/// A sub-agent waiting on the user is reported by [`tip`], which overrules the
+/// task status for every row kind at once, so this reads no pending queue of
+/// its own.
 fn subagent_tip(app: &App, task_id: &str, session_id: &str) -> RowTip {
     let Some(task) = app.active_tasks.iter().find(|t| t.id == task_id) else {
         return RowTip::new("Sub-agent", "running", TipTone::Active);
     };
-    let (state, tone) = if pending_for(app, session_id) {
-        ("waiting for you", TipTone::Waiting)
-    } else {
-        match task.status {
-            TaskStatus::Running => ("running", TipTone::Active),
-            TaskStatus::Suspended => ("paused", TipTone::Resting),
-            TaskStatus::Terminating => ("stopping", TipTone::Resting),
-            TaskStatus::Failed => ("failed", TipTone::Alert),
-            TaskStatus::TimedOut => ("timed out", TipTone::Alert),
-            TaskStatus::Cancelled => ("cancelled", TipTone::Resting),
-            TaskStatus::Completed => ("done", TipTone::Resting),
-        }
+    let (state, tone) = match task.status {
+        TaskStatus::Running => ("running", TipTone::Active),
+        TaskStatus::Suspended => ("paused", TipTone::Resting),
+        TaskStatus::Terminating => ("stopping", TipTone::Resting),
+        TaskStatus::Failed => ("failed", TipTone::Alert),
+        TaskStatus::TimedOut => ("timed out", TipTone::Alert),
+        TaskStatus::Cancelled => ("cancelled", TipTone::Resting),
+        TaskStatus::Completed => ("done", TipTone::Resting),
     };
     let mut tip = RowTip::new(format!("Sub-agent {}", task.agent_name), state, tone);
     // `Sub-agent explore` already names the agent type, so it is not

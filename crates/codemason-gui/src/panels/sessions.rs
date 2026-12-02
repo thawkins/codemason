@@ -60,12 +60,13 @@
 //! pointer leaves both it and its row.
 //!
 //! A row's plain tooltip is a Material card ([`card_tooltip`]) starting at
-//! that same point, with egui's `Response::on_hover_text` anchoring it to the
-//! row's bottom-left corner, which a row filling the pane's width puts at the
-//! pane's own left edge. It says the row's heading, its state on one line -
-//! not the three a `Status:`, `Activity:` and attention line used to spend on
-//! one fact - then one row per fact that applies, and no fact that only
-//! repeats the heading or the row.
+//! that same point rather than at the corner `Response::on_hover_text` anchors
+//! to, which on a row filling the pane's width is the pane's own left edge. It
+//! waits for the pointer to rest, as egui's own tooltips do, so sweeping down
+//! the pane does not flash a card off every row on the way. It says the row's
+//! heading, its state on one line - not the three a `Status:`, `Activity:` and
+//! attention line used to spend on one fact - then one row per fact that
+//! applies, and no fact that only repeats the heading or the row.
 //!
 //! Every action is app-core's: a click calls
 //! [`click_row`] (switches to the session, opens a new one, starts the
