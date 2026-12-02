@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added: every way of asking codemason to quit now asks first. `/quit`, `/exit`,
+  `File > Quit`, `Ctrl+D` after `Ctrl+C` and the window's close button (including
+  `Cmd+Q`) all arm one Material confirmation dialog, `Quit codemason?`, with
+  **Quit** and **Cancel**. The dialog names what the quit would end: the number
+  of open sessions and how many of them are running an agent turn right now
+  (`App::quit_confirmation_counts`). **Quit** stops the app and cancels those
+  turns; **Cancel** (or `Esc`) dismisses the dialog and leaves every session and
+  its turn exactly as it was. The dialog opens with **Cancel** selected, so a
+  stray `Enter` quits nothing, and it is a modal: it takes every key, so no
+  keystroke reaches the prompt behind it and nothing else can answer for the user
+  - an open context menu, cost banner or overlay cannot swallow the answer. The
+  three call sites that used to call `App::quit` directly (`/quit`'s arm,
+  `UiCommand::Quit`, and `Ctrl+D`) call `App::request_quit` instead, so no
+  surface can end the process without an answer. The GUI's close path moved from
+  its own `CloseGuard` dialog to the same one, so a close and `/quit` can no
+  longer show two different questions about the same decision; a second close
+  request while the dialog asks is held (`CancelClose`) rather than treated as a
+  silent answer.
+
 ### Fixed
 
 - Fixed: the model reported that an image attached with `Alt+V` (or a paste, or the file dialog) was "not accessible", and in the worst case never saw it at all. The image was attached correctly; four separate defects on the way to the provider each turned it into something the model could not see. (1) **The attachment triggered compaction on the very turn that carried it.** The compaction estimator charged an `ImageUrl` part by the length of its `data:` URI, so a 500 KB screenshot estimated as ~166 000 tokens and the pre-send trigger fired immediately, summarised the conversation and sent the summary instead of the picture. `IMAGE_TOKEN_ESTIMATE` (1 000) existed for this and was never used; an image now costs that, per image, while still being detected by its URI. (2) **The compaction round trip replaced the image with its file path.** `compaction::convert::messages_to_chat_messages` wrote `ImageUrl { url: path.to_string_lossy() }`, so every encoder shipped a filename where base64 bytes belonged - harmless-looking, and unusable. Both that path and the async history path now build the `data:` URI through one shared `image_part_to_image_url`, and an unreadable file is dropped with a warning rather than sent as a path. (3) **The MIME type was guessed wrong.** The send path labelled anything that was not PNG or GIF `image/jpeg`, so a WebP, BMP or TIFF attachment was decoded as JPEG by the provider and refused; `app::image_mime_type` now maps every format `is_image_path` accepts. (4) **Pasted images were deleted under the messages that named them.** `codemason_paste_*.png` files were swept after 24 hours regardless, but a stored message keeps only the path, so resuming an older session sent the turn without the picture. The sweep now asks `Storage::referenced_attachment_paths` first and keeps every file a stored message still names (`prune_unreferenced_clipboard_temp_files`), and sweeps nothing at all when that read fails, because without the list it cannot tell a referenced paste from an orphan and the row it could not read is exactly the one whose attachment is gone for good once the file is deleted. Two smaller honesty fixes go with them: a staged image that has vanished by send time is logged instead of silently skipped, and a model whose catalogue entry says it has no vision is named in the log when an image is sent, so the user is pointed at `/model` rather than left to conclude the attachment was broken.

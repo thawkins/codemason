@@ -3,27 +3,30 @@
 //! # Close and quit
 //!
 //! A close request (the close button, Cmd+Q from the macOS menu, the OS)
-//! reaches [`CloseGuard::logic`], which the shell runs in `eframe::App::logic`
+//! reaches [`on_close_request`], which the shell runs in `eframe::App::logic`
 //! (so it also runs while the window is hidden):
 //!
 //! - while an agent turn runs (`App::turn_running`) the close is cancelled
-//!   (`ViewportCommand::CancelClose`) and [`CloseGuard::show`] asks
-//!   ([`QUIT_TITLE`]). [`CONFIRM_QUIT`] quits through app-core's quit path
-//!   (`App::quit`, what `/quit` runs); [`CANCEL_QUIT`] (or Esc) keeps the
-//!   window and the turn. A hidden or minimised window is brought back so
-//!   the question can be answered;
+//!   (`ViewportCommand::CancelClose`) and the App's quit confirmation is armed
+//!   (`App::request_quit`, drawn by `dialogs::confirm::show_quit`), which
+//!   names how many sessions are open and how many turns would be cancelled.
+//!   `Quit` stops the app through app-core's quit path; `Cancel` (or Esc)
+//!   keeps the window and the turn. A hidden or minimised window is brought
+//!   back so the question can be answered;
 //! - otherwise the close quits at once, through the same `App::quit`.
 //!
-//! Once the App has stopped, by any path (`/quit`, `/exit`, Ctrl+C then
-//! Ctrl+D, a confirmed or idle close), the shell runs app-core's exit steps
+//! The same confirmation is what `/quit`, `/exit`, the File tab's `Quit` and
+//! Ctrl+D after Ctrl+C arm, so every user-facing quit asks by one dialog.
+//!
+//! Once the App has stopped, by any path, the shell runs app-core's exit steps
 //! once (`App::save_on_quit`, `App::stop_services_on_quit`: the input queue
 //! dropped, dirty history saved, the turn cancelled, the swarm hook jobs
 //! aborted, the MCP servers and code indexes stopped) and closes the window.
-//! A close that arrives after the App stopped is never questioned, so
-//! `/quit` and Ctrl+D never show the dialog. [`craft_quit::on_close_request`]
-//! runs last: on macOS it turns an accepted close into
-//! `-[NSApplication terminate:]`, which ends the process before AppKit can
-//! crash on the dropped window; elsewhere it does nothing.
+//! A close that arrives after the App stopped is never questioned, so a
+//! confirmed quit or Ctrl+D never shows the dialog twice.
+//! [`craft_quit::on_close_request`] runs last: on macOS it turns an accepted
+//! close into `-[NSApplication terminate:]`, which ends the process before
+//! AppKit can crash on the dropped window; elsewhere it does nothing.
 //!
 //! # Window geometry
 //!
@@ -319,124 +322,36 @@ impl WindowGeometry {
     }
 }
 
-/// Title of the quit confirmation, shown when the window is closed while an
-/// agent turn runs.
-pub const QUIT_TITLE: &str = "Quit codemason?";
-
-/// The quit confirmation's button that cancels the turn and quits.
-pub const CONFIRM_QUIT: &str = "Quit";
-
-/// The quit confirmation's button that keeps the window and the turn.
-pub const CANCEL_QUIT: &str = "Cancel";
-
-/// Width of the quit confirmation, in points.
-pub const QUIT_WIDTH: f32 = 440.0;
-
-/// Decides what a close request does, and asks when an agent turn would be
-/// cancelled.
-#[derive(Debug, Default)]
-pub struct CloseGuard {
-    /// The quit confirmation is shown.
-    asking: bool,
-}
-
-impl CloseGuard {
-    /// Act on this frame's close request: ask while a turn runs, otherwise
-    /// quit through `App::quit`. Nothing happens without a request, or once
-    /// the App has stopped (the close is then the one the shell sent).
-    ///
-    /// # Arguments
-    ///
-    /// * `ctx` - the window's context.
-    /// * `app` - the App to quit.
-    pub fn logic(&mut self, ctx: &egui::Context, app: &mut App) {
-        if !app.is_running || !ctx.input(|i| i.viewport().close_requested()) {
-            return;
-        }
-        if app.turn_running() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if !self.asking {
-                self.asking = true;
-                // The question must be answerable: bring the window back.
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            }
-            ctx.request_repaint();
-        } else {
-            app.quit();
-        }
+/// Act on this frame's close request: ask through app-core's quit
+/// confirmation when a turn would be cancelled, otherwise quit through
+/// `App::quit`. Nothing happens without a request, or once the App has stopped
+/// (the close is then the one the shell sent).
+///
+/// A close request that arrives while the confirmation is already open is held
+/// (`ViewportCommand::CancelClose`) rather than treated as an answer: the
+/// question on screen decides, so a second click on the close button cannot
+/// quit an app the user has not yet confirmed.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `app` - the App to quit.
+pub fn on_close_request(ctx: &egui::Context, app: &mut App) {
+    if !app.is_running || !ctx.input(|i| i.viewport().close_requested()) {
+        return;
     }
-
-    /// Whether the quit confirmation is shown (the shell routes no keys to
-    /// the App meanwhile, so Esc cancels the dialog, not the turn).
-    ///
-    /// # Returns
-    ///
-    /// `true` while the dialog asks.
-    #[must_use]
-    pub fn is_asking(&self) -> bool {
-        self.asking
-    }
-
-    /// Draw the quit confirmation while it asks. [`CONFIRM_QUIT`] quits
-    /// through `App::quit`; [`CANCEL_QUIT`], Esc or a click outside closes the
-    /// dialog and keeps the window.
-    ///
-    /// It is a Material dialog like every other confirmation: the
-    /// `surface_container_high` surface, the title as its headline and
-    /// accessible label, and one right-aligned action row with the quitting
-    /// action filled.
-    ///
-    /// # Arguments
-    ///
-    /// * `ctx` - the frame's context.
-    /// * `app` - the App to quit.
-    pub fn show(&mut self, ctx: &egui::Context, app: &mut App) {
-        use crate::dialogs::material_modal_response;
-        use crate::material::button::{ButtonKind, button};
-        use crate::material::dialog::{dialog_actions, dialog_body};
-
-        if !self.asking {
-            return;
+    let asking = app.quit_confirm_open;
+    if asking || app.turn_running() {
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if !asking {
+            app.request_quit();
+            // The question must be answerable: bring the window back.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
-        if !app.is_running {
-            self.asking = false;
-            return;
-        }
-        let palette = crate::palette::palette_for(app, ctx);
-        let response = material_modal_response(
-            ctx,
-            &palette,
-            "codemason_quit_confirmation",
-            QUIT_TITLE,
-            QUIT_WIDTH,
-            |ui| {
-                dialog_body(
-                    ui,
-                    &palette,
-                    "An agent turn is running. Quitting cancels it.",
-                );
-                dialog_actions(ui, |ui| {
-                    // The confirming action is filled and rightmost, so the
-                    // cancelling one is added first.
-                    let cancel =
-                        button(ui, &palette, ButtonKind::Text, None, CANCEL_QUIT).clicked();
-                    let quit =
-                        button(ui, &palette, ButtonKind::Filled, None, CONFIRM_QUIT).clicked();
-                    (quit, cancel)
-                })
-                .inner
-            },
-        );
-        let (quit, cancel) = response.inner;
-        if quit {
-            self.asking = false;
-            app.quit();
-            ctx.request_repaint();
-        } else if cancel || response.should_close() {
-            self.asking = false;
-            ctx.request_repaint();
-        }
+        ctx.request_repaint();
+    } else {
+        app.quit();
     }
 }

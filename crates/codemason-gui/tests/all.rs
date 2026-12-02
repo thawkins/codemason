@@ -210,6 +210,8 @@ mod test_question_settled;
 mod test_question_transcript;
 #[path = "test_question_widget.rs"]
 mod test_question_widget;
+#[path = "test_quit_confirm_gui.rs"]
+mod test_quit_confirm_gui;
 #[path = "test_research.rs"]
 mod test_research;
 #[path = "test_ribbon_overflow_gui.rs"]

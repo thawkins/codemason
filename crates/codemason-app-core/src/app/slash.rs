@@ -4487,7 +4487,7 @@ Usage: `/telemetry help|on|off|setup|counters|logs [<level>]`",
                 self.provider_setup = Some(ProviderSetupStep::ResetProvider { selected: 0 });
             }
             "quit" | "exit" => {
-                self.quit();
+                self.request_quit();
             }
             "reload" => {
                 if self.slash_reload(args).is_break() {

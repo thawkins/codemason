@@ -13,11 +13,11 @@ use std::sync::{Arc, Mutex};
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_gui::Shell;
+use codemason_gui::dialogs::confirm::QUIT_CONFIRM_TITLE;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::platform::menu::{
     ABOUT_COMMAND, MenuAction, mac_menu_layout, menu_action, menu_bar,
 };
-use codemason_gui::platform::window::QUIT_TITLE;
 use craft_keymap::{Chord, CommandRef, Platform};
 use craft_menu::{Backend, Builtin, Dispatch, Event, ItemRole, MenuBar, MenuRole, NativeMenu};
 use egui::accesskit::Role;
@@ -207,7 +207,7 @@ fn test_menu_quit_takes_the_close_path() {
     harness.step();
     assert!(
         harness
-            .query_by_role_and_label(Role::Dialog, QUIT_TITLE)
+            .query_by_role_and_label(Role::Dialog, QUIT_CONFIRM_TITLE)
             .is_some()
     );
     assert!(harness.state().app().is_running);

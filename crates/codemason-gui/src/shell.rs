@@ -80,7 +80,7 @@ use crate::panels::tasks::tasks_ui;
 use crate::platform::clipboard;
 use crate::platform::files::{self, FileDialogs};
 use crate::platform::menu::{self, MenuAction};
-use crate::platform::window::{CloseGuard, WindowGeometry};
+use crate::platform::window::WindowGeometry;
 use crate::ribbon::{RibbonAction, RibbonState, ribbon_ui, title_strip_ui};
 use crate::theme::ThemeApplier;
 
@@ -131,8 +131,6 @@ pub struct Shell {
     theme: ThemeApplier,
     /// The native file dialogs the ribbon queues.
     files: FileDialogs,
-    /// What a close request does: quit, or ask while a turn runs.
-    close: CloseGuard,
     /// app-core's exit steps have run (once, whichever path quit).
     quit_finished: bool,
     /// Arm app-core's exit safety net when quitting (the real window only;
@@ -205,7 +203,6 @@ impl Shell {
             left_tab_keys: Vec::new(),
             theme: ThemeApplier::default(),
             files: FileDialogs::new(),
-            close: CloseGuard::default(),
             quit_finished: false,
             force_exit: false,
             quit_mcp_timeout: codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT,
@@ -437,7 +434,6 @@ impl Shell {
     /// window to close). Without attached sources the clicks are dropped.
     fn run_native_menu(&mut self, ctx: &egui::Context) {
         let modal = dialogs::locks_prompt(&self.app)
-            || self.close.is_asking()
             || dialogs::about::is_open(ctx)
             || dialogs::swarm::is_open(ctx)
             || dialogs::diff_view::is_open(ctx);
@@ -595,7 +591,6 @@ impl Shell {
             self.app
                 .apply_template(&pick.name, &pick.text, &pick.placeholders);
         }
-        self.close.show(ui.ctx(), &mut self.app);
         if matches!(self.frame, craft_window::policy::Frame::Integrated(_)) {
             crate::title_bar::resize_edges(ui.ctx());
         }
@@ -1070,7 +1065,7 @@ impl Shell {
         // Menu clicks (Quit asks the window to close, as the close button).
         self.run_native_menu(ctx);
         // A close request quits, or asks first while a turn runs.
-        self.close.logic(ctx, &mut self.app);
+        crate::platform::window::on_close_request(ctx, &mut self.app);
         // Ctrl+C / SIGTERM quits as `/quit` does.
         if self.app.is_running
             && self
@@ -1141,10 +1136,11 @@ impl Shell {
         clipboard::attach_pasted_images(ui.ctx(), &mut self.app);
         let focus = self.prompt.prepare(ui.ctx(), &mut self.app);
         dialogs::prepare(ui.ctx(), &mut self.app);
-        // While the quit confirmation, the About or Swarm dialog or the diff overlay
-        // is up, keys stay with it (Esc closes the dialog, not the turn).
-        if !self.close.is_asking()
-            && !dialogs::about::is_open(ui.ctx())
+        // While the About or Swarm dialog or the diff overlay is up, keys stay
+        // with it (Esc closes the dialog, not the turn). The quit confirmation
+        // is app-core's own modal: `locks_prompt` reports it, so the prompt
+        // hands every key to `App::handle_key`, which serves the dialog first.
+        if !dialogs::about::is_open(ui.ctx())
             && !dialogs::swarm::is_open(ui.ctx())
             && !dialogs::diff_view::is_open(ui.ctx())
         {

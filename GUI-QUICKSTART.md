@@ -880,9 +880,12 @@ To exit safely, do one of:
 2. Type `/quit` in the prompt.
 3. Close the window.
 
-While an agent turn is running, closing the window asks `Quit codemason?` with
-**Quit** and **Cancel** buttons (`Esc` cancels); an idle window closes at once.
-You can also press **`Ctrl+C`** to arm quit mode, then **`Ctrl+D`** to confirm.
+Every one of them asks `Quit codemason?` with **Quit** and **Cancel** buttons
+(`Esc` cancels), and says how many sessions are open and how many of them are
+running an agent turn right now. **Quit** closes the app and cancels those
+turns; **Cancel** leaves every session and turn exactly as it was. **Cancel** is
+selected when the dialog opens, so a stray `Enter` quits nothing.
+You can also press **`Ctrl+C`** to arm quit mode, then **`Ctrl+D`** to ask.
 
 ---
 
@@ -1418,7 +1421,7 @@ reopens maximized.
 | `Enter`                         | `Enter`               | Send prompt                                 |
 | `Shift+Enter` / `Alt+Enter`     | `Shift+Enter`         | New line in prompt                          |
 | `Esc`                           | `Esc`                 | Cancel current agent operation              |
-| `Ctrl+D`                        | `Cmd+Q`               | Quit codemason                              |
+| `Ctrl+D`                        | `Cmd+Q`               | Ask to quit codemason (confirms first)      |
 | `Ctrl+C`                        | `Cmd+C`               | Copy kb selection / arm quit                 |
 | `Alt+L`                         | `Cmd+Shift+L`         | Toggle Log pane                             |
 | `Alt+P`                         | `Cmd+Shift+P`         | Toggle Profile pane                         |

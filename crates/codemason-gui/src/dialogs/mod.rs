@@ -115,6 +115,8 @@ pub enum ActiveDialog {
     Permission,
     /// The single-button notice (`App::notice_open`).
     Notice,
+    /// The quit confirmation (`App::quit_confirm_open`).
+    QuitConfirm,
     /// The `/db prune` confirmation (`App::db_prune_confirm_open`).
     DbPrune,
     /// The `/compact prune --all` confirmation
@@ -168,6 +170,12 @@ pub enum ActiveDialog {
 /// The dialog to draw, or `None` when no drawn dialog has the keyboard.
 #[must_use]
 pub fn active(app: &App) -> Option<ActiveDialog> {
+    // The quit confirmation is the outermost modal: app-core serves it before
+    // every other state, so nothing else may be drawn as the dialog the
+    // keyboard reaches.
+    if app.quit_confirm_open {
+        return Some(ActiveDialog::QuitConfirm);
+    }
     if app.config_save_picker.is_some() {
         return Some(ActiveDialog::ConfigSavePicker);
     }
@@ -304,6 +312,7 @@ pub fn active(app: &App) -> Option<ActiveDialog> {
 #[must_use]
 pub fn locks_prompt(app: &App) -> bool {
     app.is_input_locked()
+        || app.quit_confirm_open
         || app.sidebar.properties.is_some()
         || app.sidebar.menu.is_some()
         || app.sidebar.new_session.is_some()
@@ -369,6 +378,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::LoopSetup) => loop_setup::show(ctx, app),
         Some(ActiveDialog::Permission) => permission::show(ctx, app),
         Some(ActiveDialog::Notice) => confirm::show_notice(ctx, app),
+        Some(ActiveDialog::QuitConfirm) => confirm::show_quit(ctx, app),
         Some(ActiveDialog::DbPrune) => confirm::show_db_prune(ctx, app),
         Some(ActiveDialog::CompactPrune) => confirm::show_compact_prune(ctx, app),
         Some(ActiveDialog::ForceCleanup) => confirm::show_force_cleanup(ctx, app),
@@ -428,6 +438,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::Shortcuts
             | ActiveDialog::Permission
             | ActiveDialog::Notice
+            | ActiveDialog::QuitConfirm
             | ActiveDialog::DbPrune
             | ActiveDialog::CompactPrune
             | ActiveDialog::ForceCleanup

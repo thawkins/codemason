@@ -1675,6 +1675,10 @@ impl App {
             // every keystroke and only closes on `Enter`/`Esc`, so no character
             // may reach the input buffer while it is open.
             || self.notice_open
+            // The quit confirmation is a modal overlay as well: it takes every
+            // key while it asks, so no character may reach the input buffer
+            // behind it.
+            || self.quit_confirm_open
             // The queue-entry panel (ALT-Q `Show` row) is a modal overlay too:
             // every key is routed to it, so no character may reach the input
             // buffer while it is open.

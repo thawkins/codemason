@@ -35,7 +35,7 @@ Per-command reference documents for the codemason GUI slash commands. Each docum
 | `/provider` | [provider](provider.md) | Change provider, show config, or configure model router: /provider [show\|router\|help] |
 | `/provider_reset` | [provider_reset](provider_reset.md) | Reset the current provider and remove stored credentials |
 | `/queue` | [queue](queue.md) | Inspect the message input queue: /queue [list\|clear\|next\|help] |
-| `/quit` | [quit](quit.md) | Exit codemason |
+| `/quit` | [quit](quit.md) | Ask to exit codemason (confirms first) |
 | `/reload` | [reload](reload.md) | Reload customizations (/reload [all\|config\|mcp\|skills\|agents]) |
 | `/resume` | [resume](resume.md) | Resume the agent from where it was halted (/resume help) |
 | `/system` | [system](system.md) | Override the agent system prompt (/system <prompt> \| /system help) |

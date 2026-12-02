@@ -54,7 +54,11 @@ async fn test_run_or_queue_slash_command_runs_quit_at_once_mid_turn() {
         app.session.input_queue.is_empty(),
         "/quit must not be queued"
     );
-    assert!(!app.is_running, "/quit must take effect during the turn");
+    assert!(
+        app.quit_confirm_open,
+        "/quit must ask during the turn, not queue behind it"
+    );
+    assert!(app.is_running, "nothing stops while the dialog asks");
 }
 
 #[tokio::test]

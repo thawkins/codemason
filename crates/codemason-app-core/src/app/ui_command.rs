@@ -135,7 +135,7 @@ impl App {
             UiCommand::Redo => self.handle_redo().await,
             UiCommand::CopyTranscript => self.slash_clip(),
             UiCommand::Compact => self.start_compaction_or_warn(),
-            UiCommand::Quit => self.quit(),
+            UiCommand::Quit => self.request_quit(),
             UiCommand::Provider => self.slash_provider(""),
             UiCommand::Model => {
                 // INTENTIONAL: the picker reports an unavailable model list itself.

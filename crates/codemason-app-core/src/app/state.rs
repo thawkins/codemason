@@ -4029,6 +4029,16 @@ pub struct App {
     pub shortcuts_panel_enabled: bool,
     /// Whether Ctrl+C has armed a guarded keyboard exit sequence.
     pub quit_armed: bool,
+    /// Whether the quit confirmation is displayed, armed by `/quit`, `/exit`,
+    /// the File tab's `Quit` or a window close while a turn runs
+    /// ([`App::request_quit`]). Nothing stops while it is open; the app quits
+    /// only on an explicit `Quit` ([`App::quit_confirm_accept`]).
+    pub quit_confirm_open: bool,
+    /// Selected option index within the quit confirmation:
+    /// [`QUIT_CONFIRM_QUIT`] (`Quit`) or [`QUIT_CONFIRM_CANCEL`] (`Cancel`).
+    /// Initialised to `Cancel` and reset to it every time the dialog opens so
+    /// a stray `Enter` cannot quit.
+    pub quit_confirm_selected: usize,
     /// The clock the permission answer guard reads, when a test froze it
     /// (`App::advance_permission_clock_for_tests`); `None` reads the real clock.
     pub(crate) permission_clock: Option<std::time::Instant>,
@@ -5729,6 +5739,14 @@ pub const COMPACT_PRUNE_CONFIRM_YES: usize = 0;
 /// confirmation dialog. `No` is the default selection so pressing `Enter`
 /// without changing the selection does not delete summaries.
 pub const COMPACT_PRUNE_CONFIRM_NO: usize = 1;
+
+/// Index of the `Quit` option in the quit confirmation dialog.
+pub const QUIT_CONFIRM_QUIT: usize = 0;
+
+/// Index of the `Cancel` option in the quit confirmation dialog. `Cancel` is
+/// the default selection so pressing `Enter` without changing the selection
+/// does not quit.
+pub const QUIT_CONFIRM_CANCEL: usize = 1;
 
 /// Index of the `Yes` option in the destructive row-action confirmation dialog
 /// (spec `agentui` T-009, FR-036, FR-037, FR-040).

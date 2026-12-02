@@ -2231,7 +2231,7 @@ Type `/` in the input to open an autocomplete menu:
 | `/provider` | Change provider |
 | `/provider_reset` | Reset provider credentials |
 | `/queue [list\|clear\|next\|help]` | Inspect and control the message input queue |
-| `/quit` | Exit codemason |
+| `/quit` | Ask to exit codemason, naming the open sessions; `Quit` exits, `Cancel` keeps them |
 | `/system <prompt>` | Override system prompt |
 | `/prompt help\|primary [agent]\|subagent [agent]\|list\|<agent>` | Inspect the assembled agent system prompt (read-only, no LLM call) |
 | `/bench list` | List available benchmark suites and profiles |
@@ -2389,7 +2389,7 @@ Notes:
 | `Ctrl+Up` / `Ctrl+Down` | Previous / next session |
 | `Alt+R` | Most recently focused session |
 | `Ctrl+C` | Copy selection / arm quit |
-| `Ctrl+D` (macOS `Cmd+Q`) | Quit |
+| `Ctrl+D` (macOS `Cmd+Q`) | Ask to quit (confirms the open sessions first) |
 | `Esc` | Stop the running agent |
 
 ---
