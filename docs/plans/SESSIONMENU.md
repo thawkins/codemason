@@ -179,7 +179,15 @@ Auto-fix
 - FR-20 Lifecycle: when the PR/MR is merged or closed, the watcher stops,
   the binding stays (read-only) so `Open PR/MR` still works, and the status
   line says "PR #67 merged". Archiving or deleting the session stops the
-  watcher.
+  watcher. The one good-news case is reported too: a poll that finds the forge
+  reporting the request mergeable *and* nothing outstanding - CI green, no
+  conflict, no unresolved review thread, no outstanding `CHANGES_REQUESTED` -
+  publishes a prompt-less `ready` trigger ("PR #67 ready to merge: checks are
+  green, no conflicts, no unresolved review threads") once per head commit,
+  because the wake-up lists only ever hold problems and a clean request was
+  otherwise silent. It is fail-closed (no token user, an unreadable thread
+  list), a plain conversation comment does not hold it back, and it is
+  suppressed for a commit the session was already woken about.
 - FR-21 Config (`vcs` block in `codemason.json`, global config only, the same
   SEC-001 rule that keeps project config from adding MCP servers):
   `vcs.github.hosts: [{ host, api_url }]` for GitHub Enterprise,

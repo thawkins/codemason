@@ -2861,6 +2861,38 @@ result and its wake-ups are stored only while the session is still bound
 to the same request with Auto-fix on, checked in the same write, so
 rebinding or `/autofix off` during a poll wins.
 
+**Ready to merge** (`kind: "ready"`). The item lists only ever hold
+problems, so a request with nothing wrong used to produce a silent poll:
+green CI and no comments meant no event at all. A poll that finds the forge
+reporting the request mergeable *and* nothing outstanding publishes an
+informational `Event::AutofixTrigger { kind: "ready", prompt: "" }` instead -
+the same prompt-less shape as `paused` and `closed`, so the GUI shows it as a
+notice and sends the session nothing. GitHub requires
+`mergeable == true` and `mergeable_state == clean` (not `behind`, `blocked`,
+`draft`, `unstable` or `unknown`), no failed check run, suite or status, no
+check run, suite or commit status still queued or running, **and** no review
+outstanding: no inline comment outside a resolved review thread, no open
+review thread with a comment by someone other than the token's user, and no
+reviewer who asked for changes and has not since approved or whose review
+has not been dismissed (a later plain `COMMENTED` review leaves that verdict
+standing, as GitHub does). GitLab requires
+`detailed_merge_status == mergeable` (or,
+where the installation does not report it, `merge_status == can_be_merged`
+with no `has_conflicts`), a head pipeline that has finished and not failed
+(a pipeline still `created`/`pending`/`running`/`scheduled`/`preparing`/
+`waiting_for_resource` has no verdict yet), and no open resolvable
+discussion. A pull-request conversation comment and a GitLab note that is
+not resolvable do **not** hold it back: neither forge gates a merge on one
+and neither ever resolves, so counting them would make ready unreachable for
+any request anyone had commented on. The state is fail-closed: no token user
+(so no way to tell a reviewer's comment from the agent's own) and an
+unreadable review-thread list both yield `ready: false`, because an unknown
+state is never announced as mergeable. The notice is deduped per head commit
+on the item id `ready` under the `ready` kind - a new commit is a new verdict
+- and is suppressed entirely for a commit the session was already woken
+about, so the commit that carries the fix is the one whose merge decision is
+announced rather than a commit the agent is still working on.
+
 Each new item is stored in `autofix_events` once it has woken the session, so a
 restart neither loses nor repeats a trigger, and a second codemason process
 that loses the insert race does not wake the session again. The preliminary

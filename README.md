@@ -370,7 +370,14 @@ per-project state lives in `.codemason/`. Start with
   conflicts, or a reviewer comments - an inline review comment, a review
   body, an empty `Changes requested` review, a pull request conversation
   comment, or a GitLab merge request note - and pauses after a set number
-  of tries (`/autofix`). A request the agent creates is watched from the
+  of tries (`/autofix`). It also says the opposite case: once the forge
+  reports the request mergeable and the poll finds nothing outstanding
+  (checks green, no conflict, no unresolved review thread, no reviewer still
+  asking for changes) it posts a one-line `PR #67 ready to merge` notice,
+  once per commit, so a finished request is never silent. That verdict is
+  fail-closed - an unknown reviewer identity or an unreadable review-thread
+  list is never reported as ready - and a plain conversation comment does not
+  hold it back. A request the agent creates is watched from the
   start (`vcs.autofix.default_on: false` binds it unwatched). Project
   headings and multi-selections
   (`v` or `Ctrl`+click) have their own menus; a project's `Properties` sets

@@ -16,6 +16,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const SHA_C: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
 fn storage_with_binding(forge: &str, repo: &str) -> Arc<Storage> {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
@@ -923,4 +924,503 @@ async fn test_autofix_watcher_github_startup_failure_counts_as_ci() {
         fired[0].2
     );
     assert_eq!(watcher.tick().await.len(), 0, "a suite wakes once");
+}
+
+/// One GitHub poll of a pull request, as every endpoint the watcher reads
+/// answers it.
+///
+/// The defaults describe the case that used to be silent: a request the forge
+/// reports as mergeable, with every check green and nothing outstanding. A
+/// test overrides only the part it is about.
+struct GithubPoll<'a> {
+    /// Head commit of the pull request.
+    sha: &'a str,
+    /// `(id, status, conclusion)` of each check run.
+    checks: &'a [(u64, &'a str, &'a str)],
+    /// `(context, state)` of the latest commit status of each context.
+    statuses: &'a [(&'a str, &'a str)],
+    /// `(id, node id, author)` of each inline review comment.
+    comments: &'a [(u64, &'a str, &'a str)],
+    /// `(author, state)` of each review, oldest first.
+    reviews: &'a [(&'a str, &'a str)],
+    /// `(author, body)` of each pull-request conversation comment.
+    conversation: &'a [(&'a str, &'a str)],
+    /// `(comment node id, author, resolved)` of each review thread.
+    threads: &'a [(&'a str, &'a str, bool)],
+    /// The forge's `mergeable_state`.
+    mergeable_state: &'a str,
+}
+
+impl Default for GithubPoll<'_> {
+    fn default() -> Self {
+        Self {
+            sha: SHA_A,
+            checks: &[],
+            statuses: &[],
+            comments: &[],
+            reviews: &[],
+            conversation: &[],
+            threads: &[],
+            mergeable_state: "clean",
+        }
+    }
+}
+
+impl GithubPoll<'_> {
+    /// Mounts these responses, replacing whatever the server answered before.
+    async fn mount(&self, server: &MockServer) {
+        let GithubPoll {
+            sha,
+            checks,
+            statuses,
+            comments,
+            reviews,
+            conversation,
+            threads,
+            mergeable_state,
+        } = *self;
+        server.reset().await;
+        get(
+            server,
+            "/repos/acme/app/pulls/7",
+            json!({
+                "number": 7, "state": "open", "title": "Fix", "merged_at": null,
+                "draft": false,
+                "html_url": "https://github.com/acme/app/pull/7",
+                "head": { "ref": "fix", "sha": sha, "repo": { "full_name": "acme/app" } },
+                "base": { "ref": "main" },
+                "mergeable": mergeable_state == "clean",
+                "mergeable_state": mergeable_state
+            }),
+        )
+        .await;
+        let runs: Vec<Value> = checks
+            .iter()
+            .map(|(id, status, conclusion)| {
+                json!({
+                    "id": id, "name": "test", "status": status, "conclusion": conclusion,
+                    "app": { "slug": "other-ci" }
+                })
+            })
+            .collect();
+        get(
+            server,
+            &format!("/repos/acme/app/commits/{sha}/check-runs"),
+            json!({ "check_runs": runs }),
+        )
+        .await;
+        get(
+            server,
+            &format!("/repos/acme/app/commits/{sha}/check-suites"),
+            json!({ "check_suites": [] }),
+        )
+        .await;
+        let statuses: Vec<Value> = statuses
+            .iter()
+            .enumerate()
+            .map(|(i, (context, state))| {
+                json!({
+                    "id": 800 + i, "context": context, "state": state,
+                    "description": "from CI"
+                })
+            })
+            .collect();
+        get(
+            server,
+            &format!("/repos/acme/app/commits/{sha}/statuses"),
+            json!(statuses),
+        )
+        .await;
+        get(server, "/user", json!({ "login": "bot" })).await;
+        let comments: Vec<Value> = comments
+            .iter()
+            .map(|(id, node_id, author)| {
+                json!({
+                    "id": id, "node_id": node_id, "user": { "login": author },
+                    "path": "src/lib.rs", "line": 12, "body": "Please rename this."
+                })
+            })
+            .collect();
+        get(server, "/repos/acme/app/pulls/7/comments", json!(comments)).await;
+        let reviews: Vec<Value> = reviews
+            .iter()
+            .enumerate()
+            .map(|(i, (author, state))| {
+                json!({ "id": 700 + i, "state": state, "user": { "login": author }, "body": "" })
+            })
+            .collect();
+        get(server, "/repos/acme/app/pulls/7/reviews", json!(reviews)).await;
+        let conversation: Vec<Value> = conversation
+            .iter()
+            .enumerate()
+            .map(|(i, (author, body))| {
+                json!({ "id": 600 + i, "user": { "login": author }, "body": body })
+            })
+            .collect();
+        get(
+            server,
+            "/repos/acme/app/issues/7/comments",
+            json!(conversation),
+        )
+        .await;
+        let nodes: Vec<Value> = threads
+            .iter()
+            .enumerate()
+            .map(|(i, (node_id, author, resolved))| {
+                json!({
+                    "id": format!("PRRT_{i}"),
+                    "isResolved": resolved,
+                    "comments": { "nodes": [
+                        { "id": node_id, "author": { "login": author } }
+                    ] }
+                })
+            })
+            .collect();
+        graphql(
+            server,
+            json!({ "data": { "repository": { "pullRequest": {
+                "reviewThreads": { "nodes": nodes }
+            } } } }),
+        )
+        .await;
+    }
+}
+
+/// `(kind, summary, prompt)` of each trigger event, ready notices included.
+fn kinds(events: &[Event]) -> Vec<String> {
+    triggers(events)
+        .into_iter()
+        .map(|(kind, _, _)| kind)
+        .collect()
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_reports_ready_to_merge_once_per_commit() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll::default().mount(&server).await;
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_eq!(fired[0].0, "ready");
+    assert_eq!(
+        fired[0].1,
+        "PR #7 ready to merge: checks are green, no conflicts, no unresolved review threads"
+    );
+    assert!(
+        fired[0].2.is_empty(),
+        "a ready notice tells the user, it sends the session no prompt"
+    );
+    assert!(
+        watcher.tick().await.is_empty(),
+        "the same commit is not reported ready again"
+    );
+
+    // A new commit is a new verdict.
+    GithubPoll {
+        sha: SHA_B,
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    let pushed = triggers(&watcher.tick().await);
+    assert_eq!(pushed.len(), 1, "{pushed:?}");
+    assert_eq!(pushed[0].0, "ready");
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_ready_waits_for_a_running_check() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll {
+        checks: &[(11, "in_progress", "")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a check still running has no verdict yet, so nothing is reported"
+    );
+
+    GithubPoll {
+        checks: &[(11, "completed", "success")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_ready_waits_for_commit_statuses() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll {
+        statuses: &[("build", "pending")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a commit status that is still pending is not a verdict"
+    );
+
+    GithubPoll {
+        statuses: &[("build", "success")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_ready_waits_for_an_open_review_thread() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    // An inline comment in a thread nobody has resolved.
+    GithubPoll {
+        comments: &[(501, "PRRC_1", "alice")],
+        threads: &[("PRRC_1", "alice", false)],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["review"],
+        "an open thread is work to do, never a request to merge"
+    );
+
+    // The thread is resolved: nothing is outstanding any more.
+    GithubPoll {
+        sha: SHA_B,
+        comments: &[(501, "PRRC_1", "alice")],
+        threads: &[("PRRC_1", "alice", true)],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_ready_waits_for_a_changes_requested_review() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    // An empty "request changes" review: a wake-up, and the forge will not
+    // merge past it.
+    GithubPoll {
+        reviews: &[("alice", "CHANGES_REQUESTED")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(
+        fired
+            .iter()
+            .map(|(kind, _, _)| kind.as_str())
+            .collect::<Vec<_>>(),
+        ["review"],
+        "{fired:?}"
+    );
+
+    // Her later plain comment does not clear it - a "request changes" stands
+    // until she approves or the review is dismissed - so this commit is
+    // neither work to do (the review is already acted on) nor ready.
+    GithubPoll {
+        sha: SHA_B,
+        reviews: &[("alice", "CHANGES_REQUESTED"), ("alice", "COMMENTED")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a COMMENTED review leaves the request-changes verdict standing, so the \
+         request is not ready"
+    );
+
+    // She approves the next commit: that is the verdict that lifts it.
+    GithubPoll {
+        sha: SHA_C,
+        reviews: &[("alice", "CHANGES_REQUESTED"), ("alice", "APPROVED")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_conversation_comment_does_not_block_ready() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    let conversation = [("alice", "Please also cover the empty case.")];
+
+    GithubPoll {
+        conversation: &conversation,
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["review"],
+        "the comment still wakes the session"
+    );
+
+    // Answered on a new commit: a conversation comment has no resolved state
+    // and does not gate a merge, so it must not hold readiness back for ever.
+    GithubPoll {
+        sha: SHA_B,
+        conversation: &conversation,
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_ready_is_not_reported_when_state_is_unknown() {
+    // An installation token cannot read `/user`, so who wrote a review comment
+    // is unknown; that must never read as "nothing outstanding".
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/user"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("Resource not accessible"))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "an unknown reviewer identity is not a clean review state"
+    );
+
+    // A failed thread query leaves the resolved state unknown too.
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("no GraphQL here"))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "an unreadable review-thread list is not an empty one"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_gitlab_reports_ready_to_merge() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+
+    // A pipeline still working through its stages has no verdict yet.
+    let mut mr = json!({
+        "iid": 7, "state": "opened", "title": "Fix", "sha": SHA_A,
+        "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+        "source_branch": "fix", "target_branch": "main",
+        "detailed_merge_status": "mergeable", "draft": false,
+        "head_pipeline": { "id": 90, "status": "running", "sha": SHA_A }
+    });
+    for (sha, status) in [(SHA_A, "running"), (SHA_A, "success")] {
+        mr["sha"] = json!(sha);
+        mr["head_pipeline"]["status"] = json!(status);
+        server.reset().await;
+        get(&server, &format!("{project}/merge_requests/7"), mr.clone()).await;
+        get(&server, "/api/v4/user", json!({ "username": "bot" })).await;
+        get(
+            &server,
+            &format!("{project}/merge_requests/7/discussions"),
+            json!([]),
+        )
+        .await;
+        if status == "running" {
+            assert!(
+                watcher.tick().await.is_empty(),
+                "a running pipeline has not decided anything yet"
+            );
+            continue;
+        }
+        let fired = triggers(&watcher.tick().await);
+        assert_eq!(fired.len(), 1, "{fired:?}");
+        assert_eq!(fired[0].0, "ready");
+        assert_eq!(
+            fired[0].1,
+            "MR !7 ready to merge: checks are green, no conflicts, no unresolved review threads"
+        );
+        assert!(fired[0].2.is_empty(), "a ready notice sends no prompt");
+    }
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_gitlab_ready_waits_for_an_unresolved_note() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+
+    let mr = |sha: &str| {
+        json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": sha,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "detailed_merge_status": "mergeable", "draft": false,
+            "head_pipeline": { "id": 90, "status": "success", "sha": sha }
+        })
+    };
+    let note = json!([{ "notes": [
+        { "id": 1, "resolvable": true, "resolved": false, "system": false,
+          "author": { "username": "carol" }, "body": "Add a test." }
+    ]}]);
+    get(&server, &format!("{project}/merge_requests/7"), mr(SHA_A)).await;
+    get(&server, "/api/v4/user", json!({ "username": "bot" })).await;
+    get(
+        &server,
+        &format!("{project}/merge_requests/7/discussions"),
+        note,
+    )
+    .await;
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["review"],
+        "an unresolved discussion is work to do, not a request to merge"
+    );
+
+    // She resolves it on the next commit.
+    server.reset().await;
+    get(&server, &format!("{project}/merge_requests/7"), mr(SHA_B)).await;
+    get(&server, "/api/v4/user", json!({ "username": "bot" })).await;
+    get(
+        &server,
+        &format!("{project}/merge_requests/7/discussions"),
+        json!([{ "notes": [
+            { "id": 1, "resolvable": true, "resolved": true, "system": false,
+              "author": { "username": "carol" }, "body": "Add a test." }
+        ]}]),
+    )
+    .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
 }
