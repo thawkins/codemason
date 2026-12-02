@@ -179,7 +179,25 @@ Auto-fix
 - FR-20 Lifecycle: when the PR/MR is merged or closed, the watcher stops,
   the binding stays (read-only) so `Open PR/MR` still works, and the status
   line says "PR #67 merged". Archiving or deleting the session stops the
-  watcher.
+  watcher. The one good-news case is reported too: a poll that finds the forge
+  reporting the request mergeable *and* nothing outstanding - CI green, no
+  conflict, no unresolved review thread, no outstanding `CHANGES_REQUESTED` -
+  publishes a prompt-less `ready` trigger ("PR #67 ready to merge: checks are
+  green, no conflicts, no unresolved review threads") once per head commit,
+  because the wake-up lists only ever hold problems and a clean request was
+  otherwise silent. CI counts only as a positive result: GitHub needs no failed
+  check, suite or status and nothing still running, while GitLab needs a
+  **successful pipeline for the head commit** - a missing pipeline, one for
+  another commit, `manual`, `skipped` or failed-with-no-actionable-job is not
+  "green", and `mergeable` alone does not say so (GitLab reports it for a merge
+  request whose pipeline is optional). Both review-thread pages and a thread's
+  comment pages are walked to their end, because an unread page would either
+  leave a answered comment looking outstanding for ever or let another author's
+  comment pass as the agent's own. It is fail-closed (no token user, an
+  unreadable thread list), a plain conversation comment does not hold it back,
+  and it is suppressed for a commit the session was already woken about - that
+  suppression and the per-commit dedup decided in one immediate transaction, so
+  a second polling process cannot slip a wake-up in between.
 - FR-21 Config (`vcs` block in `codemason.json`, global config only, the same
   SEC-001 rule that keeps project config from adding MCP servers):
   `vcs.github.hosts: [{ host, api_url }]` for GitHub Enterprise,

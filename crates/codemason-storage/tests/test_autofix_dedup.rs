@@ -417,3 +417,168 @@ fn test_autofix_dedup_ever_survives_both_reads_before_either_write() {
         "the second poll's stale read is not a licence to record the note again"
     );
 }
+
+#[test]
+fn test_autofix_dedup_ready_notice_is_refused_when_a_wakeup_landed_first() {
+    // The ready notice's "the session was already woken about this commit" test
+    // is a check-then-write like any other, and the window between the two is
+    // reachable: the watcher reads the attempts, and another process polling the
+    // same binding records a CI wake-up for the same commit before the notice is
+    // inserted. A notice recorded then tells the user to land a commit the agent
+    // is in the middle of changing. The absence of any other wake-up is therefore
+    // decided inside the recording transaction, which is what this pins - the
+    // check has to see `a`'s committed row and refuse `b`.
+    let path = db_path("ready_after_wakeup");
+    let a = Storage::open(&path).expect("open a");
+    a.create_session("s", "/work/project").expect("session");
+    a.set_session_request(&request("gitlab.example"))
+        .expect("bind");
+    assert!(a.set_session_autofix("s", true).expect("on"));
+    let b = Storage::open(&path).expect("open b");
+
+    // `b` takes the read the notice used to be gated on, and finds no attempt.
+    assert_eq!(
+        b.autofix_attempts("s", SHA_A, "ci").expect("attempts"),
+        0,
+        "before anything is recorded the commit looks untouched"
+    );
+
+    // `a` records a CI wake-up for that commit, as the other process would.
+    assert_eq!(
+        a.record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "ci",
+            &note("job:301"),
+            "CI failed",
+            DedupScope::HeadCommit,
+        )
+        .expect("record a"),
+        note("job:301"),
+        "the wake-up is recorded"
+    );
+
+    // `b`'s notice must now be refused, on the strength of the row `a` committed
+    // after `b`'s read.
+    assert!(
+        !b.record_autofix_ready_notice(
+            &request("gitlab.example"),
+            SHA_A,
+            "ready",
+            "ready",
+            "ready to merge",
+        )
+        .expect("record notice"),
+        "a commit the session was woken about is not a commit to announce"
+    );
+
+    // A commit nobody was woken about is announced, so the refusal above is the
+    // wake-up rather than the notice path being broken.
+    assert!(
+        b.record_autofix_ready_notice(
+            &request("gitlab.example"),
+            SHA_B,
+            "ready",
+            "ready",
+            "ready to merge",
+        )
+        .expect("record notice"),
+        "an untouched commit is announced"
+    );
+    assert!(
+        !b.record_autofix_ready_notice(
+            &request("gitlab.example"),
+            SHA_B,
+            "ready",
+            "ready",
+            "ready to merge",
+        )
+        .expect("record notice"),
+        "and it is announced once"
+    );
+}
+
+#[test]
+fn test_autofix_dedup_ready_notice_is_cleared_by_turning_autofix_on() {
+    // The wake-up window the notice respects is the one `autofix_attempts`
+    // counts, `autofix_resumed_at` and all: `/autofix on` clears the attempt
+    // history, so it must clear this refusal too. Otherwise re-enabling Auto-fix
+    // on a request that was paused mid-work would leave the commit silent for
+    // good.
+    let storage = bound("gitlab.example");
+    storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "ci",
+            &note("job:301"),
+            "CI failed",
+            DedupScope::HeadCommit,
+        )
+        .expect("record wake-up");
+    assert!(
+        !storage
+            .record_autofix_ready_notice(
+                &request("gitlab.example"),
+                SHA_A,
+                "ready",
+                "ready",
+                "ready to merge",
+            )
+            .expect("record notice"),
+        "the commit was woken about, so it is not announced"
+    );
+
+    assert!(storage.set_session_autofix("s", false).expect("off"));
+    assert!(storage.set_session_autofix("s", true).expect("on"));
+
+    assert!(
+        storage
+            .record_autofix_ready_notice(
+                &request("gitlab.example"),
+                SHA_A,
+                "ready",
+                "ready",
+                "ready to merge",
+            )
+            .expect("record notice"),
+        "turning Auto-fix back on clears the history the refusal is read from"
+    );
+}
+
+#[test]
+fn test_autofix_dedup_ready_notice_needs_a_live_binding() {
+    // The notice is a statement about a request this session is still watching,
+    // so the same "still bound, still on, not paused" guard the wake-up write
+    // applies has to cover it: a poll that finishes after `/autofix off` must not
+    // publish.
+    let storage = bound("gitlab.example");
+    assert!(storage.set_session_autofix("s", false).expect("off"));
+    assert!(
+        !storage
+            .record_autofix_ready_notice(
+                &request("gitlab.example"),
+                SHA_A,
+                "ready",
+                "ready",
+                "ready to merge",
+            )
+            .expect("record notice"),
+        "Auto-fix is off, so there is nothing to announce"
+    );
+
+    assert!(storage.set_session_autofix("s", true).expect("on"));
+    storage.set_autofix_paused("s", true).expect("pause");
+    assert!(
+        !storage
+            .record_autofix_ready_notice(
+                &request("gitlab.example"),
+                SHA_A,
+                "ready",
+                "ready",
+                "ready to merge",
+            )
+            .expect("record notice"),
+        "a paused binding is not announced either"
+    );
+}

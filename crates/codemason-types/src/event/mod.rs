@@ -321,12 +321,12 @@ pub enum Event {
     AutofixTrigger {
         /// The bound (top-level) session.
         session_id: String,
-        /// `ci`, `conflict`, `review`, `paused` or `closed`.
+        /// `ci`, `conflict`, `review`, `paused`, `closed` or `ready`.
         kind: String,
         /// One-line status text, e.g. `PR #67: CI failed (attempt 1/3)`.
         summary: String,
-        /// The user-role message to send to the session; empty for `paused`
-        /// and `closed`, which only inform the user.
+        /// The user-role message to send to the session; empty for `paused`,
+        /// `closed` and `ready`, which only inform the user.
         prompt: String,
     },
     /// An unrecoverable error occurred in the agentic loop.

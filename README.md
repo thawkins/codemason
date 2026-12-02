@@ -370,8 +370,20 @@ per-project state lives in `.codemason/`. Start with
   conflicts, or a reviewer comments - an inline review comment, a review
   body, an empty `Changes requested` review, a pull request conversation
   comment, or a GitLab merge request note - and pauses after a set number
-  of tries (`/autofix`). A request the agent creates is watched from the
+  of tries (`/autofix`). It also says the opposite case: once the forge
+  reports the request mergeable and the poll finds nothing outstanding
+  (checks green, no conflict, no unresolved review thread, no reviewer still
+  asking for changes) it posts a one-line `PR #67 ready to merge` notice,
+  once per commit, so a finished request is never silent. "Checks green" is
+  evidence, not the absence of a failure: on GitLab the head commit needs a
+  successful pipeline - a missing one, one for another commit, or a
+  `manual`/`skipped` one is not a green verdict - because `mergeable` alone is
+  also reported for a merge request whose pipeline is optional. That verdict
+  is fail-closed - an unknown reviewer identity or an unreadable review-thread
+  list is never reported as ready - and a plain conversation comment does not
+  hold it back. A request the agent creates is watched from the
   start (`vcs.autofix.default_on: false` binds it unwatched). Project
+
   headings and multi-selections
   (`v` or `Ctrl`+click) have their own menus; a project's `Properties` sets
   its description, the execution backend its new sessions use and their
@@ -380,10 +392,12 @@ per-project state lives in `.codemason/`. Start with
   its newest request is merged (the same purple the request list gives a
   merged request; a merge is terminal, so it colours the icon whatever
   Auto-fix is doing with it) and red while that request cannot land - its CI
-  failed or it conflicts with its target branch - with the tooltip naming
-  which; resting the pointer on it lists them (state,
-  `+added -removed`, an eye on the one Auto-fix watches), and a click, or
-  the `PR/MRs` submenu, opens one in the browser. A request opened by
+  failed or it conflicts with its target branch - with the row's card naming
+  which. One card describes every session row: resting the pointer on a row
+  opens it at the pointer, saying what the row is doing and, when the session
+  has requests, listing them at its foot (state, `+added -removed`, an eye on
+  the one Auto-fix watches) - five whole and any more scrolling, and a click,
+  or the `PR/MRs` submenu, opens one in the browser. A request opened by
   `gh pr create` / `glab mr create` in a Bash call is bound to the session
   too, and a bare URL in a reply is drawn as a link
 - **Session management** — persistent conversation history stored in SQLite;
