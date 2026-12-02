@@ -42,9 +42,31 @@
 //! where "please also handle X" usually lands. Dedup on comment id keeps each
 //! remaining comment to one wake-up (spec R1).
 //!
+//! - Ready: the one good-news case. When the forge reports the request as
+//!   mergeable and the poll found nothing outstanding - no failed check, none
+//!   still running, no conflict, no unresolved review thread, no outstanding
+//!   "request changes" - a [`READY_KIND`] notice is published once per head
+//!   commit with no prompt, so the user is told the request can land instead
+//!   of the poll being silent. CI has to be a positive result for that commit
+//!   rather than the absence of a failure: on GitLab the head commit needs a
+//!   successful pipeline, because a missing, older-commit, `manual`, `skipped`
+//!   or job-less failed pipeline supports no "green" claim and `mergeable`
+//!   alone is reported for a merge request whose pipeline is optional. The
+//!   review-thread list and each thread's comments are walked to their last
+//!   page: an unread page would leave an answered comment looking outstanding
+//!   for ever, or let another author's comment pass as the agent's own. A plain
+//!   conversation comment or a non-resolvable GitLab note does not hold it
+//!   back: the forge does not gate a merge on one and it never resolves.
+//!   Anything unknown (no token user, an unread thread list) is never reported
+//!   as ready, and a commit the session was woken about is never reported
+//!   ready - the commit carrying the fix is. Both of those are decided in the
+//!   recording write's own transaction, so a second process cannot slip a
+//!   wake-up in between.
+//!
 //! Depends on the GitHub and GitLab clients in `codemason-tools-vcs` and the
 //! request helpers in [`crate::project::requests`].
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -64,6 +86,9 @@ const LOG_LIMIT_BYTES: usize = 4 * 1024 * 1024;
 const PER_PAGE: usize = 100;
 /// Pages read per list endpoint per poll.
 const MAX_PAGES: u32 = 10;
+/// Stored spelling of the informational "nothing is outstanding" notice. It is
+/// not a [`TriggerKind`]: it carries no prompt and wakes nothing.
+pub const READY_KIND: &str = "ready";
 
 /// What woke a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +189,12 @@ pub struct Snapshot {
     pub source_branch: String,
     /// Items per trigger kind; empty kinds are left out.
     pub items: Vec<(TriggerKind, Vec<TriggerItem>)>,
+    /// Whether the forge says the request can land and this poll found
+    /// nothing outstanding: no failed check, no conflict, no unresolved
+    /// review comment. False while anything is still running, and false when
+    /// the poll could not read part of the picture (no token user, so no
+    /// review comments) - an unknown state is never reported as ready.
+    pub ready: bool,
 }
 
 /// Reads request `number` of the repository at `remote`: state, head
@@ -298,67 +329,235 @@ fn github_comment_node_id(comment: &Value) -> String {
     comment["node_id"].as_str().unwrap_or_default().to_string()
 }
 
-/// The node ids of the review comments that sit in a **resolved** review
-/// thread, read over GraphQL because the REST comment list carries no
-/// resolved state.
+/// The GraphQL review-thread state of a GitHub pull request: what a poll needs
+/// to tell an answered comment from an outstanding one, and a request whose
+/// review conversations are all settled from one that still has an open thread.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ReviewThreads {
+    /// Node ids of the comments that sit in a **resolved** thread.
+    resolved: HashSet<String>,
+    /// Threads left open that hold a comment by someone other than the token's
+    /// user. A thread of the user's own is theirs to resolve and must not hold
+    /// a request back from being reported ready.
+    unresolved: usize,
+    /// Whether the thread state could be read at all. False when the query
+    /// failed: an unread thread list is never taken as "all resolved".
+    known: bool,
+}
+
+/// `(has_next_page, end_cursor)` of one Relay connection page, or `None` when
+/// the response carries no `pageInfo` at all.
+///
+/// A missing `pageInfo` is never read as "no more pages": the request always
+/// asks for it, so its absence means the shape was not the one asked for, and
+/// a page that cannot be shown to be the last one is not the last one.
+fn page_info(connection: &Value) -> Option<(bool, Option<String>)> {
+    let info = &connection["pageInfo"];
+    if !info.is_object() {
+        return None;
+    }
+    Some((
+        info["hasNextPage"] == Value::Bool(true),
+        info["endCursor"].as_str().map(str::to_string),
+    ))
+}
+
+/// Every comment node of one review thread, following the connection's
+/// `hasNextPage`.
+///
+/// # Returns
+///
+/// The thread's comments, or `None` when the list could not be read to its
+/// end - which the caller must treat as unread rather than as empty. A comment
+/// the walk never saw would count as outstanding for ever, and an unanswered
+/// thread's later page could pass as the token user's own.
+///
+/// # Errors
+///
+/// Returns [`FetchError::RateLimited`] if a page was refused for rate limiting;
+/// any other failure is reported as `None` (an unread page), so a poll degrades
+/// instead of losing its CI and conflict triggers too.
+async fn github_thread_comments(
+    client: &codemason_tools_vcs::github::client::GitHubClient,
+    thread: &Value,
+) -> Result<Option<Vec<Value>>, FetchError> {
+    const QUERY: &str = "query($thread: ID!, $after: String) { \
+        node(id: $thread) { ... on PullRequestReviewThread { \
+            comments(first: 100, after: $after) { \
+                pageInfo { hasNextPage endCursor } \
+                nodes { id author { login } } \
+            } \
+        } } \
+    }";
+    let connection = &thread["comments"];
+    let Some((has_next, cursor)) = page_info(connection) else {
+        return Ok(None);
+    };
+    let mut comments: Vec<Value> = connection["nodes"].as_array().cloned().unwrap_or_default();
+    let mut has_next = has_next;
+    let mut cursor = cursor;
+    for _ in 1..MAX_PAGES {
+        if !has_next {
+            return Ok(Some(comments));
+        }
+        let Some(thread_id) = thread["id"].as_str() else {
+            return Ok(None);
+        };
+        let Some(after) = cursor.clone() else {
+            return Ok(None);
+        };
+        let variables = serde_json::json!({ "thread": thread_id, "after": after });
+        let body = match client.graphql(QUERY, &variables).await {
+            Ok(body) => body,
+            Err(e) => {
+                if let FetchError::RateLimited(text) = api_error(&e) {
+                    return Err(FetchError::RateLimited(text));
+                }
+                tracing::debug!(
+                    error = %e,
+                    "autofix: GitHub review-thread comments unreadable past the first page"
+                );
+                return Ok(None);
+            }
+        };
+        let connection = &body["data"]["node"]["comments"];
+        let Some((next, next_cursor)) = page_info(connection) else {
+            return Ok(None);
+        };
+        comments.extend(connection["nodes"].as_array().cloned().unwrap_or_default());
+        has_next = next;
+        cursor = next_cursor;
+    }
+    // Ran out of pages with more still to read: the list is not complete.
+    Ok((!has_next).then_some(comments))
+}
+
+/// The review-thread state of a pull request, read over GraphQL because the
+/// REST comment list carries no resolved state.
 ///
 /// A thread query that fails (an enterprise host without GraphQL, a rate
-/// limit) yields an empty set with a `debug` record rather than an error, so
-/// a poll degrades to the previous behaviour (every comment counts, deduped by
-/// id) instead of losing its CI and conflict triggers too.
-async fn resolved_github_threads(
+/// limit) yields [`ReviewThreads::known`] false with a `debug` record rather
+/// than an error, so a poll degrades to the previous behaviour (every comment
+/// counts, deduped by id) instead of losing its CI and conflict triggers too.
+///
+/// Both connections are walked to their end. A pull request can hold more than
+/// one page of threads and a thread more than one page of comments, and
+/// stopping at the first page is not a smaller answer but a wrong one: a
+/// comment in an unread page is missing from [`ReviewThreads::resolved`] and so
+/// counts as an outstanding review for ever (a request that can never be
+/// reported ready), and a thread whose later page went unread could pass as the
+/// token user's own (a request reported ready with someone else's comment still
+/// open). Traversal that does not reach the end within [`MAX_PAGES`] requests
+/// therefore reports the list as unread, never as empty.
+async fn github_review_threads(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     repo: &str,
     number: u64,
-) -> Result<std::collections::HashSet<String>, FetchError> {
+    me: &str,
+) -> Result<ReviewThreads, FetchError> {
     let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
     // GraphQL takes the arguments as variables, never as query-string
     // parameters: a bodyless GET answers with the introspection schema, which
     // parses fine and yields no `reviewThreads`, silently reporting every
     // comment as unresolved.
-    const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
+    const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, \
+        $threadsAfter: String) { \
         repository(owner: $owner, name: $name) { \
             pullRequest(number: $number) { \
-                reviewThreads(first: 100) { \
-                    nodes { isResolved comments(first: 100) { nodes { id } } } \
+                reviewThreads(first: 100, after: $threadsAfter) { \
+                    pageInfo { hasNextPage endCursor } \
+                    nodes { id isResolved comments(first: 100) { \
+                        pageInfo { hasNextPage endCursor } \
+                        nodes { id author { login } } } } \
                 } \
             } \
         } \
     }";
-    let variables = serde_json::json!({ "owner": owner, "name": name, "number": number });
-    let body = match client.graphql(QUERY, &variables).await {
-        Ok(body) => body,
-        Err(e) => {
-            // A rate limit is a poll-wide condition: surface it so the
-            // heartbeat records it.
-            if let FetchError::RateLimited(text) = api_error(&e) {
-                return Err(FetchError::RateLimited(text));
-            }
-            tracing::debug!(
-                error = %e,
-                "autofix: GitHub review-thread state unavailable; resolved threads are not detected"
-            );
-            return Ok(std::collections::HashSet::new());
-        }
+    let mut state = ReviewThreads {
+        resolved: HashSet::new(),
+        unresolved: 0,
+        known: true,
     };
-    let mut resolved = std::collections::HashSet::new();
-    for thread in body["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
-        .as_array()
-        .map_or(&[][..], Vec::as_slice)
-    {
-        if thread["isResolved"] != Value::Bool(true) {
-            continue;
+    let mut after: Option<String> = None;
+    let mut pages = 0u32;
+    loop {
+        pages += 1;
+        let variables = serde_json::json!({
+            "owner": owner,
+            "name": name,
+            "number": number,
+            "threadsAfter": after,
+        });
+        let body = match client.graphql(QUERY, &variables).await {
+            Ok(body) => body,
+            Err(e) => {
+                // A rate limit is a poll-wide condition: surface it so the
+                // heartbeat records it.
+                if let FetchError::RateLimited(text) = api_error(&e) {
+                    return Err(FetchError::RateLimited(text));
+                }
+                tracing::debug!(
+                    error = %e,
+                    "autofix: GitHub review-thread state unavailable; resolved threads are not detected"
+                );
+                return Ok(ReviewThreads::default());
+            }
+        };
+        let connection = &body["data"]["repository"]["pullRequest"]["reviewThreads"];
+        let Some(threads) = connection["nodes"].as_array() else {
+            tracing::debug!("autofix: GitHub review-thread response carries no thread list");
+            return Ok(ReviewThreads::default());
+        };
+        for thread in threads {
+            let Some(comments) = github_thread_comments(client, thread).await? else {
+                tracing::debug!(
+                    "autofix: GitHub review-thread comments unread to their end; \
+                     the thread list is not complete"
+                );
+                return Ok(ReviewThreads::default());
+            };
+            if thread["isResolved"] == Value::Bool(true) {
+                for comment in &comments {
+                    if let Some(id) = comment["id"].as_str() {
+                        state.resolved.insert(id.to_string());
+                    }
+                }
+                continue;
+            }
+            // A thread is the agent's own only when every comment in it is: an
+            // author the response does not name is not assumed to be the
+            // token's user, because that would let an unreadable thread pass as
+            // settled.
+            let mine = comments
+                .iter()
+                .all(|c| c["author"]["login"].as_str() == Some(me));
+            if !mine {
+                state.unresolved += 1;
+            }
         }
-        for comment in thread["comments"]["nodes"]
-            .as_array()
-            .map_or(&[][..], Vec::as_slice)
-        {
-            if let Some(id) = comment["id"].as_str() {
-                resolved.insert(id.to_string());
+        let Some((has_next, cursor)) = page_info(connection) else {
+            tracing::debug!(
+                "autofix: GitHub review-thread page carries no pageInfo; \
+                 the thread list is not known to be complete"
+            );
+            return Ok(ReviewThreads::default());
+        };
+        if !has_next {
+            break;
+        }
+        match cursor {
+            Some(cursor) if pages < MAX_PAGES => after = Some(cursor),
+            _ => {
+                tracing::debug!(
+                    pages,
+                    "autofix: GitHub review-thread list runs past the page cap; \
+                     the thread list is not known to be complete"
+                );
+                return Ok(ReviewThreads::default());
             }
         }
     }
-    Ok(resolved)
+    Ok(state)
 }
 
 /// Every item of a paginated GitLab list, following `x-next-page`, up to
@@ -425,11 +624,16 @@ async fn github_snapshot(
     let head_sha = pull["head"]["sha"].as_str().unwrap_or_default().to_string();
     let mut items = Vec::new();
     if info.state != RequestState::Open || head_sha.is_empty() {
-        return Ok(snapshot(info, head_sha, items));
+        return Ok(snapshot(info, head_sha, items, false));
     }
 
-    // CI: failed check runs and failed commit statuses for the head commit.
+    // Readiness is "the forge says it can land and this poll found nothing
+    // outstanding", so every part of the picture below also feeds it: a
+    // check that is still running, a conflict, an open review thread or an
+    // unreadable thread list all hold it back.
     let mut failed = Vec::new();
+    // CI: failed check runs and failed commit statuses for the head commit.
+    let mut in_flight = 0usize;
     let runs = github_list(
         client,
         &format!("/repos/{repo}/commits/{head_sha}/check-runs?filter=latest"),
@@ -438,7 +642,12 @@ async fn github_snapshot(
     .await?;
     for run in &runs {
         let conclusion = run["conclusion"].as_str().unwrap_or_default();
-        if run["status"] != "completed" || !matches!(conclusion, "failure" | "timed_out") {
+        if run["status"] != "completed" {
+            // Queued or running: the verdict is not in yet.
+            in_flight += 1;
+            continue;
+        }
+        if !matches!(conclusion, "failure" | "timed_out") {
             continue;
         }
         let Some(id) = run["id"].as_u64() else {
@@ -465,7 +674,11 @@ async fn github_snapshot(
     )
     .await?;
     for suite in &suites {
-        if suite["status"] != "completed" || suite["conclusion"] != "startup_failure" {
+        if suite["status"] != "completed" {
+            in_flight += 1;
+            continue;
+        }
+        if suite["conclusion"] != "startup_failure" {
             continue;
         }
         let Some(id) = suite["id"].as_u64() else {
@@ -496,8 +709,12 @@ async fn github_snapshot(
         if !seen.insert(context.to_string()) {
             continue;
         }
-        let (Some(id), Some("failure" | "error")) = (entry["id"].as_u64(), entry["state"].as_str())
-        else {
+        let state = entry["state"].as_str().unwrap_or_default();
+        if state == "pending" {
+            in_flight += 1;
+            continue;
+        }
+        let (Some(id), Some("failure" | "error")) = (entry["id"].as_u64(), Some(state)) else {
             continue;
         };
         let detail = entry["description"].as_str().unwrap_or_default();
@@ -506,9 +723,22 @@ async fn github_snapshot(
             format!("- status `{context}`: {detail}"),
         ));
     }
+    // `push_kind` takes `failed`; its emptiness and the in-flight count still
+    // matter for readiness, so read them first.
+    let ci_failed = !failed.is_empty();
+    let ci_in_flight = in_flight;
     push_kind(&mut items, TriggerKind::Ci, failed);
 
+    // The forge's own verdict. A request it reports as behind, blocked or
+    // unstable is not ready even with nothing in the item lists: GitHub's
+    // `mergeable_state` is the authoritative answer and `mergeable` is null
+    // while it is still being computed.
+    let forge_mergeable = pull["mergeable"] == Value::Bool(true)
+        && pull["mergeable_state"] == "clean"
+        && pull["draft"] != Value::Bool(true);
+    let mut conflicted = false;
     if pull["mergeable"] == Value::Bool(false) || pull["mergeable_state"] == "dirty" {
+        conflicted = true;
         push_kind(
             &mut items,
             TriggerKind::Conflict,
@@ -525,9 +755,16 @@ async fn github_snapshot(
 
     // Review comments by anyone but the token's own user.
     let Some(me) = identity(client.current_user().await, "login")? else {
-        return Ok(snapshot(info, head_sha, items));
+        return Ok(snapshot(info, head_sha, items, false));
     };
     let mut comments = Vec::new();
+    // Everything a reviewer has left open, which the forge itself will not
+    // merge past: an inline comment that is not in a resolved thread, a review
+    // that asks for changes, a review body nobody has answered. A PR
+    // conversation comment is not counted - GitHub does not gate a merge on it
+    // and it never resolves, so counting it would mean no request that anyone
+    // has ever commented on could be reported ready.
+    let mut review_outstanding = 0usize;
     let inline = github_list(
         client,
         &format!("/repos/{repo}/pulls/{number}/comments?sort=created"),
@@ -537,15 +774,16 @@ async fn github_snapshot(
     // The REST comment list carries no resolved state; the GraphQL review
     // threads do. A comment inside a resolved thread is answered and must
     // not wake the session, so read what has been resolved first.
-    let resolved = resolved_github_threads(client, repo, number).await?;
+    let threads = github_review_threads(client, repo, number, &me).await?;
     for c in &inline {
-        if resolved.contains(&github_comment_node_id(c)) {
+        if threads.resolved.contains(&github_comment_node_id(c)) {
             continue;
         }
         let author = c["user"]["login"].as_str().unwrap_or_default();
         let Some(id) = c["id"].as_u64().filter(|_| author != me) else {
             continue;
         };
+        review_outstanding += 1;
         let location = c["path"].as_str().map(|path| match c["line"].as_u64() {
             Some(line) => format!("{path}:{line}"),
             None => path.to_string(),
@@ -555,14 +793,31 @@ async fn github_snapshot(
             comment_text(author, location, c["body"].as_str().unwrap_or_default()),
         ));
     }
+    // An open review thread also blocks the merge on its own, whatever the
+    // page of inline comments the poll read: GitHub counts the thread, not the
+    // comments in it. `threads.unresolved` is read separately below.
     let reviews = github_list(
         client,
         &format!("/repos/{repo}/pulls/{number}/reviews?"),
         None,
     )
     .await?;
+    // A "request changes" stands until that reviewer approves or the review is
+    // dismissed; a later plain `COMMENTED` review does not clear it, which is
+    // why this is a per-reviewer flag rather than the last state seen. The
+    // list is oldest first.
+    let mut blocking: HashMap<&str, bool> = HashMap::new();
     for r in &reviews {
         let author = r["user"]["login"].as_str().unwrap_or_default();
+        match r["state"].as_str().unwrap_or_default() {
+            "CHANGES_REQUESTED" => {
+                blocking.insert(author, true);
+            }
+            "APPROVED" | "DISMISSED" => {
+                blocking.insert(author, false);
+            }
+            _ => {}
+        }
         let body = r["body"].as_str().unwrap_or_default().trim();
         // A review that requests changes is a request even with an empty
         // body (GitHub lets a reviewer pick "Request changes" and leave the
@@ -586,6 +841,7 @@ async fn github_snapshot(
         };
         comments.push(TriggerItem::new(format!("review:{id}"), text));
     }
+    let changes_requested = blocking.values().filter(|blocking| **blocking).count();
     // PR conversation comments (`/issues/{n}/comments`), which carry no
     // review-thread state and are where a plain "please also do X" lands.
     let conversation = github_list(
@@ -609,7 +865,18 @@ async fn github_snapshot(
         ));
     }
     push_kind(&mut items, TriggerKind::Review, comments);
-    Ok(snapshot(info, head_sha, items))
+    // Nothing outstanding, by this poll and by the forge's own verdict. A
+    // conversation comment is deliberately absent from `review_outstanding`;
+    // see its declaration.
+    let ready = forge_mergeable
+        && !conflicted
+        && !ci_failed
+        && ci_in_flight == 0
+        && threads.known
+        && threads.unresolved == 0
+        && review_outstanding == 0
+        && changes_requested == 0;
+    Ok(snapshot(info, head_sha, items, ready))
 }
 
 async fn gitlab_snapshot(
@@ -627,14 +894,21 @@ async fn gitlab_snapshot(
     let head_sha = mr["sha"].as_str().unwrap_or_default().to_string();
     let mut items = Vec::new();
     if info.state != RequestState::Open || head_sha.is_empty() {
-        return Ok(snapshot(info, head_sha, items));
+        return Ok(snapshot(info, head_sha, items, false));
     }
 
     // CI: the failed jobs of the head pipeline, when it is for the head
     // commit and has failed.
     let pipeline = &mr["head_pipeline"];
+    let pipeline_status = pipeline["status"].as_str().unwrap_or_default();
+    // Wake-ups are attributed generously and readiness strictly, so the two
+    // questions get two predicates. A pipeline whose commit cannot be read is
+    // still worth looking at (the agent takes a look and the attempt cap bounds
+    // it), but it is not evidence about this commit.
+    let pipeline_may_be_head = pipeline["sha"].as_str().is_none_or(|s| s == head_sha);
+    let pipeline_for_head = pipeline["sha"].as_str() == Some(head_sha.as_str());
     let mut failed = Vec::new();
-    if pipeline["status"] == "failed" && pipeline["sha"].as_str().is_none_or(|s| s == head_sha) {
+    if pipeline["status"] == "failed" && pipeline_may_be_head {
         if let Some(pipeline_id) = pipeline["id"].as_u64() {
             let jobs = gitlab_list(
                 client,
@@ -658,8 +932,27 @@ async fn gitlab_snapshot(
         }
     }
     push_kind(&mut items, TriggerKind::Ci, failed);
+    // Readiness needs positive evidence about this exact commit, not the absence
+    // of a failure: a pipeline that is missing (not created yet for a
+    // just-pushed commit), belongs to an older commit, is `manual` or `skipped`,
+    // or failed without returning an actionable job all leave the "checks are
+    // green" claim unsupported. `mergeable` alone does not carry it either -
+    // GitLab reports it for an MR whose pipeline is optional, so a red pipeline
+    // can sit behind a mergeable status.
+    let ci_succeeded = pipeline_for_head && pipeline_status == "success";
 
+    // GitLab's own verdict, from the detailed merge status when the
+    // installation reports one and from the older `merge_status` otherwise.
+    // A draft MR is not a mergeable request whatever the status says.
+    let forge_mergeable = if mr["detailed_merge_status"].is_string() {
+        mr["detailed_merge_status"] == "mergeable"
+    } else {
+        mr["merge_status"] == "can_be_merged" && mr["has_conflicts"] != Value::Bool(true)
+    } && mr["draft"] != Value::Bool(true)
+        && mr["work_in_progress"] != Value::Bool(true);
+    let mut conflicted = false;
     if mr["detailed_merge_status"] == "conflict" || mr["has_conflicts"] == Value::Bool(true) {
+        conflicted = true;
         push_kind(
             &mut items,
             TriggerKind::Conflict,
@@ -679,7 +972,7 @@ async fn gitlab_snapshot(
     // plain MR comment) has no resolved state and always counts, which is
     // where "please also handle X" lands.
     let Some(me) = identity(client.get("/user").await, "username")? else {
-        return Ok(snapshot(info, head_sha, items));
+        return Ok(snapshot(info, head_sha, items, false));
     };
     let discussions = gitlab_list(
         client,
@@ -687,15 +980,22 @@ async fn gitlab_snapshot(
     )
     .await?;
     let mut comments = Vec::new();
+    // An open resolvable thread blocks the merge: GitLab counts it as
+    // "discussions not resolved". A note that is not resolvable has no such
+    // state, so it never holds readiness back.
+    let mut unresolved_resolvable = 0usize;
     for discussion in &discussions {
         for note in discussion["notes"]
             .as_array()
             .map_or(&[][..], Vec::as_slice)
         {
             let author = note["author"]["username"].as_str().unwrap_or_default();
-            let resolved =
-                note["resolvable"] == Value::Bool(true) && note["resolved"] == Value::Bool(true);
+            let resolvable = note["resolvable"] == Value::Bool(true);
+            let resolved = resolvable && note["resolved"] == Value::Bool(true);
             let open = !resolved && note["system"] != Value::Bool(true);
+            if resolvable && !resolved {
+                unresolved_resolvable += 1;
+            }
             let body = note["body"].as_str().unwrap_or_default().trim();
             let Some(id) = note["id"]
                 .as_u64()
@@ -718,13 +1018,15 @@ async fn gitlab_snapshot(
         }
     }
     push_kind(&mut items, TriggerKind::Review, comments);
-    Ok(snapshot(info, head_sha, items))
+    let ready = forge_mergeable && !conflicted && ci_succeeded && unresolved_resolvable == 0;
+    Ok(snapshot(info, head_sha, items, ready))
 }
 
 fn snapshot(
     info: RequestInfo,
     head_sha: String,
     items: Vec<(TriggerKind, Vec<TriggerItem>)>,
+    ready: bool,
 ) -> Snapshot {
     Snapshot {
         state: info.state,
@@ -732,6 +1034,7 @@ fn snapshot(
         head_sha,
         source_branch: info.source_branch,
         items,
+        ready,
     }
 }
 
@@ -999,7 +1302,87 @@ impl AutofixWatcher {
                 }
             }
         }
+        // `ready` is the one good-news case: nothing is outstanding, so there
+        // is no `items` entry to fire and the poll would otherwise say
+        // nothing at all. It is reported once per head commit (a new commit is
+        // a new verdict) and carries no prompt - the user merges.
+        if snap.ready {
+            if let Some(event) = self.ready_notice(binding, &request, &snap, events.is_empty()) {
+                events.push(event);
+            }
+        }
         events
+    }
+
+    /// The informational "nothing is outstanding, this request can be merged"
+    /// notice for a ready snapshot, if it has not been reported for this head
+    /// commit already.
+    ///
+    /// Nothing is reported for a commit the session was already woken about.
+    /// Any recorded wake-up means the session was asked to change this commit,
+    /// so the commit that carries the fix is the one whose merge decision is
+    /// worth announcing - saying "ready to merge" while the fix is still in
+    /// flight would tell the user to land work that is not finished. A
+    /// resolved thread or a re-run check on an untouched commit is therefore
+    /// silent; that is the price of never reporting a request ready while it
+    /// is being worked on.
+    ///
+    /// That condition and the dedup are both applied by
+    /// [`Storage::record_autofix_ready_notice`] inside its own immediate
+    /// transaction, not read here first: another process polling the same
+    /// binding can record a wake-up for this commit between any read and the
+    /// write, and the notice would then be published over work in progress.
+    ///
+    /// # Arguments
+    ///
+    /// * `binding` - the polled binding.
+    /// * `request` - `PR #7` / `MR !7`, for the summary.
+    /// * `snap` - this poll's snapshot; its `head_sha` is the dedup key and
+    ///   the commit the wake-up history is read for.
+    /// * `quiet` - whether nothing was published in this tick.
+    ///
+    /// # Returns
+    ///
+    /// The notice, or `None` when it does not apply or was already reported.
+    fn ready_notice(
+        &self,
+        binding: &SessionRequest,
+        request: &str,
+        snap: &Snapshot,
+        quiet: bool,
+    ) -> Option<Event> {
+        if !quiet {
+            return None;
+        }
+        let session_id = binding.session_id.as_str();
+        // Worded to claim only what was checked: a comment that is not part of
+        // a review thread (a PR conversation comment, a GitLab note that cannot
+        // be resolved) is not a review thread and does not hold a merge back.
+        let summary = format!(
+            "{request} ready to merge: checks are green, no conflicts, no unresolved review threads"
+        );
+        let recorded = match self.storage.record_autofix_ready_notice(
+            binding,
+            &snap.head_sha,
+            READY_KIND,
+            "ready",
+            &summary,
+        ) {
+            Ok(recorded) => recorded,
+            Err(e) => {
+                tracing::warn!(error = %e, session_id, "autofix: could not record ready notice");
+                return None;
+            }
+        };
+        if !recorded {
+            return None;
+        }
+        Some(Event::AutofixTrigger {
+            session_id: session_id.to_string(),
+            kind: READY_KIND.to_string(),
+            summary,
+            prompt: String::new(),
+        })
     }
 
     /// The event for the new `items` of one trigger kind, if any: a wake-up,

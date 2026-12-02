@@ -485,16 +485,16 @@ impl App {
     /// A trigger with a prompt is sent to session `session_id` as a user
     /// message, or queued when that session is busy; a session that is not
     /// open is opened in the background first. A trigger without a prompt
-    /// (`paused`, `closed`) is shown as a notice. A background session is
-    /// marked unread and the `on_notification` hook runs with kind
+    /// (`paused`, `closed`, `ready`) is shown as a notice. A background session
+    /// is marked unread and the `on_notification` hook runs with kind
     /// `autofix`.
     ///
     /// # Arguments
     ///
     /// * `session_id` - the bound session.
-    /// * `kind` - `ci`, `conflict`, `review`, `paused` or `closed`.
+    /// * `kind` - `ci`, `conflict`, `review`, `paused`, `closed` or `ready`.
     /// * `summary` - the status line.
-    /// * `prompt` - the message to send; empty for `paused` and `closed`.
+    /// * `prompt` - the message to send; empty for the notice-only kinds.
     pub fn handle_autofix_trigger(
         &mut self,
         session_id: &str,

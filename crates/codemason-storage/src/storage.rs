@@ -3205,6 +3205,100 @@ impl Storage {
         Ok(recorded)
     }
 
+    /// Records the informational "nothing is outstanding" notice (`kind`,
+    /// `item`) for `binding`'s session at `head_sha`, and remembers `summary`
+    /// as the binding's last trigger.
+    ///
+    /// This is the ready notice's write path, and it is a separate entry point
+    /// from [`Storage::record_autofix_wakeup`] because of one condition that
+    /// cannot be read outside the write: the notice must not be recorded for a
+    /// commit the session was woken about. Reading that with
+    /// [`Storage::autofix_attempts`] and then calling the wake-up write leaves a
+    /// window in which another process records a CI, conflict or review wake-up
+    /// for the same commit, and the notice then tells the user to land a commit
+    /// the agent is in the middle of changing. So the absence of any other
+    /// wake-up for `head_sha` since Auto-fix was last turned on is checked
+    /// inside the same immediate transaction as the insert.
+    ///
+    /// # Arguments
+    ///
+    /// * `binding` - the polled binding.
+    /// * `head_sha` - the request's head commit at this poll.
+    /// * `kind` - the notice's stored kind.
+    /// * `item` - the notice's item id, which is what dedups it.
+    /// * `summary` - its summary, kept as the binding's last trigger.
+    ///
+    /// # Returns
+    ///
+    /// Whether the notice was recorded. `false` means another process recorded
+    /// it first, the session was woken about this commit, or the binding changed
+    /// (or was paused), so the caller must not publish it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a write fails; then nothing is recorded.
+    pub fn record_autofix_ready_notice(
+        &self,
+        binding: &SessionRequest,
+        head_sha: &str,
+        kind: &str,
+        item: &str,
+        summary: &str,
+    ) -> Result<bool> {
+        let session_id = binding.session_id.as_str();
+        let mut conn = lock_conn!(self)?;
+        // IMMEDIATE for the reason `record_autofix_wakeup` uses it: the reads
+        // that decide this write must not be stale by the time it lands.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: bool = tx
+            .prepare_cached(
+                "SELECT 1 FROM session_requests WHERE session_id = ?1 AND repo = ?2 \
+                 AND number = ?3 AND forge = ?4 AND host = ?5 AND autofix = 1 \
+                 AND autofix_paused = 0",
+            )?
+            .exists(params![
+                session_id,
+                binding.repo,
+                i64::try_from(binding.number).unwrap_or(i64::MAX),
+                binding.forge,
+                binding.host
+            ])?;
+        if !current {
+            return Ok(false);
+        }
+        // Anything else the session was woken about at this commit means it is
+        // being worked on. The window is the one `autofix_attempts` counts, so
+        // `/autofix on` still clears the history it always cleared; the notice's
+        // own kind is excluded, because a repeat of the notice is the dedup
+        // below rather than a wake-up.
+        let woken: bool = tx
+            .prepare_cached(
+                "SELECT 1 FROM autofix_events e \
+                 JOIN session_requests r ON r.session_id = e.session_id \
+                 WHERE e.session_id = ?1 AND e.head_sha = ?2 AND e.kind <> ?3 \
+                   AND e.fired_at > COALESCE(r.autofix_resumed_at, '') LIMIT 1",
+            )?
+            .exists(params![session_id, head_sha, kind])?;
+        if woken {
+            return Ok(false);
+        }
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO autofix_events \
+             (session_id, head_sha, kind, item_id, fired_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![session_id, head_sha, kind, item, Utc::now().to_rfc3339()],
+        )?;
+        if inserted == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE session_requests SET last_trigger = ?2 WHERE session_id = ?1",
+            params![session_id, summary],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// The top-level session of `session_id`: follows `parent_id` up from a
     /// sub-agent, teammate or skill session. Returns `session_id` itself
     /// when it has no parent or is not stored.
