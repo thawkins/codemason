@@ -3,10 +3,13 @@
 //!
 //! Every command is one the window already has: a UI operation run through
 //! [`App::run_ui_command`] ([`MenuAction::Command`]), a key press such as Esc
-//! ([`MenuAction::Key`]), a panel toggle sent as its keymap command
-//! ([`RibbonAction::Panel`]), or a file dialog ([`RibbonAction::Files`]). The
+//! ([`MenuAction::Key`]), or a file dialog ([`RibbonAction::Files`]). The
 //! ribbon only collects them in one place; [`crate::shell`] runs the
 //! [`RibbonAction`] a click returns, the same way it runs the native menu's.
+//!
+//! The left column's panels (Sessions, Context, Auto-fix, Log, Profile, Tasks,
+//! Memory) are their own dock tabs, so the ribbon carries no panel toggles: the
+//! tabs and their chords are the one place a panel is opened.
 //!
 //! A command never travels as `/<command>` text: a click runs the backend
 //! directly, so it takes effect at once instead of being queued behind a
@@ -19,8 +22,7 @@
 //!
 //! The tab strip is laid out with craft-ui's [`craft_ui::tabs`]: tabs keep
 //! their natural width ([`fit_whole`]), and each is a [`Tab`] with the
-//! accessible tab role. Buttons use [`crate::material`]'s state layers; a
-//! panel toggle is filled in `secondary_container` while its panel is open.
+//! accessible tab role. Buttons use [`crate::material`]'s state layers.
 //!
 //! The band spans the window's width on every tab, so switching tabs never
 //! changes its size, and each button is as wide as its label needs. In a
@@ -47,7 +49,6 @@ use craft_window::policy::Frame;
 use egui::{CornerRadius, Rect, Response, Role, Sense, Stroke, Vec2, WidgetInfo};
 use serde::{Deserialize, Serialize};
 
-use crate::dock::PaneId;
 use crate::icons::Icon;
 use crate::material::icon_button::{IconButtonKind, icon_button};
 use crate::material::{
@@ -96,9 +97,6 @@ pub const HOME_TAB: usize = 1;
 pub enum RibbonAction {
     /// A key press or slash command, run as the native menu runs it.
     Menu(MenuAction),
-    /// Toggle a panel, sent as its keymap command's key press
-    /// ([`crate::dock::panel_command`]); the button shows whether the panel is open.
-    Panel(PaneId),
     /// A file dialog, whose answer the shell applies.
     Files(FileIntent),
 }
@@ -138,15 +136,6 @@ const fn command(label: &'static str, icon: Icon, command: UiCommand) -> RibbonI
         label,
         icon,
         action: RibbonAction::Menu(MenuAction::Command(command)),
-    }
-}
-
-/// A ribbon item toggling a panel through its keymap command.
-const fn panel(label: &'static str, icon: Icon, pane: PaneId) -> RibbonItem {
-    RibbonItem {
-        label,
-        icon,
-        action: RibbonAction::Panel(pane),
     }
 }
 
@@ -265,22 +254,10 @@ pub const TABS: &[RibbonTab] = &[
     },
     RibbonTab {
         label: "View",
-        groups: &[
-            RibbonGroup {
-                label: "Panels",
-                items: &[
-                    panel("Log", Icon::Log, PaneId::Log),
-                    panel("Profile", Icon::Profile, PaneId::Profile),
-                    panel("Tasks", Icon::Tasks, PaneId::Tasks),
-                    panel("Memory", Icon::Memory, PaneId::Memory),
-                    panel("Auto-fix", Icon::Autofix, PaneId::Autofix),
-                ],
-            },
-            RibbonGroup {
-                label: "Look",
-                items: &[command("Theme", Icon::Theme, UiCommand::Theme)],
-            },
-        ],
+        groups: &[RibbonGroup {
+            label: "Look",
+            items: &[command("Theme", Icon::Theme, UiCommand::Theme)],
+        }],
     },
     RibbonTab {
         label: "Review",
@@ -418,7 +395,6 @@ pub fn title_strip_ui(
 /// * `state` - the open tab and collapsed flag; a tab click opens that tab
 ///   (and expands a collapsed ribbon), the chevron at the right collapses
 ///   or expands it.
-/// * `shown` - whether a panel is open, which its toggle button shows.
 ///
 /// # Returns
 ///
@@ -427,7 +403,6 @@ pub fn ribbon_ui(
     ui: &mut egui::Ui,
     palette: &Palette,
     state: &mut RibbonState,
-    shown: &dyn Fn(PaneId) -> bool,
 ) -> Option<RibbonAction> {
     tab_strip(ui, palette, state);
     // The band slides open and shut: its height follows the openness, and
@@ -451,7 +426,7 @@ pub fn ribbon_ui(
         egui::UiBuilder::new().max_rect(Rect::from_min_size(top, Vec2::new(width, full))),
     );
     band_ui.set_clip_rect(visible.intersect(ui.clip_rect()));
-    band(&mut band_ui, palette, tab, shown)
+    band(&mut band_ui, palette, tab)
 }
 
 /// The tab strip with the collapse chevron at its right end.
@@ -591,12 +566,7 @@ fn paint_tab(ui: &egui::Ui, palette: &Palette, response: &Response, label: &str,
 
 /// The open tab's band, as wide as the window: each group's buttons over
 /// its caption, groups separated by `outline_variant` dividers.
-fn band(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    tab: &RibbonTab,
-    shown: &dyn Fn(PaneId) -> bool,
-) -> Option<RibbonAction> {
+fn band(ui: &mut egui::Ui, palette: &Palette, tab: &RibbonTab) -> Option<RibbonAction> {
     let m3 = &palette.m3;
     let mut chosen = None;
     egui::Frame::new()
@@ -625,7 +595,7 @@ fn band(
                             if index > 0 {
                                 divider(ui, palette);
                             }
-                            if let Some(action) = band_group(ui, palette, group, shown) {
+                            if let Some(action) = band_group(ui, palette, group) {
                                 chosen = Some(action);
                             }
                         }
@@ -673,12 +643,7 @@ fn divider(ui: &mut egui::Ui, palette: &Palette) {
 
 /// One group: its buttons in a row, each as wide as its label needs, and
 /// its caption centred under them.
-fn band_group(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    group: &RibbonGroup,
-    shown: &dyn Fn(PaneId) -> bool,
-) -> Option<RibbonAction> {
+fn band_group(ui: &mut egui::Ui, palette: &Palette, group: &RibbonGroup) -> Option<RibbonAction> {
     let m3 = &palette.m3;
     let font = egui::FontId::proportional(text_size::SMALL);
     let label_colour = content_colour(ui, palette, rgb(m3.on_surface));
@@ -706,11 +671,7 @@ fn band_group(
             Vec2::new(item_width, BUTTON_HEIGHT),
         );
         x += item_width + space::XS;
-        let on = match item.action {
-            RibbonAction::Panel(pane) => Some(shown(pane)),
-            RibbonAction::Menu(_) | RibbonAction::Files(_) => None,
-        };
-        if ribbon_button(ui, palette, item, button, on).clicked() {
+        if ribbon_button(ui, palette, item, button).clicked() {
             chosen = Some(item.action);
         }
     }
@@ -722,37 +683,18 @@ fn band_group(
     chosen
 }
 
-/// One ribbon command in `rect`: its icon over its label. A toggle (`on` is
-/// `Some`) is filled in `secondary_container` while on.
-fn ribbon_button(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    item: &RibbonItem,
-    rect: Rect,
-    on: Option<bool>,
-) -> Response {
+/// One ribbon command in `rect`: its icon over its label.
+fn ribbon_button(ui: &mut egui::Ui, palette: &Palette, item: &RibbonItem, rect: Rect) -> Response {
     let m3 = &palette.m3;
     let id = ui.scope_id().with(("ribbon_button", item.label));
     let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| match on {
-        Some(on) => WidgetInfo::selected(Role::Button, ui.is_enabled(), on, item.label),
-        None => WidgetInfo::labeled(Role::Button, ui.is_enabled(), item.label),
-    });
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), item.label));
     if !ui.is_rect_visible(rect) {
         return response;
     }
     let corner = CornerRadius::same(crate::metrics::radius::SM);
-    let selected = on == Some(true);
-    let (content, icon_colour) = if selected {
-        ui.painter()
-            .rect_filled(rect, corner, rgb(m3.secondary_container));
-        let colour = rgb(m3.on_secondary_container);
-        (colour, colour)
-    } else {
-        (rgb(m3.on_surface), rgb(m3.primary))
-    };
-    let content = content_colour(ui, palette, content);
-    let icon_colour = content_colour(ui, palette, icon_colour);
+    let content = content_colour(ui, palette, rgb(m3.on_surface));
+    let icon_colour = content_colour(ui, palette, rgb(m3.primary));
     paint_state_layer(ui, &response, corner, content);
     let glyph = icon_galley(ui, item.icon, BUTTON_ICON, icon_colour);
     let icon_pos = egui::pos2(

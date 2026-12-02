@@ -425,8 +425,13 @@ never as command text, so a name with spaces, quotes or a leading `--` works.
 The **Help** tab's **About** opens a dialog with the
 CodeMason logo, the version and a link to the repository; Close, `Esc` or a
 click outside dismisses it, it fits the smallest window, and the app's
-shortcuts do not act behind it. On macOS the menu bar also carries About, Quit
-(`Cmd+Q`) and a View menu with the panel toggles.
+shortcuts do not act behind it. On macOS the menu bar also carries About and
+Quit (`Cmd+Q`).
+
+The ribbon's **View** tab holds **Theme**. The side panels are their own tabs in
+the left column (Sessions, Context, Auto-fix, Log, Profile, Tasks, Memory), so
+the ribbon and the macOS menu bar carry no panel toggles: a panel is opened by
+clicking its tab or by its shortcut.
 
 Ribbon, quick access, menu and status-bar buttons run the command's backend
 directly instead of typing a `/<command>` line, so a click takes effect at once
@@ -1392,7 +1397,7 @@ The panes and their shortcuts:
 | `Alt+C`       | -             | Context   | What fills the model's context window             |
 | `Alt+S`       | -             | Sessions  | Session sidebar                                   |
 
-The macOS View menu holds the four panel toggles. `Alt+O` toggles autopilot.
+`Alt+O` toggles autopilot.
 
 ## Window and layout reset
 

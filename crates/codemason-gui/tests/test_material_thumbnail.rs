@@ -168,9 +168,13 @@ fn test_material_thumbnail_picture_is_in_the_tab_order() {
     write_png(&path);
     let uri = codemason_gui::image_load::file_uri(&path);
     let palette = support_material::palette();
-    let mut harness = support_material::builder().build_ui(move |ui| {
-        thumbnail(ui, &palette, &uri, "shot.png", SIZE);
-    });
+    let mut harness = support_material::builder()
+        // The picture decodes on a background thread, which repaints until it
+        // is done; four steps are not always enough for the file to arrive.
+        .with_max_steps(64)
+        .build_ui(move |ui| {
+            thumbnail(ui, &palette, &uri, "shot.png", SIZE);
+        });
     // Only a decoded picture is a control; a broken one is a name in a frame.
     egui_extras::install_image_loaders(&harness.ctx);
     harness.run();
@@ -193,14 +197,18 @@ fn test_material_thumbnail_reports_a_double_click_on_its_picture() {
     write_png(&path);
     let uri = codemason_gui::image_load::file_uri(&path);
     let palette = support_material::palette();
-    let mut harness = support_material::builder().build_ui_state(
-        move |ui, clicks: &mut u32| {
-            if thumbnail(ui, &palette, &uri, "shot.png", SIZE).enlarge {
-                *clicks += 1;
-            }
-        },
-        0,
-    );
+    let mut harness = support_material::builder()
+        // The picture decodes on a background thread, which repaints until it
+        // is done; four steps are not always enough for the file to arrive.
+        .with_max_steps(64)
+        .build_ui_state(
+            move |ui, clicks: &mut u32| {
+                if thumbnail(ui, &palette, &uri, "shot.png", SIZE).enlarge {
+                    *clicks += 1;
+                }
+            },
+            0,
+        );
     // The shell installs these at startup (`main_thread`); the widget test
     // harness is a bare context, so a `file://` image would never load and
     // the picture would sense no click.
@@ -372,14 +380,18 @@ fn test_material_thumbnail_reports_enter_on_a_focused_picture() {
     write_png(&path);
     let uri = codemason_gui::image_load::file_uri(&path);
     let palette = support_material::palette();
-    let mut harness = support_material::builder().build_ui_state(
-        move |ui, clicks: &mut u32| {
-            if thumbnail(ui, &palette, &uri, "shot.png", SIZE).enlarge {
-                *clicks += 1;
-            }
-        },
-        0,
-    );
+    let mut harness = support_material::builder()
+        // The picture decodes on a background thread, which repaints until it
+        // is done; four steps are not always enough for the file to arrive.
+        .with_max_steps(64)
+        .build_ui_state(
+            move |ui, clicks: &mut u32| {
+                if thumbnail(ui, &palette, &uri, "shot.png", SIZE).enlarge {
+                    *clicks += 1;
+                }
+            },
+            0,
+        );
     egui_extras::install_image_loaders(&harness.ctx);
     harness.run();
     // Enter without the focus does nothing: a key typed into the prompt must
