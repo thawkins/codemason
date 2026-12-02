@@ -1342,7 +1342,8 @@ The row shows `#`, and the status bar shows lines like
 message is queued; if you are in another session, its row turns `o`. After
 3 tries on the same commit Auto-fix pauses (the row's pull-request icon turns amber) until you run
 `/autofix on` again. It stops when the request is merged or closed. It never
-merges, force-pushes or resolves review threads, and a `git push` still asks
+merges or force-pushes, and its wake-up asks the agent to resolve the review
+threads it has addressed; a `git push` still asks
 for permission unless your permission mode allows it. `/autofix status`
 shows what it last did; `/autofix off` turns it off; `/autofix unbind`
 removes the binding.

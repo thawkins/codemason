@@ -2814,8 +2814,8 @@ the session is busy; a session that is not open is opened in the
 background. A background session is marked unread and the
 `on_notification` hook runs with `CODEMASON_NOTIFICATION_KIND=autofix`. The
 prompt names the request, branch, commit and details, and tells the agent
-never to merge, force-push or resolve review threads; pushing still goes
-through the session's permission mode.
+never to merge or force-push, and to resolve the review threads it has
+addressed; pushing still goes through the session's permission mode.
 
 After `vcs.autofix.max_attempts` (default 3) wake-ups of one kind at one
 head commit, the next one pauses Auto-fix instead (amber dot on the sidebar row) until

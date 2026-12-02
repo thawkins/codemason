@@ -40,7 +40,8 @@ pub(crate) const AUTOFIX_HELP: &str = "## /autofix - Pull/merge request binding\
 | `/autofix help` | Show this help |\n\n\
 A PR or MR the agent opens with `github_create_pr` / `gitlab_create_mr`, or with \
 `gh pr create` / `glab mr create` in a shell, is bound automatically. \
-Auto-fix never merges, never force-pushes and never resolves review threads; after \
+Auto-fix never merges and never force-pushes; its wake-up tells the agent to resolve \
+the review threads it has addressed; after \
 `vcs.autofix.max_attempts` wake-ups for one kind on one commit it pauses until `/autofix on`.";
 
 /// Reads a request reference: `12`, `#12`, `!12`, or a web URL ending in

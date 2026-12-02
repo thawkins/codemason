@@ -211,6 +211,10 @@ async fn test_autofix_watcher_ci_failure_fires_once_per_commit() {
     assert!(prompt.contains("job `clippy`"), "{prompt}");
     assert!(!prompt.contains("`fmt`"), "a passing check is left out");
     assert!(prompt.contains("never force-push"), "{prompt}");
+    assert!(
+        prompt.contains("always resolve review threads"),
+        "every trigger carries the thread-resolution instruction: {prompt}"
+    );
 
     assert!(
         watcher.tick().await.is_empty(),
@@ -758,7 +762,7 @@ async fn test_autofix_watcher_github_conversation_comment_wakes() {
         fired[0].2
     );
     assert!(
-        fired[0].2.contains("never resolve review threads"),
+        fired[0].2.contains("always resolve review threads"),
         "the prompt keeps its guard rails: {}",
         fired[0].2
     );
