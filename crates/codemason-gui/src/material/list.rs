@@ -141,7 +141,104 @@ pub fn list_item_with<R>(
     selected: bool,
     slot: impl FnOnce(&mut egui::Ui) -> R,
 ) -> (Response, R) {
-    let m3 = &palette.m3;
+    list_item_inked(
+        ui,
+        palette,
+        headline,
+        supporting,
+        trailing,
+        selected,
+        ListColors::normal(palette),
+        slot,
+    )
+}
+
+/// The colours a list item is drawn in, when it does not sit on one of the
+/// Material surfaces its usual roles belong to.
+#[derive(Debug, Clone, Copy)]
+pub struct ListColors {
+    /// The headline's colour.
+    pub content: Color32,
+    /// The supporting line's, the trailing text's and the state layer's.
+    pub variant: Color32,
+    /// The fill of a selected item, when there is one.
+    pub selected_fill: Option<Color32>,
+}
+
+impl ListColors {
+    /// The colours of an item on the window's own surfaces: `on_surface` (or
+    /// `on_secondary_container` when selected) for the headline, the
+    /// supporting role for the second line, and `secondary_container` for a
+    /// selected item's fill.
+    ///
+    /// # Arguments
+    ///
+    /// * `palette` - the colours.
+    ///
+    /// # Returns
+    ///
+    /// The colours of an ordinary item; selected-ness is [`Self::selected`].
+    #[must_use]
+    pub fn normal(palette: &Palette) -> Self {
+        Self {
+            content: rgb(palette.m3.on_surface),
+            variant: rgb(palette.m3.on_surface_variant),
+            selected_fill: Some(rgb(palette.m3.secondary_container)),
+        }
+    }
+
+    /// The same colours with a selected item's headline: `on_secondary_container`.
+    ///
+    /// # Arguments
+    ///
+    /// * `palette` - the colours.
+    ///
+    /// # Returns
+    ///
+    /// The colours for a selected item.
+    #[must_use]
+    pub fn selected(palette: &Palette) -> Self {
+        Self {
+            content: rgb(palette.m3.on_secondary_container),
+            ..Self::normal(palette)
+        }
+    }
+}
+
+/// Draw a list item in `colours` rather than in the roles an item on a
+/// Material surface takes.
+///
+/// A surface whose fill is not one of the `surface` roles - a tooltip's
+/// `inverse_surface`, say - cannot use those roles for its text: only
+/// `inverse_on_surface` and `inverse_primary` are checked against
+/// `inverse_surface` for contrast. The item is otherwise exactly
+/// [`list_item_with`]'s: same height, same trailing slot, same accessible
+/// name, description and selected state.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the item fills its available width.
+/// * `palette` - the colours (for the disabled state's opacity).
+/// * `headline` - the item's text, also its accessible name.
+/// * `supporting` - an optional second line under the headline.
+/// * `trailing` - optional trailing text, left of the slot.
+/// * `selected` - whether the item is the selected one.
+/// * `colours` - the ink the item is drawn in.
+/// * `slot` - draws the trailing slot; its value is returned.
+///
+/// # Returns
+///
+/// The item's response and what `slot` returned.
+pub fn list_item_inked<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    headline: &str,
+    supporting: Option<&str>,
+    trailing: Option<&str>,
+    selected: bool,
+    colours: ListColors,
+    slot: impl FnOnce(&mut egui::Ui) -> R,
+) -> (Response, R) {
     let height = if supporting.is_some() {
         TWO_LINE_HEIGHT
     } else {
@@ -185,20 +282,13 @@ pub fn list_item_with<R>(
     if !ui.is_rect_visible(rect) {
         return (response, trailed);
     }
-    let content = content_colour(
-        ui,
-        palette,
-        rgb(if selected {
-            m3.on_secondary_container
-        } else {
-            m3.on_surface
-        }),
-    );
+    let content = content_colour(ui, palette, colours.content);
     // The supporting and trailing text sits on the row's own fill, so a
-    // selected row takes the same content colour as its headline: the
-    // variant colour is only checked against the surfaces, and on
-    // `secondary_container` it falls below AA in several themes.
-    let variant = content_colour(ui, palette, rgb(supporting_role(m3, selected)));
+    // selected row takes the same content colour as its headline when the
+    // caller has no variant of its own: the variant colour is only checked
+    // against the surfaces, and on `secondary_container` it falls below AA in
+    // several themes.
+    let variant = content_colour(ui, palette, colours.variant);
     let trail =
         trailing.map(|t| text_galley(ui, t, egui::FontId::proportional(text_size::SMALL), variant));
     let trail_width = trail.as_ref().map_or(0.0, |t| t.size().x + TRAILING_GAP);
@@ -243,12 +333,8 @@ pub fn list_item_with<R>(
     }
     let corner = CornerRadius::same(radius::SM);
     let mut shapes = Vec::new();
-    if selected {
-        shapes.push(Shape::rect_filled(
-            rect,
-            corner,
-            rgb(m3.secondary_container),
-        ));
+    if selected && let Some(fill) = colours.selected_fill {
+        shapes.push(Shape::rect_filled(rect, corner, fill));
     }
     let opacity = state_opacity(&response);
     if opacity > 0.0 && ui.is_enabled() {
@@ -259,7 +345,10 @@ pub fn list_item_with<R>(
         ));
     }
     ui.painter().set(background, Shape::Vec(shapes));
-    let response = if cut {
+    let response = if cut && !ui.is_tooltip() {
+        // A row of a tooltip card opens no tooltip of its own: the card it is
+        // drawn in already names it, and hovering would stack one on the
+        // other.
         let full = supporting.map_or_else(|| headline.to_owned(), |s| format!("{headline}\n{s}"));
         response.on_hover_text(full)
     } else {

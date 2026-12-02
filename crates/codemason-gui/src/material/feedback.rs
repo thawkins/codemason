@@ -13,7 +13,9 @@
 //!   matching legend square.
 //! - [`plain_tooltip`] shows a short `inverse_surface` label under a
 //!   hovered widget; [`card_tooltip`] shows a heading, a coloured state line
-//!   and labelled facts, for a widget with more to say than one line.
+//!   and labelled facts, for a widget with more to say than one line;
+//!   [`card_surface`] draws that same card for a caller that has rows of its
+//!   own to put under the facts.
 //! - [`snackbar`] shows a message with an optional action at the bottom
 //!   centre of the window.
 //!
@@ -419,8 +421,101 @@ pub fn tip_tone_colour(tone: TipTone, palette: &Palette) -> egui::Color32 {
 /// Diameter of the dot before a tooltip card's state line, in points.
 const TIP_DOT: f32 = 6.0;
 
+/// Space a tooltip card's frame puts beside its content, in points; its
+/// vertical padding is 6.
+pub const CARD_MARGIN_X: f32 = 8.0;
+
+/// The ink a tooltip card's text is drawn in.
+///
+/// Only `inverse_on_surface` and `inverse_primary` are checked against
+/// `inverse_surface` for contrast ([`M3Roles::contrast_failures`]), so a
+/// surface that is not one of the `surface` roles draws its text in these two
+/// and nothing else.
+#[derive(Debug, Clone, Copy)]
+pub struct CardInk {
+    /// The heading, a state word and a fact's value.
+    pub content: egui::Color32,
+    /// A fact's label and the hint under the facts.
+    pub labels: egui::Color32,
+}
+
+impl CardInk {
+    /// The card's own ink: `inverse_on_surface` for what the reader came for,
+    /// `inverse_primary` for the labels that point at it.
+    ///
+    /// # Arguments
+    ///
+    /// * `palette` - the colours.
+    ///
+    /// # Returns
+    ///
+    /// The ink of a card on `inverse_surface`.
+    #[must_use]
+    pub fn new(palette: &Palette) -> Self {
+        Self {
+            content: rgb(palette.m3.inverse_on_surface),
+            labels: rgb(palette.m3.inverse_primary),
+        }
+    }
+}
+
 /// Show `tip` as a tooltip card beside `response` while it is hovered, its
 /// top-left corner at the point the pointer meets the widget.
+///
+/// The card is [`card_surface`] with nothing under the facts, and it is drawn
+/// only once the pointer has rested for
+/// [`rested_for_tooltip`]'s delay: a card that ignored the delay appeared the
+/// instant the pointer crossed a row, so sweeping down the pane flashed a card
+/// off every row on the way.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `tip` - what the card says.
+/// * `anchor` - where the card's top-left corner goes; the window's edge
+///   moves it back into view.
+/// * `palette` - the colours.
+///
+/// # Returns
+///
+/// Nothing. Until the pointer has rested, a repaint is scheduled for the
+/// moment it has, and nothing is drawn.
+pub fn card_tooltip(ctx: &egui::Context, tip: &RowTip, anchor: egui::Pos2, palette: &Palette) {
+    if !rested_for_tooltip(ctx) {
+        return;
+    }
+    // The card's rectangle and the content's value are the caller's when it
+    // draws rows under the card; a plain tooltip has neither.
+    card_surface(
+        ctx,
+        Id::unique("material_tooltip_card"),
+        tip,
+        anchor,
+        palette,
+        false,
+        |_ui| (),
+    );
+}
+
+/// The size a card's area starts from: the whole window.
+///
+/// An egui area sizes itself from what it drew last frame, so the first pass
+/// needs room for a card holding a long list as well as a two-fact tooltip;
+/// giving it less would cut the card's last rows off at the bottom. The card
+/// still shrinks to what it draws.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+///
+/// # Returns
+///
+/// The window's size.
+fn card_default_size(ctx: &egui::Context) -> Vec2 {
+    ctx.content_rect().size()
+}
+
+/// Draw `tip` as a card at `anchor`, then whatever `content` adds under it.
 ///
 /// The card is the plain tooltip's `inverse_surface` surface (extra-small
 /// corners, 8 by 6 points of padding) with a hierarchy a list of `Label:
@@ -434,103 +529,137 @@ const TIP_DOT: f32 = 6.0;
 /// against `inverse_surface` for contrast ([`M3Roles::contrast_failures`]), so
 /// the tone is carried by the dot, which repeats what the word already says.
 ///
-/// The caller owns where the card's corner goes, and whether the widget is
-/// hovered. egui's own tooltip machinery anchors a tooltip to its widget's
-/// bottom-left corner, which a widget filling the width of a pane puts at the
-/// pane's own left edge; anchoring at the pointer needs the pointer, so
-/// [`card_tooltip`] takes the anchor the caller measured. egui also holds a
-/// tooltip back until the pointer has rested for
-/// [`TooltipDelay`](egui::style::Interaction::tooltip_delay); this helper
-/// repeats that here rather than re-implementing egui's tooltip, because a
-/// card that ignored the delay appeared the instant the pointer crossed a
-/// row, so sweeping down the pane flashed a card off every row on the way.
+/// The caller owns where the card's corner goes, whether a widget is hovered,
+/// and whether the card may be interacted with. egui's own tooltip machinery
+/// anchors a tooltip to its widget's bottom-left corner, which a widget filling
+/// the width of a pane puts at the pane's own left edge; anchoring at the
+/// pointer needs the pointer, so the anchor is the caller's. A card the reader
+/// can click or scroll (`interactable`) must not be movable, or dragging one
+/// of its rows would move the whole card.
+///
+/// This helper does not decide when the card opens: [`card_tooltip`] holds a
+/// plain tooltip back until the pointer rests, and a card the reader can walk
+/// onto stays open while it is on it, which a rest check in here would end.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the window's context.
+/// * `id` - the card's area id; one per open card.
 /// * `tip` - what the card says.
 /// * `anchor` - where the card's top-left corner goes; the window's edge
 ///   moves it back into view.
 /// * `palette` - the colours.
+/// * `interactable` - whether the pointer can reach the card's own widgets;
+///   an interactive card is drawn on top of what it covers instead of letting
+///   clicks through to it.
+/// * `content` - draws whatever goes under the facts; its value is returned.
 ///
 /// # Returns
 ///
-/// Nothing. The card is drawn only once the pointer has rested for the
-/// configured delay; until then a repaint is scheduled for the moment it
-/// expires, and nothing is drawn.
-pub fn card_tooltip(ctx: &egui::Context, tip: &RowTip, anchor: egui::Pos2, palette: &Palette) {
-    if !rested_before_showing(ctx) {
-        return;
-    }
-    let m3 = &palette.m3;
-    let content = rgb(m3.inverse_on_surface);
-    let labels = rgb(m3.inverse_primary);
-    Area::new(Id::unique("material_tooltip_card"))
+/// The card's rectangle, and what `content` returned.
+pub fn card_surface<R>(
+    ctx: &egui::Context,
+    id: Id,
+    tip: &RowTip,
+    anchor: egui::Pos2,
+    palette: &Palette,
+    interactable: bool,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> (Rect, R) {
+    let ink = CardInk::new(palette);
+    let shown = Area::new(id)
         .order(Order::Tooltip)
         .fixed_pos(anchor)
         .constrain(true)
-        .interactable(false)
+        // An area sizes itself from what it drew last frame, so the first pass
+        // must be roomy enough for the whole card: the default would cap its
+        // height and cut its last rows off the bottom.
+        .default_size(card_default_size(ctx))
+        .movable(false)
+        .interactable(interactable)
         .show(ctx, |ui| {
             ui.set_max_width(ui.spacing().tooltip_width);
             Frame::new()
-                .fill(rgb(m3.inverse_surface))
+                .fill(rgb(palette.m3.inverse_surface))
                 .corner_radius(CornerRadius::same(radius::XS))
-                .inner_margin(Margin::symmetric(8, 6))
+                .inner_margin(Margin::symmetric(CARD_MARGIN_X as i8, 6))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(
-                        egui::RichText::new(&tip.heading)
-                            .size(text_size::BODY)
-                            .strong()
-                            .color(content),
-                    );
-                    ui.horizontal(|ui| {
-                        let (dot, _) = ui.allocate_exact_size(Vec2::splat(TIP_DOT), Sense::hover());
-                        ui.painter().circle_filled(
-                            dot.center(),
-                            TIP_DOT / 2.0,
-                            tip_tone_colour(tip.tone, palette),
-                        );
-                        ui.label(
-                            egui::RichText::new(&tip.state)
-                                .size(text_size::SMALL)
-                                .color(content),
-                        );
-                    });
-                    if tip.fields.is_empty() && tip.hint.is_none() {
-                        return;
-                    }
-                    ui.add_space(2.0);
-                    egui::Grid::new("material_tooltip_card_fields")
-                        .num_columns(2)
-                        .spacing([8.0, 2.0])
-                        .show(ui, |ui| {
-                            for field in &tip.fields {
-                                ui.label(
-                                    egui::RichText::new(field.label)
-                                        .size(text_size::SMALL)
-                                        .color(labels),
-                                );
-                                ui.label(
-                                    egui::RichText::new(&field.value)
-                                        .size(text_size::SMALL)
-                                        .color(content),
-                                );
-                                ui.end_row();
-                            }
-                        });
-                    if let Some(hint) = tip.hint.as_deref() {
-                        ui.add_space(2.0);
-                        ui.label(
-                            egui::RichText::new(hint)
-                                .size(text_size::SMALL)
-                                .italics()
-                                .color(labels),
-                        );
-                    }
-                });
+                    card_lines(ui, tip, palette, ink);
+                    // `content` may widen the card past the tooltip's text
+                    // column (a list of rows is wider than a fact), so the
+                    // area gets the frame's new width as its own: an area sizes
+                    // itself from the last frame, and a second child laid out
+                    // in the first pass's narrower room would wrap.
+                    let content = content(ui);
+                    ui.set_width(ui.min_rect().width());
+                    content
+                })
+                .inner
         });
     remember_tooltip_shown(ctx);
+    (shown.response.rect, shown.inner)
+}
+
+/// Draw what a card says about a row: its heading, its state and its facts.
+///
+/// # Arguments
+///
+/// * `ui` - the card's ui.
+/// * `tip` - what the card says.
+/// * `palette` - the colours (for the state dot's tone).
+/// * `ink` - the card's text colours.
+fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) {
+    ui.label(
+        egui::RichText::new(&tip.heading)
+            .size(text_size::BODY)
+            .strong()
+            .color(ink.content),
+    );
+    ui.horizontal(|ui| {
+        let (dot, _) = ui.allocate_exact_size(Vec2::splat(TIP_DOT), Sense::hover());
+        ui.painter().circle_filled(
+            dot.center(),
+            TIP_DOT / 2.0,
+            tip_tone_colour(tip.tone, palette),
+        );
+        ui.label(
+            egui::RichText::new(&tip.state)
+                .size(text_size::SMALL)
+                .color(ink.content),
+        );
+    });
+    if tip.fields.is_empty() && tip.hint.is_none() {
+        return;
+    }
+    ui.add_space(2.0);
+    egui::Grid::new("material_tooltip_card_fields")
+        .num_columns(2)
+        .spacing([8.0, 2.0])
+        .show(ui, |ui| {
+            for field in &tip.fields {
+                ui.label(
+                    egui::RichText::new(field.label)
+                        .size(text_size::SMALL)
+                        .color(ink.labels),
+                );
+                ui.label(
+                    egui::RichText::new(&field.value)
+                        .size(text_size::SMALL)
+                        .color(ink.content),
+                );
+                ui.end_row();
+            }
+        });
+    if let Some(hint) = tip.hint.as_deref() {
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new(hint)
+                .size(text_size::SMALL)
+                .italics()
+                .color(ink.labels),
+        );
+    }
 }
 
 /// Whether the pointer has rested long enough for a tooltip, or a tooltip was
@@ -555,7 +684,8 @@ pub fn card_tooltip(ctx: &egui::Context, tip: &RowTip, anchor: egui::Pos2, palet
 /// # Returns
 ///
 /// `true` when the card should be drawn this frame.
-fn rested_before_showing(ctx: &egui::Context) -> bool {
+#[must_use]
+pub fn rested_for_tooltip(ctx: &egui::Context) -> bool {
     // A harness or the widget inspector holds the window still, so the pointer
     // is always considered rested there.
     if ctx.memory(|mem| mem.everything_is_visible()) {

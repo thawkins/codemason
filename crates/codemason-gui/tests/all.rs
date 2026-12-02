@@ -216,10 +216,10 @@ mod test_research;
 mod test_ribbon_overflow_gui;
 #[path = "test_runtime_context.rs"]
 mod test_runtime_context;
-#[path = "test_sessions_request_popup.rs"]
-mod test_sessions_request_popup;
 #[path = "test_sessions_row_actions_gui.rs"]
 mod test_sessions_row_actions_gui;
+#[path = "test_sessions_row_card.rs"]
+mod test_sessions_row_card;
 #[path = "test_sessions_row_tooltip.rs"]
 mod test_sessions_row_tooltip;
 #[path = "test_sessions_team_rows_gui.rs"]

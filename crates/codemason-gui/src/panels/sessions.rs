@@ -49,24 +49,27 @@
 //! drawn from the icon font, whose bundled subset has no pull-request,
 //! container, cloud, trash or pause glyphs.
 //!
-//! Resting the pointer on a row with requests opens the request popup
-//! beside it (in place of the tooltip, whose status lines head it): each
-//! request's title, then its
-//! state, repository and number, and its diff size (`+120 -7`, GitHub only)
-//! once the history refresh has read it; an eye marks the request Auto-fix
-//! watches, and a click opens it in the browser ([`App::open_url`]). The
-//! popup's top-left corner sits at the point on the row the pointer rests
-//! on, and it stays open while the pointer is on it, closing once the
-//! pointer leaves both it and its row.
+//! Resting the pointer on a session row opens one card beside it, whether or
+//! not the session has requests: the card is the Material tooltip card
+//! ([`card_surface`]) saying what the row is and what it is doing, and when the
+//! session has requests their list sits at its foot - each request's title,
+//! then its state, repository and number, and its diff size (`+120 -7`, GitHub
+//! only) once the history refresh has read it; an eye marks the request
+//! Auto-fix watches, and a click opens it in the browser ([`App::open_url`]).
+//! Five requests are shown whole and any more scroll, so a long history costs
+//! the same room as a short one. The card's top-left corner sits at the point
+//! on the row the pointer rests on, and it stays open while the pointer is on
+//! it - which it must be, to scroll that list or click a request - closing once
+//! the pointer leaves both it and its row.
 //!
-//! A row's plain tooltip is a Material card ([`card_tooltip`]) starting at
-//! that same point rather than at the corner `Response::on_hover_text` anchors
-//! to, which on a row filling the pane's width is the pane's own left edge. It
-//! waits for the pointer to rest, as egui's own tooltips do, so sweeping down
-//! the pane does not flash a card off every row on the way. It says the row's
-//! heading, its state on one line - not the three a `Status:`, `Activity:` and
-//! attention line used to spend on one fact - then one row per fact that
-//! applies, and no fact that only repeats the heading or the row.
+//! The card starts at that point rather than at the corner
+//! `Response::on_hover_text` anchors to, which on a row filling the pane's
+//! width is the pane's own left edge. It waits for the pointer to rest, as
+//! egui's own tooltips do, so sweeping down the pane does not flash a card off
+//! every row on the way. It says the row's heading, its state on one line - not
+//! the three a `Status:`, `Activity:` and attention line used to spend on one
+//! fact - then one row per fact that applies, and no fact that only repeats the
+//! heading or the row.
 //!
 //! Every action is app-core's: a click calls
 //! [`click_row`] (switches to the session, opens a new one, starts the
@@ -114,18 +117,18 @@ use egui::{
 use crate::dialogs::session_menu;
 use crate::icons::{Icon, icon_label};
 use crate::material::DISABLED_CONTENT_OPACITY;
-use crate::material::feedback::card_tooltip;
+use crate::material::feedback::{CardInk, card_surface, card_tooltip, rested_for_tooltip};
 use crate::material::icon_button::{
     Activity, PaintedIcon, activity_indicator, painted_icon_button,
 };
-use crate::material::menu::menu_frame;
+use crate::material::list::ListColors;
 use crate::palette::{Palette, rgb};
 use crate::styled_text::drawable;
 
 /// Accessible label of the session list.
 pub const SESSIONS_LABEL: &str = "Sessions";
 
-/// Accessible label of the request popup's list.
+/// Accessible label of the session card's request list.
 pub const REQUESTS_LABEL: &str = "Pull and merge requests";
 
 /// How much larger a section heading is drawn than a session row's title.
@@ -174,10 +177,13 @@ pub fn section_gap_height(row_height: f32) -> f32 {
 pub struct SessionsView {
     /// The cursor row drawn last frame, to scroll it into view once it moves.
     last_cursor: Option<usize>,
-    /// The request popup that is open, if any.
-    popup: Option<OpenPopup>,
-    /// Where the request popup was drawn last frame.
-    popup_rect: Option<Rect>,
+    /// The session card that is open, if any.
+    card: Option<OpenCard>,
+    /// Where that card was drawn last frame.
+    card_rect: Option<Rect>,
+    /// What that card said, kept for the frames the pointer is on the card
+    /// itself rather than on its row.
+    card_tip: Option<RowTip>,
 }
 
 /// Pull/merge request state of a session, as its row's badge shows it.
@@ -1325,20 +1331,18 @@ fn paint_pr_glyph(painter: &egui::Painter, rect: Rect, colour: Color32) {
     painter.line_segment([tip, tip + Vec2::new(barb, barb)], stroke);
 }
 
-/// Where a row's popup or tooltip is anchored: the point the pointer meets
-/// `row`.
+/// Where a row's card is anchored: the point the pointer meets `row`.
 ///
 /// egui's [`egui::Response::on_hover_text`] anchors a tooltip to its widget's
 /// bottom-left corner. A session row fills the pane's width, so that corner
 /// is the pane's left edge, and the tooltip opened there instead of under the
 /// pointer that asked for it. The anchor here is the pointer itself, so the
-/// surface starts where the row was entered - the same corner the request
-/// popup ([`request_popup`]) pins.
+/// card starts where the row was entered.
 ///
 /// # Arguments
 ///
 /// * `ui` - for this frame's pointer.
-/// * `row` - the row the surface describes.
+/// * `row` - the row the card describes.
 ///
 /// # Returns
 ///
@@ -1353,157 +1357,88 @@ fn row_anchor(ui: &egui::Ui, row: Rect) -> Option<Pos2> {
     })
 }
 
-/// Id of the request popup's open state: the session it is for and the
-/// row it hangs from.
-fn popup_id() -> Id {
-    Id::unique("codemason_sessions_request_popup")
+/// Id of the session card's area.
+fn card_id() -> Id {
+    Id::unique("codemason_sessions_card")
 }
 
-/// Width of the request popup, in points.
-const POPUP_WIDTH: f32 = 340.0;
+/// Width of the request list at the card's foot, in points.
+const REQUEST_LIST_WIDTH: f32 = 340.0;
 
-/// How many requests the popup shows before it scrolls. It is above the five
-/// a session is expected to list, so a handful of requests is always shown
-/// whole.
-const POPUP_ROWS: f32 = 7.0;
+/// How many requests the card shows before its list scrolls. Five covers what
+/// a session is expected to list, so a handful of requests is shown whole.
+const VISIBLE_REQUESTS: f32 = 5.0;
 
-/// The request popup that is open between frames.
+/// The session card that is open between frames.
 #[derive(Debug, Clone)]
-struct OpenPopup {
-    /// The session whose requests it lists.
+struct OpenCard {
+    /// The session whose row it describes.
     session_id: String,
-    /// The point on the row the popup's top-left corner is pinned to: where
-    /// the pointer was when it opened.
+    /// The point on the row the card's top-left corner is pinned to: where the
+    /// pointer was when it opened.
     anchor: Pos2,
+    /// Whether the card lists requests, so the pointer can reach them: such a
+    /// card stays open while the pointer is on it, which is where its list is
+    /// scrolled and its rows clicked.
+    interactable: bool,
 }
 
-/// Which session's request popup is open, if any, after this frame's
-/// pointer: the popup stays open while the pointer is on it or still on its
-/// row; resting on a row with requests opens that row's (at once while
-/// another popup is open, otherwise after the tooltip delay), its top-left
-/// corner at the point the pointer meets the row.
-fn popup_target(
-    ui: &egui::Ui,
-    hovered: Option<(String, Rect)>,
-    open: Option<OpenPopup>,
-    popup_rect: Option<Rect>,
-) -> Option<OpenPopup> {
-    let pointer = ui.ctx().pointer_hover_pos();
-    let inside = |rect: Rect| pointer.is_some_and(|p| rect.contains(p));
-    if let Some(open) = open.as_ref() {
-        // Still on its own row: the popup keeps the corner the pointer
-        // rested on, so it does not slide out from under a click.
-        if hovered.as_ref().is_some_and(|h| h.0 == open.session_id) {
-            return Some(open.clone());
-        }
-        if popup_rect.is_some_and(|popup| inside(popup.expand(4.0))) {
-            return Some(open.clone());
-        }
-    }
-    let (session_id, row) = hovered?;
-    let delay = ui.style().interaction.tooltip_delay;
-    let rested = ui.input(|i| i.pointer.time_since_last_movement()) >= delay;
-    if open.is_some() || rested {
-        // The pointer's own point on the row; the row's centre when the
-        // pointer is not on it (a keyboard-opened row, say).
-        let anchor = pointer.map_or_else(
-            || row.center(),
-            |p| {
-                pos2(
-                    p.x.clamp(row.left(), row.right()),
-                    p.y.clamp(row.top(), row.bottom()),
-                )
-            },
-        );
-        Some(OpenPopup { session_id, anchor })
-    } else {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_secs_f32(delay));
-        None
-    }
-}
-
-/// Draw the request popup for `requests`, its top-left corner at `anchor`,
-/// and open the request clicked in it.
-///
-/// The popup is a Material menu surface ([`menu_frame`]) holding one
-/// [`list_item`] per request: its title is the item's headline, its state,
-/// repository and number the supporting line, and its diff size the trailing
-/// text. The eye and the state glyph are painted into the item's leading and
-/// trailing room, so the rows are the same items the rest of the window
-/// lists with.
+/// Which row's card is open, if any, after this frame's pointer: a card stays
+/// open while the pointer is on it (a card with requests) or still on its row;
+/// resting on a row opens that row's card (at once while another card is open,
+/// otherwise after the tooltip delay), its top-left corner at the point the
+/// pointer meets the row.
 ///
 /// # Arguments
 ///
-/// * `anchor` - where the popup's top-left corner goes; the window's edge
-///   moves it back into view, so a popup opened near an edge still shows.
+/// * `ui` - for this frame's pointer.
+/// * `hovered` - the session row under the pointer and its rectangle.
+/// * `open` - the card that was open last frame.
+/// * `card_rect` - where that card was drawn.
 ///
 /// # Returns
 ///
-/// The popup's rectangle.
-fn request_popup(
-    ctx: &egui::Context,
-    app: &mut App,
-    session_id: &str,
-    status: &[String],
-    requests: &[RequestEntry],
-    anchor: Pos2,
-    palette: &Palette,
-) -> Rect {
-    let mut chosen = None;
-    let response = egui::Area::new(popup_id().with("area"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(anchor)
-        .constrain(true)
-        // The area sizes itself from what it drew last frame, so this first
-        // pass must be roomy enough for the whole status-and-list surface:
-        // the default would cap the popup's height and cut rows off the
-        // bottom. The list's own `POPUP_ROWS` limit is the real bound.
-        .default_size(vec2(POPUP_WIDTH, ctx.content_rect().height()))
-        .show(ctx, |ui| {
-            menu_frame(palette).show(ui, |ui| {
-                ui.set_width(POPUP_WIDTH);
-                // The row's status tooltip heads the popup that replaces
-                // it, so a session with requests still shows its status.
-                // (Plain labels: `material` has no tooltip-text component.)
-                for line in status {
-                    ui.label(RichText::new(line).color(rgb(palette.m3.on_surface_variant)));
-                }
-                let entry = request_entry_height();
-                let list = ui.vertical(|ui| {
-                    ScrollArea::vertical()
-                        // One scroll state per session, so a long history
-                        // scrolled in one popup does not open another
-                        // session's popup part-way down.
-                        .id_salt(("sessions_request_popup_scroll", session_id))
-                        .max_height(entry * POPUP_ROWS)
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            for entry in requests {
-                                if request_entry(ui, entry, palette).clicked() {
-                                    chosen = Some(entry.request.web_url.clone());
-                                }
-                            }
-                        });
-                });
-                list.response
-                    .widget_info(|| WidgetInfo::labeled(Role::List, true, REQUESTS_LABEL));
-            });
-        });
-    if let Some(url) = chosen
-        && let Err(e) = app.open_url(&url)
-    {
-        app.status = e;
+/// The session and anchor the card should be drawn at, or `None` for no card.
+fn card_target(
+    ui: &egui::Ui,
+    hovered: Option<(String, Rect)>,
+    open: Option<&OpenCard>,
+    card_rect: Option<Rect>,
+) -> Option<(String, Pos2)> {
+    let pointer = ui.ctx().pointer_hover_pos();
+    let inside = |rect: Rect| pointer.is_some_and(|p| rect.contains(p));
+    if let Some(open) = open {
+        // A card the reader can reach keeps open while the pointer is on it,
+        // even though the card covers the rows underneath: without this the
+        // pointer entering the list would open the next row's card instead.
+        if open.interactable && card_rect.is_some_and(|card| inside(card.expand(4.0))) {
+            return Some((open.session_id.clone(), open.anchor));
+        }
+        // Still on its own row: the card keeps the corner the pointer rested
+        // on, so it does not slide out from under a click.
+        if hovered.as_ref().is_some_and(|h| h.0 == open.session_id) {
+            return Some((open.session_id.clone(), open.anchor));
+        }
     }
-    response.response.rect
+    let (session_id, row) = hovered?;
+    if open.is_none() && !rested_for_tooltip(ui.ctx()) {
+        return None;
+    }
+    // The pointer's own point on the row; the row's centre when the pointer is
+    // not on it (a keyboard-opened row, say).
+    let anchor = pointer.map_or_else(
+        || row.center(),
+        |p| {
+            pos2(
+                p.x.clamp(row.left(), row.right()),
+                p.y.clamp(row.top(), row.bottom()),
+            )
+        },
+    );
+    Some((session_id, anchor))
 }
 
-/// Height of one request in the popup: one two-line [`list_item`].
-fn request_entry_height() -> f32 {
-    crate::material::list::TWO_LINE_HEIGHT
-}
-
-/// One request as the popup lists it.
+/// One request as the card lists it.
 #[derive(Debug, Clone)]
 struct RequestEntry {
     /// The request.
@@ -1512,9 +1447,148 @@ struct RequestEntry {
     stats: Option<DiffStats>,
     /// Whether the Auto-fix watcher polls it.
     watched: bool,
-    /// Why it cannot land, when anything does: the popup names it, so a red
-    /// row badge is explained by opening the list.
+    /// Why it cannot land, when anything does: the card names it, so a red row
+    /// badge is explained by opening the list.
     problem: RequestProblem,
+}
+
+/// The requests a session has had, newest last, as the card lists them.
+///
+/// # Arguments
+///
+/// * `app` - the App whose sidebar holds the histories and the watcher's state.
+/// * `session_id` - the session whose requests to list.
+///
+/// # Returns
+///
+/// One entry per request; empty when the session has had none.
+fn request_entries(app: &App, session_id: &str) -> Vec<RequestEntry> {
+    let Some(requests) = app.sidebar.request_history.get(session_id) else {
+        return Vec::new();
+    };
+    requests
+        .iter()
+        .map(|request| {
+            let key = (request.host.clone(), request.repo.clone(), request.number);
+            RequestEntry {
+                stats: app.sidebar.request_stats.get(&key).copied(),
+                watched: app.sidebar.watched_requests.contains(&key),
+                problem: app
+                    .sidebar
+                    .request_problems
+                    .get(&key)
+                    .copied()
+                    .unwrap_or_default(),
+                request: request.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Height of one request in the card: one two-line [`list_item`].
+fn request_entry_height() -> f32 {
+    crate::material::list::TWO_LINE_HEIGHT
+}
+
+/// Draw a session row's card at `anchor` and open the request clicked in it.
+///
+/// One card says everything the row is: [`card_surface`] draws its heading, its
+/// state and its facts on the tooltip's `inverse_surface`, and under them this
+/// adds one [`list_item`] per request - its title the headline, its state,
+/// repository and number the supporting line, its diff size the trailing text.
+/// The eye and the state glyph are painted into the item's trailing room, so
+/// the rows are the same items the rest of the window lists with.
+///
+/// The card the pointer can reach is the one that lists requests: their rows
+/// are clicked and their list is scrolled, so such a card is interactive, which
+/// is what keeps it open while the pointer walks onto it.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `app` - the App the clicked request is opened through.
+/// * `session_id` - the session the card describes, for its list's scroll
+///   state.
+/// * `tip` - what the card says about the row.
+/// * `requests` - the session's requests, newest last.
+/// * `anchor` - where the card's top-left corner goes; the window's edge moves
+///   it back into view, so a card opened near an edge still shows.
+/// * `palette` - the colours.
+///
+/// # Returns
+///
+/// The card's rectangle.
+fn draw_row_card(
+    ctx: &egui::Context,
+    app: &mut App,
+    session_id: &str,
+    tip: &RowTip,
+    requests: &[RequestEntry],
+    anchor: Pos2,
+    palette: &Palette,
+) -> Rect {
+    let ink = CardInk::new(palette);
+    let colours = ListColors {
+        content: ink.content,
+        variant: ink.labels,
+        // A request is never the selected row, and the card's own fill is
+        // what shows through.
+        selected_fill: None,
+    };
+    let mut chosen = None;
+    let (rect, ()) = card_surface(
+        ctx,
+        card_id().with("requests"),
+        tip,
+        anchor,
+        palette,
+        !requests.is_empty(),
+        |ui| {
+            if requests.is_empty() {
+                return;
+            }
+            // The list is wider than the tooltip's text column, so it sets the
+            // card's own width from here down: a list narrower than its rows
+            // would scroll sideways instead of showing them whole.
+            ui.set_max_width(REQUEST_LIST_WIDTH);
+            let entry = request_entry_height();
+            ui.add_space(2.0);
+            // The list's room is its own, not what the card has spare: an area
+            // sizes itself from the last frame, so a scroll area given "the
+            // height left" would come up a few points short every frame and
+            // cut the fifth request.
+            let viewport = vec2(REQUEST_LIST_WIDTH, entry * VISIBLE_REQUESTS);
+            let list = ui.vertical(|ui| {
+                ui.allocate_ui(viewport, |ui| {
+                    ScrollArea::vertical()
+                        // One scroll state per session, so a long history
+                        // scrolled in one card does not reopen another
+                        // session's card part-way down its list.
+                        .id_salt(("sessions_card_scroll", session_id))
+                        .max_height(viewport.y)
+                        .show(ui, |ui| {
+                            ui.set_width(REQUEST_LIST_WIDTH);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            for request in requests {
+                                if request_entry(ui, request, palette, colours).clicked() {
+                                    chosen = Some(request.request.web_url.clone());
+                                }
+                            }
+                        });
+                });
+            });
+            // The rows are one labelled list, as the rest of the window's item
+            // lists are.
+            list.response
+                .widget_info(|| WidgetInfo::labeled(Role::List, true, REQUESTS_LABEL));
+        },
+    );
+    if let Some(url) = chosen
+        && let Err(e) = app.open_url(&url)
+    {
+        app.status = e;
+    }
+    rect
 }
 
 /// Paint an eye in the square `rect`: an almond outline and its pupil.
@@ -1541,16 +1615,34 @@ fn paint_eye(painter: &egui::Painter, rect: Rect, colour: Color32) {
     painter.circle_filled(centre, s * 0.14, colour);
 }
 
-/// One request in the popup, as a two-line [`list_item`]: its title is the
+/// One request in the card, as a two-line [`list_item`]: its title is the
 /// headline, its state word, repository and number the supporting line, and
-/// its diff size (`+120 -7`) when it is known the trailing text. The
-/// trailing slot holds the request's state glyph, coloured by its state, and
-/// an eye while Auto-fix watches it. A click opens the request.
+/// its diff size (`+120 -7`) when it is known the trailing text. The trailing
+/// slot holds the request's state glyph, coloured by its state, and an eye
+/// while Auto-fix watches it. A click opens the request.
 ///
-/// The item's accessible name says everything the row shows - the repository
-/// and number, the title, the state, the diff size and the Auto-fix watch -
-/// because the last two are painted rather than read from a label.
-fn request_entry(ui: &mut egui::Ui, entry: &RequestEntry, palette: &Palette) -> egui::Response {
+/// The item is drawn in the card's own ink ([`ListColors`]), because the
+/// `on_surface` roles belong to the window's surfaces, not to the tooltip's
+/// `inverse_surface`. Its accessible name says everything the row shows - the
+/// repository and number, the title, the state, the diff size and the Auto-fix
+/// watch - because the last two are painted rather than read from a label.
+///
+/// # Arguments
+///
+/// * `ui` - the card's ui.
+/// * `entry` - the request to draw.
+/// * `palette` - the colours (for the state glyph's tone).
+/// * `colours` - the ink the card draws its text in.
+///
+/// # Returns
+///
+/// The item's response: a click opens the request.
+fn request_entry(
+    ui: &mut egui::Ui,
+    entry: &RequestEntry,
+    palette: &Palette,
+    colours: ListColors,
+) -> egui::Response {
     let RequestEntry {
         request,
         stats,
@@ -1559,7 +1651,7 @@ fn request_entry(ui: &mut egui::Ui, entry: &RequestEntry, palette: &Palette) -> 
     } = entry;
     let number = request_number(request);
     // A request that cannot land says so on its supporting line, where the
-    // state word is, so the popup explains the row's red badge.
+    // state word is, so the card explains the row's red badge.
     let labels = problem.labels();
     let supporting = if labels.is_empty() {
         format!(
@@ -1593,13 +1685,14 @@ fn request_entry(ui: &mut egui::Ui, entry: &RequestEntry, palette: &Palette) -> 
     name.push_str(&format!(" ({details})"));
     let colour = request_colour(&request.state, palette);
     let glyph = ui.text_style_height(&egui::TextStyle::Small);
-    let (response, _) = crate::material::list::list_item_with(
+    let (response, _) = crate::material::list::list_item_inked(
         ui,
         palette,
         &request.title,
         Some(&supporting),
         diff.as_deref(),
         false,
+        colours,
         |ui| {
             // Right to left: the eye is the outermost mark, the state glyph
             // inside it. Both are painted, so each is a mark, not a widget
@@ -1694,8 +1787,9 @@ impl SessionsView {
         let mut menu = None;
         // The row control clicked (run/pause or Delete), and its row.
         let mut asked = None;
-        // The session row under the pointer that has requests, and its rect.
-        let mut hovered_requests = None;
+        // The session row under the pointer: its id, its rect and what its card
+        // says.
+        let mut hovered_card = None;
         // Whether an active indicator was drawn in a visible row.
         let mut animating = false;
         let output = scroll.show_viewport(ui, |ui, viewport| {
@@ -1794,16 +1888,12 @@ impl SessionsView {
                     ui.ctx().accesskit_node_builder(response.id, |node| {
                         node.set_description(description);
                     });
-                    // A row with requests opens the request popup instead of
-                    // a tooltip; the popup starts with the tooltip's lines.
-                    if app.sidebar.request_history.contains_key(id) {
-                        if response.hovered() {
-                            hovered_requests = Some((id.clone(), response.rect));
-                        }
-                    } else if response.hovered()
-                        && let Some(anchor) = row_anchor(ui, response.rect)
-                    {
-                        card_tooltip(ui.ctx(), &row_tip, anchor, palette);
+                    // Every session row opens the same card, whether or not it
+                    // has requests: one surface says what the row is doing and
+                    // lists what it has opened. The tip goes with it, so the
+                    // card costs no second pass over the sidebar.
+                    if response.hovered() {
+                        hovered_card = Some((id.clone(), response.rect, row_tip));
                     }
                 }
                 // Every other agent row (and a shell task) has the status
@@ -1895,7 +1985,7 @@ impl SessionsView {
         if animating {
             ui.ctx().request_repaint_after(ACTIVITY_FRAME);
         }
-        self.show_request_popup(ui, app, hovered_requests, palette);
+        self.show_row_card(ui, app, hovered_card, palette);
         if let Some((index, ctrl)) = clicked {
             click_row(app, index, ctrl);
             ui.ctx().request_repaint();
@@ -2064,80 +2154,66 @@ impl RowLayout {
 }
 
 impl SessionsView {
-    /// Open, keep or close the request popup for this frame's pointer
-    /// ([`popup_target`]) and draw it.
-    fn show_request_popup(
+    /// Open, keep or close the session row's card for this frame's pointer
+    /// ([`card_target`]) and draw it.
+    ///
+    /// # Arguments
+    ///
+    /// * `ui` - the Sessions pane's body.
+    /// * `app` - the App whose sidebar holds the row's facts and requests; a
+    ///   request clicked in the card is opened through it.
+    /// * `hovered` - the session row under the pointer, its rectangle, and what
+    ///   its card says.
+    /// * `palette` - the colours.
+    fn show_row_card(
         &mut self,
         ui: &egui::Ui,
         app: &mut App,
-        hovered: Option<(String, Rect)>,
+        hovered: Option<(String, Rect, RowTip)>,
         palette: &Palette,
     ) {
         let ctx = ui.ctx().clone();
-        let open = self.popup.take();
-        let target = popup_target(ui, hovered, open, self.popup_rect);
-        let Some(target) = target else {
-            self.popup_rect = None;
+        let open = self.card.take();
+        let target = card_target(
+            ui,
+            hovered.as_ref().map(|(id, rect, _)| (id.clone(), *rect)),
+            open.as_ref(),
+            self.card_rect,
+        );
+        let Some((session_id, anchor)) = target else {
+            self.card_rect = None;
             return;
         };
-        let id = target.session_id.clone();
-        let Some(requests) = app.sidebar.request_history.get(&id).cloned() else {
-            self.popup_rect = None;
-            return;
+        // A card kept open while the pointer is on it still needs the tip, and
+        // the row it came from is the loop's only when the pointer is on that
+        // row: an open card keeps the tip it drew last frame instead.
+        let tip = match hovered.filter(|(id, _, _)| *id == session_id) {
+            Some((_, _, tip)) => tip,
+            None => match self.card_tip.take() {
+                Some(tip) => tip,
+                None => {
+                    self.card_rect = None;
+                    return;
+                }
+            },
         };
-        let entries: Vec<RequestEntry> = requests
-            .into_iter()
-            .map(|request| {
-                let key = (request.host.clone(), request.repo.clone(), request.number);
-                RequestEntry {
-                    stats: app.sidebar.request_stats.get(&key).copied(),
-                    watched: app.sidebar.watched_requests.contains(&key),
-                    problem: app
-                        .sidebar
-                        .request_problems
-                        .get(&key)
-                        .copied()
-                        .unwrap_or_default(),
-                    request,
-                }
-            })
-            .collect();
-        // The popup that replaces a row's tooltip is headed by the same lines
-        // the tooltip card shows, so a session with requests still says what
-        // it is and what it is doing.
-        let status = build_rows(app)
-            .iter()
-            .find_map(|r| match r {
-                SidebarRow::Session {
-                    id: row_id,
-                    updated_at,
-                    branch,
-                    requests,
-                    ..
-                } if *row_id == id => {
-                    let mut row_tip = tip(app, r)?;
-                    row_tip.fields.extend(session_fields(
-                        app,
-                        &id,
-                        updated_at,
-                        branch.as_deref(),
-                        *requests,
-                    ));
-                    Some(row_tip.lines())
-                }
-                _ => None,
-            })
-            .unwrap_or_default();
-        self.popup_rect = Some(request_popup(
+        let requests = request_entries(app, &session_id);
+        let interactable = !requests.is_empty();
+        self.card_rect = Some(draw_row_card(
             &ctx,
             app,
-            &id,
-            &status,
-            &entries,
-            target.anchor,
+            &session_id,
+            &tip,
+            &requests,
+            anchor,
             palette,
         ));
-        self.popup = Some(target);
+        self.card_tip = Some(tip);
+        self.card = Some(OpenCard {
+            session_id,
+            anchor,
+            interactable,
+        });
     }
 }
 
