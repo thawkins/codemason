@@ -296,7 +296,8 @@ Total: about 12 to 16 working days. Phases 1 and 2 can run in parallel; 4 and
 1. **Fonts:** switch from Inter to Roboto Flex where needed (Phase 2). Update
    tests that assert text metrics, each with a reason.
 2. **macOS menu:** the ribbon sits below the native menu bar; the native menu
-   (`platform/menu.rs`) is kept unchanged (Phase 4 step 1).
+   (`platform/menu.rs`) carries the app menu (About, Quit) and nothing that
+   duplicates a left-column tab (Phase 4 step 1).
 3. **Default theme:** unchanged. `document-light` / `document-dark` are
    available through `/theme` only (Phase 1 step 3, Phase 6 step 1).
 

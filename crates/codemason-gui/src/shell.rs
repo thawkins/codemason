@@ -525,9 +525,7 @@ impl Shell {
         let was_collapsed = self.ribbon.collapsed;
         egui::Panel::top("ribbon").show(ui, |ui| {
             ui.add_enabled_ui(menus_enabled, |ui| {
-                let app = &self.app;
-                let shown = |pane| crate::dock::pane_wanted(app, pane);
-                chosen = ribbon_ui(ui, &palette, &mut self.ribbon, &shown).or(chosen);
+                chosen = ribbon_ui(ui, &palette, &mut self.ribbon).or(chosen);
             });
         });
         if self.ribbon.collapsed != was_collapsed
@@ -785,11 +783,6 @@ impl Shell {
                 self.files.ask(intent, start);
                 return;
             }
-            RibbonAction::Panel(pane) => crate::dock::panel_command(pane)
-                .and_then(|command| {
-                    crate::keys::command_key_input(&craft_keymap::CommandRef::new(command))
-                })
-                .map(MenuAction::Key),
             RibbonAction::Menu(MenuAction::About) => {
                 dialogs::about::open(ctx);
                 return;

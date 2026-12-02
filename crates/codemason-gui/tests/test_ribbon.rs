@@ -10,14 +10,13 @@ use codemason_app_core::app::UiCommand;
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_gui::Shell;
-use codemason_gui::dock::panel_command;
 use codemason_gui::icons::Icon;
-use codemason_gui::keys::{command_key_input, default_keymap};
+use codemason_gui::keys::default_keymap;
 use codemason_gui::platform::menu::MenuAction;
 use codemason_gui::ribbon::{HOME_TAB, QUICK_ACCESS, RibbonAction, RibbonItem, TABS};
-use craft_keymap::{CommandRef, Platform};
+use craft_keymap::Platform;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 
 /// A running window in theme `theme`: its runtime and harness.
 struct Rig {
@@ -64,14 +63,6 @@ fn test_ribbon_commands_are_ones_the_window_has() {
             // more, so a click cannot be queued behind a running turn.
             RibbonAction::Menu(MenuAction::Command(command)) => {
                 let _ = command;
-            }
-            RibbonAction::Panel(pane) => {
-                let command = panel_command(pane);
-                assert!(
-                    command.is_some_and(|c| command_key_input(&CommandRef::new(c)).is_some()),
-                    "{}: {pane:?} has no keymap command",
-                    item.label
-                );
             }
             RibbonAction::Menu(MenuAction::Key(_) | MenuAction::About | MenuAction::Swarm)
             | RibbonAction::Files(_) => {}
@@ -123,31 +114,31 @@ fn test_ribbon_tabs_switch_and_the_ribbon_collapses() {
 }
 
 #[test]
-fn test_ribbon_panel_button_toggles_the_panel() {
+fn test_ribbon_view_tab_does_not_duplicate_the_left_column_tabs() {
+    // Every left-column panel is its own dock tab, so the ribbon offers no
+    // panel toggles: the tabs and their chords are the one place a panel is
+    // opened (the ribbon's View tab keeps only Theme).
+    let view = TABS
+        .iter()
+        .find(|tab| tab.label == "View")
+        .expect("View tab");
+    let labels: Vec<&str> = view
+        .groups
+        .iter()
+        .flat_map(|group| group.items.iter().map(|item| item.label))
+        .collect();
+    assert_eq!(labels, vec!["Theme"]);
     let mut rig = rig("document-light");
-    let before = rig.harness.state().app().show_log;
     rig.harness.get_by_label("View").click();
     rig.harness.run();
-    // The log's dock tab carries the same label, so pick the ribbon's button.
-    rig.harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Log")
-        .click();
-    rig.harness.run();
-    let after = rig.harness.state().app().show_log;
-    assert_ne!(after, before);
-    // The button shows the panel's state (the fixed panel's dock tab is
-    // also labelled "Log", but is no toggle).
-    let toggled: Vec<_> = rig
-        .harness
-        .query_all_by_label("Log")
-        .filter_map(|node| node.accesskit_node().toggled())
-        .collect();
-    let want = if after {
-        egui::accesskit::Toggled::True
-    } else {
-        egui::accesskit::Toggled::False
-    };
-    assert_eq!(toggled, vec![want]);
+    for panel in ["Log", "Profile", "Tasks", "Memory", "Auto-fix"] {
+        assert!(
+            rig.harness
+                .query_by_role_and_label(egui::accesskit::Role::Button, panel)
+                .is_none(),
+            "the View tab still carries a {panel} toggle"
+        );
+    }
 }
 
 #[test]

@@ -24,15 +24,6 @@ use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-/// The panel toggles the keymap defines, each of which the View menu lists.
-const PANELS: [&str; 5] = [
-    "panel.log",
-    "panel.profile",
-    "panel.tasks",
-    "panel.memory",
-    "panel.autofix",
-];
-
 /// The items directly in `menu`, in order.
 fn items(menu: &craft_menu::Menu) -> Vec<&craft_menu::Item> {
     menu.children
@@ -45,21 +36,19 @@ fn items(menu: &craft_menu::Menu) -> Vec<&craft_menu::Item> {
 }
 
 #[test]
-fn test_menu_bar_lists_about_and_the_panel_toggles_with_their_shortcuts() {
+fn test_menu_bar_lists_about_and_no_view_menu() {
     let bar = menu_bar(&default_keymap(Platform::Mac));
     let about = bar
         .find(&CommandRef::new(ABOUT_COMMAND))
         .expect("About item");
     assert_eq!(about.role, Some(ItemRole::About));
-    let view = bar.menu(MenuRole::View).expect("View menu");
-    let commands: Vec<String> = items(view).iter().map(|i| i.command.id.clone()).collect();
-    assert_eq!(commands, PANELS.map(String::from).to_vec());
-    let log = bar.find(&CommandRef::new("panel.log")).expect("log item");
-    assert_eq!(
-        log.shortcut,
-        Some(Chord::parse("Cmd+Shift+L").expect("chord")),
-        "the keymap's macOS chord"
+    // Every left-column panel is its own dock tab, opened by its tab or its
+    // chord: the menu bar carries no View menu of panel toggles.
+    assert!(
+        bar.menu(MenuRole::View).is_none(),
+        "the View menu still lists panel toggles"
     );
+    assert!(bar.find(&CommandRef::new("panel.log")).is_none());
 }
 
 #[test]
@@ -160,7 +149,10 @@ fn rig(
 }
 
 #[test]
-fn test_menu_click_toggles_a_panel_like_its_shortcut() {
+fn test_menu_click_runs_a_keymap_command_as_its_key_press() {
+    // The menu no longer lists the panel toggles, but a command it reports
+    // still runs through the same path: a keymap command becomes its key
+    // press, so the menu and the keyboard cannot drift.
     let (_runtime, events, mut harness) = rig(|_| {});
     harness.run();
     assert!(!harness.state().app().show_log);
@@ -174,7 +166,7 @@ fn test_menu_click_toggles_a_panel_like_its_shortcut() {
 
     assert!(
         harness.state().app().show_log,
-        "View > Toggle Log Panel ran"
+        "the panel.log command toggled the log panel"
     );
 }
 
