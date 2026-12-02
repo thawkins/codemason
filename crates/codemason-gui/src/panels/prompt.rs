@@ -325,6 +325,23 @@ impl PromptInput {
             if self.composer.is_composing() {
                 self.drop_preedit(ctx, app);
             }
+            // The quit confirmation is app-core's modal and is drawn in place
+            // of whatever it covers, so it alone answers while it asks: a
+            // field the dialog has hidden keeps neither its typing nor its
+            // navigation keys (Left and Right move the dialog's selection, and
+            // Tab and Enter reach it too), and a hidden theme editor does not
+            // take egui's focus keys either. The field's composer is told
+            // nothing is focused, before it can take this frame's events, so
+            // an IME composition left running in a field behind the dialog
+            // swallows none of the dialog's keys.
+            if app.quit_confirm_open {
+                self.compose_for_field(ctx, false);
+                return Focus::Modal {
+                    field_focused: false,
+                    field_selection: false,
+                    widget_keys: false,
+                };
+            }
             let field_focused = ctx.text_edit_focused() && focused_id != Some(id);
             self.compose_for_field(ctx, field_focused);
             return Focus::Modal {

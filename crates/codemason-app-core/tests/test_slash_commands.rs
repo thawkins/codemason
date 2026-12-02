@@ -424,21 +424,46 @@ async fn test_slash_help_shows_commands() {
 // -- /quit -----------------------------------------------------------
 
 #[tokio::test]
-async fn test_slash_quit_stops_app() {
+async fn test_slash_quit_asks_before_stopping_the_app() {
     let mut app = make_app();
     assert!(app.is_running);
 
     app.execute_slash_command("/quit").await;
-    assert!(!app.is_running, "app should stop after /quit");
+    assert!(
+        app.quit_confirm_open,
+        "/quit must ask for confirmation before quitting"
+    );
+    assert!(app.is_running, "nothing stops while the dialog asks");
+
+    // `Cancel` is selected when the dialog opens, so a stray Enter keeps the app.
+    assert!(!app.quit_confirm_is_quit());
+    app.quit_confirm_cancel();
+    assert!(!app.quit_confirm_open);
+    assert!(app.is_running, "Cancel leaves the app running");
 }
 
 #[tokio::test]
-async fn test_slash_exit_stops_app() {
+async fn test_slash_quit_confirmed_stops_the_app() {
+    let mut app = make_app();
+    app.execute_slash_command("/quit").await;
+    assert!(app.quit_confirm_open);
+
+    app.quit_confirm_accept();
+    assert!(!app.is_running, "app should stop once Quit is confirmed");
+    assert!(!app.quit_confirm_open, "the dialog closes with the answer");
+}
+
+#[tokio::test]
+async fn test_slash_exit_asks_before_stopping_the_app() {
     let mut app = make_app();
     assert!(app.is_running);
 
     app.execute_slash_command("/exit").await;
-    assert!(!app.is_running, "app should stop after /exit");
+    assert!(
+        app.quit_confirm_open,
+        "/exit must ask for confirmation before quitting"
+    );
+    assert!(app.is_running, "nothing stops while the dialog asks");
 }
 
 // -- /system ---------------------------------------------------------
@@ -2603,7 +2628,11 @@ async fn test_file_menu_down_scrolls_selection_window() {
 async fn test_slash_command_works_without_leading_slash() {
     let mut app = make_app();
     app.execute_slash_command("quit").await;
-    assert!(!app.is_running, "/quit should work without leading slash");
+    assert!(
+        app.quit_confirm_open,
+        "/quit should work without leading slash (it asks before quitting)"
+    );
+    assert!(app.is_running, "nothing stops while the dialog asks");
 }
 
 #[tokio::test]
@@ -2623,7 +2652,14 @@ async fn test_keyboard_quit_requires_ctrl_c_then_ctrl_d() {
 
     app.handle_key_event(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL))
         .await;
-    assert!(!app.is_running, "Ctrl+C then Ctrl+D should quit");
+    assert!(
+        app.quit_confirm_open,
+        "Ctrl+C then Ctrl+D should ask before quitting"
+    );
+    assert!(app.is_running, "nothing stops while the dialog asks");
+
+    app.quit_confirm_accept();
+    assert!(!app.is_running, "confirming the dialog quits");
 }
 
 #[tokio::test]

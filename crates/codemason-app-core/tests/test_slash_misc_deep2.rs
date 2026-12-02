@@ -524,8 +524,18 @@ async fn help_lists_plugin_commands_when_present() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn quit_sets_running_false() {
+async fn quit_asks_then_stops_the_run_loop() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/quit").await;
-    assert!(!app.is_running, "quit must stop the run loop");
+    assert!(
+        app.quit_confirm_open,
+        "/quit must ask for confirmation first"
+    );
+    assert!(app.is_running, "nothing stops while the dialog asks");
+
+    app.quit_confirm_accept();
+    assert!(
+        !app.is_running,
+        "quit must stop the run loop once confirmed"
+    );
 }

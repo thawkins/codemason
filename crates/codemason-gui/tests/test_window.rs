@@ -20,9 +20,8 @@ use std::time::{Duration, Instant};
 use codemason_app_core::app::App;
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_gui::Shell;
-use codemason_gui::platform::window::{
-    CANCEL_QUIT, CONFIRM_QUIT, MIN_SIZE, QUIT_TITLE, WindowGeometry,
-};
+use codemason_gui::dialogs::confirm::{QUIT_ACTION, QUIT_CANCEL, QUIT_CONFIRM_TITLE};
+use codemason_gui::platform::window::{MIN_SIZE, WindowGeometry};
 use craft_window::restore::{Monitor, MonitorKey};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -79,7 +78,7 @@ fn commands(harness: &Harness<'static, Shell>) -> Vec<egui::ViewportCommand> {
 /// Whether the quit confirmation is shown.
 fn prompt_shown(harness: &Harness<'static, Shell>) -> bool {
     harness
-        .query_by_role_and_label(Role::Dialog, QUIT_TITLE)
+        .query_by_role_and_label(Role::Dialog, QUIT_CONFIRM_TITLE)
         .is_some()
 }
 
@@ -115,10 +114,10 @@ fn test_close_request_with_running_turn_prompts() {
     request_close(&mut harness);
     harness.step();
     assert!(commands(&harness).contains(&egui::ViewportCommand::CancelClose));
-    harness.get_by_role_and_label(Role::Dialog, QUIT_TITLE);
+    harness.get_by_role_and_label(Role::Dialog, QUIT_CONFIRM_TITLE);
 
     // Cancel keeps the window and the turn.
-    harness.get_by_label(CANCEL_QUIT).click();
+    harness.get_by_label(QUIT_CANCEL).click();
     harness.step();
     harness.step();
     assert!(!prompt_shown(&harness));
@@ -131,7 +130,7 @@ fn test_close_request_with_running_turn_prompts() {
     request_close(&mut harness);
     harness.step();
     harness.step();
-    harness.get_by_label(CONFIRM_QUIT).click();
+    harness.get_by_label(QUIT_ACTION).click();
     harness.step();
     // The click quits in the frame's drawing half; the next frame's logic
     // runs the exit steps and closes the window.
@@ -173,7 +172,7 @@ fn test_confirmed_quit_with_a_held_mcp_lock_returns_within_the_bound() {
     request_close(&mut harness);
     harness.step();
     harness.step();
-    harness.get_by_label(CONFIRM_QUIT).click();
+    harness.get_by_label(QUIT_ACTION).click();
     let confirmed = Instant::now();
     harness.step();
     harness.step();
@@ -191,7 +190,7 @@ fn test_confirmed_quit_with_a_held_mcp_lock_returns_within_the_bound() {
 }
 
 #[test]
-fn test_close_request_idle_closes_immediately() {
+fn test_close_request_with_idle_sessions_asks_then_quits() {
     let dir = scratch("idle");
     let history = dir.join("history");
     let path = history.clone();
@@ -205,12 +204,35 @@ fn test_close_request_idle_closes_immediately() {
     });
     harness.run();
 
+    // No turn runs, but the close still ends the process, so it still asks.
     request_close(&mut harness);
     harness.step();
+    assert!(
+        commands(&harness).contains(&egui::ViewportCommand::CancelClose),
+        "the close is held while the dialog asks"
+    );
+    harness.step();
+    assert!(prompt_shown(&harness), "an idle close asks too");
+    assert!(harness.state().app().is_running, "nothing quits unanswered");
 
-    assert!(!prompt_shown(&harness), "no turn runs, so no question");
-    assert!(!harness.state().app().is_running, "the close quits the app");
-    assert!(!commands(&harness).contains(&egui::ViewportCommand::CancelClose));
+    // Cancel keeps the app and its unsaved history pending.
+    harness.get_by_label(QUIT_CANCEL).click();
+    harness.step();
+    harness.step();
+    assert!(!prompt_shown(&harness));
+    assert!(harness.state().app().is_running);
+    assert!(!history.exists(), "a cancelled quit saved nothing");
+
+    // A second close asks again, and Quit saves the history and closes.
+    request_close(&mut harness);
+    harness.step();
+    harness.step();
+    assert!(prompt_shown(&harness), "a cancelled close can be repeated");
+    harness.get_by_label(QUIT_ACTION).click();
+    harness.step();
+    harness.step();
+    assert!(!harness.state().app().is_running, "the confirmation quits");
+    assert!(commands(&harness).contains(&egui::ViewportCommand::Close));
     let saved = std::fs::read_to_string(&history).expect("history saved on quit");
     assert!(saved.contains("typed before closing"), "got {saved:?}");
 }
@@ -250,7 +272,7 @@ fn test_shutdown_signal_flag_runs_the_quit_path() {
 }
 
 #[test]
-fn test_quit_command_with_running_turn_closes_without_prompt() {
+fn test_quit_command_asks_then_closes() {
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancel);
     let (runtime, mut harness) = rig(move |app| {
@@ -259,14 +281,25 @@ fn test_quit_command_with_running_turn_closes_without_prompt() {
     });
     harness.run();
 
-    // `/quit` is its own confirmation, as Ctrl+C then Ctrl+D is.
+    // `/quit` asks by the same dialog as Ctrl+C then Ctrl+D and the close.
     runtime.block_on(harness.state_mut().app_mut().execute_slash_command("/quit"));
     harness.step();
-    assert!(commands(&harness).contains(&egui::ViewportCommand::Close));
+    harness.step();
+    assert!(prompt_shown(&harness), "/quit must ask before quitting");
+    assert!(harness.state().app().is_running, "nothing stops yet");
+    assert!(!cancel.load(Ordering::Relaxed), "the turn is untouched");
+    assert!(!commands(&harness).contains(&egui::ViewportCommand::Close));
+
+    // Confirming quits: the turn is cancelled and the window closes.
+    harness.get_by_label(QUIT_ACTION).click();
+    harness.step();
+    harness.step();
+    assert!(!harness.state().app().is_running, "confirming quits");
     assert!(
         cancel.load(Ordering::Relaxed),
         "the quit path cancels the turn"
     );
+    assert!(commands(&harness).contains(&egui::ViewportCommand::Close));
 
     // eframe turns the Close into a close request: no dialog, no cancel.
     request_close(&mut harness);
@@ -274,6 +307,30 @@ fn test_quit_command_with_running_turn_closes_without_prompt() {
     harness.step();
     assert!(!prompt_shown(&harness));
     assert!(!commands(&harness).contains(&egui::ViewportCommand::CancelClose));
+}
+
+#[test]
+fn test_quit_command_can_be_cancelled() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancel);
+    let (runtime, mut harness) = rig(move |app| {
+        app.session.is_processing = true;
+        app.session.cancel_flag = Some(flag);
+    });
+    harness.run();
+
+    runtime.block_on(harness.state_mut().app_mut().execute_slash_command("/exit"));
+    harness.step();
+    harness.step();
+    assert!(prompt_shown(&harness), "/exit must ask before quitting");
+
+    harness.get_by_label(QUIT_CANCEL).click();
+    harness.step();
+    harness.step();
+    assert!(!prompt_shown(&harness), "Cancel dismisses the dialog");
+    assert!(harness.state().app().is_running, "the app keeps running");
+    assert!(!cancel.load(Ordering::Relaxed), "the turn keeps running");
+    assert!(!commands(&harness).contains(&egui::ViewportCommand::Close));
 }
 
 /// The viewport the saved geometry at `path` opens the window with.
@@ -446,7 +503,13 @@ fn test_shell_saves_the_window_rect_on_close() {
     );
     harness.step();
 
+    // The close asks first now, so the geometry is written when the dialog's
+    // own `Quit` answers it.
     request_close(&mut harness);
+    harness.step();
+    harness.step();
+    harness.get_by_label(QUIT_ACTION).click();
+    harness.step();
     harness.step();
     assert!(!harness.state().app().is_running);
 

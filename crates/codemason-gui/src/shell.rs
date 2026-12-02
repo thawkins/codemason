@@ -80,7 +80,7 @@ use crate::panels::tasks::tasks_ui;
 use crate::platform::clipboard;
 use crate::platform::files::{self, FileDialogs};
 use crate::platform::menu::{self, MenuAction};
-use crate::platform::window::{CloseGuard, WindowGeometry};
+use crate::platform::window::WindowGeometry;
 use crate::ribbon::{RibbonAction, RibbonState, ribbon_ui, title_strip_ui};
 use crate::theme::ThemeApplier;
 
@@ -131,8 +131,6 @@ pub struct Shell {
     theme: ThemeApplier,
     /// The native file dialogs the ribbon queues.
     files: FileDialogs,
-    /// What a close request does: quit, or ask while a turn runs.
-    close: CloseGuard,
     /// app-core's exit steps have run (once, whichever path quit).
     quit_finished: bool,
     /// Arm app-core's exit safety net when quitting (the real window only;
@@ -205,7 +203,6 @@ impl Shell {
             left_tab_keys: Vec::new(),
             theme: ThemeApplier::default(),
             files: FileDialogs::new(),
-            close: CloseGuard::default(),
             quit_finished: false,
             force_exit: false,
             quit_mcp_timeout: codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT,
@@ -437,7 +434,6 @@ impl Shell {
     /// window to close). Without attached sources the clicks are dropped.
     fn run_native_menu(&mut self, ctx: &egui::Context) {
         let modal = dialogs::locks_prompt(&self.app)
-            || self.close.is_asking()
             || dialogs::about::is_open(ctx)
             || dialogs::swarm::is_open(ctx)
             || dialogs::diff_view::is_open(ctx);
@@ -584,18 +580,24 @@ impl Shell {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(next));
         }
+        // The quit confirmation is the outermost modal, so it is drawn in
+        // place of every overlay that would otherwise paint over it or take
+        // the keys it needs. Their state is untouched and they come back when
+        // the question is answered.
+        let quit_asking = self.app.quit_confirm_open;
+        if !quit_asking {
+            dialogs::diff_view::show(ui.ctx(), &mut self.app, &palette);
+            dialogs::about::show(ui.ctx(), &palette);
+            if let Some(goal) = dialogs::swarm::show(ui.ctx(), &palette) {
+                self.app.start_swarm(&goal, None);
+            }
+        }
         dialogs::show(ui.ctx(), &mut self.app);
         dialogs::image_view::show(ui.ctx(), &palette);
-        dialogs::diff_view::show(ui.ctx(), &mut self.app, &palette);
-        dialogs::about::show(ui.ctx(), &palette);
-        if let Some(goal) = dialogs::swarm::show(ui.ctx(), &palette) {
-            self.app.start_swarm(&goal, None);
-        }
         if let Some(pick) = dialogs::template::show(ui.ctx(), &palette, &self.app) {
             self.app
                 .apply_template(&pick.name, &pick.text, &pick.placeholders);
         }
-        self.close.show(ui.ctx(), &mut self.app);
         if matches!(self.frame, craft_window::policy::Frame::Integrated(_)) {
             crate::title_bar::resize_edges(ui.ctx());
         }
@@ -1070,7 +1072,7 @@ impl Shell {
         // Menu clicks (Quit asks the window to close, as the close button).
         self.run_native_menu(ctx);
         // A close request quits, or asks first while a turn runs.
-        self.close.logic(ctx, &mut self.app);
+        crate::platform::window::on_close_request(ctx, &mut self.app);
         // Ctrl+C / SIGTERM quits as `/quit` does.
         if self.app.is_running
             && self
@@ -1141,13 +1143,19 @@ impl Shell {
         clipboard::attach_pasted_images(ui.ctx(), &mut self.app);
         let focus = self.prompt.prepare(ui.ctx(), &mut self.app);
         dialogs::prepare(ui.ctx(), &mut self.app);
-        // While the quit confirmation, the About or Swarm dialog or the diff overlay
-        // is up, keys stay with it (Esc closes the dialog, not the turn).
-        if !self.close.is_asking()
-            && !dialogs::about::is_open(ui.ctx())
-            && !dialogs::swarm::is_open(ui.ctx())
-            && !dialogs::diff_view::is_open(ui.ctx())
-        {
+        // While the About or Swarm dialog or the diff overlay is up, keys stay
+        // with it (Esc closes the dialog, not the turn). The quit confirmation
+        // is app-core's own modal: `locks_prompt` reports it, so the prompt
+        // hands every key to `App::handle_key`, which serves the dialog first.
+        // Those overlays are not drawn while it asks (see `show`), so they hold
+        // no keys then either - otherwise Esc would reach a dialog that is not
+        // on screen and the answer could not be given at all. The confirmation
+        // still takes every key: it is app-core's modal, served first.
+        let overlay_holds_keys = !self.app.quit_confirm_open
+            && (dialogs::about::is_open(ui.ctx())
+                || dialogs::swarm::is_open(ui.ctx())
+                || dialogs::diff_view::is_open(ui.ctx()));
+        if !overlay_holds_keys {
             self.route_keys(ui.ctx(), focus);
         }
         // `/quit` (or any other path that stops the app) closes the window,

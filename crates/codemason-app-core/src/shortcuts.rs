@@ -281,7 +281,10 @@ pub const KEYBINDINGS: &[(&str, &str)] = &[
     ("Alt+G", "Toggle GCF tool-result encoding"),
     // -- Sending ---------------------------------------------------------
     ("Enter", "Send message / confirm"),
-    ("Ctrl+C, Ctrl+D", "Quit application (guarded sequence)"),
+    (
+        "Ctrl+C, Ctrl+D",
+        "Ask to quit; the confirmation names the open sessions",
+    ),
     // -- Navigation ------------------------------------------------------
     ("Shift+^ / PageUp", "Scroll messages up"),
     ("Shift+v / PageDown", "Scroll messages down"),

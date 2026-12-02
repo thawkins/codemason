@@ -127,6 +127,12 @@ pub enum InputAction {
     /// Dismiss the `Delete every compaction summary?` dialog: the `No` option
     /// or `Esc`. Leaves the stored summaries unchanged.
     CancelCompactPrune,
+    /// Confirm the quit confirmation dialog's `Quit` option: the app stops
+    /// (`App::is_running` becomes `false`), as `/quit` used to do directly.
+    ConfirmQuitApp,
+    /// Dismiss the quit confirmation dialog: the `Cancel` option or `Esc`.
+    /// Leaves the app running.
+    CancelQuitApp,
     /// Confirm the plan approval dialog (Enter when cursor_approve = true).
     ApprovePlan,
     /// Reject the plan approval dialog (Enter when cursor_approve = false, or `r`/Esc).
@@ -243,6 +249,12 @@ pub enum InputAction {
 /// Key releases are filtered out by the frontend before conversion to a
 /// [`KeyInput`], so every key reaching this function is a press.
 pub async fn handle_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
+    // The quit confirmation holds the keyboard: every key is an answer to it
+    // (or swallowed), including Ctrl+C/Ctrl+D, so a second quit chord cannot
+    // re-arm the question the user is already answering.
+    if let KeyResult::Done(action) = quit_confirm_key(app, key) {
+        return action;
+    }
     // Always check for quit commands first, before any modal interception.
     // This ensures Ctrl+C (arm quit) and Ctrl+D (confirm quit) work globally.
     if let KeyResult::Done(action) = global_quit_key(app, key) {
@@ -699,6 +711,39 @@ fn permission_key(app: &mut App, key: KeyInput) -> KeyResult {
         app.answer_front_permission(decision, verb);
     }
     KeyResult::Done(None)
+}
+
+/// Route a key to the quit confirmation dialog.
+///
+/// The dialog is one `Option`-less flag with a two-option cursor (`Quit`,
+/// `Cancel`): `Left`/`Right` (and `Tab`/`BackTab`) toggle it, `Enter` acts on
+/// the cursor, `Esc` cancels. Every other key is swallowed, because the modal
+/// asks the question that ends the app.
+///
+/// # Arguments
+/// * `app` - application state; the dialog's cursor may be toggled.
+/// * `key` - the key press.
+///
+/// # Returns
+/// [`KeyResult::Done`] while the dialog is open (every other key is swallowed);
+/// [`KeyResult::Pass`] otherwise.
+fn quit_confirm_key(app: &mut App, key: KeyInput) -> KeyResult {
+    if !app.quit_confirm_open {
+        return KeyResult::Pass;
+    }
+    KeyResult::Done(match key.key {
+        Key::Left | Key::Right | Key::Tab | Key::BackTab => {
+            app.quit_confirm_toggle();
+            None
+        }
+        Key::Enter => Some(if app.quit_confirm_is_quit() {
+            InputAction::ConfirmQuitApp
+        } else {
+            InputAction::CancelQuitApp
+        }),
+        Key::Esc => Some(InputAction::CancelQuitApp),
+        _ => None,
+    })
 }
 
 /// Route a key to the notice dialog or to one of the two-option `Yes`/`No`

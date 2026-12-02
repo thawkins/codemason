@@ -424,6 +424,92 @@ pub fn show_db_prune(ctx: &egui::Context, app: &mut App) -> bool {
     true
 }
 
+/// Title of the quit confirmation (armed by `/quit`, `/exit`, the File tab's
+/// `Quit` and the GUI's close path).
+pub const QUIT_CONFIRM_TITLE: &str = "Quit codemason?";
+
+/// The quit confirmation's confirming button: it stops the app.
+pub const QUIT_ACTION: &str = "Quit";
+
+/// The quit confirmation's cancelling button. The request names it `Cancel`
+/// rather than the other dialogs' `No`, because it answers "quit?" and not a
+/// choice between two actions of the same kind.
+pub const QUIT_CANCEL: &str = "Cancel";
+
+/// The body the quit confirmation shows for `open` open sessions, `running` of
+/// them running a turn.
+///
+/// Both counts are named, because they answer different questions: `open` is
+/// what closing the window ends, `running` is what it cancels mid-flight.
+///
+/// # Arguments
+///
+/// * `open` - how many sessions are open (the focused one plus the parked ones).
+/// * `running` - how many of those are running a turn right now.
+///
+/// # Returns
+///
+/// One sentence, singular or plural to match.
+#[must_use]
+pub fn quit_confirm_body(open: usize, running: usize) -> String {
+    let sessions = if open == 1 { "session" } else { "sessions" };
+    let headline = format!("{open} active {sessions} will be closed.");
+    if running == 0 {
+        return format!("{headline} No agent turn is running.");
+    }
+    if running == 1 {
+        return format!("{headline} 1 agent turn is running and will be cancelled.");
+    }
+    format!("{headline} {running} agent turns are running and will be cancelled.")
+}
+
+/// Draw the quit confirmation (`App::quit_confirm_open`).
+///
+/// `/quit`, `/exit`, the File tab's `Quit`, Ctrl+D after Ctrl+C and the window
+/// close all arm it through `App::request_quit`; nothing stops until `Quit` is
+/// pressed. `Cancel` is selected when it opens, so a stray Enter quits nothing;
+/// the buttons act through app-core's own arms (`ConfirmQuitApp`,
+/// `CancelQuitApp`) rather than deciding anything here.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `app` - the App whose quit confirmation is read.
+///
+/// # Returns
+///
+/// `true` while the confirmation is open.
+pub fn show_quit(ctx: &egui::Context, app: &mut App) -> bool {
+    if !app.quit_confirm_open {
+        return false;
+    }
+    let quit_selected = app.quit_confirm_is_quit();
+    let (open, running) = app.quit_confirmation_counts();
+    let body = quit_confirm_body(open, running);
+    let palette = crate::palette::palette_for(app, ctx);
+    material_modal(
+        ctx,
+        &palette,
+        "codemason_quit_confirm_dialog",
+        QUIT_CONFIRM_TITLE,
+        WIDTH,
+        |ui| {
+            dialog_body(ui, &palette, &body);
+            two_option_actions(ui, &palette, QUIT_ACTION, QUIT_CANCEL, quit_selected);
+            ui.add_space(space::LG);
+            material_hint(
+                ui,
+                &palette,
+                &format!(
+                    "Left/Right move * Enter on {QUIT_ACTION} quits * Enter on {QUIT_CANCEL} \
+                     cancels * Esc cancels"
+                ),
+            );
+        },
+    );
+    true
+}
+
 /// Title of the `/memory clear` confirmation (the TUI's title).
 pub const MEMORY_CLEAR_TITLE: &str = "Clear this project's memory?";
 
@@ -498,7 +584,8 @@ pub fn row_action_title(app: &App) -> Option<String> {
 /// `confirm` is the confirming button's label: the action's own verb (`Delete`,
 /// `Clear memory`, `Kill`) rather than a generic `Yes`, because the dialog's
 /// most dangerous click is the one whose label should say what it does. The
-/// cancelling button stays [`NO`], and the hint names whichever option the
+/// cancelling button is [`NO`]; [`two_option_actions`] takes the label for a
+/// dialog that names it something else. The hint names whichever option the
 /// App's cursor is on, so the reader always knows what Enter will do.
 ///
 /// # Arguments
@@ -508,6 +595,30 @@ pub fn row_action_title(app: &App) -> Option<String> {
 /// * `confirm` - the confirming button's label.
 /// * `yes_selected` - whether the App's cursor is on the confirming option.
 fn yes_no_actions(ui: &mut egui::Ui, palette: &Palette, confirm: &str, yes_selected: bool) {
+    two_option_actions(ui, palette, confirm, NO, yes_selected);
+}
+
+/// [`yes_no_actions`] with the cancelling button's label chosen by the caller:
+/// a dialog whose second answer reads better as `Cancel` (`Quit codemason?`)
+/// than as `No` names it.
+///
+/// Both buttons move the App's two-option cursor to themselves (Right toggles
+/// it) before sending Enter, and the hint says which one Enter will pick.
+///
+/// # Arguments
+///
+/// * `ui` - the dialog's ui.
+/// * `palette` - the colours.
+/// * `confirm` - the confirming button's label.
+/// * `cancel` - the cancelling button's label.
+/// * `yes_selected` - whether the App's cursor is on the confirming option.
+fn two_option_actions(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    confirm: &str,
+    cancel: &str,
+    yes_selected: bool,
+) {
     let enter = plain(Key::Enter);
     let right_then_enter = [plain(Key::Right), enter];
     let yes_keys: &[KeyInput] = if yes_selected {
@@ -523,7 +634,7 @@ fn yes_no_actions(ui: &mut egui::Ui, palette: &Palette, confirm: &str, yes_selec
     material_hint(
         ui,
         palette,
-        &format!("Selected: {}", if yes_selected { confirm } else { NO }),
+        &format!("Selected: {}", if yes_selected { confirm } else { cancel }),
     );
     ui.add_space(space::MD);
     action_row(
@@ -531,7 +642,7 @@ fn yes_no_actions(ui: &mut egui::Ui, palette: &Palette, confirm: &str, yes_selec
         palette,
         &[
             (confirm, ButtonKind::Filled, yes_keys, true),
-            (NO, ButtonKind::Text, no_keys, true),
+            (cancel, ButtonKind::Text, no_keys, true),
         ],
     );
 }

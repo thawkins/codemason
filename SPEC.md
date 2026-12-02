@@ -2489,6 +2489,13 @@ to. A slash command or agent row is queued for the next turn boundary while a
 turn runs, as a typed command is, and the user's draft in the prompt is kept.
 `/quit`, `/exit` and `/cancel` are the exception on every surface: they run at
 once mid-turn (`App::run_or_queue_slash_command`, `slash_runs_mid_turn`).
+`/quit` and `/exit` do not stop the app themselves: both, and the File tab's
+`Quit` (`UiCommand::Quit`), `Ctrl+D` after `Ctrl+C`, and a window close while a
+turn runs, arm one confirmation dialog (`App::request_quit`) that names the
+number of open sessions and how many of them are running a turn
+(`App::quit_confirmation_counts`). `Quit` stops the app (`App::quit`), `Cancel`
+or `Esc` leaves every session and turn untouched, and the dialog opens with
+`Cancel` selected so a stray `Enter` quits nothing.
 The same draft rule covers every other surface that runs a slash command
 without the user typing it, through one helper
 (`shell::run_slash_keeping_draft`): it saves the draft, its cursor and the
@@ -2963,7 +2970,7 @@ repository and does not use ETags.
 
 | Command | Description |
 |---------|-------------|
-| `/quit` / `/exit` | Exit codemason |
+| `/quit` / `/exit` | Ask to exit codemason, naming the open sessions; `Quit` exits, `Cancel` does not |
 | `/session` | Multiple sessions: `[list] \| list --all \| list --archived \| new [path] [--project <name>] [--branch <branch>] \| switch <id-or-title> \| close \| rename <title> \| pin \| archive \| unarchive <id-or-title> \| unread [id-or-title] \| fork [id-or-title] \| delete <id-or-title> \| section [<name> \| --none \| new <name> \| rename <name> \| delete [name]] \| help` (specs `MULTISESSION`, `projects`, `SESSIONMENU`) |
 | `/autofix` | Pull/merge request binding and Auto-fix: `[status] \| bind [number\|url] \| unbind \| on \| off \| help` (spec `SESSIONMENU`, section 6.1c) |
 | `/project` | Projects: `[show [name]] \| list \| add <path-or-url> \| rename <name> \| model <provider>/<model>\|current\|clear \| refresh \| prune \| remove <name> \| help` (spec `projects`) |

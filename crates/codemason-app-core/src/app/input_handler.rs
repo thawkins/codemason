@@ -348,6 +348,23 @@ impl App {
     async fn dispatch_key(&mut self, key: KeyInput) {
         let before_input = self.session.input.clone();
         let before_cursor = self.session.input_cursor;
+        // The quit confirmation owns the keyboard outright: it asks a question
+        // that ends the app, so no context menu, cost banner, overlay or input
+        // editor may take a key from it. `input::handle_key` serves it first
+        // for every other caller; this is the one that would otherwise let an
+        // open overlay answer first.
+        if self.quit_confirm_open {
+            if let Some(action) = input::handle_key(self, key).await {
+                // The dialog's arms either quit or dismiss it, so whatever
+                // route the action returns still ends this dispatch: the
+                // trailing invariant check and transition log run below, and
+                // no overlay or input editor sees the key.
+                let _route = self.apply_input_action(action).await;
+            }
+            self.assert_input_cursor_invariant();
+            self.debug_log_input_transition("key-quit-confirm", &before_input, before_cursor);
+            return;
+        }
         // Any key drops a text selection. An open context menu takes its
         // own keys - Up/Down move its cursor, Enter runs the item, Esc closes
         // it (the GUI closes the menu by sending Esc, so that Esc never falls
@@ -425,10 +442,19 @@ impl App {
             // run finishing while it is open must not turn its first answer
             // into a banner dismissal.
             let is_rename = self.sidebar.rename.is_some();
+            // The quit confirmation answers `Enter` (quit) and `Esc` (cancel);
+            // a banner dismissal must never eat the answer that decides
+            // whether the app exits.
+            let is_quit = self.quit_confirm_open;
             // The always-on quit keys (Ctrl+C/Ctrl+D) also fall through, so
             // quitting works identically while the cost banner is showing
             // (LOW-6).
-            if !is_plain_char && !is_confirm && !is_rename && !input::is_global_quit_key(key) {
+            if !is_plain_char
+                && !is_confirm
+                && !is_rename
+                && !is_quit
+                && !input::is_global_quit_key(key)
+            {
                 return KeyRoute::Handled;
             }
         }
@@ -536,7 +562,9 @@ impl App {
             }
             InputAction::ConfirmQuit => {
                 if self.quit_armed {
-                    self.quit();
+                    // Ctrl+C then Ctrl+D is a request to quit like any other:
+                    // it asks before it stops the app.
+                    self.request_quit();
                 } else {
                     self.status = "Press Ctrl+C first, then Ctrl+D to quit".to_string();
                 }
@@ -827,6 +855,19 @@ impl App {
             }
             InputAction::ConfirmRouterSave => self.confirm_pending_router_save(),
             InputAction::CancelRouterSave => self.cancel_pending_router_save(),
+            // The quit confirmation: only an explicit `Quit` stops the app.
+            InputAction::ConfirmQuitApp => {
+                if self.quit_confirm_open {
+                    self.quit_confirm_accept();
+                }
+            }
+            InputAction::CancelQuitApp => {
+                if self.quit_confirm_open {
+                    // `Cancel` or `Esc` keeps the window, the sessions and
+                    // every running turn exactly as they were.
+                    self.quit_confirm_cancel();
+                }
+            }
             InputAction::ApprovePlan => self.approve_pending_plan(),
             InputAction::RejectPlan => self.reject_pending_plan(),
             InputAction::TogglePlanCursor => {

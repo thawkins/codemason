@@ -100,11 +100,89 @@ pub fn run_force_exit_hook() {
 }
 
 impl App {
-    /// Stop the app, as `/quit` and `/exit` do: the frontend leaves its loop
+    /// Stop the app, as a confirmed quit does: the frontend leaves its loop
     /// (the TUI) or closes its window (the GUI) and then runs the exit steps
     /// ([`App::save_on_quit`], [`App::stop_services_on_quit`]).
+    ///
+    /// Every user-facing quit goes through [`App::request_quit`] first, which
+    /// asks for confirmation; this is the "yes" that request ends with.
     pub fn quit(&mut self) {
         self.is_running = false;
+    }
+
+    /// Ask to quit: open the quit confirmation instead of stopping the app.
+    /// `/quit`, `/exit`, the File tab's `Quit` and the GUI's close path all
+    /// call this, so none of them can end the process without an answer.
+    ///
+    /// Nothing stops while the dialog is open. [`App::quit_confirm_accept`]
+    /// quits, [`App::quit_confirm_cancel`] dismisses the dialog and leaves the
+    /// app running, and [`App::quit_confirmation_counts`] supplies the number
+    /// of sessions the dialog names.
+    pub fn request_quit(&mut self) {
+        self.quit_confirm_open = true;
+        self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
+    }
+
+    /// Stop the app from the quit confirmation (`Quit`), whatever the
+    /// selection is: the button says what it does, so pressing it never needs
+    /// the cursor moved first.
+    ///
+    /// Also the arm for a `Quit` confirmed with `Enter` on the cursor.
+    pub fn quit_confirm_accept(&mut self) {
+        self.quit_confirm_open = false;
+        self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
+        self.quit();
+    }
+
+    /// Dismiss the quit confirmation without quitting (`Cancel`, or `Esc`).
+    pub fn quit_confirm_cancel(&mut self) {
+        self.quit_confirm_open = false;
+        self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
+    }
+
+    /// Flip the quit confirmation's selection between `Quit` and `Cancel`.
+    ///
+    /// The dialog has exactly two options, so any horizontal move (`Left` /
+    /// `Right` / `Tab` / `BackTab`) simply toggles the current selection.
+    pub fn quit_confirm_toggle(&mut self) {
+        self.quit_confirm_selected = if self.quit_confirm_is_quit() {
+            crate::app::QUIT_CONFIRM_CANCEL
+        } else {
+            crate::app::QUIT_CONFIRM_QUIT
+        };
+    }
+
+    /// Whether the quit confirmation currently has `Quit` selected.
+    #[must_use]
+    pub fn quit_confirm_is_quit(&self) -> bool {
+        self.quit_confirm_selected == crate::app::QUIT_CONFIRM_QUIT
+    }
+
+    /// The two counts the quit confirmation names: how many sessions are open
+    /// (the focused view plus every parked background session), and how many of
+    /// them are running a turn right now and would be cancelled.
+    ///
+    /// A view with no session id yet (a freshly launched app that has not
+    /// started one) is not counted, so the dialog says `0 open sessions`
+    /// rather than claiming work that does not exist.
+    ///
+    /// # Returns
+    ///
+    /// `(open, running)`.
+    #[must_use]
+    pub fn quit_confirmation_counts(&self) -> (usize, usize) {
+        let views = std::iter::once(&self.session)
+            .chain(self.background.iter())
+            .filter(|view| view.session_id.is_some());
+        let mut open = 0;
+        let mut running = 0;
+        for view in views {
+            open += 1;
+            if view.is_processing {
+                running += 1;
+            }
+        }
+        (open, running)
     }
 
     /// Whether an agent turn is running in the focused session or in any

@@ -40,8 +40,8 @@ use codemason_gui::dialogs::ActiveDialog;
 use codemason_gui::dialogs::active;
 use codemason_gui::dialogs::confirm::{
     COMPACT_PRUNE_TITLE, FORCE_CLEANUP_TITLE, MEMORY_CLEAR_TITLE, MEMORY_DELETE_TITLE, PLAN_TITLE,
-    QUEUE_CLEAR_TITLE, ROLLBACK_TITLE, ROUTER_SAVE_TITLE, db_prune_title, memory_view_title,
-    row_action_title,
+    QUEUE_CLEAR_TITLE, QUIT_CONFIRM_TITLE, ROLLBACK_TITLE, ROUTER_SAVE_TITLE, db_prune_title,
+    memory_view_title, row_action_title,
 };
 use codemason_gui::dialogs::context_menu::CONTEXT_MENU_LABEL;
 use codemason_gui::dialogs::lists::{MCP_DISCOVER_TITLE, PLUGINS_LIST_TITLE, backend_title};
@@ -124,6 +124,7 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::LoopSetup => row(Surface::Dialog, open_loop_setup),
         ActiveDialog::Permission => row(Surface::Dialog, open_permission),
         ActiveDialog::Notice => row(Surface::Dialog, open_notice),
+        ActiveDialog::QuitConfirm => row(Surface::Dialog, open_quit_confirm),
         ActiveDialog::DbPrune => row(Surface::Dialog, open_db_prune),
         ActiveDialog::CompactPrune => row(Surface::Dialog, open_compact_prune),
         ActiveDialog::ForceCleanup => row(Surface::Dialog, open_force_cleanup),
@@ -167,6 +168,7 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::LoopSetup,
     ActiveDialog::Permission,
     ActiveDialog::Notice,
+    ActiveDialog::QuitConfirm,
     ActiveDialog::DbPrune,
     ActiveDialog::CompactPrune,
     ActiveDialog::ForceCleanup,
@@ -467,6 +469,12 @@ fn open_notice(app: &mut App) -> String {
     app.notice_message = "The session's worktree no longer exists.".to_string();
     app.notice_detail = None;
     "Worktree missing".to_string()
+}
+
+/// The quit confirmation.
+fn open_quit_confirm(app: &mut App) -> String {
+    app.request_quit();
+    QUIT_CONFIRM_TITLE.to_string()
 }
 
 /// The `/db prune` confirmation.

@@ -292,6 +292,8 @@ impl App {
             external_editor_owner: None,
             shortcuts_panel_enabled: true,
             quit_armed: false,
+            quit_confirm_open: false,
+            quit_confirm_selected: crate::app::QUIT_CONFIRM_CANCEL,
             permission_clock: None,
             context_menu: None,
             context_menu_message: None,
