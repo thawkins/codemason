@@ -246,6 +246,7 @@ fn header(
                         true,
                         None,
                         false,
+                        None,
                     )
                 })
                 .inner;

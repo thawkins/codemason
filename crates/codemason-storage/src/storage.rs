@@ -1903,7 +1903,8 @@ impl Storage {
     ///
     /// # Errors
     ///
-    /// Returns an error if the update fails.
+    /// Returns an error if the update fails, or when no row matched `id` -
+    /// a session that has been deleted must not report a successful rename.
     ///
     /// # Examples
     ///
@@ -1915,14 +1916,20 @@ impl Storage {
     /// storage.update_session("sess-1", "My New Title").unwrap();
     /// let session = storage.get_session("sess-1").unwrap().unwrap();
     /// assert_eq!(session.title, "My New Title");
+    ///
+    /// // A session that no longer exists cannot be renamed.
+    /// assert!(storage.update_session("sess-gone", "Too late").is_err());
     /// ```
     pub fn update_session(&self, id: &str, title: &str) -> Result<()> {
         let conn = lock_conn!(self)?;
         let now = Utc::now().to_rfc3339();
-        conn.execute(
+        let updated = conn.execute(
             "UPDATE sessions SET title = ?1, updated_at = ?2 WHERE id = ?3",
             params![title, now, id],
         )?;
+        if updated == 0 {
+            anyhow::bail!("session not found: {id}");
+        }
         Ok(())
     }
 

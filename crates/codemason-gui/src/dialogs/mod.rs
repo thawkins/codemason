@@ -54,6 +54,7 @@ pub mod pickers;
 pub mod progress;
 pub mod properties;
 pub mod provider;
+pub mod rename;
 pub mod router;
 pub mod session_menu;
 pub mod shortcuts;
@@ -134,6 +135,8 @@ pub enum ActiveDialog {
     SessionMenu,
     /// The `New session` dialog (`sidebar.new_session`).
     NewSession,
+    /// The `Rename session` dialog (`sidebar.rename`).
+    Rename,
     /// The destructive row-action confirmation (`App::row_action_confirm`).
     RowAction,
     /// The Memory panel's delete confirmation
@@ -277,6 +280,9 @@ pub fn active(app: &App) -> Option<ActiveDialog> {
     if app.sidebar.new_session.is_some() {
         return Some(ActiveDialog::NewSession);
     }
+    if app.sidebar.rename.is_some() {
+        return Some(ActiveDialog::Rename);
+    }
     None
 }
 
@@ -301,6 +307,7 @@ pub fn locks_prompt(app: &App) -> bool {
         || app.sidebar.properties.is_some()
         || app.sidebar.menu.is_some()
         || app.sidebar.new_session.is_some()
+        || app.sidebar.rename.is_some()
         || app.connector_store.is_some()
         || app.memory_clear_confirm_open
         || app.db_prune_confirm_open
@@ -371,6 +378,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::Properties) => properties::show(ctx, app),
         Some(ActiveDialog::SessionMenu) => session_menu::show(ctx, app),
         Some(ActiveDialog::NewSession) => new_session::show(ctx, app),
+        Some(ActiveDialog::Rename) => rename::show(ctx, app),
         Some(ActiveDialog::RowAction) => confirm::show_row_action(ctx, app),
         Some(ActiveDialog::MemoryDelete) => confirm::show_memory_delete(ctx, app),
         Some(ActiveDialog::MemoryClear) => confirm::show_memory_clear(ctx, app),
@@ -400,6 +408,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
         Some(ActiveDialog::Provider) => provider::prepare(ctx, app),
         Some(ActiveDialog::Properties) => properties::prepare(ctx, app),
         Some(ActiveDialog::NewSession) => new_session::prepare(ctx, app),
+        Some(ActiveDialog::Rename) => rename::prepare(ctx, app),
         Some(ActiveDialog::LoopSetup) => loop_setup::prepare(ctx, app),
         Some(ActiveDialog::ContextMenu) => context_menu::prepare(ctx, app),
         Some(ActiveDialog::Palette) => palette::prepare(ctx),

@@ -236,6 +236,41 @@ fn field(
     response
 }
 
+/// Where the caret and selection sit in the value an [`outlined_value`] field
+/// shows.
+///
+/// [`outlined_value`] does not edit its text - typing reaches the App's own
+/// `InputField` through the key router - so its drawn caret has to be told
+/// where that field's caret is. Without one the field draws its caret after
+/// all the text and no selection, which reads as "typing appends here" even
+/// when the value is selected and typing would replace it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ValueCursor {
+    /// Caret position, in characters from the start of the value.
+    pub cursor: usize,
+    /// The selected character range `(start, end)`, when one is active.
+    pub selection: Option<(usize, usize)>,
+}
+
+impl ValueCursor {
+    /// The caret and selection of an `InputField` the App edits.
+    ///
+    /// # Arguments
+    ///
+    /// * `field` - the field whose caret is drawn.
+    ///
+    /// # Returns
+    ///
+    /// The position and selection [`outlined_value`] draws for it.
+    #[must_use]
+    pub fn of(field: &codemason_app_core::input_field::InputField) -> Self {
+        Self {
+            cursor: field.cursor(),
+            selection: field.selection_range(),
+        }
+    }
+}
+
 /// Draw a read-only outlined field showing `value`: the look of
 /// [`outlined_text_field`] for text another component edits (the App's
 /// key-driven fields, which typing reaches through the key router).
@@ -249,6 +284,9 @@ fn field(
 /// * `active` - whether typing goes to this field; drawn as focused.
 /// * `supporting` - optional supporting (or error) text under the field.
 /// * `error` - whether the field is in the error state.
+/// * `cursor` - where the editing caret and selection sit, when the caller
+///   edits this value elsewhere; `None` draws the caret after the text with no
+///   selection, for a value nothing edits.
 ///
 /// # Returns
 ///
@@ -261,6 +299,7 @@ pub fn outlined_value(
     active: bool,
     supporting: Option<&str>,
     error: bool,
+    cursor: Option<ValueCursor>,
 ) -> Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::hover());
@@ -271,21 +310,33 @@ pub fn outlined_value(
     });
     let border_slot = ui.painter().add(Shape::Noop);
     let input = input_rect(rect);
-    let mut text_width = 0.0;
+    let mut caret_x = 0.0;
     if !value.is_empty() {
         let colour = content_colour(ui, palette, rgb(palette.m3.on_surface));
         let text = text_galley(ui, value, egui::FontId::proportional(INPUT_SIZE), colour);
-        text_width = text.size().x;
         let pos = egui::pos2(input.left(), rect.center().y - text.size().y / 2.0);
+        let clip = input.expand2(Vec2::new(0.0, 4.0));
+        // The selection sits under the glyphs, so it never hides them.
+        if let Some((start, end)) = cursor.and_then(|c| c.selection) {
+            let fill = content_colour(ui, palette, rgb(palette.m3.secondary_container));
+            let selection = caret_span(&text, pos, input, start, end);
+            ui.painter()
+                .with_clip_rect(clip)
+                .rect_filled(selection, 1.0, fill);
+        }
         ui.painter()
-            .with_clip_rect(input.expand2(Vec2::new(0.0, 4.0)))
-            .galley(pos, text, colour);
+            .with_clip_rect(clip)
+            .galley(pos, text.clone(), colour);
+        // The caret follows the caller's position, not the end of the text: a
+        // selected title, or a caret moved left, is drawn where typing lands.
+        let chars = cursor.map_or_else(|| value.chars().count(), |c| c.cursor);
+        caret_x = text.pos_from_cursor(egui::text::CCursor::new(chars)).left();
     }
     if active {
         // Typing reaches this field through the key router, so it has no
-        // egui text cursor of its own: draw one after the text so an active
-        // field reads as the place typing goes.
-        let caret = value_caret(input, text_width);
+        // egui text cursor of its own: draw one where the caller says the
+        // caret is, so an active field reads as the place typing goes.
+        let caret = value_caret(input, caret_x);
         let colour = content_colour(ui, palette, rgb(palette.m3.primary));
         ui.painter().rect_filled(caret, 0.0, colour);
     }
@@ -298,6 +349,44 @@ pub fn outlined_value(
     };
     decorate(ui, palette, rect, border_slot, &look);
     response
+}
+
+/// The rect of the characters `start..end` of `galley`, drawn at `pos` and kept
+/// inside `input`.
+///
+/// One rect spans the run, so a selected value reads as a single highlight;
+/// the left edge is where the selection starts and the right where it ends.
+///
+/// # Arguments
+///
+/// * `galley` - the laid-out value.
+/// * `pos` - where the galley is drawn.
+/// * `input` - the field's text area, which clips the highlight.
+/// * `start` - first selected character.
+/// * `end` - one past the last selected character.
+///
+/// # Returns
+///
+/// The highlight's rect, empty when the range selects nothing.
+#[must_use]
+fn caret_span(
+    galley: &egui::Galley,
+    pos: egui::Pos2,
+    input: Rect,
+    start: usize,
+    end: usize,
+) -> Rect {
+    let left = galley
+        .pos_from_cursor(egui::text::CCursor::new(start))
+        .left()
+        + pos.x;
+    let right = galley.pos_from_cursor(egui::text::CCursor::new(end)).left() + pos.x;
+    let left = left.max(input.left());
+    let right = right.min(input.right()).max(left);
+    Rect::from_min_max(
+        egui::pos2(left, input.top()),
+        egui::pos2(right, input.bottom()),
+    )
 }
 
 /// Width of the text cursor an active [`outlined_value`] draws, in points.

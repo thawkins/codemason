@@ -1635,6 +1635,10 @@ impl App {
             // takes every key while open, so no character may reach the
             // input buffer behind it.
             || self.sidebar.new_session.is_some()
+            // The `Rename session` dialog names a session and takes every
+            // key while open, so no character may reach the input buffer
+            // behind it either.
+            || self.sidebar.rename.is_some()
             || self.session.pending_forcecleanup.is_some()
             || self.session.pending_rollback.is_some()
             || self.session.plan_approval_pending.is_some()
@@ -4713,6 +4717,11 @@ impl App {
         // The `New session` dialog takes the paste; the chat draft behind it
         // is left alone.
         if crate::new_session_dialog::handle_paste(self, text) {
+            return;
+        }
+        // The `Rename session` dialog takes the paste; the chat draft behind
+        // it is left alone.
+        if crate::rename_dialog::handle_paste(self, text) {
             return;
         }
         // The project `Properties` dialog takes the paste; the chat draft

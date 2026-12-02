@@ -75,7 +75,8 @@ Functional requirements
   focused; it is never shown over a different session's transcript.
 - FR-07 Titles: after the first assistant reply, generate a short title
   (existing summary/title helpers or a cheap model call; reuse what
-  `sessions.title` writers already do). `F2` or `/session rename <title>` renames.
+  `sessions.title` writers already do). `F2` (the `Rename session` dialog) or
+  `/session rename <title>` renames.
 - FR-08 Pin/archive: `p` pins/unpins (a "Pinned" pseudo-section sits above
   all projects); `a` archives via the existing
   `SessionManager::archive_session`; `/session list --archived` lists
@@ -331,7 +332,8 @@ Implemented in M5:
 - Focus: `Alt+S` shows and focuses, focuses, or hides the sidebar (`Tab` is
   already `SwitchAgent`). While it has focus: `Up/Down/PageUp/PageDown/Home/End`
   move; `Enter`/`Space` act on the row; `Left/Right` collapse/expand a
-  heading; `p`, `a` and `F2` (switch, then prefill `/session rename`)
+  heading; `p`, `a` and `F2` (the `Rename session` dialog, from
+  `codemason_app_core::rename_dialog`)
   act on the session under the cursor; `/` starts a filter; `Esc` clears
   the filter, then returns focus. Every key is consumed while it has focus.
   The keys are handled after all modal dialogs, so a permission prompt

@@ -1277,7 +1277,7 @@ press `Enter`. `Esc` closes it.
 | Open in | | Open the session's folder in your editor, file manager or a terminal |
 | Pin / Unpin | `P` | Keep the session at the top |
 | Mark as unread / read | `U` | Show `o` until you open the session |
-| Rename | `R` | Prefills `/session rename` |
+| Rename | `R` | Opens the `Rename session` dialog on the current title; `Enter` saves, `Esc` cancels, a blank name is refused |
 | Fork | `F` | Copy the conversation into a new session and switch to it |
 | Move to section | | Put the session in one of your sections, a new one, or back under its project |
 | Archive | `A` | Hide it from the list (`/session unarchive` brings it back) |

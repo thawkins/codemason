@@ -41,6 +41,9 @@ use codemason_gui::dialogs::pickers::{
 use codemason_gui::dialogs::properties::{
     BACKEND_LABEL, CANCEL, CHOICES_LABEL, DESCRIPTION_LABEL, MODEL_LABEL, SAVE, properties_title,
 };
+use codemason_gui::dialogs::rename::{
+    CANCEL as RENAME_CANCEL, NAME_LABEL as RENAME_NAME_LABEL, SAVE as RENAME_SAVE, rename_title,
+};
 use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::dialogs::{ActiveDialog, active};
 use codemason_gui::keys::default_keymap;
@@ -1929,5 +1932,81 @@ fn test_new_session_dialog_draws_its_buttons_and_refusal() {
         active(harness.state().app()),
         Some(ActiveDialog::NewSession)
     );
+    assert!(codemason_gui::dialogs::locks_prompt(harness.state().app()));
+}
+
+#[test]
+fn test_rename_dialog_edits_the_title_and_saves_with_enter() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        let mut name = codemason_app_core::input_field::InputField::with_text("Old title");
+        name.select_all();
+        app.sidebar.rename = Some(codemason_app_core::rename_dialog::RenameDialog {
+            session_id: SESSION.to_string(),
+            current: "Old title".to_string(),
+            name,
+            error: None,
+        });
+    });
+    harness.run();
+    assert!(
+        dialog_shown(&harness, rename_title()),
+        "the dialog is drawn"
+    );
+    assert_eq!(
+        harness.get_by_label(RENAME_NAME_LABEL).value().as_deref(),
+        Some("Old title"),
+        "the field shows the current title"
+    );
+    assert!(
+        harness
+            .query_by_label_contains("Currently: Old title")
+            .is_some(),
+        "the field says what the title is now"
+    );
+
+    // The title is selected, so typing one character replaces all of it.
+    type_key(&mut harness, egui::Key::X, Some("x"));
+    let typed = harness
+        .state()
+        .app()
+        .sidebar
+        .rename
+        .as_ref()
+        .map(|d| d.name.text().to_string());
+    assert_eq!(typed.as_deref(), Some("x"), "typing replaced the title");
+    assert_eq!(harness.state().app().session.input, "", "not the prompt");
+
+    type_key(&mut harness, egui::Key::Escape, None);
+    assert!(harness.state().app().sidebar.rename.is_none());
+}
+
+#[test]
+fn test_rename_dialog_draws_its_buttons_and_refusal() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        app.sidebar.rename = Some(codemason_app_core::rename_dialog::RenameDialog {
+            session_id: SESSION.to_string(),
+            current: String::new(),
+            name: codemason_app_core::input_field::InputField::new(),
+            error: Some("the title cannot be blank".to_string()),
+        });
+    });
+    harness.run();
+    assert!(dialog_shown(&harness, rename_title()));
+    harness.get_by_label(RENAME_SAVE);
+    harness.get_by_label(RENAME_CANCEL);
+    assert!(
+        harness
+            .query_by_label_contains("This session is untitled")
+            .is_some(),
+        "an untitled session says so"
+    );
+    assert!(
+        harness
+            .query_by_label_contains("the title cannot be blank")
+            .is_some(),
+        "the refusal is shown inside the dialog"
+    );
+    // The dialog is the App's modal, so the prompt gives up its typing.
+    assert_eq!(active(harness.state().app()), Some(ActiveDialog::Rename));
     assert!(codemason_gui::dialogs::locks_prompt(harness.state().app()));
 }

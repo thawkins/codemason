@@ -120,8 +120,18 @@ pub fn enter_project(config: &str) -> (MutexGuard<'static, ()>, EnvGuard, tempfi
 
 /// Build an [`App`] with a live session so `append_assistant_text` records
 /// messages into the message window.
+///
+/// The session row is written to storage as well: `/name` updates it, and
+/// `Storage::update_session` refuses an id that matches no row, so a fixture
+/// that only set the field would make a rename look like a failure.
 pub fn app_with_session() -> App {
     let mut app = super::support::make_app();
+    let directory = app.cwd_path.display().to_string();
+    app.session_processor
+        .session_manager
+        .storage()
+        .create_session("slash-support", &directory)
+        .expect("slash-support session row");
     app.session.session_id = Some("slash-support".to_string());
     app
 }

@@ -95,7 +95,9 @@ Menu items
   Focusing a session clears it (as `Attention::Unread` does today). A run
   that ends while the session is in the background sets it, so the existing
   `o` marker now survives a restart.
-- FR-09 Rename: same as `F2` (switch, prefill `/session rename <title>`).
+- FR-09 Rename: same as `F2` - opens the `Rename session` dialog on the
+  session's current title and saves it through `App::rename_session_by_id`
+  (`codemason_app_core::rename_dialog`), so nothing is typed into the prompt.
 - FR-10 Fork: creates a new top-level interactive session in the same
   directory, titled `<source title> (fork)`, not linked to its source, and
   copies every message of the source. A running source is refused. The fork
@@ -344,8 +346,8 @@ M1 - Confirm and wire the menu shell (2 days) - DONE
   accelerators and a rule between groups; `Shift+F10` opens and `Esc`
   closes; header rows open nothing; right-click opens for the clicked row
   without switching; `P` pins and the label becomes `Unpin`; `End`+`Enter`
-  archives; a click on Rename prefills `/session rename`; a click outside
-  closes without acting; the menu flips above a row near the bottom.
+  archives; a click on Rename opens the `Rename session` dialog; a click
+  outside closes without acting; the menu flips above a row near the bottom.
 
 M2 - Mark as unread, Delete, Fork (3-4 days) - DONE
 - T2.1 Schema 6: `sessions.unread` (additive, default 0) with
