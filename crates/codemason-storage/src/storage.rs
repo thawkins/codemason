@@ -3018,6 +3018,20 @@ impl Storage {
     /// What counts as "already acted on" is `scope`'s business, and this is
     /// the whole reason the scope exists: see [`DedupScope`].
     ///
+    /// This is a preliminary read only. Two polls landing either side of a push
+    /// can both see the same item as fresh here, so
+    /// [`Storage::record_autofix_wakeup`] applies `scope` a second time, inside
+    /// the recording write's immediate transaction; that write, not this read,
+    /// is the gate that refuses the second poll.
+    ///
+    /// [`DedupScope::Ever`] ignores `head_sha` and so reads back every commit of
+    /// the binding. That is safe because the rows describe one binding rather
+    /// than one session: [`Storage::set_session_request`] drops them in the same
+    /// transaction as the binding write when the request changes, and
+    /// [`Storage::clear_session_request`] drops them when it is removed. A
+    /// session rebound between two hosts therefore starts a clean history, and
+    /// one host's note id cannot suppress the other's.
+    ///
     /// # Arguments
     ///
     /// * `session_id` - the session Auto-fix wakes.
