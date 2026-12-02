@@ -41,8 +41,11 @@ fn rig(configure: impl FnOnce(&mut App)) -> (tokio::runtime::Runtime, Harness<'s
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = tui_log_channel(16);
     let shell = Shell::new(app).with_sources(events, logs, runtime.handle().clone());
-    let harness =
-        Harness::builder().build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
+    // The About overlay one test opens draws a status glyph the test font
+    // stack has no face for; kittest fails a frame on any tofu otherwise.
+    let harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
     (runtime, harness)
 }
 
@@ -159,4 +162,113 @@ fn test_the_input_buffer_is_locked_while_the_dialog_asks() {
         harness.state().app().session.input.is_empty(),
         "no character reached the buffer behind it"
     );
+}
+
+// ---------------------------------------------------------------------------
+// The dialog owns the keyboard whatever it covers
+// ---------------------------------------------------------------------------
+
+/// Press and release `key`, as egui-winit sends one press, then draw the
+/// frames the press needs: one to route it through the key router and one for
+/// the dialog's answer to settle. `Harness::run` is no use here because the
+/// App keeps asking for a repaint while it runs.
+fn press_key(harness: &mut Harness<'static, Shell>, key: egui::Key) {
+    let input = harness.input_mut();
+    for pressed in [true, false] {
+        input.events.push(egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    harness.step();
+    harness.step();
+}
+
+#[test]
+fn test_enter_reaches_the_dialog_over_a_hidden_theme_editor() {
+    // The theme editor is drawn with egui's own focus keys (Tab, Enter,
+    // Space), and `Prompt::prepare` grants those to it through
+    // `widget_keys`. The quit confirmation is drawn instead of the editor, so
+    // that grant must not survive: Enter and Tab are the dialog's.
+    let (_runtime, mut harness) = rig(|app| {
+        app.open_theme_editor("nord");
+        app.request_quit();
+    });
+    harness.run();
+    assert!(
+        harness.state().app().theme_editor.is_some(),
+        "the editor is still open behind the dialog, not dismissed by it"
+    );
+
+    // The dialog opens on `Cancel`, so Enter must take that and keep the app
+    // running: it is the dialog's Enter, not one the hidden editor took.
+    press_key(&mut harness, egui::Key::Enter);
+
+    assert!(
+        !shown(&harness),
+        "Enter answered the dialog, so the dialog closed"
+    );
+    assert!(
+        harness.state().app().is_running,
+        "Enter took the default `Cancel`, as the dialog's own selection says"
+    );
+    assert!(
+        harness.state().app().theme_editor.is_some(),
+        "the editor came back with the answer, unedited"
+    );
+}
+
+#[test]
+fn test_arrows_reach_the_dialog_over_a_hidden_editor_field() {
+    // A focused field behind the dialog keeps typing and Left/Right in
+    // `Focus::Modal`, but the dialog's Left/Right move its selection. With the
+    // field's keys withheld, Right moves the selection to `Quit` and the
+    // following Enter quits.
+    let (_runtime, mut harness) = rig(|app| {
+        app.open_theme_editor("nord");
+        app.request_quit();
+    });
+    harness.run();
+
+    press_key(&mut harness, egui::Key::ArrowRight);
+    assert!(
+        harness.state().app().quit_confirm_is_quit(),
+        "Right selected Quit"
+    );
+
+    press_key(&mut harness, egui::Key::Enter);
+
+    assert!(!shown(&harness), "Enter quit through the dialog");
+    assert!(
+        !harness.state().app().is_running,
+        "the dialog's Quit stopped the app"
+    );
+}
+
+#[test]
+fn test_an_open_overlay_does_not_take_the_dialogs_keys() {
+    // The About overlay renders after the quit confirmation in the shell, so
+    // while the dialog asks it is not drawn and holds no keys: the question is
+    // the only dialog on screen and its own Esc answers it.
+    let (_runtime, mut harness) = rig(|app| {
+        app.request_quit();
+    });
+    harness.run();
+    codemason_gui::dialogs::about::open(&harness.ctx);
+    harness.step();
+    assert!(shown(&harness), "the quit confirmation is on screen");
+    assert_eq!(
+        codemason_gui::dialogs::active(harness.state().app()),
+        Some(codemason_gui::dialogs::ActiveDialog::QuitConfirm),
+        "the quit confirmation is the dialog the keyboard reaches"
+    );
+
+    // Esc cancels the confirmation rather than closing About.
+    press_key(&mut harness, egui::Key::Escape);
+
+    assert!(!shown(&harness), "Esc cancelled the quit confirmation");
+    assert!(harness.state().app().is_running, "the app keeps running");
 }

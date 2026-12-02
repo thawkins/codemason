@@ -327,6 +327,19 @@ impl PromptInput {
             }
             let field_focused = ctx.text_edit_focused() && focused_id != Some(id);
             self.compose_for_field(ctx, field_focused);
+            // The quit confirmation is app-core's modal and is drawn in place
+            // of whatever it covers, so it alone answers while it asks: a
+            // field the dialog has hidden keeps neither its typing nor its
+            // navigation keys (Left and Right move the dialog's selection, and
+            // Tab and Enter reach it too), and a hidden theme editor does not
+            // take egui's focus keys either.
+            if app.quit_confirm_open {
+                return Focus::Modal {
+                    field_focused: false,
+                    field_selection: false,
+                    widget_keys: false,
+                };
+            }
             return Focus::Modal {
                 field_focused,
                 field_selection: field_focused && focused_has_selection(ctx),

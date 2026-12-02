@@ -190,7 +190,7 @@ fn test_confirmed_quit_with_a_held_mcp_lock_returns_within_the_bound() {
 }
 
 #[test]
-fn test_close_request_idle_closes_immediately() {
+fn test_close_request_with_idle_sessions_asks_then_quits() {
     let dir = scratch("idle");
     let history = dir.join("history");
     let path = history.clone();
@@ -204,12 +204,35 @@ fn test_close_request_idle_closes_immediately() {
     });
     harness.run();
 
+    // No turn runs, but the close still ends the process, so it still asks.
     request_close(&mut harness);
     harness.step();
+    assert!(
+        commands(&harness).contains(&egui::ViewportCommand::CancelClose),
+        "the close is held while the dialog asks"
+    );
+    harness.step();
+    assert!(prompt_shown(&harness), "an idle close asks too");
+    assert!(harness.state().app().is_running, "nothing quits unanswered");
 
-    assert!(!prompt_shown(&harness), "no turn runs, so no question");
-    assert!(!harness.state().app().is_running, "the close quits the app");
-    assert!(!commands(&harness).contains(&egui::ViewportCommand::CancelClose));
+    // Cancel keeps the app and its unsaved history pending.
+    harness.get_by_label(QUIT_CANCEL).click();
+    harness.step();
+    harness.step();
+    assert!(!prompt_shown(&harness));
+    assert!(harness.state().app().is_running);
+    assert!(!history.exists(), "a cancelled quit saved nothing");
+
+    // A second close asks again, and Quit saves the history and closes.
+    request_close(&mut harness);
+    harness.step();
+    harness.step();
+    assert!(prompt_shown(&harness), "a cancelled close can be repeated");
+    harness.get_by_label(QUIT_ACTION).click();
+    harness.step();
+    harness.step();
+    assert!(!harness.state().app().is_running, "the confirmation quits");
+    assert!(commands(&harness).contains(&egui::ViewportCommand::Close));
     let saved = std::fs::read_to_string(&history).expect("history saved on quit");
     assert!(saved.contains("typed before closing"), "got {saved:?}");
 }
@@ -480,7 +503,13 @@ fn test_shell_saves_the_window_rect_on_close() {
     );
     harness.step();
 
+    // The close asks first now, so the geometry is written when the dialog's
+    // own `Quit` answers it.
     request_close(&mut harness);
+    harness.step();
+    harness.step();
+    harness.get_by_label(QUIT_ACTION).click();
+    harness.step();
     harness.step();
     assert!(!harness.state().app().is_running);
 

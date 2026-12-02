@@ -580,13 +580,20 @@ impl Shell {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(next));
         }
+        // The quit confirmation is the outermost modal, so it is drawn in
+        // place of every overlay that would otherwise paint over it or take
+        // the keys it needs. Their state is untouched and they come back when
+        // the question is answered.
+        let quit_asking = self.app.quit_confirm_open;
+        if !quit_asking {
+            dialogs::diff_view::show(ui.ctx(), &mut self.app, &palette);
+            dialogs::about::show(ui.ctx(), &palette);
+            if let Some(goal) = dialogs::swarm::show(ui.ctx(), &palette) {
+                self.app.start_swarm(&goal, None);
+            }
+        }
         dialogs::show(ui.ctx(), &mut self.app);
         dialogs::image_view::show(ui.ctx(), &palette);
-        dialogs::diff_view::show(ui.ctx(), &mut self.app, &palette);
-        dialogs::about::show(ui.ctx(), &palette);
-        if let Some(goal) = dialogs::swarm::show(ui.ctx(), &palette) {
-            self.app.start_swarm(&goal, None);
-        }
         if let Some(pick) = dialogs::template::show(ui.ctx(), &palette, &self.app) {
             self.app
                 .apply_template(&pick.name, &pick.text, &pick.placeholders);
@@ -1140,10 +1147,15 @@ impl Shell {
         // with it (Esc closes the dialog, not the turn). The quit confirmation
         // is app-core's own modal: `locks_prompt` reports it, so the prompt
         // hands every key to `App::handle_key`, which serves the dialog first.
-        if !dialogs::about::is_open(ui.ctx())
-            && !dialogs::swarm::is_open(ui.ctx())
-            && !dialogs::diff_view::is_open(ui.ctx())
-        {
+        // Those overlays are not drawn while it asks (see `show`), so they hold
+        // no keys then either - otherwise Esc would reach a dialog that is not
+        // on screen and the answer could not be given at all. The confirmation
+        // still takes every key: it is app-core's modal, served first.
+        let overlay_holds_keys = !self.app.quit_confirm_open
+            && (dialogs::about::is_open(ui.ctx())
+                || dialogs::swarm::is_open(ui.ctx())
+                || dialogs::diff_view::is_open(ui.ctx()));
+        if !overlay_holds_keys {
             self.route_keys(ui.ctx(), focus);
         }
         // `/quit` (or any other path that stops the app) closes the window,

@@ -6,14 +6,17 @@
 //! reaches [`on_close_request`], which the shell runs in `eframe::App::logic`
 //! (so it also runs while the window is hidden):
 //!
-//! - while an agent turn runs (`App::turn_running`) the close is cancelled
-//!   (`ViewportCommand::CancelClose`) and the App's quit confirmation is armed
-//!   (`App::request_quit`, drawn by `dialogs::confirm::show_quit`), which
-//!   names how many sessions are open and how many turns would be cancelled.
-//!   `Quit` stops the app through app-core's quit path; `Cancel` (or Esc)
-//!   keeps the window and the turn. A hidden or minimised window is brought
-//!   back so the question can be answered;
-//! - otherwise the close quits at once, through the same `App::quit`.
+//! - every close request is held (`ViewportCommand::CancelClose`) and the
+//!   App's quit confirmation is armed (`App::request_quit`, drawn by
+//!   `dialogs::confirm::show_quit`), whether or not a turn runs: the close
+//!   button and Cmd+Q end the process, so they ask like `/quit` does. The
+//!   dialog names how many sessions are open and how many turns would be
+//!   cancelled; `Quit` stops the app through app-core's quit path, `Cancel`
+//!   (or Esc) keeps the window and the turn. A hidden or minimised window is
+//!   brought back so the question can be answered;
+//! - a close that arrives while it asks is held again, never treated as an
+//!   answer, and once the App has stopped (the confirmation's `Quit`) the
+//!   close the shell sends is not questioned.
 //!
 //! The same confirmation is what `/quit`, `/exit`, the File tab's `Quit` and
 //! Ctrl+D after Ctrl+C arm, so every user-facing quit asks by one dialog.
@@ -323,9 +326,15 @@ impl WindowGeometry {
 }
 
 /// Act on this frame's close request: ask through app-core's quit
-/// confirmation when a turn would be cancelled, otherwise quit through
-/// `App::quit`. Nothing happens without a request, or once the App has stopped
-/// (the close is then the one the shell sent).
+/// confirmation, which names the open sessions and how many are running a
+/// turn. Nothing happens without a request, or once the App has stopped (the
+/// close is then the one the shell sent).
+///
+/// Every close request is answered by the dialog, whether or not a turn runs:
+/// the close button and `Cmd+Q` end the process, so they are as much a quit as
+/// `/quit` is, and a user who clicks the button has not thereby answered a
+/// question they have not been asked. Only the dialog's own `Quit` stops the
+/// app.
 ///
 /// A close request that arrives while the confirmation is already open is held
 /// (`ViewportCommand::CancelClose`) rather than treated as an answer: the
@@ -340,18 +349,14 @@ pub fn on_close_request(ctx: &egui::Context, app: &mut App) {
     if !app.is_running || !ctx.input(|i| i.viewport().close_requested()) {
         return;
     }
-    let asking = app.quit_confirm_open;
-    if asking || app.turn_running() {
-        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-        if !asking {
-            app.request_quit();
-            // The question must be answerable: bring the window back.
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
-        ctx.request_repaint();
-    } else {
-        app.quit();
+    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+    if !app.quit_confirm_open {
+        app.request_quit();
+        // The question must be answerable: a hidden or minimised window is the
+        // one it is hardest to answer, so bring it back.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
+    ctx.request_repaint();
 }
