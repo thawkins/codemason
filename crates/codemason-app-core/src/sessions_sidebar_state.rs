@@ -26,13 +26,15 @@
 //! `Ctrl+Up`/`Ctrl+Down` move to the previous/next session, `Alt+R` returns
 //! to the most recently focused one. While the sidebar has focus: arrows and
 //! `PageUp`/`PageDown` move, `Enter` acts on the row, `Left`/`Right` collapse
-//! and expand a section, `p` pins, `a` archives, `F2` renames, `/` filters,
+//! and expand a section, `p` pins, `a` archives, `F2` opens the
+//! `Rename session` dialog, `/` filters,
 //! `u` marks unread/read, `f` forks, `D` deletes (after a confirmation),
 //! `Space` pauses or runs an agent row and `Delete` deletes it (each after a
 //! confirmation),
 //! `Esc` clears the filter or returns focus to the input. On a project
-//! heading `n` starts a session in that project and `b` prefills the command
-//! that starts one in its own worktree at a branch. `m`, `Shift+F10` or a
+//! heading `n` starts a session in that project and `b` opens the
+//! `New session` dialog for one in its own worktree at a branch; `F2` opens
+//! the `Rename session` dialog. `m`, `Shift+F10` or a
 //! right-click on a session row opens its context menu, and on a project
 //! heading the project's menu (`session_menu`). `v` or
 //! `Ctrl`+click adds a session to the selection (or takes it out); `m` on a
@@ -140,6 +142,9 @@ pub struct SidebarState {
     /// The open `New session` dialog, if any (opened by a project heading's
     /// `n`/`b`, its menu, or the ribbon's `New session`).
     pub new_session: Option<crate::new_session_dialog::NewSessionDialog>,
+    /// The open `Rename session` dialog, if any (opened by a session row's
+    /// menu `Rename`, or `F2`).
+    pub rename: Option<crate::rename_dialog::RenameDialog>,
     /// Ids of the sessions in the multi-selection (not persisted).
     pub selected: BTreeSet<String>,
     /// Manual project order (project ids, top first), set by the project
@@ -276,6 +281,7 @@ impl Default for SidebarState {
             menu: None,
             properties: None,
             new_session: None,
+            rename: None,
             selected: BTreeSet::new(),
             project_order: Vec::new(),
             launch_log: None,
@@ -1738,17 +1744,11 @@ fn toggle_section(app: &mut App, key: &str, collapse: Option<bool>) {
     app.sidebar.save(&app.storage);
 }
 
-/// Focuses session `id` and prefills `/session rename <title>` (`F2`).
+/// Opens the `Rename session` dialog for session `id` (`F2` and the menu's
+/// `Rename`).
 pub(crate) fn begin_rename(app: &mut App, id: &str) {
-    let title = match app.storage.get_session(id) {
-        Ok(row) => row.map(|r| r.title),
-        Err(e) => {
-            tracing::warn!(error = %e, "could not read session title");
-            None
-        }
-    };
-    let text = format!("/session rename {}", title.unwrap_or_default());
-    begin_prefill(app, id, &text);
+    let result = crate::rename_dialog::open(app, id);
+    report(app, result);
 }
 
 /// Focuses session `id`, puts `text` in the input with the cursor at its
@@ -1975,6 +1975,9 @@ fn cursor_session(app: &App) -> Option<String> {
 /// `true` when the sidebar consumed the key.
 pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
     if crate::new_session_dialog::handle_key(app, key) {
+        return true;
+    }
+    if crate::rename_dialog::handle_key(app, key) {
         return true;
     }
     if crate::project_properties::handle_key(app, key) {

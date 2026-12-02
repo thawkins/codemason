@@ -1250,10 +1250,25 @@ impl App {
     /// `/session rename <title>`: sets the focused session's title (FR-07).
     fn rename_focused_session(&mut self, title: &str) -> Result<(), String> {
         let id = self.focused_session_id()?;
+        self.rename_session_by_id(&id, title)?;
+        self.status = format!("session renamed: {}", title.trim());
+        Ok(())
+    }
+
+    /// Renames session `id`, the sidebar's `Rename` dialog and `F2`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when `title` is blank or storage fails.
+    pub(crate) fn rename_session_by_id(&mut self, id: &str, title: &str) -> Result<(), String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err("the title cannot be blank".to_string());
+        }
         self.storage
-            .update_session(&id, title)
+            .update_session(id, title)
             .map_err(|e| e.to_string())?;
-        self.status = format!("session renamed: {title}");
+        self.sidebar.dirty = true;
         Ok(())
     }
 

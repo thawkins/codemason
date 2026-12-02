@@ -2682,7 +2682,7 @@ and milestones: `docs/plans/SESSIONMENU.md`.
 | Open in | | an opener exists | Submenu: Editor (`$VISUAL`/`$EDITOR`; a terminal editor runs in a new terminal window), File manager, Terminal (`$TERMINAL`, else the first common terminal on `PATH`) |
 | Pin / Unpin | `P` | always | Same as `p` |
 | Mark as unread / read | `U` | always | Persisted unread mark (`sessions.unread`), cleared when the session is focused; same as `u` |
-| Rename | `R` | always | Prefills `/session rename`; same as `F2` |
+| Rename | `R` | always | Opens the `Rename session` dialog (`codemason_app_core::rename_dialog`) on the session's current title; same as `F2`. `Enter` saves the typed name through `App::rename_session_by_id`, `Esc` cancels, and a blank name is refused with the reason inside the dialog. Nothing is typed into the prompt and nothing is queued behind a running turn |
 | Fork | `F` | always | Copies the transcript into a new session (`kind = 'fork'`) and focuses it; refused while the session is running; same as `f` |
 | Move to section | | always | Submenu: back to its project, each section, `New section...` (prefills `/session section new`) |
 | Archive | `A` | always | Same as `a`; refused while running |
