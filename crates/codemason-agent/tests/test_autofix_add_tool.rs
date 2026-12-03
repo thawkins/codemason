@@ -320,6 +320,41 @@ async fn test_autofix_add_guesses_the_branch_it_came_from() {
 }
 
 #[tokio::test]
+async fn test_autofix_add_guess_ignores_a_local_branch_named_like_a_remote_ref() {
+    // A local branch literally named `origin/develop` made
+    // `%(refname:short)` print `remotes/origin/develop` for the remote one,
+    // which was then dropped as a candidate, and the base fell back to main.
+    let (work, _bare) = fixture("refname");
+    git(&work, &["checkout", "-q", "-b", "develop"]);
+    commit(&work, "d.txt", "develop work");
+    git(&work, &["push", "-q", "origin", "develop"]);
+    git(&work, &["branch", "origin/develop", "main"]);
+    git(&work, &["checkout", "-q", "-b", "feature", "develop"]);
+    commit(&work, "f.txt", "Feature");
+
+    let server = MockServer::start().await;
+    no_open_pulls(&server, "feature").await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls"))
+        .and(body_partial_json(
+            json!({ "head": "feature", "base": "develop" }),
+        ))
+        .respond_with(ResponseTemplate::new(201).set_body_json(pull(8, "feature")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let remote = detect_remote_with_hosts(&work, None, &[]).expect("remote");
+    let outcome = add_request(&ctx(storage(), work), &json!({}), &remote, &source(&server))
+        .await
+        .expect("add");
+    assert!(
+        matches!(outcome, AddOutcome::Opened { ref base, .. } if base == "develop"),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_add_binds_existing_open_request() {
     let (work, bare) = fixture("existing");
     git(&work, &["checkout", "-q", "-b", "wip"]);
