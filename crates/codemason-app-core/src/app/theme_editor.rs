@@ -144,6 +144,11 @@ impl App {
                 "[warn] theme reset: {name}, but it is still replaced by {}",
                 other.display()
             );
+        } else if self.status.starts_with("[warn] theme not reset:")
+            || self.status.starts_with("[warn] theme reset:")
+            || self.status.starts_with("unsaved theme edits:")
+        {
+            self.status = "ready".to_string();
         }
     }
 
