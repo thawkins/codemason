@@ -81,6 +81,8 @@ impl App {
         if let Err(err) = crate::theme_tokens::persist(&name) {
             tracing::warn!(theme = %name, error = %err, "failed to save the theme");
             self.status = format!("[warn] theme: {name} (not saved: {err})");
+        } else if self.status.starts_with("[warn] theme:") {
+            self.status = "ready".to_string();
         }
     }
 
