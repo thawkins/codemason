@@ -1779,7 +1779,11 @@ fn prompt(request: &str, snap: &Snapshot, kind: TriggerKind, details: &[String])
     format!(
         "Auto-fix: {what} on {request} \"{}\" (branch `{}`, commit {short_sha}).\n\n{}\n\n{ask} \
          Never merge the {request} and never force-push; always resolve review threads \
-         once you have addressed them.",
+         once you have addressed them.\n\nWhen the work is done - or there is nothing to act \
+         on - end the turn. Auto-fix polls this {request} and wakes this session again when \
+         CI fails, the branch conflicts or someone comments, so never wait for CI yourself: \
+         no `gh run watch`, no `gh pr checks --watch`, no sleep or polling loop. Nothing new \
+         to do means stop, not watch.",
         snap.title,
         snap.source_branch,
         details.join("\n")

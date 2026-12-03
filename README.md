@@ -254,7 +254,8 @@ per-project state lives in `.codemason/`. Start with
   diff's **Open diff** button shows the message's diffs in a modal overlay with
   the pane's own view. The prompt field sits on the dock's bottom edge and grows
   upwards only, so a long prompt or a row of attachment thumbnails moves its top
-  rather than pushing the transcript down; at its left end, beside the button
+  rather than pushing the transcript down, and a click places the caret where it
+  landed instead of at the end it started from; at its left end, beside the button
   that collapses every expanded block, a down-arrow **Scroll to the bottom of
   the transcript** button brings the transcript back to its newest line.
   `Ctrl+P` opens a command palette over

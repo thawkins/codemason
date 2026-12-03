@@ -173,7 +173,10 @@ Auto-fix
   per trigger kind per head SHA; after that the session is marked needing the
   user and Auto-fix pauses for that PR/MR. Auto-fix never merges and never
   force-pushes on its own; the wake-up prompt says so, and it tells the agent
-  to resolve the review threads it has addressed. It runs under the session's
+  to resolve the review threads it has addressed and to end the turn when the
+  work is done or there was nothing to act on - never to wait for CI itself
+  (`gh run watch`, `gh pr checks --watch`, a sleep or a polling loop), because
+  the watcher polls and wakes the session again. It runs under the session's
   normal permission mode, so a push still prompts unless the session is in a
   mode that allows it.
 - FR-20 Lifecycle: when the PR/MR is merged or closed, the watcher stops,

@@ -292,6 +292,11 @@ async fn test_autofix_watcher_ci_failure_fires_once_per_commit() {
         prompt.contains("always resolve review threads"),
         "every trigger carries the thread-resolution instruction: {prompt}"
     );
+    assert!(
+        prompt.contains("no `gh run watch`") && prompt.contains("end the turn"),
+        "the prompt tells the agent to stop rather than wait for CI itself, because \
+         Auto-fix wakes it again: {prompt}"
+    );
 
     assert!(
         watcher.tick().await.is_empty(),
