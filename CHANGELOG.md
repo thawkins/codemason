@@ -56,6 +56,14 @@
 
 ### Fixed
 
+- Fixed: the session-row tooltip card widened instead of wrapping, so a row
+  with a long title, branch name or request list opened a card that ran off the
+  pane. Every line is now laid out by `material::feedback::tip_galley`, which
+  wraps anything over forty characters at the width those forty characters take,
+  so the heading, the state line, a fact's label and value, and the hint all
+  stay inside the width the card opens at; a line of forty characters or fewer
+  keeps its single line. The wrapped text is reported to accessibility with its
+  full text, so `get_by_label` still finds a wrapped line by its whole string.
 - Fixed: Auto-fix wake-up prompts are sent verbatim. They quote reviewer
   comments and CI logs written outside the project, and went through the
   typed-input path, so an `@/path` or `@https://...` in a comment read that
