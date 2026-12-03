@@ -683,6 +683,11 @@ impl App {
     pub fn set_autofix_panel_shown(&mut self, shown: bool) {
         self.show_autofix_panel = shown;
         if shown {
+            // It sits over the side panels like the Context tab, but not
+            // over the Context tab itself; see `dismiss_pinned_panels`.
+            if self.show_context_panel {
+                self.set_context_panel_shown(false);
+            }
             self.autofix_panel_read_at = None;
             self.refresh_autofix_panel();
         }

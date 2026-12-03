@@ -428,6 +428,33 @@ fn test_autofix_panel_view_is_empty_until_the_panel_is_shown() {
     assert!(!app.show_autofix_panel);
 }
 
+#[tokio::test]
+async fn test_autofix_panel_shares_the_left_column_one_tab_at_a_time() {
+    // The Auto-fix, Context and side panels are tabs of one group that fronts
+    // the first flagged one (Context, then Auto-fix). A side panel turned on
+    // must clear the pinned tabs or it stays hidden behind them.
+    let mut app = support::make_app();
+    app.set_autofix_panel_shown(true);
+    app.execute_slash_command("/log").await;
+    assert!(app.show_log);
+    assert!(
+        !app.show_autofix_panel,
+        "turning the Log on must not leave Auto-fix in front of it"
+    );
+
+    // A pinned tab sits over a side panel and leaves it on, to hand the
+    // front back when closed.
+    app.set_autofix_panel_shown(true);
+    assert!(app.show_log);
+
+    app.set_context_panel_shown(true);
+    assert!(app.show_context_panel);
+    assert!(
+        !app.show_autofix_panel,
+        "Context and Auto-fix share the column"
+    );
+}
+
 #[test]
 fn test_autofix_watcher_view_defaults_to_never_started() {
     let view = AutofixWatcherView::default();

@@ -619,13 +619,13 @@ impl App {
             InputAction::ToggleContextPanel => {
                 // Toggle the Context panel (Alt+C). The Context pane is a
                 // pinned tab beside the sessions sidebar, so it leaves the
-                // other side panels alone.
+                // side panels alone (it turns the Auto-fix tab off).
                 self.set_context_panel_shown(!self.show_context_panel);
             }
             InputAction::ToggleAutofixPanel => {
                 // Toggle the Auto-fix panel (Alt+X). Like the Context pane it
                 // is a pinned tab beside the sessions sidebar, so it leaves
-                // the other side panels alone.
+                // the side panels alone (it turns the Context tab off).
                 self.set_autofix_panel_shown(!self.show_autofix_panel);
             }
             InputAction::ToggleEditLog => self.toggle_edit_log_from_key(),
@@ -1076,6 +1076,7 @@ impl App {
             self.show_tasks_panel = false;
             self.show_memory = false;
             self.show_telemetry = false;
+            self.dismiss_pinned_panels();
             self.spool_log_window_history();
         } else {
             if self
@@ -1138,6 +1139,7 @@ impl App {
             self.show_profile = false;
             self.show_memory = false;
             self.show_telemetry = false;
+            self.dismiss_pinned_panels();
         } else {
             // Leaving TODO mode: clear Todo-pane selection state.
             if self
@@ -1167,6 +1169,7 @@ impl App {
             self.show_profile = false;
             self.show_tasks_panel = false;
             self.show_telemetry = false;
+            self.dismiss_pinned_panels();
             // Reset cursor to the first memory whenever the panel is opened.
             self.memory_cursor = 0;
             self.memory_scroll_offset = 0;

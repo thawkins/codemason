@@ -865,6 +865,11 @@ impl App {
     pub fn set_context_panel_shown(&mut self, shown: bool) {
         self.show_context_panel = shown;
         if shown {
+            // The Context and Auto-fix tabs sit over the side panels and give
+            // the front back to them when closed, but not over each other.
+            if self.show_autofix_panel {
+                self.set_autofix_panel_shown(false);
+            }
             self.schedule_context_snapshot_refresh();
             return;
         }
@@ -881,6 +886,22 @@ impl App {
             .is_some_and(|m| m.pane == SelectionPane::ContextPanel)
         {
             self.context_menu = None;
+        }
+    }
+
+    /// Turns the Context and Auto-fix panels off, with their hide side
+    /// effects, when a side panel (Log, Profile, Tasks, Memory) is turned on.
+    ///
+    /// All of them are tabs of the left column's one group, which fronts the
+    /// first flagged tab, and Context and Auto-fix come first. A side panel
+    /// turned on while one of them is still flagged would stay hidden behind
+    /// it, so the side panel the user just asked for takes the column.
+    pub(crate) fn dismiss_pinned_panels(&mut self) {
+        if self.show_context_panel {
+            self.set_context_panel_shown(false);
+        }
+        if self.show_autofix_panel {
+            self.set_autofix_panel_shown(false);
         }
     }
 

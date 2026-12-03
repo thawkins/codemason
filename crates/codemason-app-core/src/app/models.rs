@@ -2282,6 +2282,7 @@ impl App {
             self.show_tasks_panel = false;
             self.show_memory = false;
             self.show_telemetry = false;
+            self.dismiss_pinned_panels();
         }
         self.push_log_no_agent(
             LogLevel::Info,
