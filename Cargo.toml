@@ -294,7 +294,9 @@ sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 
 # ── Document format support ─────────────────────────────────────────────
 # calamine: used by codemason-bench to read back generated .xlsx workbooks.
-calamine = "0.38"
+# 0.39.0 is the first release patched for RUSTSEC-2026-0628 (crafted .xls /
+# .xlsb / .ods files cause panics and unbounded allocations).
+calamine = "0.39"
 rust_xlsxwriter = "0.101"
 # default-features = false: only deflate — avoids bzip2, zstd, lzma, aes.
 zip = { version = "9", default-features = false, features = ["deflate"] }
