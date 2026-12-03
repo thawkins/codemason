@@ -524,6 +524,200 @@ fn test_autofix_panel_helpers_are_reachable_from_the_app_module() {
     assert_eq!(app.autofix_panel.text_lines()[0], "Watcher never started");
 }
 
+// ---------------------------------------------------------------------------
+// The panel's Remove row action
+// ---------------------------------------------------------------------------
+
+/// An `App` watching request `number` for session `session`, from a scratch
+/// checkout named after it, with the panel in front.
+fn app_watching(session: &str, directory: &str, number: u64) -> App {
+    let mut app = support::make_app();
+    app.storage
+        .create_session(session, &checkout(directory))
+        .expect("session");
+    let mut request = binding(number, RemoteKind::GitHub).request;
+    request.session_id = session.to_string();
+    app.storage.set_session_request(&request).expect("bind");
+    app.storage
+        .set_session_autofix(session, true)
+        .expect("autofix on");
+    app.set_autofix_panel_shown(true);
+    app
+}
+
+/// A scratch checkout named `name`, so the session is a project root of its
+/// own rather than a directory of this repository's work tree.
+fn checkout(name: &str) -> String {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/codemason-app-core-autofix-panel")
+        .join(name);
+    std::fs::create_dir_all(dir.join(".git")).expect("create scratch checkout");
+    dir.display().to_string()
+}
+
+#[tokio::test]
+async fn test_autofix_panel_remove_arms_a_confirmation_naming_the_request() {
+    // Remove is destructive, so it asks first: the menu only arms the dialog,
+    // and the dialog names the request it would stop watching.
+    let mut app = app_watching("s-remove", "remove", 4);
+    assert_eq!(app.autofix_panel.rows.len(), 1);
+
+    app.open_autofix_remove("s-remove");
+
+    assert!(app.row_action_confirm_open(), "Remove asks first");
+    assert!(
+        !app.row_action_confirm_is_yes(),
+        "the default answer is No, so a stray Enter removes nothing"
+    );
+    let pending = app.row_action_confirm.as_ref().expect("armed");
+    assert_eq!(
+        pending.action.title().trim(),
+        "Remove PR #4 from Auto-fix?",
+        "the question names the request, not just the verb"
+    );
+    assert_eq!(pending.action.confirm_label(), "Remove");
+    assert!(
+        pending.action.body().contains("left open"),
+        "the body says the request itself survives: {}",
+        pending.action.body()
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_panel_remove_no_keeps_the_request_watched() {
+    let mut app = app_watching("s-keep", "keep", 5);
+    app.open_autofix_remove("s-keep");
+
+    app.row_action_confirm_cancel();
+
+    assert!(!app.row_action_confirm_open());
+    assert!(
+        app.storage
+            .session_request("s-keep")
+            .expect("read")
+            .is_some(),
+        "No leaves the binding in place"
+    );
+    assert_eq!(app.autofix_panel.rows.len(), 1, "and the row stays listed");
+}
+
+#[tokio::test]
+async fn test_autofix_panel_remove_yes_clears_the_binding_and_the_row() {
+    let mut app = app_watching("s-gone", "gone", 6);
+    app.open_autofix_remove("s-gone");
+    assert!(app.row_action_confirm_open(), "the dialog is armed");
+
+    app.row_action_confirm_accept();
+
+    assert!(!app.row_action_confirm_open(), "the dialog is answered");
+    assert!(
+        app.storage
+            .session_request("s-gone")
+            .expect("read")
+            .is_none(),
+        "the request is no longer watched"
+    );
+    assert!(
+        !app.autofix_status.contains_key("s-gone"),
+        "the status bar stops describing a request nothing watches"
+    );
+    assert!(
+        app.autofix_panel.rows.is_empty(),
+        "the card leaves the pane at once rather than at the next refresh"
+    );
+    assert!(
+        app.status.contains("autofix: removed PR #6"),
+        "the status line says what was removed: {}",
+        app.status
+    );
+    assert!(app.sidebar.dirty, "the sidebar's watch list is re-read");
+}
+
+#[tokio::test]
+async fn test_autofix_panel_remove_on_an_unbound_session_arms_nothing() {
+    // The pane draws the bindings it read a moment ago, so the session can be
+    // unbound before the menu is answered. It then arms nothing and says so,
+    // rather than asking about a request that is already gone.
+    let mut app = app_watching("s-late", "late", 7);
+    app.storage.clear_session_request("s-late").expect("unbind");
+
+    app.open_autofix_remove("s-late");
+
+    assert!(!app.row_action_confirm_open(), "nothing to confirm");
+    assert!(
+        app.status.contains("nothing to remove"),
+        "the refusal says why: {}",
+        app.status
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_panel_remove_leaves_a_replacement_binding_alone() {
+    // A background bind can replace the session's request while the dialog is
+    // open: `gh pr create` in a Bash call binds the new request and forgets the
+    // old one. The dialog named PR #8, so answering it must not unbind PR #9,
+    // which the reader never saw.
+    let mut app = app_watching("s-swap", "swap", 8);
+    app.open_autofix_remove("s-swap");
+    let armed = app.row_action_confirm.as_ref().expect("armed");
+    assert!(
+        armed.action.title().contains("PR #8"),
+        "the dialog named the request that was on the card: {}",
+        armed.action.title()
+    );
+
+    // The binding is replaced behind the dialog's back.
+    let mut replacement = binding(9, RemoteKind::GitHub).request;
+    replacement.session_id = "s-swap".to_string();
+    app.storage
+        .set_session_request(&replacement)
+        .expect("replace the binding");
+
+    app.row_action_confirm_accept();
+
+    let live = app
+        .storage
+        .session_request("s-swap")
+        .expect("read")
+        .expect("the replacement is still bound");
+    assert_eq!(live.number, 9, "the replacement is untouched");
+    assert!(
+        app.status.contains("the binding changed"),
+        "the answer says the confirmation was stale: {}",
+        app.status
+    );
+    assert!(
+        app.autofix_panel
+            .rows
+            .iter()
+            .any(|row| row.session_id == "s-swap"),
+        "and the session is still listed in the pane"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_panel_remove_unbinds_the_request_it_named() {
+    // The identity check must not stop the ordinary case: a binding that did
+    // not move is removed, and its label is reported.
+    let mut app = app_watching("s-same", "same", 10);
+    app.open_autofix_remove("s-same");
+
+    app.row_action_confirm_accept();
+
+    assert!(
+        app.storage
+            .session_request("s-same")
+            .expect("read")
+            .is_none(),
+        "the request the dialog named is unbound"
+    );
+    assert!(
+        app.status.contains("autofix: removed PR #10"),
+        "the status line says what was removed: {}",
+        app.status
+    );
+}
+
 #[test]
 fn test_autofix_panel_and_status_tool_agree_on_what_watched_means() {
     // The panel and the `autofix_status` tool both report "watched". They used

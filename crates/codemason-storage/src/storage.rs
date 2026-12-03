@@ -2845,18 +2845,72 @@ impl Storage {
     ///
     /// Returns an error if the delete fails.
     pub fn clear_session_request(&self, session_id: &str) -> Result<()> {
+        self.clear_session_request_if(session_id, None).map(|_| ())
+    }
+
+    /// Removes session `session_id`'s binding, but only while it is still the
+    /// request `expected` names; the events go with it as in
+    /// [`Storage::clear_session_request`].
+    ///
+    /// The check and the delete are one statement inside an immediate
+    /// transaction, so a background bind cannot land between them: a caller
+    /// that first reads the binding and then clears it would otherwise unbind
+    /// whatever request arrived in between. That is exactly the Auto-fix
+    /// panel's *Remove* confirmation, which names a request the reader saw and
+    /// must never remove a replacement nobody asked about.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session holding the binding.
+    /// * `expected` - the request to remove as `(forge, host, repo, number)` -
+    ///   the same four fields a bind treats as one binding's identity - or
+    ///   `None` to remove whatever the session is bound to.
+    ///
+    /// # Returns
+    ///
+    /// `true` when a binding was removed, `false` when the session had none or
+    /// its binding is a different request (which is then left untouched, with
+    /// its events).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the delete fails; nothing is removed then.
+    pub fn clear_session_request_if(
+        &self,
+        session_id: &str,
+        expected: Option<(&str, &str, &str, u64)>,
+    ) -> Result<bool> {
         let mut conn = lock_conn!(self)?;
-        let tx = conn.transaction()?;
-        tx.execute(
-            "DELETE FROM session_requests WHERE session_id = ?1",
-            params![session_id],
-        )?;
+        // IMMEDIATE, not the default DEFERRED: the delete's WHERE clause reads
+        // the row it removes, so taking the write lock up front makes the two
+        // one decision instead of a read a concurrent bind could sit between.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let removed = match expected {
+            Some((forge, host, repo, number)) => tx.execute(
+                "DELETE FROM session_requests WHERE session_id = ?1 AND forge = ?2 \
+                 AND host = ?3 AND repo = ?4 AND number = ?5",
+                params![
+                    session_id,
+                    forge,
+                    host,
+                    repo,
+                    i64::try_from(number).unwrap_or(i64::MAX)
+                ],
+            )?,
+            None => tx.execute(
+                "DELETE FROM session_requests WHERE session_id = ?1",
+                params![session_id],
+            )?,
+        };
+        if removed == 0 {
+            return Ok(false);
+        }
         tx.execute(
             "DELETE FROM autofix_events WHERE session_id = ?1",
             params![session_id],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(true)
     }
 
     /// Auto-fix state of session `session_id`'s binding; `None` when the

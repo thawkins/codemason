@@ -10,7 +10,7 @@ use codemason_app_core::app::App;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::{
-    AUTOFIX_LABEL, AUTOMERGE_FACT, CARD_HEIGHT, CHECK_NOW, EMPTY_TEXT,
+    AUTOFIX_LABEL, AUTOMERGE_FACT, CARD_HEIGHT, CHECK_NOW, EMPTY_TEXT, REMOVE,
 };
 use codemason_storage::{SessionRequest, Storage};
 use craft_keymap::Platform;
@@ -605,4 +605,232 @@ fn test_autofix_panel_card_shows_auto_merge() {
     let plain = rig.harness.get_by_label_contains("PR #2 - Fix 2");
     let description = plain.accesskit_node().description().unwrap_or_default();
     assert!(!description.contains(AUTOMERGE_FACT), "{description}");
+}
+
+/// Right-click on `pos`: press the secondary button, then release it a frame
+/// later. egui only registers a click when the release lands within its click
+/// window of the press, so the gap between the two is one step, not several.
+fn right_click(rig: &mut Rig, pos: egui::Pos2) {
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(pos));
+    rig.harness.run();
+    rig.harness.input_mut().events.push(button(true));
+    rig.harness.step();
+    rig.harness.input_mut().events.push(button(false));
+    rig.harness.run();
+}
+
+#[test]
+fn test_autofix_panel_card_menu_offers_only_remove() {
+    // A card's menu is one verb. Remove is the panel's own word for
+    // `/autofix unbind`: opening the page is what the card's click already
+    // does, so repeating it here would offer nothing new.
+    let mut rig = rig();
+    let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    right_click(&mut rig, card.center());
+
+    let item = rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
+    assert_eq!(
+        rig.harness.query_all_by_role(Role::MenuItem).count(),
+        1,
+        "the card's menu holds one item"
+    );
+    assert!(
+        item.rect().top() >= card.top() - 1.0,
+        "the menu opens at the card it belongs to"
+    );
+    assert!(
+        rig.harness.state().app().row_action_confirm.is_none(),
+        "opening the menu arms nothing"
+    );
+}
+
+#[test]
+fn test_autofix_panel_card_menu_opens_from_the_supporting_line_too() {
+    // The card is a multi-line surface and every line is the request, so a
+    // right-click near its lower edge - over a supporting line rather than
+    // over the headline - is the same gesture on the same request. A menu hung
+    // off the link's text alone would leave the rest of the card dead.
+    let mut rig = rig();
+    let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    // On the card's last line, well below the title it leads with.
+    let line = egui::pos2(card.center().x, card.bottom() - 4.0);
+    assert!(
+        line.y > card.center().y,
+        "the point is below the card's first line: {card:?}"
+    );
+    right_click(&mut rig, line);
+    rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
+}
+
+#[test]
+fn test_autofix_panel_card_menu_remove_asks_and_then_unbinds() {
+    // Remove stops Auto-fix watching the request, so it asks first; the
+    // confirming button then clears the binding and the card leaves the pane
+    // in the same frame, and the request itself is untouched (nothing is
+    // merged or closed).
+    let mut rig = rig();
+    let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    right_click(&mut rig, card.center());
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, REMOVE)
+        .click();
+    rig.harness.run();
+
+    {
+        let app = rig.harness.state().app();
+        assert!(
+            app.row_action_confirm_open(),
+            "Remove asks before it stops watching"
+        );
+        assert!(!app.row_action_confirm_is_yes(), "the default answer is No");
+        let title = codemason_gui::dialogs::confirm::row_action_title(app).expect("a question");
+        assert!(
+            title.contains("PR #1"),
+            "the question names the request: {title}"
+        );
+        assert!(
+            app.storage.session_request("s-a1").expect("read").is_some(),
+            "asking changes nothing"
+        );
+    }
+
+    // The dialog's confirming button, not a keystroke: the GUI path a reader
+    // takes. The menu closed when its item was chosen, so this label is the
+    // dialog's alone.
+    rig.harness.get_by_label(REMOVE).click();
+    rig.harness.run_steps(3);
+
+    let app = rig.harness.state().app();
+    assert!(!app.row_action_confirm_open(), "the dialog is answered");
+    assert!(
+        app.storage.session_request("s-a1").expect("read").is_none(),
+        "the request is no longer watched"
+    );
+    assert!(
+        app.autofix_panel
+            .rows
+            .iter()
+            .all(|row| row.session_id != "s-a1"),
+        "its card has left the pane"
+    );
+    assert_eq!(
+        app.autofix_panel.rows.len(),
+        2,
+        "the other two requests stay listed"
+    );
+    let log = app.sidebar.launch_log.clone().expect("the launch log");
+    assert!(log.is_empty(), "removing a request opens nothing: {log:?}");
+}
+
+#[test]
+fn test_autofix_panel_card_menu_remove_no_leaves_the_card() {
+    let mut rig = rig();
+    let card = rig.harness.get_by_label_contains("PR #2 - Fix 2").rect();
+    right_click(&mut rig, card.center());
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, REMOVE)
+        .click();
+    rig.harness.run();
+    assert!(rig.harness.state().app().row_action_confirm_open());
+
+    // `No` is the dialog's cancelling button, beside the verb.
+    rig.harness.get_by_label("No").click();
+    rig.harness.run_steps(3);
+
+    let app = rig.harness.state().app();
+    assert!(!app.row_action_confirm_open());
+    assert!(
+        app.storage.session_request("s-b").expect("read").is_some(),
+        "No leaves the binding in place"
+    );
+    assert!(
+        rig.harness
+            .query_by_label_contains("PR #2 - Fix 2")
+            .is_some(),
+        "and the card stays on the pane"
+    );
+}
+
+#[test]
+fn test_autofix_panel_card_menu_stays_with_its_request_when_cards_reorder() {
+    // A card's ids are scoped to the request (`session_id` plus its URL), not
+    // to where the card happens to sit in the pane. The watcher's poll re-reads
+    // the rows every two seconds and orders them watching-first then
+    // paused-first, so a poll can move a card while its menu is open. A
+    // position-based scope would hand that open menu - and the id egui derives
+    // its popup from - to whichever card slid into the slot.
+    let mut rig = rig();
+    let first = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    right_click(&mut rig, first.center());
+    rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
+
+    // Reorder the pane under the open menu, exactly as a poll that found a new
+    // mode or project would: the card PR #1 sat at now holds another request.
+    // The pane's own refresh is held off, so the reorder survives the frames
+    // below instead of being replaced by a fresh read.
+    {
+        let app = rig.harness.state_mut().app_mut();
+        let rows = &mut app.autofix_panel.rows;
+        let at = rows
+            .iter()
+            .position(|row| row.session_id == "s-a1")
+            .expect("PR #1 is listed");
+        let destination = rows.len() - 1;
+        rows.swap(at, destination);
+        app.autofix_panel_read_at = Some(std::time::Instant::now());
+    }
+    rig.harness.run_steps(2);
+    assert!(
+        rig.harness
+            .get_by_label_contains("PR #3 - Fix 3")
+            .rect()
+            .top()
+            < rig
+                .harness
+                .get_by_label_contains("PR #1 - Fix 1")
+                .rect()
+                .top(),
+        "PR #1 now sits below the card that took its place"
+    );
+
+    // The menu belongs to PR #1, and PR #1 is no longer at that position, so
+    // the popup's id no longer matches the one it was opened under and the menu
+    // closes. A position-based scope kept the same id across the reorder and the
+    // menu stayed open - over a different request, so its `Remove` would have
+    // armed the wrong card. Either way, no menu is left that targets the
+    // request which took the slot.
+    assert_eq!(
+        rig.harness.query_all_by_role(Role::MenuItem).count(),
+        0,
+        "no menu survives the reorder over the wrong card"
+    );
+
+    // What is left is the card the menu belonged to, wherever it now sits:
+    // opening its menu asks about PR #1, and the request that moved is
+    // untouched.
+    let moved = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    right_click(&mut rig, moved.center());
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, REMOVE)
+        .click();
+    rig.harness.run();
+    let app = rig.harness.state().app();
+    let title = codemason_gui::dialogs::confirm::row_action_title(app).expect("a question");
+    assert!(
+        title.contains("PR #1"),
+        "the menu targets the request it was opened on: {title}"
+    );
+    assert!(
+        app.storage.session_request("s-a2").expect("read").is_some(),
+        "the request that moved into the slot is untouched"
+    );
 }

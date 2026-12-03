@@ -1376,6 +1376,31 @@ pub enum RowAction {
         /// How many teammates the action cascades to (leaders only).
         members: usize,
     },
+    /// Stop watching a pull/merge request: drop the session's binding, as
+    /// `/autofix unbind` does, from the Auto-fix panel's card menu.
+    ///
+    /// The binding is named, not just the session, because a background bind
+    /// can replace a session's request while the dialog is open (a `gh pr
+    /// create` in a Bash call binds the new request and forgets the old one).
+    /// Answering with only the session id would then unbind the *replacement*,
+    /// which the reader never saw and did not ask about, so the answer checks
+    /// `forge`/`host`/`repo`/`number` against the live binding - the same four
+    /// fields a bind treats as one binding's identity - and leaves a different
+    /// one alone.
+    RemoveAutofix {
+        /// The bound session the request is watched for.
+        session_id: String,
+        /// `github` or `gitlab`.
+        forge: String,
+        /// The host the request lives on, e.g. `github.com`.
+        host: String,
+        /// The repository path, e.g. `owner/name`.
+        repo: String,
+        /// The PR number or MR iid.
+        number: u64,
+        /// The request's label, for the question (`PR #12` / `MR !5`).
+        label: String,
+    },
 }
 
 /// The footer hints for the modal row-action dialog (spec `teamssetup` FR-028,
@@ -1436,6 +1461,9 @@ impl RowAction {
                 name,
                 members,
             } => crate::agent_rows::question(*verb, target, name, *members),
+            Self::RemoveAutofix { label, .. } => {
+                format!(" Remove {label} from Auto-fix? ")
+            }
         }
     }
 
@@ -1452,6 +1480,7 @@ impl RowAction {
         match self {
             Self::DeleteSession { .. } | Self::DeleteSessions { .. } => "Delete",
             Self::Agent { verb, target, .. } => crate::agent_rows::confirm_label(*verb, target),
+            Self::RemoveAutofix { .. } => "Remove",
         }
     }
 
@@ -1476,6 +1505,9 @@ impl RowAction {
                 short_suffix(label, 30)
             ),
             Self::Agent { verb, target, .. } => crate::agent_rows::consequence(*verb, target),
+            Self::RemoveAutofix { label, .. } => {
+                format!("{label} is no longer watched or woken; the request itself is left open")
+            }
         }
     }
 }

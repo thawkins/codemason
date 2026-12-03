@@ -25,7 +25,9 @@
 //!   title, where it is, and the rest of its facts on their own supporting
 //!   lines. A click on the card opens the request's page in the browser through
 //!   `App::open_url`, the same way the sessions sidebar's request list opens
-//!   one;
+//!   one, and a right-click anywhere on the card opens its menu ([`REMOVE`]),
+//!   which stops Auto-fix watching the request behind a confirmation
+//!   (`App::open_autofix_remove`);
 //! - the watcher's poll problems, when its last poll had any, under a count
 //!   line that names them once instead of repeating a prefix on every row.
 //!
@@ -45,6 +47,7 @@ use crate::material::badge::{BadgeTone, badge_at};
 use crate::material::button::small_button;
 use crate::material::card::{self, CardKind, paint_card};
 use crate::material::list::{Disclosure, dense_item};
+use crate::material::menu::menu_item;
 use crate::material::{elided_galley, label_font, paint_focus_ring, paint_state_layer};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
@@ -60,6 +63,13 @@ pub const EMPTY_HINT: &str = "Open a PR/MR, then /autofix on in its session.";
 
 /// The button that polls the watched requests now, under the last-poll strip.
 pub const CHECK_NOW: &str = "Check now";
+
+/// The one entry of a card's right-click menu: stop watching the request.
+///
+/// It is the panel's own verb for `/autofix unbind`, so the pane and the
+/// command can never drift apart; the dialog it opens
+/// (`App::open_autofix_remove`) says what stays behind.
+pub const REMOVE: &str = "Remove";
 
 /// The Auto-fix pane's dock tab title: the pane name and how many requests
 /// Auto-fix watches, e.g. `Auto-fix (2)`.
@@ -487,8 +497,48 @@ fn paint_line(
     cut
 }
 
-/// Draw one watched request as a Material card, returning its response so the
-/// caller can open it when it is clicked.
+/// What one request's card asks the frame to do once it has been drawn.
+///
+/// The card cannot act itself: it is drawn while the panel's rows are
+/// borrowed, and opening a page or arming a dialog needs the App mutably. So
+/// it returns what it wants and the pane acts after the rows are released.
+#[derive(Debug, Default)]
+struct RowOutcome {
+    /// The card was clicked: open the request's page.
+    opened: bool,
+    /// The card's menu chose *Remove*: the session whose request to unbind.
+    remove: Option<String>,
+}
+
+/// Draw one watched request as a Material card, returning what the frame must
+/// do about it.
+///
+/// The card is drawn inside [`egui::Ui::push_id`] keyed by the request itself
+/// (`session_id` plus its URL), not by its position in the pane. Every id a card
+/// allocates (its response, and the menu popup egui derives from that response)
+/// is a child of that scope, so a refresh that reorders or drops cards (the
+/// watcher's poll re-reads the panel every two seconds) cannot move an open
+/// menu onto a different request. Without it the ids are position-based and a
+/// reorder while a menu is open would make *Remove* act on the card that took
+/// the original's place.
+///
+/// # Arguments
+///
+/// * `ui` - the pane's body.
+/// * `request` - the request to draw.
+/// * `palette` - the colours to draw with.
+///
+/// # Returns
+///
+/// What the frame must do: open the request, or arm its removal.
+fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcome {
+    ui.push_id((request.session_id.as_str(), request.url.as_str()), |ui| {
+        card(ui, request, palette)
+    })
+    .inner
+}
+
+/// Draw one card's surface and contents inside the caller's id scope.
 ///
 /// The card is one link to the request's page, laid out as Material card
 /// anatomy rather than as a list row:
@@ -507,7 +557,22 @@ fn paint_line(
 /// [`crate::material::card::paint_card`], and the card draws the Material state
 /// layer and focus ring, so it behaves like every other Material surface in the
 /// window.
-fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> egui::Response {
+///
+/// The whole card is one response, so the menu hangs off it rather than off the
+/// text: a right-click on the status line, the title or a supporting line is the
+/// same gesture on the same request, which is what a card means to a pointer.
+/// The card keeps its own primary click, so opening the request is unchanged.
+///
+/// # Arguments
+///
+/// * `ui` - the caller's id scope.
+/// * `request` - the request to draw.
+/// * `palette` - the colours to draw with.
+///
+/// # Returns
+///
+/// What the frame must do: open the request, or arm its removal.
+fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcome {
     let accent = row_colour(
         request.watched,
         request.mode == AutofixMode::Paused,
@@ -542,7 +607,7 @@ fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> egui::Resp
         node.set_description(description.clone());
     });
     if !ui.is_rect_visible(rect) {
-        return response;
+        return RowOutcome::default();
     }
     paint_card(ui, CardKind::Outlined, palette, rect);
     let content = rgb(palette.m3.on_surface);
@@ -619,9 +684,21 @@ fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> egui::Resp
         // Hovering reveals what the cut hid. The card's name carries the
         // request's full headline and its mode, which the description (the
         // facts) does not repeat, so the two together are the whole card.
-        return response.on_hover_text(format!("{name}\n{description}"));
+        response = response.on_hover_text(format!("{name}\n{description}"));
     }
-    response
+    // The menu's contents are drawn only while it is open, so a closed menu
+    // costs one hover-and-secondary-click check per card. The popup is a menu
+    // with `CloseOnClick`, so choosing the item closes it; nothing here has to.
+    let mut remove = false;
+    response.container_context_menu(|ui| {
+        if menu_item(ui, palette, None, REMOVE, None).clicked() {
+            remove = true;
+        }
+    });
+    RowOutcome {
+        opened: response.clicked(),
+        remove: remove.then(|| request.session_id.clone()),
+    }
 }
 
 /// Draw the Auto-fix panel into `ui`.
@@ -649,6 +726,7 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         area = area.vertical_scroll_offset(f32::from(offset) * SCROLL_UNIT);
     }
     let mut to_open: Option<String> = None;
+    let mut to_remove: Option<String> = None;
     let output = area.show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = space::XS / 2.0;
         egui::Frame::new()
@@ -683,8 +761,12 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                         if position > 0 {
                             ui.add_space(space::SM);
                         }
-                        if row(ui, request, palette).clicked() {
+                        let outcome = row(ui, request, palette);
+                        if outcome.opened {
                             to_open = Some(request.url.clone());
+                        }
+                        if let Some(session_id) = outcome.remove {
+                            to_remove = Some(session_id);
                         }
                     }
                 }
@@ -697,11 +779,15 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         Role::List,
         AUTOFIX_LABEL,
     );
-    // Opening the request is a side effect of the frame, so it runs after the
-    // panel is drawn: a browser launch cannot cut the drawing short.
+    // Both are side effects of the frame, so they run after the panel is
+    // drawn: a browser launch cannot cut the drawing short, and arming the
+    // dialog cannot re-borrow the rows it was read from.
     if let Some(url) = to_open
         && let Err(e) = app.open_url(&url)
     {
         app.status = e;
+    }
+    if let Some(session_id) = to_remove {
+        app.open_autofix_remove(&session_id);
     }
 }

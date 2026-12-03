@@ -84,6 +84,32 @@
   in the Auto-fix panel leads with `auto-merge on`, and `autofix_status`
   reports it.
 
+- Added: a right-click menu on each request's card in the Auto-fix panel, with
+  one entry, **Remove**, which stops Auto-fix watching that pull or merge
+  request. It asks first (`Remove PR #12 from Auto-fix?`, with **Remove** and
+  **No**, `No` selected), the same modal the Sessions pane's destructive row
+  actions use, and the question says what survives: the request is no longer
+  watched or woken, and is itself left open - nothing is merged, closed or
+  pushed to the forge. Confirming drops the session's binding through the one
+  path `/autofix unbind` now delegates to (`App::remove_autofix_binding`), so
+  the pane and the command cannot drift apart: the binding is cleared, the
+  status bar's Auto-fix summary for that session is forgotten, the sidebar's
+  watch list is re-read and the panel is refreshed at once rather than at its
+  next two-second tick, so the card leaves the pane in the same frame the
+  dialog closes. `Remove` on a session that has meanwhile been unbound arms no
+  dialog at all and says `autofix: nothing to remove (not bound)`. The menu
+  hangs off the whole card rather than off the text it draws, so a right-click
+  on the status line, the title or a supporting line is the same gesture on the
+  same request. The confirmation names the request rather than just the
+  session: the pending action carries its `forge`, `host`, `repo` and `number`,
+  and `Storage::clear_session_request_if` checks them and deletes in one
+  statement inside an immediate transaction, so a background bind that replaced
+  the session's request while the question was open (a `gh pr create` in a Bash
+  call) is left bound and the answer reports `autofix: nothing to remove (the
+  binding changed)` instead of unbinding a request nobody saw. Each card's ids
+  are scoped to the request too (`egui::Ui::push_id` keyed by its `session_id`
+  and URL), not to its position in the pane, so the two-second poll cannot
+  reorder the cards under an open menu and hand its `Remove` to another card.
 - Added: a **Check now** button in the Auto-fix panel, directly under its
   `Last poll` strip, which scans every watched pull or merge request at once
   instead of waiting for the watcher's next scheduled tick
