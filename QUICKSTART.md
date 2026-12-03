@@ -1527,7 +1527,10 @@ pull-request count turns green when bound (its
 request list marks the watched request with the `autorenew` icon) and amber
 when Auto-fix has paused after 3 tries on one commit (`/autofix on` resumes). It
 stops when the request is merged or closed, and never merges or force-pushes;
-its wake-up asks the agent to resolve the review threads it has addressed.
+its wake-up asks the agent to resolve the review threads it has addressed, and
+to end the turn when the work is done or there was nothing to act on - it does
+not wait for CI itself, because Auto-fix wakes the session again on its next
+poll.
 To have codemason merge it for you, pick **Auto-merge: on** in the session
 row's menu: once the request is ready (checks green on the latest commit, no
 conflicts, every review thread resolved, and the forge says it can merge) it
