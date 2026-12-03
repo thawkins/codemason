@@ -12,8 +12,9 @@
 //!   segment per part, on the progress indicator's track; [`swatch`] is the
 //!   matching legend square.
 //! - [`plain_tooltip`] shows a short `inverse_surface` label under a
-//!   hovered widget; [`card_tooltip`] shows a heading, a coloured state line
-//!   and labelled facts, for a widget with more to say than one line;
+//!   hovered widget; [`card_tooltip`] is the M3 **rich** tooltip - a heading,
+//!   a coloured state line and labelled facts on an elevated
+//!   `surface_container` card - for a widget with more to say than one line;
 //!   [`card_surface`] draws that same card for a caller that has rows of its
 //!   own to put under the facts.
 //! - [`snackbar`] shows a message with an optional action at the bottom
@@ -26,11 +27,11 @@ use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use egui::{
-    Align2, Area, CornerRadius, Frame, Id, Key, Margin, Order, Rect, Response, Role, Sense, Vec2,
-    WidgetInfo,
+    Align2, Area, CornerRadius, Frame, Id, Key, Margin, Order, Rect, Response, Role, Sense, Stroke,
+    Vec2, WidgetInfo,
 };
 
-use super::{HOVER_OPACITY, content_colour, label_large, paint_focus_ring};
+use super::{HOVER_OPACITY, content_colour, elevation_shadow, label_large, paint_focus_ring};
 use crate::metrics::{radius, text_size};
 use crate::palette::{Palette, rgb};
 use codemason_app_core::agent_rows::{RowTip, TipTone};
@@ -421,16 +422,20 @@ pub fn tip_tone_colour(tone: TipTone, palette: &Palette) -> egui::Color32 {
 /// Diameter of the dot before a tooltip card's state line, in points.
 const TIP_DOT: f32 = 6.0;
 
-/// Space a tooltip card's frame puts beside its content, in points; its
-/// vertical padding is 6.
-pub const CARD_MARGIN_X: f32 = 8.0;
+/// Space a rich tooltip card's frame puts beside its content, in points.
+pub const CARD_MARGIN_X: f32 = 16.0;
 
-/// The ink a tooltip card's text is drawn in.
+/// Space a rich tooltip card's frame puts above and below its content, in
+/// points.
+pub const CARD_MARGIN_Y: f32 = 12.0;
+
+/// The ink a rich tooltip card's text is drawn in.
 ///
-/// Only `inverse_on_surface` and `inverse_primary` are checked against
-/// `inverse_surface` for contrast ([`M3Roles::contrast_failures`]), so a
-/// surface that is not one of the `surface` roles draws its text in these two
-/// and nothing else.
+/// A rich tooltip sits on `surface_container` ([`card_surface`]), one of the
+/// Material surfaces, so its text takes the roles checked against the
+/// surfaces: `on_surface` for what the reader came for and
+/// `on_surface_variant` for the labels that point at it. The plain tooltip
+/// keeps `inverse_on_surface` on `inverse_surface`.
 #[derive(Debug, Clone, Copy)]
 pub struct CardInk {
     /// The heading, a state word and a fact's value.
@@ -440,8 +445,8 @@ pub struct CardInk {
 }
 
 impl CardInk {
-    /// The card's own ink: `inverse_on_surface` for what the reader came for,
-    /// `inverse_primary` for the labels that point at it.
+    /// The card's own ink: `on_surface` for what the reader came for,
+    /// `on_surface_variant` for the labels that point at it.
     ///
     /// # Arguments
     ///
@@ -449,14 +454,40 @@ impl CardInk {
     ///
     /// # Returns
     ///
-    /// The ink of a card on `inverse_surface`.
+    /// The ink of a card on `surface_container`.
     #[must_use]
     pub fn new(palette: &Palette) -> Self {
         Self {
-            content: rgb(palette.m3.inverse_on_surface),
-            labels: rgb(palette.m3.inverse_primary),
+            content: rgb(palette.m3.on_surface),
+            labels: rgb(palette.m3.on_surface_variant),
         }
     }
+}
+
+/// The frame of a rich tooltip card: `surface_container`, elevation 2 and the
+/// Material medium (12 point) corner radius, with [`CARD_MARGIN_X`] by
+/// [`CARD_MARGIN_Y`] of padding and a one point `outline_variant` edge.
+///
+/// This is the M3 rich tooltip container. A plain tooltip stays on
+/// `inverse_surface` with extra-small corners ([`plain_tooltip`]), because it
+/// carries one short line; a card says several things and can be walked onto,
+/// so it is a surface in its own right, raised off the window it covers.
+///
+/// # Arguments
+///
+/// * `palette` - the colours.
+///
+/// # Returns
+///
+/// The card's frame.
+#[must_use]
+pub fn card_frame(palette: &Palette) -> Frame {
+    Frame::new()
+        .fill(rgb(palette.m3.surface_container))
+        .stroke(Stroke::new(1.0, rgb(palette.m3.outline_variant)))
+        .corner_radius(CornerRadius::same(radius::MD))
+        .shadow(elevation_shadow(2, palette))
+        .inner_margin(Margin::symmetric(CARD_MARGIN_X as i8, CARD_MARGIN_Y as i8))
 }
 
 /// Show `tip` as a tooltip card beside `response` while it is hovered, its
@@ -517,17 +548,18 @@ fn card_default_size(ctx: &egui::Context) -> Vec2 {
 
 /// Draw `tip` as a card at `anchor`, then whatever `content` adds under it.
 ///
-/// The card is the plain tooltip's `inverse_surface` surface (extra-small
-/// corners, 8 by 6 points of padding) with a hierarchy a list of `Label:
-/// value` lines cannot give: the heading in `inverse_on_surface`, the state
-/// line under it preceded by a dot in its own tone, then one row per fact with
-/// its label in `inverse_primary` and its value in `inverse_on_surface`. Long
-/// values wrap within the style's tooltip width.
+/// The card is the Material rich tooltip ([`card_frame`]): `surface_container`
+/// filled, elevation 2, medium corners and 16 by 12 points of padding, with a
+/// hierarchy a list of `Label: value` lines cannot give - the heading in
+/// `on_surface` on the title-medium scale, the state line under it preceded by
+/// a dot in its own tone, then one row per fact with its label in
+/// `on_surface_variant` and its value in `on_surface`. Long values wrap within
+/// the style's tooltip width. A `divider` separates the facts from whatever
+/// `content` puts under them.
 ///
-/// The state word itself stays in `inverse_on_surface` rather than taking its
-/// tone colour: only `inverse_on_surface` and `inverse_primary` are checked
-/// against `inverse_surface` for contrast ([`M3Roles::contrast_failures`]), so
-/// the tone is carried by the dot, which repeats what the word already says.
+/// The state word itself stays in `on_surface` rather than taking its tone
+/// colour: the tone is carried by the dot, which repeats what the word already
+/// says, so the line keeps its contrast whatever the theme.
 ///
 /// The caller owns where the card's corner goes, whether a widget is hovered,
 /// and whether the card may be interacted with. egui's own tooltip machinery
@@ -579,12 +611,9 @@ pub fn card_surface<R>(
         .interactable(interactable)
         .show(ctx, |ui| {
             ui.set_max_width(ui.spacing().tooltip_width);
-            Frame::new()
-                .fill(rgb(palette.m3.inverse_surface))
-                .corner_radius(CornerRadius::same(radius::XS))
-                .inner_margin(Margin::symmetric(CARD_MARGIN_X as i8, 6))
+            card_frame(palette)
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().item_spacing.y = 4.0;
                     card_lines(ui, tip, palette, ink);
                     // `content` may widen the card past the tooltip's text
                     // column (a list of rows is wider than a fact), so the
@@ -601,6 +630,28 @@ pub fn card_surface<R>(
     (shown.response.rect, shown.inner)
 }
 
+/// A one point `outline_variant` rule across the card, separating the row's
+/// facts from a list of rows drawn under them.
+///
+/// The rule is painted across the card's whole width rather than the text
+/// column's, so it reads as the card's own edge instead of as an underline on
+/// the last fact.
+///
+/// # Arguments
+///
+/// * `ui` - the card's ui; the rule takes its available width.
+/// * `palette` - the colours.
+pub fn card_divider(ui: &mut egui::Ui, palette: &Palette) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().hline(
+            rect.x_range(),
+            rect.center().y,
+            Stroke::new(1.0, rgb(palette.m3.outline_variant)),
+        );
+    }
+}
+
 /// Draw what a card says about a row: its heading, its state and its facts.
 ///
 /// # Arguments
@@ -612,7 +663,7 @@ pub fn card_surface<R>(
 fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) {
     ui.label(
         egui::RichText::new(&tip.heading)
-            .size(text_size::BODY)
+            .size(text_size::LARGE)
             .strong()
             .color(ink.content),
     );
@@ -632,10 +683,10 @@ fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) 
     if tip.fields.is_empty() && tip.hint.is_none() {
         return;
     }
-    ui.add_space(2.0);
+    ui.add_space(4.0);
     egui::Grid::new("material_tooltip_card_fields")
         .num_columns(2)
-        .spacing([8.0, 2.0])
+        .spacing([12.0, 4.0])
         .show(ui, |ui| {
             for field in &tip.fields {
                 ui.label(
@@ -652,7 +703,7 @@ fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) 
             }
         });
     if let Some(hint) = tip.hint.as_deref() {
-        ui.add_space(2.0);
+        ui.add_space(4.0);
         ui.label(
             egui::RichText::new(hint)
                 .size(text_size::SMALL)

@@ -6,6 +6,10 @@
 //! role and the text in `on_<tone>_container`. The palette's M3 roles have
 //! no success container, so [`BadgeTone::Success`] uses the tertiary one.
 //!
+//! [`paint_badge`] draws the same pill into a rectangle of the caller's
+//! choosing without adding a widget, for a row whose own accessible name
+//! already says what the pill says.
+//!
 //! Dependencies: `egui`, and this crate's palette, fonts and metrics.
 
 use egui::{Color32, CornerRadius, Response, Role, Sense, Vec2, WidgetInfo};
@@ -79,7 +83,87 @@ pub fn badge_colours(palette: &Palette, tone: BadgeTone) -> (Color32, Color32) {
 ///
 /// The badge's response (it is not interactive).
 pub fn badge(ui: &mut egui::Ui, palette: &Palette, tone: BadgeTone, label: &str) -> Response {
+    let text = badge_text(ui, palette, tone, label);
+    let size = Vec2::new(PADDING.mul_add(2.0, text.size().x), HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), label));
+    if ui.is_rect_visible(rect) {
+        paint_badge(ui, palette, tone, label, rect);
+    }
+    response
+}
+
+/// The size a badge showing `label` takes: the label's width plus the
+/// padding either side, and [`HEIGHT`].
+///
+/// # Arguments
+///
+/// * `ui` - the ui the badge is drawn in, for its fonts.
+/// * `palette` - the colours.
+/// * `tone` - the badge's colour family.
+/// * `label` - the badge's text.
+///
+/// # Returns
+///
+/// The badge's size.
+#[must_use]
+pub fn badge_size(ui: &egui::Ui, palette: &Palette, tone: BadgeTone, label: &str) -> Vec2 {
+    let text = badge_text(ui, palette, tone, label);
+    Vec2::new(PADDING.mul_add(2.0, text.size().x), HEIGHT)
+}
+
+/// Paint a badge in `rect` without adding a widget to the accessibility tree.
+///
+/// A badge marks something on a row that already has an accessible name - a
+/// list item whose description states the same fact - and a second node saying
+/// it again would be read twice. The rectangle is [`badge_size`]'s, placed by
+/// the caller.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to paint in.
+/// * `palette` - the colours.
+/// * `tone` - the badge's colour family.
+/// * `label` - the badge's text.
+/// * `rect` - where the badge goes.
+pub fn paint_badge(
+    ui: &egui::Ui,
+    palette: &Palette,
+    tone: BadgeTone,
+    label: &str,
+    rect: egui::Rect,
+) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
     let (fill, content) = badge_colours(palette, tone);
+    let text = badge_text(ui, palette, tone, label);
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(RADIUS), fill);
+    let pos = egui::pos2(rect.left() + PADDING, rect.center().y - text.size().y / 2.0);
+    ui.painter().galley(pos, text, content);
+}
+
+/// The badge's label laid out in the small label font, in its tone's content
+/// colour, and in the window's bold family when it is installed.
+///
+/// # Arguments
+///
+/// * `ui` - the ui the badge is drawn in, for its fonts.
+/// * `palette` - the colours.
+/// * `tone` - the badge's colour family.
+/// * `label` - the badge's text.
+///
+/// # Returns
+///
+/// The laid-out label.
+fn badge_text(
+    ui: &egui::Ui,
+    palette: &Palette,
+    tone: BadgeTone,
+    label: &str,
+) -> std::sync::Arc<egui::Galley> {
+    let (_, content) = badge_colours(palette, tone);
     let bold = egui::FontFamily::Name(crate::fonts::BOLD_FAMILY.into());
     let installed = ui
         .ctx()
@@ -89,15 +173,5 @@ pub fn badge(ui: &mut egui::Ui, palette: &Palette, tone: BadgeTone, label: &str)
     } else {
         egui::FontId::proportional(text_size::SMALL)
     };
-    let text = text_galley(ui, label, font, content);
-    let size = Vec2::new(PADDING.mul_add(2.0, text.size().x), HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), label));
-    if ui.is_rect_visible(rect) {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(RADIUS), fill);
-        let pos = egui::pos2(rect.left() + PADDING, rect.center().y - text.size().y / 2.0);
-        ui.painter().galley(pos, text, content);
-    }
-    response
+    text_galley(ui, label, font, content)
 }

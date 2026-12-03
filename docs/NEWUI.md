@@ -118,7 +118,13 @@ Done as planned, with these differences:
 - Two roles were added for the snackbar and tooltip: `inverse_on_surface`
   and `inverse_primary` (required in an `m3` block, derived otherwise).
 - The tooltip is drawn as its own `Area` (`plain_tooltip`) rather than
-  restyling egui's hover popup, whose frame cannot be changed per call.
+  restyling egui's hover popup, whose frame cannot be changed per call. The
+  rich variant (`card_tooltip` / `card_surface`, `card_frame`) is a second
+  component on the same `Area`: `surface_container` at elevation 2 with medium
+  corners, for a widget that has a heading, a state and facts - and, in the
+  Sessions pane, a list of rows - to show. The plain tooltip stays on
+  `inverse_surface` with extra-small corners, because it carries one short
+  line.
 - `examples/material_gallery.rs` shows every component for review.
 
 New module `crates/codemason-gui/src/material/` with one file per component.
@@ -137,7 +143,7 @@ egui keeps.
 | Dialog | `dialog.rs` | 28 pt radius, `surface_container_high`, actions bottom-right |
 | Navigation drawer / side sheet frame | `sheet.rs` | Frames for left and right panes |
 | Chip (assist/filter) | `chip.rs` | Replaces ad-hoc chips in panels |
-| Slider, linear progress, tooltip, snackbar | `feedback.rs` | Snackbar replaces `dialogs/banner.rs` styling |
+| Slider, linear and circular progress, plain and rich tooltip, snackbar | `feedback.rs` | Snackbar replaces `dialogs/banner.rs` styling; `card_frame` is the rich tooltip container (`surface_container`, elevation 2, medium corners), and `card_divider` separates its facts from a caller's rows |
 
 `theme.rs::visuals_for` maps egui's default widgets onto the same roles, so any
 widget not yet migrated already looks M3-adjacent.

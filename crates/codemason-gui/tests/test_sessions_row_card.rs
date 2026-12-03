@@ -191,17 +191,17 @@ fn test_sessions_card_lists_and_opens_requests() {
 
 #[test]
 fn test_sessions_card_rows_are_material_list_items() {
-    use codemason_gui::material::list::TWO_LINE_HEIGHT;
-    use codemason_gui::panels::sessions::REQUESTS_LABEL;
+    use codemason_gui::panels::sessions::{REQUEST_ENTRY_HEIGHT, REQUESTS_LABEL};
 
     let mut rig = rig();
     let row = rig.harness.get_by_label(&rig.title).rect();
     rig.harness.hover_at(row.center());
     rig.harness.run_steps(60);
 
-    // The card's requests are two-line Material list items: each is one row of
-    // the labelled list, and its accessible name carries the state, the diff
-    // size and the Auto-fix watch the painted parts show.
+    // The card's requests are Material list items: each is one row of the
+    // labelled list at the card's own entry height, and its accessible name
+    // carries the state, the diff size and the Auto-fix watch the painted parts
+    // show.
     let list = rig
         .harness
         .get_by_role_and_label(egui::accesskit::Role::List, REQUESTS_LABEL);
@@ -209,8 +209,9 @@ fn test_sessions_card_rows_are_material_list_items() {
         let name = entry_label(number);
         let item = list.get_by_label_contains(&name);
         assert!(
-            (item.rect().height() - TWO_LINE_HEIGHT).abs() < 0.5,
-            "a request is a two-line item"
+            (item.rect().height() - REQUEST_ENTRY_HEIGHT).abs() < 0.5,
+            "a request fills one entry of the card: {} vs {REQUEST_ENTRY_HEIGHT}",
+            item.rect().height()
         );
         // The supporting line and the trailing diff size are painted, so the
         // item reports them as its description.
@@ -244,6 +245,138 @@ fn test_sessions_card_rows_are_material_list_items() {
         .to_string();
     assert!(!older.contains("watched"), "{older}");
     assert!(older.contains("30 added, 4 removed"), "{older}");
+}
+
+#[test]
+fn test_sessions_card_is_the_material_rich_tooltip() {
+    // The card is the Material rich tooltip, not a plain one: it sits on
+    // `surface_container` with the medium corner radius and elevation 2, and
+    // its heading is drawn in `on_surface` - the role checked against the
+    // surfaces - where the plain tooltip's card used `inverse_on_surface` on
+    // `inverse_surface`. A rule in `outline_variant` parts the row's facts from
+    // the request list.
+    let mut rig = rig();
+    let palette = codemason_gui::palette::palette_for(rig.harness.state().app(), &rig.harness.ctx);
+    let row = rig.harness.get_by_label(&rig.title).rect();
+    rig.harness.hover_at(row.center());
+    rig.harness.run_steps(60);
+
+    let shapes = painted_shapes(rig.harness.output());
+    // The card's own fill, at the medium radius rich tooltip. It is pinned to
+    // the card that contains this row's heading: a fill of that colour and
+    // radius somewhere else on the window would not prove what this card is.
+    let fill = codemason_gui::palette::rgb(palette.m3.surface_container);
+    let radius = egui::CornerRadius::same(codemason_gui::metrics::radius::MD);
+    let heading = format!("Session {}", rig.title);
+    let heading_rect = rig.harness.get_by_label(&heading).rect();
+    let card = shapes
+        .iter()
+        .find_map(|shape| match shape {
+            egui::Shape::Rect(rect)
+                if rect.fill == fill
+                    && rect.corner_radius == radius
+                    && rect.rect.contains_rect(heading_rect) =>
+            {
+                Some(rect.rect)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!("no surface_container card at the medium radius around {heading_rect:?}")
+        });
+    // The heading takes on_surface, not the plain tooltip's inverse ink.
+    let colour = shapes
+        .iter()
+        .find_map(|shape| match shape {
+            egui::Shape::Text(text) if text.galley.job.text == heading => Some(text.fallback_color),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{heading} was not painted"));
+    assert_eq!(
+        colour,
+        codemason_gui::palette::rgb(palette.m3.on_surface),
+        "the heading is drawn in on_surface"
+    );
+    assert_ne!(
+        colour,
+        codemason_gui::palette::rgb(palette.m3.inverse_on_surface),
+        "the card is not the plain tooltip's inverse surface"
+    );
+    // A rule in outline_variant, across the card's content width, parts the
+    // facts from the requests.
+    let rule = codemason_gui::palette::rgb(palette.m3.outline_variant);
+    let content = card.shrink(codemason_gui::material::feedback::CARD_MARGIN_X);
+    assert!(
+        shapes.iter().any(|shape| matches!(
+            shape,
+            egui::Shape::LineSegment { points, stroke }
+                if stroke.color == rule
+                    && card.contains(points[0]) && card.contains(points[1])
+                    && points[0].x <= content.left() + 1.0
+                    && points[1].x >= content.right() - 1.0
+        )),
+        "a divider across the card parts the facts from the requests"
+    );
+}
+
+/// The painted shapes of the last frame, flattened out of their clip groups.
+fn painted_shapes(output: &egui::FullOutput) -> Vec<egui::Shape> {
+    let mut shapes = Vec::new();
+    for clipped in &output.shapes {
+        match &clipped.shape {
+            egui::Shape::Vec(inner) => shapes.extend(inner.iter().cloned()),
+            shape => shapes.push(shape.clone()),
+        }
+    }
+    shapes
+}
+
+#[test]
+fn test_sessions_card_each_request_names_why_it_cannot_land() {
+    // A request that cannot land carries the reason beside its state, where the
+    // row's red badge is explained: the reason is in the row's accessible name
+    // and in its description, and it is painted in the error container rather
+    // than left to the row badge alone.
+    let mut rig = rig();
+    rig.harness
+        .state_mut()
+        .app_mut()
+        .sidebar
+        .request_problems
+        .insert(
+            ("github.com".to_string(), "acme/app".to_string(), 2),
+            codemason_storage::RequestProblem {
+                conflict: false,
+                ci_failed: true,
+            },
+        );
+    let palette = codemason_gui::palette::palette_for(rig.harness.state().app(), &rig.harness.ctx);
+    let row = rig.harness.get_by_label(&rig.title).rect();
+    rig.harness.hover_at(row.center());
+    rig.harness.run_steps(60);
+
+    let label = entry_label(2);
+    let item = rig.harness.get_by_label_contains(&label);
+    let node = item.accesskit_node();
+    let name = node.label().unwrap_or_default().to_string();
+    assert!(name.contains("cannot land: CI failed"), "{name}");
+    let description = node.description().unwrap_or_default().to_string();
+    assert!(description.contains("CI failed"), "{description}");
+
+    // The reason is a badge of its own, filled with the error container.
+    let (fill, _) = codemason_gui::material::badge::badge_colours(
+        &palette,
+        codemason_gui::material::badge::BadgeTone::Error,
+    );
+    assert!(
+        painted_shapes(rig.harness.output())
+            .iter()
+            .any(|shape| matches!(
+                shape,
+                egui::Shape::Rect(rect) if rect.fill == fill
+            )),
+        "the reason is drawn as an error badge"
+    );
 }
 
 #[test]
@@ -379,8 +512,7 @@ fn test_sessions_card_opens_for_a_row_with_no_requests() {
 fn test_sessions_card_shows_the_latest_five_of_a_long_list() {
     // Five requests are shown whole and the rest scroll: the list is capped at
     // `VISIBLE_REQUESTS` entries tall however many the session has had.
-    use codemason_gui::material::list::TWO_LINE_HEIGHT;
-    use codemason_gui::panels::sessions::REQUESTS_LABEL;
+    use codemason_gui::panels::sessions::{REQUEST_ENTRY_HEIGHT, REQUESTS_LABEL};
 
     let mut rig = rig_with_requests(9);
     let row = rig.harness.get_by_label(&rig.title).rect();
@@ -391,7 +523,7 @@ fn test_sessions_card_shows_the_latest_five_of_a_long_list() {
         .get_by_role_and_label(egui::accesskit::Role::List, REQUESTS_LABEL)
         .rect();
     // Five whole entries, not the nine the session has had.
-    let needed = 5.0 * TWO_LINE_HEIGHT;
+    let needed = 5.0 * REQUEST_ENTRY_HEIGHT;
     assert!(
         (list.height() - needed).abs() < 1.0,
         "five requests are shown whole and the rest scroll: {} vs {needed}",
@@ -404,8 +536,8 @@ fn test_sessions_card_shows_the_latest_five_of_a_long_list() {
             .get_by_label_contains(&entry_label(number))
             .rect();
         assert!(
-            (rect.height() - TWO_LINE_HEIGHT).abs() < 0.5,
-            "request {number} is a whole two-line entry: {}",
+            (rect.height() - REQUEST_ENTRY_HEIGHT).abs() < 0.5,
+            "request {number} is a whole entry: {}",
             rect.height()
         );
         assert!(

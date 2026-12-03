@@ -404,11 +404,14 @@ per-project state lives in `.codemason/`. Start with
   failed or it conflicts with its target branch - with the row's card naming
   which. One card describes every session row: resting the pointer on a row
   opens it at the pointer, saying what the row is doing and, when the session
-  has requests, listing them at its foot (state, `+added -removed`, an eye on
-  the one Auto-fix watches) - five whole and any more scrolling, and a click,
-  or the `PR/MRs` submenu, opens one in the browser. A request opened by
-  `gh pr create` / `glab mr create` in a Bash call is bound to the session
-  too, and a bare URL in a reply is drawn as a link
+  has requests, listing them under a divider at its foot as Material list
+  items - the state in a filled round container and again as a small badge
+  beside the repository and number, with an error badge per reason a request
+  cannot land, `+added -removed` in the theme's diff colours, and the
+  `autorenew` icon on the one Auto-fix watches - five whole and any more
+  scrolling, and a click, or the `PR/MRs` submenu, opens one in the browser.
+  A request opened by `gh pr create` / `glab mr create` in a Bash call is bound
+  to the session too, and a bare URL in a reply is drawn as a link
 - **Session management** — persistent conversation history stored in SQLite;
   list, resume, export-archive, and import sessions. A session's transcript can be
   aged out with `/db prune [--days N] [--dry-run]` (GUI) or `cdmn db prune`

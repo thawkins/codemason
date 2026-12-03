@@ -228,7 +228,10 @@ fn test_material_feedback_card_tooltip_opens_where_it_is_anchored() {
     // widget: a row filling a pane would otherwise open its tooltip at the
     // pane's own left edge. The heading sits inside the card's padding.
     let heading = harness.get_by_label("Session a").rect();
-    let (pad_x, pad_y) = (8.0, 6.0);
+    let (pad_x, pad_y) = (
+        codemason_gui::material::feedback::CARD_MARGIN_X,
+        codemason_gui::material::feedback::CARD_MARGIN_Y,
+    );
     assert!(
         (heading.left() - (anchor.x + pad_x)).abs() < 2.0
             && (heading.top() - (anchor.y + pad_y)).abs() < 2.0,

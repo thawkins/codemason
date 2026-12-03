@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Changed: the **session row card** in the Sessions pane is now the Material
+  **rich tooltip** rather than a plain one, and its pull/merge requests are
+  drawn as Material list items. The card sits on `surface_container` at
+  elevation 2 with the medium (12 point) corner radius, a one point
+  `outline_variant` edge and 16 by 12 points of padding, and draws its text in
+  `on_surface`/`on_surface_variant` - the roles checked against the surfaces -
+  instead of the plain tooltip's `inverse_surface` pair, so the card follows
+  the theme in light and dark alike. Its heading takes the title-medium scale,
+  and a `divider` in `outline_variant` parts the row's own facts from the
+  request list. Each request reads, left to right: its state in a filled round
+  container (the glyph in the state's `on_<tone>_container` colour on its
+  `<tone>_container` fill, as an avatar item draws its letter), its title, then
+  a small filled M3 badge for the state beside the repository and number - plus
+  one `error_container` badge per reason it cannot land (CI failed, merge
+  conflict), so a red row badge is explained where the state is read. Its diff
+  size is drawn in the theme's own added/removed colours rather than as one
+  muted string, the `autorenew` icon in the accent colour replaces the painted
+  eye as the Auto-fix mark, and hovering or pressing the row draws the Material
+  state layer. The card's accessible names and descriptions are unchanged, so a
+  screen reader still hears each request's state, diff size and watch.
+
 ### Added
 
 - Added: **Auto-merge** for a session's pull or merge request. The session

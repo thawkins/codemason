@@ -76,23 +76,26 @@ fn test_sessions_row_tooltip_opens_at_the_pointer() {
     rig.harness.run_steps(60);
 
     // The card's own heading is what locates it: the row's title, headed by
-    // `Session `.
+    // `Session `. The heading sits inside the card's own padding, so the card's
+    // own left edge is that far left of it.
+    let pad = codemason_gui::material::feedback::CARD_MARGIN_X;
+    let pad_y = codemason_gui::material::feedback::CARD_MARGIN_Y;
     let tooltip = rig
         .harness
         .get_by_label(&format!("Session {}", rig.title))
         .rect();
     assert!(
-        (tooltip.left() - rest.x).abs() < 8.0,
+        (tooltip.left() - (rest.x + pad)).abs() < 2.0,
         "the tooltip's left edge is at the pointer: {} vs {} (the row starts at {})",
         tooltip.left(),
-        rest.x,
+        rest.x + pad,
         row.left()
     );
     assert!(
-        (tooltip.top() - rest.y).abs() < 8.0,
+        (tooltip.top() - (rest.y + pad_y)).abs() < 2.0,
         "the tooltip opens at the pointer's height: {} vs {}",
         tooltip.top(),
-        rest.y
+        rest.y + pad_y
     );
     // The old anchor - the row's bottom-left corner - is the pane's edge, and
     // is where this tooltip no longer starts.
