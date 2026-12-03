@@ -117,9 +117,27 @@ pub fn prepare(ctx: &egui::Context, app: &App) {
 enum Click {
     Agent(usize),
     Checkpoints,
-    /// A text field was clicked: the keyboard goes to it and its caret to the
-    /// character the click landed on.
-    Caret(LoopSetupField, usize),
+}
+
+/// The text field drawn under `label`, if the dialog has one.
+///
+/// The labels are the fields' accessible names, which is how a press reports
+/// which field it hit. A label no text field carries - the agent list's, the
+/// checkpoints chip's - names no field.
+///
+/// # Arguments
+///
+/// * `label` - the accessible name of the field a press landed on.
+///
+/// # Returns
+///
+/// The field, or `None` when the label is not a text field's.
+#[must_use]
+pub fn field_for_label(label: &str) -> Option<LoopSetupField> {
+    TEXT_FIELDS
+        .iter()
+        .find(|(name, _)| *name == label)
+        .map(|(_, field)| *field)
 }
 
 /// Draw the `/loop` setup dialog while the App shows it.
@@ -178,7 +196,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             // The form: the goal on its own line, the rest two to a row, so
             // all seven fields and the actions fit a normal window.
             let (goal_label, goal_field) = TEXT_FIELDS[0];
-            let (_, hit) = outlined_editable_value(
+            // A click on a text field moves its caret before this frame's keys
+            // are routed (`dialogs::prepare`), so the typing lands where the
+            // pointer chose; the field draws the caret the App holds. The agent
+            // list and the checkpoints chip still report their own clicks,
+            // because they change what the form does rather than where a caret
+            // sits.
+            let _ = outlined_editable_value(
                 ui,
                 &palette,
                 goal_label,
@@ -188,14 +212,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 false,
                 state.field_ref(goal_field).map(ValueCursor::of),
             );
-            if let Some(hit) = hit {
-                click = Some(Click::Caret(goal_field, hit.index));
-            }
             ui.add_space(space::MD);
             for pair in TEXT_FIELDS[1..].chunks(2) {
                 ui.columns(2, |columns| {
                     for (column, (label, field)) in columns.iter_mut().zip(pair) {
-                        let (_, hit) = outlined_editable_value(
+                        let _ = outlined_editable_value(
                             column,
                             &palette,
                             label,
@@ -205,9 +226,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                             false,
                             state.field_ref(*field).map(ValueCursor::of),
                         );
-                        if let Some(hit) = hit {
-                            click = Some(Click::Caret(*field, hit.index));
-                        }
                     }
                 });
                 ui.add_space(space::MD);
@@ -269,11 +287,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 state.active_field = LoopSetupField::Checkpoints;
             }
             send_key(ctx, plain(Key::Char(' ')));
-        }
-        Some(Click::Caret(field, index)) => {
-            if let Some(state) = app.loop_setup.as_mut() {
-                state.focus_at(field, index);
-            }
         }
         None => {}
     }

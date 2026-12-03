@@ -1784,6 +1784,86 @@ fn test_new_session_dialog_tab_then_paste_in_one_frame_pastes_into_the_branch() 
     assert_eq!(harness.state().app().session.input, "", "not the prompt");
 }
 
+/// A click on a field and the typing after it in one frame: the text lands in
+/// the field the pointer chose, at the caret the pointer chose.
+///
+/// The frame's keys are routed before the frame is drawn, so a caret moved from
+/// a field's own response would arrive *after* the typing beside it and be
+/// undone. `dialogs::prepare` therefore resolves the press against the box the
+/// user clicked, before the router runs - which is what this asserts.
+#[test]
+fn test_new_session_dialog_click_then_type_in_one_frame_types_where_clicked() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        let dialog = codemason_app_core::new_session_dialog::NewSessionDialog {
+            project_id: "p-1".to_string(),
+            project_name: "demo".to_string(),
+            branch: Some(codemason_app_core::input_field::InputField::with_text(
+                "focused_turing",
+            )),
+            name: codemason_app_core::input_field::InputField::with_text("peaceful_bohr"),
+            focus: codemason_app_core::new_session_dialog::Field::Name,
+            error: None,
+        };
+        app.sidebar.new_session = Some(dialog);
+    });
+    harness.run();
+    let name = harness.get_by_label(NAME_LABEL).rect();
+    let branch = harness.get_by_label(BRANCH_LABEL).rect();
+
+    // A press on the branch field, and a character typed after it, in one
+    // frame. Typing goes to the field with the keyboard, so the press has to
+    // have taken it already - and to the caret the press picked.
+    let input = harness.input_mut();
+    input.events.push(egui::Event::PointerButton {
+        pos: over_text(branch, 20.0),
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    input.events.push(egui::Event::Text("z".to_string()));
+    harness.step();
+
+    let dialog = harness
+        .state()
+        .app()
+        .sidebar
+        .new_session
+        .clone()
+        .expect("still open");
+    assert_eq!(
+        dialog.focus,
+        codemason_app_core::new_session_dialog::Field::Branch,
+        "the press took the keyboard in its own frame, before the typing"
+    );
+    assert_eq!(
+        dialog.name.text(),
+        "peaceful_bohr",
+        "the name the press left is untouched"
+    );
+    let branch_text = dialog
+        .branch
+        .as_ref()
+        .map(|b| b.text().to_string())
+        .expect("the branch is drawn");
+    assert!(
+        branch_text.contains('z'),
+        "the character landed in the branch the press chose: {branch_text}"
+    );
+    assert_ne!(
+        branch_text, "focused_turingz",
+        "the character landed at the caret the press picked, not at the end"
+    );
+    assert_eq!(
+        branch_text.chars().count(),
+        "focused_turing".chars().count() + 1,
+        "exactly one character was inserted, so the click moved the caret rather \
+         than replacing anything: {branch_text}"
+    );
+    assert_eq!(harness.state().app().session.input, "", "not the prompt");
+    // The name field's box is untouched by all this.
+    assert_eq!(harness.get_by_label(NAME_LABEL).rect(), name);
+}
+
 /// A paste, then a `Tab`, in one frame: the paste belongs to the field that
 /// had the keyboard when it was typed, and the `Tab` still moves on afterwards.
 #[test]
@@ -2222,5 +2302,72 @@ fn test_provider_dialog_click_puts_the_caret_on_the_clicked_character() {
         endpoint_field.cursor(),
         "https://x".chars().count(),
         "the other field's caret is untouched"
+    );
+}
+
+/// The caret a provider field draws sits where the step holds it, not at the
+/// end of the value.
+///
+/// The dialog used to pass `None` for every field's cursor, and the field reads
+/// `None` as "the caret sits after all the text": a click inside an API key,
+/// endpoint or GitLab field moved the insertion position but left the visible
+/// caret at the end on every frame after it, so the field looked ready to
+/// append while typing would insert elsewhere. `Field` now carries each value's
+/// own `ValueCursor`, and the telemetry transport row carries none because it
+/// is a toggle, not a text field.
+#[test]
+fn test_provider_dialog_draws_each_field_caret_where_the_step_holds_it() {
+    let caret_left = |cursor: usize| {
+        let (_rt, _events, mut harness) = rig(|app| {
+            let mut endpoint =
+                codemason_app_core::input_field::InputField::with_text("https://otlp");
+            endpoint.set_cursor(cursor);
+            app.provider_setup = Some(ProviderSetupStep::TelemetrySetup {
+                endpoint_field: endpoint,
+                protocol: codemason_config::OtelProtocol::Http,
+                interval_field: codemason_app_core::input_field::InputField::with_text("30"),
+                timeout_field: codemason_app_core::input_field::InputField::with_text("10"),
+                port_field: codemason_app_core::input_field::InputField::with_text(""),
+                logs_field: codemason_app_core::input_field::InputField::with_text("info"),
+                active_field: 0,
+                error: None,
+            });
+        });
+        harness.run();
+        let field = harness.get_by_label("OTLP endpoint").rect();
+        // The caret is a `primary`-filled bar one field's text height tall; the
+        // one inside this field's own box is the endpoint's.
+        let caret = harness
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) => Some(rect.rect),
+                _ => None,
+            })
+            .find(|r| {
+                r.width() == codemason_gui::material::text_field::CARET_WIDTH
+                    && field.contains(r.center())
+            })
+            .expect("the active endpoint field draws its caret");
+        caret.left()
+    };
+
+    let at_start = caret_left(0);
+    let at_end = caret_left("https://otlp".chars().count());
+    assert!(
+        at_start < at_end,
+        "the caret follows the step's position rather than sitting at the end: \
+         {at_start} vs {at_end}"
+    );
+
+    // A caret one character in is one character's width past the start, and
+    // strictly short of the end: the field is drawing the position it is given,
+    // not the end of the value.
+    let one_in = caret_left(1);
+    assert!(
+        one_in > at_start && one_in < at_end,
+        "a caret one character in sits between the two ends: {one_in} \
+         ({at_start}..{at_end})"
     );
 }

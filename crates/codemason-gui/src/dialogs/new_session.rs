@@ -112,10 +112,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     } else {
         WORKTREE_HINT
     };
-    // A click on a field says "the caret goes here"; the caret belongs to the
-    // App's field, so it is moved after the dialog is drawn (the field is
-    // borrowed immutably while it draws).
-    let mut press: Option<(Field, usize)> = None;
     material_modal(
         ctx,
         &palette,
@@ -129,7 +125,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     .color(rgb(palette.m3.on_surface_variant)),
             );
             ui.add_space(space::SM);
-            let (_, hit) = outlined_editable_value(
+            // A click on one of these fields moves its caret before this
+            // frame's keys are routed, so the text lands where the pointer
+            // chose (`dialogs::prepare`); the field itself only draws the
+            // value and the caret the App holds.
+            let _ = outlined_editable_value(
                 ui,
                 &palette,
                 NAME_LABEL,
@@ -139,12 +139,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 false,
                 Some(ValueCursor::of(&dialog.name)),
             );
-            if let Some(hit) = hit {
-                press = Some((Field::Name, hit.index));
-            }
             if let Some(branch) = &dialog.branch {
                 ui.add_space(space::SM);
-                let (_, hit) = outlined_editable_value(
+                let _ = outlined_editable_value(
                     ui,
                     &palette,
                     BRANCH_LABEL,
@@ -154,9 +151,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     false,
                     Some(ValueCursor::of(branch)),
                 );
-                if let Some(hit) = hit {
-                    press = Some((Field::Branch, hit.index));
-                }
             }
             if let Some(error) = dialog.error.as_deref() {
                 ui.add_space(space::SM);
@@ -177,10 +171,5 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(ui, &palette, HINT);
         },
     );
-    if let Some((field, index)) = press
-        && let Some(dialog) = app.sidebar.new_session.as_mut()
-    {
-        dialog.focus_at(field, index);
-    }
     true
 }

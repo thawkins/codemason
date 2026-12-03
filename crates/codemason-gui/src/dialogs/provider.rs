@@ -36,7 +36,7 @@ use egui::Id;
 
 use super::{material_actions, material_hint, material_modal, plain, send_key};
 use crate::material::list::list_item;
-use crate::material::text_field::outlined_editable_value;
+use crate::material::text_field::{ValueCursor, outlined_editable_value};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -126,6 +126,9 @@ struct Field {
     label: &'static str,
     value: String,
     active: bool,
+    /// Where the step's caret and selection sit in this field, for a field the
+    /// step edits; `None` for one it does not (the telemetry transport toggle).
+    cursor: Option<ValueCursor>,
 }
 
 /// What the dialog draws for one step.
@@ -296,12 +299,14 @@ fn view(step: &ProviderSetupStep) -> StepView {
                 label: "API key",
                 value: mask_secret(key_field.text()),
                 active: *active_field == 0,
+                cursor: Some(ValueCursor::of(key_field)),
             });
             if provider_id == "generic_openai" || provider_id == "azure_foundry" {
                 view.fields.push(Field {
                     label: "Endpoint URL (optional)",
                     value: endpoint_field.text().to_string(),
                     active: *active_field == 1,
+                    cursor: Some(ValueCursor::of(endpoint_field)),
                 });
                 view.hint = "Tab switch fields  Enter confirm  Esc cancel";
             }
@@ -347,7 +352,9 @@ fn view(step: &ProviderSetupStep) -> StepView {
         }
         ProviderSetupStep::GitLabSetup {
             url_input,
+            url_cursor,
             token_input,
+            token_cursor,
             active_field,
             error,
             ..
@@ -360,11 +367,19 @@ fn view(step: &ProviderSetupStep) -> StepView {
                 label: "Instance URL",
                 value: url_input.clone(),
                 active: *active_field == 0,
+                cursor: Some(ValueCursor {
+                    cursor: *url_cursor,
+                    selection: None,
+                }),
             });
             view.fields.push(Field {
                 label: "Personal access token",
                 value: mask_secret(token_input),
                 active: *active_field == 1,
+                cursor: Some(ValueCursor {
+                    cursor: *token_cursor,
+                    selection: None,
+                }),
             });
             view.error = error.clone();
             view
@@ -395,20 +410,41 @@ fn view(step: &ProviderSetupStep) -> StepView {
                 OtelProtocol::Grpc => "gRPC",
             };
             let rows = [
-                ("OTLP endpoint", endpoint_field.text().to_string()),
-                ("Transport protocol", protocol.to_string()),
-                ("Export interval (s)", interval_field.text().to_string()),
-                ("Export timeout (s)", timeout_field.text().to_string()),
-                ("Prometheus port", port_field.text().to_string()),
-                ("Logs level", logs_field.text().to_string()),
+                (
+                    "OTLP endpoint",
+                    endpoint_field.text().to_string(),
+                    Some(endpoint_field),
+                ),
+                ("Transport protocol", protocol.to_string(), None),
+                (
+                    "Export interval (s)",
+                    interval_field.text().to_string(),
+                    Some(interval_field),
+                ),
+                (
+                    "Export timeout (s)",
+                    timeout_field.text().to_string(),
+                    Some(timeout_field),
+                ),
+                (
+                    "Prometheus port",
+                    port_field.text().to_string(),
+                    Some(port_field),
+                ),
+                (
+                    "Logs level",
+                    logs_field.text().to_string(),
+                    Some(logs_field),
+                ),
             ];
             view.fields = rows
                 .into_iter()
                 .zip(0u8..)
-                .map(|((label, value), i)| Field {
+                .map(|((label, value, field), i)| Field {
                     label,
                     value,
                     active: *active_field == i,
+                    cursor: field.map(ValueCursor::of),
                 })
                 .collect();
             view.error = error.clone();
@@ -509,9 +545,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     let view = view(step);
     let palette = palette_for(app, ctx);
     let mut picked = None;
-    // A click on a text field says "the caret goes here"; the caret belongs to
-    // the App's step, so it is moved after the modal is drawn.
-    let mut press: Option<(u8, usize)> = None;
     let highlight = view.choice.as_ref().map(|c| c.selected);
     let moved = ctx.data_mut(|d| {
         let last = d.get_temp::<Option<usize>>(last_highlight_id()).flatten();
@@ -557,11 +590,15 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             let error_field = view.fields.iter().position(|f| f.active).unwrap_or(0);
             for (i, field) in view.fields.iter().enumerate() {
                 let error = view.error.as_deref().filter(|_| i == error_field);
-                // A click on a text field says "the caret goes here"; the caret
-                // belongs to the App's step, so it moves after the modal. The
-                // telemetry step's transport row is a toggle, and
-                // `provider_setup_set_caret` ignores it.
-                let (_, hit) = outlined_editable_value(
+                // The caret is the step's, not the field's: `field.cursor` is
+                // where the step says it sits, so a click that moved the
+                // insertion position draws the caret there rather than at the
+                // end of the value. The telemetry step's transport row is a
+                // toggle with no caret of its own. A click on one of these
+                // fields moves that caret before this frame's keys are routed
+                // (`dialogs::prepare`), which is what makes typing and a paste
+                // in the click's own frame land where the pointer chose.
+                let _ = outlined_editable_value(
                     ui,
                     &palette,
                     field.label,
@@ -569,11 +606,8 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     field.active,
                     error,
                     error.is_some(),
-                    None,
+                    field.cursor,
                 );
-                if let (Some(hit), Ok(index)) = (hit, u8::try_from(i)) {
-                    press = Some((index, hit.index));
-                }
                 ui.add_space(space::LG);
             }
             if view.fields.is_empty()
@@ -587,11 +621,35 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             material_actions(ui, &palette, &view.buttons, true);
         },
     );
-    if let Some((field, index)) = press {
-        app.provider_setup_set_caret(field, index);
-    }
     if let Some(index) = picked {
         set_selected(app, index);
     }
     true
+}
+
+/// The step's field index for `label`, when the step edits a value under it.
+///
+/// A press reports the accessible name of the field it hit, so this maps that
+/// name back to the number [`App::provider_setup_set_caret`] takes. A label the
+/// step does not draw, and the telemetry step's transport row (a toggle, not a
+/// text field), name no index and move no caret.
+///
+/// # Arguments
+///
+/// * `app` - the App whose current step decides which fields exist.
+/// * `label` - the accessible name of the field a press landed on.
+///
+/// # Returns
+///
+/// The field's index within its step, or `None`.
+#[must_use]
+pub fn caret_field_for_label(app: &App, label: &str) -> Option<u8> {
+    let step = app.provider_setup.as_ref()?;
+    // The rows carry the caret their step keeps, so a value with no caret (the
+    // protocol toggle) also names no field to move.
+    view(step)
+        .fields
+        .iter()
+        .position(|f| f.label == label && f.cursor.is_some())
+        .and_then(|i| u8::try_from(i).ok())
 }

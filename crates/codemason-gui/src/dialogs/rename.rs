@@ -85,10 +85,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     };
     let title = rename_title();
     let current = dialog.current.clone();
-    // A click on the field says "the caret goes here"; the caret belongs to the
-    // App's field, so it is moved after the dialog is drawn (the field is
-    // borrowed immutably while it draws).
-    let mut press: Option<usize> = None;
     material_modal(
         ctx,
         &palette,
@@ -101,7 +97,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             } else {
                 format!("Currently: {current}")
             };
-            let (_, hit) = outlined_editable_value(
+            // A click on this field moves its caret before this frame's keys
+            // are routed, so the text lands where the pointer chose
+            // (`dialogs::prepare`); the field draws the caret the App holds.
+            let _ = outlined_editable_value(
                 ui,
                 &palette,
                 NAME_LABEL,
@@ -111,9 +110,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 dialog.error.is_some(),
                 Some(ValueCursor::of(&dialog.name)),
             );
-            if let Some(hit) = hit {
-                press = Some(hit.index);
-            }
             if let Some(error) = dialog.error.as_deref() {
                 ui.add_space(space::SM);
                 ui.label(
@@ -133,10 +129,5 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(ui, &palette, HINT);
         },
     );
-    if let Some(index) = press
-        && let Some(dialog) = app.sidebar.rename.as_mut()
-    {
-        dialog.set_caret(index);
-    }
     true
 }

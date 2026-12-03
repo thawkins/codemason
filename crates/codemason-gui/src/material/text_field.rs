@@ -275,14 +275,137 @@ impl ValueCursor {
 /// Where a press on an [`outlined_editable_value`] landed.
 ///
 /// The field does not edit its own text, so it cannot move a caret itself: it
-/// reports the character a click hit and the caller moves the caret of the
+/// reports the character a press hit and the caller moves the caret of the
 /// field it edits (an `InputField`, or a plain `String` plus an index).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// Presses are reported by [`value_presses`], before the frame's keys are
+/// routed, rather than from the field's own response: the keys are routed
+/// before the frame is drawn, so a press reported at draw time would arrive
+/// after the typing or paste beside it in the same frame and be undone by the
+/// caret move.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ValuePress {
+    /// The accessible name of the field the press hit, which is how the caller
+    /// finds the value it edits.
+    pub label: String,
     /// The character the press landed on, in characters from the start of the
     /// value: `0` before the first character and the value's character count
     /// past the last.
     pub index: usize,
+}
+
+/// What one editable value looked like where it was last drawn.
+///
+/// A press is resolved against this rather than against the field being drawn,
+/// because the frame's keys are routed *before* the frame is drawn
+/// ([`crate::dialogs::prepare`] runs first): a click and the typing or paste
+/// that follows it in one frame would otherwise reach the old field, or the old
+/// caret, and then be undone by the caret move. The geometry is what the user
+/// clicked - last frame's - which is also the box they saw.
+#[derive(Debug, Clone)]
+struct ValueGeometry {
+    /// The field's label, which names the value the caller edits.
+    label: String,
+    /// The box a press has to land in.
+    rect: Rect,
+    /// Where a caret sits before each character and after the last, in
+    /// absolute x: the nearest one to a press is the character it hit.
+    caret_xs: Vec<f32>,
+}
+
+/// The id [`ValueGeometry`] is stored under.
+fn geometry_id() -> Id {
+    Id::unique("material_value_field_geometry")
+}
+
+/// Forget the editable values drawn last frame.
+///
+/// [`crate::dialogs::show`] calls this once per frame, before any dialog draws,
+/// so the record holds exactly the frame before: [`value_presses`] reads it
+/// while routing that frame's keys, and the draw that follows replaces it.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub fn begin_value_frame(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<Vec<ValueGeometry>>(geometry_id()));
+}
+
+/// Record where an editable value was drawn, for the next frame's presses.
+fn record_geometry(ui: &egui::Ui, label: &str, rect: Rect, caret_xs: Vec<f32>) {
+    ui.ctx().data_mut(|d| {
+        let mut drawn = d
+            .get_temp::<Vec<ValueGeometry>>(geometry_id())
+            .unwrap_or_default();
+        drawn.push(ValueGeometry {
+            label: label.to_owned(),
+            rect,
+            caret_xs,
+        });
+        d.insert_temp(geometry_id(), drawn);
+    });
+}
+
+/// The character each primary press this frame landed on, in the order the
+/// presses arrived.
+///
+/// A press on no editable value reports nothing, so a click on a dialog's
+/// buttons, padding or a choice field moves no caret. The returned label names
+/// the field the press hit; the caller maps it to the value it edits.
+///
+/// This must be read *before* the frame's keys are routed, which is the whole
+/// point of it: a click and the typing or paste that follows it in one frame
+/// arrive together, and only the pointer's own place among the frame's events
+/// makes the text land in the field the pointer chose, at the caret it chose.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before the router reads input.
+///
+/// # Returns
+///
+/// One [`ValuePress`] per press that landed on an editable value.
+#[must_use]
+pub fn value_presses(ctx: &egui::Context) -> Vec<ValuePress> {
+    let positions: Vec<egui::Pos2> = ctx.input(|input| {
+        input
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } => Some(*pos),
+                _ => None,
+            })
+            .collect()
+    });
+    if positions.is_empty() {
+        return Vec::new();
+    }
+    let drawn = ctx
+        .data(|d| d.get_temp::<Vec<ValueGeometry>>(geometry_id()))
+        .unwrap_or_default();
+    positions
+        .into_iter()
+        .filter_map(|pos| {
+            let field = drawn.iter().rev().find(|f| f.rect.contains(pos))?;
+            // The caret stop nearest the press is the character it hit, the way
+            // a single-line editor reads a click.
+            let index = field
+                .caret_xs
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| (*a - pos.x).abs().total_cmp(&(*b - pos.x).abs()))
+                .map_or(0, |(i, _)| i);
+            Some(ValuePress {
+                label: field.label.clone(),
+                index,
+            })
+        })
+        .collect()
 }
 
 /// Draw a read-only outlined field showing `value`: the look of
@@ -315,22 +438,27 @@ pub fn outlined_value(
     error: bool,
     cursor: Option<ValueCursor>,
 ) -> Response {
-    field_value(ui, palette, label, value, active, supporting, error, cursor).0
+    field_value(
+        ui, palette, label, value, active, supporting, error, cursor, false,
+    )
 }
 
-/// [`outlined_value`] that also reports where a click on it landed, so the
-/// caller can move the caret of the field it edits to that character.
+/// [`outlined_value`] for a value the App edits, so a click on it can move that
+/// value's caret to the character it hit.
 ///
 /// The field takes clicks but not keyboard focus, so it never steals the
 /// keyboard from the prompt behind it; it moves no caret itself, because the
 /// caret belongs to the value's owner (the App's `InputField`, or a plain
-/// `String` with its own index).
+/// `String` with its own index). Instead it records where it was drawn, and
+/// [`value_presses`] - which the caller runs before the frame's keys are
+/// routed - reports the character each press landed on.
 ///
 /// # Arguments
 ///
 /// * `ui` - the ui to draw in; the field fills its available width.
 /// * `palette` - the colours.
-/// * `label` - the field's label, also its accessible name.
+/// * `label` - the field's label, also its accessible name and the name a press
+///   reports.
 /// * `value` - the text shown, as given (mask secrets before); masking that
 ///   keeps the character count (see `codemason_types::sanitize::mask_edges`)
 ///   makes [`ValuePress::index`] a position in the unmasked value too.
@@ -342,8 +470,7 @@ pub fn outlined_value(
 ///
 /// # Returns
 ///
-/// The field's response and, while a primary press is held on it, the
-/// character the press landed on.
+/// The field's response, labelled `label` with `value` as its value.
 pub fn outlined_editable_value(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -353,15 +480,18 @@ pub fn outlined_editable_value(
     supporting: Option<&str>,
     error: bool,
     cursor: Option<ValueCursor>,
-) -> (Response, Option<ValuePress>) {
-    let (response, press) =
-        field_value(ui, palette, label, value, active, supporting, error, cursor);
-    // Only an editable value says "the caret goes here": a field nothing edits
-    // keeps the plain arrow, so it never looks editable.
-    (response.on_hover_cursor(egui::CursorIcon::Text), press)
+) -> Response {
+    field_value(
+        ui, palette, label, value, active, supporting, error, cursor, true,
+    )
+    .on_hover_cursor(egui::CursorIcon::Text)
 }
 
-/// Draw the read-only field, reporting where a press landed.
+/// Draw the read-only field.
+///
+/// `editable` says the caller edits this value, so the field records where it
+/// sits for [`value_presses`] (and says "the caret goes here"). A field nothing
+/// edits records nothing: a press on it moves no caret.
 fn field_value(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -371,7 +501,8 @@ fn field_value(
     supporting: Option<&str>,
     error: bool,
     cursor: Option<ValueCursor>,
-) -> (Response, Option<ValuePress>) {
+    editable: bool,
+) -> Response {
     let width = ui.available_width();
     // A click anywhere on the field reaches the value's owner; it does not take
     // keyboard focus, so the prompt behind the dialog keeps the keyboard and
@@ -393,6 +524,8 @@ fn field_value(
         let pos = egui::pos2(input.left(), rect.center().y - text.size().y / 2.0);
         (text, pos, colour)
     });
+    let chars = value.chars().count();
+    let caret_chars = cursor.map_or(chars, |c| c.cursor).min(chars);
     let mut caret_x = 0.0;
     if let Some((text, pos, colour)) = &laid_out {
         let clip = input.expand2(Vec2::new(0.0, 4.0));
@@ -409,8 +542,9 @@ fn field_value(
             .galley(*pos, text.clone(), *colour);
         // The caret follows the caller's position, not the end of the text: a
         // selected title, or a caret moved left, is drawn where typing lands.
-        let chars = cursor.map_or_else(|| value.chars().count(), |c| c.cursor);
-        caret_x = text.pos_from_cursor(egui::text::CCursor::new(chars)).left();
+        caret_x = text
+            .pos_from_cursor(egui::text::CCursor::new(caret_chars))
+            .left();
     }
     if active {
         // Typing reaches this field through the key router, so it has no
@@ -428,25 +562,24 @@ fn field_value(
         supporting,
     };
     decorate(ui, palette, rect, border_slot, &look);
-    // A press anywhere on the field puts the value's caret on the character it
-    // hit, the way a click on an `egui::TextEdit` does. The field holds no
-    // caret itself - the value belongs to its owner - so it reports the hit and
-    // the caller moves the caret it owns. The galley's own offset decides, so
-    // the caret lands on the character under the pointer rather than near it.
-    let press = if response.is_pointer_button_down_on() {
-        response.interact_pointer_pos().map(|click| ValuePress {
-            index: laid_out.as_ref().map_or(0, |(text, pos, _)| {
-                let offset = click - *pos;
-                text.cursor_from_pos(egui::vec2(offset.x, offset.y))
-                    .index
-                    .0
-                    .min(value.chars().count())
-            }),
-        })
-    } else {
-        None
-    };
-    (response, press)
+    // Where this value sits, for this frame's presses: the keys are routed
+    // before the frame is drawn, so [`value_presses`] resolved them against the
+    // box recorded last frame - the box the user actually clicked. Recording it
+    // here is what makes the next frame's press land on the right character.
+    //
+    // A press-and-release in one frame needs no special case: the geometry is a
+    // rect and a caret-stop list, so a press reported by `Event::PointerButton`
+    // is resolved whatever egui decided to call the interaction afterwards.
+    if editable {
+        let mut caret_xs = Vec::with_capacity(chars + 1);
+        for at in 0..=chars {
+            caret_xs.push(laid_out.as_ref().map_or(0.0, |(text, pos, _)| {
+                text.pos_from_cursor(egui::text::CCursor::new(at)).left() + pos.x
+            }));
+        }
+        record_geometry(ui, label, rect, caret_xs);
+    }
+    response
 }
 
 /// The rect of the characters `start..end` of `galley`, drawn at `pos` and kept

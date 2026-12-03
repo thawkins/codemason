@@ -125,9 +125,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     };
     let title = properties_title(&dialog.project_name);
     let mut picked: Option<usize> = None;
-    // A click on the description says "the caret goes here"; the caret belongs
-    // to the App's field, so it is moved after the dialog is drawn.
-    let mut press: Option<usize> = None;
     material_modal(
         ctx,
         &palette,
@@ -161,7 +158,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     selection: None,
                 });
                 if typed {
-                    let (_, hit) = outlined_editable_value(
+                    // A click on the description moves its caret before this
+                    // frame's keys are routed (`dialogs::prepare`); the field
+                    // draws the caret the App holds.
+                    let _ = outlined_editable_value(
                         ui,
                         &palette,
                         label,
@@ -171,9 +171,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                         false,
                         cursor,
                     );
-                    if let Some(hit) = hit {
-                        press = Some(hit.index);
-                    }
                 } else {
                     outlined_value(
                         ui,
@@ -243,11 +240,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             );
         },
     );
-    if let Some(index) = press
-        && let Some(dialog) = app.sidebar.properties.as_mut()
-    {
-        dialog.set_caret(index);
-    }
     if let Some(i) = picked
         && let Some(dialog) = app.sidebar.properties.as_mut()
     {
