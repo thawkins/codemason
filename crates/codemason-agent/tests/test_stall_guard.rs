@@ -65,7 +65,6 @@ fn test_stall_guard_final_answers_are_not_stalls() {
         true,
         "Fixed. Next: run cargo test and paste the output."
     ));
-    assert!(!is_stalled_turn(stop, true, ""));
 }
 
 #[test]
@@ -82,9 +81,33 @@ fn test_stall_guard_truncated_reply_after_tool_work_is_stall() {
     let text = "The suite is green and the remaining work is to";
     assert!(is_stalled_turn(Some(&FinishReason::Truncation), true, text));
     assert!(is_stalled_turn(Some(&FinishReason::Length), true, text));
-    assert!(!is_stalled_turn(
+    assert!(is_stalled_turn(
         Some(&FinishReason::Truncation),
         true,
         "   "
     ));
+}
+
+#[test]
+fn test_stall_guard_empty_reply_after_tool_work_is_stall() {
+    // Seen in the GUI: a tool call completed, then the model sent no text
+    // and no tool call (a reasoning-only or blank reply), and the turn ended
+    // as if the task were done. Nothing was delivered, so it is a stall.
+    assert!(is_stalled_turn(Some(&FinishReason::Stop), true, ""));
+    assert!(is_stalled_turn(Some(&FinishReason::Stop), true, " \n "));
+    assert!(is_stalled_turn(None, true, ""));
+}
+
+#[test]
+fn test_stall_guard_empty_reply_is_not_stall_when_cancelled_or_filtered() {
+    // The user stopped the turn, or the provider blocked the reply:
+    // nudging would override the user or repeat the blocked request.
+    assert!(!is_stalled_turn(Some(&FinishReason::Cancelled), true, ""));
+    assert!(!is_stalled_turn(
+        Some(&FinishReason::ContentFilter),
+        true,
+        ""
+    ));
+    // No tool work yet: an empty first reply is not a mid-task stall.
+    assert!(!is_stalled_turn(Some(&FinishReason::Stop), false, ""));
 }

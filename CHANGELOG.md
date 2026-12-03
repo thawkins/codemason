@@ -56,6 +56,15 @@
 
 ### Fixed
 
+- Fixed: a turn could still stop mid-task and show Ready until the user typed
+  "continue". After a tool call completed, the model sometimes replied with no
+  text and no tool call (often a reasoning-only reply), and the stall guard
+  skipped empty replies by design, so the loop took the silence as the final
+  answer. `session::stall_guard::is_stalled_turn` now treats an empty reply
+  after tool work as a stall (unless the turn was cancelled or the provider
+  filtered the reply), so the loop sends its continue nudge, still at most
+  twice per turn. Seen twice on 2026-12-03 in GUI sessions whose last saved
+  part was a completed `Edit` call.
 - Fixed: Auto-fix wake-up prompts are sent verbatim. They quote reviewer
   comments and CI logs written outside the project, and went through the
   typed-input path, so an `@/path` or `@https://...` in a comment read that

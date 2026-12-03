@@ -41,6 +41,9 @@ use futures::stream;
 enum ScriptedReply {
     /// Text-only response ending with `Finish { Stop }`.
     TextOnly(&'static str),
+    /// No text and no tool call, just `Finish { Stop }`: the model went
+    /// silent (seen after tool work, often a reasoning-only reply).
+    Empty,
     /// A named tool call with fixed arguments, followed by `Finish { ToolUse }`.
     ToolCall { name: &'static str, args: String },
     /// The provider fails the request outright.
@@ -103,6 +106,12 @@ impl LlmClient for ScriptedClient {
 
         match reply {
             ScriptedReply::Error(message) => Err(anyhow::anyhow!("{message}")),
+            ScriptedReply::Empty => {
+                let events: [StreamEvent; 1] = [StreamEvent::Finish {
+                    reason: LlmFinishReason::Stop,
+                }];
+                Ok(Box::pin(stream::iter(events)))
+            }
             ScriptedReply::TextOnly(text) => {
                 let events: [StreamEvent; 3] = [
                     StreamEvent::TextDelta {
@@ -198,9 +207,14 @@ impl LlmClient for ScriptedClient {
                 // would spin the tool phase, so the script closes with a plain
                 // text step once the cut-off call has been dispatched.
                 if self.call_count.load(Ordering::SeqCst) > 1 {
-                    let events: [StreamEvent; 1] = [StreamEvent::Finish {
-                        reason: LlmFinishReason::Stop,
-                    }];
+                    let events: [StreamEvent; 2] = [
+                        StreamEvent::TextDelta {
+                            text: "done".to_string(),
+                        },
+                        StreamEvent::Finish {
+                            reason: LlmFinishReason::Stop,
+                        },
+                    ];
                     return Ok(Box::pin(stream::iter(events)));
                 }
                 let events: [StreamEvent; 4] = [
@@ -526,6 +540,56 @@ async fn test_tool_step_then_text_step_runs_two_requests() -> Result<()> {
         seen.message_end_stop,
         "run must end with MessageEnd{{Stop}}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_empty_reply_after_tool_step_is_nudged_to_continue() -> Result<()> {
+    // The GUI stall: a tool call completed, then the model replied with no
+    // text and no tool call, and the turn ended as if the task were done.
+    // The loop must feed the stall nudge and run another step instead.
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, captured, _dir) = make_processor(
+        event_bus.clone(),
+        vec![
+            ScriptedReply::ToolCall {
+                name: "think",
+                args: r#"{"thought": "reason about it"}"#.to_string(),
+            },
+            ScriptedReply::Empty,
+            ScriptedReply::TextOnly("finished after nudge"),
+        ],
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    let reply = processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("multi-step run should succeed");
+
+    let requests = captured.lock().expect("captured lock").clone();
+    assert_eq!(
+        requests.len(),
+        3,
+        "tool step, empty step, then the nudged step"
+    );
+    let nudge = codemason_agent::session::stall_guard::STALL_NUDGE;
+    assert!(
+        requests[2].messages.iter().any(|m| m.role == "user"
+            && matches!(&m.content, codemason_agent::llm::ChatContent::Text(t) if t.starts_with(nudge))),
+        "the third request must carry the stall nudge: {:?}",
+        requests[2].messages
+    );
+    assert_eq!(reply.text_content(), "finished after nudge");
     Ok(())
 }
 
