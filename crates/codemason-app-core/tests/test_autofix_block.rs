@@ -105,6 +105,49 @@ fn test_autofix_prompt_is_sanitised_before_it_is_split() {
 }
 
 #[test]
+fn test_autofix_multiline_headline_is_not_a_wake_up() {
+    // The prompt's headline is ONE line. A text whose "headline" carries a
+    // newline is not it: `Auto-fix: explain this\ncontinuation\n\nbody` must
+    // stay `Plain`, because a collapsed row truncates its headline at the row's
+    // edge and the continuation would be hidden there instead of shown.
+    for text in [
+        "Auto-fix: explain this\ncontinuation\n\nbody",
+        // A forge title with a line break in it reaches the same path.
+        "Auto-fix: CI failed on PR \"Fix the\nflaky test\".\n\njob failed",
+    ] {
+        assert_eq!(split_autofix_prompt(text), None, "{text:?}");
+        let msg = Message::user_text("s1", text);
+        let got = blocks(&msg);
+        let [TranscriptBlock::Plain(plain)] = got.as_slice() else {
+            panic!("Plain, got {got:?}");
+        };
+        assert_eq!(plain, text);
+    }
+}
+
+#[test]
+fn test_autofix_split_preserves_whitespace_so_plain_text_rebuilds_the_prompt() {
+    // The slices are returned verbatim: trimming is only the emptiness test.
+    // Trailing spaces on the headline and the prompt's final newline survive,
+    // so `plain_text` - which joins the halves with a blank line - writes the
+    // original prompt back and copying a wake-up loses nothing.
+    let text = "Auto-fix: CI failed.  \n\ndetails\n";
+    let Some((headline, details)) = split_autofix_prompt(text) else {
+        panic!("splits: {text:?}");
+    };
+    assert_eq!(headline, "Auto-fix: CI failed.  ");
+    assert_eq!(details, "details\n");
+    assert_eq!(format!("{headline}\n\n{details}"), text);
+
+    let msg = Message::user_text("s1", text);
+    let got = blocks(&msg);
+    let Some(block) = got.first() else {
+        panic!("the wake-up becomes a block");
+    };
+    assert_eq!(block.plain_text(), text);
+}
+
+#[test]
 fn test_autofix_assistant_text_is_markdown_even_with_the_prefix() {
     // Only a user turn is a wake-up: the assistant saying the same words is
     // ordinary Markdown.

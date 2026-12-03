@@ -2305,18 +2305,23 @@ list or quote stays in its Markdown; an unclosed fence runs to the end), the
 user's text as typed (`Plain`), tool calls and agent notices as the styled
 lines `message_lines::part_lines` renders for them, reasoning (`Thinking`) and
 images. Every block's text passes through `sanitize_terminal`. A user text
-starting `Auto-fix: ` (`AUTOFIX_PROMPT_PREFIX`) with a non-empty remainder
-after its first blank line is instead one `Autofix` block
-(`split_autofix_prompt` splits it): that is the wake-up prompt the Auto-fix
-watcher sends the session, and the GUI draws it as one click-only row holding
-the prompt's first line, cut at the row's edge, with a `ChevronRight` /
-`ChevronDown` chevron at the row's end; opening it shows the rest of the prompt
-- the quoted details and the ask - as plain wrapped text. The row starts
-collapsed (wake-ups arrive repeatedly and the transcript has to stay
-scannable), its AccessKit name is the whole headline even when the drawn text
-is truncated, its `expanded` state is published, and the global "collapse all
-expanded blocks" control closes it like any other disclosure. Its `plain_text`
-is still the whole prompt, so copying it loses nothing. The GUI draws
+starting `Auto-fix: ` (`AUTOFIX_PROMPT_PREFIX`) whose first line is a single
+line and which has a non-empty remainder after its first blank line is instead
+one `Autofix` block (`split_autofix_prompt` splits it): that is the wake-up
+prompt the Auto-fix watcher sends the session, and the GUI draws it as one
+click-only row holding the prompt's first line, cut at the row's edge, with a
+`ChevronRight` / `ChevronDown` chevron at the row's end; opening it shows the
+rest of the prompt - the quoted details and the ask - as plain wrapped text. A
+headline carrying a newline is not the prompt's single-line headline, so such a
+text (a user's own message, or a prompt quoting a forge title with a line break
+in it) stays `Plain` and fully visible rather than hiding its continuation in a
+truncated header. The row starts collapsed (wake-ups arrive repeatedly and the
+transcript has to stay scannable), its AccessKit name is the whole headline even
+when the drawn text is truncated, its `expanded` state is published, and the
+global "collapse all expanded blocks" control closes it like any other
+disclosure. Its `plain_text` is still the whole prompt, so copying it loses
+nothing: the split returns both halves verbatim, whitespace included, so
+`headline + "\n\n" + details` writes the prompt back. The GUI draws
 Markdown with `egui_commonmark` 0.26 (headings, lists, tables, block quotes,
 links that open in the browser), a user turn as a raised card with a `You`
 chip, a compaction summary as a card with a `Compaction` chip, and an

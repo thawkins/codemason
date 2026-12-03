@@ -6,14 +6,20 @@
 
 - Changed: an **Auto-fix wake-up** arrives in the transcript as one collapsed
   row instead of a whole paragraph of prompt text. A user text starting
-  `Auto-fix: ` with a non-empty remainder after its first blank line is split by
+  `Auto-fix: ` whose first line is a single line and which has a non-empty
+  remainder after its first blank line is split by
   `message_blocks::split_autofix_prompt` into a new `TranscriptBlock::Autofix`
-  (`headline`, `details`); the GUI draws it as a click-only row holding the
-  first line, cut at the row's edge, with a disclosure chevron at the row's end,
-  and opening it shows the quoted details and the ask as plain wrapped text. The
+  (`headline`, `details`); a headline carrying a newline is not the prompt's
+  single-line headline, so such a text (a user's own message, or a prompt
+  quoting a forge title with a line break in it) stays `Plain` and fully visible
+  rather than hiding its continuation in a truncated header. The GUI draws the
+  block as a click-only row holding the first line, cut at the row's edge, with
+  a disclosure chevron at the row's end, and opening it shows the quoted details
+  and the ask as plain wrapped text. The
   row starts collapsed, its AccessKit name is the whole headline even when the
   drawn text is truncated, it publishes its `expanded` state, and the global
-  collapse closes it; `plain_text` is still the whole prompt, so copying it loses
+  collapse closes it; the split returns both halves verbatim, whitespace
+  included, so `plain_text` is still the whole prompt and copying it loses
   nothing. The block is decided in `codemason-app-core`, not in the renderer, so
   every frontend sees the same meaning.
 

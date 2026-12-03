@@ -81,9 +81,12 @@ pub enum TranscriptBlock {
     /// transcript has to stay scannable, while one click reveals the whole
     /// prompt.
     Autofix {
-        /// The prompt's first line: what happened, on which request.
+        /// The prompt's first line: what happened, on which request. One line
+        /// by construction ([`split_autofix_prompt`] rejects a headline
+        /// carrying a newline), so a renderer may truncate it at the row's edge
+        /// without hiding a continuation.
         headline: String,
-        /// The rest of the prompt: the quoted details and the ask.
+        /// The rest of the prompt: the quoted details and the ask, verbatim.
         details: String,
     },
     /// An agent notice, as styled lines.
@@ -426,8 +429,9 @@ pub fn split_code_blocks(markdown: &str) -> Vec<TranscriptBlock> {
 /// line starting [`AUTOFIX_PROMPT_PREFIX`] naming what happened and on which
 /// request, a blank line, then the quoted details and the ask. A text that
 /// starts with the prefix but has no blank line after its first line is an
-/// ordinary user message that merely begins the same way, and a text without
-/// the prefix is never a wake-up.
+/// ordinary user message that merely begins the same way, a headline carrying a
+/// newline is not the prompt's single-line headline, and a text without the
+/// prefix is never a wake-up.
 ///
 /// # Arguments
 ///
@@ -438,12 +442,20 @@ pub fn split_code_blocks(markdown: &str) -> Vec<TranscriptBlock> {
 /// `Some((headline, details))` for a wake-up prompt; `None` otherwise. The
 /// headline is the prompt's whole first line, prefix included, so a frontend
 /// drawing it names what happened rather than orphaning the feature that woke
-/// the session; `details` is everything after the blank line. Both keep their
-/// text verbatim apart from trailing newlines, so `headline + "\n\n" + details`
-/// is the original prompt.
+/// the session; `details` is everything after the blank line. Both are returned
+/// verbatim, whitespace included, so `headline + "\n\n" + details` writes the
+/// original prompt back and `plain_text` loses nothing.
 #[must_use]
 pub fn split_autofix_prompt(text: &str) -> Option<(&str, &str)> {
     let (headline, details) = text.split_once("\n\n")?;
+    // The prompt's first line is ONE line. A headline carrying a newline is
+    // some other text that merely opens the same way - a user's own message,
+    // or a forge title with a line break in it - and splitting it would hide
+    // its continuation inside a header truncated at the row's edge. Keep such
+    // a text `Plain`, fully visible.
+    if headline.contains('\n') {
+        return None;
+    }
     if headline
         .strip_prefix(AUTOFIX_PROMPT_PREFIX)?
         .trim()
@@ -451,11 +463,12 @@ pub fn split_autofix_prompt(text: &str) -> Option<(&str, &str)> {
     {
         return None;
     }
-    let details = details.trim_end_matches('\n');
+    // Trimming is only the emptiness test: the slices go back as they came, so
+    // a prompt's own trailing spaces and final newline survive the split.
     if details.trim().is_empty() {
         return None;
     }
-    Some((headline.trim_end(), details))
+    Some((headline, details))
 }
 
 /// The block of one part, or `None` for an empty text part.
