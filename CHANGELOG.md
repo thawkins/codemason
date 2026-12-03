@@ -115,6 +115,14 @@
 
 ### Changed
 
+- Changed: `AGENTS.md` forbids polling a pull request. Its **GitHub Access**
+  section now says not to monitor a GitHub pull request with `gh pr` or any
+  equivalent polling loop, and to enable **Auto-fix** on the request instead
+  (`autofix_add`, or the session menu's Auto-fix entry), because Auto-fix
+  watches the request itself and wakes the session when CI fails, the branch
+  conflicts or a reviewer comments. A polling loop burns turns re-reading a
+  state that nothing is waiting on, and it can miss the change it is looking
+  for between two polls.
 - Changed: an **Auto-fix wake-up** arrives in the transcript as one collapsed
   row instead of a whole paragraph of prompt text. A user text starting
   `Auto-fix: ` whose first line is a single line and which has a non-empty

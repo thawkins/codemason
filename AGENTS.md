@@ -206,6 +206,7 @@ If yes, send.
 - **CRITICAL — NEVER push without explicit instruction**: Do not push changes to remote unless the user explicitly says words like "push to remote", "push to github", "push these changes", or "commit and push". This is a strict, non-negotiable rule. Even if you have modified files and the user says "looks good" or "that works", you still MUST NOT push until the user gives an explicit push command.
 - Do not tag releases unless specifically told to.
 - DO NOT use "git checkout" to rewind files, this ALWAYS results in lost work.
+- **Do not poll pull requests.** Do not use `gh pr` (or any equivalent polling loop) to monitor a GitHub pull request. Enable Auto-fix on the PR instead (`autofix_add`, or the session menu's Auto-fix entry): it watches the request and wakes this session when CI fails, the branch conflicts or a reviewer comments.
 
 ## Changelog Management
 
