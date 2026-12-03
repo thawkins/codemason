@@ -1912,3 +1912,89 @@ async fn test_autofix_watcher_automerge_gitlab_removes_the_source_branch() {
         .await;
     assert_eq!(kinds(&watcher.tick().await), ["ready", "merged"]);
 }
+
+#[tokio::test]
+async fn test_autofix_watcher_automerge_turned_on_after_ready_still_merges() {
+    // The ready notice was published while Auto-merge was off; turning it on
+    // afterwards must still merge that commit, not wait for another one.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    github_merge_endpoints(&server, 200, 1).await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    assert_eq!(kinds(&watcher.tick().await), ["merged"]);
+    assert!(
+        watcher.tick().await.is_empty(),
+        "one merge attempt per commit"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_automerge_turned_off_mid_merge_is_cancelled() {
+    // Auto-merge is turned off while the watcher reads the repository's merge
+    // settings: the merge call must not be made.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let watcher = Arc::new(github_watcher(&storage, &server));
+    GithubPoll::default().mount(&server).await;
+    github_merge_endpoints(&server, 200, 0).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "allow_squash_merge": true }))
+                .set_delay(std::time::Duration::from_millis(300)),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let ticking = Arc::clone(&watcher);
+    let tick = tokio::spawn(async move { ticking.tick().await });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(storage.set_session_automerge("s", false).expect("off"));
+    let events = tick.await.expect("tick");
+    assert_eq!(kinds(&events), ["ready"], "no merge, and no failure notice");
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_automerge_gitlab_keeps_a_fork_branch() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+    get(
+        &server,
+        &format!("{project}/merge_requests/7"),
+        json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": SHA_A,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "source_project_id": 9, "target_project_id": 3,
+            "detailed_merge_status": "mergeable", "draft": false,
+            "head_pipeline": { "id": 90, "status": "success", "sha": SHA_A }
+        }),
+    )
+    .await;
+    get(&server, "/api/v4/user", json!({ "username": "bot" })).await;
+    get(
+        &server,
+        &format!("{project}/merge_requests/7/discussions"),
+        json!([]),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{project}/merge_requests/7/merge")))
+        .and(body_partial_json(
+            json!({ "sha": SHA_A, "should_remove_source_branch": false }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "state": "merged" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready", "merged"]);
+}

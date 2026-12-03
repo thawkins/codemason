@@ -2942,6 +2942,33 @@ impl Storage {
         Ok(changed > 0)
     }
 
+    /// Whether `binding`'s session is still bound to that same request (forge,
+    /// host, repository and number) with Auto-fix on, not paused, and
+    /// Auto-merge on: the check the watcher repeats immediately before it asks
+    /// the forge to merge, so a `/autofix off`, a pause, a rebind or Auto-merge
+    /// turned off while the poll ran wins over the merge.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn automerge_armed(&self, binding: &SessionRequest) -> Result<bool> {
+        let conn = lock_conn_read!(self)?;
+        let armed = conn
+            .prepare_cached(
+                "SELECT 1 FROM session_requests WHERE session_id = ?1 AND repo = ?2 \
+                 AND number = ?3 AND forge = ?4 AND host = ?5 AND autofix = 1 \
+                 AND autofix_paused = 0 AND automerge = 1",
+            )?
+            .exists(params![
+                binding.session_id,
+                binding.repo,
+                i64::try_from(binding.number).unwrap_or(i64::MAX),
+                binding.forge,
+                binding.host
+            ])?;
+        Ok(armed)
+    }
+
     /// Pauses (or resumes) Auto-fix for session `session_id` without
     /// changing its on/off setting (FR-19).
     ///

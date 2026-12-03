@@ -1076,13 +1076,19 @@ fn snapshot(
 ///   commit, squash, rebase (the API's own default is a merge commit, which a
 ///   repository can disallow); the branch is deleted only when it lives in
 ///   the same repository, never a fork's.
-/// - GitLab: the project's own merge settings, with
-///   `should_remove_source_branch`.
+/// - GitLab: the project's own merge settings; `should_remove_source_branch`
+///   is asked for only when the branch lives in the same project, never a
+///   fork's.
+///
+/// `still_armed` is asked immediately before the merge call - after the
+/// awaited settings read on GitHub - so Auto-merge or Auto-fix turned off, a
+/// pause or a rebind while the poll ran cancels the merge instead of racing it.
 ///
 /// # Returns
 ///
-/// `Ok(None)` when merged and cleaned up, `Ok(Some(note))` when merged but the
-/// branch could not be deleted.
+/// [`MergeOutcome::Merged`] with `None` when merged and cleaned up, or with a
+/// note when merged but the branch could not be deleted;
+/// [`MergeOutcome::Cancelled`] when `still_armed` said no.
 ///
 /// # Errors
 ///
@@ -1092,7 +1098,8 @@ pub async fn merge_request(
     remote: &ProjectRemote,
     number: u64,
     snap: &Snapshot,
-) -> Result<Option<String>, String> {
+    still_armed: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<MergeOutcome, String> {
     let redact = |e: &anyhow::Error| {
         let text = codemason_types::sanitize::redact_secrets(&format!("{e:#}"));
         text.chars().take(300).collect::<String>()
@@ -1119,12 +1126,15 @@ pub async fn merge_request(
                 // allowed.
                 Err(e) => tracing::debug!(error = %e, "autofix: merge settings unreadable"),
             }
+            if !still_armed() {
+                return Ok(MergeOutcome::Cancelled);
+            }
             client
                 .put(&format!("/repos/{repo}/pulls/{number}/merge"), &body)
                 .await
                 .map_err(|e| redact(&e))?;
             if !snap.same_repo {
-                return Ok(None);
+                return Ok(MergeOutcome::Merged(None));
             }
             let branch = codemason_tools_vcs::percent::encode_component(&snap.source_branch)
                 // `/` separates the ref's own path segments.
@@ -1133,30 +1143,47 @@ pub async fn merge_request(
                 .delete(&format!("/repos/{repo}/git/refs/heads/{branch}"))
                 .await
             {
-                Ok(()) => Ok(None),
-                Err(e) => Ok(Some(format!(
+                Ok(()) => Ok(MergeOutcome::Merged(None)),
+                Err(e) => Ok(MergeOutcome::Merged(Some(format!(
                     "branch `{}` not deleted: {}",
                     snap.source_branch,
                     redact(&e)
-                ))),
+                )))),
             }
         }
         RequestSource::GitLab(client) => {
             let project = codemason_tools_vcs::percent::encode_project_path(&remote.path);
+            if !still_armed() {
+                return Ok(MergeOutcome::Cancelled);
+            }
             client
                 .put(
                     &format!("/projects/{project}/merge_requests/{number}/merge"),
                     &serde_json::json!({
                         "sha": snap.head_sha,
-                        "should_remove_source_branch": true,
+                        "should_remove_source_branch": snap.same_repo,
                     }),
                 )
                 .await
                 .map_err(|e| redact(&e))?;
-            Ok(None)
+            Ok(MergeOutcome::Merged(None))
         }
     }
 }
+
+/// What [`merge_request`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeOutcome {
+    /// Merged; the note says what clean-up failed, if any.
+    Merged(Option<String>),
+    /// Not merged: the binding stopped asking for it before the merge call.
+    Cancelled,
+}
+
+/// The item id of the auto-merge claim, recorded under [`READY_KIND`] beside
+/// the ready notice's own `ready` item: one merge attempt per head commit,
+/// claimed independently of whether the notice was already published.
+const MERGE_ITEM: &str = "merge";
 
 /// Settings key of the watcher heartbeat ([`WatcherHeartbeat`]).
 pub const HEARTBEAT_KEY: &str = "autofix.watcher";
@@ -1449,11 +1476,14 @@ impl AutofixWatcher {
         // nothing at all. It is reported once per head commit (a new commit is
         // a new verdict) and carries no prompt - the user merges.
         if snap.ready {
-            if let Some(event) = self.ready_notice(binding, &request, &snap, events.is_empty()) {
+            let quiet = events.is_empty();
+            if let Some(event) = self.ready_notice(binding, &request, &snap, quiet) {
                 events.push(event);
-                // Auto-merge acts on exactly this verdict: once per head
-                // commit, and never for a commit the session was woken about.
-                // A failed merge is reported, not retried every poll.
+            }
+            // Auto-merge acts on the same verdict but keeps its own claim, so
+            // turning it on after the notice was published still merges this
+            // commit on the next poll.
+            if quiet {
                 if let Some(event) = self
                     .auto_merge(binding, &source, &remote, &request, &snap)
                     .await
@@ -1467,10 +1497,19 @@ impl AutofixWatcher {
 
     /// Merges a ready request when its session has Auto-merge on.
     ///
+    /// The attempt is claimed first with
+    /// [`Storage::record_autofix_ready_notice`] under the [`MERGE_ITEM`] id:
+    /// the same gate as the ready notice (still bound, on, not paused, not
+    /// woken about this commit, decided in one immediate transaction) and one
+    /// attempt per head commit, so a refused merge is reported once and a
+    /// second process cannot merge too. The binding is checked again right
+    /// before the forge call ([`Storage::automerge_armed`]).
+    ///
     /// # Returns
     ///
     /// A `merged` or `automerge_failed` notice, or `None` when Auto-merge is
-    /// off (or its state cannot be read, which is never taken as on).
+    /// off (or its state cannot be read, which is never taken as on), the
+    /// commit was already attempted, or the merge was cancelled.
     async fn auto_merge(
         &self,
         binding: &SessionRequest,
@@ -1480,17 +1519,41 @@ impl AutofixWatcher {
         snap: &Snapshot,
     ) -> Option<Event> {
         let session_id = binding.session_id.as_str();
-        match self.storage.session_autofix(session_id) {
-            Ok(Some(state)) if state.automerge => {}
-            Ok(_) => return None,
+        let armed = || match self.storage.automerge_armed(binding) {
+            Ok(armed) => armed,
             Err(e) => {
                 tracing::warn!(error = %e, session_id, "autofix: auto-merge state unreadable");
+                false
+            }
+        };
+        if !armed() {
+            return None;
+        }
+        let claimed = self.storage.record_autofix_ready_notice(
+            binding,
+            &snap.head_sha,
+            READY_KIND,
+            MERGE_ITEM,
+            &format!("{request} auto-merge started"),
+        );
+        match claimed {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(e) => {
+                tracing::warn!(error = %e, session_id, "autofix: could not claim the merge");
                 return None;
             }
         }
-        let (kind, summary) = match merge_request(source, remote, binding.number, snap).await {
-            Ok(None) => ("merged", format!("{request} merged by auto-merge")),
-            Ok(Some(note)) => ("merged", format!("{request} merged by auto-merge; {note}")),
+        let outcome = merge_request(source, remote, binding.number, snap, &armed).await;
+        let (kind, summary) = match outcome {
+            Ok(MergeOutcome::Cancelled) => {
+                tracing::info!(session_id, "autofix: auto-merge cancelled before merging");
+                return None;
+            }
+            Ok(MergeOutcome::Merged(None)) => ("merged", format!("{request} merged by auto-merge")),
+            Ok(MergeOutcome::Merged(Some(note))) => {
+                ("merged", format!("{request} merged by auto-merge; {note}"))
+            }
             Err(reason) => (
                 "automerge_failed",
                 format!("{request} auto-merge failed: {reason}"),
