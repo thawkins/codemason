@@ -9,7 +9,9 @@ mod support;
 use codemason_app_core::app::App;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
-use codemason_gui::panels::autofix::{AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, EMPTY_TEXT};
+use codemason_gui::panels::autofix::{
+    AUTOFIX_LABEL, AUTOMERGE_FACT, CARD_HEIGHT, CHECK_NOW, EMPTY_TEXT,
+};
 use codemason_storage::{SessionRequest, Storage};
 use craft_keymap::Platform;
 use egui::accesskit::Role;
@@ -384,10 +386,69 @@ fn test_autofix_panel_card_layout_keeps_the_mode_off_a_long_title() {
         card.height() > 3.0 * mode.height(),
         "the card is a multi-line surface: {card:?}"
     );
+    // It is exactly the tallest card, the one with every line it can have: a
+    // paused request with no title would be shorter, so this card pins the
+    // height `CARD_HEIGHT` claims. `SCROLL_UNIT` is half of it, so a card
+    // counted twice here would scroll a scan past the request it aimed at.
+    assert!(
+        (card.height() - CARD_HEIGHT).abs() < 0.5,
+        "the card allocates CARD_HEIGHT ({CARD_HEIGHT}): {card:?}"
+    );
     let badge_is_painted = texts
         .iter()
         .any(|(text, rect)| text.starts_with("paused") && card.contains_rect(*rect));
     assert!(badge_is_painted, "the badge is inside the card");
+}
+
+#[test]
+fn test_autofix_panel_card_tooltip_reveals_a_cut_headline() {
+    // A title too wide for the card is cut, so hovering must show it whole.
+    // The card's *name* is the only place the full headline lives - the facts
+    // that make up its description never repeat it - so the tooltip carries
+    // the name and the description both.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let alpha = checkout("cut-headline");
+    let title = "Repair the connector catalogue's pagination and its retry budget";
+    bind_all(
+        &app.storage,
+        &[(
+            "s-cut".to_string(),
+            alpha,
+            request_titled("s-cut", "acme/app", 7, title),
+        )],
+    );
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    let full = format!("PR #7 - {title}");
+    let location = "github.com/acme/app - fix/7";
+    // Before hovering there is no tooltip: the card's own lines are painted
+    // apart (its label, its cut title), so nothing carries the two together.
+    let tooltip = |rig: &Rig| {
+        painted_texts(rig.harness.output())
+            .into_iter()
+            .map(|(text, _)| text)
+            .find(|text| text.starts_with(&full) && text.contains(location))
+    };
+    assert_eq!(tooltip(&rig), None, "the card opens no tooltip at rest");
+    let card = rig.harness.get_by_label_contains("PR #7 - Repair").rect();
+    rig.harness.hover_at(card.center());
+    // Rest on the card past the tooltip delay.
+    rig.harness.run_steps(60);
+    let shown = tooltip(&rig).expect("hovering the cut card reveals its headline");
+    assert!(
+        shown.starts_with(&full),
+        "the tooltip leads with the whole headline: {shown}"
+    );
+    assert!(
+        shown.contains(location),
+        "the tooltip keeps the card's facts too: {shown}"
+    );
 }
 
 #[test]

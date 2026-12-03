@@ -17,7 +17,8 @@
   gap so adjacent cards read as separate surfaces. `material::card` gains
   `paint_card`, `padding` and `corner_radius` for a caller that lays its own
   content out, and `material::badge` gains `badge_at`/`badge_size` for the same
-  reason.
+  reason. A card whose title or facts did not fit shows both whole when the
+  pointer rests on it, so nothing is lost to the cut.
 
 ### Added
 

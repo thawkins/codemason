@@ -395,12 +395,16 @@ const SUPPORT_LINE: f32 = 16.0;
 const LINE_GAP: f32 = space::XS;
 
 /// Height of the tallest card, in points: its inset twice, the status line and
-/// the three lines under it (title, location, remaining facts).
-const CARD_HEIGHT: f32 = 2.0f32.mul_add(
-    LINE_GAP + SUPPORT_LINE,
-    2.0f32.mul_add(
-        LINE_GAP + TITLE_LINE,
-        CARD_INSET.mul_add(2.0, STATUS_HEIGHT),
+/// the three lines under it (title, location, remaining facts), each preceded
+/// by one [`LINE_GAP`] - which is what [`row`] allocates.
+///
+/// A card omits the title or facts line it has nothing for; this is the height
+/// of one that has both, and [`SCROLL_UNIT`] is half of it.
+pub const CARD_HEIGHT: f32 = 2.0f32.mul_add(
+    CARD_INSET,
+    3.0f32.mul_add(
+        LINE_GAP,
+        2.0f32.mul_add(SUPPORT_LINE, STATUS_HEIGHT + TITLE_LINE),
     ),
 );
 
@@ -516,6 +520,8 @@ fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> egui::Resp
     // the description, then what has happened to it.
     let mut others = lead_facts(request);
     others.extend(trail_facts(request));
+    // Built up from the lines this card actually has, so `CARD_HEIGHT` is a
+    // claim the pane checks rather than the number it draws from.
     let mut height = CARD_INSET.mul_add(2.0, STATUS_HEIGHT);
     if !title.is_empty() {
         height += LINE_GAP + TITLE_LINE;
@@ -610,7 +616,10 @@ fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> egui::Resp
         );
     }
     if cut {
-        return response.on_hover_text(description);
+        // Hovering reveals what the cut hid. The card's name carries the
+        // request's full headline and its mode, which the description (the
+        // facts) does not repeat, so the two together are the whole card.
+        return response.on_hover_text(format!("{name}\n{description}"));
     }
     response
 }
