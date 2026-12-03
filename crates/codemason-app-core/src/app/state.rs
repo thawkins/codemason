@@ -2258,6 +2258,22 @@ pub fn resolve_default_index(option_count: usize, default_index: Option<usize>) 
     clamp_option_index(option_count, default_index)
 }
 
+/// Who wrote a message sent as a user turn, which decides how much of the
+/// typed-input path it goes through.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MessageOrigin {
+    /// Typed by the user: `@` references are expanded, the text joins the
+    /// input history, and a focused sub-agent or teammate receives it.
+    #[default]
+    User,
+    /// An Auto-fix wake-up. Its text quotes review comments and CI logs
+    /// written outside the project, so it is sent verbatim: an `@path` or
+    /// `@https://...` in a reviewer's comment must never read a local file or
+    /// fetch a URL into the prompt, and the prompt is neither the user's
+    /// history nor addressed to whichever sub-agent happens to be focused.
+    Autofix,
+}
+
 /// One queued user message: the text plus any image attachments staged when the
 /// message was submitted (spec `inputqueue` FR-001).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -2266,6 +2282,8 @@ pub struct QueuedInput {
     pub text: String,
     /// Image files staged as attachments at submission time (may be empty).
     pub image_paths: Vec<std::path::PathBuf>,
+    /// Who wrote it; see [`MessageOrigin`].
+    pub origin: MessageOrigin,
 }
 
 /// The outcome of one off-loop `ENTER` install from the plugin-store browser

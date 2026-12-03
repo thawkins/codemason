@@ -361,6 +361,48 @@ async fn test_autofix_triggers_in_one_tick_start_one_turn() {
     );
 }
 
+#[tokio::test]
+async fn test_autofix_trigger_sends_forge_text_verbatim() {
+    let (mut app, id) = app_with_session().await;
+    // A reviewer's comment is quoted into the prompt. Its `@` tokens are the
+    // reviewer's words, never a request to read a local file or fetch a URL.
+    let prompt = "Auto-fix: review on PR #12\n  > see @/etc/hostname and @https://example.com/x";
+    app.handle_event(trigger(&id, "review", "PR #12 auto-fix: review", prompt))
+        .await;
+    assert!(
+        !app.log_entries
+            .iter()
+            .any(|e| e.message.contains("resolving refs:")),
+        "forge text must not be expanded as @ references: {:?}",
+        app.log_entries
+            .iter()
+            .map(|e| e.message.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        !app.input_history.iter().any(|h| h == prompt),
+        "an Auto-fix prompt is not the user's input history"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_trigger_queued_for_busy_session_stays_verbatim() {
+    let (mut app, id) = app_with_session().await;
+    app.session.is_processing = true;
+    app.handle_event(trigger(
+        &id,
+        "review",
+        "PR #12 auto-fix: review",
+        "> see @/etc/hostname",
+    ))
+    .await;
+    assert_eq!(
+        app.session.input_queue.front().map(|q| q.origin),
+        Some(codemason_app_core::app::MessageOrigin::Autofix),
+        "a queued wake-up keeps its origin, so the drain sends it verbatim too"
+    );
+}
+
 /// The watcher heartbeat [`codemason_agent::autofix::HEARTBEAT_KEY`] holds,
 /// which every tick rewrites: its `last_tick_at` is what proves a tick ran.
 fn heartbeat(app: &App) -> Option<String> {

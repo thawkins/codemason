@@ -1102,6 +1102,7 @@ async fn message_end_cancelled_retains_input_queue() {
         .push_back(codemason_app_core::app::QueuedInput {
             text: "queued".to_string(),
             image_paths: Vec::new(),
+            origin: Default::default(),
         });
     app.session.is_processing = true;
 

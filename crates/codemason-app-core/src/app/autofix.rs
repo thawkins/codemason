@@ -562,14 +562,15 @@ impl App {
                 app.session.input_queue.push_back(super::QueuedInput {
                     text: prompt.to_string(),
                     image_paths: Vec::new(),
+                    origin: super::MessageOrigin::Autofix,
                 });
             } else {
-                // Keep whatever the user is typing in that session.
-                let draft = std::mem::take(&mut app.session.input);
-                let cursor = app.session.input_cursor;
-                app.dispatch_user_message(prompt.to_string(), Vec::new());
-                app.session.input = draft;
-                app.session.input_cursor = cursor;
+                // An Auto-fix message leaves the draft being typed alone.
+                app.dispatch_message(
+                    prompt.to_string(),
+                    Vec::new(),
+                    super::MessageOrigin::Autofix,
+                );
             }
             if !focused {
                 app.session.unread = true;
