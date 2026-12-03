@@ -252,6 +252,12 @@ impl App {
                 Ok(outcome) => bind_message(remote.kind, branch.as_deref(), &outcome),
                 Err(e) => format!("/autofix bind failed: {e}"),
             };
+            // The binding row was written here, after the command returned
+            // and the sidebar refreshed, so the sidebar glyph and the Auto-fix
+            // tab count need telling that it changed.
+            events.publish(codemason_agent::event::Event::SessionUpdated {
+                session_id: notice_session.clone(),
+            });
             events.publish(codemason_agent::event::Event::AgentNotice {
                 session_id: notice_session,
                 message,
@@ -261,8 +267,10 @@ impl App {
     }
 
     /// `/autofix bind [number|url]`.
-    fn autofix_bind(&self, arg: &str) -> Result<String, String> {
+    fn autofix_bind(&mut self, arg: &str) -> Result<String, String> {
         let id = self.autofix_session_id()?;
+        // The last Auto-fix summary describes the request being replaced.
+        self.forget_autofix_summary(&id);
         let project = self.focused_project()?;
         let remote = project.remote.ok_or_else(|| {
             format!(
@@ -289,8 +297,19 @@ impl App {
         ))
     }
 
+    /// Drops the status-bar Auto-fix summary of the binding session `id`
+    /// belongs to, once that binding is replaced or removed.
+    fn forget_autofix_summary(&mut self, id: &str) {
+        match self.storage.root_session_id(id) {
+            Ok(root) => {
+                self.autofix_status.remove(&root);
+            }
+            Err(e) => tracing::debug!(error = %e, id, "autofix: root session unknown"),
+        }
+    }
+
     /// `/autofix unbind`.
-    fn autofix_unbind(&self) -> Result<String, String> {
+    fn autofix_unbind(&mut self) -> Result<String, String> {
         let id = self.autofix_session_id()?;
         let root = self
             .storage
@@ -302,6 +321,7 @@ impl App {
         self.storage
             .clear_session_request(&root)
             .map_err(|e| e.to_string())?;
+        self.autofix_status.remove(&root);
         Ok(format!("Unbound from {}.", label_of(&request)))
     }
 
@@ -493,7 +513,9 @@ impl App {
     }
 
     /// Flips Auto-fix for the request session `id` is bound to (menu
-    /// `Auto-fix: on/off`).
+    /// `Auto-fix: on/off`). A paused binding is turned back on, as
+    /// `/autofix on` does: it is waiting on the user, and the menu row offers
+    /// to resume it rather than to switch it off.
     ///
     /// # Errors
     ///
@@ -503,12 +525,12 @@ impl App {
             .storage
             .root_session_id(id)
             .map_err(|e| e.to_string())?;
-        let on = self
+        let running = self
             .storage
             .session_autofix(&root)
             .map_err(|e| e.to_string())?
-            .is_some_and(|state| state.enabled);
-        self.set_session_autofix(id, !on)
+            .is_some_and(|state| state.enabled && !state.paused);
+        self.set_session_autofix(id, !running)
     }
 
     /// Acts on one `Event::AutofixTrigger` (FR-18, FR-20, FR-22).

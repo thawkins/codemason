@@ -336,19 +336,17 @@ fn build_items(app: &App, session_id: &str) -> Vec<MenuItem> {
             MenuAction::OpenRequest,
             0,
         ));
-        let on = match app.storage.session_autofix(&request.session_id) {
-            Ok(state) => state.is_some_and(|state| state.enabled),
+        // A paused binding is waiting on the user; the row resumes it.
+        let label = match app.storage.session_autofix(&request.session_id) {
+            Ok(Some(state)) if state.enabled && state.paused => "Auto-fix: paused (resume)",
+            Ok(Some(state)) if state.enabled => "Auto-fix: on",
+            Ok(_) => "Auto-fix: off",
             Err(e) => {
                 tracing::warn!(error = %e, "could not read Auto-fix state");
-                false
+                "Auto-fix: off"
             }
         };
-        items.push(item(
-            if on { "Auto-fix: on" } else { "Auto-fix: off" },
-            Some('x'),
-            MenuAction::ToggleAutofix,
-            0,
-        ));
+        items.push(item(label, Some('x'), MenuAction::ToggleAutofix, 0));
     }
     let total = app
         .sidebar

@@ -170,6 +170,23 @@ async fn test_autofix_status_shows_binding_and_unbind_clears_it() {
 }
 
 #[tokio::test]
+async fn test_autofix_unbind_forgets_the_status_summary() {
+    let (mut app, id) = app_with_session().await;
+    app.storage
+        .set_session_request(&binding(&id))
+        .expect("bind");
+    app.handle_event(trigger(&id, "paused", "MR !5 auto-fix paused", ""))
+        .await;
+    assert!(app.autofix_status.contains_key(&id));
+
+    app.execute_slash_command("/autofix unbind").await;
+    assert!(
+        !app.autofix_status.contains_key(&id),
+        "the status bar must not keep describing a request that is no longer bound"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_bind_without_remote_and_unknown_subcommand() {
     let (mut app, _id) = app_with_session().await;
     app.session.directory = checkout_without_remote("no_remote");

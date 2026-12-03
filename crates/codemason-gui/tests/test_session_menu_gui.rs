@@ -545,6 +545,23 @@ async fn test_session_menu_autofix_toggle_and_sidebar_glyphs() {
     app.storage.set_autofix_paused(&a, true).expect("pause");
     app.sidebar.dirty = true;
     draw_effects(&mut app);
+
+    // The row offers to resume a paused binding, and picking it resumes it
+    // rather than switching Auto-fix off.
+    put_cursor_on(&mut app, &a);
+    app.handle_key_event(key(KeyCode::Char('m'))).await;
+    assert_eq!(
+        app.sidebar.menu.as_ref().expect("menu").items[1].label,
+        "Auto-fix: paused (resume)"
+    );
+    app.handle_key_event(key(KeyCode::Char('x'))).await;
+    let state = app
+        .storage
+        .session_autofix(&a)
+        .expect("read")
+        .expect("bound");
+    assert!(state.enabled, "resuming a paused binding keeps Auto-fix on");
+    assert!(!state.paused);
 }
 
 #[tokio::test]
