@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed: an Auto-fix wake-up that needed no action no longer leaves the session
+  **watching the pull/merge request for changes**. The wake-up prompt ended with
+  the guard rails only, so a session woken for a CI failure or a review comment
+  that turned out to be already handled - or that it had nothing to change for -
+  would start waiting for the next CI result itself (`gh run watch`,
+  `gh pr checks --watch`, a sleep or a polling loop) and hold the turn open
+  until GitHub or GitLab produced something. That is the watcher's job: it polls
+  the request and wakes the session again when CI fails, the branch conflicts or
+  someone comments, so waiting is duplicated work that also keeps the session
+  busy and blocks the next real wake-up behind a running turn. `autofix::prompt`
+  now ends every trigger (CI, conflict, review) with the instruction it was
+  missing: end the turn when the work is done or there was nothing to act on,
+  and never wait for CI - no `gh run watch`, no `gh pr checks --watch`, no sleep
+  or polling loop. With Auto-fix on, "nothing to do" means stop and wait for the
+  next wake-up. `test_autofix_watcher`'s prompt assertion checks both halves of
+  the new line, so it cannot regress silently; the `/autofix help` text,
+  `SPEC.md`, `docs/plans/SESSIONMENU.md` (FR-19), `QUICKSTART.md` and
+  `GUI-QUICKSTART.md` say the same thing.
+
 ### Changed
 
 - Changed: the **session row card** in the Sessions pane is now the Material
