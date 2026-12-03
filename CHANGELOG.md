@@ -64,20 +64,6 @@
   stay inside the width the card opens at; a line of forty characters or fewer
   keeps its single line. The wrapped text is reported to accessibility with its
   full text, so `get_by_label` still finds a wrapped line by its whole string.
-- Fixed: a database written by an older build was missing
-  `session_requests.automerge`, so `autofix_status`, the Auto-fix panel and the
-  watcher's own refresh all failed with `no such column: r.automerge` on any
-  install that predated the Auto-merge change. `automerge` was added to
-  `add_session_columns` without bumping `SCHEMA_VERSION`, and `Storage::migrate`
-  skips the whole DDL batch and every column probe when the stored version
-  already matches - so the column existed on a fresh database (which is what CI
-  builds) and was absent on every upgraded one. `SCHEMA_VERSION` is now 16, and
-  its doc comment states the rule that a column is never added without a bump;
-  a reopen applies the probe and adds the column. New test
-  `test_schema_version_fast_path_repairs_a_column_its_version_lacks` rewinds a
-  database to that exact v15 shape (no `automerge`, version 15) and asserts the
-  reopen repairs it and that `Storage::autofix_bindings` reads the old binding
-  again, with Auto-merge off.
 - Fixed: a turn could still stop mid-task and show Ready until the user typed
   "continue". After a tool call completed, the model sometimes replied with no
   text and no tool call (often a reasoning-only reply), and the stall guard
@@ -87,6 +73,28 @@
   filtered the reply), so the loop sends its continue nudge, still at most
   twice per turn. Seen twice on 2026-12-03 in GUI sessions whose last saved
   part was a completed `Edit` call.
+- Fixed: an existing database could be left without the
+  `session_requests.automerge` column. Adding Auto-merge changed the migration
+  batch without bumping `SCHEMA_VERSION`, so a database written by a release
+  that stored version 15 reported itself current, took the fast path and never
+  ran the `ALTER TABLE`. Every read that names the column then failed -
+  `autofix_bindings`, `session_autofix` and `automerge_armed` - while
+  `autofix_watch_list` kept working because it does not select it, which is why
+  the GUI showed `Auto-fix (1)` in the tab title while the panel itself drew
+  "nothing watched", and why `/autofix status`, the session menu's Auto-fix row
+  and the Auto-merge toggle reported an empty watch list. The 15 to 16 bump
+  repairs it: an upgraded database takes the migration path and its column
+  probes re-create `automerge`, whose existing bindings take the `DEFAULT 0` so
+  Auto-merge reads off. The rule that was missed is now stated on
+  `SCHEMA_VERSION` - every additive change to `SCHEMA_DDL` or to a column probe
+  in `add_task_columns` / `add_session_columns` must bump it - and
+  `crates/codemason-storage/tests/test_automerge_column_migration.rs` rewinds a
+  database to that shape, reopens it, and asserts the column returns and all
+  three broken reads work again.
+  `test_schema_version_fast_path_repairs_a_column_its_version_lacks` holds a
+  second, independent line on the same rule: it rewinds to the same v15 shape
+  and asserts the reopen repairs the column and that `Storage::autofix_bindings`
+  reads the old binding again with Auto-merge off.
 - Fixed: Auto-fix wake-up prompts are sent verbatim. They quote reviewer
   comments and CI logs written outside the project, and went through the
   typed-input path, so an `@/path` or `@https://...` in a comment read that

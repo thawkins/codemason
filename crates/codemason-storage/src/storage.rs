@@ -47,15 +47,19 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// Public so tests can assert the persisted `schema_version` setting against
 /// the compiler-enforced value instead of a hard-coded literal.
 ///
-/// **Every additive change to [`SCHEMA_DDL`] or to a column probe in
-/// `add_task_columns` / `add_session_columns` must bump this.** An existing
-/// database whose stored version already equals it takes the fast path in
-/// [`Storage::migrate`] and runs neither, so a column added without a bump is
-/// present on a fresh database and missing on every upgraded one - the queries
-/// that name it then fail on the user's machine and nowhere in CI, where every
-/// test starts from a fresh database. Version 16 is the `automerge` column on
-/// `session_requests`, which shipped in 15 and so never reached an existing
-/// database; the bump is what repairs them.
+/// **Every additive change to `SCHEMA_DDL` or to a column probe in
+/// `add_task_columns` / `add_session_columns` must bump this**, even when the
+/// change is one `ALTER TABLE` inside an existing probe: a database whose
+/// stored version already equals it takes the fast path and runs neither, so a
+/// column added without a bump is present on a fresh database and missing on
+/// every upgraded one. The queries that name it then fail on the user's machine
+/// and nowhere in CI, where every test starts from a fresh database.
+/// `session_requests.automerge` and `autofix_events.claim_token` both shipped
+/// that way under version 15 and neither reached an existing database until the
+/// 15 to 16 bump; the `automerge` case is covered by
+/// `tests/test_automerge_column_migration.rs`, and
+/// `test_schema_version_fast_path_repairs_a_column_its_version_lacks` holds the
+/// fast path itself to the rule for a column of its own.
 pub const SCHEMA_VERSION: u32 = 16;
 
 // PERF-071: static SQL bodies hoisted to `const &str` so the session read
