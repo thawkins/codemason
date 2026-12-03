@@ -407,7 +407,9 @@ per-project state lives in `.codemason/`. Start with
   has requests, listing them under a divider at its foot as Material list
   items - the state in a filled round container and again as a small badge
   beside the repository and number, with an error badge per reason a request
-  cannot land, `+added -removed` in the theme's diff colours, and the
+  cannot land (a second reason moves down a row rather than being dropped, and
+  the number is never elided to make room for one), `+added -removed` in the
+  theme's diff colours, and the
   `autorenew` icon on the one Auto-fix watches - five whole and any more
   scrolling, and a click, or the `PR/MRs` submenu, opens one in the browser.
   A request opened by `gh pr create` / `glab mr create` in a Bash call is bound

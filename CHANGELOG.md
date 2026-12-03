@@ -25,6 +25,28 @@
   state layer. The card's accessible names and descriptions are unchanged, so a
   screen reader still hears each request's state, diff size and watch.
 
+### Fixed
+
+- Fixed: a session card's request row could hide its own number or drop a
+  failure reason, found in review of #156. The row's supporting line was drawn
+  left to right and a reason that did not fit was silently skipped
+  (`break`), so a request that showed both `CI failed` and `merge conflict`
+  could lose one of them at the 340 point card width once the diff size and
+  the Auto-fix icon took the trailing column - and a row with several
+  indicators could push `owner/repo #N` out of the space it had left, eliding
+  a number the reader needs to identify the request. The line is now laid out
+  by `panels::sessions::supporting_line`, which reserves the repository and
+  number's slot first: a reason that will not fit beside them moves down onto
+  the line's next row instead of being dropped, and the number is never elided
+  to make room for a badge (only a column too narrow for the whole
+  `owner/repo #N` shortens the repository around the number). A request has at
+  most two reasons, so the line takes at most two rows and the entry stays
+  inside `REQUEST_ENTRY_HEIGHT`, which grows to 64 points to hold them.
+  `test_sessions_card_shows_every_reason_beside_the_diff_and_the_watch` draws
+  the worst case - both reasons, the diff size and the Auto-fix icon on one row
+  - and asserts that two error badges are painted and the repository and number
+  are drawn whole and unelided; it fails against the old `break`.
+
 ### Added
 
 - Added: **Auto-merge** for a session's pull or merge request. The session

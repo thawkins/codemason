@@ -380,6 +380,153 @@ fn test_sessions_card_each_request_names_why_it_cannot_land() {
 }
 
 #[test]
+fn test_sessions_card_shows_every_reason_beside_the_diff_and_the_watch() {
+    // The worst case the card draws: a request that cannot land for both
+    // reasons at once, with its diff size read and Auto-fix watching it. Every
+    // one of those has to be on the row - neither failure badge may be dropped
+    // to make room, and the repository and number must still be drawn in full
+    // beside them.
+    let mut rig = rig();
+    let app = rig.harness.state_mut().app_mut();
+    // #2 is the bound request, so Auto-fix watches it; give it a diff size too.
+    app.storage
+        .set_request_diff_stats("github.com", "acme/app", 2, 12, 3)
+        .expect("stats");
+    app.sidebar.dirty = true;
+    codemason_app_core::sessions_sidebar_state::refresh_if_dirty(app);
+    // The reasons are read out of storage on refresh, so they go in after it.
+    app.sidebar.request_problems.insert(
+        ("github.com".to_string(), "acme/app".to_string(), 2),
+        codemason_storage::RequestProblem {
+            conflict: true,
+            ci_failed: true,
+        },
+    );
+    let palette = codemason_gui::palette::palette_for(rig.harness.state().app(), &rig.harness.ctx);
+    let row = rig.harness.get_by_label(&rig.title).rect();
+    rig.harness.hover_at(row.center());
+    rig.harness.run_steps(60);
+
+    let label = entry_label(2);
+    let item = rig.harness.get_by_label_contains(&label);
+    let entry = item.rect();
+    let name = item
+        .accesskit_node()
+        .label()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        name.contains("cannot land: CI failed, merge conflict"),
+        "{name}"
+    );
+    assert!(name.contains("12 added, 3 removed"), "{name}");
+    assert!(name.contains("watched by Auto-fix"), "{name}");
+
+    let shapes = painted_shapes(rig.harness.output());
+    // Both reasons are painted as their own badge, inside the entry: one badge
+    // per reason, neither pushed off the row.
+    let (error, _) = codemason_gui::material::badge::badge_colours(
+        &palette,
+        codemason_gui::material::badge::BadgeTone::Error,
+    );
+    let badges = shapes
+        .iter()
+        .filter(|shape| {
+            matches!(
+                shape,
+                egui::Shape::Rect(rect)
+                    if rect.fill == error && entry.contains_rect(rect.rect)
+            )
+        })
+        .count();
+    assert_eq!(
+        badges, 2,
+        "both reasons are drawn as badges inside the entry"
+    );
+    // The number is drawn whole: the layout reserves its slot before the reasons
+    // are placed, so the row never elides it away to make the badges fit.
+    let place = shapes.iter().find_map(|shape| match shape {
+        egui::Shape::Text(text) if text.galley.job.text == "acme/app #2" => Some(text),
+        _ => None,
+    });
+    let place = place.unwrap_or_else(|| {
+        panic!("the repository and number are drawn whole, not elided around the badges")
+    });
+    assert!(!place.galley.elided, "the number is not elided");
+    let drawn = place.galley.rect.translate(place.pos.to_vec2());
+    assert!(
+        entry.contains_rect(drawn),
+        "the repository and number stay inside the entry: {drawn:?} in {entry:?}"
+    );
+    // The diff size keeps its own colours, and the Auto-fix icon is still drawn
+    // in the trailing column beside it.
+    for colour in [palette.diff_added, palette.diff_removed] {
+        assert!(
+            shapes.iter().any(|shape| matches!(
+                shape,
+                egui::Shape::Text(text)
+                    if text.fallback_color == colour
+                        && entry.contains_rect(text.galley.rect.translate(text.pos.to_vec2()))
+            )),
+            "the diff size is drawn in its own colour"
+        );
+    }
+    let icon = shapes.iter().find_map(|shape| match shape {
+        egui::Shape::Text(text)
+            if text.fallback_color == palette.accent
+                && text.pos.x > entry.right() - 40.0
+                && entry.contains_rect(text.galley.rect.translate(text.pos.to_vec2())) =>
+        {
+            Some(text)
+        }
+        _ => None,
+    });
+    assert!(
+        icon.is_some(),
+        "the Auto-fix icon is drawn in the trailing column, at the entry's right edge"
+    );
+}
+
+#[test]
+fn test_sessions_card_supporting_line_never_drops_a_reason() {
+    // The card's row of facts is laid out, not truncated: the number's slot is
+    // reserved first, and a reason that does not fit beside the state badge
+    // moves down a row rather than being dropped where it cannot be read.
+    use codemason_gui::panels::sessions::{REQUEST_ENTRY_MAX_SUPPORTING_ROWS, supporting_line};
+
+    let gap = 6.0;
+    let pill = 44.0;
+    let place = 78.0;
+    // A column that holds the state, both reasons and the number on one row.
+    let wide = supporting_line(340.0, pill, &[70.0, 100.0], place, gap);
+    assert_eq!(wide.rows, 1);
+    assert_eq!(wide.labels.len(), 2, "every reason is placed");
+    assert!(
+        wide.labels[0].left + wide.labels[0].width <= wide.place.left,
+        "{wide:?}"
+    );
+    assert!(wide.place.left + wide.place.width <= 340.0, "{wide:?}");
+    // A narrower column: the reasons that no longer fit beside the number wrap
+    // under it, and the number keeps its own room on the first row.
+    let narrow = supporting_line(200.0, pill, &[70.0, 100.0], place, gap);
+    assert_eq!(narrow.labels.len(), 2, "every reason is still placed");
+    assert_eq!(narrow.rows, 2, "the reasons wrap: {narrow:?}");
+    assert_eq!(narrow.place.row, 0, "the number keeps the first row");
+    assert!(
+        narrow.place.left + narrow.place.width <= 200.0,
+        "the number is not pushed out of the row: {narrow:?}"
+    );
+    assert!(
+        narrow.labels.iter().all(|run| run.row == 1),
+        "the reasons moved down together, neither was dropped: {narrow:?}"
+    );
+    assert!(
+        narrow.rows <= REQUEST_ENTRY_MAX_SUPPORTING_ROWS,
+        "a row of the request list stays inside the entry: {narrow:?}"
+    );
+}
+
+#[test]
 fn test_sessions_card_heads_the_requests_with_the_row_facts() {
     let mut rig = rig();
     let row = rig.harness.get_by_label(&rig.title).rect();

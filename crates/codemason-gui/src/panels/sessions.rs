@@ -1384,10 +1384,11 @@ const REQUEST_LIST_WIDTH: f32 = 340.0;
 /// a session is expected to list, so a handful of requests is shown whole.
 const VISIBLE_REQUESTS: f32 = 5.0;
 
-/// Height of one request row in the card, in points: its title over its
-/// badges, with the Material list item's own vertical room.
+/// Height of one request row in the card, in points: its title over its badges,
+/// with the Material list item's own vertical room, and the room for the state,
+/// the repository and number and either reason it cannot land.
 #[doc(hidden)]
-pub const REQUEST_ENTRY_HEIGHT: f32 = 60.0;
+pub const REQUEST_ENTRY_HEIGHT: f32 = 64.0;
 
 /// Room above and below the divider that separates a card's facts from its
 /// requests, in points.
@@ -1802,11 +1803,140 @@ const ENTRY_LINE_GAP: f32 = 5.0;
 /// points.
 const ENTRY_BADGE_GAP: f32 = 6.0;
 
+/// Gap a request row's supporting line leaves above every row after the first,
+/// in points.
+const ENTRY_ROW_GAP: f32 = 4.0;
+
+/// Most rows a request row's supporting line takes: the row of facts (the state
+/// badge, the reasons and the repository with its number) and one more for
+/// reasons that did not fit beside them. A request has at most two reasons, so
+/// the line never needs more, and the title over two rows stays inside
+/// [`REQUEST_ENTRY_HEIGHT`].
+#[doc(hidden)]
+pub const REQUEST_ENTRY_MAX_SUPPORTING_ROWS: usize = 2;
+
+/// One run of a request row's supporting line, where it went.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlacedRun {
+    /// The row of the supporting line it sits on, `0` being the row of facts.
+    pub row: usize,
+    /// Its left edge, in points from the start of the text column.
+    pub left: f32,
+    /// Its width, in points.
+    pub width: f32,
+}
+
 /// Size of a request row's Auto-fix icon, in points.
 const ENTRY_WATCH_ICON: f32 = 14.0;
 
 /// Gap between the diff size and the Auto-fix icon, in points.
 const ENTRY_WATCH_GAP: f32 = 8.0;
+
+/// A request row's supporting line laid out: the state badge and the
+/// repository with its number on the first row, one badge per reason the
+/// request cannot land below it.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct SupportingLine {
+    /// The state badge.
+    pub pill: PlacedRun,
+    /// The repository and number, closing the first row. Its slot is reserved
+    /// before the reasons are placed, so a reason never takes the room the
+    /// number needs.
+    pub place: PlacedRun,
+    /// One run per reason it cannot land, in the order they are named: every
+    /// reason is placed, none is dropped.
+    pub labels: Vec<PlacedRun>,
+    /// How many rows the line takes.
+    pub rows: usize,
+}
+
+/// Lay a request row's supporting line out across `avail` points.
+///
+/// The row reads left to right: the state badge, then one badge per reason the
+/// request cannot land, then the repository and number. The number is placed
+/// before any reason is: its width is reserved out of the first row, so a
+/// reason can never take the room the number needs - and a reason that does not
+/// fit beside the badge moves down to the next row rather than being dropped.
+///
+/// A request has at most two reasons (a failed check and a conflict), and the
+/// card's text column holds them beside the number, so a row of the request list
+/// stays inside [`REQUEST_ENTRY_HEIGHT`]. The widths are still measured and
+/// placed rather than assumed: a reason that will not fit beside the number
+/// moves down to the next row, which has the whole line, so a narrower column
+/// reflows instead of dropping a reason. That keeps the line within
+/// [`REQUEST_ENTRY_MAX_SUPPORTING_ROWS`] whenever each reason fits the line on
+/// its own, which the card's own width always allows.
+///
+/// # Arguments
+///
+/// * `avail` - the width the supporting line has, in points.
+/// * `pill` - the state badge's width.
+/// * `labels` - the widths of the reasons it cannot land, in order.
+/// * `place` - the width of the repository and number.
+/// * `gap` - the gap between two runs on one row.
+///
+/// # Returns
+///
+/// Where each run goes, and how many rows the line takes.
+#[doc(hidden)]
+#[must_use]
+pub fn supporting_line(
+    avail: f32,
+    pill: f32,
+    labels: &[f32],
+    place: f32,
+    gap: f32,
+) -> SupportingLine {
+    let avail = avail.max(0.0);
+    let gap = gap.max(0.0);
+    let pill_run = PlacedRun {
+        row: 0,
+        left: 0.0,
+        width: pill.min(avail),
+    };
+    let place_width = place.min(avail);
+    // The room the first row gives its reasons is what the state badge and the
+    // number leave between them: the number's slot is reserved before a reason
+    // is placed, so nothing can take it. Every later row has the whole line.
+    let first_limit = (avail - place_width - gap).max(0.0);
+    let mut placed = Vec::with_capacity(labels.len());
+    let mut row = 0;
+    let mut x = pill_run.width + gap;
+    let mut limit = first_limit;
+    // Where the first row's content ends, which is where the number starts.
+    let mut first_end = pill_run.width;
+    for width in labels {
+        if x > 0.0 && x + width > limit {
+            row += 1;
+            x = 0.0;
+            limit = avail;
+        }
+        placed.push(PlacedRun {
+            row,
+            left: x,
+            width: *width,
+        });
+        x += width + gap;
+        if row == 0 {
+            first_end = x - gap;
+        }
+    }
+    // The repository and number close the first row. They are never nudged
+    // right by a reason that wrapped away from it, and never left of the badge.
+    let place_run = PlacedRun {
+        row: 0,
+        left: (first_end + gap).min((avail - place_width).max(pill_run.width + gap)),
+        width: place_width,
+    };
+    SupportingLine {
+        pill: pill_run,
+        place: place_run,
+        labels: placed,
+        rows: row + 1,
+    }
+}
 
 /// Paint one request row into `rect`.
 ///
@@ -1881,12 +2011,11 @@ fn paint_request_entry(
         trailing_left = left - ENTRY_TRAILING_GAP;
     }
 
-    // The text column: the headline over the state badge, the repository and
-    // the reasons it cannot land as badges of their own.
+    // The text column: the headline over the supporting line of badges and the
+    // repository.
     let text_left = circle.right() + ENTRY_LEADING_GAP;
     let text_right = (trailing_left - ENTRY_TRAILING_GAP).max(text_left);
     let clip = Rect::from_min_max(pos2(text_left, rect.top()), pos2(text_right, rect.bottom()));
-    let painter = painter.with_clip_rect(clip.intersect(ui.clip_rect()));
     let head = elided_galley(
         ui,
         &entry.request.title,
@@ -1895,45 +2024,62 @@ fn paint_request_entry(
         clip.width(),
     );
     let pill_size = badge_size(ui, palette, entry.tone, entry.pill);
-    let block = head.size().y + ENTRY_LINE_GAP + pill_size.y;
+    let label_widths: Vec<f32> = entry
+        .labels
+        .iter()
+        .map(|label| badge_size(ui, palette, BadgeTone::Error, label).x)
+        .collect();
+    // The repository and number are measured before the reasons are placed, so a
+    // request that cannot land still names its number: the reasons wrap under the
+    // row of facts rather than taking the number's room, and none is dropped
+    // where the line runs out.
+    let place = format!("{} {}", entry.request.repo, entry.number);
+    let place_font = egui::FontId::proportional(text_size::SMALL);
+    let place_width = elided_galley(ui, &place, place_font.clone(), ink.labels, f32::INFINITY)
+        .size()
+        .x;
+    let line = supporting_line(
+        clip.width(),
+        pill_size.x,
+        &label_widths,
+        place_width,
+        ENTRY_BADGE_GAP,
+    );
+    // The row of facts - the state badge, the reasons and the number - then one
+    // row per reason that did not fit beside them, so a row that says everything
+    // stays inside the entry.
+    let line_height = pill_size.y;
+    let gap_between_rows = line_height + ENTRY_ROW_GAP;
+    let block = ENTRY_ROW_GAP.mul_add(
+        line.rows.saturating_sub(1) as f32,
+        line_height.mul_add(line.rows as f32, head.size().y + ENTRY_LINE_GAP),
+    );
     let top = rect.center().y - block / 2.0;
     painter.galley(pos2(text_left, top), head.clone(), ink.content);
-    let mut x = text_left;
-    let y = top + head.size().y + ENTRY_LINE_GAP;
-    paint_badge(
-        ui,
-        palette,
-        entry.tone,
-        entry.pill,
-        Rect::from_min_size(pos2(x, y), pill_size),
-    );
-    x += pill_size.x + ENTRY_BADGE_GAP;
-    // A reason the request cannot land is a badge of its own, in the error
-    // colours, so a row with a failed check or a conflict reads at a glance.
-    for label in entry.labels {
-        let size = badge_size(ui, palette, BadgeTone::Error, label);
-        if x + size.x > clip.right() {
-            break;
-        }
-        paint_badge(
-            ui,
-            palette,
-            BadgeTone::Error,
-            label,
-            Rect::from_min_size(pos2(x, y), size),
-        );
-        x += size.x + ENTRY_BADGE_GAP;
+    let facts_top = top + head.size().y + ENTRY_LINE_GAP;
+    let run_at = |run: PlacedRun| {
+        Rect::from_min_size(
+            pos2(
+                text_left + run.left,
+                gap_between_rows.mul_add(run.row as f32, facts_top),
+            ),
+            Vec2::new(run.width, line_height),
+        )
+    };
+    for (run, label) in line.labels.iter().zip(entry.labels) {
+        paint_badge(ui, palette, BadgeTone::Error, label, run_at(*run));
     }
-    let where_ = format!("{} {}", entry.request.repo, entry.number);
-    let rest = elided_galley(
-        ui,
-        &where_,
-        egui::FontId::proportional(text_size::SMALL),
-        ink.labels,
-        (clip.right() - x).max(0.0),
-    );
+    paint_badge(ui, palette, entry.tone, entry.pill, run_at(line.pill));
+    // The repository and number close the row of facts. The number is never cut
+    // off: a column too narrow for the whole line elides the repository around
+    // it, and only a number wider than the column itself is shortened.
+    let place_rect = run_at(line.place);
+    let rest = elided_galley(ui, &place, place_font, ink.labels, place_rect.width());
     painter.galley(
-        pos2(x, y + (pill_size.y - rest.size().y) / 2.0),
+        pos2(
+            place_rect.left() + (place_rect.width() - rest.size().x).max(0.0) / 2.0,
+            place_rect.center().y - rest.size().y / 2.0,
+        ),
         rest,
         ink.labels,
     );

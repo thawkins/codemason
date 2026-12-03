@@ -17,11 +17,17 @@
 > again as a badge beside the repository and number, one `error_container` badge
 > per reason it cannot land, its diff size in the theme's `diff_added`/`diff_removed`
 > colours, and the `autorenew` icon instead of a painted eye; it draws the
-> Material state layer on hover and press. Over `main`: 9 files changed, 667
-> insertions, 187 deletions (2 of them new tests). `cargo nextest run -p
-> codemason-gui` runs **884** tests, all passing; `cargo clippy -p codemason-gui
-> --all-targets`, `cargo fmt --check` and the security-unwrap, silent-error,
-> inline-test, theme-literal, dead-code-reason and doc-link guards are clean.
+> Material state layer on hover and press. A request's supporting line is
+> laid out by `panels::sessions::supporting_line`, which reserves the repository
+> and number's slot before placing the reasons: a second reason moves down a row
+> rather than being dropped, and the number is never elided to make room, so a
+> request that shows both reasons, its diff size and the Auto-fix icon still
+> names every one of them (`REQUEST_ENTRY_HEIGHT` is 64 points for the second
+> row). Over `main`: 9 files changed, 667 insertions, 187 deletions (2 of them
+> new tests). `cargo nextest run -p codemason-gui` runs **886** tests, all
+> passing; `cargo clippy -p codemason-gui --all-targets`, `cargo fmt --check` and
+> the security-unwrap, silent-error, inline-test, theme-literal, dead-code-reason
+> and doc-link guards are clean.
 
 > **Empty replies after tool work no longer end the turn (unreleased).** No
 > crate is added or removed. `session::stall_guard::is_stalled_turn` treats a
