@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Changed: each request in the **Auto-fix panel** is now a Material card rather
+  than a two-line list row. The card's status line carries a state dot, the
+  request's label and its Auto-fix mode as a Material badge at the card's right
+  edge; the title, where the request lives (`host/repo - branch`) and the rest of
+  its facts (waiting on you, `auto-merge on`, state, last wake-up, attempt
+  counts, archived) follow on their own lines inside the card's surface, corners
+  and outline. A long title is therefore cut at the card's edge instead of at the
+  mode column, and the mode reads as a labelled state at a fixed place. The card
+  keeps one accessible name and one action (a click opens the request), draws the
+  Material state layer and focus ring, and section headings take the wider group
+  gap so adjacent cards read as separate surfaces. `material::card` gains
+  `paint_card`, `padding` and `corner_radius` for a caller that lays its own
+  content out, and `material::badge` gains `badge_at`/`badge_size` for the same
+  reason. A card whose title or facts did not fit shows both whole when the
+  pointer rests on it, so nothing is lost to the cut.
+
 ### Added
 
 - Added: **Auto-merge** for a session's pull or merge request. The session
@@ -34,9 +52,9 @@
   next two-second tick, so the card leaves the pane in the same frame the
   dialog closes. `Remove` on a session that has meanwhile been unbound arms no
   dialog at all and says `autofix: nothing to remove (not bound)`. The menu
-  hangs off the whole card rather than off its link, so a right-click on the
-  title, the mode column or the supporting line is the same gesture on the same
-  request.
+  hangs off the whole card rather than off the text it draws, so a right-click
+  on the status line, the title or a supporting line is the same gesture on the
+  same request.
 - Added: a **Check now** button in the Auto-fix panel, directly under its
   `Last poll` strip, which scans every watched pull or merge request at once
   instead of waiting for the watcher's next scheduled tick
@@ -73,6 +91,24 @@
 
 ### Fixed
 
+- Fixed: the session-row tooltip card widened instead of wrapping, so a row
+  with a long title, branch name or request list opened a card that ran off the
+  pane. Every line is now laid out by `material::feedback::tip_galley`, which
+  wraps anything over forty characters at the width those forty characters take
+  and caps every line at the room the card actually has, so the heading, the
+  state line, a fact's label and value, and the hint all stay inside it; the
+  two-column facts grid gives each column half of what is left after its gap,
+  and the state line gives up the room the tone dot takes. A line of forty
+  characters or fewer therefore keeps its single line in a card wide enough to
+  hold it and wraps in one that is not. That budget is measured once per card
+  and passed to every line rather than read from the `ui` inside a grid cell:
+  a cell's available width shrinks as its neighbour takes room, so reading it
+  per line made the galley measure differently every frame and the card request
+  another repaint without ever settling - which the harness reports as
+  `Harness::run exceeded max_steps`, and which broke
+  `test_sessions_team_rows_gui_triangle_toggles_and_row_opens`. The wrapped
+  text is reported to accessibility with its full text, so `get_by_label` still
+  finds a wrapped line by its whole string.
 - Fixed: a turn could still stop mid-task and show Ready until the user typed
   "continue". After a tool call completed, the model sometimes replied with no
   text and no tool call (often a reasoning-only reply), and the stall guard
@@ -100,6 +136,10 @@
   `crates/codemason-storage/tests/test_automerge_column_migration.rs` rewinds a
   database to that shape, reopens it, and asserts the column returns and all
   three broken reads work again.
+  `test_schema_version_fast_path_repairs_a_column_its_version_lacks` holds a
+  second, independent line on the same rule: it rewinds to the same v15 shape
+  and asserts the reopen repairs the column and that `Storage::autofix_bindings`
+  reads the old binding again with Auto-merge off.
 - Fixed: Auto-fix wake-up prompts are sent verbatim. They quote reviewer
   comments and CI logs written outside the project, and went through the
   typed-input path, so an `@/path` or `@https://...` in a comment read that
@@ -303,6 +343,14 @@
 - Fixed: `memory_forget` deleted from every project. Scoping recall was not enough: the tool called `delete_memory` and `delete_memories_by_filter`, neither of which carries a project predicate, so `memory_forget({"category":"fact"})` erased every matching note in the store - and because the tool is auto-approved, no prompt stood between a model's guess and the user's whole memory record. Both paths now go through the new `Storage::delete_memory_in_project` and `Storage::delete_memories_by_filter_in_project`, which apply the same predicate as `search_memories_for_project` (working directory, its basename, and empty-key legacy rows, so a row a scoped recall shows can still be corrected). A refused id now reports that it was not found *in this project* rather than a bare "not found", so the model stops retrying it. Leaving that scope now needs two grants rather than one, because an auto-approved tool has no prompt to catch a widened delete: the operator sets `memory.cross_project.enabled` (the store *may* be shared) **and** the call passes the new `cross_project: true` argument (this invocation intends to leave the project). The flag is a declared parameter, so an unscoped delete is visible in the tool call the transcript records instead of being inherited from configuration the model never mentions; `cross_project: true` with the switch off is refused with the missing switch named and deletes nothing, and an omitted flag stays inside the session's project even when sharing is on.
 - Fixed: duplicate detection ignored project identity. The extractor searched the whole store and keyed its in-memory cache on the content alone, so identical content extracted in a second checkout was discarded as a duplicate of the first - a memory the second project could not recall either, since `memory.cross_project.enabled` defaults to `false`. `is_duplicate` and `is_duplicate_content` now search through the project-scoped query, and `content_hash` includes the working directory, so the same sentence in two projects is two memories while a genuine repeat inside one project is still collapsed.
 - Fixed: `test_slash_help::test_toolchain_list_within_responsiveness_budget` failed the Windows CI job on a timing bound the spec does not impose. It asserted `elapsed.as_secs() < 5`, but NFR-001 (`specs/toolchain/SPEC.md`) and TC-011 (`specs/toolchain/TESTPLAN.md`) both say a full `list` report completes "within 10 seconds" / "well within ~10 seconds", so the test held the walk to half the documented ceiling. The walk spawns a child process per installed runtime, and a shared Windows runner under load took `5.1574753s` - a run 3% over that self-imposed bound, which `as_secs()` then truncated to `5` and reported as exactly at the boundary, so the failure message named a ceiling the spec never set. The assertion now compares a `Duration` against NFR-001's 10 s, and `as_secs()` is gone so a fractional overrun can no longer read as the integer it is not. FR-016's actual claim - that the probes run off the event loop - is covered by `test_toolchain_list_runs_probes_off_the_event_loop_with_wait_status`, which is unchanged, so no coverage was traded away for the wider bound.
+- Fixed: `calamine` is updated from 0.38 to 0.39, the first release patched
+  for RUSTSEC-2026-0628 (crafted `.xls`, `.xlsb` and `.ods` files cause panics
+  and unbounded allocations). The advisory was published after the previous
+  audit run, so both `cargo audit` (`Dependency Audit`) and `cargo deny`
+  (`Cargo Deny`) began failing on the unchanged `Cargo.lock` without any code
+  change. The crate is a `codemason-bench` dev-dependency, used only to read
+  back the workbooks its tests generate; the reading code is unchanged and
+  `codemason-bench`'s 154 tests pass against 0.39.
 
 ### Changed
 

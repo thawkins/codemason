@@ -54,9 +54,12 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// column added without a bump is present on a fresh database and missing on
 /// every upgraded one. The queries that name it then fail on the user's machine
 /// and nowhere in CI, where every test starts from a fresh database.
-/// `session_requests.automerge` shipped that way under version 15 and did not
-/// reach an existing database until the 15 to 16 bump; that case is covered by
-/// `tests/test_automerge_column_migration.rs`.
+/// `session_requests.automerge` and `autofix_events.claim_token` both shipped
+/// that way under version 15 and neither reached an existing database until the
+/// 15 to 16 bump; the `automerge` case is covered by
+/// `tests/test_automerge_column_migration.rs`, and
+/// `test_schema_version_fast_path_repairs_a_column_its_version_lacks` holds the
+/// fast path itself to the rule for a column of its own.
 pub const SCHEMA_VERSION: u32 = 16;
 
 // PERF-071: static SQL bodies hoisted to `const &str` so the session read

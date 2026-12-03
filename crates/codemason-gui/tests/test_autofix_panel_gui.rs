@@ -10,7 +10,7 @@ use codemason_app_core::app::App;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::{
-    AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, EMPTY_TEXT, REMOVE,
+    AUTOFIX_LABEL, AUTOMERGE_FACT, CARD_HEIGHT, CHECK_NOW, EMPTY_TEXT, REMOVE,
 };
 use codemason_storage::{SessionRequest, Storage};
 use craft_keymap::Platform;
@@ -273,12 +273,11 @@ fn test_autofix_panel_supporting_line_is_painted_not_a_second_announcement() {
 }
 
 #[test]
-fn test_autofix_panel_paused_entry_keeps_the_mode_in_its_column() {
-    // `paused` sits in the row's one fixed-width trailing column, which every
-    // other row shares. Spelling out what it means there - `paused (waiting on
-    // you)` - made the value wider than the column and painted it straight
-    // under a long title, so the mode column carries the word alone and the
-    // explanation leads the supporting line, which has the pane's width.
+fn test_autofix_panel_paused_entry_keeps_the_mode_in_its_badge() {
+    // The card's status line carries the mode as a badge and the word alone;
+    // what it *means* leads the card's supporting line, which has the card's
+    // width. Spelling it out in the badge - `paused (waiting on you)` - would
+    // make the badge wider than the card and push it over the label beside it.
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let mut app = {
         let _enter = runtime.enter();
@@ -304,37 +303,30 @@ fn test_autofix_panel_paused_entry_keeps_the_mode_in_its_column() {
     let row = rig.harness.get_by_label_contains("PR #7 - Fix 7");
     let label = row.accesskit_node().label().unwrap_or_default();
     let description = row.accesskit_node().description().unwrap_or_default();
-    assert!(
-        label.contains("paused"),
-        "the column says the mode: {label}"
-    );
+    assert!(label.contains("paused"), "the card says the mode: {label}");
     assert!(
         !label.contains("waiting on you"),
-        "the column holds the mode alone, never an explanation: {label}"
+        "the card holds the mode alone, never an explanation: {label}"
     );
     assert!(
         description.starts_with("waiting on you"),
-        "the explanation leads the supporting line: {description}"
+        "the explanation leads the card's description: {description}"
     );
 }
 
 #[test]
-fn test_autofix_panel_paused_entry_layout_keeps_the_mode_off_a_long_title() {
-    // The layout regression the paused mode caused: `dense_row` reserves one
-    // fixed `DENSE_COLUMN` (52 pt) per trailing value and paints each value
-    // unclipped, so a value wider than its column runs left, under a headline
-    // that has already been cut at the column's edge. With the explanation in
-    // the column (`paused (waiting on you)`) the painted mode reached back over
-    // the title. The mode column now holds the mode's word alone, so the two
-    // painted texts never touch however long the title is.
+fn test_autofix_panel_card_layout_keeps_the_mode_off_a_long_title() {
+    // The layout the card exists to fix: the badge sits at the card's right
+    // edge on the *status* line, beside the request's label, so the title has
+    // the card's whole width on the line below it. Neither the label nor a
+    // long title can run under the badge, whatever their length.
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let mut app = {
         let _enter = runtime.enter();
         support::make_app()
     };
     let alpha = checkout("paused-long-title");
-    // A title far wider than the narrow pane, so the headline is cut at the
-    // mode column and any overhang lands on it.
+    // A title far wider than the narrow pane, so it is cut at the card's edge.
     let title = "Repair the connector catalogue's pagination and its retry budget";
     bind_all(
         &app.storage,
@@ -351,41 +343,111 @@ fn test_autofix_panel_paused_entry_layout_keeps_the_mode_off_a_long_title() {
     app.set_autofix_panel_shown(true);
     let mut rig = rig_of(runtime, app);
     rig.harness.run_steps(3);
+    // The card is the one link on the pane.
+    let card = rig.harness.get_by_label_contains("PR #7 - Repair").rect();
     let texts = painted_texts(rig.harness.output());
-    let headline = texts
-        .iter()
-        .find(|(text, _)| text.starts_with("PR #7 - "))
-        .map(|(_, rect)| *rect)
-        .expect("the headline is painted");
-    // The mode is the row's own trailing value: the text on the headline's
-    // line that is not the headline. Taking it by position rather than by its
-    // spelling is what lets this test fail on the *layout* - a mode wider than
-    // its column is still found, and its rectangle is what is wrong.
-    let mode = texts
-        .iter()
-        .find(|(text, rect)| {
-            !text.starts_with("PR #7 - ")
-                && text.starts_with("paused")
-                && (rect.top() - headline.top()).abs() < 1.0
-        })
-        .map(|(_, rect)| *rect)
-        .expect("the mode is painted on the headline's line");
-    assert!(
-        headline.right() <= mode.left(),
-        "the mode {mode:?} starts where the title {headline:?} ends"
-    );
-    // The explanation is on the supporting line, which spans the pane and is
-    // cut from the right, so it survives a cut instead of being cramped into
-    // the column.
-    assert!(
+    // Only the card's own lines: the section heading above it also starts with
+    // a word the card repeats (`paused-long-title (1)`).
+    let rect_of = |prefix: &str| {
         texts
             .iter()
-            .any(|(text, _)| text.starts_with("waiting on you")),
-        "the explanation leads the painted supporting line"
+            .find(|(text, rect)| text.starts_with(prefix) && card.contains_rect(*rect))
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("{prefix} is painted in the card"))
+    };
+    let label = rect_of("PR #7");
+    let mode = rect_of("paused");
+    let headline = rect_of("Repair the connector");
+    // The badge is on the status line, to the right of the label.
+    assert!(
+        label.right() <= mode.left(),
+        "the mode badge {mode:?} starts where the label {label:?} ends"
     );
     assert!(
-        texts.iter().all(|(text, _)| !text.contains("paused (")),
-        "no painted text spells the mode out past its column"
+        (label.top() - mode.top()).abs() < mode.height(),
+        "the badge sits on the label's line"
+    );
+    // The title has the line under the status line and the card's full width.
+    assert!(
+        headline.top() >= mode.bottom(),
+        "the title {headline:?} is under the status line {mode:?}"
+    );
+    assert!(
+        headline.left() <= label.left() + 0.5,
+        "the title starts at the card's inset, not indented past it: {headline:?}"
+    );
+    assert!(
+        headline.right() <= card.right() + 0.5,
+        "the title {headline:?} is cut inside the card {card:?}"
+    );
+    // The card is a real surface: it is taller than one line and the painted
+    // lines sit inside it.
+    assert!(
+        card.height() > 3.0 * mode.height(),
+        "the card is a multi-line surface: {card:?}"
+    );
+    // It is exactly the tallest card, the one with every line it can have: a
+    // paused request with no title would be shorter, so this card pins the
+    // height `CARD_HEIGHT` claims. `SCROLL_UNIT` is half of it, so a card
+    // counted twice here would scroll a scan past the request it aimed at.
+    assert!(
+        (card.height() - CARD_HEIGHT).abs() < 0.5,
+        "the card allocates CARD_HEIGHT ({CARD_HEIGHT}): {card:?}"
+    );
+    let badge_is_painted = texts
+        .iter()
+        .any(|(text, rect)| text.starts_with("paused") && card.contains_rect(*rect));
+    assert!(badge_is_painted, "the badge is inside the card");
+}
+
+#[test]
+fn test_autofix_panel_card_tooltip_reveals_a_cut_headline() {
+    // A title too wide for the card is cut, so hovering must show it whole.
+    // The card's *name* is the only place the full headline lives - the facts
+    // that make up its description never repeat it - so the tooltip carries
+    // the name and the description both.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let alpha = checkout("cut-headline");
+    let title = "Repair the connector catalogue's pagination and its retry budget";
+    bind_all(
+        &app.storage,
+        &[(
+            "s-cut".to_string(),
+            alpha,
+            request_titled("s-cut", "acme/app", 7, title),
+        )],
+    );
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    let full = format!("PR #7 - {title}");
+    let location = "github.com/acme/app - fix/7";
+    // Before hovering there is no tooltip: the card's own lines are painted
+    // apart (its label, its cut title), so nothing carries the two together.
+    let tooltip = |rig: &Rig| {
+        painted_texts(rig.harness.output())
+            .into_iter()
+            .map(|(text, _)| text)
+            .find(|text| text.starts_with(&full) && text.contains(location))
+    };
+    assert_eq!(tooltip(&rig), None, "the card opens no tooltip at rest");
+    let card = rig.harness.get_by_label_contains("PR #7 - Repair").rect();
+    rig.harness.hover_at(card.center());
+    // Rest on the card past the tooltip delay.
+    rig.harness.run_steps(60);
+    let shown = tooltip(&rig).expect("hovering the cut card reveals its headline");
+    assert!(
+        shown.starts_with(&full),
+        "the tooltip leads with the whole headline: {shown}"
+    );
+    assert!(
+        shown.contains(location),
+        "the tooltip keeps the card's facts too: {shown}"
     );
 }
 
@@ -593,22 +655,28 @@ fn test_autofix_panel_card_menu_offers_only_remove() {
 
 #[test]
 fn test_autofix_panel_card_menu_opens_from_the_supporting_line_too() {
-    // The card is two lines and both are the request, so a right-click on the
-    // supporting line is the same gesture on the same request. A menu hung off
-    // the link alone would leave the lower half of every card dead.
+    // The card is a multi-line surface and every line is the request, so a
+    // right-click near its lower edge - over a supporting line rather than
+    // over the headline - is the same gesture on the same request. A menu hung
+    // off the link's text alone would leave the rest of the card dead.
     let mut rig = rig();
     let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
-    // On the supporting line: the row under the headline, inside the card.
-    let line = egui::pos2(card.center().x, card.bottom() + 8.0);
+    // On the card's last line, well below the title it leads with.
+    let line = egui::pos2(card.center().x, card.bottom() - 4.0);
+    assert!(
+        line.y > card.center().y,
+        "the point is below the card's first line: {card:?}"
+    );
     right_click(&mut rig, line);
     rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
 }
 
 #[test]
 fn test_autofix_panel_card_menu_remove_asks_and_then_unbinds() {
-    // Remove stops Auto-fix watching the request, so it asks first; Yes then
-    // clears the binding and the card leaves the pane in the same frame, and
-    // the request itself is untouched (nothing is merged or closed).
+    // Remove stops Auto-fix watching the request, so it asks first; the
+    // confirming button then clears the binding and the card leaves the pane
+    // in the same frame, and the request itself is untouched (nothing is
+    // merged or closed).
     let mut rig = rig();
     let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
     right_click(&mut rig, card.center());
@@ -636,7 +704,8 @@ fn test_autofix_panel_card_menu_remove_asks_and_then_unbinds() {
     }
 
     // The dialog's confirming button, not a keystroke: the GUI path a reader
-    // takes.
+    // takes. The menu closed when its item was chosen, so this label is the
+    // dialog's alone.
     rig.harness.get_by_label(REMOVE).click();
     rig.harness.run_steps(3);
 

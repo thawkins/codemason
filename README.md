@@ -223,11 +223,14 @@ per-project state lives in `.codemason/`. Start with
   skills, memories and messages), the Auto-fix panel (a pinned tab beside the
   sessions sidebar, `Alt+X`: every PR/MR Auto-fix watches, sectioned by the
   project its session belongs to and headed by that project's name and count,
-  with each request's mode, repository, branch, last wake-up and attempt
-  counts - a click opens the request in the browser, and a right-click
-  anywhere on its card offers **Remove**, which stops Auto-fix watching it
-  behind a confirmation (the same unbinding `/autofix unbind` does; the
-  request itself is left open) - plus the watcher's own
+   each request drawn as a Material card - a status line of a state dot, the
+   request's label and its Auto-fix mode as a badge at the card's right edge, then
+   the title, the repository and branch, and last wake-up and attempt counts on
+   their own lines, so a long title is cut at the card's edge instead of at a mode
+   column; a click opens the request in the browser, and a right-click anywhere
+   on the card offers **Remove**, which stops Auto-fix watching it behind a
+   confirmation (the same unbinding `/autofix unbind` does; the request itself is
+   left open) - plus the watcher's own
   state, any poll problems, and under the last-poll strip a **Check now**
   button that scans every request the watcher would poll at once instead of
   waiting for its next scheduled poll), agents and teams. Each left-column tab

@@ -237,6 +237,92 @@ fn test_material_feedback_card_tooltip_opens_where_it_is_anchored() {
 }
 
 #[test]
+fn test_material_feedback_card_tooltip_wraps_a_long_fact_value() {
+    // A card's text can run on past its width - a session title, a branch name,
+    // a model id, a hint. A grid cell lays its text out with `Extend`, so such
+    // a value widened the card instead of wrapping. Anything over forty
+    // characters wraps onto the card's own width; a short value stays on its
+    // line.
+    let palette = support_material::palette();
+    let long_heading = "Session a title that runs well past forty characters long";
+    let long_value = "feature/a-branch-name-that-runs-well-past-forty-characters-long";
+    let long_hint = "Open it to watch the run and send it another message here";
+    for text in [long_heading, long_value, long_hint] {
+        assert!(text.chars().count() > 40, "{text}");
+    }
+    let tip = RowTip {
+        heading: long_heading.to_string(),
+        state: "running".to_string(),
+        tone: TipTone::Active,
+        fields: vec![
+            TipField::new("Branch", long_value),
+            TipField::new("Agent", "general"),
+        ],
+        hint: Some(long_hint.to_string()),
+    };
+    let harness = support_material::builder()
+        .with_size(egui::vec2(700.0, 400.0))
+        .build_ui(move |ui| {
+            card_tooltip(ui.ctx(), &tip, egui::pos2(10.0, 10.0), &palette);
+        });
+    let one_line = harness.get_by_label("general").rect();
+    // The card opens at x = 10 and holds the tooltip's own width; nothing in it
+    // runs past that.
+    let card_right = 10.0 + 500.0;
+    for text in [long_heading, long_value, long_hint] {
+        let line = harness.get_by_label(text).rect();
+        assert!(
+            line.height() > one_line.height() * 1.5,
+            "a {}-character line should wrap onto more than one: {line:?} against {one_line:?}",
+            text.chars().count()
+        );
+        assert!(
+            line.right() <= card_right,
+            "the wrapped line stays inside the card: {line:?}"
+        );
+    }
+    // A short value keeps its single line.
+    assert!(
+        (one_line.height() - harness.get_by_label("Branch").rect().height()).abs() < 0.5,
+        "a short line keeps its single line"
+    );
+}
+
+#[test]
+fn test_material_feedback_card_tooltip_wraps_to_a_narrow_width() {
+    let palette = support_material::palette();
+    let heading = "A narrow card needs this heading";
+    let value = "A branch name wider than its cell";
+    let tip = RowTip {
+        heading: heading.to_string(),
+        state: "waiting for operator".to_string(),
+        tone: TipTone::Waiting,
+        fields: vec![TipField::new("Long field label", value)],
+        hint: None,
+    };
+    let harness = support_material::builder()
+        .with_size(egui::vec2(200.0, 300.0))
+        .with_context_setup(|ctx| {
+            ctx.all_styles_mut(|style| style.spacing.tooltip_width = 120.0);
+        })
+        .build_ui(move |ui| {
+            card_tooltip(ui.ctx(), &tip, egui::pos2(10.0, 10.0), &palette);
+        });
+    let card_right = 10.0 + 120.0;
+    for text in [heading, "Long field label", value] {
+        let line = harness.get_by_label(text).rect();
+        assert!(
+            line.height() > 15.0,
+            "text should wrap within the narrow card: {text:?} {line:?}"
+        );
+        assert!(
+            line.right() <= card_right,
+            "text stays inside the narrow card: {text:?} {line:?}"
+        );
+    }
+}
+
+#[test]
 fn test_material_feedback_card_tooltip_says_only_what_it_has() {
     let palette = support_material::palette();
     let tip = RowTip {
