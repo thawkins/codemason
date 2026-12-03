@@ -934,7 +934,7 @@ The AI agent can use these tools during a session:
 | `tool_info`| JSON dump of the tool registry                | `none`          |
 | `commands_info`| JSON dump of the slash-command catalog      | `none`          |
 | `autofix_status`| Watched Auto-fix PRs/MRs and the watcher's state (`all: true` lists every binding) | `system` |
-| `autofix_add`| Push the current branch, open (or reuse) its PR/MR against the branch it came from, bind it and turn Auto-fix on | `git:write` |
+| `autofix_add`| Push the current branch, open (or reuse) its PR/MR against the branch it came from, bind it and turn Auto-fix on; reports uncommitted work, refuses the remote's default branch | `git:write` |
 | `DateTime` | Current date/time: RFC 3339 UTC instant, an optional fixed UTC-offset rendering, date/time fields, Unix timestamp | `none`          |
 
 Run `/tools` in the GUI to list every registered tool, or `cdmn --dry-run --json
@@ -1515,7 +1515,10 @@ it off; `vcs.autofix.default_on: false` makes every new binding start
 unwatched. To do it all in one step, ask the agent to use
 `autofix_add`: it pushes the current branch, opens a PR/MR into the branch it
 was created from (or reuses the branch's open one), binds it and turns
-Auto-fix on. The sidebar row's pull-request count turns green when bound (its
+Auto-fix on. Only committed work reaches the request, so it says so when your
+working tree has uncommitted changes, and it refuses to run on the remote's
+default branch - create a branch for the change first. The sidebar row's
+pull-request count turns green when bound (its
 request list marks the watched request with an eye) and amber
 when Auto-fix has paused after 3 tries on one commit (`/autofix on` resumes). It
 stops when the request is merged or closed, and never merges or force-pushes;

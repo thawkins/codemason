@@ -302,17 +302,20 @@ fn push_kind(
 }
 
 /// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages.
-/// `path` already has a query string; `key` names the array inside an
-/// object response (`check_runs`, `statuses`), `None` for a bare array.
+/// `path` may already carry a query (`?filter=latest`); the separator is
+/// chosen here, so a caller cannot build `.../check-suites?&per_page=100`.
+/// `key` names the array inside an object response (`check_runs`,
+/// `statuses`), `None` for a bare array.
 async fn github_list(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     path: &str,
     key: Option<&str>,
 ) -> Result<Vec<Value>, FetchError> {
+    let separator = if path.contains('?') { '&' } else { '?' };
     let mut all = Vec::new();
     for page in 1..=MAX_PAGES {
         let body = client
-            .get(&format!("{path}&per_page={PER_PAGE}&page={page}"))
+            .get(&format!("{path}{separator}per_page={PER_PAGE}&page={page}"))
             .await
             .map_err(|e| api_error(&e))?;
         let items = match key {
@@ -673,7 +676,7 @@ async fn github_snapshot(
     // there is no log to fetch.
     let suites = github_list(
         client,
-        &format!("/repos/{repo}/commits/{head_sha}/check-suites?"),
+        &format!("/repos/{repo}/commits/{head_sha}/check-suites"),
         Some("check_suites"),
     )
     .await?;
@@ -701,7 +704,7 @@ async fn github_snapshot(
     }
     let statuses = github_list(
         client,
-        &format!("/repos/{repo}/commits/{head_sha}/statuses?"),
+        &format!("/repos/{repo}/commits/{head_sha}/statuses"),
         None,
     )
     .await?;
@@ -802,7 +805,7 @@ async fn github_snapshot(
     // comments in it. `threads.unresolved` is read separately below.
     let reviews = github_list(
         client,
-        &format!("/repos/{repo}/pulls/{number}/reviews?"),
+        &format!("/repos/{repo}/pulls/{number}/reviews"),
         None,
     )
     .await?;
@@ -855,7 +858,7 @@ async fn github_snapshot(
     // review-thread state and are where a plain "please also do X" lands.
     let conversation = github_list(
         client,
-        &format!("/repos/{repo}/issues/{number}/comments?"),
+        &format!("/repos/{repo}/issues/{number}/comments"),
         None,
     )
     .await?;
@@ -1183,6 +1186,10 @@ pub enum MergeOutcome {
 /// The item id of the auto-merge claim, recorded under [`READY_KIND`] beside
 /// the ready notice's own `ready` item: one merge attempt per head commit,
 /// claimed independently of whether the notice was already published.
+///
+/// The claim is taken with [`Storage::claim_autofix_merge`], which stamps a
+/// token on the row so a cancelled attempt withdraws *its own* claim rather than
+/// whatever claim is standing at that commit when the cancel is handled.
 const MERGE_ITEM: &str = "merge";
 
 /// Settings key of the watcher heartbeat ([`WatcherHeartbeat`]).
@@ -1497,13 +1504,12 @@ impl AutofixWatcher {
 
     /// Merges a ready request when its session has Auto-merge on.
     ///
-    /// The attempt is claimed first with
-    /// [`Storage::record_autofix_ready_notice`] under the [`MERGE_ITEM`] id:
-    /// the same gate as the ready notice (still bound, on, not paused, not
-    /// woken about this commit, decided in one immediate transaction) and one
-    /// attempt per head commit, so a refused merge is reported once and a
-    /// second process cannot merge too. The binding is checked again right
-    /// before the forge call ([`Storage::automerge_armed`]).
+    /// The attempt is claimed first with [`Storage::claim_autofix_merge`]: the
+    /// same gate as the ready notice (still bound, on, not paused, not woken
+    /// about this commit, decided in one immediate transaction) and one attempt
+    /// per head commit, so a refused merge is reported once and a second
+    /// process cannot merge too. The binding is checked again right before the
+    /// forge call ([`Storage::automerge_armed`]).
     ///
     /// # Returns
     ///
@@ -1529,24 +1535,56 @@ impl AutofixWatcher {
         if !armed() {
             return None;
         }
-        let claimed = self.storage.record_autofix_ready_notice(
+        let claim = self.storage.claim_autofix_merge(
             binding,
             &snap.head_sha,
             READY_KIND,
             MERGE_ITEM,
             &format!("{request} auto-merge started"),
         );
-        match claimed {
-            Ok(true) => {}
-            Ok(false) => return None,
+        let claim = match claim {
+            Ok(Some(claim)) => claim,
+            Ok(None) => return None,
             Err(e) => {
                 tracing::warn!(error = %e, session_id, "autofix: could not claim the merge");
                 return None;
             }
-        }
+        };
         let outcome = merge_request(source, remote, binding.number, snap, &armed).await;
         let (kind, summary) = match outcome {
             Ok(MergeOutcome::Cancelled) => {
+                // The claim bought an attempt the forge never saw. Keeping it
+                // would retire this commit for good: a later poll re-arming
+                // Auto-merge (or simply the next tick after the user turns it
+                // back on) claims nothing and never merges, so the request
+                // reports "ready to merge" for ever. Withdraw it instead - and
+                // withdraw *this* claim, matched on its token: a rebind clears
+                // the history, so by now another watcher can hold a claim for
+                // the same commit under the same ids, and removing that one
+                // would let a third poll merge while the second is in flight.
+                match self.storage.release_autofix_claim(&claim) {
+                    Ok(true) => {
+                        tracing::info!(
+                            session_id,
+                            "autofix: withdrew the claim of a cancelled auto-merge"
+                        );
+                    }
+                    Ok(false) => {
+                        // Replaced by a rebind's fresh claim, or already gone:
+                        // the claim this poll took is no longer standing, so
+                        // there is nothing to withdraw and nothing to warn
+                        // about.
+                        tracing::debug!(
+                            session_id,
+                            "autofix: the cancelled merge's claim had already been superseded"
+                        );
+                    }
+                    Err(e) => tracing::warn!(
+                        error = %e,
+                        session_id,
+                        "autofix: could not withdraw the cancelled merge claim"
+                    ),
+                }
                 tracing::info!(session_id, "autofix: auto-merge cancelled before merging");
                 return None;
             }

@@ -116,7 +116,8 @@ per-project state lives in `.codemason/`. Start with
   git_tag, git_add, git_reset, git_checkout, git_commit, git_stash, git_cherry_pick,
   git_push, git_pull, git_fetch, git_clone, git_merge, plus `autofix_add` (push the
   current branch, open or reuse its PR/MR against the branch it came from, bind it
-  and turn Auto-fix on)
+  and turn Auto-fix on; it reports uncommitted work that cannot be in the request
+  and refuses to run on the remote's default branch)
 - **GitHub** (11) and **GitLab** (19) — issues, PRs/MRs, pipelines, jobs, and CI/CD
 - **Teams** (20) — the full team lifecycle, shared tasks (create, list, claim,
   complete with an optional `result` handed to dependent tasks, assign and

@@ -643,3 +643,46 @@ async fn test_pull_request_counts_reads_missing_diff_stats_once() {
         Vec::new()
     );
 }
+
+#[tokio::test]
+async fn test_pull_request_counts_github_counts_a_renamed_repository() {
+    // A repository renamed on GitHub answers with its new `full_name`, while
+    // the stored `origin` still names the old one. Comparing names alone then
+    // counted nothing at all - every session's badge dropped to zero - so the
+    // identity is the repository id when both sides report one, which a rename
+    // does not change.
+    let server = MockServer::start().await;
+    let renamed = |branch: &str| {
+        json!({ "number": 1, "state": "closed",
+                "head": { "ref": branch, "repo": { "id": 4242, "full_name": "acme/renamed" } },
+                "base": { "repo": { "id": 4242, "full_name": "acme/renamed" } } })
+    };
+    let other = json!({ "number": 2, "state": "closed",
+                        "head": { "ref": "feature/a",
+                                  "repo": { "id": 99, "full_name": "acme/app" } },
+                        "base": { "repo": { "id": 4242, "full_name": "acme/renamed" } } });
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls"))
+        .and(query_param("state", "all"))
+        .and(query_param("per_page", "100"))
+        .and(query_param("page", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            renamed("feature/a"),
+            renamed("feature/a"),
+            // A same-named repository that is not this one.
+            other,
+        ])))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let counts = fetch_request_counts(&github(&server), &remote(RemoteKind::GitHub, "acme/app"))
+        .await
+        .expect("counts")
+        .counts;
+    assert_eq!(
+        counts.get("feature/a"),
+        Some(&2),
+        "the renamed repository's own requests are counted, and the fork's are not"
+    );
+}

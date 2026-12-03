@@ -65,17 +65,24 @@
   filtered the reply), so the loop sends its continue nudge, still at most
   twice per turn. Seen twice on 2026-12-03 in GUI sessions whose last saved
   part was a completed `Edit` call.
-- Fixed: an existing database was left without the `session_requests.automerge`
-  column. Adding Auto-merge changed the migration batch without bumping
-  `SCHEMA_VERSION`, so a database written by the previous release reported
-  itself current, took the fast path and never ran the `ALTER TABLE`. Every read
-  that names the column then failed - `autofix_bindings`, `session_autofix` and
-  `automerge_armed` - which is why the GUI showed `Auto-fix (1)` in the tab title
-  while the panel itself drew "nothing watched", and why `/autofix status`, the
-  session menu's Auto-fix row and the Auto-merge toggle reported an empty watch
-  list on such a database. The version is now 16, so the reopen re-creates the
-  column (existing bindings take its `DEFAULT 0`: Auto-merge reads off).
-  `crates/codemason-storage/tests/test_automerge_column_migration.rs` covers it.
+- Fixed: an existing database could be left without the
+  `session_requests.automerge` column. Adding Auto-merge changed the migration
+  batch without bumping `SCHEMA_VERSION`, so a database written by a release
+  that stored version 15 reported itself current, took the fast path and never
+  ran the `ALTER TABLE`. Every read that names the column then failed -
+  `autofix_bindings`, `session_autofix` and `automerge_armed` - while
+  `autofix_watch_list` kept working because it does not select it, which is why
+  the GUI showed `Auto-fix (1)` in the tab title while the panel itself drew
+  "nothing watched", and why `/autofix status`, the session menu's Auto-fix row
+  and the Auto-merge toggle reported an empty watch list. The 15 to 16 bump
+  repairs it: an upgraded database takes the migration path and its column
+  probes re-create `automerge`, whose existing bindings take the `DEFAULT 0` so
+  Auto-merge reads off. The rule that was missed is now stated on
+  `SCHEMA_VERSION` - every additive change to `SCHEMA_DDL` or to a column probe
+  in `add_task_columns` / `add_session_columns` must bump it - and
+  `crates/codemason-storage/tests/test_automerge_column_migration.rs` rewinds a
+  database to that shape, reopens it, and asserts the column returns and all
+  three broken reads work again.
 - Fixed: Auto-fix wake-up prompts are sent verbatim. They quote reviewer
   comments and CI logs written outside the project, and went through the
   typed-input path, so an `@/path` or `@https://...` in a comment read that
@@ -103,6 +110,91 @@
   (not the Log behind them) in the right direction.
 - Fixed: an unreadable Auto-fix attempt count is shown as `?` (`null` in the
   `autofix_status` tool) and logged, instead of reading as 0.
+- Fixed: `autofix_add` silently left uncommitted work out of the request, and
+  could open a request *from* the remote's default branch. Only committed
+  work reaches a pull/merge request, so a working tree with changes is now
+  reported in the result (`uncommitted_changes` in the metadata and a line
+  saying the changes are not in the request) rather than leaving the caller to
+  believe its fix was pushed; a working tree that could not be read is `null`
+  there and says so, instead of reading as clean. `autofix_add` on the remote's
+  default branch is refused before anything is pushed, with a pointer to create
+  a branch first: a request from the trunk merges the trunk into another branch
+  and, with Auto-fix on, would wake the session over the whole repository's CI -
+  an explicit `base` does not make that right either.
+- Fixed: the three gaps that check left open. The refusal is now made before
+  the open-request lookup, so an *existing* request on the trunk is refused too
+  instead of being pushed to and bound with Auto-fix on. The uncommitted-work
+  check passes `--untracked-files=normal` explicitly, because a bare
+  `git status --porcelain` honours the user's `status.showUntrackedFiles=no`,
+  and a checkout whose only uncommitted work was new files then reported a
+  clean tree and omitted the warning. And a `git status` that cannot run at all
+  (a spawn error, a timeout) is logged and reported as `uncommitted_changes:
+  null` rather than propagating: the check runs after the push, so an error
+  there aborted the call with the branch already pushed, leaving the request
+  unopened or an existing one unbound with Auto-fix off.
+- Fixed: withdrawing a cancelled Auto-merge claim could delete another
+  watcher's claim. The claim is stored per `(session, head commit, item)` and a
+  rebind clears the history, so a second watcher can claim the newly bound
+  request at the same head SHA while the first poll's merge is still in flight;
+  the cancel path then deleted *that* row, letting a third poll claim the same
+  commit again while a merge was in progress and breaking the
+  one-attempt-per-commit guarantee. A claim now carries a token
+  (`autofix_events.claim_token`), `Storage::claim_autofix_merge` returns it and
+  `Storage::release_autofix_claim` matches on it, so a cancelled attempt
+  withdraws only its own claim and a superseded one removes nothing.
+- Fixed: a GitLab draft merge request requested with a title that already
+  carried a draft marker was prefixed a second time (`Draft: Draft: Fix it`).
+  `Draft:` and the older `WIP:` prefix are recognised in any case, in the
+  marker form only, so `Drafting the plan` is still an ordinary title.
+- Fixed: a `/pull/0` or `/-/merge_requests/0` URL was accepted by
+  `/autofix bind` and looked up as request 0, which no forge has ever issued;
+  the URL form now applies the same floor as a bare number (`n > 0`).
+- Fixed: a created request that could not be bound to its session (an
+  unparseable web URL, a failed write) was reported at `debug` only, so the
+  one consequence that matters - Auto-fix will not watch the request - left no
+  trace at the level codemason runs at. Both paths now log `warn` and say so.
+- Fixed: a GitLab merge request whose state could not be read (an unreadable
+  field, a state a newer GitLab introduced) parsed as **open**, while the
+  GitHub parse fails closed. A request that is in fact closed was therefore
+  polled, counted and never retired. Both parses now read only the states each
+  forge sends (`open`; `opened`/`locked`, `merged`, `closed`) and treat
+  anything else as closed; `locked` is an open request whose discussion was
+  locked.
+- Fixed: an Auto-merge cancelled before the forge was called burnt that
+  commit's one merge attempt. The claim is recorded before the merge call (and
+  on GitHub before the awaited settings read), so turning Auto-merge - or
+  Auto-fix - off mid-poll left the commit unmerged *and* claimed, and no later
+  poll could ever merge it: the request reported "ready to merge" for ever.
+  The cancel path now withdraws the claim (`Storage::release_autofix_claim`),
+  leaving the ready notice itself in place so a re-armed merge does not
+  re-publish it.
+- Fixed: `autofix_add` and `autofix_status` declare a closed parameter set but
+  never enforced it, so a misspelt key (`bass` for `base`) ran with the default
+  instead of failing. Both now call `validate_tool_input`, and name the
+  offending key like every other tool in the family.
+- Fixed: a pull/merge request count read compared the repository *name* while
+  the branch lookup beside it compared repository ids, so once a repository was
+  renamed on the forge the stored `origin` still named the old `owner/name` and
+  every session's request count dropped to zero. `fetch_request_counts` now
+  uses the same id-aware predicate (`github_same_repo`) as the branch lookup.
+  (The `autofix_add` branch lookup already did; the counts path beside it did
+  not, so the sidebar's badge could read 0 while `autofix_add` found the
+  request.)
+- Fixed: the watcher's paginated GitHub calls built `...?&per_page=...`. The
+  list helper assumed every path already carried a query, so a path without one
+  produced a URL with an empty parameter. The helper now picks the separator
+  itself and the four call sites that ended in a bare `?` no longer do, so a
+  caller cannot reintroduce the malformed form.
+- Fixed: an Auto-fix wake-up ignored the input-queue cap (`inputqueue`
+  FR-004/FR-015). A busy session took every wake-up into its queue, so an
+  unresponsive session collected them without bound and each later ran as a
+  turn. The wake-up now obeys the same capacity as a typed submission and
+  reports the dropped one in the Auto-fix status line instead of discarding it
+  silently.
+- Fixed: the Auto-fix panel and the `autofix_status` tool each carried their
+  own copy of "is this request watched", so a change to one left a request
+  listed in the panel and missing from the tool. Both now ask
+  `AutofixBinding::is_watched`, the single definition.
 - Fixed: `autofix_add` and `vcs.autofix.default_on` bind a request and turn
   Auto-fix on in one transaction, so a failed second write can no longer leave
   a request bound with Auto-fix off.
