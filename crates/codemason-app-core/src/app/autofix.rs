@@ -429,6 +429,31 @@ impl App {
         drop(watcher.spawn());
     }
 
+    /// Polls every watched request now instead of waiting for the watcher's
+    /// next scheduled tick (the Auto-fix panel's **Check now**).
+    ///
+    /// The poll runs on the watcher's own task through the same wake handle
+    /// `/autofix on` uses, so what it publishes and the heartbeat it stores
+    /// are exactly what a scheduled poll produces: one code path, and no
+    /// second set of forge credentials or attempt counting. A watcher that
+    /// has not started yet is started first, and its loop polls immediately.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the scan was asked for; `false` when no watcher can run
+    /// here (there is no async runtime), so the caller can say why nothing
+    /// happened rather than reporting a scan that never ran.
+    pub fn check_autofix_now(&mut self) -> bool {
+        if self.autofix_wake.is_none() {
+            self.start_autofix_watcher();
+        }
+        let Some(wake) = &self.autofix_wake else {
+            return false;
+        };
+        wake.notify_one();
+        true
+    }
+
     /// Turns Auto-fix on or off for the request session `id` is bound to.
     ///
     /// # Returns

@@ -14,6 +14,9 @@
 //!   a request to count, how many are watched and paused. Each strip fits the
 //!   pane's width, so the header never wraps one long sentence across ragged
 //!   lines, and a blank pane never says "nothing watched" twice;
+//! - under the last-poll strip, a [`CHECK_NOW`] button that scans every watched
+//!   request at once (`App::check_autofix_now`) instead of waiting for the
+//!   watcher's next scheduled tick;
 //! - one section per project ([`codemason_app_core::autofix_panel::AutofixSection`]),
 //!   headed by the project's name and how many requests it holds;
 //! - one entry per request Auto-fix is engaged with, as two [`DENSE_HEIGHT`]
@@ -37,6 +40,7 @@ use codemason_app_core::autofix_panel::{AutofixMode, AutofixRow, AutofixWatcherV
 use egui::{Align, Color32, Label, Layout, RichText, Role};
 
 use super::rows::label_panel;
+use crate::material::button::small_button;
 use crate::material::elided_galley;
 use crate::material::list::{DENSE_HEIGHT, Disclosure, HEADLINE_INDENT, dense_item, dense_link};
 use crate::metrics::{space, text_size};
@@ -50,6 +54,9 @@ pub const EMPTY_TEXT: &str = "No pull or merge request is watched";
 
 /// The line under [`EMPTY_TEXT`]: where a request comes from.
 pub const EMPTY_HINT: &str = "Open a PR/MR, then /autofix on in its session.";
+
+/// The button that polls the watched requests now, under the last-poll strip.
+pub const CHECK_NOW: &str = "Check now";
 
 /// The Auto-fix pane's dock tab title: the pane name and how many requests
 /// Auto-fix watches, e.g. `Auto-fix (2)`.
@@ -166,7 +173,13 @@ fn last_poll(watcher: &AutofixWatcherView) -> String {
 ///
 /// The pane's dock tab already names the pane, so the header spends no line
 /// repeating `Auto-fix`.
-fn header(ui: &mut egui::Ui, app: &App, palette: &Palette) {
+///
+/// Under the last-poll strip sits [`CHECK_NOW`], which polls the watched
+/// requests now rather than at the watcher's next tick
+/// (`App::check_autofix_now`). It is drawn once there is a request to poll:
+/// with nothing watched a scan would tick an empty list and report the same
+/// numbers back, so the pane keeps the shape its empty state describes.
+fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let view = &app.autofix_panel;
     let watcher = &view.watcher;
     // Success while the watcher runs, warning while it ran and stopped,
@@ -198,24 +211,35 @@ fn header(ui: &mut egui::Ui, app: &App, palette: &Palette) {
         &last_poll(watcher),
         rgb(palette.m3.on_surface),
     );
+    let checkable = !view.rows.is_empty();
+    let asked = checkable && small_button(ui, palette, CHECK_NOW, None).clicked();
     // The count strip only says something once there is a request to count:
     // with nothing watched the body's own empty state already says so, and
     // two lines stating the same fact on a near-blank pane is one too many.
-    if view.rows.is_empty() {
-        return;
+    if checkable {
+        let counts = view.counts();
+        strip(
+            ui,
+            palette,
+            "Requests",
+            &counts,
+            if view.paused_count > 0 {
+                palette.warning
+            } else {
+                rgb(palette.m3.on_surface)
+            },
+        );
     }
-    let counts = view.counts();
-    strip(
-        ui,
-        palette,
-        "Requests",
-        &counts,
-        if view.paused_count > 0 {
-            palette.warning
+    // The scan is asked for only after the view's borrow ends, because it needs
+    // the App mutably. It runs on the watcher's own task, so the frame is not
+    // held while the forge APIs are queried.
+    if asked {
+        app.status = if app.check_autofix_now() {
+            format!("autofix: checking the watched requests now ({CHECK_NOW})")
         } else {
-            rgb(palette.m3.on_surface)
-        },
-    );
+            "autofix: no watcher is running, so nothing was checked".to_string()
+        };
+    }
 }
 
 /// Draw the watcher's poll problems, when its last poll had any: one count

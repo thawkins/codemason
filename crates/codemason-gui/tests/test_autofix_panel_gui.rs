@@ -9,7 +9,7 @@ mod support;
 use codemason_app_core::app::App;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
-use codemason_gui::panels::autofix::{AUTOFIX_LABEL, EMPTY_TEXT};
+use codemason_gui::panels::autofix::{AUTOFIX_LABEL, CHECK_NOW, EMPTY_TEXT};
 use codemason_storage::{SessionRequest, Storage};
 use craft_keymap::Platform;
 use egui::accesskit::Role;
@@ -189,6 +189,10 @@ fn test_autofix_panel_draws_no_links_when_nothing_is_watched() {
         rig.harness.query_all_by_role(Role::Link).count(),
         0,
         "an empty panel has no request to open"
+    );
+    assert!(
+        rig.harness.query_by_label(CHECK_NOW).is_none(),
+        "a scan is offered only once there is a request to poll"
     );
 }
 
@@ -413,4 +417,49 @@ fn test_autofix_panel_header_is_three_named_strips_that_fit_the_pane() {
         "the poll strip is under the state"
     );
     assert!(poll.top() < requests.top(), "the counts are under the poll");
+}
+
+#[test]
+fn test_autofix_panel_check_now_sits_under_the_last_poll_and_scans_on_click() {
+    // **Check now** polls the watched requests at once instead of waiting for
+    // the watcher's next scheduled tick. It sits directly under the last-poll
+    // strip, in the pane, and presses into a scan request.
+    let mut rig = rig();
+    let poll = rig.harness.get_by_label("Last poll").rect();
+    let button = rig.harness.get_by_label(CHECK_NOW);
+    let rect = button.rect();
+    assert_eq!(button.accesskit_node().role(), Role::Button);
+    assert!(
+        rect.top() > poll.top(),
+        "the button is under the last-poll strip"
+    );
+    assert!(
+        rect.top() < rig.harness.get_by_label("Requests").rect().top(),
+        "the button sits between the poll strip and the counts"
+    );
+    assert!(
+        rect.right()
+            <= rig
+                .harness
+                .get_by_role_and_label(Role::List, AUTOFIX_LABEL)
+                .rect()
+                .right(),
+        "the button fits the pane's width"
+    );
+    // Nothing has started a watcher here, so the press starts one and asks it
+    // for the scan; the status line says which happened.
+    assert!(rig.harness.state().app().autofix_wake.is_none());
+    button.click();
+    rig.harness.run();
+    let app = rig.harness.state().app();
+    assert!(
+        app.autofix_wake.is_some(),
+        "the press leaves a watcher to perform the scan"
+    );
+    assert!(
+        app.status
+            .starts_with("autofix: checking the watched requests now"),
+        "the status names the scan, got {:?}",
+        app.status
+    );
 }

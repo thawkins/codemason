@@ -4,6 +4,18 @@
 
 ### Added
 
+- Added: a **Check now** button in the Auto-fix panel, directly under its
+  `Last poll` strip, which scans every watched pull or merge request at once
+  instead of waiting for the watcher's next scheduled tick
+  (`App::check_autofix_now`). The scan is requested through the same wake handle
+  `/autofix on` uses and runs on the watcher's own task, so it publishes the
+  same triggers and stores the same heartbeat a scheduled poll would, without
+  holding the frame while the forge APIs are queried; a watcher that has not
+  started yet is started first, and an app with no async runtime reports that
+  nothing was checked rather than claiming a scan. The button is drawn only
+  once a request is watched, because a scan of an empty list would report the
+  same numbers back and the pane's empty state already says there is nothing to
+  poll.
 - Added: every way of asking codemason to quit now asks first. `/quit`, `/exit`,
   `File > Quit`, `Ctrl+D` after `Ctrl+C` and the window's close button (including
   `Cmd+Q`) all arm one Material confirmation dialog, `Quit codemason?`, with

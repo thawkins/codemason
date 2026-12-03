@@ -360,3 +360,56 @@ async fn test_autofix_triggers_in_one_tick_start_one_turn() {
         "the second trigger is queued, not started alongside the first"
     );
 }
+
+#[tokio::test]
+async fn test_autofix_check_now_starts_a_watcher_and_wakes_it() {
+    // The Auto-fix panel's **Check now** asks the running watcher to poll at
+    // once instead of at its next scheduled tick. The request is carried by the
+    // watcher's own wake handle, so this asserts the two things the button's
+    // behaviour rests on: a watcher starts when none has, and the wake it hands
+    // out is notified, which is what makes the spawned loop's `select!` leave
+    // its sleep and tick.
+    let (mut app, _id) = app_with_session().await;
+    assert!(
+        app.autofix_wake.is_none(),
+        "a fresh app has no watcher until one is asked for"
+    );
+    assert!(
+        app.check_autofix_now(),
+        "asking for a scan starts the watcher that performs it"
+    );
+    let wake = app
+        .autofix_wake
+        .as_ref()
+        .expect("the watcher's wake handle")
+        .clone();
+    // A second request reuses the running watcher; it does not start a second
+    // one (a second watcher would poll and count every request twice).
+    assert!(app.check_autofix_now(), "the running watcher is reused");
+    assert!(
+        std::sync::Arc::ptr_eq(&wake, app.autofix_wake.as_ref().expect("handle")),
+        "the scan is asked of the running watcher"
+    );
+    // `notify_one` leaves one permit when nobody is waiting, so the loop's next
+    // `notified()` completes at once rather than sleeping out the interval.
+    tokio::time::timeout(std::time::Duration::from_secs(5), wake.notified())
+        .await
+        .expect("the wake asks for a poll now");
+}
+
+#[test]
+fn test_autofix_check_now_reports_when_no_watcher_can_run() {
+    // Outside a tokio runtime no watcher can be spawned, so the request must
+    // report that it did not happen rather than claim a scan that never ran:
+    // the panel says so in the status line instead of staying silent.
+    let mut app = support::make_app();
+    assert!(app.autofix_wake.is_none(), "there is no watcher to wake");
+    assert!(
+        !app.check_autofix_now(),
+        "a scan that cannot run is reported as not asked for"
+    );
+    assert!(
+        app.autofix_wake.is_none(),
+        "a refused scan starts no watcher either"
+    );
+}
