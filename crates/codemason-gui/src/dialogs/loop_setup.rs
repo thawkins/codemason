@@ -32,7 +32,7 @@ use super::{
 };
 use crate::material::chip::{ChipKind, chip};
 use crate::material::list::list_item;
-use crate::material::text_field::outlined_bound_field;
+use crate::material::text_field::{focus_led_by, outlined_bound_field};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -183,7 +183,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             let goal = state
                 .field_mut(goal_field)
                 .map(|field| outlined_bound_field(ui, &palette, goal_label, field, None, false, 0));
-            if goal.is_some_and(|response| response.has_focus()) {
+            if goal
+                .as_ref()
+                .is_some_and(|response| focus_led_by(response, state.active_field == goal_field))
+            {
                 focused_field = Some(goal_field);
             }
             ui.add_space(space::MD);
@@ -194,7 +197,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                         let response = state.field_mut(*field).map(|field| {
                             outlined_bound_field(column, &palette, label, field, None, false, 0)
                         });
-                        if response.is_some_and(|response| response.has_focus()) {
+                        if response.is_some_and(|response| {
+                            focus_led_by(&response, state.active_field == *field)
+                        }) {
                             touched.push(*field);
                         }
                     }

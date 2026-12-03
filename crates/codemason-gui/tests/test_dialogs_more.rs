@@ -852,6 +852,37 @@ fn test_properties_dialog_typing_paste_and_esc() {
     assert!(harness.state().app().sidebar.properties.is_none());
 }
 
+/// A right-to-left drag in the description selects a reversed range; typing over
+/// it must replace exactly the selected characters, not panic.
+#[test]
+fn test_properties_dialog_typing_over_a_reversed_selection_replaces_it() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        let mut dialog = properties();
+        dialog.description = "hello".to_string();
+        // A drag from `l` back to `e`: the caret is the lower end, the anchor
+        // the higher one, as an egui editor reports a backward selection.
+        dialog.caret = 1;
+        dialog.selection = Some((4, 1));
+        app.sidebar.properties = Some(dialog);
+    });
+    harness.run();
+    assert!(dialog_shown(&harness, &properties_title("demo")));
+
+    type_key(&mut harness, egui::Key::X, Some("x"));
+    let description = harness
+        .state()
+        .app()
+        .sidebar
+        .properties
+        .as_ref()
+        .map(|p| p.description.clone());
+    assert_eq!(
+        description.as_deref(),
+        Some("hxo"),
+        "the reversed selection was replaced, not reversed to a panic"
+    );
+}
+
 #[test]
 fn test_properties_dialog_draws_material_fields_with_their_values() {
     let (_rt, _events, mut harness) = rig(|app| app.sidebar.properties = Some(properties()));
@@ -1979,6 +2010,61 @@ fn test_rename_dialog_edits_the_title_and_saves_with_enter() {
 
     type_key(&mut harness, egui::Key::Escape, None);
     assert!(harness.state().app().sidebar.rename.is_none());
+}
+
+/// Typing and then Enter in one frame saves what was typed, not the value the
+/// dialog held before the edit: the edit is applied by the field during the draw,
+/// which runs after the key router, so the confirm is held back to the frame that
+/// follows it.
+#[test]
+fn test_rename_dialog_typed_then_enter_in_one_frame_saves_the_typed_title() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        // The rename saves into storage, so the session it renames has to exist.
+        app.storage
+            .create_session(SESSION, "/tmp/demos")
+            .expect("the session is created");
+        let mut name = codemason_app_core::input_field::InputField::with_text("Old title");
+        name.select_all();
+        app.sidebar.rename = Some(codemason_app_core::rename_dialog::RenameDialog {
+            session_id: SESSION.to_string(),
+            current: "Old title".to_string(),
+            name,
+            error: None,
+        });
+    });
+    harness.run();
+    assert!(dialog_shown(&harness, rename_title()));
+
+    // The title is selected, so the character replaces all of it, and the Enter
+    // arrives before the field has applied that replacement.
+    let input = harness.input_mut();
+    input.events.push(key_event(egui::Key::X, true));
+    input.events.push(egui::Event::Text("x".to_string()));
+    input.events.push(key_event(egui::Key::X, false));
+    input.events.push(key_event(egui::Key::Enter, true));
+    input.events.push(key_event(egui::Key::Enter, false));
+    harness.run();
+    // The edit lands on this frame; the confirm lands on the next.
+    harness.run();
+
+    assert!(
+        harness.state().app().sidebar.rename.is_none(),
+        "the Enter still saved and closed the dialog"
+    );
+    let saved = harness
+        .state()
+        .app()
+        .storage
+        .list_sessions()
+        .expect("the session list reads")
+        .into_iter()
+        .find(|row| row.id == SESSION)
+        .map(|row| row.title);
+    assert_eq!(
+        saved.as_deref(),
+        Some("x"),
+        "the saved title is the one that was typed, not the one before it"
+    );
 }
 
 #[test]

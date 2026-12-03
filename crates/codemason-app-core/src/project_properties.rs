@@ -384,9 +384,14 @@ fn edit_key(dialog: &mut ProjectProperties, key: KeyInput) {
 ///
 /// `true` when there was a selection (and it was removed).
 fn remove_selection(dialog: &mut ProjectProperties) -> bool {
-    let Some((start, end)) = dialog.selection.take() else {
+    let Some((anchor, cursor)) = dialog.selection.take() else {
         return false;
     };
+    // A right-to-left drag makes the anchor the higher end (an egui editor
+    // reports `primary` as the caret and `secondary` as the anchor, either
+    // order), so the ends are ordered before they are turned into byte offsets:
+    // `replace_range` panics on a reversed range.
+    let (start, end) = (anchor.min(cursor), anchor.max(cursor));
     let first = dialog
         .description
         .char_indices()

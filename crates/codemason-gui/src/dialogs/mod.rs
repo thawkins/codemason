@@ -413,6 +413,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
 /// * `app` - the App whose dialog state is read.
 pub fn prepare(ctx: &egui::Context, app: &mut App) {
     banner::prepare(ctx, app);
+    // A bound dialog field applies this frame's typing while the dialog is
+    // drawn, which runs after the router, so a key press that follows an edit
+    // would otherwise reach the App's copy of the field a frame early. Such a
+    // press is queued for after the draw instead ([`defer_keys_after_edit`]).
+    defer_keys_after_edit(ctx);
     match active(app) {
         Some(ActiveDialog::ModelPicker) => model_picker::prepare(ctx, app),
         Some(ActiveDialog::Provider) => provider::prepare(ctx, app),
@@ -453,6 +458,103 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
         )
         | None => {}
     }
+}
+
+/// Move the `Enter` or `Esc` that a field's edit precedes in this frame out of
+/// `input`, into the queue [`take_keys`] drains after the draw.
+///
+/// A bound dialog field is an `egui` editor the dialog draws *after* the key
+/// router has run, so a `Text`, `Paste` or `Cut` reaches the App's copy of the
+/// field only when [`show`] writes it back - one frame later than the press
+/// that follows it. An `Enter` in the same frame would then reach
+/// `App::handle_key` first and confirm the value the dialog held *before* the
+/// edit, saving the old text and closing. Queuing that press for after the draw
+/// makes the confirm see what the reader typed, exactly as the prompt's own
+/// `app_key_after_edit` split makes a submit follow the typing it precedes.
+///
+/// Only the settling presses move ([`is_dialog_act_key`]): navigation keeps its
+/// place in the frame so a paste that follows a `Tab` still reaches the field
+/// the `Tab` selected.
+///
+/// The press arrives through the same path a dialog button's press takes
+/// ([`send_key`]), so it still reaches app-core once and in order.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before the router reads input.
+fn defer_keys_after_edit(ctx: &egui::Context) {
+    let Some(at) = ctx.input(|input| app_key_after_edit(&input.events)) else {
+        return;
+    };
+    let deferred = ctx.input_mut(|input| input.events.split_off(at));
+    if deferred.is_empty() {
+        return;
+    }
+    for event in deferred {
+        if let Some(key) = crate::keys::to_key_input(&event) {
+            send_key(ctx, key);
+        }
+    }
+}
+
+/// Where in `events` the first settling key press follows an edit, or `None`
+/// when no edit precedes one.
+///
+/// The rule is the prompt's own ([`crate::panels::prompt::app_key_after_edit`]):
+/// an `Enter` or `Esc` that a `Text`, `Paste`, `Cut`, `Copy` or IME commit
+/// precedes in the same frame takes effect on the frame *after* the edit, never
+/// before it.
+///
+/// # Arguments
+///
+/// * `events` - this frame's input events, in order.
+///
+/// # Returns
+///
+/// The index of the first press to defer, or `None`.
+fn app_key_after_edit(events: &[egui::Event]) -> Option<usize> {
+    let mut edited = false;
+    for (i, event) in events.iter().enumerate() {
+        if let Some(key) = crate::keys::to_key_input(event) {
+            if edited && is_dialog_act_key(key) {
+                return Some(i);
+            }
+            edited = true;
+            continue;
+        }
+        if matches!(
+            event,
+            egui::Event::Text(_)
+                | egui::Event::Paste(_)
+                | egui::Event::Copy
+                | egui::Event::Cut
+                | egui::Event::Ime(_)
+        ) {
+            edited = true;
+        }
+    }
+    None
+}
+
+/// Whether `key` is a press a dialog acts on by settling the field it is
+/// drawing - Enter to confirm, Esc to cancel - with no modifier that makes them
+/// editing keys.
+///
+/// Navigation is deliberately left out. A `Tab` moves which field is being
+/// edited rather than settling the one it left, so it must keep its place in the
+/// frame: a `Paste`, `Tab`, `Paste` sequence has to hand the second paste to the
+/// field the Tab selected. Deferring the `Tab` would leave the second paste with
+/// the field the first paste went to.
+///
+/// # Arguments
+///
+/// * `key` - the press.
+///
+/// # Returns
+///
+/// `true` when the press confirms or cancels the dialog.
+fn is_dialog_act_key(key: KeyInput) -> bool {
+    !key.mods.alt && !key.mods.ctrl && !key.mods.cmd && matches!(key.key, Key::Enter | Key::Esc)
 }
 
 /// The egui memory slot of whether a dialog was open last frame.

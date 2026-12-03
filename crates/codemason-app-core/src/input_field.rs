@@ -116,7 +116,13 @@ impl InputField {
     pub fn set_selection(&mut self, anchor: usize, cursor: usize) {
         let len = self.text.chars().count();
         self.cursor = cursor.min(len);
-        self.anchor = Some(anchor.min(len));
+        let anchor = anchor.min(len);
+        // A collapsed range selects nothing, so it must not leave an anchor
+        // behind: [`Self::selection_range`] tests `anchor != cursor` but
+        // [`Self::insert_char`] would then read a stale one on the next key and
+        // delete the character just typed (`set_selection(1, 1)` on `x`, then
+        // `y` and `z`, gave `xz`).
+        self.anchor = (anchor != self.cursor).then_some(anchor);
     }
 
     /// Whether the field is empty.

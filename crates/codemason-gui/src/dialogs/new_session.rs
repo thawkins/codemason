@@ -27,7 +27,7 @@ use codemason_app_core::input_event::Key;
 use codemason_app_core::new_session_dialog::Field;
 
 use super::{material_actions, material_hint, material_modal, plain};
-use crate::material::text_field::outlined_bound_field;
+use crate::material::text_field::{focus_led_by, outlined_bound_field};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -131,11 +131,15 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 ui.add_space(space::SM);
                 outlined_bound_field(ui, &palette, BRANCH_LABEL, branch, None, false, 0)
             });
-            // egui owns which field is being edited (Tab moves between them),
-            // so the App's own `focus` follows the editor's.
-            if name.has_focus() {
+            // A click into a field makes egui give it the keyboard, and the
+            // App's own `Tab` / `Shift+Tab` moves its `focus`; only a field that
+            // has just gained the keyboard leads here, so a `Tab` is not undone
+            // by the editor it left behind (see [`focus_led_by`]).
+            if focus_led_by(&name, dialog.focus == Field::Name) {
                 dialog.focus = Field::Name;
-            } else if branch.as_ref().is_some_and(egui::Response::has_focus) {
+            } else if let Some(branch) = branch.as_ref()
+                && focus_led_by(branch, dialog.focus == Field::Branch)
+            {
                 dialog.focus = Field::Branch;
             }
             if let Some(error) = error.as_deref() {

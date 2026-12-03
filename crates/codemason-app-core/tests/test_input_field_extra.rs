@@ -104,6 +104,53 @@ fn insert_char_replaces_selection() {
     assert!(f.selection_range().is_none());
 }
 
+/// A collapsed selection leaves no anchor behind, so the next character goes
+/// in *after* the one the caller placed the caret at.
+///
+/// A bound dialog field hands back an egui editor's `(anchor, caret)` every
+/// frame, and a caret with nothing selected reports the two ends equal. If that
+/// left an anchor on the field, the next `insert_char` would read it as a
+/// one-character selection and delete the character just typed: `set_selection(1,
+/// 1)` on `x` then `y`, `z` gave `xz`.
+#[test]
+fn set_selection_with_equal_ends_leaves_nothing_selected() {
+    let mut f = InputField::with_text("x");
+    f.set_selection(1, 1);
+    assert!(
+        f.selection_anchor().is_none(),
+        "a collapsed range selects nothing"
+    );
+    assert!(f.selection_range().is_none());
+    f.insert_char('y');
+    f.insert_char('z');
+    assert_eq!(f.text(), "xyz", "each character appends");
+    assert_eq!(f.cursor(), 3);
+}
+
+/// A right-to-left selection is a real one: its ends are reported in either
+/// order, so the anchor is the higher end and the caret the lower.
+#[test]
+fn set_selection_keeps_a_reversed_range_selected() {
+    let mut f = InputField::with_text("hello");
+    f.set_selection(4, 1);
+    assert_eq!(f.selection_anchor(), Some(4));
+    assert_eq!(f.cursor(), 1);
+    assert_eq!(f.selection_range(), Some((1, 4)), "the range is normalised");
+    assert_eq!(f.selected_text().as_deref(), Some("ell"));
+    f.insert_char('Z');
+    assert_eq!(f.text(), "hZo", "the selection was replaced");
+}
+
+/// `set_selection` clamps both ends to the text, so a stale editor position
+/// from a longer buffer cannot point past the end.
+#[test]
+fn set_selection_clamps_both_ends() {
+    let mut f = InputField::with_text("abc");
+    f.set_selection(99, 99);
+    assert_eq!(f.cursor(), 3);
+    assert_eq!(f.selection_anchor(), None, "equal after clamping");
+}
+
 #[test]
 fn insert_str_empty_is_noop() {
     let mut f = InputField::with_text("keep");

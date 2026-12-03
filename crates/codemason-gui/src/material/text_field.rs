@@ -449,6 +449,39 @@ impl<'a> BoundStyle<'a> {
     }
 }
 
+/// Whether a bound field's editor should decide which field its dialog has
+/// active, given whether the App already holds that field active.
+///
+/// Two things move a dialog's active field. A click into an editor makes `egui`
+/// give it the keyboard, so the editor leads; the App's own `Tab`/`Shift+Tab`
+/// (and `Up`/`Down` where a dialog uses them) make the App lead. Only a *gain*
+/// of the keyboard is evidence of the first: an editor that merely still holds
+/// the keyboard it was given says nothing about where the reader wants to be
+/// now, and letting it speak would undo the App's move - the assignment would
+/// write the old field back, leaving typing and paste in the field the reader
+/// navigated away from. So a dialog takes the active field only from a gained
+/// editor, and an editor that still holds the keyboard while the App's active
+/// field is elsewhere is asked to surrender it.
+///
+/// # Arguments
+///
+/// * `editor` - a bound field's response.
+/// * `is_app_active` - whether the App already holds this field active.
+///
+/// # Returns
+///
+/// `true` when this editor's field should become the dialog's active field.
+#[must_use]
+pub fn focus_led_by(editor: &Response, is_app_active: bool) -> bool {
+    if editor.gained_focus() {
+        return true;
+    }
+    if editor.has_focus() && !is_app_active {
+        editor.surrender_focus();
+    }
+    false
+}
+
 /// A text field's caret and selection anchor, in characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FieldSelection {
@@ -487,18 +520,25 @@ fn bound_text(
     if char_limit > 0 {
         edit = edit.char_limit(char_limit);
     }
-    // An editor that has never been drawn has no state of its own, so the
-    // caller's caret and selection are seeded into it before the first pass;
-    // afterwards the editor is the one that owns them.
-    if egui::TextEdit::load_state(ui.ctx(), id).is_none() {
-        let mut fresh = egui::text_edit::TextEditState::default();
-        fresh
+    // The editor's stored caret is only the truth while the editor holds the
+    // focus. Otherwise the binding owns it - the App's arrow keys, a `/loop`
+    // field reset, a rename dialog reopened with its name selected all move it -
+    // so the stored caret is synchronised from the binding before drawing. A
+    // field's editor id is derived from its label and therefore outlives the
+    // dialog that drew it, so seeding a fresh state on the first draw is not
+    // enough: a later visit would restore the caret the last one left behind
+    // (and a click on the field's padding, which focuses it without placing a
+    // caret, would then read that stale selection back into the binding). The
+    // rest of the editor state - scroll, undoer - is kept.
+    let mut editor = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+    if ui.ctx().memory(|m| m.focused()) != Some(id) {
+        editor
             .cursor
             .set_char_range(Some(egui::text::CCursorRange::two(
                 egui::text::CCursor::new(state.anchor),
                 egui::text::CCursor::new(state.cursor),
             )));
-        fresh.store(ui.ctx(), id);
+        editor.store(ui.ctx(), id);
     }
     let response = ui.place(input, edit);
     if area.clicked() {

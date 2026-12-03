@@ -33,7 +33,9 @@ use codemason_app_core::project_properties::{Choice, Field};
 
 use super::{material_actions, material_hint, material_modal, plain, send_key};
 use crate::material::list::list_item;
-use crate::material::text_field::{BoundStyle, outlined_bound_text_field, outlined_value};
+use crate::material::text_field::{
+    BoundStyle, focus_led_by, outlined_bound_text_field, outlined_value,
+};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -151,7 +153,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 BoundStyle::plain(),
                 MAX_DESCRIPTION_CHARS,
             );
-            if description.has_focus() {
+            // A click into the description makes egui give it the keyboard, and
+            // the App's own `Tab`/`Up`/`Down` moves `focus`; only a field that
+            // has just gained the keyboard leads, so a `Tab` or arrow is not
+            // undone by the editor it left behind (see [`focus_led_by`]).
+            if focus_led_by(&description, dialog.focus == Field::Description) {
                 dialog.focus = Field::Description;
             }
             ui.add_space(space::LG);
