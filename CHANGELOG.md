@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed: an Auto-fix wake-up that needed no action no longer leaves the session
+  **watching the pull/merge request for changes**. The wake-up prompt ended with
+  the guard rails only, so a session woken for a CI failure or a review comment
+  that turned out to be already handled - or that it had nothing to change for -
+  would start waiting for the next CI result itself (`gh run watch`,
+  `gh pr checks --watch`, a sleep or a polling loop) and hold the turn open
+  until GitHub or GitLab produced something. That is the watcher's job: it polls
+  the request and wakes the session again when CI fails, the branch conflicts or
+  someone comments, so waiting is duplicated work that also keeps the session
+  busy and blocks the next real wake-up behind a running turn. `autofix::prompt`
+  now ends every trigger (CI, conflict, review) with the instruction it was
+  missing: end the turn when the work is done or there was nothing to act on,
+  and never wait for CI - no `gh run watch`, no `gh pr checks --watch`, no sleep
+  or polling loop. With Auto-fix on, "nothing to do" means stop and wait for the
+  next wake-up. `test_autofix_watcher`'s prompt assertion checks both halves of
+  the new line, so it cannot regress silently; the `/autofix help` text,
+  `SPEC.md`, `docs/plans/SESSIONMENU.md` (FR-19), `QUICKSTART.md` and
+  `GUI-QUICKSTART.md` say the same thing.
+
 ### Changed
 
 - Changed: the project **Properties** dialog's description field, the session
@@ -54,6 +75,21 @@
   pointer rests on it, so nothing is lost to the cut.
 
 ### Fixed
+
+- Fixed: clicking the **prompt** moved egui's caret but not the App's, so the
+  next frame put the caret back and a click never placed it where you clicked.
+  `panels/prompt.rs` read the caret from `TextEditOutput::cursor_range`, which
+  egui fills only on its keyboard-event path; a pointer press moves the caret
+  in `TextEditState::cursor` instead, so a click frame reported the pre-click
+  index (or nothing at all) and `App::session.input_cursor` kept its old value
+  - which `push_app_cursor` then pushed back into the editor, undoing the
+  click. The caret is now read from `output.state.cursor`, the state egui
+  stores after it has applied the pointer interaction, which is the same state
+  the right-click selection restore already reads. Typing and a focused frame
+  with no interaction report the same index as before.
+  `test_prompt_click_moves_the_caret_to_the_click` clicks the field's left
+  edge with the caret at the end of `hello world` and asserts the App's cursor
+  follows to 0; it fails against the old read (`left: 11, right: 0`).
 
 - Fixed: a bound text field in a dialog inserted a paste at the wrong place, and
   typing after a paste prepended itself. `material::text_field`'s `bound_text`

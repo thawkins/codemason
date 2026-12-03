@@ -29,6 +29,20 @@
 > the security-unwrap, silent-error, inline-test, theme-literal, dead-code-reason
 > and doc-link guards are clean.
 
+> **A click on the prompt places the caret (unreleased).** No crate is added or
+> removed. `panels::prompt::prompt_ui` read the caret from
+> `TextEditOutput::cursor_range`, which egui fills only on its keyboard-event
+> path, so a pointer press (which moves `TextEditState::cursor` instead) wrote
+> the pre-click index into `session.input_cursor` - or wrote nothing, leaving
+> the old one - and the next frame's `push_app_cursor` pushed it back over the
+> click. It now reads `output.state.cursor`, the state egui stores after the
+> pointer interaction, the same one the right-click selection restore reads.
+> Over `main`: 2 source files changed, 42 insertions, 1 deletion (1 new test).
+> `cargo nextest run -p codemason-gui -E 'test(test_prompt::)'` runs **49**
+> tests, all passing; `cargo clippy -p codemason-gui --all-targets`,
+> `cargo fmt --check` and the security-unwrap, silent-error and inline-test
+> guards are clean.
+
 > **Empty replies after tool work no longer end the turn (unreleased).** No
 > crate is added or removed. `session::stall_guard::is_stalled_turn` treats a
 > reply with no text and no tool call after tool work as a stall (unless the
