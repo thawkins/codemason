@@ -1519,7 +1519,7 @@ Auto-fix on. Only committed work reaches the request, so it says so when your
 working tree has uncommitted changes, and it refuses to run on the remote's
 default branch - create a branch for the change first. The sidebar row's
 pull-request count turns green when bound (its
-request list marks the watched request with an eye) and amber
+request list marks the watched request with the `autorenew` icon) and amber
 when Auto-fix has paused after 3 tries on one commit (`/autofix on` resumes). It
 stops when the request is merged or closed, and never merges or force-pushes;
 its wake-up asks the agent to resolve the review threads it has addressed.
@@ -1579,7 +1579,11 @@ session's request count (`0` when it has none), drawn purple once its newest
 request is merged and red while that request cannot land (its CI failed, or it
 conflicts with its target branch), and an icon for the backend it runs on
 (local computer, Docker, Podman or remote); hover the row for its age, branch
-and the pull/merge requests from that branch.
+and the pull/merge requests from that branch, which the card lists as Material
+list items - the state in a round container and again as a small badge beside
+the repository and number, an error badge naming why a request cannot land,
+`+added -removed` in the diff colours and the `autorenew` icon on the request
+Auto-fix watches. A click on one opens it in the browser.
 
 The same data is available outside the GUI:
 

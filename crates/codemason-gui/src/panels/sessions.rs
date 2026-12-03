@@ -50,12 +50,16 @@
 //! container, cloud, trash or pause glyphs.
 //!
 //! Resting the pointer on a session row opens one card beside it, whether or
-//! not the session has requests: the card is the Material tooltip card
+//! not the session has requests: the card is the Material **rich** tooltip
 //! ([`card_surface`]) saying what the row is and what it is doing, and when the
-//! session has requests their list sits at its foot - each request's title,
-//! then its state, repository and number, and its diff size (`+120 -7`, GitHub
-//! only) once the history refresh has read it; an eye marks the request
-//! Auto-fix watches, and a click opens it in the browser ([`App::open_url`]).
+//! session has requests a [`card_divider`] parts those facts from their list at
+//! its foot. Each request is a Material list item: its state in a filled round
+//! container on the left, its title, then a small state badge beside the
+//! repository and number - with one error badge per reason it cannot land - and
+//! its diff size (`+120 -7`, GitHub only) in the theme's own added/removed
+//! colours once the history refresh has read it. The Material `autorenew` icon
+//! marks the request Auto-fix watches, and a click opens it in the browser
+//! ([`App::open_url`]).
 //! Five requests are shown whole and any more scroll, so a long history costs
 //! the same room as a short one. The card's top-left corner sits at the point
 //! on the row the pointer rests on, and it stays open while the pointer is on
@@ -110,18 +114,22 @@ use codemason_app_core::styled::ThemeColor;
 use codemason_config::ExecutionBackendKind;
 use codemason_storage::{DiffStats, RequestProblem, SessionRequest};
 use egui::{
-    Atom, Atoms, Color32, Id, IdSalt, IntoAtoms, Painter, Pos2, Rect, RichText, Role, ScrollArea,
-    Stroke, Vec2, WidgetInfo, pos2, vec2,
+    Atom, Atoms, Color32, CornerRadius, Id, IdSalt, IntoAtoms, Painter, Pos2, Rect, RichText, Role,
+    ScrollArea, Sense, Stroke, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use crate::dialogs::session_menu;
 use crate::icons::{Icon, icon_label};
 use crate::material::DISABLED_CONTENT_OPACITY;
-use crate::material::feedback::{CardInk, card_surface, card_tooltip, rested_for_tooltip};
+use crate::material::badge::{BadgeTone, badge_colours, badge_size, paint_badge};
+use crate::material::feedback::{
+    CardInk, card_divider, card_surface, card_tooltip, rested_for_tooltip,
+};
 use crate::material::icon_button::{
     Activity, PaintedIcon, activity_indicator, painted_icon_button,
 };
-use crate::material::list::ListColors;
+use crate::material::{elided_galley, icon_galley, state_opacity};
+use crate::metrics::{radius, text_size};
 use crate::palette::{Palette, rgb};
 use crate::styled_text::drawable;
 
@@ -1264,19 +1272,29 @@ fn session_atoms(
     atoms
 }
 
-/// The colour of a request in `state` (`open`, `merged`, `closed`).
-fn request_colour(state: &str, palette: &Palette) -> Color32 {
+/// A request's state as the colour family of its badge and leading container:
+/// `Open` in the primary one, `Merged` in the tertiary one the forges show
+/// merges in, `Closed` in the error one, and any other state in the neutral
+/// one.
+///
+/// # Arguments
+///
+/// * `state` - the forge's state word, e.g. `open`.
+///
+/// # Returns
+///
+/// The badge's tone.
+fn state_tone(state: &str) -> BadgeTone {
     match state {
-        "open" => palette.success,
-        // The forges show merged in purple: the same colour the row badge
-        // takes once the session's newest request is merged.
-        "merged" => merged_colour(palette),
-        "closed" => palette.error,
-        _ => palette.muted,
+        "open" => BadgeTone::Primary,
+        "merged" => BadgeTone::Tertiary,
+        "closed" => BadgeTone::Error,
+        _ => BadgeTone::Neutral,
     }
 }
 
-/// A request's state as a word: `Open`, `Merged`, `Closed`.
+/// A request's state as a word: `Open`, `Merged`, `Closed`, or whatever the
+/// forge named with its first letter capitalised.
 fn state_word(state: &str) -> String {
     let mut chars = state.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -1365,6 +1383,16 @@ const REQUEST_LIST_WIDTH: f32 = 340.0;
 /// How many requests the card shows before its list scrolls. Five covers what
 /// a session is expected to list, so a handful of requests is shown whole.
 const VISIBLE_REQUESTS: f32 = 5.0;
+
+/// Height of one request row in the card, in points: its title over its badges,
+/// with the Material list item's own vertical room, and the room for the state,
+/// the repository and number and either reason it cannot land.
+#[doc(hidden)]
+pub const REQUEST_ENTRY_HEIGHT: f32 = 64.0;
+
+/// Room above and below the divider that separates a card's facts from its
+/// requests, in points.
+const CARD_SECTION_GAP: f32 = 8.0;
 
 /// The session card that is open between frames.
 #[derive(Debug, Clone)]
@@ -1525,19 +1553,12 @@ fn request_entries(app: &App, session_id: &str) -> Vec<RequestEntry> {
         .collect()
 }
 
-/// Height of one request in the card: one two-line [`list_item`].
-fn request_entry_height() -> f32 {
-    crate::material::list::TWO_LINE_HEIGHT
-}
-
 /// Draw a session row's card at `anchor` and open the request clicked in it.
 ///
 /// One card says everything the row is: [`card_surface`] draws its heading, its
-/// state and its facts on the tooltip's `inverse_surface`, and under them this
-/// adds one [`list_item`] per request - its title the headline, its state,
-/// repository and number the supporting line, its diff size the trailing text.
-/// The eye and the state glyph are painted into the item's trailing room, so
-/// the rows are the same items the rest of the window lists with.
+/// state and its facts on the rich tooltip's `surface_container`, a
+/// [`card_divider`] parts those facts from the requests, and under it this adds
+/// one [`request_entry`] per request.
 ///
 /// The card the pointer can reach is the one that lists requests: their rows
 /// are clicked and their list is scrolled, so such a card is interactive, which
@@ -1568,13 +1589,6 @@ fn draw_row_card(
     palette: &Palette,
 ) -> Rect {
     let ink = CardInk::new(palette);
-    let colours = ListColors {
-        content: ink.content,
-        variant: ink.labels,
-        // A request is never the selected row, and the card's own fill is
-        // what shows through.
-        selected_fill: None,
-    };
     let mut chosen = None;
     let (rect, ()) = card_surface(
         ctx,
@@ -1587,11 +1601,17 @@ fn draw_row_card(
             if requests.is_empty() {
                 return;
             }
+            // A rule across the card separates the row's own facts from the
+            // requests they belong to, so the two read as two parts of one card
+            // rather than as a fact list that happens to end.
+            ui.add_space(CARD_SECTION_GAP);
+            card_divider(ui, palette);
+            ui.add_space(CARD_SECTION_GAP);
             // The list is wider than the tooltip's text column, so it sets the
             // card's own width from here down: a list narrower than its rows
             // would scroll sideways instead of showing them whole.
             ui.set_max_width(REQUEST_LIST_WIDTH);
-            let entry = request_entry_height();
+            let entry = REQUEST_ENTRY_HEIGHT;
             ui.add_space(2.0);
             // The list's room is its own, not what the card has spare: an area
             // sizes itself from the last frame, so a scroll area given "the
@@ -1610,7 +1630,7 @@ fn draw_row_card(
                             ui.set_width(REQUEST_LIST_WIDTH);
                             ui.spacing_mut().item_spacing.y = 0.0;
                             for request in requests {
-                                if request_entry(ui, request, palette, colours).clicked() {
+                                if request_entry(ui, request, palette, ink).clicked() {
                                     chosen = Some(request.request.web_url.clone());
                                 }
                             }
@@ -1631,48 +1651,33 @@ fn draw_row_card(
     rect
 }
 
-/// Paint an eye in the square `rect`: an almond outline and its pupil.
-fn paint_eye(painter: &egui::Painter, rect: Rect, colour: Color32) {
-    let s = rect.width();
-    let stroke = Stroke::new((s * 0.085).max(1.0), colour);
-    let centre = rect.center();
-    let half = s * 0.42;
-    let lift = s * 0.3;
-    let lid = |sign: f32| {
-        egui::Shape::QuadraticBezier(egui::epaint::QuadraticBezierShape::from_points_stroke(
-            [
-                centre - Vec2::new(half, 0.0),
-                centre + Vec2::new(0.0, sign * lift * 2.0),
-                centre + Vec2::new(half, 0.0),
-            ],
-            false,
-            Color32::TRANSPARENT,
-            stroke,
-        ))
-    };
-    painter.add(lid(-1.0));
-    painter.add(lid(1.0));
-    painter.circle_filled(centre, s * 0.14, colour);
-}
-
-/// One request in the card, as a two-line [`list_item`]: its title is the
-/// headline, its state word, repository and number the supporting line, and
-/// its diff size (`+120 -7`) when it is known the trailing text. The trailing
-/// slot holds the request's state glyph, coloured by its state, and an eye
-/// while Auto-fix watches it. A click opens the request.
+/// One request in the card, as a Material list item.
 ///
-/// The item is drawn in the card's own ink ([`ListColors`]), because the
-/// `on_surface` roles belong to the window's surfaces, not to the tooltip's
-/// `inverse_surface`. Its accessible name says everything the row shows - the
-/// repository and number, the title, the state, the diff size and the Auto-fix
-/// watch - because the last two are painted rather than read from a label.
+/// The row reads, left to right: the request's state as a leading icon in a
+/// filled circular container (the glyph coloured by the state, the circle
+/// filled with that state's container role, as an avatar list item draws its
+/// letter), the request's title as the headline, and under it the state as a
+/// small filled [`badge`] beside the repository and number - with one more
+/// badge per reason the request cannot land, so a red row badge is explained
+/// where it is read. The trailing column holds the diff size in the theme's
+/// own added/removed colours and, while Auto-fix watches the request, the
+/// Material `autorenew` icon in the accent colour.
+///
+/// Hovering or pressing the row draws the Material state layer over it, so the
+/// row answers the pointer the way every other item in the window does. A
+/// click opens the request.
+///
+/// Its accessible name says everything the row shows - the repository and
+/// number, the title, the state, the diff size and the Auto-fix watch - and
+/// its description carries the supporting line, because the badges, the diff
+/// and the icon are painted rather than read from labels.
 ///
 /// # Arguments
 ///
 /// * `ui` - the card's ui.
 /// * `entry` - the request to draw.
-/// * `palette` - the colours (for the state glyph's tone).
-/// * `colours` - the ink the card draws its text in.
+/// * `palette` - the colours (for the state container and the diff).
+/// * `ink` - the card's text colours.
 ///
 /// # Returns
 ///
@@ -1681,7 +1686,7 @@ fn request_entry(
     ui: &mut egui::Ui,
     entry: &RequestEntry,
     palette: &Palette,
-    colours: ListColors,
+    ink: CardInk,
 ) -> egui::Response {
     let RequestEntry {
         request,
@@ -1690,31 +1695,25 @@ fn request_entry(
         problem,
     } = entry;
     let number = request_number(request);
-    // A request that cannot land says so on its supporting line, where the
-    // state word is, so the card explains the row's red badge.
+    // A request that cannot land says so beside its state, so the card
+    // explains the row's red badge where the state is read.
     let labels = problem.labels();
+    let pill = state_word(&request.state);
+    let tone = state_tone(&request.state);
     let supporting = if labels.is_empty() {
-        format!(
-            "{}  \u{b7}  {} {number}",
-            state_word(&request.state),
-            request.repo
-        )
+        format!("{pill}  \u{b7}  {} {number}", request.repo)
     } else {
         format!(
-            "{}  \u{b7}  {} {number}  \u{b7}  {}",
-            state_word(&request.state),
+            "{pill}  \u{b7}  {} {number}  \u{b7}  {}",
             request.repo,
             labels.join(", ")
         )
     };
-    let diff = stats.map(|s| format!("+{} -{}", s.additions, s.deletions));
+    let diff = stats.map(|s| (s.additions, s.deletions));
     let mut name = format!("{} {number}: {}", request.repo, request.title);
     let mut details = request.state.clone();
-    if let Some(stats) = stats {
-        details.push_str(&format!(
-            ", {} added, {} removed",
-            stats.additions, stats.deletions
-        ));
+    if let Some((added, removed)) = diff {
+        details.push_str(&format!(", {added} added, {removed} removed"));
     }
     if !labels.is_empty() {
         details.push_str(&format!(", cannot land: {}", labels.join(", ")));
@@ -1723,31 +1722,367 @@ fn request_entry(
         details.push_str(", watched by Auto-fix");
     }
     name.push_str(&format!(" ({details})"));
-    let colour = request_colour(&request.state, palette);
-    let glyph = ui.text_style_height(&egui::TextStyle::Small);
-    let (response, _) = crate::material::list::list_item_inked(
-        ui,
-        palette,
-        &request.title,
-        Some(&supporting),
-        diff.as_deref(),
-        false,
-        colours,
-        |ui| {
-            // Right to left: the eye is the outermost mark, the state glyph
-            // inside it. Both are painted, so each is a mark, not a widget
-            // of its own.
-            if *watched {
-                let (eye, _) = ui.allocate_exact_size(Vec2::splat(glyph), egui::Sense::hover());
-                paint_eye(ui.painter(), eye, palette.accent);
-            }
-            let (state, _) = ui.allocate_exact_size(Vec2::splat(glyph), egui::Sense::hover());
-            paint_pr_glyph(ui.painter(), state, colour);
-        },
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), REQUEST_ENTRY_HEIGHT),
+        Sense::click(),
+    );
+    response.widget_info(|| {
+        WidgetInfo::selected(Role::ListItem, ui.is_enabled(), false, &request.title)
+    });
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_description(supporting.clone()));
+    // The state layer goes under everything; it is painted last, once the
+    // trailing column's width is known.
+    let background = ui.painter().add(egui::Shape::Noop);
+    if ui.is_rect_visible(rect) {
+        paint_request_entry(
+            ui,
+            rect,
+            EntryPaint {
+                request,
+                pill: &pill,
+                tone,
+                labels: &labels,
+                number: &number,
+                diff,
+                watched: *watched,
+            },
+            palette,
+            ink,
+        );
+    }
+    ui.painter().set(
+        background,
+        egui::Shape::rect_filled(
+            rect,
+            CornerRadius::same(radius::SM),
+            ink.content.gamma_multiply(state_opacity(&response)),
+        ),
     );
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(name));
     response
+}
+
+/// What one request row paints, gathered so the painter needs one argument
+/// instead of six.
+struct EntryPaint<'a> {
+    /// The request.
+    request: &'a SessionRequest,
+    /// Its state as the badge's word, e.g. `Open`.
+    pill: &'a str,
+    /// The badge's colour family, which the leading container shares.
+    tone: BadgeTone,
+    /// Why it cannot land, when anything does.
+    labels: &'a [&'static str],
+    /// Its number with the forge's sigil, e.g. `#12`.
+    number: &'a str,
+    /// Its diff size, once read.
+    diff: Option<(u64, u64)>,
+    /// Whether Auto-fix watches it.
+    watched: bool,
+}
+
+/// Padding inside a request row, in points.
+const ENTRY_PADDING: f32 = 10.0;
+
+/// Diameter of a request row's leading state container, in points.
+const ENTRY_GLYPH: f32 = 28.0;
+
+/// Gap between a request row's leading container and its text, in points.
+const ENTRY_LEADING_GAP: f32 = 12.0;
+
+/// Gap between a request row's text column and its trailing column, in
+/// points.
+const ENTRY_TRAILING_GAP: f32 = 12.0;
+
+/// Gap between a request row's headline and its supporting line, in points.
+const ENTRY_LINE_GAP: f32 = 5.0;
+
+/// Gap between a request row's badges and the repository beside them, in
+/// points.
+const ENTRY_BADGE_GAP: f32 = 6.0;
+
+/// Gap a request row's supporting line leaves above every row after the first,
+/// in points.
+const ENTRY_ROW_GAP: f32 = 4.0;
+
+/// Most rows a request row's supporting line takes: the row of facts (the state
+/// badge, the reasons and the repository with its number) and one more for
+/// reasons that did not fit beside them. A request has at most two reasons, so
+/// the line never needs more, and the title over two rows stays inside
+/// [`REQUEST_ENTRY_HEIGHT`].
+#[doc(hidden)]
+pub const REQUEST_ENTRY_MAX_SUPPORTING_ROWS: usize = 2;
+
+/// One run of a request row's supporting line, where it went.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlacedRun {
+    /// The row of the supporting line it sits on, `0` being the row of facts.
+    pub row: usize,
+    /// Its left edge, in points from the start of the text column.
+    pub left: f32,
+    /// Its width, in points.
+    pub width: f32,
+}
+
+/// Size of a request row's Auto-fix icon, in points.
+const ENTRY_WATCH_ICON: f32 = 14.0;
+
+/// Gap between the diff size and the Auto-fix icon, in points.
+const ENTRY_WATCH_GAP: f32 = 8.0;
+
+/// A request row's supporting line laid out: the state badge and the
+/// repository with its number on the first row, one badge per reason the
+/// request cannot land below it.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct SupportingLine {
+    /// The state badge.
+    pub pill: PlacedRun,
+    /// The repository and number, closing the first row. Its slot is reserved
+    /// before the reasons are placed, so a reason never takes the room the
+    /// number needs.
+    pub place: PlacedRun,
+    /// One run per reason it cannot land, in the order they are named: every
+    /// reason is placed, none is dropped.
+    pub labels: Vec<PlacedRun>,
+    /// How many rows the line takes.
+    pub rows: usize,
+}
+
+/// Lay a request row's supporting line out across `avail` points.
+///
+/// The row reads left to right: the state badge, then one badge per reason the
+/// request cannot land, then the repository and number. The number is placed
+/// before any reason is: its width is reserved out of the first row, so a
+/// reason can never take the room the number needs - and a reason that does not
+/// fit beside the badge moves down to the next row rather than being dropped.
+///
+/// A request has at most two reasons (a failed check and a conflict), and the
+/// card's text column holds them beside the number, so a row of the request list
+/// stays inside [`REQUEST_ENTRY_HEIGHT`]. The widths are still measured and
+/// placed rather than assumed: a reason that will not fit beside the number
+/// moves down to the next row, which has the whole line, so a narrower column
+/// reflows instead of dropping a reason. That keeps the line within
+/// [`REQUEST_ENTRY_MAX_SUPPORTING_ROWS`] whenever each reason fits the line on
+/// its own, which the card's own width always allows.
+///
+/// # Arguments
+///
+/// * `avail` - the width the supporting line has, in points.
+/// * `pill` - the state badge's width.
+/// * `labels` - the widths of the reasons it cannot land, in order.
+/// * `place` - the width of the repository and number.
+/// * `gap` - the gap between two runs on one row.
+///
+/// # Returns
+///
+/// Where each run goes, and how many rows the line takes.
+#[doc(hidden)]
+#[must_use]
+pub fn supporting_line(
+    avail: f32,
+    pill: f32,
+    labels: &[f32],
+    place: f32,
+    gap: f32,
+) -> SupportingLine {
+    let avail = avail.max(0.0);
+    let gap = gap.max(0.0);
+    let pill_run = PlacedRun {
+        row: 0,
+        left: 0.0,
+        width: pill.min(avail),
+    };
+    let place_width = place.min(avail);
+    // The room the first row gives its reasons is what the state badge and the
+    // number leave between them: the number's slot is reserved before a reason
+    // is placed, so nothing can take it. Every later row has the whole line.
+    let first_limit = (avail - place_width - gap).max(0.0);
+    let mut placed = Vec::with_capacity(labels.len());
+    let mut row = 0;
+    let mut x = pill_run.width + gap;
+    let mut limit = first_limit;
+    // Where the first row's content ends, which is where the number starts.
+    let mut first_end = pill_run.width;
+    for width in labels {
+        if x > 0.0 && x + width > limit {
+            row += 1;
+            x = 0.0;
+            limit = avail;
+        }
+        placed.push(PlacedRun {
+            row,
+            left: x,
+            width: *width,
+        });
+        x += width + gap;
+        if row == 0 {
+            first_end = x - gap;
+        }
+    }
+    // The repository and number close the first row. They are never nudged
+    // right by a reason that wrapped away from it, and never left of the badge.
+    let place_run = PlacedRun {
+        row: 0,
+        left: (first_end + gap).min((avail - place_width).max(pill_run.width + gap)),
+        width: place_width,
+    };
+    SupportingLine {
+        pill: pill_run,
+        place: place_run,
+        labels: placed,
+        rows: row + 1,
+    }
+}
+
+/// Paint one request row into `rect`.
+///
+/// # Arguments
+///
+/// * `ui` - the card's ui, for its fonts and painter.
+/// * `rect` - the row's rectangle.
+/// * `entry` - what the row says.
+/// * `palette` - the colours.
+/// * `ink` - the card's text colours.
+fn paint_request_entry(
+    ui: &egui::Ui,
+    rect: Rect,
+    entry: EntryPaint<'_>,
+    palette: &Palette,
+    ink: CardInk,
+) {
+    let painter = ui.painter();
+    // The leading container: the state's container role filled, its glyph in
+    // the matching content role, as an avatar list item draws its letter.
+    let (fill, glyph_ink) = badge_colours(palette, entry.tone);
+    let circle = Rect::from_min_size(
+        pos2(
+            rect.left() + ENTRY_PADDING,
+            rect.center().y - ENTRY_GLYPH / 2.0,
+        ),
+        Vec2::splat(ENTRY_GLYPH),
+    );
+    painter.circle_filled(circle.center(), ENTRY_GLYPH / 2.0, fill);
+    paint_pr_glyph(painter, icon_square(circle, 0.58), glyph_ink);
+
+    // The trailing column: the diff size in the theme's own added and removed
+    // colours, then the Auto-fix icon while it watches.
+    let small = egui::FontId::proportional(text_size::SMALL);
+    let mut trailing_left = rect.right() - ENTRY_PADDING;
+    if entry.watched {
+        let icon = Rect::from_min_size(
+            pos2(
+                trailing_left - ENTRY_WATCH_ICON,
+                rect.center().y - ENTRY_WATCH_ICON / 2.0,
+            ),
+            Vec2::splat(ENTRY_WATCH_ICON),
+        );
+        let galley = icon_galley(ui, Icon::Autofix, ENTRY_WATCH_ICON, palette.accent);
+        painter.galley(icon.left_top(), galley, palette.accent);
+        trailing_left = icon.left() - ENTRY_WATCH_GAP;
+    }
+    if let Some((added, removed)) = entry.diff {
+        let plus = elided_galley(
+            ui,
+            &format!("+{added}"),
+            small.clone(),
+            palette.diff_added,
+            f32::INFINITY,
+        );
+        let minus = elided_galley(
+            ui,
+            &format!("-{removed}"),
+            small,
+            palette.diff_removed,
+            f32::INFINITY,
+        );
+        let width = plus.size().x + ENTRY_BADGE_GAP + minus.size().x;
+        let left = trailing_left - width;
+        let y = rect.center().y - plus.size().y / 2.0;
+        painter.galley(pos2(left, y), plus.clone(), palette.diff_added);
+        painter.galley(
+            pos2(left + plus.size().x + ENTRY_BADGE_GAP, y),
+            minus.clone(),
+            palette.diff_removed,
+        );
+        trailing_left = left - ENTRY_TRAILING_GAP;
+    }
+
+    // The text column: the headline over the supporting line of badges and the
+    // repository.
+    let text_left = circle.right() + ENTRY_LEADING_GAP;
+    let text_right = (trailing_left - ENTRY_TRAILING_GAP).max(text_left);
+    let clip = Rect::from_min_max(pos2(text_left, rect.top()), pos2(text_right, rect.bottom()));
+    let head = elided_galley(
+        ui,
+        &entry.request.title,
+        egui::FontId::proportional(text_size::BODY),
+        ink.content,
+        clip.width(),
+    );
+    let pill_size = badge_size(ui, entry.pill);
+    let label_widths: Vec<f32> = entry
+        .labels
+        .iter()
+        .map(|label| badge_size(ui, label).x)
+        .collect();
+    // The repository and number are measured before the reasons are placed, so a
+    // request that cannot land still names its number: the reasons wrap under the
+    // row of facts rather than taking the number's room, and none is dropped
+    // where the line runs out.
+    let place = format!("{} {}", entry.request.repo, entry.number);
+    let place_font = egui::FontId::proportional(text_size::SMALL);
+    let place_width = elided_galley(ui, &place, place_font.clone(), ink.labels, f32::INFINITY)
+        .size()
+        .x;
+    let line = supporting_line(
+        clip.width(),
+        pill_size.x,
+        &label_widths,
+        place_width,
+        ENTRY_BADGE_GAP,
+    );
+    // The row of facts - the state badge, the reasons and the number - then one
+    // row per reason that did not fit beside them, so a row that says everything
+    // stays inside the entry.
+    let line_height = pill_size.y;
+    let gap_between_rows = line_height + ENTRY_ROW_GAP;
+    let block = ENTRY_ROW_GAP.mul_add(
+        line.rows.saturating_sub(1) as f32,
+        line_height.mul_add(line.rows as f32, head.size().y + ENTRY_LINE_GAP),
+    );
+    let top = rect.center().y - block / 2.0;
+    painter.galley(pos2(text_left, top), head.clone(), ink.content);
+    let facts_top = top + head.size().y + ENTRY_LINE_GAP;
+    let run_at = |run: PlacedRun| {
+        Rect::from_min_size(
+            pos2(
+                text_left + run.left,
+                gap_between_rows.mul_add(run.row as f32, facts_top),
+            ),
+            Vec2::new(run.width, line_height),
+        )
+    };
+    for (run, label) in line.labels.iter().zip(entry.labels) {
+        paint_badge(ui, palette, BadgeTone::Error, label, run_at(*run));
+    }
+    paint_badge(ui, palette, entry.tone, entry.pill, run_at(line.pill));
+    // The repository and number close the row of facts. The number is never cut
+    // off: a column too narrow for the whole line elides the repository around
+    // it, and only a number wider than the column itself is shortened.
+    let place_rect = run_at(line.place);
+    let rest = elided_galley(ui, &place, place_font, ink.labels, place_rect.width());
+    painter.galley(
+        pos2(
+            place_rect.left() + (place_rect.width() - rest.size().x).max(0.0) / 2.0,
+            place_rect.center().y - rest.size().y / 2.0,
+        ),
+        rest,
+        ink.labels,
+    );
 }
 
 /// The Sessions pane's dock tab title: the pane name and the session count,

@@ -4,6 +4,30 @@
 
 ### Changed
 
+- Changed: the **session row card** in the Sessions pane is now the Material
+  **rich tooltip** rather than a plain one, and its pull/merge requests are
+  drawn as Material list items. The card sits on `surface_container` at
+  elevation 2 with the medium (12 point) corner radius, a one point
+  `outline_variant` edge and 16 by 12 points of padding, and draws its text in
+  `on_surface`/`on_surface_variant` - the roles checked against the surfaces -
+  instead of the plain tooltip's `inverse_surface` pair, so the card follows
+  the theme in light and dark alike. Its heading takes the title-medium scale,
+  and a `divider` in `outline_variant` parts the row's own facts from the
+  request list. Each request reads, left to right: its state in a filled round
+  container (the glyph in the state's `on_<tone>_container` colour on its
+  `<tone>_container` fill, as an avatar item draws its letter), its title, then
+  a small filled M3 badge for the state beside the repository and number - plus
+  one `error_container` badge per reason it cannot land (CI failed, merge
+  conflict), so a red row badge is explained where the state is read. Its diff
+  size is drawn in the theme's own added/removed colours rather than as one
+  muted string, the `autorenew` icon in the accent colour replaces the painted
+  eye as the Auto-fix mark, and hovering or pressing the row draws the Material
+  state layer. The card's accessible names and descriptions are unchanged, so a
+  screen reader still hears each request's state, diff size and watch. Every
+  line of the card is laid out by `material::feedback`'s `tip_galley`, so a
+  heading, value or hint longer than forty characters wraps onto the card's own
+  width instead of widening it past the pane.
+
 - Changed: each request in the **Auto-fix panel** is now a Material card rather
   than a two-line list row. The card's status line carries a state dot, the
   request's label and its Auto-fix mode as a Material badge at the card's right
@@ -19,6 +43,28 @@
   content out, and `material::badge` gains `badge_at`/`badge_size` for the same
   reason. A card whose title or facts did not fit shows both whole when the
   pointer rests on it, so nothing is lost to the cut.
+
+### Fixed
+
+- Fixed: a session card's request row could hide its own number or drop a
+  failure reason, found in review of #156. The row's supporting line was drawn
+  left to right and a reason that did not fit was silently skipped
+  (`break`), so a request that showed both `CI failed` and `merge conflict`
+  could lose one of them at the 340 point card width once the diff size and
+  the Auto-fix icon took the trailing column - and a row with several
+  indicators could push `owner/repo #N` out of the space it had left, eliding
+  a number the reader needs to identify the request. The line is now laid out
+  by `panels::sessions::supporting_line`, which reserves the repository and
+  number's slot first: a reason that will not fit beside them moves down onto
+  the line's next row instead of being dropped, and the number is never elided
+  to make room for a badge (only a column too narrow for the whole
+  `owner/repo #N` shortens the repository around the number). A request has at
+  most two reasons, so the line takes at most two rows and the entry stays
+  inside `REQUEST_ENTRY_HEIGHT`, which grows to 64 points to hold them.
+  `test_sessions_card_shows_every_reason_beside_the_diff_and_the_watch` draws
+  the worst case - both reasons, the diff size and the Auto-fix icon on one row
+  - and asserts that two error badges are painted and the repository and number
+  are drawn whole and unelided; it fails against the old `break`.
 
 ### Added
 

@@ -2,6 +2,33 @@
 
 **Version:** 1.0.185
 
+> **The session row card is the Material rich tooltip (unreleased).** No crate is
+> added or removed. The Sessions pane's row card was a plain tooltip drawing the
+> plain tooltip's `inverse_surface`/`inverse_on_surface` pair; it is now the
+> Material **rich** tooltip, and its pull/merge requests are Material list items.
+> `material::feedback::card_frame` is the rich container (`surface_container`,
+> elevation 2, medium corners, a one point `outline_variant` edge, 16 by 12
+> points of padding) with `card_divider` for the rule between a card's facts and
+> its caller's rows, `CardInk` moves to `on_surface`/`on_surface_variant` (the
+> roles checked against that surface), and `material::badge` gains `paint_badge`
+> and `badge_size` so a state or a failure reason is drawn as a real M3 badge
+> instead of a string. Each request row (`panels::sessions::request_entry`,
+> `REQUEST_ENTRY_HEIGHT`) draws its state in a filled round container, the state
+> again as a badge beside the repository and number, one `error_container` badge
+> per reason it cannot land, its diff size in the theme's `diff_added`/`diff_removed`
+> colours, and the `autorenew` icon instead of a painted eye; it draws the
+> Material state layer on hover and press. A request's supporting line is
+> laid out by `panels::sessions::supporting_line`, which reserves the repository
+> and number's slot before placing the reasons: a second reason moves down a row
+> rather than being dropped, and the number is never elided to make room, so a
+> request that shows both reasons, its diff size and the Auto-fix icon still
+> names every one of them (`REQUEST_ENTRY_HEIGHT` is 64 points for the second
+> row). Over `main`: 9 files changed, 667 insertions, 187 deletions (2 of them
+> new tests). `cargo nextest run -p codemason-gui` runs **886** tests, all
+> passing; `cargo clippy -p codemason-gui --all-targets`, `cargo fmt --check` and
+> the security-unwrap, silent-error, inline-test, theme-literal, dead-code-reason
+> and doc-link guards are clean.
+
 > **Empty replies after tool work no longer end the turn (unreleased).** No
 > crate is added or removed. `session::stall_guard::is_stalled_turn` treats a
 > reply with no text and no tool call after tool work as a stall (unless the

@@ -6,6 +6,10 @@
 //! role and the text in `on_<tone>_container`. The palette's M3 roles have
 //! no success container, so [`BadgeTone::Success`] uses the tertiary one.
 //!
+//! [`paint_badge`] draws the same pill into a rectangle of the caller's
+//! choosing without adding a widget, for a row whose own accessible name
+//! already says what the pill says.
+//!
 //! Dependencies: `egui`, and this crate's palette, fonts and metrics.
 
 use egui::{Color32, CornerRadius, Response, Role, Sense, Vec2, WidgetInfo};
@@ -131,17 +135,62 @@ pub fn badge_at(
     right: f32,
     centre_y: f32,
 ) -> egui::Rect {
+    let size = badge_size(ui, label);
+    let rect = egui::Rect::from_min_size(egui::pos2(right - size.x, centre_y - size.y / 2.0), size);
+    paint_badge_in(ui, palette, tone, label, rect);
+    rect
+}
+
+/// Paint a badge in `rect` without adding a widget to the accessibility tree.
+///
+/// A badge marks something on a row that already has an accessible name - a
+/// list item whose description states the same fact - and a second node saying
+/// it again would be read twice. The rectangle is [`badge_size`]'s, placed by
+/// the caller. [`badge_at`] anchors the same drawing by its right edge; both
+/// end at [`paint_badge_in`], so a badge looks the same however it was placed.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to paint in.
+/// * `palette` - the colours.
+/// * `tone` - the badge's colour family.
+/// * `label` - the badge's text.
+/// * `rect` - where the badge goes.
+pub fn paint_badge(
+    ui: &egui::Ui,
+    palette: &Palette,
+    tone: BadgeTone,
+    label: &str,
+    rect: egui::Rect,
+) {
+    paint_badge_in(ui, palette, tone, label, rect);
+}
+
+/// Draw the badge's pill and label into `rect`.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to paint in.
+/// * `palette` - the colours.
+/// * `tone` - the badge's colour family.
+/// * `label` - the badge's text.
+/// * `rect` - where the badge goes.
+fn paint_badge_in(
+    ui: &egui::Ui,
+    palette: &Palette,
+    tone: BadgeTone,
+    label: &str,
+    rect: egui::Rect,
+) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
     let (fill, content) = badge_colours(palette, tone);
     let text = text_galley(ui, label, badge_font(ui), content);
-    let size = Vec2::new(PADDING.mul_add(2.0, text.size().x), HEIGHT);
-    let rect = egui::Rect::from_min_size(egui::pos2(right - size.x, centre_y - size.y / 2.0), size);
-    if ui.is_rect_visible(rect) {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(RADIUS), fill);
-        let pos = egui::pos2(rect.left() + PADDING, centre_y - text.size().y / 2.0);
-        ui.painter().galley(pos, text, content);
-    }
-    rect
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(RADIUS), fill);
+    let pos = egui::pos2(rect.left() + PADDING, rect.center().y - text.size().y / 2.0);
+    ui.painter().galley(pos, text, content);
 }
 
 /// Draw a badge.
