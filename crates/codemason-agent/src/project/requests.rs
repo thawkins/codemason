@@ -443,11 +443,7 @@ pub async fn open_requests_for_branch(
             body.as_array()
                 .map_or(&[][..], Vec::as_slice)
                 .iter()
-                .filter(|item| {
-                    item["head"]["repo"]["full_name"]
-                        .as_str()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(&remote.path))
-                })
+                .filter(|item| github_same_repo(item, &remote.path))
                 .filter_map(RequestInfo::from_github)
                 .collect::<Vec<_>>()
         }
@@ -481,6 +477,25 @@ pub async fn open_requests_for_branch(
         .into_iter()
         .filter(|r| r.source_branch == branch)
         .collect())
+}
+
+/// Whether pull request `item` comes from the repository it targets rather
+/// than from a fork.
+///
+/// The head and base repository ids are compared when the response carries
+/// them: after a rename `origin` still names the old `owner/name` (the API
+/// redirects), while the response names the new one, so comparing with
+/// `path` would leave the repository's own pull request out and let
+/// `autofix_add` try to open a duplicate. Without ids, the head repository's
+/// name is compared with `path`.
+fn github_same_repo(item: &Value, path: &str) -> bool {
+    let head = &item["head"]["repo"];
+    match (head["id"].as_u64(), item["base"]["repo"]["id"].as_u64()) {
+        (Some(head_id), Some(base_id)) => head_id == base_id,
+        _ => head["full_name"]
+            .as_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(path)),
+    }
 }
 
 /// Reads pull request `number` (GitHub) or merge request iid `number`
