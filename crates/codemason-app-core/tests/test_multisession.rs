@@ -241,7 +241,7 @@ async fn test_multisession_new_session_outside_permitted_roots_is_refused() {
     app.execute_slash_command("/session new ./no-such-directory-here")
         .await;
     assert!(
-        app.status.starts_with("session:"),
+        app.status.starts_with("[warn] session:"),
         "status was: {}",
         app.status
     );

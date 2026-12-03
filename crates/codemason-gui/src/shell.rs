@@ -525,7 +525,7 @@ impl Shell {
         let was_collapsed = self.ribbon.collapsed;
         egui::Panel::top("ribbon").show(ui, |ui| {
             ui.add_enabled_ui(menus_enabled, |ui| {
-                chosen = ribbon_ui(ui, &palette, &mut self.ribbon).or(chosen);
+                chosen = ribbon_ui(ui, &palette, &mut self.ribbon, &self.app).or(chosen);
             });
         });
         if self.ribbon.collapsed != was_collapsed

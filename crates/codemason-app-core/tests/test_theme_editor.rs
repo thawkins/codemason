@@ -129,7 +129,6 @@ fn test_theme_editor_save_writes_and_reloads() {
     app.set_theme_colour("accent", RED);
     app.save_theme_edit();
     assert!(app.theme_editor.is_none());
-    assert_eq!(app.status, "theme saved: nord");
     let file = scratch.themes().join("nord.json");
     assert!(file.is_file(), "the themes directory is created");
     assert_eq!(app.themes.get("nord").expect("nord").accent, RED);
@@ -174,7 +173,7 @@ fn test_theme_editor_save_failure_keeps_editor() {
     let editor = app.theme_editor.as_ref().expect("editor stays open");
     assert_eq!(editor.draft.accent, RED);
     assert!(
-        app.status.starts_with("theme not saved: "),
+        app.status.starts_with("[warn] theme not saved: "),
         "{}",
         app.status
     );
@@ -192,10 +191,14 @@ fn test_theme_editor_reset_restores_builtin_and_deletes_file() {
     assert!(file.is_file());
 
     app.open_theme_editor("nord");
+    let status_before = app.status.clone();
     app.reset_theme_to_default();
     assert!(app.theme_editor.is_none());
     assert!(!file.exists());
-    assert_eq!(app.status, "theme reset: nord");
+    assert_eq!(
+        app.status, status_before,
+        "a successful reset announces nothing"
+    );
     assert_eq!(
         *app.themes.get("nord").expect("nord"),
         *ThemeCatalog::builtin().get("nord").expect("nord")
@@ -329,7 +332,7 @@ fn assert_reset_refused_for_project_theme(scratch: &ScratchThemes, symlink: bool
     assert!(user_copy.is_file());
     assert!(app.theme_editor.is_some());
     assert!(
-        app.status.starts_with("theme not reset: "),
+        app.status.starts_with("[warn] theme not reset: "),
         "{}",
         app.status
     );

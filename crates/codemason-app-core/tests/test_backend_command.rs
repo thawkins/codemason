@@ -273,8 +273,12 @@ async fn switching_to_the_active_backend_is_a_no_op() {
     let mut app = support::make_app();
     app.session.session_id = Some("backend-test".to_string());
 
+    let status_before = app.status.clone();
     app.execute_slash_command("/backend local").await;
-    assert_eq!(app.status, "backend: active");
+    assert_eq!(
+        app.status, status_before,
+        "re-selecting the active backend announces nothing"
+    );
 }
 
 #[tokio::test]

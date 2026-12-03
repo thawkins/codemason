@@ -357,11 +357,6 @@ async fn test_project_command_session_new_with_a_branch_gets_its_own_worktree() 
         app.session.session_id, before,
         "the UI is not blocked on git"
     );
-    assert!(
-        app.status.contains("creating a worktree"),
-        "status: {}",
-        app.status
-    );
     settle(&mut app, |app| app.session.session_id != before).await;
 
     let id = app.session.session_id.clone().expect("new session");

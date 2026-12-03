@@ -185,7 +185,6 @@ impl App {
                     .map(|entry| (r.clone(), entry))
             });
         let Some((target, entry)) = usable else {
-            self.status = "model: no other recent model".to_string();
             return false;
         };
         let level = Self::default_thinking_level_for_entry(&entry);
@@ -197,7 +196,6 @@ impl App {
         );
         // Cycling walks the list; it must not reorder it.
         self.write_list_setting(RECENT_MODELS_KEY, &recent);
-        self.status = format!("model: {name}");
         self.push_log_no_agent(
             LogLevel::Info,
             format!(

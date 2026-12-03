@@ -41,7 +41,7 @@
 
 use std::path::{Path, PathBuf};
 
-use codemason_app_core::app::UiCommand;
+use codemason_app_core::app::{App, UiCommand};
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use craft_ui::tabs::{Tab, fit_whole};
 use craft_window::Button;
@@ -85,6 +85,9 @@ const BUTTON_ICON: f32 = 24.0;
 
 /// Horizontal padding of a tab label, in points.
 const TAB_PADDING: f32 = 16.0;
+
+/// The most of the tab strip's width the turn's progress line may take.
+const STATUS_LINE_SHARE: f32 = 0.4;
 
 /// The accessible name of the button listing the tabs that do not fit.
 pub const MORE_TABS_LABEL: &str = "More ribbon tabs";
@@ -388,6 +391,10 @@ pub fn title_strip_ui(
 /// Draw the ribbon: the tab strip, and unless collapsed, the open tab's
 /// band of grouped commands.
 ///
+/// The right end of the tab strip carries the turn's progress line (the
+/// status text, or `Ready`), so it sits beside the commands rather than in
+/// the status bar.
+///
 /// # Arguments
 ///
 /// * `ui` - the ribbon's ui.
@@ -395,6 +402,7 @@ pub fn title_strip_ui(
 /// * `state` - the open tab and collapsed flag; a tab click opens that tab
 ///   (and expands a collapsed ribbon), the chevron at the right collapses
 ///   or expands it.
+/// * `app` - the App whose status the strip shows.
 ///
 /// # Returns
 ///
@@ -403,8 +411,9 @@ pub fn ribbon_ui(
     ui: &mut egui::Ui,
     palette: &Palette,
     state: &mut RibbonState,
+    app: &App,
 ) -> Option<RibbonAction> {
-    tab_strip(ui, palette, state);
+    tab_strip(ui, palette, state, app);
     // The band slides open and shut: its height follows the openness, and
     // what does not fit yet is clipped.
     let ctx = ui.ctx().clone();
@@ -429,8 +438,9 @@ pub fn ribbon_ui(
     band(&mut band_ui, palette, tab)
 }
 
-/// The tab strip with the collapse chevron at its right end.
-fn tab_strip(ui: &mut egui::Ui, palette: &Palette, state: &mut RibbonState) {
+/// The tab strip with the collapse chevron at its right end, and the turn's
+/// progress line to the left of it.
+fn tab_strip(ui: &mut egui::Ui, palette: &Palette, state: &mut RibbonState, app: &App) {
     let m3 = &palette.m3;
     let size = Vec2::new(ui.available_width(), TAB_HEIGHT);
     let (strip, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -445,10 +455,26 @@ fn tab_strip(ui: &mut egui::Ui, palette: &Palette, state: &mut RibbonState) {
         .map(|width| TAB_PADDING.mul_add(2.0, width))
         .collect();
     let chevron = crate::material::icon_button::SIZE;
+    // The progress line takes the width it needs, up to a share of the strip,
+    // so a narrow window keeps most of its room for the tabs.
+    let room = ((strip.width() - chevron).max(0.0) * STATUS_LINE_SHARE).max(0.0);
+    let status_width = crate::panels::status_bar::status_line_width(ui, app, palette, room);
+    let status_rect = Rect::from_min_size(
+        egui::pos2(
+            strip.right() - chevron - space::MD - status_width,
+            strip.top(),
+        ),
+        Vec2::new(status_width, TAB_HEIGHT),
+    );
     // Tabs that do not fit go behind an overflow button, so every tab stays
     // reachable in a narrow window (the integrated frame has no native menu
     // to fall back on).
-    let fit = fit_whole(&natural, state.tab, strip.width() - chevron, chevron);
+    let fit = fit_whole(
+        &natural,
+        state.tab,
+        status_rect.left() - space::MD - strip.left(),
+        chevron,
+    );
     let mut x = strip.left();
     let mut underline = None;
     for (index, width) in fit.shown {
@@ -536,6 +562,20 @@ fn tab_strip(ui: &mut egui::Ui, palette: &Palette, state: &mut RibbonState) {
         .inner;
     if toggled {
         state.collapsed = !state.collapsed;
+    }
+    if status_width > 0.0 {
+        let status = ui.scope_builder(egui::UiBuilder::new().max_rect(status_rect), |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                crate::panels::status_bar::status_line_ui(ui, app, palette);
+            });
+        });
+        status.response.widget_info(|| {
+            WidgetInfo::labeled(
+                Role::Status,
+                true,
+                crate::panels::status_bar::STATUS_LINE_LABEL,
+            )
+        });
     }
 }
 

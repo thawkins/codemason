@@ -5424,7 +5424,6 @@ impl App {
         // Structural change: restored messages replace the current timeline,
         // so the per-message render cache must be rebuilt from scratch.
         self.reset_message_cache();
-        self.status = format!("resumed ({} messages)", msg_count);
 
         // Rebuild tool_step_map from restored tool calls and populate log
         // (step count comes from event_bus, not local counter)
@@ -6335,7 +6334,6 @@ impl App {
 
             self.session.agent_info = prev_agent;
             self.session.agent_name = to_name.clone();
-            self.status = format!("agent: {}", to_name);
             self.push_log_no_agent(LogLevel::Info, format!("plan restore: plan -> {}", to_name));
 
             self.event_bus.publish(Event::AgentSwitched {

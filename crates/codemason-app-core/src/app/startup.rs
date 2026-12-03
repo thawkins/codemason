@@ -102,7 +102,6 @@ impl super::App {
                 // The session startup block (banner, id, config files) and
                 // the instruction-file announcement.
                 self.announce_session_startup();
-                self.status = "session created".to_string();
             }
             Err(e) => {
                 tracing::warn!(error = %e, "Failed to auto-create session at startup");

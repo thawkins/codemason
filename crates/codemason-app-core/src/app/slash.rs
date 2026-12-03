@@ -9116,17 +9116,13 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
             .collect::<Vec<_>>()
             .join(", ");
         match sub.as_str() {
-            "" => {
-                self.open_theme_picker();
-                self.status = format!("theme: {}", self.theme.display_name());
-            }
+            "" => self.open_theme_picker(),
             "list" => {
                 let text = format!(
                     "Theme: **{}**. Available: {names}.",
                     self.theme.display_name()
                 );
                 self.append_assistant_text(&from_cmd("theme", &text));
-                self.status = format!("theme: {}", self.theme.display_name());
             }
             "help" | "--help" | "-h" => {
                 self.append_assistant_text(&from_cmd(
@@ -9370,7 +9366,6 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                 Ok(()) => {
                     // The sidebar (and the window title) show the new name.
                     self.sidebar.dirty = true;
-                    self.status = "Session name cleared".to_string();
                     self.push_log_no_agent(LogLevel::Info, "Session name cleared".to_string());
                 }
                 Err(e) => {
@@ -9388,7 +9383,6 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                 Ok(()) => {
                     // The sidebar (and the window title) show the new name.
                     self.sidebar.dirty = true;
-                    self.status = format!("Session name set to '{}'", name);
                     self.push_log_no_agent(
                         LogLevel::Info,
                         format!("Session name set to '{}'", name),

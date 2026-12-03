@@ -120,21 +120,17 @@ async fn test_agent_switch_cycles_through_agents() {
     );
 }
 
+/// A switch is a change, not a state: the agent's name is in the status bar's
+/// summary (from `agent_name`) and in the log, so a Tab press announces
+/// nothing in the status line.
 #[tokio::test]
-async fn test_agent_switch_updates_status_bar() {
+async fn test_agent_switch_announces_nothing_in_the_status_line() {
     let bus = Arc::new(EventBus::default());
     let mut app = make_app(bus);
+    let status_before = app.status.clone();
 
     press_tab(&mut app).await;
-    assert!(
-        app.status.starts_with("agent: "),
-        "status bar should show agent name, got: {}",
-        app.status
-    );
-    assert!(
-        app.status.contains(&app.session.agent_name),
-        "status bar should contain the new agent name"
-    );
+    assert_eq!(app.status, status_before, "the status line stays as it was");
 }
 
 #[tokio::test]

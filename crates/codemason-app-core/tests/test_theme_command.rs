@@ -53,7 +53,6 @@ async fn test_theme_switches_and_reports() {
 
     app.execute_slash_command("/theme high-contrast").await;
     assert_eq!(app.theme, named("high-contrast"));
-    assert_eq!(app.status, "theme: high-contrast");
 
     app.execute_slash_command("/theme list").await;
     let listing = last_text(&app);
@@ -72,7 +71,6 @@ async fn test_theme_switches_and_reports() {
 
     app.execute_slash_command("/theme default").await;
     assert_eq!(app.theme, ThemeSelection::System);
-    assert_eq!(app.status, "theme: system");
 }
 
 #[tokio::test]
@@ -86,7 +84,10 @@ async fn test_theme_help_and_unknown_name() {
 
     app.execute_slash_command("/theme solarized").await;
     assert!(last_text(&app).contains("Unknown theme `solarized`"));
-    assert_eq!(app.status, "theme: usage");
+    assert_eq!(
+        app.status, "theme: usage",
+        "an unknown name is still reported"
+    );
     assert_eq!(
         app.theme,
         ThemeSelection::System,
@@ -148,7 +149,6 @@ async fn test_theme_takes_the_whole_argument_as_the_name() {
     );
     app.execute_slash_command("/theme Ocean Mist").await;
     assert_eq!(app.theme, named("ocean mist"));
-    assert_eq!(app.status, "theme: ocean mist");
 }
 
 #[tokio::test]
@@ -231,7 +231,6 @@ async fn test_theme_command_persists_choice() {
     assert_eq!(saved_theme(target).as_deref(), Some("nord"));
     let raw = std::fs::read_to_string(target).expect("config");
     assert!(raw.contains("\"username\": \"kept\""), "{raw}");
-    assert_eq!(app.status, "theme: nord");
 }
 
 /// Enter in the picker saves the previewed theme; Esc saves nothing.

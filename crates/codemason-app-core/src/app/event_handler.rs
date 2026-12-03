@@ -119,7 +119,6 @@ impl App {
 
             self.session.agent_info = plan.clone();
             self.session.agent_name = "plan".to_string();
-            self.status = format!("agent: plan (delegated from {})", prev_name);
             self.push_log_no_agent(
                 LogLevel::Info,
                 format!("plan delegation: {} -> plan", prev_name),

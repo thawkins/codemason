@@ -82,7 +82,7 @@ impl App {
             .map(std::path::Path::to_path_buf)
             .or_else(|| user_themes_dir().map(|dir| dir.join(theme_file_name(&name))));
         let Some(target) = target else {
-            self.status = "theme not saved: no config directory".to_string();
+            self.status = "[warn] theme not saved: no config directory".to_string();
             return;
         };
         let draft = editor.draft.clone();
@@ -90,11 +90,10 @@ impl App {
             Ok(()) => {
                 self.themes.insert_from(draft, target);
                 self.theme_editor = None;
-                self.status = format!("theme saved: {name}");
             }
             Err(err) => {
                 tracing::warn!(theme = %name, error = %err, "failed to save the theme");
-                self.status = format!("theme not saved: {err}");
+                self.status = format!("[warn] theme not saved: {err}");
             }
         }
     }
@@ -119,7 +118,7 @@ impl App {
         if let Some(path) = self.themes.source(&name).map(std::path::Path::to_path_buf) {
             if !theme_file_is_in_user_dir(&path) {
                 self.status = format!(
-                    "theme not reset: {name} comes from {}, outside your themes folder",
+                    "[warn] theme not reset: {name} comes from {}, outside your themes folder",
                     path.display()
                 );
                 return;
@@ -128,20 +127,19 @@ impl App {
                 && err.kind() != std::io::ErrorKind::NotFound
             {
                 tracing::warn!(theme = %name, error = %err, "failed to reset the theme");
-                self.status = format!("theme not reset: {err}");
+                self.status = format!("[warn] theme not reset: {err}");
                 return;
             }
         }
         let (themes, _, _) = Self::load_themes(&self.cwd_path);
         self.themes = themes;
         self.theme_editor = None;
-        self.status = match self.themes.source(&name) {
-            Some(other) => format!(
-                "theme reset: {name}, but it is still replaced by {}",
+        if let Some(other) = self.themes.source(&name) {
+            self.status = format!(
+                "[warn] theme reset: {name}, but it is still replaced by {}",
                 other.display()
-            ),
-            None => format!("theme reset: {name}"),
-        };
+            );
+        }
     }
 
     /// The theme the window draws with: the theme being edited while the

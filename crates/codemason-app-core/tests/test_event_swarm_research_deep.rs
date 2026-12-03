@@ -167,11 +167,6 @@ async fn message_end_pending_plan_task_delegates_to_the_plan_agent() {
 
     assert_eq!(app.session.agent_name, "plan");
     assert_eq!(app.session.pending_plan_task, None);
-    assert!(
-        app.status.contains("agent: plan (delegated from"),
-        "got: {}",
-        app.status
-    );
     let text = joined_text(&app);
     assert!(text.contains("Context:"), "the context is appended: {text}");
     assert_eq!(

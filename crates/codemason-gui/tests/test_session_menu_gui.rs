@@ -442,7 +442,6 @@ async fn test_session_menu_open_in_file_manager_records_launch() {
     );
     assert_eq!(log[0].cwd, dir);
     assert_eq!(log[0].args, [dir.display().to_string()]);
-    assert!(app.status.starts_with("opened "), "{}", app.status);
 }
 
 #[tokio::test]
@@ -579,11 +578,6 @@ async fn test_session_menu_terminal_opens_a_terminal_at_the_session_directory() 
     assert_eq!(
         log[0].cwd, worktree,
         "the terminal starts at the session's worktree"
-    );
-    assert!(
-        app.status.contains("opened") && app.status.contains("terminal"),
-        "status reports the launch: {}",
-        app.status
     );
     assert!(!app.notice_open, "a present worktree raises no dialog");
 }

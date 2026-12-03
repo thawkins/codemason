@@ -259,13 +259,12 @@ impl App {
                          (`{id}`). Its project sets its backend, so the global backend \
                          is unchanged. The change applies to the next turn."
                     ));
-                    self.status = format!("backend: {kind}");
                 }
                 Err(e) => {
                     self.append_assistant_text(&format!(
                         "From: /backend\n[warn] Failed to save the backend switch: {e}"
                     ));
-                    self.status = "backend: error".to_string();
+                    self.status = "[warn] backend: switch not saved".to_string();
                 }
             }
             return;
@@ -279,7 +278,6 @@ impl App {
             self.append_assistant_text(&format!(
                 "From: /backend\n[i]  `{id}` is already the active execution backend."
             ));
-            self.status = "backend: active".to_string();
             return;
         }
         match self.persist_active_backend(kind) {
@@ -294,14 +292,13 @@ impl App {
                     LogLevel::Info,
                     format!("backend: switched active backend to {kind} ({id})"),
                 );
-                self.status = format!("backend: {kind}");
             }
             Err(e) => {
                 self.append_assistant_text(&format!(
                     "From: /backend\n[warn] Failed to persist the backend switch: {e}"
                 ));
                 self.push_log_no_agent(LogLevel::Error, format!("backend: save failed: {e}"));
-                self.status = "backend: error".to_string();
+                self.status = "[warn] backend: switch not saved".to_string();
             }
         }
     }

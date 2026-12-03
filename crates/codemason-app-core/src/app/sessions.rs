@@ -770,13 +770,6 @@ impl App {
         self.context_menu = None;
         self.slash_menu = None;
         self.file_menu = None;
-        let short = self
-            .session
-            .session_id
-            .as_deref()
-            .map(short_session_id)
-            .unwrap_or_default();
-        self.status = format!("session {short}");
         self.persist_open_sessions();
         self.release_unused_projects();
         self.nudge_request_counts();
@@ -1049,7 +1042,7 @@ impl App {
             .allowed_session_path(dir)
             .and_then(|dir| self.open_new_session_in(dir));
         if let Err(message) = result {
-            self.status = format!("session: {message}");
+            self.status = format!("[warn] session: {message}");
         }
         self.sidebar.dirty = true;
         // As after a typed command: the status returns to "ready" after the
@@ -1250,9 +1243,7 @@ impl App {
     /// `/session rename <title>`: sets the focused session's title (FR-07).
     fn rename_focused_session(&mut self, title: &str) -> Result<(), String> {
         let id = self.focused_session_id()?;
-        self.rename_session_by_id(&id, title)?;
-        self.status = format!("session renamed: {}", title.trim());
-        Ok(())
+        self.rename_session_by_id(&id, title)
     }
 
     /// Renames session `id`, the sidebar's `Rename` dialog and `F2`.
@@ -1293,12 +1284,6 @@ impl App {
         self.storage
             .set_session_pinned(&id, !pinned)
             .map_err(|e| e.to_string())?;
-        self.status = if pinned {
-            "session unpinned"
-        } else {
-            "session pinned"
-        }
-        .to_string();
         self.sidebar.dirty = true;
         Ok(())
     }
@@ -1335,7 +1320,6 @@ impl App {
         self.persist_open_sessions();
         self.release_unused_projects();
         self.sidebar.dirty = true;
-        self.status = format!("archived session {}", short_session_id(id));
         Ok(())
     }
 
@@ -1425,7 +1409,6 @@ impl App {
             }
         }
         let done = ids.len() - failed.len();
-        self.status = format!("{verb} {done} session(s)");
         match failed.first() {
             None => Ok(()),
             Some(first) => Err(format!("{verb} {done}, {} failed: {first}", failed.len())),
@@ -1543,11 +1526,6 @@ impl App {
             Some(log) => log.push(spec),
             None => crate::open_in::spawn(&spec)?,
         }
-        self.status = format!(
-            "opened {} in {}",
-            dir.display(),
-            target.label().to_lowercase()
-        );
         Ok(())
     }
 
@@ -1584,7 +1562,6 @@ impl App {
             Some(log) => log.push(spec),
             None => crate::open_in::spawn(&spec)?,
         }
-        self.status = format!("opened {url}");
         Ok(())
     }
 
@@ -1603,10 +1580,6 @@ impl App {
             .set_session_section(id, section_id)
             .map_err(|e| e.to_string())?;
         self.sidebar.dirty = true;
-        self.status = match section_id {
-            None => "session moved back to its project".to_string(),
-            Some(_) => "session moved to section".to_string(),
-        };
         Ok(())
     }
 
@@ -1649,7 +1622,6 @@ impl App {
                     text = "No sections. `/session section new <name>` creates one.".into();
                 }
                 self.append_assistant_text(&super::helpers::from_cmd("session section", &text));
-                self.status = format!("sections: {}", sections.len());
                 Ok(())
             }
             "--none" => {
@@ -1664,7 +1636,6 @@ impl App {
                     .create_section(rest)
                     .map_err(|e| e.to_string())?;
                 self.move_session_to_section(&id, Some(&section.id))?;
-                self.status = format!("section `{}` created", section.name);
                 Ok(())
             }
             "rename" if rest.is_empty() => Err("usage: /session section rename <name>".to_string()),
@@ -1674,7 +1645,6 @@ impl App {
                     .rename_section(&section, rest)
                     .map_err(|e| e.to_string())?;
                 self.sidebar.dirty = true;
-                self.status = format!("section renamed to `{rest}`");
                 Ok(())
             }
             "delete" => {
@@ -1687,7 +1657,6 @@ impl App {
                     .delete_section(&section)
                     .map_err(|e| e.to_string())?;
                 self.sidebar.dirty = true;
-                self.status = "section deleted; its sessions are back in their projects".into();
                 Ok(())
             }
             _ => {
@@ -1773,12 +1742,6 @@ impl App {
         {
             view.unread = unread;
         }
-        self.status = if unread {
-            "session marked unread"
-        } else {
-            "session marked read"
-        }
-        .to_string();
         self.sidebar.dirty = true;
         Ok(())
     }
@@ -1805,7 +1768,6 @@ impl App {
             .map_err(|e| e.to_string())?;
         self.switch_to_session(&fork)?;
         self.persist_open_sessions();
-        self.status = format!("forked into {}", short_session_id(&fork));
         Ok(())
     }
 
@@ -1937,7 +1899,6 @@ impl App {
         self.persist_open_sessions();
         self.release_unused_projects();
         self.sidebar.dirty = true;
-        self.status = format!("deleted session {}", short_session_id(id));
         Ok(())
     }
 
@@ -1953,7 +1914,6 @@ impl App {
             .map_err(|e| e.to_string())?;
         self.cancel_running_leaders_of(&id);
         self.close_focused_session()?;
-        self.status = format!("archived session {}", short_session_id(&id));
         Ok(())
     }
 
@@ -1963,10 +1923,6 @@ impl App {
         self.storage
             .unarchive_session(&id)
             .map_err(|e| e.to_string())?;
-        self.status = format!(
-            "unarchived session {}; /session switch to open it",
-            short_session_id(&id)
-        );
         Ok(())
     }
 
@@ -2002,7 +1958,6 @@ impl App {
             text.push_str("No stored sessions.");
         }
         self.append_assistant_text(&super::helpers::from_cmd("session list --all", &text));
-        self.status = format!("sessions: {} projects", groups.len());
         Ok(())
     }
 
@@ -2025,7 +1980,6 @@ impl App {
             ));
         }
         self.append_assistant_text(&super::helpers::from_cmd("session list --archived", &text));
-        self.status = format!("sessions: {} archived", rows.len());
         Ok(())
     }
 
@@ -2042,7 +1996,6 @@ impl App {
             "" | "list" if rest.is_empty() => {
                 let list = self.session_list_text();
                 self.append_assistant_text(&super::helpers::from_cmd("session list", &list));
-                self.status = format!("sessions: {} open", self.background.len() + 1);
                 return;
             }
             "list" if rest == "--all" => self.show_grouped_sessions(),
@@ -2081,7 +2034,7 @@ impl App {
             )),
         };
         if let Err(message) = result {
-            self.status = format!("session: {message}");
+            self.status = format!("[warn] session: {message}");
         }
         self.sidebar.dirty = true;
     }

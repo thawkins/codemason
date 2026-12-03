@@ -321,7 +321,6 @@ impl App {
         let project = project.clone();
         let branch = branch.to_string();
         let title = title.map(str::to_string);
-        self.status = format!("session: creating a worktree for {branch}...");
         runtime.spawn_blocking(move || {
             let result = manager
                 .create_session(&sessions, &project.id, Some(&branch), &root)
@@ -352,7 +351,7 @@ impl App {
                 }
                 Err(message) => {
                     tracing::warn!("branch session was not created: {message}");
-                    self.status = format!("session: {message}");
+                    self.status = format!("[warn] session: {message}");
                 }
             }
             self.sidebar.dirty = true;

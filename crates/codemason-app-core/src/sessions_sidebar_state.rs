@@ -1578,7 +1578,7 @@ fn ordered_session_ids(app: &App) -> Vec<String> {
 /// Reports a failed session action on the status line.
 pub(crate) fn report(app: &mut App, result: Result<(), String>) {
     if let Err(message) = result {
-        app.status = format!("session: {message}");
+        app.status = format!("[warn] session: {message}");
     }
     app.sidebar.dirty = true;
 }
@@ -1614,7 +1614,7 @@ fn cycle_session(app: &mut App, forward: bool) {
         }
     }
     if let Some(e) = last_error {
-        app.status = format!("session: {e}");
+        app.status = format!("[warn] session: {e}");
     }
 }
 
@@ -2017,7 +2017,7 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
                     let result = app.switch_to_session(&id);
                     report(app, result);
                 }
-                None => app.status = "session: no other open session".to_string(),
+                None => app.status = "[warn] session: no other open session".to_string(),
             }
             return true;
         }

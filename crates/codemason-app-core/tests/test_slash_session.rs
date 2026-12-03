@@ -50,11 +50,6 @@ async fn plan_with_task_delegates_to_plan_agent() {
     let mut app = app();
     app.execute_slash_command("/plan refactor the storage layer")
         .await;
-    assert!(
-        app.status.starts_with("agent: plan"),
-        "expected plan delegation, got {}",
-        app.status
-    );
     assert_eq!(app.session.agent_name, "plan");
     // The delegated task appears in the transcript as a user message.
     assert!(

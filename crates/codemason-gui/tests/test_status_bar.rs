@@ -443,3 +443,30 @@ fn test_status_bar_yolo_toggle_switches_the_mode() {
             .contains("YOLO mode disabled")
     );
 }
+
+/// The turn's progress line lives at the right end of the ribbon's tab strip,
+/// not in the status bar: the bar describes the window, the ribbon the turn.
+#[test]
+fn test_status_line_is_in_the_ribbon_not_the_status_bar() {
+    const STATUS_LINE_LABEL: &str = codemason_gui::panels::status_bar::STATUS_LINE_LABEL;
+    const STATUS_BAR_LABEL: &str = codemason_gui::panels::status_bar::STATUS_BAR_LABEL;
+    let rig = rig(|_, app| app.status = "compacting...".to_string());
+    let line = rig
+        .harness
+        .get_by_role_and_label(egui::accesskit::Role::Status, STATUS_LINE_LABEL)
+        .rect();
+    let bar = rig
+        .harness
+        .get_by_role_and_label(egui::accesskit::Role::Status, STATUS_BAR_LABEL)
+        .rect();
+    assert!(
+        line.bottom() <= bar.top(),
+        "the status line {line:?} sits in the ribbon, above the bar {bar:?}"
+    );
+    // Drawn once: the bar no longer repeats the status text.
+    assert_eq!(
+        rig.harness.get_all_by_label("compacting...").count(),
+        1,
+        "the status text is drawn once, in the ribbon"
+    );
+}

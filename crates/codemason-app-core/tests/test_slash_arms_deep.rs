@@ -1086,11 +1086,12 @@ async fn yolo_persist_failure_is_reported() {
 async fn name_sets_then_clears_the_session_title() {
     let (_g, _e, _t, mut app) = isolated_app();
 
+    let before = app.status.clone();
     app.execute_slash_command("/name scratch-session").await;
-    assert_eq!(app.status, "Session name set to 'scratch-session'");
+    assert_eq!(app.status, before, "naming announces nothing");
 
     app.execute_slash_command("/name").await;
-    assert_eq!(app.status, "Session name cleared");
+    assert_eq!(app.status, before, "clearing announces nothing");
 }
 
 // ---------------------------------------------------------------------------

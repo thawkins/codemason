@@ -78,13 +78,10 @@ impl App {
     pub(crate) fn commit_theme(&mut self, selection: crate::theme_tokens::ThemeSelection) {
         self.theme = selection;
         let name = self.theme.display_name().to_string();
-        self.status = match crate::theme_tokens::persist(&name) {
-            Ok(()) => format!("theme: {name}"),
-            Err(err) => {
-                tracing::warn!(theme = %name, error = %err, "failed to save the theme");
-                format!("theme: {name} (not saved: {err})")
-            }
-        };
+        if let Err(err) = crate::theme_tokens::persist(&name) {
+            tracing::warn!(theme = %name, error = %err, "failed to save the theme");
+            self.status = format!("[warn] theme: {name} (not saved: {err})");
+        }
     }
 
     /// Serves a key while the `/theme` picker is open: Up/Down (or k/j) move
@@ -108,7 +105,6 @@ impl App {
                 if let Some(picker) = self.theme_picker.take() {
                     self.theme = picker.original;
                 }
-                self.status = format!("theme: {}", self.theme.display_name());
             }
             Key::Up | Key::Char('k') if selected > 0 => self.theme_picker_select(selected - 1),
             Key::Down | Key::Char('j') => self.theme_picker_select(selected + 1),
@@ -1344,7 +1340,6 @@ impl App {
         self.session.current_agent_index = idx;
         self.session.agent_info = agent;
         self.session.agent_name = self.session.agent_info.name.clone();
-        self.status = format!("agent: {}", self.session.agent_name);
         self.push_log_no_agent(
             LogLevel::Info,
             format!(

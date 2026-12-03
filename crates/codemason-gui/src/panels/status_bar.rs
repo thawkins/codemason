@@ -2,12 +2,10 @@
 //!
 //! One row, kept to what the user needs while working:
 //!
-//! - a spinner while the focused session's turn is running, then the status
-//!   text (or `Ready`), the focused session's Auto-fix state and the
-//!   `/research` web-phase countdown;
-//! - the compaction/compression activity, the provider health dot with
-//!   `Model:` and the model label, the thinking level, the agent, and the
-//!   share of the context window the last request used;
+//! - the compaction/compression activity, the `/research` web-phase
+//!   countdown, the provider health dot with `Model:` and the model label, the
+//!   thinking level, the agent, and the share of the context window the last
+//!   request used;
 //! - states that need attention, shown only while they apply: the quota from
 //!   80%, a non-default execution backend, the `AUTO` chip with its
 //!   countdown, the code-index busy tags, and the `N need you` badge for
@@ -36,6 +34,10 @@
 //! Characters the window's fonts cannot draw (the status text's icons) are
 //! drawn as ASCII stand-ins ([`drawable`]).
 //!
+//! The turn's progress line - the spinner and the status text, or `Ready` - is
+//! not here: it is drawn at the right end of the ribbon's tab strip
+//! ([`status_line_ui`], `crate::ribbon`), where the eye already is.
+//!
 //! Dependencies: `codemason-app-core` (the App), `codemason-config` (i18n
 //! labels and the GCF, activity-log and YOLO switches),
 //! `codemason-tools-core` (the edit-log switch), `egui`,
@@ -55,6 +57,9 @@ use crate::styled_text::drawable;
 
 /// Accessible label of the status bar.
 pub const STATUS_BAR_LABEL: &str = "Status bar";
+
+/// Accessible label of the turn's progress line at the right of the ribbon.
+pub const STATUS_LINE_LABEL: &str = "Status";
 
 /// Accessible label of the spinner shown while a turn is running.
 pub const BUSY_LABEL: &str = "Working";
@@ -287,25 +292,86 @@ fn quota_color(percent: u32, palette: &Palette) -> Color32 {
     }
 }
 
+/// The turn's progress line's text, and whether it is the idle `Ready` state.
+///
+/// The status text is passed through [`drawable`], as it is drawn.
+fn status_line_text(ui: &egui::Ui, app: &App) -> (String, bool) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let idle = app.status.is_empty() || app.status.eq_ignore_ascii_case("Ready");
+    let text = if idle {
+        t(MessageKey::StatusReady).trim_end().to_string()
+    } else {
+        app.status.clone()
+    };
+    (drawable(ui.ctx(), &font, &text), idle)
+}
+
+/// The turn's progress line: a spinner while the focused session's turn is
+/// running, then the status text, or `Ready` when it has none.
+///
+/// It is drawn at the right end of the ribbon's tab strip
+/// (`crate::ribbon::tab_strip`), not in the status bar, so the bar carries
+/// only the states that describe the window. A line too wide for `ui` is cut
+/// with an ellipsis.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw into, laid out left to right.
+/// * `app` - the App whose status is shown.
+/// * `palette` - the colours to draw with.
+pub fn status_line_ui(ui: &mut egui::Ui, app: &App, palette: &Palette) {
+    if app.session.is_processing {
+        busy_spinner(ui, palette, BUSY_LABEL);
+    }
+    let (text, idle) = status_line_text(ui, app);
+    let mut rich = RichText::new(text).color(if idle {
+        palette.success
+    } else {
+        palette.warning
+    });
+    if !idle {
+        rich = rich.strong();
+    }
+    ui.add(egui::Label::new(rich).truncate());
+}
+
+/// How wide the turn's progress line needs, at most `max`: the spinner while a
+/// turn is running, then the status text.
+///
+/// The ribbon sizes its slot with this before drawing, so a short line leaves
+/// the room to the tabs.
+///
+/// # Arguments
+///
+/// * `ui` - the ui whose fonts and spacing are used.
+/// * `app` - the App whose status is measured.
+/// * `palette` - the colours to measure with.
+/// * `max` - the widest the line may be, in points.
+pub fn status_line_width(ui: &egui::Ui, app: &App, palette: &Palette, max: f32) -> f32 {
+    let (text, idle) = status_line_text(ui, app);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let colour = if idle {
+        palette.success
+    } else {
+        palette.warning
+    };
+    let text_width = crate::material::text_galley(ui, &text, font, colour)
+        .size()
+        .x;
+    let spinner = if app.session.is_processing {
+        ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.x
+    } else {
+        0.0
+    };
+    (spinner + text_width).min(max.max(0.0))
+}
+
 /// The bar: what the turn is doing, which model and agent it uses, and the
 /// states that need attention. Everything else is in [`details`].
 ///
 /// Returns the operation a clicked service chip asks for.
 fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand> {
     let mut command = None;
-    if app.session.is_processing {
-        busy_spinner(ui, palette, BUSY_LABEL);
-    }
-    if !app.status.is_empty() && !app.status.eq_ignore_ascii_case("Ready") {
-        item(ui, app.status.as_str(), palette.warning, true);
-    } else {
-        item(
-            ui,
-            t(MessageKey::StatusReady).trim_end(),
-            palette.success,
-            false,
-        );
-    }
     if let Some(summary) = app
         .session
         .session_id
