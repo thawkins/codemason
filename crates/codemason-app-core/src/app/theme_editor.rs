@@ -25,6 +25,13 @@ const EDIT_NOT_SAVED: &str = "[warn] theme not saved: ";
 /// Cleared by the reset that finally succeeds, like [`EDIT_NOT_SAVED`].
 const EDIT_NOT_RESET: &str = "[warn] theme not reset: ";
 
+/// The status line when the reset deleted the file but another one still
+/// replaces the theme.
+///
+/// Cleared by the reset that finally leaves nothing replacing it - the user
+/// removes the second file and presses reset again - like [`EDIT_NOT_RESET`].
+const EDIT_STILL_REPLACED: &str = "[warn] theme reset: ";
+
 /// The status line asking for a second Esc to discard unsaved edits.
 ///
 /// Not a warning, but it describes an editor that is now open with edits, so
@@ -175,14 +182,17 @@ impl App {
         self.theme_editor = None;
         // A reset that reached here deleted the file and reloaded, so the
         // warning an earlier failed reset (or the Esc prompt) left names a
-        // state that no longer holds.
+        // state that no longer holds. So does one left by an earlier reset
+        // whose *own* file is now the one this call deleted.
         self.clear_resolved_status(EDIT_NOT_RESET);
         self.clear_resolved_status(EDIT_UNSAVED);
         if let Some(other) = self.themes.source(&name) {
             self.status = format!(
-                "[warn] theme reset: {name}, but it is still replaced by {}",
+                "{EDIT_STILL_REPLACED}{name}, but it is still replaced by {}",
                 other.display()
             );
+        } else {
+            self.clear_resolved_status(EDIT_STILL_REPLACED);
         }
     }
 

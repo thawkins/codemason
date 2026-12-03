@@ -268,6 +268,18 @@ fn test_theme_editor_reset_reports_a_remaining_override() {
         "{}",
         app.status
     );
+
+    // The user removes the other file and presses reset again: nothing
+    // replaces the theme now, so the warning above is cleared rather than
+    // left naming a file that no longer exists.
+    std::fs::remove_file(scratch.themes().join("a-nord.json")).expect("remove");
+    app.open_theme_editor("nord");
+    app.reset_theme_to_default();
+    assert_eq!(
+        app.status, "ready",
+        "a reset with nothing left to report clears the earlier one: {}",
+        app.status
+    );
 }
 
 #[tokio::test]
