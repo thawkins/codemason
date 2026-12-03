@@ -39,6 +39,7 @@
 
 pub mod about;
 pub mod banner;
+pub mod cleanup;
 pub mod confirm;
 pub mod context_menu;
 pub mod diff_view;

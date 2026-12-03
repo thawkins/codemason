@@ -1365,17 +1365,16 @@ fn test_timed_question_behind_another_modal_auto_answers_its_default() {
     );
 
     // The question's 6000 s timeout passes on the test clock; nothing sleeps.
-    //
-    // The deadline is stamped from the real clock when the question arrives,
-    // while the test clock was frozen a moment earlier (in `rig`), so a bare
-    // 6001 s advance leaves only that moment's worth of slack - less than a
-    // second - and a loaded parallel run lands short of the deadline. The
-    // margin below is far beyond any such gap, and the "still pending" check
-    // above already proves the question had not settled earlier.
+    // The clock is advanced well past the deadline rather than just past it:
+    // the frozen instant is anchored to `Instant::now()` when the test starts,
+    // and `App::timer_now_ms` measures the freeze as an offset from the real
+    // clock read at each sweep, so every second of real time the test spends
+    // between freezing and sweeping eats into a bare-second margin. Four
+    // timeouts leave three hours of slack, which no test run consumes.
     harness
         .state_mut()
         .app_mut()
-        .advance_permission_clock_for_tests(std::time::Duration::from_secs(6001 + 600));
+        .advance_permission_clock_for_tests(std::time::Duration::from_secs(24_002));
     harness.run();
 
     assert_eq!(

@@ -134,11 +134,13 @@ pub enum Icon {
     Quote,
     /// Auto-fix watching a request (`autorenew`).
     Autofix,
+    /// Delete something unused (`delete`).
+    Delete,
 }
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 53] = [
         Self::Read,
         Self::Edit,
         Self::Command,
@@ -191,6 +193,7 @@ impl Icon {
         Self::Markdown,
         Self::Quote,
         Self::Autofix,
+        Self::Delete,
     ];
 
     /// The icon's character in the Material Symbols font.
@@ -249,6 +252,7 @@ impl Icon {
             Self::Markdown => "\u{f552}",
             Self::Quote => "\u{e244}",
             Self::Autofix => "\u{e863}",
+            Self::Delete => "\u{e872}",
         }
     }
 
@@ -308,6 +312,7 @@ impl Icon {
             Self::Markdown => "md",
             Self::Quote => "qt",
             Self::Autofix => "afx",
+            Self::Delete => "del",
         }
     }
 }
