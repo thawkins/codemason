@@ -1376,6 +1376,14 @@ pub enum RowAction {
         /// How many teammates the action cascades to (leaders only).
         members: usize,
     },
+    /// Stop watching a pull/merge request: drop the session's binding, as
+    /// `/autofix unbind` does, from the Auto-fix panel's row menu.
+    RemoveAutofix {
+        /// The bound session the request is watched for.
+        session_id: String,
+        /// The request's label, for the question (`PR #12` / `MR !5`).
+        label: String,
+    },
 }
 
 /// The footer hints for the modal row-action dialog (spec `teamssetup` FR-028,
@@ -1436,6 +1444,9 @@ impl RowAction {
                 name,
                 members,
             } => crate::agent_rows::question(*verb, target, name, *members),
+            Self::RemoveAutofix { label, .. } => {
+                format!(" Remove {label} from Auto-fix? ")
+            }
         }
     }
 
@@ -1452,6 +1463,7 @@ impl RowAction {
         match self {
             Self::DeleteSession { .. } | Self::DeleteSessions { .. } => "Delete",
             Self::Agent { verb, target, .. } => crate::agent_rows::confirm_label(*verb, target),
+            Self::RemoveAutofix { .. } => "Remove",
         }
     }
 
@@ -1476,6 +1488,9 @@ impl RowAction {
                 short_suffix(label, 30)
             ),
             Self::Agent { verb, target, .. } => crate::agent_rows::consequence(*verb, target),
+            Self::RemoveAutofix { label, .. } => {
+                format!("{label} is no longer watched or woken; the request itself is left open")
+            }
         }
     }
 }

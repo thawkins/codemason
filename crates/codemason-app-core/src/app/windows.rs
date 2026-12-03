@@ -91,7 +91,30 @@ impl App {
                 crate::agent_rows::perform(self, verb, &target);
                 self.sidebar.dirty = true;
             }
+            RowAction::RemoveAutofix { session_id, .. } => {
+                self.remove_autofix_action(&session_id);
+            }
         }
+    }
+
+    /// Answer a Remove row action: stop watching the request and say so.
+    ///
+    /// The panel is re-read at once instead of at its next housekeeping tick,
+    /// so the row being asked about is gone from the pane in the same frame
+    /// the dialog closes. A binding that moved on in the meantime (already
+    /// unbound, or its session deleted) mutates nothing and reports that there
+    /// was nothing to remove.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the bound session the request is watched for.
+    fn remove_autofix_action(&mut self, session_id: &str) {
+        self.status = match self.remove_autofix_binding(session_id) {
+            Ok(Some(label)) => format!("autofix: removed {label}"),
+            Ok(None) => "autofix: nothing to remove (not bound)".to_string(),
+            Err(e) => format!("autofix: {e}"),
+        };
+        self.refresh_autofix_panel();
     }
 
     /// Dismiss the destructive row-action dialog: the `No` option or `Esc`.

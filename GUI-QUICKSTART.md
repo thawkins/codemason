@@ -1359,7 +1359,9 @@ merged or closed. It never merges or force-pushes, and its wake-up asks the
 agent to resolve the review threads it has addressed; a `git push` still asks
 for permission unless your permission mode allows it. `/autofix status`
 shows what it last did; `/autofix off` turns it off; `/autofix unbind`
-removes the binding.
+removes the binding. The Auto-fix panel (`Alt+X`) lists every request Auto-fix
+watches, and a right-click on a request's card offers **Remove**, which does
+the same as `/autofix unbind` for that request after asking first.
 
 GitHub Enterprise and settings go in your global `codemason.json` (not a
 project's), with the token in `GH_ENTERPRISE_TOKEN`:

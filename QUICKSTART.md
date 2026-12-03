@@ -1506,6 +1506,11 @@ or someone else comments - a review comment, a
 /autofix unbind          # forget the PR/MR
 ```
 
+In the GUI, the Auto-fix panel (`Alt+X`) lists every request Auto-fix watches,
+and a right-click on a request's card offers **Remove**, which does the same as
+`/autofix unbind` for that request after asking first. The request itself is
+left open: nothing is merged, closed or pushed.
+
 A PR or MR the agent opens with `github_create_pr` or `gitlab_create_mr`, or
 with `gh pr create` / `glab mr create` in a shell command, is bound
 automatically **and watched from the start**: Auto-fix is on for the

@@ -26,7 +26,9 @@
 //!   where the request is, the state it is in once it is no longer open, what
 //!   woke it last and its wake-up counts. A click on the first line opens the
 //!   request's page in the browser through `App::open_url`, the same way the
-//!   sessions sidebar's request list opens one;
+//!   sessions sidebar's request list opens one, and a right-click anywhere on
+//!   the entry opens its menu ([`REMOVE`]), which stops Auto-fix watching the
+//!   request behind a confirmation (`App::open_autofix_remove`);
 //! - the watcher's poll problems, when its last poll had any, under a count
 //!   line that names them once instead of repeating a prefix on every row.
 //!
@@ -57,6 +59,13 @@ pub const EMPTY_HINT: &str = "Open a PR/MR, then /autofix on in its session.";
 
 /// The button that polls the watched requests now, under the last-poll strip.
 pub const CHECK_NOW: &str = "Check now";
+
+/// The one entry of an entry's right-click menu: stop watching the request.
+///
+/// It is the panel's own verb for `/autofix unbind`, so the pane and the
+/// command can never drift apart; the dialog it opens ([`App::open_autofix_remove`])
+/// says what stays behind.
+pub const REMOVE: &str = "Remove";
 
 /// The Auto-fix pane's dock tab title: the pane name and how many requests
 /// Auto-fix watches, e.g. `Auto-fix (2)`.
@@ -339,42 +348,77 @@ fn facts(request: &AutofixRow) -> Vec<String> {
 /// The card's Auto-merge indicator.
 pub const AUTOMERGE_FACT: &str = "auto-merge on";
 
-/// Draw one watched request, returning its response so the caller can open
-/// it when it is clicked.
+/// What one request's entry asks the frame to do once it has been drawn.
+///
+/// The entry cannot act itself: it is drawn while the panel's rows are
+/// borrowed, and opening a page or arming a dialog needs the App mutably. So
+/// it returns what it wants and the pane acts after the rows are released.
+#[derive(Debug, Default)]
+struct RowOutcome {
+    /// The entry was clicked: open the request's page.
+    opened: bool,
+    /// The entry's menu chose *Remove*: the session whose request to unbind.
+    remove: Option<String>,
+}
+
+/// Draw one watched request, returning what the frame must do about it.
 ///
 /// The entry is two [`DENSE_HEIGHT`] rows: the link (state swatch, label with
 /// its title, Auto-fix mode) and, under it, the [`facts`] indented to the
 /// headline's column so the pair reads as one block rather than as a row and
 /// an unrelated paragraph.
-fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> egui::Response {
+///
+/// Both lines sit in one [`egui::Ui::scope`], and the menu hangs off that
+/// scope's response rather than off the link. A right-click anywhere on the
+/// card - the title, the mode column or the supporting line - is then the same
+/// gesture on the same request, which is what a card means to a pointer; a
+/// menu on the link alone would do nothing over half the card's height. The
+/// link keeps its own primary click, so opening the request is unchanged.
+fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcome {
     let swatch = row_colour(
         request.watched,
         request.mode == AutofixMode::Paused,
         request.archived,
         palette,
     );
-    // The mode column is one fixed-width column shared with every other row,
-    // so it carries the mode's own word and nothing else: `paused (waiting on
-    // you)` would be wider than the column and run under a long title. What
-    // the mode means is the first of the [`facts`] below.
-    let response = dense_link(
-        ui,
-        palette,
-        0.0,
-        Some(swatch),
-        &request.headline(),
-        &[request.mode.label()],
-    );
-    let facts = facts(request);
-    let details = facts.join("  -  ");
-    // The second line is painted beside the link rather than inside it, so a
-    // screen reader hears it as the link's description: the row still has one
-    // accessible name and one action.
-    ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_description(details.clone());
+    let card = ui.scope(|ui| {
+        // The mode column is one fixed-width column shared with every other
+        // row, so it carries the mode's own word and nothing else: `paused
+        // (waiting on you)` would be wider than the column and run under a
+        // long title. What the mode means is the first of the [`facts`] below.
+        let response = dense_link(
+            ui,
+            palette,
+            0.0,
+            Some(swatch),
+            &request.headline(),
+            &[request.mode.label()],
+        );
+        let facts = facts(request);
+        let details = facts.join("  -  ");
+        // The second line is painted beside the link rather than inside it, so
+        // a screen reader hears it as the link's description: the row still has
+        // one accessible name and one action.
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_description(details.clone());
+        });
+        supporting(ui, palette, &details);
+        response.clicked()
     });
-    supporting(ui, palette, &details);
-    response
+    // The menu's contents are drawn only while it is open, so a closed menu
+    // costs the one hover-and-secondary-click check per entry. The popup is a
+    // menu with `CloseOnClick`, so choosing the item closes it; nothing here
+    // has to.
+    let mut remove = false;
+    card.response.container_context_menu(|ui| {
+        if crate::material::menu::menu_item(ui, palette, None, REMOVE, None).clicked() {
+            remove = true;
+        }
+    });
+    RowOutcome {
+        opened: card.inner,
+        remove: remove.then(|| request.session_id.clone()),
+    }
 }
 
 /// Paint an entry's supporting line under its link: `details` in the caption
@@ -449,6 +493,7 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         area = area.vertical_scroll_offset(f32::from(offset) * DENSE_HEIGHT);
     }
     let mut to_open: Option<String> = None;
+    let mut to_remove: Option<String> = None;
     let output = area.show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = space::XS / 2.0;
         egui::Frame::new()
@@ -482,8 +527,12 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                         if position > 0 {
                             ui.add_space(space::SM);
                         }
-                        if row(ui, request, palette).clicked() {
+                        let outcome = row(ui, request, palette);
+                        if outcome.opened {
                             to_open = Some(request.url.clone());
+                        }
+                        if outcome.remove.is_some() {
+                            to_remove = outcome.remove;
                         }
                     }
                 }
@@ -496,11 +545,15 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         Role::List,
         AUTOFIX_LABEL,
     );
-    // Opening the request is a side effect of the frame, so it runs after the
-    // panel is drawn: a browser launch cannot cut the drawing short.
+    // Both are side effects of the frame, so they run after the panel is
+    // drawn: a browser launch cannot cut the drawing short, and arming the
+    // dialog cannot re-borrow the rows it was read from.
     if let Some(url) = to_open
         && let Err(e) = app.open_url(&url)
     {
         app.status = e;
+    }
+    if let Some(session_id) = to_remove {
+        app.open_autofix_remove(&session_id);
     }
 }

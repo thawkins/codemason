@@ -9,7 +9,9 @@ mod support;
 use codemason_app_core::app::App;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
-use codemason_gui::panels::autofix::{AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, EMPTY_TEXT};
+use codemason_gui::panels::autofix::{
+    AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, EMPTY_TEXT, REMOVE,
+};
 use codemason_storage::{SessionRequest, Storage};
 use craft_keymap::Platform;
 use egui::accesskit::Role;
@@ -541,4 +543,150 @@ fn test_autofix_panel_card_shows_auto_merge() {
     let plain = rig.harness.get_by_label_contains("PR #2 - Fix 2");
     let description = plain.accesskit_node().description().unwrap_or_default();
     assert!(!description.contains(AUTOMERGE_FACT), "{description}");
+}
+
+/// Right-click on `pos`: press the secondary button, then release it a frame
+/// later. egui only registers a click when the release lands within its click
+/// window of the press, so the gap between the two is one step, not several.
+fn right_click(rig: &mut Rig, pos: egui::Pos2) {
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(pos));
+    rig.harness.run();
+    rig.harness.input_mut().events.push(button(true));
+    rig.harness.step();
+    rig.harness.input_mut().events.push(button(false));
+    rig.harness.run();
+}
+
+#[test]
+fn test_autofix_panel_card_menu_offers_only_remove() {
+    // A card's menu is one verb. Remove is the panel's own word for
+    // `/autofix unbind`: opening the page is what the card's click already
+    // does, so repeating it here would offer nothing new.
+    let mut rig = rig();
+    let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    right_click(&mut rig, card.center());
+
+    let item = rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
+    assert_eq!(
+        rig.harness.query_all_by_role(Role::MenuItem).count(),
+        1,
+        "the card's menu holds one item"
+    );
+    assert!(
+        item.rect().top() >= card.top() - 1.0,
+        "the menu opens at the card it belongs to"
+    );
+    assert!(
+        rig.harness.state().app().row_action_confirm.is_none(),
+        "opening the menu arms nothing"
+    );
+}
+
+#[test]
+fn test_autofix_panel_card_menu_opens_from_the_supporting_line_too() {
+    // The card is two lines and both are the request, so a right-click on the
+    // supporting line is the same gesture on the same request. A menu hung off
+    // the link alone would leave the lower half of every card dead.
+    let mut rig = rig();
+    let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    // On the supporting line: the row under the headline, inside the card.
+    let line = egui::pos2(card.center().x, card.bottom() + 8.0);
+    right_click(&mut rig, line);
+    rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
+}
+
+#[test]
+fn test_autofix_panel_card_menu_remove_asks_and_then_unbinds() {
+    // Remove stops Auto-fix watching the request, so it asks first; Yes then
+    // clears the binding and the card leaves the pane in the same frame, and
+    // the request itself is untouched (nothing is merged or closed).
+    let mut rig = rig();
+    let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    right_click(&mut rig, card.center());
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, REMOVE)
+        .click();
+    rig.harness.run();
+
+    {
+        let app = rig.harness.state().app();
+        assert!(
+            app.row_action_confirm_open(),
+            "Remove asks before it stops watching"
+        );
+        assert!(!app.row_action_confirm_is_yes(), "the default answer is No");
+        let title = codemason_gui::dialogs::confirm::row_action_title(app).expect("a question");
+        assert!(
+            title.contains("PR #1"),
+            "the question names the request: {title}"
+        );
+        assert!(
+            app.storage.session_request("s-a1").expect("read").is_some(),
+            "asking changes nothing"
+        );
+    }
+
+    // The dialog's confirming button, not a keystroke: the GUI path a reader
+    // takes.
+    rig.harness.get_by_label(REMOVE).click();
+    rig.harness.run_steps(3);
+
+    let app = rig.harness.state().app();
+    assert!(!app.row_action_confirm_open(), "the dialog is answered");
+    assert!(
+        app.storage.session_request("s-a1").expect("read").is_none(),
+        "the request is no longer watched"
+    );
+    assert!(
+        app.autofix_panel
+            .rows
+            .iter()
+            .all(|row| row.session_id != "s-a1"),
+        "its card has left the pane"
+    );
+    assert_eq!(
+        app.autofix_panel.rows.len(),
+        2,
+        "the other two requests stay listed"
+    );
+    let log = app.sidebar.launch_log.clone().expect("the launch log");
+    assert!(log.is_empty(), "removing a request opens nothing: {log:?}");
+}
+
+#[test]
+fn test_autofix_panel_card_menu_remove_no_leaves_the_card() {
+    let mut rig = rig();
+    let card = rig.harness.get_by_label_contains("PR #2 - Fix 2").rect();
+    right_click(&mut rig, card.center());
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, REMOVE)
+        .click();
+    rig.harness.run();
+    assert!(rig.harness.state().app().row_action_confirm_open());
+
+    // `No` is the dialog's cancelling button, beside the verb.
+    rig.harness.get_by_label("No").click();
+    rig.harness.run_steps(3);
+
+    let app = rig.harness.state().app();
+    assert!(!app.row_action_confirm_open());
+    assert!(
+        app.storage.session_request("s-b").expect("read").is_some(),
+        "No leaves the binding in place"
+    );
+    assert!(
+        rig.harness
+            .query_by_label_contains("PR #2 - Fix 2")
+            .is_some(),
+        "and the card stays on the pane"
+    );
 }

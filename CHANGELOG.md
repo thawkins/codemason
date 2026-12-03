@@ -20,6 +20,23 @@
   in the Auto-fix panel leads with `auto-merge on`, and `autofix_status`
   reports it.
 
+- Added: a right-click menu on each request's card in the Auto-fix panel, with
+  one entry, **Remove**, which stops Auto-fix watching that pull or merge
+  request. It asks first (`Remove PR #12 from Auto-fix?`, with **Remove** and
+  **No**, `No` selected), the same modal the Sessions pane's destructive row
+  actions use, and the question says what survives: the request is no longer
+  watched or woken, and is itself left open - nothing is merged, closed or
+  pushed to the forge. Confirming drops the session's binding through the one
+  path `/autofix unbind` now delegates to (`App::remove_autofix_binding`), so
+  the pane and the command cannot drift apart: the binding is cleared, the
+  status bar's Auto-fix summary for that session is forgotten, the sidebar's
+  watch list is re-read and the panel is refreshed at once rather than at its
+  next two-second tick, so the card leaves the pane in the same frame the
+  dialog closes. `Remove` on a session that has meanwhile been unbound arms no
+  dialog at all and says `autofix: nothing to remove (not bound)`. The menu
+  hangs off the whole card rather than off its link, so a right-click on the
+  title, the mode column or the supporting line is the same gesture on the same
+  request.
 - Added: a **Check now** button in the Auto-fix panel, directly under its
   `Last poll` strip, which scans every watched pull or merge request at once
   instead of waiting for the watcher's next scheduled tick
