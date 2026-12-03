@@ -16,7 +16,7 @@ use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::team::config::TEAM_CONFIG_SCHEMA_VERSION;
 use codemason_agent::team::{
     MAX_MESSAGE_BYTES, Mailbox, MailboxMessage, MemberStatus, MemoryScope, MessageType, TeamConfig,
-    TeamManager, TeamMember, TeamSettings, TeamStore, resolve_memory_dir,
+    TeamManager, TeamMember, TeamSettings, TeamStatus, TeamStore, resolve_memory_dir,
 };
 use codemason_agent::tool::{TeamManagerInterface, Tool, ToolContext, create_default_registry};
 use serde_json::json;
@@ -180,6 +180,29 @@ async fn spawn_enforces_max_teammates_limit() {
     );
 
     // The rejected spawn left no new member behind.
+    let config = load_config(&manager.team_dir);
+    assert!(config.member_by_name("bob").is_none());
+}
+
+#[tokio::test]
+async fn spawn_is_refused_once_the_team_is_disbanded() {
+    // A teardown writes `Disbanded` under the config lock before it removes
+    // the directory. A spawn that reaches the lock afterwards must not create
+    // a teammate whose directory is about to vanish.
+    let (manager, _tmp, _proc) = live_team_manager("disbanded-team", "lead-1");
+    let mut store = TeamStore::load(&manager.team_dir).expect("load");
+    store.config.status = TeamStatus::Disbanded;
+    store.save().expect("persist disbanded status");
+    let wd = std::env::current_dir().expect("cwd");
+
+    let err = manager
+        .spawn_teammate_internal("bob", "general", "work", None, None, &wd)
+        .await
+        .expect_err("a disbanded team must not gain a teammate");
+    assert!(err.to_string().contains("disbanded"), "err: {err}");
+    assert!(err.to_string().contains("bob"), "err: {err}");
+
+    // Nothing was recorded, so the roster the teardown re-checks stays quiet.
     let config = load_config(&manager.team_dir);
     assert!(config.member_by_name("bob").is_none());
 }

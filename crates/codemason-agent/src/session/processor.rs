@@ -853,6 +853,19 @@ impl SessionProcessor {
         let Ok(store) = crate::team::TeamStore::load_by_name(&tc.team_name, working_dir) else {
             return;
         };
+        // A team a teardown has disbanded must not get a runtime: binding one
+        // here would start its watchdog and reconciler over a directory the
+        // teardown is about to remove. The teardown writes `Disbanded` under
+        // the config lock before `remove_dir_all`, so this read either sees the
+        // disbanded status or the spawn gate in `spawn_teammate_internal` does.
+        if store.config.status != crate::team::TeamStatus::Active {
+            tracing::info!(
+                team = %tc.team_name,
+                status = store.config.status.as_str(),
+                "not binding a TeamManager for a team that is being torn down"
+            );
+            return;
+        }
         let mut manager = crate::team::TeamManager::new(
             tc.team_name.clone(),
             store.config.lead_session_id.clone(),

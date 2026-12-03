@@ -77,6 +77,12 @@ pub fn checkbox_row(
 }
 
 /// Draw a checkbox, with a second line under the label when one is given.
+///
+/// The row is measured before it is allocated: a label or path wider than the
+/// row wraps, and the box must be `HEIGHT`/`TWO_LINE_HEIGHT` tall *at minimum*
+/// so a long one grows the row instead of drawing past the next entry. `HEIGHT`
+/// and `TWO_LINE_HEIGHT` are therefore the one-line heights a caller can rely
+/// on; a wrapped row reports its real height from [`Response::rect`].
 fn draw(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -85,13 +91,37 @@ fn draw(
     supporting: Option<&str>,
 ) -> Response {
     let m3 = &palette.m3;
-    let height = if supporting.is_some() {
+    let minimum = if supporting.is_some() {
         TWO_LINE_HEIGHT
     } else {
         HEIGHT
     };
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    let width = ui.available_width();
+    // The same text width the galley will be given after allocation, so the
+    // measurement and the drawing agree.
+    let text_left = BOX + GAP;
+    let text_width = (width - text_left).max(1.0);
+    let content = content_colour(ui, palette, rgb(m3.on_surface));
+    let variant = content_colour(ui, palette, rgb(m3.on_surface_variant));
+    let head = ui.painter().layout(
+        label.to_string(),
+        super::label_large(ui.ctx()),
+        content,
+        text_width,
+    );
+    let sub = supporting.map(|text| {
+        ui.painter().layout(
+            text.to_string(),
+            egui::FontId::proportional(text_size::SMALL),
+            variant,
+            text_width,
+        )
+    });
+    let block = head.size().y + sub.as_ref().map_or(0.0, |s| s.size().y);
+    // A wrapped block taller than the one-line minimum grows the row; the row
+    // never shrinks below the Material height.
+    let height = minimum.max(block.max(BOX));
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::CheckBox, ui.is_enabled(), checked, label));
     // egui passes `selected` on for tabs and options only; a checkbox states
     // its own state, so assistive technology hears it.
@@ -108,15 +138,11 @@ fn draw(
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let content = content_colour(ui, palette, rgb(m3.on_surface));
-    let variant = content_colour(ui, palette, rgb(m3.on_surface_variant));
-    // The box is centred on the label's first line: with one line that is the
-    // row's centre, with two it is the upper line's.
-    let box_centre_y = if supporting.is_some() {
-        rect.top() + HEIGHT / 2.0
-    } else {
-        rect.center().y
-    };
+    // The text block is centred in the row and the box sits on the first line,
+    // so a grown row keeps its box beside the label rather than floating.
+    let block_top = rect.center().y - block / 2.0;
+    let head_height = head.size().y;
+    let box_centre_y = block_top + head_height / 2.0;
     let box_rect = egui::Rect::from_center_size(
         egui::pos2(rect.left() + BOX / 2.0, box_centre_y),
         Vec2::splat(BOX),
@@ -140,28 +166,12 @@ fn draw(
             StrokeKind::Inside,
         );
     }
-    let text_left = box_rect.right() + GAP;
-    let width = (rect.right() - text_left).max(1.0);
     // A label wider than the row wraps instead of being cut: a checkbox names
-    // the thing it removes, and half a name is worse than two lines.
+    // the thing it removes, and half a name is worse than two lines. The galleys
+    // were laid out before the row was allocated, so the row is already tall
+    // enough to hold them.
     let painter = ui.painter();
-    let head = painter.layout(
-        label.to_string(),
-        super::label_large(ui.ctx()),
-        content,
-        width,
-    );
-    let head_height = head.size().y;
-    let sub = supporting.map(|text| {
-        painter.layout(
-            text.to_string(),
-            egui::FontId::proportional(text_size::SMALL),
-            variant,
-            width,
-        )
-    });
-    let block = head_height + sub.as_ref().map_or(0.0, |s| s.size().y);
-    let block_top = box_centre_y - block / 2.0;
+    let text_left = rect.left() + text_left;
     painter.galley(egui::pos2(text_left, block_top), head, content);
     if let Some(sub) = sub {
         painter.galley(egui::pos2(text_left, block_top + head_height), sub, variant);

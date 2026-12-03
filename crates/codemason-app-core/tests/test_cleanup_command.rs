@@ -10,7 +10,7 @@ use std::process::Command;
 
 use codemason_agent::team::{MemberStatus, TeamConfig, TeamMember, TeamSettings, TeamStatus};
 use codemason_app_core::app::App;
-use codemason_app_core::app::cleanup::{CleanupEntry, CleanupKind, SWARM_PREFIX};
+use codemason_app_core::app::cleanup::{CleanupEntry, CleanupKind, SWARM_PREFIX, path_is_within};
 
 #[path = "support/mod.rs"]
 mod support;
@@ -341,4 +341,191 @@ async fn test_cleanup_leaves_a_team_a_live_manager_drives() {
         "a driven team must not be offered: {entries:?}"
     );
     assert!(team_dir.is_dir());
+}
+
+#[test]
+fn test_cleanup_path_is_within_compares_components_not_characters() {
+    // `/a/bc` merely shares a prefix with `/a/b`; a string test would call it a
+    // descendant and hide a worktree nothing is using.
+    assert!(!path_is_within(Path::new("/a/bc"), Path::new("/a/b")));
+    assert!(path_is_within(Path::new("/a/b"), Path::new("/a/b")));
+    assert!(path_is_within(Path::new("/a/b/src"), Path::new("/a/b")));
+    assert!(path_is_within(
+        Path::new("/a/b/src/deep"),
+        Path::new("/a/b")
+    ));
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_keeps_a_worktree_an_open_view_sits_inside() {
+    let _lock = crate::global_env_lock();
+    let (mut app, _base) = app_with_project("descendant");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project descendant --branch nested-view")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let worktree = app.session.directory.clone();
+    app.execute_slash_command("/session archive").await;
+
+    // The row still names the worktree, but the view has changed directory to a
+    // subdirectory of it: the checkout is in use and must not be offered.
+    app.session.directory = worktree.join("src");
+    assert!(
+        labels_of(&app.cleanup_entries(), CleanupKind::Worktree).is_empty(),
+        "a worktree with an open view inside it must not be offered"
+    );
+
+    // Restoring the view to the worktree's own root does not offer it either.
+    app.session.directory = worktree.clone();
+    assert!(
+        labels_of(&app.cleanup_entries(), CleanupKind::Worktree).is_empty(),
+        "a worktree the view sits in must not be offered"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_keeps_a_worktree_listed_before_the_view_moved_into_it() {
+    let _lock = crate::global_env_lock();
+    let (mut app, _base) = app_with_project("stale_entry");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project stale_entry --branch stale-me")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let worktree = app.session.directory.clone();
+    app.execute_slash_command("/session archive").await;
+
+    // The dialog holds this list; the app then moves a view into the worktree.
+    let entries = app.cleanup_entries();
+    assert_eq!(labels_of(&entries, CleanupKind::Worktree).len(), 1);
+    app.session.directory = worktree.join("src");
+
+    let report = app.cleanup_selected(&entries).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
+    assert!(
+        report.skipped[0].contains("an open session is working in it"),
+        "{report:?}"
+    );
+    assert!(worktree.is_dir(), "the worktree was kept");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_keeps_a_worktree_a_live_session_took_back() {
+    let _lock = crate::global_env_lock();
+    let (mut app, _base) = app_with_project("revived");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project revived --branch revived-branch")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let branch_session = app.session.session_id.clone();
+    let worktree = app.session.directory.clone();
+    app.execute_slash_command("/session archive").await;
+
+    let entries = app.cleanup_entries();
+    assert_eq!(labels_of(&entries, CleanupKind::Worktree).len(), 1);
+
+    // Unarchiving its owner takes the worktree back out of the unused set, which
+    // the removal must notice rather than remove a live checkout.
+    app.execute_slash_command("/session list").await;
+    let id = branch_session.expect("the branch session has an id");
+    app.execute_slash_command(&format!("/session unarchive {id}"))
+        .await;
+
+    let report = app.cleanup_selected(&entries).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
+    assert!(report.skipped[0].contains("no longer unused"), "{report:?}");
+    assert!(worktree.is_dir(), "the worktree was kept");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_keeps_a_team_an_open_view_acquired_after_the_scan() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("open_team_after_scan");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let mut app = support::make_app();
+    let teams = base.join(".config").join("codemason").join("teams");
+    write_team(&teams, "adopted-team", &[MemberStatus::Stopped]);
+
+    let entries = app.cleanup_entries();
+    assert_eq!(labels_of(&entries, CleanupKind::Team), ["adopted-team"]);
+
+    // The view takes the team between the scan and the Delete.
+    app.session.active_team = Some(
+        codemason_agent::team::TeamStore::load(&teams.join("adopted-team"))
+            .expect("load")
+            .config,
+    );
+
+    let report = app.cleanup_selected(&entries).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
+    assert!(
+        report.skipped[0].contains("an open session has this team active"),
+        "{report:?}"
+    );
+    assert!(teams.join("adopted-team").is_dir(), "the team was kept");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_keeps_a_team_whose_roster_went_live_after_the_scan() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("roster_after_scan");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let mut app = support::make_app();
+    let teams = base.join(".config").join("codemason").join("teams");
+    write_team(&teams, "waking-team", &[MemberStatus::Stopped]);
+
+    let entries = app.cleanup_entries();
+    assert_eq!(labels_of(&entries, CleanupKind::Team), ["waking-team"]);
+
+    // A teammate starts working after the scan but before the Delete. The
+    // re-check runs under the config lock, so it sees this write.
+    let mut store =
+        codemason_agent::team::TeamStore::load(&teams.join("waking-team")).expect("load");
+    store.config.members[0].status = MemberStatus::Working;
+    store.save().expect("save");
+
+    let report = app.cleanup_selected(&entries).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
+    assert!(
+        report.skipped[0].contains("teammate(s) still live"),
+        "{report:?}"
+    );
+    assert!(teams.join("waking-team").is_dir(), "the team was kept");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_finds_teams_in_the_main_checkout_of_a_branch_worktree() {
+    let _lock = crate::global_env_lock();
+    let (mut app, base) = app_with_project("main_checkout");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project main_checkout --branch off-main")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    // The branch session moved `cwd_path` onto its own worktree, which has no
+    // `.codemason/` above it; the project's teams live in the main checkout.
+    assert_ne!(app.cwd_path, base.join("main_checkout"));
+    write_team(
+        &base.join("main_checkout").join(".codemason").join("teams"),
+        "main-team",
+        &[MemberStatus::Stopped],
+    );
+
+    assert_eq!(
+        labels_of(&app.cleanup_entries(), CleanupKind::Team),
+        ["main-team"],
+        "the main checkout's teams are discovered from a branch worktree"
+    );
 }

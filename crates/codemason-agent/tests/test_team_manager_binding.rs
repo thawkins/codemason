@@ -82,6 +82,23 @@ async fn test_team_binding_without_agent_manager_is_a_no_op() {
     assert!(processor.team_managers.all().is_empty());
 }
 
+#[tokio::test]
+async fn test_team_binding_leaves_a_disbanded_team_unbound() {
+    // A teardown marks the team `Disbanded` before it removes the directory.
+    // Binding a manager for it here would start a watchdog and a spawn
+    // reconciler over a tree that is being deleted.
+    let (processor, tmp) = fixture();
+    let mut store = TeamStore::load_by_name("bind-a", tmp.path()).expect("load");
+    store.config.status = codemason_agent::team::TeamStatus::Disbanded;
+    store.save().expect("persist disbanded status");
+
+    processor.ensure_team_manager(Some(&lead()), tmp.path(), &model());
+    assert!(
+        processor.team_managers.get("bind-a").is_none(),
+        "a disbanded team must not get a manager"
+    );
+}
+
 // -- Rebinding (review P0-4) -------------------------------------------------
 
 use codemason_agent::team::{Mailbox, MemberStatus, MessageType, TeamManager, TeamMember};

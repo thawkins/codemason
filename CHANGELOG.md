@@ -24,12 +24,27 @@
   swarm's auto-complete jobs are stopped before its folder goes, the removal
   publishes `Event::TeamCleanedUp` and drops the team from the open sessions.
   Every entry is re-checked at removal, so a folder that became busy after the
-  list was drawn is kept rather than deleted. **Cancel**, `Esc` or a click
-  outside removes nothing. The dialog also adds
+  list was drawn is kept rather than deleted: a worktree re-reads
+  `prunable_session_worktrees` and the open-view directories (including
+  descendants, via the new component-aware `cleanup::path_is_within`), and a
+  team folder repeats the live-manager and open-view guards and runs
+  `blocking_members` under `TeamStore::update`'s exclusive lock, aborting the
+  removal when that write fails instead of deleting a directory whose config
+  was not the one just checked. The `Disbanded` write is also what stops new
+  work: `TeamManager::spawn_teammate_internal` refuses a team that is not
+  `Active` under the same lock, so a leader cannot spawn a teammate into a
+  folder that is about to be removed, and `ensure_team_manager` will not bind
+  a manager for one. **Cancel**, `Esc` or a click outside removes nothing. The
+  dialog also adds
   `material::checkbox` (`checkbox` and `checkbox_row`) to the Material component
   module, and `Icon::Delete` to the icon set - the bundled Material Symbols
   subset is rebuilt with the `delete` code point (U+E872), and the rebuild
   command in `assets/fonts/MaterialSymbols-LICENSE.txt` is updated to match.
+  A checkbox row measures its label and supporting line *before* it allocates
+  space, so a long name or folder path wraps and grows the row instead of
+  drawing past the entry below it; `HEIGHT` and `TWO_LINE_HEIGHT` are the
+  one-line minimums and a wrapped row reports its real height from
+  `Response::rect`.
 
 ### Fixed
 
