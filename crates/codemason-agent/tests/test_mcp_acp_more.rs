@@ -39,7 +39,10 @@ use axum::routing::post;
 use codemason_agent::acp::{ACP_PROTOCOL_VERSION, AcpClient, AcpErrorKind, AcpUpdate, relay_turn};
 use codemason_agent::mcp::discovery::{discover, discover_locations};
 use codemason_agent::mcp::{McpClient, McpClientBackend, McpStatus, McpToolDef};
-use codemason_config::{AcpAgentConfig, McpNotificationMode, McpServerConfig, McpTransport};
+use codemason_config::{
+    AcpAgentConfig, McpNotificationMode, McpServerConfig, McpTransport,
+    default_acp_turn_timeout_secs,
+};
 use serde_json::json;
 
 // ---------------------------------------------------------------------------
@@ -551,6 +554,12 @@ for line in sys.stdin:
 /// could hand `python3` a half-written file, which exits with a `SyntaxError`
 /// and surfaces as [`AcpErrorKind::Exited`] (`acp_cancel_flag_aborts_a_stalled_turn`
 /// saw `Exited` where it asserts `Protocol`).
+///
+/// The turn budget is the production default: it also caps the `initialize` /
+/// `session/new` handshake, and booting a Python subprocess has cost over 5s on
+/// a loaded runner, so a short budget turns a slow boot into `Timeout` before
+/// the scripted reply is read. A test that needs the timeout to fire sets its
+/// own budget.
 fn acp_agent(behavior: &str) -> AcpAgentConfig {
     let script = write_script(&format!("more_agent_{behavior}.py"), ACP_AGENT);
     AcpAgentConfig {
@@ -561,7 +570,7 @@ fn acp_agent(behavior: &str) -> AcpAgentConfig {
         args: vec![script.to_string_lossy().into_owned(), behavior.to_string()],
         env: std::collections::HashMap::new(),
         cwd: None,
-        turn_timeout_secs: 10,
+        turn_timeout_secs: default_acp_turn_timeout_secs(),
         system_prompt: None,
     }
 }
