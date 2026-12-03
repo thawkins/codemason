@@ -183,10 +183,31 @@ async fn ahead_of(dir: &Path, reference: &str) -> Result<Option<u64>> {
 /// Whether the working tree has changes that a commit would pick up (staged,
 /// unstaged or untracked). `None` when git cannot be asked: the caller reports
 /// that as unknown rather than as a clean tree.
-async fn has_uncommitted_changes(dir: &Path) -> Result<Option<bool>> {
-    Ok(git(dir, &["status", "--porcelain"])
-        .await?
-        .map(|out| !out.is_empty()))
+///
+/// `--untracked-files=normal` is passed explicitly because it is a
+/// command-line flag and so beats `status.showUntrackedFiles=no`: with that
+/// setting in the user's config, a bare `--porcelain` lists only tracked
+/// modifications, and a checkout whose only uncommitted work is new files read
+/// as clean - the report then said nothing was missing from the request when
+/// those files had in fact stayed behind.
+///
+/// This is a reporting-only check that runs after the push, so a failure to
+/// run git at all (a spawn error, a timeout, an unreadable pipe) is logged and
+/// reported as unknown rather than failing the call: aborting there would
+/// leave the branch pushed but the request unopened, or an existing request
+/// unbound with Auto-fix off.
+///
+/// Public so the unknown-tree path can be pinned by a test (see
+/// `tests/test_autofix_add_tool.rs`): a directory git cannot run in is the one
+/// way to reach it deterministically.
+pub async fn has_uncommitted_changes(dir: &Path) -> Option<bool> {
+    match git(dir, &["status", "--porcelain", "--untracked-files=normal"]).await {
+        Ok(output) => output.map(|out| !out.is_empty()),
+        Err(e) => {
+            tracing::debug!(error = %e, "autofix_add: could not read the working tree state");
+            None
+        }
+    }
 }
 
 /// `title` as a GitLab draft title: prefixed with `Draft:` unless it already
@@ -297,9 +318,9 @@ pub enum AddOutcome {
 ///
 /// # Errors
 ///
-/// Returns an error on a detached `HEAD`, when the branch has several open
-/// requests, when there is nothing to merge into the base, or when a git
-/// or API call fails.
+/// Returns an error on a detached `HEAD`, on the remote's default branch, when
+/// the branch has several open requests, when there is nothing to merge into
+/// the base, or when a git or API call fails.
 pub async fn add_request(
     ctx: &ToolContext,
     input: &Value,
@@ -316,6 +337,13 @@ pub async fn add_request(
         .await?
         .context("HEAD is detached; check out a branch first")?;
     codemason_tools_vcs::git::reject_option_like(&branch, "branch")?;
+    // The remote's default branch is the branch requests merge *into*; a request
+    // from it would merge the trunk into some other branch and, once Auto-fix is
+    // on, wake this session over the whole repository's CI. This is refused for
+    // an existing request exactly as it is for a new one, so it is checked
+    // before the lookup: reusing (and pushing to) an open request on the trunk
+    // bypassed the refusal and bound it with Auto-fix on.
+    refuse_default_branch(remote, &branch)?;
 
     let open = open_requests_for_branch(source, remote, &branch)
         .await
@@ -326,7 +354,7 @@ pub async fn add_request(
             AddOutcome::Existing {
                 info: one.clone(),
                 pushed,
-                dirty: has_uncommitted_changes(dir).await?,
+                dirty: has_uncommitted_changes(dir).await,
             }
         }
         [] => open_new(dir, input, remote, source, &branch).await?,
@@ -349,6 +377,26 @@ pub async fn add_request(
         .bind_session_request_watched(&info.to_session_request(&ctx.session_id, remote))
         .context("could not store the binding with Auto-fix on")?;
     Ok(outcome)
+}
+
+/// Refuses `branch` when it is `remote`'s default branch.
+///
+/// The default branch is the branch requests merge *into*; a request from it
+/// would merge the trunk into some other branch and, once Auto-fix is on, wake
+/// the session over the whole repository's CI. An explicit `base` does not make
+/// that right, so there is no override.
+///
+/// # Errors
+///
+/// Returns the refusal, naming the branch and the way out.
+fn refuse_default_branch(remote: &ProjectRemote, branch: &str) -> Result<()> {
+    if remote.default_branch.as_deref() == Some(branch) {
+        bail!(
+            "`{branch}` is the remote's default branch; create a branch for the change first \
+             (git switch -c <name>) and run autofix_add on it"
+        );
+    }
+    Ok(())
 }
 
 /// Pushes when needed and opens the request.
@@ -374,16 +422,6 @@ async fn open_new(
     if base == branch {
         bail!("`{branch}` cannot be merged into itself; pass a different 'base'");
     }
-    // The remote's default branch is the branch requests merge *into*; a
-    // request from it would merge the trunk into some other branch and, once
-    // Auto-fix is on, wake this session over the whole repository's CI. An
-    // explicit `base` does not make that right, so this is refused outright.
-    if remote.default_branch.as_deref() == Some(branch) {
-        bail!(
-            "`{branch}` is the remote's default branch; create a branch for the change first \
-             (git switch -c <name>) and run autofix_add on it"
-        );
-    }
     // Fully qualified: a local branch named `origin/<base>` would otherwise
     // be the one `origin/<base>` resolves to.
     let base_ref = format!("{remote_name}/{base}");
@@ -393,7 +431,7 @@ async fn open_new(
 
     let pushed = push_branch(dir, remote_name, branch).await?;
     // Read after the push, so it describes what the request does not contain.
-    let dirty = has_uncommitted_changes(dir).await?;
+    let dirty = has_uncommitted_changes(dir).await;
     let title = match input["title"]
         .as_str()
         .map(str::trim)

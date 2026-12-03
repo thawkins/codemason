@@ -103,6 +103,27 @@
   a branch first: a request from the trunk merges the trunk into another branch
   and, with Auto-fix on, would wake the session over the whole repository's CI -
   an explicit `base` does not make that right either.
+- Fixed: the three gaps that check left open. The refusal is now made before
+  the open-request lookup, so an *existing* request on the trunk is refused too
+  instead of being pushed to and bound with Auto-fix on. The uncommitted-work
+  check passes `--untracked-files=normal` explicitly, because a bare
+  `git status --porcelain` honours the user's `status.showUntrackedFiles=no`,
+  and a checkout whose only uncommitted work was new files then reported a
+  clean tree and omitted the warning. And a `git status` that cannot run at all
+  (a spawn error, a timeout) is logged and reported as `uncommitted_changes:
+  null` rather than propagating: the check runs after the push, so an error
+  there aborted the call with the branch already pushed, leaving the request
+  unopened or an existing one unbound with Auto-fix off.
+- Fixed: withdrawing a cancelled Auto-merge claim could delete another
+  watcher's claim. The claim is stored per `(session, head commit, item)` and a
+  rebind clears the history, so a second watcher can claim the newly bound
+  request at the same head SHA while the first poll's merge is still in flight;
+  the cancel path then deleted *that* row, letting a third poll claim the same
+  commit again while a merge was in progress and breaking the
+  one-attempt-per-commit guarantee. A claim now carries a token
+  (`autofix_events.claim_token`), `Storage::claim_autofix_merge` returns it and
+  `Storage::release_autofix_claim` matches on it, so a cancelled attempt
+  withdraws only its own claim and a superseded one removes nothing.
 - Fixed: a GitLab draft merge request requested with a title that already
   carried a draft marker was prefixed a second time (`Draft: Draft: Fix it`).
   `Draft:` and the older `WIP:` prefix are recognised in any case, in the

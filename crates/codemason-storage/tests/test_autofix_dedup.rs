@@ -591,7 +591,7 @@ fn test_autofix_dedup_a_cancelled_merge_claim_can_be_withdrawn() {
     // it. The cancel path releases the claim so a re-armed merge can go ahead.
     let storage = bound("gitlab.example");
     let claim = |s: &Storage| {
-        s.record_autofix_ready_notice(
+        s.claim_autofix_merge(
             &request("gitlab.example"),
             SHA_A,
             "ready",
@@ -601,28 +601,80 @@ fn test_autofix_dedup_a_cancelled_merge_claim_can_be_withdrawn() {
         .expect("claim")
     };
 
-    assert!(claim(&storage), "the first merge attempt is claimed");
-    assert!(!claim(&storage), "and only claimed once per commit");
+    let first = claim(&storage).expect("the first merge attempt is claimed");
+    assert!(
+        claim(&storage).is_none(),
+        "and only claimed once per commit"
+    );
 
     // Cancelled before the forge call: the claim goes, and the attempt can be
     // claimed again - that is the whole point.
     assert!(
-        storage
-            .release_autofix_claim("s", SHA_A, "ready", "merge")
-            .expect("release"),
+        storage.release_autofix_claim(&first).expect("release"),
         "the claim is withdrawn"
     );
     assert!(
-        claim(&storage),
+        claim(&storage).is_some(),
         "a cancelled merge does not burn the commit's one attempt"
     );
 
-    // A claim that is not there cannot be withdrawn twice.
+    // A claim that is already gone cannot be withdrawn twice.
     assert!(
-        !storage
-            .release_autofix_claim("s", SHA_A, "ready", "absent")
-            .expect("release"),
-        "an unknown claim is a no-op"
+        !storage.release_autofix_claim(&first).expect("release"),
+        "an already withdrawn claim is a no-op"
+    );
+}
+
+#[test]
+fn test_autofix_dedup_withdrawing_a_claim_leaves_another_watchers_claim_alone() {
+    // A rebind clears the history, so a second watcher can claim the newly
+    // bound request at the same head SHA while the first poll's merge is still
+    // in flight. When the first poll's merge is cancelled it must withdraw only
+    // its own claim: deleting by the item id would remove the new claim and let
+    // a third poll merge the same commit again.
+    let storage = bound("gitlab.example");
+    let stale = storage
+        .claim_autofix_merge(
+            &request("gitlab.example"),
+            SHA_A,
+            "ready",
+            "merge",
+            "MR !7 auto-merge started",
+        )
+        .expect("claim")
+        .expect("the first poll's claim");
+
+    // The rebind drops the history and the new binding's poll claims the same
+    // commit under the same ids. Rebinding away and back is a rebind each way,
+    // so both writes clear `autofix_events`.
+    assert!(
+        storage
+            .set_session_request(&request("other.example"))
+            .is_ok()
+    );
+    storage
+        .set_session_request(&request("gitlab.example"))
+        .expect("rebind back");
+    assert!(storage.set_session_autofix("s", true).expect("on"));
+    let live = storage
+        .claim_autofix_merge(
+            &request("gitlab.example"),
+            SHA_A,
+            "ready",
+            "merge",
+            "MR !7 auto-merge started",
+        )
+        .expect("claim")
+        .expect("the new binding's claim");
+
+    assert_ne!(stale.token, live.token, "each claim has its own token");
+    assert!(
+        !storage.release_autofix_claim(&stale).expect("release"),
+        "the superseded claim is not standing, so nothing is withdrawn"
+    );
+    assert!(
+        storage.release_autofix_claim(&live).expect("release"),
+        "the live claim is still the one this watcher took"
     );
 }
 
@@ -644,34 +696,29 @@ fn test_autofix_dedup_releasing_the_merge_claim_keeps_the_ready_notice() {
             .expect("notice"),
         "the notice is published"
     );
-    assert!(
-        storage
-            .record_autofix_ready_notice(
-                &request("gitlab.example"),
-                SHA_A,
-                "ready",
-                "merge",
-                "MR !7 auto-merge started",
-            )
-            .expect("claim"),
-        "the claim is separate"
-    );
-    assert!(
-        storage
-            .release_autofix_claim("s", SHA_A, "ready", "merge")
-            .expect("release")
-    );
+    let claim = storage
+        .claim_autofix_merge(
+            &request("gitlab.example"),
+            SHA_A,
+            "ready",
+            "merge",
+            "MR !7 auto-merge started",
+        )
+        .expect("claim")
+        .expect("the claim is separate");
+    assert!(storage.release_autofix_claim(&claim).expect("release"));
     // Re-claiming the merge works; republishing the notice does not.
     assert!(
         storage
-            .record_autofix_ready_notice(
+            .claim_autofix_merge(
                 &request("gitlab.example"),
                 SHA_A,
                 "ready",
                 "merge",
                 "MR !7 auto-merge started",
             )
-            .expect("claim"),
+            .expect("claim")
+            .is_some(),
         "the merge can be attempted again"
     );
     assert!(

@@ -14,7 +14,7 @@ use codemason_agent::project::RemoteKind;
 use codemason_agent::project::detect_remote_with_hosts;
 use codemason_agent::project::requests::RequestSource;
 use codemason_agent::tool::autofix_add::{
-    AddOutcome, add_request, mark_gitlab_draft, pick_base, report,
+    AddOutcome, add_request, has_uncommitted_changes, mark_gitlab_draft, pick_base, report,
 };
 use codemason_agent::tool::{ToolContext, create_default_registry};
 use codemason_storage::Storage;
@@ -526,6 +526,48 @@ async fn test_autofix_add_refuses_the_remote_default_branch() {
 }
 
 #[tokio::test]
+async fn test_autofix_add_refuses_the_default_branch_with_an_open_request() {
+    // The refusal is checked before the open-request lookup, so the `[one]` arm
+    // cannot slip past it: an open request on the trunk used to be pushed to and
+    // bound with Auto-fix on, which watches the whole repository's CI.
+    let (work, bare) = fixture("default-branch-open");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls"))
+        .and(query_param("head", "acme:main"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([pull(50, "main")])))
+        .mount(&server)
+        .await;
+    let storage = storage();
+    let remote = detect_remote_with_hosts(&work, None, &[]).expect("remote");
+
+    let err = add_request(
+        &ctx(Arc::clone(&storage), work.clone()),
+        &json!({}),
+        &remote,
+        &source(&server),
+    )
+    .await
+    .expect_err("the default branch is refused even with an open request");
+    assert!(
+        err.to_string().contains("default branch"),
+        "the refusal names the reason: {err}"
+    );
+    assert!(
+        storage.session_request("s").expect("read").is_none(),
+        "nothing was bound"
+    );
+    assert_eq!(
+        git(
+            &bare,
+            &["for-each-ref", "--format=%(refname:short)", "refs/heads"]
+        ),
+        "main",
+        "the trunk was not pushed to"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_add_reports_uncommitted_changes() {
     // Only committed work is in the request, so an uncommitted edit has to be
     // said out loud; otherwise the caller believes its fix was pushed.
@@ -590,6 +632,67 @@ async fn test_autofix_add_rejects_an_unknown_parameter() {
         .expect_err("an undeclared parameter is refused");
     let text = err.to_string();
     assert!(text.contains("bass"), "the offending key is named: {text}");
+}
+
+#[tokio::test]
+async fn test_autofix_add_reports_untracked_files_despite_the_user_config() {
+    // `status.showUntrackedFiles=no` in the user's config makes a bare
+    // `git status --porcelain` say nothing about new files, so a checkout whose
+    // only uncommitted work is untracked read as clean and the report claimed
+    // nothing was missing from the request. The check passes
+    // `--untracked-files=normal` explicitly, which outranks the config.
+    let (work, _bare) = fixture("untracked-config");
+    git(&work, &["checkout", "-q", "-b", "fix/untracked"]);
+    commit(&work, "d.txt", "Fix the thing");
+    git(&work, &["config", "status.showUntrackedFiles", "no"]);
+    std::fs::write(work.join("new-file.txt"), "never staged").expect("write");
+
+    let server = MockServer::start().await;
+    no_open_pulls(&server, "fix/untracked").await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(pull(45, "fix/untracked")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let storage = storage();
+    let remote = detect_remote_with_hosts(&work, None, &[]).expect("remote");
+    let outcome = add_request(
+        &ctx(Arc::clone(&storage), work.clone()),
+        &json!({ "base": "main" }),
+        &remote,
+        &source(&server),
+    )
+    .await
+    .expect("add");
+    assert!(
+        matches!(
+            outcome,
+            AddOutcome::Opened {
+                dirty: Some(true),
+                ..
+            }
+        ),
+        "the untracked file is reported despite the config: {outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_add_treats_an_unreadable_tree_as_unknown() {
+    // The check runs after the push, so a git that cannot run must not abort the
+    // call: that would leave the branch pushed and the request unopened. It
+    // reports the tree as unknown instead.
+    let (work, _bare) = fixture("unreadable-tree");
+    assert_eq!(
+        has_uncommitted_changes(&work.join("not-a-directory")).await,
+        None,
+        "a directory git cannot run in reads as unknown, not as clean"
+    );
+    assert!(
+        has_uncommitted_changes(&work).await.is_some(),
+        "the same check still answers for a real checkout"
+    );
 }
 
 #[test]
