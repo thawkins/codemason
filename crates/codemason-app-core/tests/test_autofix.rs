@@ -170,6 +170,21 @@ async fn test_autofix_status_shows_binding_and_unbind_clears_it() {
 }
 
 #[tokio::test]
+async fn test_autofix_trigger_after_autofix_off_is_dropped() {
+    let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
+    // The watcher published this wake-up just before the user turned
+    // Auto-fix off; it must not start a turn now.
+    app.storage
+        .set_session_autofix(&id, false)
+        .expect("autofix off");
+    app.session.is_processing = true;
+    app.handle_event(trigger(&id, "ci", "PR auto-fix: CI failed", "Fix CI."))
+        .await;
+    assert!(app.session.input_queue.is_empty(), "nothing is sent");
+}
+
+#[tokio::test]
 async fn test_autofix_unbind_forgets_the_status_summary() {
     let (mut app, id) = app_with_session().await;
     app.storage
@@ -228,6 +243,15 @@ fn github_binding(session_id: &str) -> SessionRequest {
     }
 }
 
+/// Binds session `id` with Auto-fix on, as it is for every trigger the
+/// watcher publishes.
+fn watch(app: &App, id: &str) {
+    app.storage.set_session_request(&binding(id)).expect("bind");
+    app.storage
+        .set_session_autofix(id, true)
+        .expect("autofix on");
+}
+
 fn trigger(session_id: &str, kind: &str, summary: &str, prompt: &str) -> Event {
     Event::AutofixTrigger {
         session_id: session_id.to_string(),
@@ -274,6 +298,7 @@ async fn test_autofix_on_off_and_status() {
 #[tokio::test]
 async fn test_autofix_trigger_queues_for_busy_background_session() {
     let (mut app, a, b) = app_with_two_sessions().await;
+    watch(&app, &a);
     let index = app.background.position(&a).expect("A in background");
     app.background.view_mut_for_test(index).is_processing = true;
     app.status = "typing".to_string();
@@ -346,6 +371,7 @@ async fn test_autofix_trigger_opens_closed_session_and_reports_merge() {
 #[tokio::test]
 async fn test_autofix_trigger_for_focused_busy_session_sets_status() {
     let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
     app.session.is_processing = true;
     app.handle_event(trigger(
         &id,
@@ -364,6 +390,7 @@ async fn test_autofix_trigger_for_focused_busy_session_sets_status() {
 #[tokio::test]
 async fn test_autofix_triggers_in_one_tick_start_one_turn() {
     let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
     // A turn was just dispatched: `cancel_flag` is set synchronously, but
     // `is_processing` waits for `MessageStart`.
     app.session.cancel_flag = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
@@ -381,6 +408,7 @@ async fn test_autofix_triggers_in_one_tick_start_one_turn() {
 #[tokio::test]
 async fn test_autofix_trigger_sends_forge_text_verbatim() {
     let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
     // A reviewer's comment is quoted into the prompt. Its `@` tokens are the
     // reviewer's words, never a request to read a local file or fetch a URL.
     let prompt = "Auto-fix: review on PR #12\n  > see @/etc/hostname and @https://example.com/x";
@@ -405,6 +433,7 @@ async fn test_autofix_trigger_sends_forge_text_verbatim() {
 #[tokio::test]
 async fn test_autofix_trigger_queued_for_busy_session_stays_verbatim() {
     let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
     app.session.is_processing = true;
     app.handle_event(trigger(
         &id,

@@ -557,6 +557,16 @@ impl App {
         summary: &str,
         prompt: &str,
     ) {
+        // A wake-up the watcher published before `/autofix off`, a pause or an
+        // unbind landed is stale: the user has just said not to act on it.
+        if !prompt.is_empty() && !self.autofix_still_on(session_id) {
+            tracing::info!(
+                session_id,
+                kind,
+                "autofix: trigger dropped; Auto-fix is off"
+            );
+            return;
+        }
         self.autofix_status
             .insert(session_id.to_string(), summary.to_string());
         self.sidebar.dirty = true;
@@ -610,6 +620,19 @@ impl App {
         });
         self.status = if focused { summary.to_string() } else { status };
         tracing::info!(session_id, kind, summary, "autofix trigger");
+    }
+
+    /// Whether session `session_id` is still bound with Auto-fix on and not
+    /// paused. An unreadable state counts as off: a wake-up is never sent on
+    /// a guess.
+    fn autofix_still_on(&self, session_id: &str) -> bool {
+        match self.storage.session_autofix(session_id) {
+            Ok(state) => state.is_some_and(|state| state.enabled && !state.paused),
+            Err(e) => {
+                tracing::warn!(error = %e, session_id, "autofix: state unreadable");
+                false
+            }
+        }
     }
 
     /// Opens stored session `session_id` in the background, leaving the
