@@ -257,7 +257,6 @@ pub struct PruneReport {
 /// reported in [`PruneReport::skipped`] and does not stop the others.
 pub fn prune_worktrees(storage: &Storage, project: &Project) -> Result<PruneReport> {
     let mut report = PruneReport::default();
-    let fallback = project.worktree.display().to_string();
     // Several archived sessions can share one worktree; handle it once.
     let mut seen = std::collections::HashSet::new();
     for (_session_id, worktree) in storage.prunable_session_worktrees(&project.id)? {
@@ -265,39 +264,66 @@ pub fn prune_worktrees(storage: &Storage, project: &Project) -> Result<PruneRepo
             continue;
         }
         let path = PathBuf::from(&worktree);
-        if path.exists() {
-            let dirty = match git(&["status", "--porcelain"], &path) {
-                Ok(status) => !status.is_empty(),
-                Err(e) => {
-                    report.skipped.push(SkippedWorktree {
-                        path,
-                        reason: e.to_string(),
-                    });
-                    continue;
+        let existed = path.exists();
+        match remove_unused_worktree(storage, project, &path) {
+            Ok(()) => {
+                if existed {
+                    report.removed.push(path);
                 }
-            };
-            if dirty {
-                report.skipped.push(SkippedWorktree {
-                    path,
-                    reason: "has uncommitted changes".to_string(),
-                });
-                continue;
             }
-            if let Err(e) = git(&["worktree", "remove", &worktree], &project.worktree) {
-                report.skipped.push(SkippedWorktree {
-                    path,
-                    reason: e.to_string(),
-                });
-                continue;
-            }
-            report.removed.push(path);
-        } else if project.worktree.exists() {
-            // The directory was deleted by hand; drop git's stale record.
-            if let Err(e) = git(&["worktree", "prune"], &project.worktree) {
-                tracing::debug!(error = %e, "git worktree prune failed");
-            }
+            Err(reason) => report.skipped.push(SkippedWorktree { path, reason }),
         }
-        storage.forget_removed_worktree(&worktree, &fallback)?;
     }
     Ok(report)
+}
+
+/// Removes one unused session worktree of `project`, as [`prune_worktrees`]
+/// does for every one of them.
+///
+/// The worktree must already be unused ([`Storage::prunable_session_worktrees`]):
+/// this function checks only that it is clean, so a caller that offers the
+/// candidates to a person re-reads that list first.
+///
+/// # Arguments
+///
+/// * `storage` - the store that forgets the removed worktree.
+/// * `project` - the owning project; `git worktree remove` runs against it.
+/// * `path` - the worktree directory.
+///
+/// # Returns
+///
+/// `Ok(())` once the worktree is gone from disk (or was already gone) and the
+/// sessions that used it point somewhere that exists.
+///
+/// # Errors
+///
+/// Returns the reason it was kept - uncommitted changes, or a git failure -
+/// so a caller can report every skip rather than only the first.
+pub fn remove_unused_worktree(
+    storage: &Storage,
+    project: &Project,
+    path: &Path,
+) -> Result<(), String> {
+    let worktree = path.display().to_string();
+    let fallback = project.worktree.display().to_string();
+    if path.exists() {
+        let dirty = match git(&["status", "--porcelain"], path) {
+            Ok(status) => !status.is_empty(),
+            Err(e) => return Err(e.to_string()),
+        };
+        if dirty {
+            return Err("has uncommitted changes".to_string());
+        }
+        if let Err(e) = git(&["worktree", "remove", &worktree], &project.worktree) {
+            return Err(e.to_string());
+        }
+    } else if project.worktree.exists() {
+        // The directory was deleted by hand; drop git's stale record.
+        if let Err(e) = git(&["worktree", "prune"], &project.worktree) {
+            tracing::debug!(error = %e, "git worktree prune failed");
+        }
+    }
+    storage
+        .forget_removed_worktree(&worktree, &fallback)
+        .map_err(|e| e.to_string())
 }

@@ -1,0 +1,171 @@
+//! Material Design 3 checkboxes.
+//!
+//! [`checkbox`] draws one: an 18 point box with a small corner radius, filled
+//! with `primary` and drawn with an `on_primary` check while it is on, and an
+//! `on_surface_variant` outline while it is off. The label sits to its right
+//! and the whole row - box and label - is the click target, as M3 specifies.
+//! [`checkbox_row`] draws the same control with a second line under the label,
+//! for a list of related items.
+//!
+//! Dependencies: `egui`, and this crate's palette, icons and metrics.
+
+use egui::{CornerRadius, Response, Role, Sense, Stroke, StrokeKind, Vec2, WidgetInfo};
+
+use super::{content_colour, icon_galley, paint_focus_ring, paint_state_layer};
+use crate::icons::Icon;
+use crate::metrics::{radius, text_size};
+use crate::palette::{Palette, rgb};
+
+/// Size of a checkbox's box, in points.
+pub const BOX: f32 = 18.0;
+
+/// Padding between the box and the label, in points.
+const GAP: f32 = 12.0;
+
+/// Size of the check inside the box, in points.
+const CHECK_SIZE: f32 = 14.0;
+
+/// Height of a checkbox row with one line of text, in points.
+pub const HEIGHT: f32 = 40.0;
+
+/// Height of a checkbox row with a second line, in points.
+pub const TWO_LINE_HEIGHT: f32 = 56.0;
+
+/// Corner radius of the state layer, in points.
+fn layer_corner() -> CornerRadius {
+    CornerRadius::same(radius::SM)
+}
+
+/// Draw a checkbox with its label to the right.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the control fills its available width, so the
+///   whole row is clickable.
+/// * `palette` - the colours.
+/// * `checked` - whether the box is ticked; the caller flips it on a click.
+/// * `label` - the text beside the box, also the control's accessible name.
+///
+/// # Returns
+///
+/// The control's response; `clicked()` reports a click anywhere on the row.
+pub fn checkbox(ui: &mut egui::Ui, palette: &Palette, checked: bool, label: &str) -> Response {
+    draw(ui, palette, checked, label, None)
+}
+
+/// Draw a checkbox with a second line under its label.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `checked` - whether the box is ticked.
+/// * `label` - the text beside the box, also the control's accessible name.
+/// * `supporting` - the second line: what the item is, or where it lives.
+///
+/// # Returns
+///
+/// The control's response; `clicked()` reports a click anywhere on the row.
+pub fn checkbox_row(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    checked: bool,
+    label: &str,
+    supporting: &str,
+) -> Response {
+    draw(ui, palette, checked, label, Some(supporting))
+}
+
+/// Draw a checkbox, with a second line under the label when one is given.
+fn draw(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    checked: bool,
+    label: &str,
+    supporting: Option<&str>,
+) -> Response {
+    let m3 = &palette.m3;
+    let height = if supporting.is_some() {
+        TWO_LINE_HEIGHT
+    } else {
+        HEIGHT
+    };
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, ui.is_enabled(), checked, label));
+    // egui passes `selected` on for tabs and options only; a checkbox states
+    // its own state, so assistive technology hears it.
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_toggled(if checked {
+            egui::accesskit::Toggled::True
+        } else {
+            egui::accesskit::Toggled::False
+        });
+        if let Some(supporting) = supporting {
+            node.set_description(supporting.to_string());
+        }
+    });
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let content = content_colour(ui, palette, rgb(m3.on_surface));
+    let variant = content_colour(ui, palette, rgb(m3.on_surface_variant));
+    // The box is centred on the label's first line: with one line that is the
+    // row's centre, with two it is the upper line's.
+    let box_centre_y = if supporting.is_some() {
+        rect.top() + HEIGHT / 2.0
+    } else {
+        rect.center().y
+    };
+    let box_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + BOX / 2.0, box_centre_y),
+        Vec2::splat(BOX),
+    );
+    let corner = CornerRadius::same(radius::XS);
+    // The state layer covers the whole row, which is the click target.
+    paint_state_layer(ui, &response, layer_corner(), content);
+    if checked {
+        ui.painter().rect_filled(box_rect, corner, rgb(m3.primary));
+        let glyph = icon_galley(ui, Icon::Check, CHECK_SIZE, rgb(m3.on_primary));
+        ui.painter().galley(
+            box_rect.center() - glyph.size() / 2.0,
+            glyph,
+            rgb(m3.on_primary),
+        );
+    } else {
+        ui.painter().rect_stroke(
+            box_rect,
+            corner,
+            Stroke::new(2.0, variant),
+            StrokeKind::Inside,
+        );
+    }
+    let text_left = box_rect.right() + GAP;
+    let width = (rect.right() - text_left).max(1.0);
+    // A label wider than the row wraps instead of being cut: a checkbox names
+    // the thing it removes, and half a name is worse than two lines.
+    let painter = ui.painter();
+    let head = painter.layout(
+        label.to_string(),
+        super::label_large(ui.ctx()),
+        content,
+        width,
+    );
+    let head_height = head.size().y;
+    let sub = supporting.map(|text| {
+        painter.layout(
+            text.to_string(),
+            egui::FontId::proportional(text_size::SMALL),
+            variant,
+            width,
+        )
+    });
+    let block = head_height + sub.as_ref().map_or(0.0, |s| s.size().y);
+    let block_top = box_centre_y - block / 2.0;
+    painter.galley(egui::pos2(text_left, block_top), head, content);
+    if let Some(sub) = sub {
+        painter.galley(egui::pos2(text_left, block_top + head_height), sub, variant);
+    }
+    paint_focus_ring(ui, &response, layer_corner(), palette);
+    response
+}

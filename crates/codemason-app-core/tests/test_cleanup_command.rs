@@ -1,0 +1,344 @@
+//! The Cleanup inventory and removal (the Agent tab's Cleanup dialog).
+//!
+//! Every fixture lives under the git-ignored `target/temp/` tree, one
+//! directory per test. Team folders are written into a temporary
+//! `XDG_CONFIG_HOME` (the global root) so no test reads the developer's real
+//! `~/.config/codemason/teams`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use codemason_agent::team::{MemberStatus, TeamConfig, TeamMember, TeamSettings, TeamStatus};
+use codemason_app_core::app::App;
+use codemason_app_core::app::cleanup::{CleanupEntry, CleanupKind, SWARM_PREFIX};
+
+#[path = "support/mod.rs"]
+mod support;
+
+/// A fresh fixture directory under `target/temp/cleanup`.
+fn fixture_dir(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/cleanup")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
+    std::fs::create_dir_all(&dir).expect("fixture dir");
+    dir.canonicalize().expect("canonical")
+}
+
+/// Runs git in `dir`, asserting success, and returns its trimmed stdout.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// Waits for a branch session's worktree, which is created on a background
+/// task, until `done` holds.
+async fn settle(app: &mut App, done: impl Fn(&App) -> bool) {
+    for _ in 0..1000 {
+        app.poll_pending_project_sessions();
+        if done(app) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!(
+        "the background session did not finish; status: {}",
+        app.status
+    );
+}
+
+/// An app with a git repository registered as project `name` and its worktree
+/// root under the fixture directory.
+fn app_with_project(name: &str) -> (App, PathBuf) {
+    let base = fixture_dir(name);
+    let repo = base.join(name);
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(repo.join("README.md"), "fixture\n").expect("write");
+    git(&repo, &["add", "README.md"]);
+    git(&repo, &["commit", "--quiet", "-m", "initial"]);
+    let mut app = support::make_app();
+    // The fixture is outside the launch directory; permit it as a
+    // `dirs.allowed_roots` entry would.
+    support::allow_session_root(&app, &base);
+    app.worktree_root = Some(base.join("trees"));
+    app.project_manager_for_test()
+        .resolve_for_dir(&repo)
+        .expect("project");
+    (app, base)
+}
+
+/// The entry labels of `kind`, in list order.
+fn labels_of(entries: &[CleanupEntry], kind: CleanupKind) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|entry| entry.kind == kind)
+        .map(|entry| entry.label.clone())
+        .collect()
+}
+
+/// A team folder named `name` with `members` in `dir`.
+fn write_team(dir: &Path, name: &str, statuses: &[MemberStatus]) {
+    let team_dir = dir.join(name);
+    std::fs::create_dir_all(team_dir.join("mailbox")).expect("mailbox");
+    let members: Vec<TeamMember> = statuses
+        .iter()
+        .enumerate()
+        .map(|(index, status)| TeamMember {
+            status: *status,
+            ..TeamMember::new(
+                format!("member-{index}"),
+                format!("tm-{index:03}"),
+                "general",
+            )
+        })
+        .collect();
+    let config = TeamConfig {
+        schema_version: 1,
+        name: name.to_string(),
+        lead_session_id: "lead-session".to_string(),
+        created_at: chrono::Utc::now(),
+        updated_at: None,
+        status: TeamStatus::Active,
+        members,
+        settings: TeamSettings::default(),
+    };
+    std::fs::write(
+        team_dir.join("config.json"),
+        serde_json::to_string_pretty(&config).expect("serialise"),
+    )
+    .expect("write config");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_lists_an_archived_sessions_worktree_and_removes_it() {
+    let _lock = crate::global_env_lock();
+    let (mut app, _base) = app_with_project("worktree");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project worktree --branch cleanup-me")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let worktree = app.session.directory.clone();
+    assert!(worktree.is_dir(), "the branch session has a worktree");
+
+    // A live session owns it: it is not offered.
+    assert!(
+        labels_of(&app.cleanup_entries(), CleanupKind::Worktree).is_empty(),
+        "a live session's worktree must not be offered"
+    );
+
+    // Archiving leaves it on disk and makes it unused.
+    app.execute_slash_command("/session archive").await;
+    let entries = app.cleanup_entries();
+    let worktrees = labels_of(&entries, CleanupKind::Worktree);
+    assert_eq!(worktrees.len(), 1, "{entries:?}");
+    assert!(worktrees[0].starts_with("worktree / "), "{worktrees:?}");
+
+    let report = app.cleanup_selected(&entries).await;
+    assert_eq!(report.removed.len(), 1, "{report:?}");
+    assert!(report.skipped.is_empty(), "{report:?}");
+    assert!(!worktree.exists(), "the worktree was removed");
+    assert!(
+        app.cleanup_entries().is_empty(),
+        "nothing is left to clean up"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_skips_a_worktree_with_uncommitted_changes() {
+    let _lock = crate::global_env_lock();
+    let (mut app, _base) = app_with_project("dirty");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project dirty --branch dirty-one")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let worktree = app.session.directory.clone();
+    app.execute_slash_command("/session archive").await;
+
+    // An untracked file makes the worktree dirty, so `git worktree remove`
+    // must not be forced through it.
+    std::fs::write(worktree.join("stray.txt"), "work in progress\n").expect("write");
+
+    let entries = app.cleanup_entries();
+    let report = app.cleanup_selected(&entries).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
+    assert!(
+        report.skipped[0].contains("uncommitted changes"),
+        "{report:?}"
+    );
+    assert!(worktree.exists(), "the dirty worktree was kept");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_lists_swarm_and_team_folders_by_name() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("teams");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let app = support::make_app();
+
+    write_team(
+        &base.join(".config").join("codemason").join("teams"),
+        "alpha-team",
+        &[],
+    );
+    write_team(
+        &base.join(".config").join("codemason").join("teams"),
+        &format!("{SWARM_PREFIX}20250101-120000"),
+        &[],
+    );
+
+    let entries = app.cleanup_entries();
+    assert_eq!(
+        labels_of(&entries, CleanupKind::Team),
+        ["alpha-team"],
+        "{entries:?}"
+    );
+    assert_eq!(
+        labels_of(&entries, CleanupKind::Swarm),
+        [format!("{SWARM_PREFIX}20250101-120000")],
+        "{entries:?}"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_removes_a_quiet_team_folder_and_keeps_a_busy_one() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("team_removal");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let mut app = support::make_app();
+    let teams = base.join(".config").join("codemason").join("teams");
+    write_team(&teams, "quiet-team", &[MemberStatus::Stopped]);
+    write_team(&teams, "busy-team", &[MemberStatus::Working]);
+
+    let entries = app.cleanup_entries();
+    assert_eq!(
+        labels_of(&entries, CleanupKind::Team),
+        ["busy-team", "quiet-team"],
+        "the scan offers both, so a finished roster is never hidden"
+    );
+
+    let report = app.cleanup_selected(&entries).await;
+    assert_eq!(report.removed, ["quiet-team"], "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
+    assert!(
+        report.skipped[0].starts_with("busy-team: teammate(s) still live"),
+        "{report:?}"
+    );
+    assert!(!teams.join("quiet-team").exists(), "the quiet team is gone");
+    assert!(teams.join("busy-team").is_dir(), "the busy team is kept");
+    assert_eq!(
+        app.cleanup_entries()
+            .iter()
+            .filter(|entry| entry.kind == CleanupKind::Team)
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn test_cleanup_report_names_every_removed_and_kept_item() {
+    let report = codemason_app_core::app::cleanup::CleanupReport {
+        removed: vec!["app / done".to_string()],
+        skipped: vec!["busy-team: teammate(s) still live: alpha [working]".to_string()],
+    };
+    let text = report.render();
+    assert!(text.starts_with("Removed 1 of 2 item(s)."), "{text}");
+    assert!(text.contains("- removed `app / done`"), "{text}");
+    assert!(text.contains("- kept `busy-team:"), "{text}");
+}
+
+#[test]
+fn test_cleanup_sections_are_the_three_kinds() {
+    assert_eq!(CleanupKind::Worktree.section(), "Worktrees");
+    assert_eq!(CleanupKind::Swarm.section(), "Swarm folders");
+    assert_eq!(CleanupKind::Team.section(), "Team folders");
+}
+
+/// A swarm folder in `base`'s project-local `.codemason/teams`, for the
+/// project-local half of the scan.
+fn project_team(base: &Path, app: &mut App, name: &str) {
+    let teams = base.join(".codemason").join("teams");
+    write_team(&teams, name, &[MemberStatus::Stopped]);
+    app.cwd_path = base.to_path_buf();
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_reads_the_project_local_team_root() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("project_teams");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let mut app = support::make_app();
+    project_team(&base, &mut app, "local-team");
+    // `find_project_teams_dir` needs the `.codemason/` beside the directory.
+    let entries = app.cleanup_entries();
+    assert_eq!(
+        labels_of(&entries, CleanupKind::Team),
+        ["local-team"],
+        "{entries:?}"
+    );
+    let report = app.cleanup_selected(&entries).await;
+    assert_eq!(report.removed, ["local-team"], "{report:?}");
+    assert!(
+        !base
+            .join(".codemason")
+            .join("teams")
+            .join("local-team")
+            .exists()
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_leaves_a_team_a_live_manager_drives() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("live_team");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let app = support::make_app();
+    let teams = base.join(".config").join("codemason").join("teams");
+    write_team(&teams, "driven-team", &[MemberStatus::Stopped]);
+    let team_dir = teams.join("driven-team");
+
+    // A manager for the team, as a running team's binding would be: its
+    // `team_dir` is what the scan treats as in use.
+    let manager = std::sync::Arc::new(codemason_agent::team::TeamManager::new(
+        "driven-team",
+        "lead-session",
+        team_dir.clone(),
+        app.session_processor.clone(),
+        app.event_bus.clone(),
+    ));
+    assert!(
+        app.session_processor.team_managers.bind(manager).is_ok(),
+        "the manager is bound"
+    );
+
+    let entries = app.cleanup_entries();
+    assert!(
+        labels_of(&entries, CleanupKind::Team).is_empty(),
+        "a driven team must not be offered: {entries:?}"
+    );
+    assert!(team_dir.is_dir());
+}

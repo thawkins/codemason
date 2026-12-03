@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added: **Cleanup**, a new entry at the end of the GUI's **Agent** ribbon
+  tab (its own **Maintenance** group, `MenuAction::Cleanup`). It opens a Material
+  dialog listing what codemason has left on disk that no live work is using,
+  under three headings: **Worktrees** (the unused session worktrees of every
+  listed project - `Storage::prunable_session_worktrees`, less any directory an
+  open session view is sitting in), **Swarm folders** and **Team folders** (the
+  folders `TeamStore::list_teams` finds that no live team manager drives and no
+  open session has as its active team; a swarm is an ordinary team whose name
+  starts `swarm-`). Each row is a checkbox - label plus folder as its second
+  line - so the items to remove are selected, not removed wholesale, and
+  **Select all** / **Select none** make a full sweep one click. **Delete** is
+  disabled until something is ticked; it removes the ticked entries and reports
+  the pass in the transcript as a `/cleanup` reply naming every removed item and
+  every item kept with its reason. A worktree is refused while it has
+  uncommitted changes (never removed with `--force`), and a team folder whose
+  roster still has a live or shutting-down teammate is kept and named by the
+  same `blocking_members` guard `/team cleanup` and `/team delete` use; a
+  swarm's auto-complete jobs are stopped before its folder goes, the removal
+  publishes `Event::TeamCleanedUp` and drops the team from the open sessions.
+  Every entry is re-checked at removal, so a folder that became busy after the
+  list was drawn is kept rather than deleted. **Cancel**, `Esc` or a click
+  outside removes nothing. The dialog also adds
+  `material::checkbox` (`checkbox` and `checkbox_row`) to the Material component
+  module, and `Icon::Delete` to the icon set - the bundled Material Symbols
+  subset is rebuilt with the `delete` code point (U+E872), and the rebuild
+  command in `assets/fonts/MaterialSymbols-LICENSE.txt` is updated to match.
+
 ### Changed
 
 - Changed: the **session row card** in the Sessions pane is now the Material

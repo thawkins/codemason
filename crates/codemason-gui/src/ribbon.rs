@@ -253,6 +253,14 @@ pub const TABS: &[RibbonTab] = &[
                     command("MCP Servers", Icon::Mcp, UiCommand::McpDiscover),
                 ],
             },
+            RibbonGroup {
+                label: "Maintenance",
+                items: &[RibbonItem {
+                    label: "Cleanup",
+                    icon: Icon::Delete,
+                    action: RibbonAction::Menu(MenuAction::Cleanup),
+                }],
+            },
         ],
     },
     RibbonTab {

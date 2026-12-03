@@ -47,6 +47,8 @@ pub enum MenuAction {
     About,
     /// Open the Swarm prompt dialog ([`crate::dialogs::swarm`]).
     Swarm,
+    /// Open the Cleanup dialog ([`crate::dialogs::cleanup`]).
+    Cleanup,
 }
 
 /// The app's menus, before the platform layout: the app menu, holding About.
