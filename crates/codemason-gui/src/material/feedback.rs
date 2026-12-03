@@ -23,11 +23,12 @@
 //! and this crate's palette and metrics.
 
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 use std::time::Duration;
 
 use egui::{
-    Align2, Area, CornerRadius, Frame, Id, Key, Margin, Order, Rect, Response, Role, Sense, Vec2,
-    WidgetInfo,
+    Align2, Area, Color32, CornerRadius, FontId, Frame, Galley, Id, Key, Margin, Order, Rect,
+    Response, Role, Sense, Vec2, WidgetInfo, text::LayoutJob,
 };
 
 use super::{HOVER_OPACITY, content_colour, label_large, paint_focus_ring};
@@ -421,6 +422,65 @@ pub fn tip_tone_colour(tone: TipTone, palette: &Palette) -> egui::Color32 {
 /// Diameter of the dot before a tooltip card's state line, in points.
 const TIP_DOT: f32 = 6.0;
 
+/// How many characters a card's text may run to before it is wrapped onto more
+/// lines instead of widening the card.
+const TIP_WRAP_CHARS: usize = 40;
+
+/// `text` laid out for a tooltip card, wrapped once it is longer than
+/// [`TIP_WRAP_CHARS`] characters.
+///
+/// A card says things that can run on past its width: a session's title, a
+/// branch name, a model id, the list of what is wrong with a request. A grid
+/// cell lays its text out with `TextWrapMode::Extend`, and a plain `Wrap` label
+/// wraps at the style's tooltip width - which such a value still fits on one
+/// line - so the card grew sideways instead of the text wrapping.
+///
+/// The text is therefore laid out here, at the width its first
+/// [`TIP_WRAP_CHARS`] characters take: anything longer is read in lines of about
+/// forty characters, and the card keeps the width it opened at.
+///
+/// # Arguments
+///
+/// * `ui` - for the fonts.
+/// * `text` - what the card draws.
+/// * `font` - the font and size it is drawn in.
+/// * `colour` - the ink the card draws it in.
+/// * `italics` - whether it is set in italics.
+/// * `max_width` - the widest the text may be laid out, in points. The caller
+///   measures it once per card so every frame produces the same galley; reading
+///   the room left over per line instead lets a grid cell's width chase the row
+///   it just drew, and the card then repaints for ever without settling.
+///
+/// # Returns
+///
+/// The laid-out text, one line or several.
+fn tip_galley(
+    ui: &egui::Ui,
+    text: &str,
+    font: FontId,
+    colour: Color32,
+    italics: bool,
+    max_width: f32,
+) -> Arc<Galley> {
+    let mut format = egui::text::TextFormat::simple(font.clone(), colour);
+    format.italics = italics;
+    let mut job = LayoutJob::simple_format(text.to_owned(), format);
+    // The budget is measured once by `card_lines`, never read per line: a
+    // grid cell's `ui.available_width()` shrinks as its neighbour takes room,
+    // so clamping to it inside the cell makes the wrap width follow the width
+    // the row just took. The galley then measures differently every frame,
+    // `Grid::save` sees a changed state and requests another repaint, and the
+    // card never settles (`grid.rs` "We need to always save state").
+    job.wrap.max_width = max_width;
+    if text.chars().count() > TIP_WRAP_CHARS {
+        let head: String = text.chars().take(TIP_WRAP_CHARS).collect();
+        job.wrap.max_width = ui
+            .fonts_mut(|fonts| fonts.layout_no_wrap(head, font, colour).size().x)
+            .min(max_width);
+    }
+    ui.fonts_mut(|fonts| fonts.layout_job(job))
+}
+
 /// Space a tooltip card's frame puts beside its content, in points; its
 /// vertical padding is 6.
 pub const CARD_MARGIN_X: f32 = 8.0;
@@ -521,8 +581,9 @@ fn card_default_size(ctx: &egui::Context) -> Vec2 {
 /// corners, 8 by 6 points of padding) with a hierarchy a list of `Label:
 /// value` lines cannot give: the heading in `inverse_on_surface`, the state
 /// line under it preceded by a dot in its own tone, then one row per fact with
-/// its label in `inverse_primary` and its value in `inverse_on_surface`. Long
-/// values wrap within the style's tooltip width.
+/// its label in `inverse_primary` and its value in `inverse_on_surface`. A
+/// value longer than [`TIP_WRAP_CHARS`] characters wraps onto the card's own
+/// width rather than widening the card past it.
 ///
 /// The state word itself stays in `inverse_on_surface` rather than taking its
 /// tone colour: only `inverse_on_surface` and `inverse_primary` are checked
@@ -610,12 +671,23 @@ pub fn card_surface<R>(
 /// * `palette` - the colours (for the state dot's tone).
 /// * `ink` - the card's text colours.
 fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) {
-    ui.label(
-        egui::RichText::new(&tip.heading)
-            .size(text_size::BODY)
-            .strong()
-            .color(ink.content),
-    );
+    // Measured once, here, and handed to every line: `tip_galley` must not read
+    // `ui.available_width()` itself, because inside a grid cell that shrinks as
+    // the neighbour takes room, so the galley would measure differently every
+    // frame and the card would never settle on one layout.
+    let budget = ui.available_width();
+    // Every line is laid out by `tip_galley`, so anything over forty characters
+    // wraps onto the card's own width instead of widening it.
+    ui.add(egui::Label::new(tip_galley(
+        ui,
+        &tip.heading,
+        FontId::proportional(text_size::BODY),
+        ink.content,
+        false,
+        budget,
+    )));
+    // The state line sits beside the dot, so it gets what the dot leaves.
+    let state_width = (budget - TIP_DOT - ui.spacing().item_spacing.x).max(0.0);
     ui.horizontal(|ui| {
         let (dot, _) = ui.allocate_exact_size(Vec2::splat(TIP_DOT), Sense::hover());
         ui.painter().circle_filled(
@@ -623,42 +695,54 @@ fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) 
             TIP_DOT / 2.0,
             tip_tone_colour(tip.tone, palette),
         );
-        ui.label(
-            egui::RichText::new(&tip.state)
-                .size(text_size::SMALL)
-                .color(ink.content),
-        );
+        ui.add(egui::Label::new(tip_galley(
+            ui,
+            &tip.state,
+            FontId::proportional(text_size::SMALL),
+            ink.content,
+            false,
+            state_width,
+        )));
     });
     if tip.fields.is_empty() && tip.hint.is_none() {
         return;
     }
     ui.add_space(2.0);
+    let field_column_width = ((budget - 8.0) / 2.0).max(0.0);
     egui::Grid::new("material_tooltip_card_fields")
         .num_columns(2)
         .spacing([8.0, 2.0])
         .show(ui, |ui| {
             for field in &tip.fields {
-                ui.label(
-                    egui::RichText::new(field.label)
-                        .size(text_size::SMALL)
-                        .color(ink.labels),
-                );
-                ui.label(
-                    egui::RichText::new(&field.value)
-                        .size(text_size::SMALL)
-                        .color(ink.content),
-                );
+                ui.add(egui::Label::new(tip_galley(
+                    ui,
+                    field.label,
+                    FontId::proportional(text_size::SMALL),
+                    ink.labels,
+                    false,
+                    field_column_width,
+                )));
+                ui.add(egui::Label::new(tip_galley(
+                    ui,
+                    &field.value,
+                    FontId::proportional(text_size::SMALL),
+                    ink.content,
+                    false,
+                    field_column_width,
+                )));
                 ui.end_row();
             }
         });
     if let Some(hint) = tip.hint.as_deref() {
         ui.add_space(2.0);
-        ui.label(
-            egui::RichText::new(hint)
-                .size(text_size::SMALL)
-                .italics()
-                .color(ink.labels),
-        );
+        ui.add(egui::Label::new(tip_galley(
+            ui,
+            hint,
+            FontId::proportional(text_size::SMALL),
+            ink.labels,
+            true,
+            budget,
+        )));
     }
 }
 
