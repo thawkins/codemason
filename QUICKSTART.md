@@ -2157,6 +2157,21 @@ or paste an image to attach it from the clipboard, or use **File > Attach
 Images...** for the native file dialog. Transcript text is not selectable; `/clip`
 copies the whole transcript.
 
+The dialog text fields behave the same way. In the project **Properties**
+dialog's description, the **New session** dialog's name and branch, **Rename**
+and all seven `/loop` setup fields:
+
+- A click places the caret on the character it landed on, and dragging selects.
+- **`Ctrl+A` | `Cmd+A`**, **`Ctrl+C` | `Cmd+C`**, **`Ctrl+X` | `Cmd+X`** and
+  **`Ctrl+V` | `Cmd+V`** select all, copy, cut and paste, replacing any active
+  selection.
+- **`Tab`** and **`Shift+Tab`** move between the fields, and typing goes to the
+  field the Tab selected.
+- **`Enter`** or **`Esc`** sees what you just typed or pasted, even when the
+  keystroke arrives in the same frame.
+- A masked field (the provider dialog's API key and GitLab token) still shows
+  bullets, and a click inside it reports a position in the secret.
+
 The **`+`** button at the left end of the prompt is the other way in. It opens a
 menu with two entries: **Add files or pictures** (the native file dialog) and
 **Add folder** (the folder dialog). A picture you choose is staged as an image,

@@ -207,6 +207,44 @@
   fails when the cursor is suppressed (the caret then draws at the end for every
   position).
 
+- Fixed: `Tab` did not move between the bound fields of the **New session**,
+  **Rename**, **Properties** and `/loop` setup dialogs, the active field kept
+  typing after the App had navigated away from it, and a `Text` or `Paste` that
+  `Enter` settled in the same frame saved the value the dialog held *before* the
+  edit. A bound field is an egui editor the dialog draws *after* the key router,
+  which left two ordering gaps. A dialog took its active field from the editor's
+  `has_focus()`, so a `Tab` that moved the App's focus was undone by the editor
+  it left; the new `material::text_field::focus_led_by` takes the active field
+  only from a *gained* focus and asks a still-focused editor whose field is no
+  longer active to surrender the keyboard. A settling press now travels after
+  the draw: `dialogs::defer_keys_after_edit` moves the `Enter` or `Esc` that a
+  `Text`, `Paste`, `Cut`, `Copy` or IME commit precedes in the same frame into the
+  queue `dialogs::take_keys` drains once the dialog has drawn, so the confirm
+  sees what was typed - the prompt's own `app_key_after_edit` split, applied to
+  a dialog. Only the settling presses move (`is_dialog_act_key`): navigation
+  keeps its frame position, so a paste that follows a `Tab` still reaches the
+  field the `Tab` selected.
+
+- Fixed: a collapsed selection left a stale anchor that ate the next typed
+  character, and a right-to-left drag could panic. `InputField::set_selection`
+  stored the anchor even when the clamped ends were equal, so a collapsed range
+  behaved like a live selection and the next keystroke deleted a character
+  instead of inserting one - `set_selection(1, 1)` on `x`, then `y` and `z`, gave
+  `xz`; the anchor is now `None` when the ends are equal
+  (`test_input_field_extra::set_selection_with_equal_ends_leaves_nothing_selected`).
+  `project_properties::remove_selection` turned the selection ends into byte
+  offsets in the order they were dragged, so a right-to-left drag made the anchor
+  the higher end and handed `replace_range` a reversed range, which panics; both
+  ends are now ordered first
+  (`test_dialogs_more::test_properties_dialog_typing_over_a_reversed_selection_replaces_it`).
+
+- Fixed: a bound dialog field drew its caret where the last visit left it.
+  An egui `TextEdit` keeps its own stored cursor, and a field the dialog redraws
+  after being closed and reopened inherited that stale position instead of the
+  binding's. The stored caret is now synchronised from the binding on every frame
+  the editor does not hold the focus, so a reappearing dialog shows the caret its
+  value has.
+
 - Fixed: a session card's request row could hide its own number or drop a
   failure reason, found in review of #156. The row's supporting line was drawn
   left to right and a reason that did not fit was silently skipped
@@ -567,6 +605,26 @@
   change. The crate is a `codemason-bench` dev-dependency, used only to read
   back the workbooks its tests generate; the reading code is unchanged and
   `codemason-bench`'s 154 tests pass against 0.39.
+- Fixed: `test_plugin_store_stores_report`'s two launch tests failed under load
+  in the full `codemason-app-core` suite and passed 40/40 in isolation.
+  `codex_launch_with_no_config_opens_the_panel_and_prints_nothing` and its
+  `claude` twin assert the browse panel is `Loading` after the launch, but
+  `App::open_plugin_store_category` starts the store fetch on the runtime's
+  blocking pool (`start_store_fetch`) and polls it on the very next line
+  (`poll_store_cache`) - so when the launching thread is descheduled between
+  those two lines, the offline `FixtureStoreFetcher` can answer from memory, fill
+  the cache slot, and the poll then installs the index, making the launch frame
+  show `Ready` where a live fetch would still be in flight. The fixture now
+  answers through `GatedFixtureFetcher`, which holds its index until a gate is
+  opened and so is genuinely in flight when the launch returns, as a network
+  fetch is. `FetchGate` opens that gate when it drops, because the runtime's own
+  drop waits for the blocking pool and a permanently closed gate would stall the
+  test into its timeout; `app_with_fixture_seam` returns `(App, FetchGate)` and
+  every test in the file keeps the gate for the length of its body. Both stores'
+  fixtures stay hermetic, so no network is contacted either way. The assertions
+  are unchanged - only the fixture's timing is, which is the property the tests
+  never meant to depend on. The full suite that reproduced it now passes
+  (3708/3708) and this file passes 30 consecutive runs.
 
 ### Changed
 

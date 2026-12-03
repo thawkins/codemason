@@ -2798,6 +2798,45 @@ saves all three and `Esc` discards.
 | Backend | `projects.execution_backend` (schema 13): `local`, `podman`, `docker` or `remote`. `podman`/`docker` are greyed out without the runtime on `PATH`, `remote` without a configured URL and key | The global `execution_backend` |
 | Model | `projects.provider_id` / `model_id`: any model of a configured provider | The global model (`selected_model`) |
 
+**Bound dialog fields.** The Properties description, the **New session** name and
+branch, **Rename** and all seven `/loop` setup fields are
+`material::text_field` bound fields rather than plain `TextEdit`s, so they share
+the prompt's click-and-drag selection, caret placement and
+`Ctrl+A`/`C`/`X`/`V` handling (a masked field still shows bullets). A bound field
+is an `egui` editor the dialog draws *after* the key router, so four rules keep
+the App's copy of the text and the editor's in step:
+
+- `bound_text` writes the editor's reported caret and selection back into the
+  App only while `response.has_focus()`, because an unfocused `TextEdit` never
+  advances its stored cursor and would otherwise report offset `0` forever.
+  The editor's stored caret is synchronised *from* the binding on every frame the
+  editor does not hold the focus, so a dialog reopened later restores the
+  binding's caret rather than the one the last visit left behind.
+- `Ctrl+V` arrives as an `Event::Paste`, and `keys::is_field_chord` keeps that
+  chord out of the App's key routing while a field is focused, so each dialog's
+  `prepare` hook inserts the paste, guarded by `ctx.text_edit_focused()` so a
+  focused bound editor applies it only once.
+- `material::text_field::focus_led_by` takes a dialog's active field only from an
+  editor that *gained* the keyboard, and asks a still-focused editor whose field
+  the App no longer holds active to surrender it - so a `Tab` the App routed is
+  not undone by the editor it left.
+- `dialogs::defer_keys_after_edit` moves the `Enter` or `Esc` that a `Text`,
+  `Paste`, `Cut`, `Copy` or IME commit precedes in the same frame into the queue
+  `dialogs::take_keys` drains after the dialog draws, so a confirm sees the edit
+  it settles. Only the settling presses move, so a paste after a `Tab` still
+  reaches the field the `Tab` selected.
+
+A press on a Material value field moves the App's caret to the character it hit:
+the field reports the hit as a `ValuePress` into `text_field::value_presses`, and
+`dialogs::prepare` resolves it against the geometry recorded when the field was
+drawn last frame, *before* the key router runs, so a click and the keystroke
+beside it in one frame land together in the field the pointer chose. The press is
+read from the frame's events rather than `IS_POINTER_BUTTON_DOWN_ON`, which egui
+clears on the release, so a press and release delivered in one frame count too.
+Each setter drops the field's selection, so typing after a click lands at the
+click; a masked secret keeps its character count, so the index is a position in
+the secret as well; and a click on a choice field or a toggle changes nothing.
+
 A session copies its project's backend into `sessions.execution_backend`
 when it is created (a sub-agent session copies its parent's, a fork its
 source's), so changing the project's backend affects new sessions only.
