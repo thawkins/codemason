@@ -449,6 +449,33 @@ async fn test_autofix_trigger_queued_for_busy_session_stays_verbatim() {
     );
 }
 
+#[tokio::test]
+async fn test_autofix_check_now_does_not_queue_a_second_scan_mid_tick() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut app = support::make_app();
+    let wake = Arc::new(tokio::sync::Notify::new());
+    let polling = Arc::new(AtomicBool::new(true));
+    app.autofix_wake = Some(Arc::clone(&wake));
+    app.autofix_polling = Some(Arc::clone(&polling));
+
+    // A tick is running: it is the scan asked for, so no wake is stored for
+    // the loop to consume the moment that tick ends.
+    assert!(app.check_autofix_now());
+    let woken = tokio::time::timeout(std::time::Duration::from_millis(50), wake.notified()).await;
+    assert!(
+        woken.is_err(),
+        "no second scan is queued behind the running one"
+    );
+
+    // A parked watcher is woken.
+    polling.store(false, Ordering::SeqCst);
+    assert!(app.check_autofix_now());
+    tokio::time::timeout(std::time::Duration::from_secs(1), wake.notified())
+        .await
+        .expect("a parked watcher is woken");
+}
+
 /// The watcher heartbeat [`codemason_agent::autofix::HEARTBEAT_KEY`] holds,
 /// which every tick rewrites: its `last_tick_at` is what proves a tick ran.
 fn heartbeat(app: &App) -> Option<String> {

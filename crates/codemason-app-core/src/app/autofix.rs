@@ -447,6 +447,7 @@ impl App {
             &config,
         );
         self.autofix_wake = Some(watcher.wake_handle());
+        self.autofix_polling = Some(watcher.polling_handle());
         // Runs for the life of the process.
         drop(watcher.spawn());
     }
@@ -459,12 +460,13 @@ impl App {
     /// are exactly what a scheduled poll produces: one code path, and no
     /// second set of forge credentials or attempt counting.
     ///
-    /// A watcher that has not started yet is started first. Its loop runs
-    /// `tick()` before it first waits, so it already scans what this call asks
-    /// for, and it is deliberately *not* notified: `Notify::notify_one` stores
-    /// a permit when nobody is parked, which the loop's next wait consumes at
-    /// once - two full rounds of forge calls for one click. Only an existing
-    /// watcher, already parked in its wait, is notified.
+    /// A watcher is never woken while it is already scanning:
+    /// `Notify::notify_one` stores a permit when nobody is parked, which the
+    /// loop's next wait consumes at once - two full rounds of forge calls for
+    /// one click. So a watcher that has not started yet is started (its loop
+    /// runs `tick()` before it first waits) and not notified, a watcher whose
+    /// tick is in progress is left to finish it, and only a parked watcher is
+    /// notified.
     ///
     /// # Returns
     ///
@@ -478,7 +480,13 @@ impl App {
             self.start_autofix_watcher();
             return self.autofix_wake.is_some();
         };
-        wake.notify_one();
+        let scanning = self
+            .autofix_polling
+            .as_ref()
+            .is_some_and(|polling| polling.load(std::sync::atomic::Ordering::SeqCst));
+        if !scanning {
+            wake.notify_one();
+        }
         true
     }
 

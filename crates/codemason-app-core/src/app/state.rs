@@ -3525,6 +3525,10 @@ pub struct App {
     /// Wakes the running Auto-fix watcher; `None` until
     /// [`App::start_autofix_watcher`] runs (spec SESSIONMENU D5).
     pub autofix_wake: Option<Arc<tokio::sync::Notify>>,
+    /// Set while the running Auto-fix watcher is polling; `None` until
+    /// [`App::start_autofix_watcher`] runs. "Check now" does not wake a
+    /// watcher that is already scanning.
+    pub autofix_polling: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Latest Auto-fix status line per bound session, e.g.
     /// `PR #67 auto-fix: CI failed (attempt 2/3)` (FR-22).
     pub autofix_status: HashMap<String, String>,

@@ -68,6 +68,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use codemason_storage::{DedupScope, SessionRequest, Storage};
@@ -1121,6 +1122,7 @@ pub struct AutofixWatcher {
     max_attempts: u32,
     poll: Duration,
     wake: Arc<Notify>,
+    polling: Arc<AtomicBool>,
     started_at: String,
 }
 
@@ -1156,6 +1158,7 @@ impl AutofixWatcher {
             max_attempts: config.max_attempts(),
             poll: Duration::from_secs(config.poll_secs()),
             wake: Arc::new(Notify::new()),
+            polling: Arc::new(AtomicBool::new(false)),
             started_at: chrono::Utc::now().to_rfc3339(),
         }
     }
@@ -1165,6 +1168,18 @@ impl AutofixWatcher {
     #[must_use]
     pub fn wake_handle(&self) -> Arc<Notify> {
         Arc::clone(&self.wake)
+    }
+
+    /// A flag that is set while [`AutofixWatcher::tick`] runs.
+    ///
+    /// A wake sent during a tick is not lost: [`Notify`] keeps it as a permit,
+    /// and the loop's next wait returns at once for another full round of
+    /// forge calls. That is right when the watch list may have changed since
+    /// the tick read it (`/autofix on`), and wasted when the caller only wants
+    /// a scan to happen now ("Check now"): the tick in progress is that scan.
+    #[must_use]
+    pub fn polling_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.polling)
     }
 
     /// Starts polling every interval, and whenever the wake handle is
@@ -1188,6 +1203,14 @@ impl AutofixWatcher {
     ///
     /// The events published, in order (for tests and logging).
     pub async fn tick(&self) -> Vec<Event> {
+        self.polling.store(true, Ordering::SeqCst);
+        let published = self.poll_all().await;
+        self.polling.store(false, Ordering::SeqCst);
+        published
+    }
+
+    /// The body of [`AutofixWatcher::tick`].
+    async fn poll_all(&self) -> Vec<Event> {
         let bindings = match self.storage.autofix_watch_list() {
             Ok(bindings) => bindings,
             Err(e) => {

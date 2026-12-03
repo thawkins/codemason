@@ -1347,6 +1347,41 @@ async fn test_autofix_watcher_github_ready_waits_for_a_changes_requested_review(
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_polling_flag_covers_the_tick() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = Arc::new(github_watcher(&storage, &server));
+    GithubPoll::default().mount(&server).await;
+    // Slow the first call down so the tick is observably in progress.
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "number": 7, "state": "closed", "title": "Fix",
+                    "merged_at": null, "html_url": "https://github.com/acme/app/pull/7",
+                    "head": { "ref": "fix", "sha": SHA_A } }))
+                .set_delay(std::time::Duration::from_millis(300)),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let polling = watcher.polling_handle();
+    assert!(!polling.load(std::sync::atomic::Ordering::SeqCst));
+    let ticking = Arc::clone(&watcher);
+    let tick = tokio::spawn(async move { ticking.tick().await });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        polling.load(std::sync::atomic::Ordering::SeqCst),
+        "set while the tick runs"
+    );
+    tick.await.expect("tick");
+    assert!(
+        !polling.load(std::sync::atomic::Ordering::SeqCst),
+        "cleared when it ends"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_github_approval_body_is_not_work_to_do() {
     let server = MockServer::start().await;
     let storage = storage_with_binding("github", "acme/app");
