@@ -360,3 +360,98 @@ async fn test_autofix_triggers_in_one_tick_start_one_turn() {
         "the second trigger is queued, not started alongside the first"
     );
 }
+
+/// The watcher heartbeat [`codemason_agent::autofix::HEARTBEAT_KEY`] holds,
+/// which every tick rewrites: its `last_tick_at` is what proves a tick ran.
+fn heartbeat(app: &App) -> Option<String> {
+    let json = app
+        .storage
+        .get_setting(codemason_agent::autofix::HEARTBEAT_KEY)
+        .expect("read the heartbeat")?;
+    let beat: serde_json::Value = serde_json::from_str(&json).expect("parse the heartbeat");
+    beat.get("last_tick_at")
+        .and_then(|at| at.as_str())
+        .map(str::to_string)
+}
+
+/// Waits for the watcher to store a heartbeat whose `last_tick_at` is not
+/// `before`, and returns it.
+async fn next_heartbeat(app: &App, before: Option<&str>) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let beat = heartbeat(app);
+        if beat.as_deref() != before && beat.is_some() {
+            return beat.expect("a heartbeat");
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the watcher did not poll; heartbeat stayed {before:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn test_autofix_check_now_starts_a_watcher_and_scans_once() {
+    // The Auto-fix panel's **Check now** asks the watcher to poll at once
+    // instead of at its next scheduled tick, and one click must cost one round
+    // of forge calls. A watcher that has to be started is the case that gets
+    // this wrong: `AutofixWatcher::spawn` runs `tick()` before its first wait,
+    // so notifying it as well leaves a permit that the loop's next wait
+    // consumes immediately - two full polls for one click.
+    let (mut app, _id) = app_with_session().await;
+    assert!(
+        app.autofix_wake.is_none(),
+        "a fresh app has no watcher until one is asked for"
+    );
+    let stale = heartbeat(&app);
+    assert!(
+        app.check_autofix_now(),
+        "asking for a scan starts the watcher that performs it"
+    );
+    let wake = app
+        .autofix_wake
+        .as_ref()
+        .expect("the watcher's wake handle")
+        .clone();
+    // No permit is left behind: were one stored, this await would complete at
+    // once and the loop would tick a second time straight after its first.
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(250), wake.notified())
+            .await
+            .is_err(),
+        "starting the watcher must not queue a second scan behind its own first poll"
+    );
+    // That first poll really ran: every tick stores the heartbeat.
+    let first = next_heartbeat(&app, stale.as_deref()).await;
+
+    // A watcher that is already running is notified, so its loop leaves the
+    // wait and polls again - the click after the first one still works.
+    assert!(
+        app.check_autofix_now(),
+        "the running watcher is asked for the scan"
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&wake, app.autofix_wake.as_ref().expect("handle")),
+        "the scan is asked of the running watcher, not a second one"
+    );
+    let second = next_heartbeat(&app, Some(&first)).await;
+    assert_ne!(first, second, "the wake made the running watcher poll");
+}
+
+#[test]
+fn test_autofix_check_now_reports_when_no_watcher_can_run() {
+    // Outside a tokio runtime no watcher can be spawned, so the request must
+    // report that it did not happen rather than claim a scan that never ran:
+    // the panel says so in the status line instead of staying silent.
+    let mut app = support::make_app();
+    assert!(app.autofix_wake.is_none(), "there is no watcher to wake");
+    assert!(
+        !app.check_autofix_now(),
+        "a scan that cannot run is reported as not asked for"
+    );
+    assert!(
+        app.autofix_wake.is_none(),
+        "a refused scan starts no watcher either"
+    );
+}

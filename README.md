@@ -224,9 +224,11 @@ per-project state lives in `.codemason/`. Start with
   project its session belongs to and headed by that project's name and count,
   with each request's mode, repository, branch, last wake-up and attempt
   counts - a click opens the request in the browser - plus the watcher's own
-  state and any poll problems), agents and teams. Each left-column tab title
-  carries what its pane holds, in parentheses: `Context (42%)` (the share of
-  the context window the last request used), `Auto-fix (2)` (the requests
+  state, any poll problems, and under the last-poll strip a **Check now**
+  button that scans every request the watcher would poll at once instead of
+  waiting for its next scheduled poll), agents and teams. Each left-column tab
+  title carries what its pane holds, in parentheses: `Context (42%)` (the share
+  of the context window the last request used), `Auto-fix (2)` (the requests
   Auto-fix watches), `Tasks (4)` and `Memory (12)` (the items in each pane),
   and `Sessions (7)` as before; the Log and Profile tabs are named only. The
   window opens maximized the first time, then remembers its size, position
