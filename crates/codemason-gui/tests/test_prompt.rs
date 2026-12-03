@@ -125,6 +125,41 @@ fn test_prompt_typed_text_lands_in_app_buffer_once() {
 }
 
 #[test]
+fn test_prompt_click_moves_the_caret_to_the_click() {
+    let (_rt, mut harness) = rig(|app| {
+        app.session.input = "hello world".to_string();
+        app.session.input_cursor = 11;
+    });
+    focus_prompt(&mut harness);
+    assert_eq!(
+        harness.state().app().session.input_cursor,
+        11,
+        "the prompt starts with the caret at the end"
+    );
+
+    // A click at the field's left edge puts the caret before the first
+    // character. egui moves its own caret on a pointer press, so the App's
+    // must follow it: a click is not a keyboard event.
+    let pos = prompt(&harness).rect().left_center();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    harness.run();
+
+    assert_eq!(
+        harness.state().app().session.input_cursor,
+        0,
+        "the caret follows the click"
+    );
+    assert_eq!(harness.state().app().session.input, "hello world");
+}
+
+#[test]
 fn test_prompt_shows_keys_typed_while_unfocused() {
     let (_rt, mut harness) = rig(|_| {});
 
