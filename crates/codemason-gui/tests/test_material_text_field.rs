@@ -1,11 +1,12 @@
 //! Tests for `codemason_gui::material::text_field`: the field's height,
-//! typing into it, its accessible name, and when the label floats.
+//! typing into it, its accessible name, when the label floats, and where a
+//! click on a value the caller edits lands.
 
 #[path = "support_material.rs"]
 mod support_material;
 
 use codemason_gui::material::text_field::{
-    HEIGHT, label_floats, outlined_text_field, outlined_value,
+    HEIGHT, ValuePress, label_floats, outlined_editable_value, outlined_text_field, outlined_value,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -243,5 +244,160 @@ fn test_material_text_field_outlined_value_draws_a_caret_short_of_the_end() {
     assert!(
         at_home < at_end,
         "Home puts the caret before the end of the text: {at_home} vs {at_end}"
+    );
+}
+
+/// A press on an editable value reports the character it hit.
+///
+/// The field draws text another component edits, so it holds no caret of its
+/// own: it records where it was drawn and [`value_presses`] reports the
+/// character each press landed on, which the caller uses to move the caret it
+/// owns. Before this the field took no clicks at all (`Sense::hover`), so
+/// clicking a name in the `New session` dialog left the caret where it was and
+/// only the arrow keys could move it.
+///
+/// The report is read from the frame's events before the keys are routed, so a
+/// press and the typing beside it in one frame are resolved in the order they
+/// happened rather than the press arriving last.
+#[test]
+fn test_material_text_field_editable_value_reports_the_clicked_character() {
+    use codemason_gui::material::text_field::{begin_value_frame, value_presses};
+
+    /// What one harness records: the field's rect, and the press it resolved.
+    #[derive(Default)]
+    struct Drawn {
+        rect: Option<egui::Rect>,
+        press: Option<ValuePress>,
+        /// Whether a frame carrying a press has been recorded yet, so "the
+        /// press hit no field" is distinguishable from "no press seen".
+        saw_press: bool,
+    }
+
+    let palette = support_material::palette();
+    // The value is drawn from the field's left padding; the hits below are
+    // positions across the field, from its left edge (0) to just inside its
+    // right (1).
+    let press = |across: Option<f32>, same_frame_release: bool| -> Option<ValuePress> {
+        let mut harness = support_material::builder()
+            .with_size(egui::vec2(400.0, 120.0))
+            .build_ui_state(
+                move |ui, drawn: &mut Drawn| {
+                    // The geometry is read before the field draws, as
+                    // `dialogs::prepare` does.
+                    let pressed = ui.ctx().input(|input| {
+                        input.events.iter().any(|event| {
+                            matches!(
+                                event,
+                                egui::Event::PointerButton {
+                                    button: egui::PointerButton::Primary,
+                                    pressed: true,
+                                    ..
+                                }
+                            )
+                        })
+                    });
+                    if pressed {
+                        // A frame that carries a press records what it resolved
+                        // to, including "no field", so a click that missed is
+                        // distinguishable from a frame with no click at all.
+                        drawn.press = value_presses(ui.ctx()).into_iter().next();
+                        drawn.saw_press = true;
+                    }
+                    // Each frame's draw replaces the record for the next one.
+                    begin_value_frame(ui.ctx());
+                    let response = outlined_editable_value(
+                        ui,
+                        &palette,
+                        "Session name",
+                        "abcdef",
+                        true,
+                        None,
+                        false,
+                        None,
+                    );
+                    drawn.rect = Some(response.rect);
+                },
+                Drawn::default(),
+            );
+        // The field has to be drawn once before its box is known.
+        harness.run();
+        let rect = harness.state().rect.expect("the field is drawn");
+        assert!(
+            !harness.state().saw_press,
+            "the settling frame carries no press, so nothing is recorded yet"
+        );
+        if let Some(across) = across {
+            let pos = egui::pos2(rect.width().mul_add(across, rect.left()), rect.center().y);
+            if same_frame_release {
+                // The press and the release in one frame: egui decides the
+                // click only on the release event, but the press is still a
+                // press.
+                for pressed in [true, false] {
+                    harness.event(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::default(),
+                    });
+                }
+                harness.step();
+            } else {
+                for pressed in [true, false] {
+                    harness.event(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::default(),
+                    });
+                    harness.step();
+                }
+            }
+            assert!(harness.state().saw_press, "the click frame carried a press");
+        }
+        harness.state().press.clone()
+    };
+
+    // The field's own left padding, before the first glyph.
+    let left = press(Some(0.02), false).expect("a press on the field reports where it landed");
+    assert_eq!(
+        left.label, "Session name",
+        "the press names the field it hit"
+    );
+    assert_eq!(left.index, 0, "a press in the left padding starts the text");
+
+    // Past the last glyph: the value's character count, never past it.
+    let right = press(Some(0.98), false).expect("a press on the field reports where it landed");
+    assert_eq!(right.index, 6, "a press past the text ends it");
+
+    // Inside the text the hit is strictly between the two ends, and moves
+    // right with the pointer.
+    let first = press(Some(0.10), false).expect("a press on the text reports where it landed");
+    let second = press(Some(0.20), false).expect("a press on the text reports where it landed");
+    assert!(
+        first.index < second.index,
+        "a click further right lands further in: {} vs {}",
+        first.index,
+        second.index
+    );
+    assert!(
+        (1..6).contains(&first.index),
+        "a click in the middle of the text lands inside it: {}",
+        first.index
+    );
+
+    // A press and its release delivered in one frame still report the hit:
+    // egui clears its "button down on" flag on the release, so a field that
+    // asked only for a held button missed the click entirely.
+    let together = press(Some(0.10), true).expect("a press and release in one frame still reports");
+    assert_eq!(
+        together.index, first.index,
+        "the same character is hit whether or not the release shares the frame"
+    );
+
+    // A press that missed the field reports nothing, so the caller leaves the
+    // caret it owns alone.
+    assert!(
+        press(None, false).is_none(),
+        "a press with no pointer on the field moves no caret"
     );
 }

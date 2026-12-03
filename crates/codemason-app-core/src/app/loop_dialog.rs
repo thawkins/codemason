@@ -210,6 +210,26 @@ impl LoopSetupState {
             LoopSetupField::Agent | LoopSetupField::Checkpoints => None,
         }
     }
+
+    /// Make `field` the active field and put its caret where a click on it
+    /// landed, in characters from the start of its text.
+    ///
+    /// The fields are key-driven, so a click reaches app-core as "the caret
+    /// goes here" rather than as an editor of its own. A field that holds no
+    /// text (the agent picker, the checkpoints toggle) is only made active.
+    ///
+    /// # Arguments
+    ///
+    /// * `field` - the field that was clicked.
+    /// * `index` - the character the click landed on, when the field holds
+    ///   text.
+    pub fn focus_at(&mut self, field: LoopSetupField, index: usize) {
+        self.active_field = field;
+        if let Some(target) = self.field_mut(field) {
+            target.set_cursor(index);
+            target.clear_selection();
+        }
+    }
 }
 
 /// Split a comma-separated free-text field into trimmed, de-duplicated

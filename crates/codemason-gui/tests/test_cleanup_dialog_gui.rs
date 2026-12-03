@@ -140,9 +140,16 @@ fn test_cleanup_dialog_draws_each_kind_under_its_heading() {
     for label in ["app / done", "alpha-team", "swarm-20250101-120000"] {
         harness.get_by_label(label);
     }
-    // The second line of a row is the folder it names.
+    // The second line of a row is the folder it names, rendered the way the
+    // host renders a path: a Windows host spells the separator `\`, so the
+    // expectation is built through the same `PathBuf` rather than written out.
+    let expected = team_entry("alpha-team").path.display().to_string();
     let node = harness.get_by_label("alpha-team").accesskit_node();
-    assert_eq!(node.description().as_deref(), Some("/tmp/teams/alpha-team"));
+    assert_eq!(node.description().as_deref(), Some(expected.as_str()));
+    assert!(
+        expected.contains("teams"),
+        "the second line is the folder's path, not only its name: {expected}"
+    );
 }
 
 #[test]

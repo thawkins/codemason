@@ -92,6 +92,8 @@ mod test_activity_rows;
 mod test_app_id;
 #[path = "test_autofix_panel_gui.rs"]
 mod test_autofix_panel_gui;
+#[path = "test_autofix_row.rs"]
+mod test_autofix_row;
 #[path = "test_bridge.rs"]
 mod test_bridge;
 #[path = "test_cleanup_dialog_gui.rs"]
@@ -333,6 +335,8 @@ mod test_sessions_sidebar_gui;
 mod test_setup_selector_scroll_gui;
 #[path = "test_slash_commands_gui.rs"]
 mod test_slash_commands_gui;
+#[path = "test_spec_menu_gui.rs"]
+mod test_spec_menu_gui;
 #[path = "test_swarm_gui.rs"]
 mod test_swarm_gui;
 #[path = "test_tasks_panel_gui.rs"]

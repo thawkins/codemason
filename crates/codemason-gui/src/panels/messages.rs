@@ -329,6 +329,9 @@ impl Entry {
                     TranscriptBlock::Markdown(_)
                     | TranscriptBlock::Plain(_)
                     | TranscriptBlock::Image { .. } => lines * rows.label,
+                    // One collapsed row; the view keeps the height it measures
+                    // once the row is opened.
+                    TranscriptBlock::Autofix { .. } => rows.label,
                     TranscriptBlock::QuestionSettled { question, .. } => {
                         settled_card_height(question, rows)
                     }
@@ -1536,6 +1539,7 @@ fn draw_blocks(
             TranscriptBlock::Markdown(_)
             | TranscriptBlock::Code { .. }
             | TranscriptBlock::Plain(_)
+            | TranscriptBlock::Autofix { .. }
             | TranscriptBlock::Notice(_)
             | TranscriptBlock::Tool { .. }
             | TranscriptBlock::Image { .. }
@@ -1590,6 +1594,9 @@ fn draw_blocks(
             }
             TranscriptBlock::Plain(text) => {
                 ui.add(egui::Label::new(egui::RichText::new(text).color(palette.text)).wrap());
+            }
+            TranscriptBlock::Autofix { headline, details } => {
+                autofix_ui(ui, id, headline, details, palette);
             }
             TranscriptBlock::Notice(lines) => {
                 let job = styled_to_layout_job(lines, palette, ui.available_width(), bold);
@@ -2136,6 +2143,78 @@ fn more_control(ui: &mut egui::Ui, id: egui::Id, palette: &Palette) -> bool {
     .inner
 }
 
+/// An Auto-fix wake-up: one row - the prompt's first line, cut at the row's
+/// edge, with a disclosure chevron at its end - that opens to the rest of the
+/// prompt as plain wrapped text.
+///
+/// The row is click-only and keeps its open flag under `id` through
+/// [`row_open`]/[`set_row_open`], so [`collapse_all`] closes it like every other
+/// disclosure. It starts collapsed: wake-ups arrive repeatedly and the
+/// transcript has to stay scannable.
+///
+/// The accessible name is the whole headline even when the drawn text is
+/// truncated, so assistive technology reads the wake-up in full.
+fn autofix_ui(ui: &mut egui::Ui, id: egui::Id, headline: &str, details: &str, palette: &Palette) {
+    let mut open = row_open(ui, id, false);
+    let icon_size = egui::TextStyle::Body.resolve(ui.style()).size;
+    let chevron = icon_label(
+        ui.ctx(),
+        if open {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        },
+        icon_size,
+        palette.muted,
+    );
+    let chevron = egui::WidgetText::from(chevron).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    let width = ui.available_width();
+    let text_width = (width - chevron.size().x - space::XS).max(0.0);
+    let galley = egui::WidgetText::from(egui::RichText::new(headline).color(palette.text))
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            text_width,
+            egui::TextStyle::Body,
+        );
+    let row = ui.text_style_height(&egui::TextStyle::Body);
+    let height = row.max(galley.size().y).max(chevron.size().y);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::CLICK);
+    if ui.is_rect_visible(rect) {
+        ui.painter().galley(
+            pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
+            galley,
+            palette.text,
+        );
+        ui.painter().galley(
+            pos2(
+                rect.right() - chevron.size().x,
+                rect.center().y - chevron.size().y / 2.0,
+            ),
+            chevron,
+            palette.muted,
+        );
+    }
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, headline));
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_expanded(open));
+    if response.clicked() {
+        open = !open;
+        set_row_open(ui, id, Some(open));
+        // The row's own open flag changed under it, so the text below it is
+        // drawn now rather than on the next frame.
+        ui.ctx().request_repaint();
+    }
+    if open {
+        ui.add(egui::Label::new(egui::RichText::new(details).color(palette.text)).wrap());
+    }
+}
+
 /// An activity row: its summary, a spinner while a call runs and the
 /// failure count in the error colour; opened, every folded block.
 fn activity_ui(
@@ -2203,6 +2282,7 @@ fn activity_ui(
                     TranscriptBlock::Markdown(_)
                     | TranscriptBlock::Code { .. }
                     | TranscriptBlock::Plain(_)
+                    | TranscriptBlock::Autofix { .. }
                     | TranscriptBlock::Notice(_)
                     | TranscriptBlock::Image { .. }
                     | TranscriptBlock::Activity(_)
@@ -2230,6 +2310,7 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
                     TranscriptBlock::Markdown(_)
                     | TranscriptBlock::Code { .. }
                     | TranscriptBlock::Plain(_)
+                    | TranscriptBlock::Autofix { .. }
                     | TranscriptBlock::Notice(_)
                     | TranscriptBlock::Tool { .. }
                     | TranscriptBlock::Thinking(_)
@@ -2242,6 +2323,7 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
             TranscriptBlock::Markdown(_)
             | TranscriptBlock::Code { .. }
             | TranscriptBlock::Plain(_)
+            | TranscriptBlock::Autofix { .. }
             | TranscriptBlock::Notice(_)
             | TranscriptBlock::Tool { .. }
             | TranscriptBlock::Thinking(_)
@@ -2293,6 +2375,7 @@ fn thinking_only(group: &ActivityGroup) -> Option<Vec<&[StyledLine]>> {
             TranscriptBlock::Markdown(_)
             | TranscriptBlock::Code { .. }
             | TranscriptBlock::Plain(_)
+            | TranscriptBlock::Autofix { .. }
             | TranscriptBlock::Notice(_)
             | TranscriptBlock::Tool { .. }
             | TranscriptBlock::Image { .. }

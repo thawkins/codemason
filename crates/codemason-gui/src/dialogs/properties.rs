@@ -12,9 +12,12 @@
 //! The dialog is drawn in a Material dialog: each field is an outlined field
 //! showing the copy as the App holds it, the focused one drawn focused (as
 //! the TUI marks it with `> `), and an open choice list is a Material list
-//! with its highlight. Clicking an entry of an open list moves its highlight
-//! and sends Enter, so app-core picks it (a disabled entry is greyed out and
-//! does nothing). Save sends Enter and Cancel sends Esc.
+//! with its highlight. Clicking the description moves the keyboard and its
+//! caret to the character the click landed on; the two choice fields are not
+//! typed into, so a click on one does nothing. Clicking an entry of an open
+//! list moves its highlight and sends Enter, so app-core picks it (a disabled
+//! entry is greyed out and does nothing). Save sends Enter and Cancel sends
+//! Esc.
 //!
 //! Typed text the router cannot pair with a key (AltGr and Option
 //! characters, dead keys, IME commits) is forwarded as its characters
@@ -32,7 +35,7 @@ use codemason_app_core::project_properties::{Choice, Field};
 
 use super::{material_actions, material_hint, material_modal, plain, send_key};
 use crate::material::list::list_item;
-use crate::material::text_field::{ValueCursor, outlined_value};
+use crate::material::text_field::{ValueCursor, outlined_editable_value, outlined_value};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -147,21 +150,39 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 ),
             ] {
                 // Only the description is typed into; the two choice fields
-                // hold no caret of their own, so they draw none.
-                let cursor = (field == Field::Description).then_some(ValueCursor {
+                // hold no caret of their own, so they draw none and take no
+                // click.
+                let typed = field == Field::Description;
+                let cursor = typed.then_some(ValueCursor {
                     cursor: dialog.caret,
                     selection: None,
                 });
-                outlined_value(
-                    ui,
-                    &palette,
-                    label,
-                    value,
-                    dialog.focus == field,
-                    None,
-                    false,
-                    cursor,
-                );
+                if typed {
+                    // A click on the description moves its caret before this
+                    // frame's keys are routed (`dialogs::prepare`); the field
+                    // draws the caret the App holds.
+                    outlined_editable_value(
+                        ui,
+                        &palette,
+                        label,
+                        value,
+                        dialog.focus == field,
+                        None,
+                        false,
+                        cursor,
+                    );
+                } else {
+                    outlined_value(
+                        ui,
+                        &palette,
+                        label,
+                        value,
+                        dialog.focus == field,
+                        None,
+                        false,
+                        cursor,
+                    );
+                }
                 ui.add_space(space::LG);
             }
             if let (Some(cursor), Some((choices, _))) = (dialog.list, dialog.focused_choices()) {

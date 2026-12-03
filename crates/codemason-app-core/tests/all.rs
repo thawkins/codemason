@@ -131,6 +131,8 @@ mod test_app_send_sync;
 mod test_audit_followup_input;
 #[path = "test_autofix.rs"]
 mod test_autofix;
+#[path = "test_autofix_block.rs"]
+mod test_autofix_block;
 #[path = "test_autofix_panel.rs"]
 mod test_autofix_panel;
 #[path = "test_automation_command.rs"]
@@ -587,6 +589,8 @@ mod test_slash_teams_deep;
 mod test_slash_tools;
 #[path = "test_spec_jtbd.rs"]
 mod test_spec_jtbd;
+#[path = "test_spec_menu.rs"]
+mod test_spec_menu;
 #[path = "test_startup_services.rs"]
 mod test_startup_services;
 #[path = "test_startup_session.rs"]

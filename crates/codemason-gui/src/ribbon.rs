@@ -282,6 +282,29 @@ pub const TABS: &[RibbonTab] = &[
         }],
     },
     RibbonTab {
+        label: "Spec",
+        groups: &[RibbonGroup {
+            label: "Specification",
+            items: &[
+                RibbonItem {
+                    label: "Create",
+                    icon: Icon::Add,
+                    action: RibbonAction::Menu(MenuAction::SpecCreate),
+                },
+                RibbonItem {
+                    label: "List",
+                    icon: Icon::Tasks,
+                    action: RibbonAction::Menu(MenuAction::SpecList),
+                },
+                RibbonItem {
+                    label: "Implement",
+                    icon: Icon::Resume,
+                    action: RibbonAction::Menu(MenuAction::SpecImplement),
+                },
+            ],
+        }],
+    },
+    RibbonTab {
         label: "Help",
         groups: &[RibbonGroup {
             label: "Help",
