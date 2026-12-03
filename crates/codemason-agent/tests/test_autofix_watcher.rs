@@ -1347,6 +1347,27 @@ async fn test_autofix_watcher_github_ready_waits_for_a_changes_requested_review(
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_github_approval_body_is_not_work_to_do() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    // An approval that says "LGTM" is a verdict, not a request: it must not
+    // wake the session, and so must not hold the ready notice back for this
+    // commit (a wake-up on a commit suppresses its ready notice for good).
+    GithubPoll::default().mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7/reviews"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "id": 900, "state": "APPROVED", "user": { "login": "alice" }, "body": "LGTM" }
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_github_conversation_comment_does_not_block_ready() {
     let server = MockServer::start().await;
     let storage = storage_with_binding("github", "acme/app");

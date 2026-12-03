@@ -823,7 +823,12 @@ async fn github_snapshot(
         // body (GitHub lets a reviewer pick "Request changes" and leave the
         // box blank), so it names its state instead of quoting nothing.
         let changes_requested = r["state"] == "CHANGES_REQUESTED";
-        if author == me || (body.is_empty() && !changes_requested) {
+        // An approval's body ("LGTM") is a verdict, not a request. Waking the
+        // session for it would spend an attempt on nothing and, because a
+        // commit the session was woken about is never reported ready, would
+        // hide the ready notice for exactly the commit that was approved.
+        let approved = r["state"] == "APPROVED";
+        if author == me || approved || (body.is_empty() && !changes_requested) {
             continue;
         }
         let Some(id) = r["id"].as_u64() else {
