@@ -420,6 +420,44 @@ fn test_autofix_panel_header_is_three_named_strips_that_fit_the_pane() {
 }
 
 #[test]
+fn test_autofix_panel_check_now_is_withheld_when_no_request_can_be_polled() {
+    // The watcher reads `autofix_watch_list`, which skips a paused, archived,
+    // merged or closed binding. A pane holding only those would offer a scan
+    // that polls nothing and then report it as done, so the button follows
+    // what can be polled, not what is listed; the counts strip still describes
+    // the rows there are.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let alpha = checkout("paused-check-now");
+    bind_all(
+        &app.storage,
+        &[(
+            "s-paused-scan".to_string(),
+            alpha,
+            request("s-paused-scan", "acme/app", 9),
+        )],
+    );
+    app.storage
+        .set_autofix_paused("s-paused-scan", true)
+        .expect("pause the request");
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    // The paused request is listed, and its count strip is drawn...
+    rig.harness.get_by_label_contains("PR #9 - Fix 9");
+    rig.harness.get_by_label("Requests");
+    // ...but there is nothing for a scan to poll.
+    assert!(
+        rig.harness.query_by_label(CHECK_NOW).is_none(),
+        "a scan is withheld while every listed request is skipped by the watcher"
+    );
+}
+
+#[test]
 fn test_autofix_panel_check_now_sits_under_the_last_poll_and_scans_on_click() {
     // **Check now** polls the watched requests at once instead of waiting for
     // the watcher's next scheduled tick. It sits directly under the last-poll

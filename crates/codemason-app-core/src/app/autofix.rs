@@ -435,8 +435,14 @@ impl App {
     /// The poll runs on the watcher's own task through the same wake handle
     /// `/autofix on` uses, so what it publishes and the heartbeat it stores
     /// are exactly what a scheduled poll produces: one code path, and no
-    /// second set of forge credentials or attempt counting. A watcher that
-    /// has not started yet is started first, and its loop polls immediately.
+    /// second set of forge credentials or attempt counting.
+    ///
+    /// A watcher that has not started yet is started first. Its loop runs
+    /// `tick()` before it first waits, so it already scans what this call asks
+    /// for, and it is deliberately *not* notified: `Notify::notify_one` stores
+    /// a permit when nobody is parked, which the loop's next wait consumes at
+    /// once - two full rounds of forge calls for one click. Only an existing
+    /// watcher, already parked in its wait, is notified.
     ///
     /// # Returns
     ///
@@ -444,11 +450,11 @@ impl App {
     /// here (there is no async runtime), so the caller can say why nothing
     /// happened rather than reporting a scan that never ran.
     pub fn check_autofix_now(&mut self) -> bool {
-        if self.autofix_wake.is_none() {
+        let Some(wake) = self.autofix_wake.as_ref() else {
+            // None was running: the watcher this starts ticks before it first
+            // waits, and a notify here would buy it a second scan at once.
             self.start_autofix_watcher();
-        }
-        let Some(wake) = &self.autofix_wake else {
-            return false;
+            return self.autofix_wake.is_some();
         };
         wake.notify_one();
         true

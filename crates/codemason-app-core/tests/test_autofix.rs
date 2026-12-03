@@ -361,19 +361,50 @@ async fn test_autofix_triggers_in_one_tick_start_one_turn() {
     );
 }
 
+/// The watcher heartbeat [`codemason_agent::autofix::HEARTBEAT_KEY`] holds,
+/// which every tick rewrites: its `last_tick_at` is what proves a tick ran.
+fn heartbeat(app: &App) -> Option<String> {
+    let json = app
+        .storage
+        .get_setting(codemason_agent::autofix::HEARTBEAT_KEY)
+        .expect("read the heartbeat")?;
+    let beat: serde_json::Value = serde_json::from_str(&json).expect("parse the heartbeat");
+    beat.get("last_tick_at")
+        .and_then(|at| at.as_str())
+        .map(str::to_string)
+}
+
+/// Waits for the watcher to store a heartbeat whose `last_tick_at` is not
+/// `before`, and returns it.
+async fn next_heartbeat(app: &App, before: Option<&str>) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let beat = heartbeat(app);
+        if beat.as_deref() != before && beat.is_some() {
+            return beat.expect("a heartbeat");
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the watcher did not poll; heartbeat stayed {before:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test]
-async fn test_autofix_check_now_starts_a_watcher_and_wakes_it() {
-    // The Auto-fix panel's **Check now** asks the running watcher to poll at
-    // once instead of at its next scheduled tick. The request is carried by the
-    // watcher's own wake handle, so this asserts the two things the button's
-    // behaviour rests on: a watcher starts when none has, and the wake it hands
-    // out is notified, which is what makes the spawned loop's `select!` leave
-    // its sleep and tick.
+async fn test_autofix_check_now_starts_a_watcher_and_scans_once() {
+    // The Auto-fix panel's **Check now** asks the watcher to poll at once
+    // instead of at its next scheduled tick, and one click must cost one round
+    // of forge calls. A watcher that has to be started is the case that gets
+    // this wrong: `AutofixWatcher::spawn` runs `tick()` before its first wait,
+    // so notifying it as well leaves a permit that the loop's next wait
+    // consumes immediately - two full polls for one click.
     let (mut app, _id) = app_with_session().await;
     assert!(
         app.autofix_wake.is_none(),
         "a fresh app has no watcher until one is asked for"
     );
+    let stale = heartbeat(&app);
     assert!(
         app.check_autofix_now(),
         "asking for a scan starts the watcher that performs it"
@@ -383,18 +414,29 @@ async fn test_autofix_check_now_starts_a_watcher_and_wakes_it() {
         .as_ref()
         .expect("the watcher's wake handle")
         .clone();
-    // A second request reuses the running watcher; it does not start a second
-    // one (a second watcher would poll and count every request twice).
-    assert!(app.check_autofix_now(), "the running watcher is reused");
+    // No permit is left behind: were one stored, this await would complete at
+    // once and the loop would tick a second time straight after its first.
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(250), wake.notified())
+            .await
+            .is_err(),
+        "starting the watcher must not queue a second scan behind its own first poll"
+    );
+    // That first poll really ran: every tick stores the heartbeat.
+    let first = next_heartbeat(&app, stale.as_deref()).await;
+
+    // A watcher that is already running is notified, so its loop leaves the
+    // wait and polls again - the click after the first one still works.
+    assert!(
+        app.check_autofix_now(),
+        "the running watcher is asked for the scan"
+    );
     assert!(
         std::sync::Arc::ptr_eq(&wake, app.autofix_wake.as_ref().expect("handle")),
-        "the scan is asked of the running watcher"
+        "the scan is asked of the running watcher, not a second one"
     );
-    // `notify_one` leaves one permit when nobody is waiting, so the loop's next
-    // `notified()` completes at once rather than sleeping out the interval.
-    tokio::time::timeout(std::time::Duration::from_secs(5), wake.notified())
-        .await
-        .expect("the wake asks for a poll now");
+    let second = next_heartbeat(&app, Some(&first)).await;
+    assert_ne!(first, second, "the wake made the running watcher poll");
 }
 
 #[test]

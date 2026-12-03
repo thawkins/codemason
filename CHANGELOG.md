@@ -11,11 +11,13 @@
   `/autofix on` uses and runs on the watcher's own task, so it publishes the
   same triggers and stores the same heartbeat a scheduled poll would, without
   holding the frame while the forge APIs are queried; a watcher that has not
-  started yet is started first, and an app with no async runtime reports that
-  nothing was checked rather than claiming a scan. The button is drawn only
-  once a request is watched, because a scan of an empty list would report the
-  same numbers back and the pane's empty state already says there is nothing to
-  poll.
+  started yet is started first and polls once, and an app with no async runtime
+  reports that nothing was checked rather than claiming a scan. The button is
+  drawn only once the watcher has a request it would actually poll - a paused,
+  archived, merged or closed binding is skipped by the watcher, so a pane
+  holding only those offers no scan, and the row-based `Requests` strip still
+  describes every row listed. The status line names the scan, or says why none
+  ran.
 - Added: every way of asking codemason to quit now asks first. `/quit`, `/exit`,
   `File > Quit`, `Ctrl+D` after `Ctrl+C` and the window's close button (including
   `Cmd+Q`) all arm one Material confirmation dialog, `Quit codemason?`, with

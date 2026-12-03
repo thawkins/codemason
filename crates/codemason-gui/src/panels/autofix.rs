@@ -211,12 +211,15 @@ fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         &last_poll(watcher),
         rgb(palette.m3.on_surface),
     );
-    let checkable = !view.rows.is_empty();
-    let asked = checkable && small_button(ui, palette, CHECK_NOW, None).clicked();
+    // The scan is offered only once a request can actually be polled: the
+    // watcher reads `autofix_watch_list`, which skips a paused, archived,
+    // merged or closed binding, so a pane holding only those would offer a
+    // scan that polls nothing and then report it as done.
+    let asked = view.watched_count > 0 && small_button(ui, palette, CHECK_NOW, None).clicked();
     // The count strip only says something once there is a request to count:
     // with nothing watched the body's own empty state already says so, and
     // two lines stating the same fact on a near-blank pane is one too many.
-    if checkable {
+    if !view.rows.is_empty() {
         let counts = view.counts();
         strip(
             ui,
