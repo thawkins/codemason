@@ -64,7 +64,14 @@ fn test_ribbon_commands_are_ones_the_window_has() {
             RibbonAction::Menu(MenuAction::Command(command)) => {
                 let _ = command;
             }
-            RibbonAction::Menu(MenuAction::Key(_) | MenuAction::About | MenuAction::Swarm)
+            RibbonAction::Menu(
+                MenuAction::Key(_)
+                | MenuAction::About
+                | MenuAction::Swarm
+                | MenuAction::SpecCreate
+                | MenuAction::SpecList
+                | MenuAction::SpecImplement,
+            )
             | RibbonAction::Files(_) => {}
         }
     }

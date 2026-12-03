@@ -263,7 +263,8 @@ per-project state lives in `.codemason/`. Start with
   diff's **Open diff** button shows the message's diffs in a modal overlay with
   the pane's own view. The prompt field sits on the dock's bottom edge and grows
   upwards only, so a long prompt or a row of attachment thumbnails moves its top
-  rather than pushing the transcript down; at its left end, beside the button
+  rather than pushing the transcript down, and a click places the caret where it
+  landed instead of at the end it started from; at its left end, beside the button
   that collapses every expanded block, a down-arrow **Scroll to the bottom of
   the transcript** button brings the transcript back to its newest line.
   `Ctrl+P` opens a command palette over
@@ -277,7 +278,14 @@ per-project state lives in `.codemason/`. Start with
   than typing a `/command` line, so it acts at once even mid-turn; the
   commands that need more than a click ask for it - **Insert > Template**
   picks one of your prompt templates and its arguments, **Agent > Swarm**
-  asks for the goal. A **Help** tab's **About** opens a
+  asks for the goal, and the **Spec** tab before **Help** carries **Create**
+  (a dialog of the `/spec create` options: Name and Requirement, then the
+  optional From research and Target folder, whose Create spec button waits for
+  a valid spec ID and a filled requirement), **List** (this project's specs in
+  the message window, as `/spec list`) and **Implement** (a picker of them with
+  status and title that starts the chosen one as `/spec impl <spec-id>` does; a
+  spec already implemented or verified is listed but cannot be chosen, because
+  `/spec impl` refuses it). A **Help** tab's **About** opens a
   Material dialog with the CodeMason lockup (dark or light to match the theme),
   the version and the repository link; Close, `Esc` or a click outside dismisses
   it, it fits the smallest window, and app shortcuts do not act behind it.

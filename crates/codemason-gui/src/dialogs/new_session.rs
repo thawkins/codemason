@@ -29,7 +29,7 @@ use codemason_app_core::input_event::Key;
 use codemason_app_core::new_session_dialog::Field;
 
 use super::{material_actions, material_hint, material_modal, plain};
-use crate::material::text_field::{ValueCursor, outlined_value};
+use crate::material::text_field::{ValueCursor, outlined_editable_value};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -125,7 +125,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     .color(rgb(palette.m3.on_surface_variant)),
             );
             ui.add_space(space::SM);
-            outlined_value(
+            // A click on one of these fields moves its caret before this
+            // frame's keys are routed, so the text lands where the pointer
+            // chose (`dialogs::prepare`); the field itself only draws the
+            // value and the caret the App holds.
+            outlined_editable_value(
                 ui,
                 &palette,
                 NAME_LABEL,
@@ -137,7 +141,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             );
             if let Some(branch) = &dialog.branch {
                 ui.add_space(space::SM);
-                outlined_value(
+                outlined_editable_value(
                     ui,
                     &palette,
                     BRANCH_LABEL,

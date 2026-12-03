@@ -854,7 +854,13 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
         .accesskit_node_builder(output.response.response.id, |node| {
             node.set_label(PROMPT_LABEL);
         });
-    let mut cursor = output.cursor_range.map(|range| range.primary.index.0);
+    // `output.cursor_range` is filled only by the keyboard-event path; a mouse
+    // click moves the caret in `state.cursor` instead, so read that.
+    let mut cursor = output
+        .state
+        .cursor
+        .char_range()
+        .map(|range| range.primary.index.0);
     if let Some(state) = keep_selection_through_right_click(
         ui.ctx(),
         before_right_press,

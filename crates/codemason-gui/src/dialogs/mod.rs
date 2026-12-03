@@ -58,6 +58,8 @@ pub mod rename;
 pub mod router;
 pub mod session_menu;
 pub mod shortcuts;
+pub mod spec_create;
+pub mod spec_implement;
 pub mod stores;
 pub mod swarm;
 pub mod template;
@@ -66,8 +68,10 @@ pub mod which_key;
 
 use codemason_app_core::app::{App, ProviderSetupStep};
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
+use codemason_app_core::new_session_dialog;
 use egui::Id;
 
+use crate::material::text_field;
 use crate::panels::prompt::prompt_id;
 
 /// The dialog the App's key handling serves now.
@@ -330,6 +334,9 @@ pub fn locks_prompt(app: &App) -> bool {
 /// `true` while a dialog is open.
 pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     let dialog = active(app);
+    // The editable value fields drawn from here on replace last frame's record,
+    // which [`take_caret_presses`] reads while routing this frame's keys.
+    crate::material::text_field::begin_value_frame(ctx);
     if dialog != Some(ActiveDialog::ModelPicker) {
         model_picker::reset(ctx);
     }
@@ -407,6 +414,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
 /// * `app` - the App whose dialog state is read.
 pub fn prepare(ctx: &egui::Context, app: &mut App) {
     banner::prepare(ctx, app);
+    // A click on an editable value moves that value's caret before any of this
+    // frame's keys are routed, so a press and the typing or paste beside it in
+    // one frame land in the field the pointer chose, at the caret it chose.
+    take_caret_presses(ctx, app);
     match active(app) {
         Some(ActiveDialog::ModelPicker) => model_picker::prepare(ctx, app),
         Some(ActiveDialog::Provider) => provider::prepare(ctx, app),
@@ -445,6 +456,102 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::MemoryView,
         )
         | None => {}
+    }
+}
+
+/// Move the caret of the value each press this frame landed on.
+///
+/// The dialogs draw their text as Material value fields showing what the App
+/// holds; the caret belongs to the App, so the field reports the character a
+/// press hit ([`text_field::value_presses`]) and this maps the pressed field's
+/// label to the value the App edits and moves that caret there. It runs at the
+/// top of [`prepare`], before the router, so a press and the typing or paste
+/// that follows it in the same frame land together: the text goes into the
+/// field the pointer chose, at the caret it chose.
+///
+/// A press on a field nothing edits (a choice field, the telemetry transport
+/// toggle) matches no label and moves nothing.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before the router reads input.
+/// * `app` - the App whose dialog state is read and whose carets move.
+fn take_caret_presses(ctx: &egui::Context, app: &mut App) {
+    for press in text_field::value_presses(ctx) {
+        let (label, index) = (press.label.as_str(), press.index);
+        match active(app) {
+            Some(ActiveDialog::NewSession) => {
+                let field = match label {
+                    new_session::NAME_LABEL => Some(new_session_dialog::Field::Name),
+                    new_session::BRANCH_LABEL => Some(new_session_dialog::Field::Branch),
+                    _ => None,
+                };
+                if let Some(field) = field
+                    && let Some(dialog) = app.sidebar.new_session.as_mut()
+                {
+                    dialog.focus_at(field, index);
+                }
+            }
+            Some(ActiveDialog::Rename) => {
+                if label == rename::NAME_LABEL
+                    && let Some(dialog) = app.sidebar.rename.as_mut()
+                {
+                    dialog.set_caret(index);
+                }
+            }
+            Some(ActiveDialog::Properties) => {
+                if label == properties::DESCRIPTION_LABEL
+                    && let Some(dialog) = app.sidebar.properties.as_mut()
+                {
+                    dialog.set_caret(index);
+                }
+            }
+            Some(ActiveDialog::LoopSetup) => {
+                let field = loop_setup::field_for_label(label);
+                if let Some(field) = field
+                    && let Some(state) = app.loop_setup.as_mut()
+                {
+                    state.focus_at(field, index);
+                }
+            }
+            Some(ActiveDialog::Provider) => {
+                if let Some(field) = provider::caret_field_for_label(app, label) {
+                    app.provider_setup_set_caret(field, index);
+                }
+            }
+            Some(
+                ActiveDialog::ModelPicker
+                | ActiveDialog::ConfigSavePicker
+                | ActiveDialog::ThemeEditor
+                | ActiveDialog::ThemePicker
+                | ActiveDialog::HistoryPicker
+                | ActiveDialog::RouterSave
+                | ActiveDialog::Router
+                | ActiveDialog::PluginStore
+                | ActiveDialog::ConnectorStore
+                | ActiveDialog::BackendPanel
+                | ActiveDialog::McpDiscover
+                | ActiveDialog::PluginsList
+                | ActiveDialog::OutputView
+                | ActiveDialog::Shortcuts
+                | ActiveDialog::Permission
+                | ActiveDialog::Notice
+                | ActiveDialog::QuitConfirm
+                | ActiveDialog::DbPrune
+                | ActiveDialog::CompactPrune
+                | ActiveDialog::ForceCleanup
+                | ActiveDialog::Rollback
+                | ActiveDialog::SessionMenu
+                | ActiveDialog::RowAction
+                | ActiveDialog::ContextMenu
+                | ActiveDialog::Palette
+                | ActiveDialog::MemoryDelete
+                | ActiveDialog::MemoryClear
+                | ActiveDialog::QueueClear
+                | ActiveDialog::MemoryView,
+            )
+            | None => {}
+        }
     }
 }
 

@@ -84,8 +84,9 @@ for it):
 - A ribbon carries the commands. Its tabs are File (open a project, a new
   project folder, Quit), Home (sessions, undo and redo, copy, stop, compact),
   Insert (attach images, templates), Agent (provider, model, agent, loop, swarm, resume), View (the Log,
-  Profile, Tasks and Memory panels, theme), Review (cost, stats, doctor) and
-  Help (About). Every button runs a command codemason already has
+  Profile, Tasks and Memory panels, theme), Review (cost, stats, doctor), Spec
+  (Create, List, Implement) and Help (About). Every button runs a command
+  codemason already has
   and is labelled with its name. The Log, Profile, Tasks and Memory buttons
   stay highlighted while their panel is open. The band of buttons spans the
   window, so it keeps its size when you switch tabs; in a window too narrow
@@ -376,7 +377,8 @@ preserved rather than being swallowed.
 
 ## 4. Issuing prompts to codemason
 
-Click in the **Prompt** pane at the bottom and type your prompt.
+Click in the **Prompt** pane at the bottom and type your prompt. A click puts the
+caret where you clicked, so you can fix a word in the middle of a long prompt.
 
 Press **`Enter`** to send.
 
@@ -778,6 +780,29 @@ As you implement tasks, codemason can update the spec status automatically:
 Specs are stored in the `specs/` directory by default. They are intended to be
 user-managed working documents, not part of the main git tree unless you choose
 to commit them.
+
+### The Spec menu
+
+The ribbon's **Spec** tab (just before **Help**, and the **Spec** menu in the
+macOS menu bar) carries the three spec actions you would otherwise type, each
+running the same backend `/spec` runs with no command line involved:
+
+| Entry | What it does |
+| --- | --- |
+| **Create** | Opens a dialog with the `/spec create` options: **Name** and **Requirement** (both required), then the optional **From research** and **Target folder**. Create stays disabled until the name is a valid spec ID (letters, digits, `-`, `_`) and the requirement is filled in. `Enter` in any field creates the spec, under the same rule. |
+| **List** | Lists every spec under this project's `specs/` in the message window, exactly as `/spec list` does. Each activation opens its own report, so a second **List** never continues the first one's table. |
+| **Implement** | Opens a picker of this project's specs, each with its status and title, and starts the chosen one's implementation the way `/spec impl <spec-id>` does. A spec already `implemented` or `verified` is listed but cannot be chosen, because `/spec impl` refuses it. |
+
+`Esc`, **Cancel** or a click outside a dialog closes it without running
+anything. None of the three types a `/command` into the prompt, so a click
+takes effect at once and a requirement containing quotes or a leading `--` is
+the requirement it names.
+
+**Create** and **Implement** start work on the session, so while a turn is
+executing they refuse rather than run: the report says the agent is still
+executing and nothing was started, and names the typed `/spec ...` command,
+which queues for the next turn boundary like any other command. **List** only
+reads what is on disk, so it reports at once even mid-turn.
 
 ---
 
@@ -1356,7 +1381,9 @@ busy, the message is queued; if you are in another session, its row turns `o`.
 After 3 tries on the same commit Auto-fix pauses (the row's pull-request icon
 turns amber) until you run `/autofix on` again. It stops when the request is
 merged or closed. It never merges or force-pushes, and its wake-up asks the
-agent to resolve the review threads it has addressed; a `git push` still asks
+agent to resolve the review threads it has addressed and to stop when there is
+nothing left to do - it does not sit watching CI, because Auto-fix wakes the
+session again on its next poll. A `git push` still asks
 for permission unless your permission mode allows it. `/autofix status`
 shows what it last did; `/autofix off` turns it off; `/autofix unbind`
 removes the binding. The Auto-fix panel (`Alt+X`) lists every request Auto-fix

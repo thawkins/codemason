@@ -2,6 +2,76 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added: a **Spec** menu, placed before **Help**, with three entries that run
+  the `/spec` actions a window could previously only type. **Create** opens a
+  Material dialog holding the `/spec create` options in the command's own order
+  - **Name** and **Requirement** first (both required), then the optional
+    **From research** and **Target folder** - and its **Create spec** button
+    stays disabled until the name is a well-formed spec ID (the spec crate's own
+    rule, `spec_menu::valid_spec_id`) and the requirement is filled in.
+    **List** reports every spec under the focused session's `specs/` root in the
+    message window, exactly as `/spec list` does. **Implement** opens a picker of
+    those specs with each one's status and title, highlights the first spec that
+    can still be implemented, and starts the chosen one as
+    `/spec impl <spec-id>` does; a spec that is `implemented` or `verified` is
+    listed but cannot be chosen, because `/spec impl` refuses it, and the footer
+    says so instead of leaving a dead button. None of the three travels as
+    command text: the dialog hands its values to `App::spec_create_from_menu`,
+    the picker its ID to `App::spec_impl_from_menu`, and **List** calls
+    `App::spec_list_from_menu` - the same backends the `/spec` arms call, so the
+    report, the status line and the log entry are identical to a typed
+    command's, while a requirement carrying quotes or a leading `--` is exactly
+    the requirement it names instead of being re-parsed. **Create** and
+    **Implement** start work on the session, so while a turn is executing they
+    refuse and say why instead of running: a direct call bypasses the queue in
+    `run_or_queue_slash_command`, and would otherwise hand the session a second
+    processor call, replace the running turn's cancellation flag and let either
+    turn's completion mark the session idle - or, for an implementation, advance
+    the new run and complete a task the old one never finished. The refusal names
+    the typed command, which queues for the next turn boundary. **List** only
+    reads what is on disk, so it reports at once; each activation sets
+    `force_new_message`, as a typed command's dispatcher does, so a second
+    **List** opens its own report instead of appending its table to the first
+    one's last row. The ribbon gains a **Spec** tab (Create, List, Implement)
+    between **Review** and **Help**, and the macOS native menu carries the same
+    three items (`platform::menu::spec_menu`, `MenuAction::SpecCreate` /
+    `SpecList` / `SpecImplement`), so the two surfaces cannot drift. Both dialogs
+    are GUI state in egui memory rather than App state, hold the keyboard while
+    they are open (the shell routes no keys or menu commands to the App), and
+    close on Cancel, `Esc` or a click outside without running anything; `Enter`
+    in any of **Create**'s four fields creates the spec, under the same
+    name-and-requirement rule its button applies. The spec index they read
+    (`codemason_app_core::app::spec_menu::spec_index`) is a plain
+    directory read of an immediate subdirectory holding a readable `SPEC.md`,
+    which is what `SpecIo::discover_specs` finds, so a dialog drawing inside the
+    window's own frame needs no runtime re-entered around it. The two dialogs'
+    confirming buttons are **Create spec** and **Implement spec** rather than
+    the bare ribbon labels, so two buttons with one accessible name are never on
+    screen together.
+
+### Fixed
+
+- Fixed: an Auto-fix wake-up that needed no action no longer leaves the session
+  **watching the pull/merge request for changes**. The wake-up prompt ended with
+  the guard rails only, so a session woken for a CI failure or a review comment
+  that turned out to be already handled - or that it had nothing to change for -
+  would start waiting for the next CI result itself (`gh run watch`,
+  `gh pr checks --watch`, a sleep or a polling loop) and hold the turn open
+  until GitHub or GitLab produced something. That is the watcher's job: it polls
+  the request and wakes the session again when CI fails, the branch conflicts or
+  someone comments, so waiting is duplicated work that also keeps the session
+  busy and blocks the next real wake-up behind a running turn. `autofix::prompt`
+  now ends every trigger (CI, conflict, review) with the instruction it was
+  missing: end the turn when the work is done or there was nothing to act on,
+  and never wait for CI - no `gh run watch`, no `gh pr checks --watch`, no sleep
+  or polling loop. With Auto-fix on, "nothing to do" means stop and wait for the
+  next wake-up. `test_autofix_watcher`'s prompt assertion checks both halves of
+  the new line, so it cannot regress silently; the `/autofix help` text,
+  `SPEC.md`, `docs/plans/SESSIONMENU.md` (FR-19), `QUICKSTART.md` and
+  `GUI-QUICKSTART.md` say the same thing.
+
 ### Changed
 
 - Changed: the **session row card** in the Sessions pane is now the Material
@@ -63,6 +133,72 @@
   pending slot is cleared.
 
 ### Fixed
+
+- Fixed: clicking the **prompt** moved egui's caret but not the App's, so the
+  next frame put the caret back and a click never placed it where you clicked.
+  `panels/prompt.rs` read the caret from `TextEditOutput::cursor_range`, which
+  egui fills only on its keyboard-event path; a pointer press moves the caret
+  in `TextEditState::cursor` instead, so a click frame reported the pre-click
+  index (or nothing at all) and `App::session.input_cursor` kept its old value
+  - which `push_app_cursor` then pushed back into the editor, undoing the
+  click. The caret is now read from `output.state.cursor`, the state egui
+  stores after it has applied the pointer interaction, which is the same state
+  the right-click selection restore already reads. Typing and a focused frame
+  with no interaction report the same index as before.
+  `test_prompt_click_moves_the_caret_to_the_click` clicks the field's left
+  edge with the caret at the end of `hello world` and asserts the App's cursor
+  follows to 0; it fails against the old read (`left: 11, right: 0`).
+
+- Fixed: a click on a Material value field now puts the caret on the character
+  it landed on. The `New session`, `Rename session`, project `Properties`,
+  `/loop` setup and provider-setup dialogs draw their fields with
+  `material::text_field::outlined_editable_value`, which reports the character a
+  press hit (`ValuePress`), and each dialog then moves the field's own caret
+  there: the `New session` names and branch through `NewSessionDialog::focus_at`,
+  the session title through `RenameDialog::set_caret`, the description through
+  `ProjectProperties::set_caret`, the loop form through
+  `LoopSetupState::focus_at`, and the key, endpoint, GitLab and telemetry fields
+  through `App::provider_setup_set_caret`. Before this the fields took no clicks
+  at all, so only the arrow keys and Home/End could move the caret. Each setter
+  also drops the selection the field had, so typing after a click lands at the
+  click rather than replacing the title the rename dialog opens with selected; a
+  masked secret keeps its character count, so the reported index is a position
+  in the secret too, and a click on a choice field or the telemetry transport
+  toggle (not text) still changes nothing.
+
+- Fixed: three defects in that click-to-caret handling, found in review of the
+  change above. (1) The caret moved *after* the dialog drew, but the frame's
+  keys are routed *before* it draws, so a click and the typing or paste beside
+  it in one frame edited the previous field or the old insertion position and
+  were then undone by the caret move - clicking `Branch` and pasting in one
+  frame still changed `Session name`. The press is now resolved in
+  `dialogs::prepare`, before the router, against the geometry the field recorded
+  when it was drawn (`value_presses`); a press and the text beside it land
+  together, in the field and at the caret the pointer chose. (2) A press and
+  release delivered in one frame reported no hit at all, because egui clears
+  `IS_POINTER_BUTTON_DOWN_ON` on the release; reading the press from the frame's
+  events makes that case ordinary. (3) The provider dialog passed `None` for
+  every field's cursor, and the field reads `None` as "the caret sits after all
+  the text", so a click inside an API key, endpoint or GitLab field moved the
+  insertion position but left the visible caret at the end on every later frame:
+  `provider::Field` now carries each value's own `ValueCursor` (the telemetry
+  transport row carries none, being a toggle). Two regressions cover these:
+  `test_new_session_dialog_click_then_type_in_one_frame_types_where_clicked`
+  fails without the frame-ordered dispatch, and
+  `test_provider_dialog_draws_each_field_caret_where_the_step_holds_it` fails
+  when the cursor is suppressed (the caret then draws at the end for every
+  position).
+
+- Fixed: the CI `Security guards` job failed on the change above, because the
+  five dialogs called `outlined_editable_value` as `let _ = ...` to discard the
+  now-unused `Response`. `scripts/check-silent-errors.sh` (ANTIPAT M4) reads a
+  `let _ =` binding as a masked error, and those five files had a baseline of 0,
+  so the guard reported two masked sites in `loop_setup.rs` and `new_session.rs`
+  and one each in `properties.rs`, `provider.rs` and `rename.rs`. The draw is
+  infallible and `egui::Response` is not `#[must_use]`, so nothing was being
+  masked: the calls are now plain statements, which is what `outlined_value`
+  already does at its other call sites. No `// INTENTIONAL:` marker is needed,
+  because there is no error to justify.
 
 - Fixed: a session card's request row could hide its own number or drop a
   failure reason, found in review of #156. The row's supporting line was drawn

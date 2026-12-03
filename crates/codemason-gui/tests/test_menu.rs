@@ -16,7 +16,8 @@ use codemason_gui::Shell;
 use codemason_gui::dialogs::confirm::QUIT_CONFIRM_TITLE;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::platform::menu::{
-    ABOUT_COMMAND, MenuAction, mac_menu_layout, menu_action, menu_bar,
+    ABOUT_COMMAND, MenuAction, SPEC_CREATE_COMMAND, SPEC_IMPLEMENT_COMMAND, SPEC_LIST_COMMAND,
+    SPEC_MENU, mac_menu_layout, menu_action, menu_bar,
 };
 use craft_keymap::{Chord, CommandRef, Platform};
 use craft_menu::{Backend, Builtin, Dispatch, Event, ItemRole, MenuBar, MenuRole, NativeMenu};
@@ -73,6 +74,58 @@ fn test_mac_layout_has_about_and_a_quit_that_asks_the_window_to_close() {
     );
     assert_eq!(quit.shortcut, Some(Chord::parse("Cmd+Q").expect("chord")));
     assert!(layout.clashes.is_empty(), "{:?}", layout.clashes);
+}
+
+#[test]
+fn test_menu_bar_carries_the_spec_menu_before_help() {
+    // The Spec menu sits before Help wherever it is laid out, and its three
+    // items are the ones the ribbon's Spec tab runs.
+    let bar = menu_bar(&default_keymap(Platform::Mac));
+    let titles: Vec<&str> = bar.menus.iter().map(|m| m.title.as_str()).collect();
+    let spec = bar
+        .menus
+        .iter()
+        .position(|m| m.title == SPEC_MENU)
+        .expect("Spec menu");
+    assert_eq!(
+        spec,
+        titles.len() - 1,
+        "the Spec menu comes after every other menu the app owns: {titles:?}"
+    );
+    let labels: Vec<&str> = items(&bar.menus[spec])
+        .iter()
+        .map(|i| i.label.as_str())
+        .collect();
+    assert_eq!(labels, ["Create", "List", "Implement"]);
+    // The layout keeps it in place: the Spec menu stays among the app's own
+    // menus, before AppKit's Window menu (which closes the bar) and before any
+    // Help menu the layout created for an About item, so Help is never to its
+    // left.
+    let layout = mac_menu_layout(&default_keymap(Platform::Mac));
+    let titles: Vec<&str> = layout.bar.menus.iter().map(|m| m.title.as_str()).collect();
+    let spec = titles.iter().position(|t| *t == SPEC_MENU).expect("Spec");
+    if let Some(window) = titles.iter().position(|t| *t == "Window") {
+        assert!(spec < window, "Spec comes before Window: {titles:?}");
+    }
+    if let Some(help) = titles.iter().position(|t| *t == "Help") {
+        assert!(spec < help, "Spec comes before Help: {titles:?}");
+    }
+}
+
+#[test]
+fn test_spec_menu_commands_run_their_own_actions() {
+    assert_eq!(
+        menu_action(&CommandRef::new(SPEC_CREATE_COMMAND)),
+        Some(MenuAction::SpecCreate)
+    );
+    assert_eq!(
+        menu_action(&CommandRef::new(SPEC_LIST_COMMAND)),
+        Some(MenuAction::SpecList)
+    );
+    assert_eq!(
+        menu_action(&CommandRef::new(SPEC_IMPLEMENT_COMMAND)),
+        Some(MenuAction::SpecImplement)
+    );
 }
 
 #[test]
