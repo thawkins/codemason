@@ -10,9 +10,12 @@ use std::process::Command;
 use std::sync::Arc;
 
 use codemason_agent::event::EventBus;
+use codemason_agent::project::RemoteKind;
 use codemason_agent::project::detect_remote_with_hosts;
 use codemason_agent::project::requests::RequestSource;
-use codemason_agent::tool::autofix_add::{AddOutcome, add_request, pick_base};
+use codemason_agent::tool::autofix_add::{
+    AddOutcome, add_request, has_uncommitted_changes, mark_gitlab_draft, pick_base, report,
+};
 use codemason_agent::tool::{ToolContext, create_default_registry};
 use codemason_storage::Storage;
 use codemason_tools_vcs::github::client::GitHubClient;
@@ -219,10 +222,20 @@ async fn test_autofix_add_pushes_opens_and_binds() {
     .expect("add");
 
     match &outcome {
-        AddOutcome::Opened { info, base, pushed } => {
+        AddOutcome::Opened {
+            info,
+            base,
+            pushed,
+            dirty,
+        } => {
             assert_eq!(info.number, 42);
             assert_eq!(base, "main");
             assert!(pushed);
+            assert_eq!(
+                dirty,
+                &Some(false),
+                "every change was committed before the request"
+            );
         }
         other => panic!("expected a new PR, got {other:?}"),
     }
@@ -388,7 +401,7 @@ async fn test_autofix_add_binds_existing_open_request() {
     .await
     .expect("add");
     assert!(
-        matches!(outcome, AddOutcome::Existing { ref info, pushed: true } if info.number == 9),
+        matches!(outcome, AddOutcome::Existing { ref info, pushed: true, .. } if info.number == 9),
         "the follow-up commit is pushed before reusing the PR: {outcome:?}"
     );
     assert_eq!(
@@ -443,4 +456,307 @@ async fn test_autofix_add_refuses_nothing_to_merge_and_detached_head() {
     .expect_err("detached");
     assert!(err.to_string().contains("detached"), "{err}");
     assert!(storage.session_request("s").expect("read").is_none());
+}
+
+#[test]
+fn test_autofix_add_gitlab_draft_prefix_is_added_once() {
+    // GitLab marks a draft with the title prefix and reads both `Draft:` and
+    // the older `WIP:`. A title that already carries one must not get a
+    // second, which reads as "Draft: Draft: Fix it" on the merge request.
+    for already in [
+        "Draft: Fix it",
+        "draft: Fix it",
+        "DRAFT: Fix it",
+        "WIP: Fix it",
+    ] {
+        assert_eq!(
+            mark_gitlab_draft(already),
+            already,
+            "{already:?} is already a draft title"
+        );
+    }
+    assert_eq!(mark_gitlab_draft("Fix it"), "Draft: Fix it");
+    // Ordinary prose that happens to start with the word is not a marker.
+    assert_eq!(
+        mark_gitlab_draft("Drafting the plan"),
+        "Draft: Drafting the plan"
+    );
+    assert_eq!(mark_gitlab_draft("Wipe the cache"), "Draft: Wipe the cache");
+}
+
+#[tokio::test]
+async fn test_autofix_add_refuses_the_remote_default_branch() {
+    // A request *from* the trunk merges the trunk into another branch, and
+    // with Auto-fix on it would wake the session over the whole repository's
+    // CI. It is refused before anything is pushed or opened.
+    let (work, bare) = fixture("default-branch");
+    let server = MockServer::start().await;
+    no_open_pulls(&server, "main").await;
+    let storage = storage();
+    let remote = detect_remote_with_hosts(&work, None, &[]).expect("remote");
+    assert_eq!(
+        remote.default_branch.as_deref(),
+        Some("main"),
+        "the fixture's origin/HEAD names main"
+    );
+
+    let err = add_request(
+        &ctx(Arc::clone(&storage), work.clone()),
+        &json!({ "base": "develop" }),
+        &remote,
+        &source(&server),
+    )
+    .await
+    .expect_err("the default branch is refused");
+    let text = err.to_string();
+    assert!(
+        text.contains("default branch"),
+        "the refusal names the reason: {text}"
+    );
+    // Nothing was created, bound or pushed.
+    assert!(storage.session_request("s").expect("read").is_none());
+    assert_eq!(
+        git(
+            &bare,
+            &["for-each-ref", "--format=%(refname:short)", "refs/heads"]
+        ),
+        "main",
+        "no branch was pushed"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_add_refuses_the_default_branch_with_an_open_request() {
+    // The refusal is checked before the open-request lookup, so the `[one]` arm
+    // cannot slip past it: an open request on the trunk used to be pushed to and
+    // bound with Auto-fix on, which watches the whole repository's CI.
+    let (work, bare) = fixture("default-branch-open");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls"))
+        .and(query_param("head", "acme:main"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([pull(50, "main")])))
+        .mount(&server)
+        .await;
+    let storage = storage();
+    let remote = detect_remote_with_hosts(&work, None, &[]).expect("remote");
+
+    let err = add_request(
+        &ctx(Arc::clone(&storage), work.clone()),
+        &json!({}),
+        &remote,
+        &source(&server),
+    )
+    .await
+    .expect_err("the default branch is refused even with an open request");
+    assert!(
+        err.to_string().contains("default branch"),
+        "the refusal names the reason: {err}"
+    );
+    assert!(
+        storage.session_request("s").expect("read").is_none(),
+        "nothing was bound"
+    );
+    assert_eq!(
+        git(
+            &bare,
+            &["for-each-ref", "--format=%(refname:short)", "refs/heads"]
+        ),
+        "main",
+        "the trunk was not pushed to"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_add_reports_uncommitted_changes() {
+    // Only committed work is in the request, so an uncommitted edit has to be
+    // said out loud; otherwise the caller believes its fix was pushed.
+    let (work, bare) = fixture("dirty");
+    git(&work, &["checkout", "-q", "-b", "fix/dirty"]);
+    commit(&work, "c.txt", "Fix the thing");
+    // A tracked file changed and not committed, plus an untracked file.
+    std::fs::write(work.join("c.txt"), "changed and not committed").expect("write");
+    std::fs::write(work.join("untracked.txt"), "not committed").expect("write");
+
+    let server = MockServer::start().await;
+    no_open_pulls(&server, "fix/dirty").await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(pull(44, "fix/dirty")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let storage = storage();
+    let remote = detect_remote_with_hosts(&work, None, &[]).expect("remote");
+    let outcome = add_request(
+        &ctx(Arc::clone(&storage), work.clone()),
+        &json!({ "base": "main" }),
+        &remote,
+        &source(&server),
+    )
+    .await
+    .expect("add");
+    assert!(
+        matches!(
+            outcome,
+            AddOutcome::Opened {
+                dirty: Some(true),
+                ..
+            }
+        ),
+        "the uncommitted change is reported: {outcome:?}"
+    );
+    // The pushed commit is the committed one only.
+    assert_eq!(
+        git(&bare, &["rev-parse", "fix/dirty"]),
+        git(&work, &["rev-parse", "HEAD"]),
+        "the committed change reached the remote"
+    );
+    assert!(
+        !git(&bare, &["show", "refs/heads/fix/dirty:c.txt"]).contains("not committed"),
+        "the uncommitted edit is not in the request"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_add_rejects_an_unknown_parameter() {
+    // The schema is closed, so a misspelt parameter fails instead of silently
+    // running with the default (spec `uniformtools`).
+    let (work, _bare) = fixture("unknown-param");
+    let registry = create_default_registry();
+    let tool = registry.get("autofix_add").expect("registered");
+    let err = tool
+        .execute(json!({ "bass": "main" }), &ctx(storage(), work))
+        .await
+        .expect_err("an undeclared parameter is refused");
+    let text = err.to_string();
+    assert!(text.contains("bass"), "the offending key is named: {text}");
+}
+
+#[tokio::test]
+async fn test_autofix_add_reports_untracked_files_despite_the_user_config() {
+    // `status.showUntrackedFiles=no` in the user's config makes a bare
+    // `git status --porcelain` say nothing about new files, so a checkout whose
+    // only uncommitted work is untracked read as clean and the report claimed
+    // nothing was missing from the request. The check passes
+    // `--untracked-files=normal` explicitly, which outranks the config.
+    let (work, _bare) = fixture("untracked-config");
+    git(&work, &["checkout", "-q", "-b", "fix/untracked"]);
+    commit(&work, "d.txt", "Fix the thing");
+    git(&work, &["config", "status.showUntrackedFiles", "no"]);
+    std::fs::write(work.join("new-file.txt"), "never staged").expect("write");
+
+    let server = MockServer::start().await;
+    no_open_pulls(&server, "fix/untracked").await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(pull(45, "fix/untracked")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let storage = storage();
+    let remote = detect_remote_with_hosts(&work, None, &[]).expect("remote");
+    let outcome = add_request(
+        &ctx(Arc::clone(&storage), work.clone()),
+        &json!({ "base": "main" }),
+        &remote,
+        &source(&server),
+    )
+    .await
+    .expect("add");
+    assert!(
+        matches!(
+            outcome,
+            AddOutcome::Opened {
+                dirty: Some(true),
+                ..
+            }
+        ),
+        "the untracked file is reported despite the config: {outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_add_treats_an_unreadable_tree_as_unknown() {
+    // The check runs after the push, so a git that cannot run must not abort the
+    // call: that would leave the branch pushed and the request unopened. It
+    // reports the tree as unknown instead.
+    let (work, _bare) = fixture("unreadable-tree");
+    assert_eq!(
+        has_uncommitted_changes(&work.join("not-a-directory")).await,
+        None,
+        "a directory git cannot run in reads as unknown, not as clean"
+    );
+    assert!(
+        has_uncommitted_changes(&work).await.is_some(),
+        "the same check still answers for a real checkout"
+    );
+}
+
+#[test]
+fn test_autofix_add_report_names_what_did_not_reach_the_request() {
+    // The report is the only place the caller learns that a push happened and
+    // that uncommitted work stayed behind, so both lines are pinned here.
+    let info = codemason_agent::project::requests::RequestInfo::from_github(&pull(42, "fix"))
+        .expect("a pull request");
+    let opened = AddOutcome::Opened {
+        info: info.clone(),
+        base: "main".to_string(),
+        pushed: true,
+        dirty: Some(true),
+    };
+    let out = report(RemoteKind::GitHub, &opened);
+    assert!(
+        out.content
+            .contains("Pushed the branch's new commits first")
+    );
+    assert!(
+        out.content.contains("NOT in the request"),
+        "the uncommitted change is called out: {}",
+        out.content
+    );
+    let meta = out.metadata.expect("metadata");
+    assert_eq!(meta["uncommitted_changes"], true);
+    assert_eq!(meta["pushed"], true);
+    assert_eq!(meta["action"], "opened");
+
+    // A clean tree says nothing about changes that are not there.
+    let clean = AddOutcome::Existing {
+        info: info.clone(),
+        pushed: false,
+        dirty: Some(false),
+    };
+    let out = report(RemoteKind::GitHub, &clean);
+    assert!(
+        !out.content.contains("NOT in the request"),
+        "{}",
+        out.content
+    );
+    assert!(!out.content.contains("Pushed"), "{}", out.content);
+    assert!(
+        !out.content.contains("Could not read"),
+        "a clean tree makes no claim beyond itself: {}",
+        out.content
+    );
+    let meta = out.metadata.expect("metadata");
+    assert_eq!(meta["uncommitted_changes"], false);
+    assert_eq!(meta["action"], "existing");
+    assert_eq!(meta["autofix"], "on");
+
+    // An unread working tree is `null`, never `false`: the tool does not claim
+    // the tree is clean when it could not look.
+    let unread = AddOutcome::Existing {
+        info,
+        pushed: false,
+        dirty: None,
+    };
+    let out = report(RemoteKind::GitHub, &unread);
+    assert!(
+        out.content.contains("Could not read"),
+        "an unread tree says so: {}",
+        out.content
+    );
+    assert!(out.metadata.expect("metadata")["uncommitted_changes"].is_null());
 }

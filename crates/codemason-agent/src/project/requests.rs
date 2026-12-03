@@ -127,9 +127,11 @@ pub async fn fetch_request_counts(
                     .map_err(|e| FetchError::from_api(&e))?;
                 let items = body.as_array().map_or(&[][..], Vec::as_slice);
                 for item in items {
-                    let same_repo = item["head"]["repo"]["full_name"]
-                        .as_str()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(&remote.path));
+                    // Same predicate the branch lookup uses: comparing the
+                    // name alone drops every count once the repository is
+                    // renamed, because `origin` still names the old
+                    // `owner/name` while the response names the new one.
+                    let same_repo = github_same_repo(item, &remote.path);
                     if let (true, Some(branch)) = (same_repo, item["head"]["ref"].as_str()) {
                         *counts.entry(branch.to_string()).or_default() += 1;
                     }
@@ -268,10 +270,15 @@ impl RequestInfo {
     /// without a live forge (see `tests/test_request_problems.rs`).
     #[must_use]
     pub fn from_gitlab(item: &Value) -> Option<Self> {
+        // Fail closed, as `from_github` does: a state this parse does not
+        // recognise (an unreadable field, a state a newer GitLab introduced)
+        // must not count as open, or a closed request keeps being watched and
+        // its branch keeps being counted.
         let state = match item["state"].as_str() {
             Some("merged") => RequestState::Merged,
-            Some("closed") => RequestState::Closed,
-            _ => RequestState::Open,
+            // `locked` is an open request whose discussion was locked.
+            Some("opened" | "locked") => RequestState::Open,
+            _ => RequestState::Closed,
         };
         Some(Self {
             number: item["iid"].as_u64()?,

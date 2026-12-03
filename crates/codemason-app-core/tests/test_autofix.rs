@@ -102,6 +102,19 @@ fn test_autofix_parse_request_ref_numbers_and_urls() {
         Ok(8)
     );
     assert!(parse_request_ref("0", &github).is_err());
+    assert!(
+        parse_request_ref("https://github.com/acme/app/pull/0", &github).is_err(),
+        "the forges number their requests from 1, so `/pull/0` names nothing and must not \
+         be looked up and bound"
+    );
+    assert!(
+        parse_request_ref(
+            "https://gitlab.example.com/group/sub/project/-/merge_requests/0",
+            &gitlab
+        )
+        .is_err(),
+        "nor is `/-/merge_requests/0` a merge request"
+    );
     assert!(parse_request_ref("abc", &github).is_err());
     let other_repo = parse_request_ref("https://github.com/other/app/pull/1", &github);
     assert!(
@@ -375,6 +388,52 @@ async fn test_autofix_trigger_queues_for_busy_background_session() {
     assert_eq!(
         app.autofix_status.get(&a).map(String::as_str),
         Some("PR #12 auto-fix: CI failed (attempt 1/3)")
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_trigger_queues_for_busy_background_session_but_not_past_the_cap() {
+    // A busy session takes the wake-up in its input queue, which is capped
+    // (spec `inputqueue` FR-004/FR-015). The wake-up must obey the same cap the
+    // user's own submissions do: otherwise an unresponsive session collects
+    // wake-ups without bound and each later runs as a turn.
+    let (mut app, a, _b) = app_with_two_sessions().await;
+    watch(&app, &a);
+    let index = app.background.position(&a).expect("A in background");
+    app.background.view_mut_for_test(index).is_processing = true;
+    app.input_queue_capacity = 1;
+
+    for attempt in 1..=2 {
+        app.handle_event(trigger(
+            &a,
+            "ci",
+            "PR #12 auto-fix: CI failed",
+            &format!("Auto-fix: CI failed (attempt {attempt})"),
+        ))
+        .await;
+    }
+
+    let view = app
+        .background
+        .iter()
+        .find(|v| v.session_id.as_deref() == Some(a.as_str()))
+        .expect("A still open");
+    assert_eq!(
+        view.input_queue.len(),
+        1,
+        "the queue stops at the configured capacity"
+    );
+    assert_eq!(
+        view.input_queue.front().map(|q| q.text.as_str()),
+        Some("Auto-fix: CI failed (attempt 1)"),
+        "the first wake-up is the one kept"
+    );
+    assert!(
+        app.autofix_status
+            .get(&a)
+            .is_some_and(|s| s.contains("input queue is full")),
+        "the dropped wake-up is visible rather than silent: {:?}",
+        app.autofix_status.get(&a)
     );
 }
 
