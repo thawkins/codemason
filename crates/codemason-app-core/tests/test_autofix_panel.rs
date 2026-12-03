@@ -470,10 +470,42 @@ async fn test_autofix_panel_scroll_keys_move_the_front_tab_the_right_way() {
     assert_eq!(app.autofix_scroll_offset, 3, "Ctrl+PageUp scrolls up");
     assert_eq!(app.log_scroll_offset, 0, "the hidden Log is not scrolled");
 
-    // An empty panel has nothing to scroll past.
-    app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL))
-        .await;
-    assert_eq!(app.autofix_scroll_offset, 0, "bounded by the rows");
+    // An empty panel holds only its header lines, so the offset stays
+    // bounded however often Ctrl+PageDown is pressed.
+    for _ in 0..10 {
+        app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL))
+            .await;
+    }
+    let content = u16::try_from(app.autofix_panel.text_lines().len()).expect("small");
+    assert!(
+        app.autofix_scroll_offset <= content + 4,
+        "bounded by the pane's content: {}",
+        app.autofix_scroll_offset
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_panel_scroll_reaches_the_last_card_of_a_long_list() {
+    use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
+    // Each request draws two dense rows under a section heading, so a bound
+    // of one row per request stopped Ctrl+PageDown halfway down a long list.
+    let mut app = support::make_app();
+    app.set_autofix_panel_shown(true);
+    app.autofix_panel = autofix_view(
+        (1..=20).map(|n| binding(n, RemoteKind::GitHub)),
+        Some(&heartbeat(now())),
+        now(),
+        |_, _| 0,
+    );
+    for _ in 0..40 {
+        app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL))
+            .await;
+    }
+    assert!(
+        app.autofix_scroll_offset >= 40,
+        "two rows per request must be reachable: {}",
+        app.autofix_scroll_offset
+    );
 }
 
 #[test]

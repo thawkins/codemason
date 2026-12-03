@@ -21,6 +21,10 @@ use crate::app::state::{App, LogLevel, ProviderSetupStep, SelectionPane};
 // Helpers
 use crate::app::helpers::short_session_id;
 
+/// Dense rows of the Auto-fix pane that `AutofixPanelView::text_lines` does
+/// not count: the `Last poll` strip's spacing and the **Check now** button.
+const AUTOFIX_CHROME_ROWS: usize = 4;
+
 // Re-export status types from theme
 
 /// The status line when the chosen theme could not be saved as the startup
@@ -1052,9 +1056,16 @@ impl App {
             self.context_scroll_offset =
                 self.context_scroll_offset.saturating_add(SCROLL_STEP_LINES);
         } else if self.show_autofix_panel {
-            // Bounded by the rows, so the view moves on the first "up" after
-            // overshooting the end instead of after many.
-            let last = u16::try_from(self.autofix_panel.rows.len()).unwrap_or(u16::MAX);
+            // Bounded by the pane's content, so the view moves on the first
+            // "up" after overshooting the end instead of after many. The
+            // offset counts dense rows; each request draws two (link and
+            // supporting line) under its section heading, below the header
+            // strips, and `text_lines` has one line for each of those plus
+            // the attempt counts, so it is never shorter than the drawn
+            // content. The viewport height is the GUI's, so the bound may
+            // still sit up to one screen past the last card, which egui clamps.
+            let last = u16::try_from(self.autofix_panel.text_lines().len() + AUTOFIX_CHROME_ROWS)
+                .unwrap_or(u16::MAX);
             self.autofix_scroll_offset = self
                 .autofix_scroll_offset
                 .saturating_add(SCROLL_STEP_LINES)
