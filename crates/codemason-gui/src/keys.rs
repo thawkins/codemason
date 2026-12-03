@@ -331,6 +331,27 @@ fn is_field_edit_key(input: KeyInput) -> bool {
     is_prompt_edit_key(input) && !matches!(input.key, Key::Up | Key::Down)
 }
 
+/// Whether `input` is a chord a focused text field applies itself: `Ctrl+A`
+/// (select all), `Ctrl+C` (copy), `Ctrl+X` (cut) or `Ctrl+V` (paste), with
+/// Cmd standing in for Ctrl on macOS.
+///
+/// [`is_field_edit_key`] rejects every Ctrl chord because the prompt's own
+/// buffer is edited by the App; a dialog field drawn as an egui `TextEdit`
+/// edits itself, so these four must stay in egui's input instead of being
+/// forwarded (the App would apply them to a buffer the editor owns, and the
+/// editor would apply them again).
+fn is_field_chord(input: KeyInput, platform: Platform) -> bool {
+    if input.mods.alt || input.mods.shift {
+        return false;
+    }
+    let command = if platform.is_mac() {
+        input.mods.cmd && !input.mods.ctrl
+    } else {
+        input.mods.ctrl && !input.mods.cmd
+    };
+    command && matches!(input.key, Key::Char('a' | 'c' | 'x' | 'v'))
+}
+
 /// Whether `input` holds none of Ctrl, Alt or Cmd (Shift alone is allowed).
 fn is_unmodified_by_command(input: KeyInput) -> bool {
     !input.mods.ctrl && !input.mods.alt && !input.mods.cmd
@@ -861,6 +882,16 @@ impl KeyRouter {
             {
                 // A dialog's text field keeps its typing and editing keys.
                 if field_focused && is_field_edit_key(key) {
+                    continue;
+                }
+                // It also keeps its own Ctrl+A/C/X/V: an egui editor applies
+                // them, so forwarding the chord as well would apply it twice
+                // (a paste inserted twice, a select-all on a buffer the editor
+                // does not own).
+                if field_focused && is_field_chord(key, platform) {
+                    if typed_text {
+                        drop[i + 1] = true;
+                    }
                     continue;
                 }
                 // A keyboard-driven dialog keeps its focus and activation

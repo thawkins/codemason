@@ -548,6 +548,7 @@ fn open_properties(app: &mut App) -> String {
         project_name: "demo".to_string(),
         description: String::new(),
         caret: 0,
+        selection: None,
         backends: vec![global("Global (local)")],
         backend: 0,
         models: vec![global("Global (none)")],

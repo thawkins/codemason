@@ -4,6 +4,15 @@
 
 ### Changed
 
+- Changed: the project **Properties** dialog's description field, the session
+  **new session** dialog's name and branch, **rename**, and all seven `/loop`
+  setup fields are drawn as `material::text_field` bound fields rather than plain
+  `TextEdit`s, so they share the prompt's click-and-drag selection, caret
+  placement and `Ctrl+A`/`C`/`X`/`V` handling. A masked field keeps displaying
+  bullets. `keys::is_field_chord` keeps `Ctrl+A`/`C`/`X`/`V` in egui's input
+  while a field is focused, because the editor applies them itself and forwarding
+  the chord as well would apply it twice.
+
 - Changed: the **session row card** in the Sessions pane is now the Material
   **rich tooltip** rather than a plain one, and its pull/merge requests are
   drawn as Material list items. The card sits on `surface_container` at
@@ -45,6 +54,24 @@
   pointer rests on it, so nothing is lost to the cut.
 
 ### Fixed
+
+- Fixed: a bound text field in a dialog inserted a paste at the wrong place, and
+  typing after a paste prepended itself. `material::text_field`'s `bound_text`
+  copied the editor's reported selection into the App's `(caret, selection)`
+  state on every frame, but an egui `TextEdit` that does not hold the focus never
+  advances its stored cursor, so it reported offset `0` forever: after pasting
+  `yz` into a box already holding `x` the buffer read `yzx` instead of `xyz`,
+  and the next typed character went in at the front too. The copy now happens
+  only while `response.has_focus()`, so an unfocused editor leaves the App's
+  caret where the App's own editing put it.
+
+- Fixed: paste was dead in the session-name, branch, rename, properties and
+  `/loop` setup dialogs. `egui` turns `Ctrl+V` into an `Event::Paste` alone, and
+  `keys::is_field_chord` deliberately keeps that chord out of the App's key
+  routing while a field is focused, so the paste reaches the App only through
+  each dialog's `prepare` hook - which had been removed. All four hooks are
+  restored, each guarded with `ctx.text_edit_focused()` so a focused bound editor
+  applies its own paste and the App does not insert it a second time.
 
 - Fixed: a session card's request row could hide its own number or drop a
   failure reason, found in review of #156. The row's supporting line was drawn

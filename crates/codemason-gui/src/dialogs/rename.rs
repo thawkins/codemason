@@ -1,15 +1,16 @@
 //! The `Rename session` dialog, over `App::sidebar.rename`.
 //!
 //! app-core runs the dialog as a one-field form
-//! (`codemason_app_core::rename_dialog`): typed characters edit the name, the
-//! usual editing keys edit it, `Enter` saves and `Esc` cancels. Every one of
-//! those reaches the App through the router, as in the TUI. A paste is
-//! rewritten as the text it holds ([`prepare`]), so it goes through the router
-//! in its own place in the frame.
+//! (`codemason_app_core::rename_dialog`): `Enter` saves and `Esc` cancels, and
+//! every one of those reaches the App through the router, as in the TUI. The
+//! name field is a Material outlined field bound to the App's own
+//! `InputField` ([`outlined_bound_field`]), so egui edits it: a click or drag
+//! places the caret and selects, and `Ctrl+A` / `Ctrl+C` / `Ctrl+X` /
+//! `Ctrl+V` work as in any other text field.
 //!
-//! The field is drawn as a Material outlined field showing what the App
-//! holds, with the session's current title under it; a refusal (a blank name)
-//! stays in the dialog with the reason. Save sends Enter and Cancel sends Esc.
+//! The session's current title is shown under the field; a refusal (a blank
+//! name) stays in the dialog with the reason. Save sends Enter and Cancel
+//! sends Esc.
 //!
 //! The dialog is one of the App's input locks, so the prompt treats it as one;
 //! typing goes to the field, never to the prompt behind it.
@@ -20,7 +21,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::input_event::Key;
 
 use super::{material_actions, material_hint, material_modal, plain};
-use crate::material::text_field::{ValueCursor, outlined_value};
+use crate::material::text_field::outlined_bound_field;
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -46,15 +47,19 @@ pub fn rename_title() -> &'static str {
 }
 
 /// Rewrite this frame's pastes as the text they hold, so they go through the
-/// router in their own place in the frame (as the `New session` dialog's
-/// [`super::new_session::prepare`] does).
+/// router as the characters they carry rather than being lost.
+///
+/// `egui` turns `Ctrl+V` into an `Event::Paste`, which is not a key press, so
+/// the router never forwards it. A paste while the name field is being edited
+/// is the editor's own - egui applies it at the caret and replaces the
+/// selection - so it is left alone to avoid inserting it twice.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context, before the router reads input.
 /// * `app` - the App whose `Rename session` dialog is open.
 pub fn prepare(ctx: &egui::Context, app: &mut App) {
-    if app.sidebar.rename.is_none() {
+    if app.sidebar.rename.is_none() || ctx.text_edit_focused() {
         return;
     }
     ctx.input_mut(|input| {
@@ -78,11 +83,12 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
 /// `true` while the dialog is open.
 pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     let palette = palette_for(app, ctx);
-    let Some(dialog) = app.sidebar.rename.as_ref() else {
+    let title = rename_title();
+    let Some(dialog) = app.sidebar.rename.as_mut() else {
         return false;
     };
-    let title = rename_title();
     let current = dialog.current.clone();
+    let error = dialog.error.clone();
     material_modal(
         ctx,
         &palette,
@@ -95,17 +101,16 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             } else {
                 format!("Currently: {current}")
             };
-            outlined_value(
+            outlined_bound_field(
                 ui,
                 &palette,
                 NAME_LABEL,
-                dialog.name.text(),
-                true,
+                &mut dialog.name,
                 Some(&supporting),
-                dialog.error.is_some(),
-                Some(ValueCursor::of(&dialog.name)),
+                error.is_some(),
+                0,
             );
-            if let Some(error) = dialog.error.as_deref() {
+            if let Some(error) = error.as_deref() {
                 ui.add_space(space::SM);
                 ui.label(
                     egui::RichText::new(error)

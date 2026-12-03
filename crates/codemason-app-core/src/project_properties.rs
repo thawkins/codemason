@@ -70,6 +70,13 @@ pub struct ProjectProperties {
     pub description: String,
     /// Caret position in [`Self::description`], in characters.
     pub caret: usize,
+    /// The selected character range `(start, end)` of [`Self::description`],
+    /// in characters, when a selection is active.
+    ///
+    /// The GUI's description field is an egui editor bound to this state, so it
+    /// reports a mouse drag or `Ctrl+A` here; the terminal frontend's own
+    /// `Shift`-arrow selection sets it too.
+    pub selection: Option<(usize, usize)>,
     /// Backend choices: `Global (...)` first.
     pub backends: Vec<Choice>,
     /// Index of the chosen backend.
@@ -139,6 +146,7 @@ pub fn open(app: &mut App, project_id: &str) -> Result<(), String> {
         project_name: project.name,
         caret: description.chars().count(),
         description,
+        selection: None,
         backends,
         backend,
         models,
@@ -313,32 +321,85 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
 }
 
 /// A key in the description field.
+///
+/// The field is a single-line text buffer with a caret and an optional
+/// selection, so the editing keys behave as they do in any single-line editor:
+/// typing and a paste replace the selection, `Backspace` and `Delete` remove it
+/// where they would otherwise remove one character, the arrows clear it, and
+/// `Ctrl+A` selects the whole description.
 fn edit_key(dialog: &mut ProjectProperties, key: KeyInput) {
     let len = dialog.description.chars().count();
     let byte = |text: &str, at: usize| text.char_indices().nth(at).map_or(text.len(), |(i, _)| i);
     match key.key {
+        Key::Char('a') if key.mods == Modifiers::CTRL => {
+            dialog.selection = (len > 0).then_some((0, len));
+            dialog.caret = len;
+        }
         Key::Char(c) if !key.mods.contains(Modifiers::CTRL) => {
-            if len < MAX_DESCRIPTION_CHARS {
+            remove_selection(dialog);
+            let room = MAX_DESCRIPTION_CHARS.saturating_sub(dialog.description.chars().count());
+            if room > 0 {
                 let at = byte(&dialog.description, dialog.caret);
                 dialog.description.insert(at, c);
                 dialog.caret += 1;
             }
         }
-        Key::Backspace if dialog.caret > 0 => {
-            dialog.caret -= 1;
-            let at = byte(&dialog.description, dialog.caret);
-            dialog.description.remove(at);
+        Key::Backspace => {
+            if !remove_selection(dialog) && dialog.caret > 0 {
+                dialog.caret -= 1;
+                let at = byte(&dialog.description, dialog.caret);
+                dialog.description.remove(at);
+            }
         }
-        Key::Delete if dialog.caret < len => {
-            let at = byte(&dialog.description, dialog.caret);
-            dialog.description.remove(at);
+        Key::Delete => {
+            if !remove_selection(dialog) && dialog.caret < len {
+                let at = byte(&dialog.description, dialog.caret);
+                dialog.description.remove(at);
+            }
         }
-        Key::Left => dialog.caret = dialog.caret.saturating_sub(1),
-        Key::Right => dialog.caret = (dialog.caret + 1).min(len),
-        Key::Home => dialog.caret = 0,
-        Key::End => dialog.caret = len,
+        Key::Left => {
+            dialog.selection = None;
+            dialog.caret = dialog.caret.saturating_sub(1);
+        }
+        Key::Right => {
+            dialog.selection = None;
+            dialog.caret = (dialog.caret + 1).min(len);
+        }
+        Key::Home => {
+            dialog.selection = None;
+            dialog.caret = 0;
+        }
+        Key::End => {
+            dialog.selection = None;
+            dialog.caret = len;
+        }
         _ => {}
     }
+}
+
+/// Remove the description's selected characters, leaving the caret at the
+/// start of the range.
+///
+/// # Returns
+///
+/// `true` when there was a selection (and it was removed).
+fn remove_selection(dialog: &mut ProjectProperties) -> bool {
+    let Some((start, end)) = dialog.selection.take() else {
+        return false;
+    };
+    let first = dialog
+        .description
+        .char_indices()
+        .nth(start)
+        .map_or(dialog.description.len(), |(i, _)| i);
+    let last = dialog
+        .description
+        .char_indices()
+        .nth(end)
+        .map_or(dialog.description.len(), |(i, _)| i);
+    dialog.description.replace_range(first..last, "");
+    dialog.caret = start;
+    true
 }
 
 /// A key on a choice field: `Left`/`Right` step to the previous or next
@@ -412,6 +473,7 @@ pub fn handle_paste(app: &mut App, text: &str) -> bool {
         return false;
     };
     if dialog.focus == Field::Description && dialog.list.is_none() {
+        remove_selection(dialog);
         let room = MAX_DESCRIPTION_CHARS.saturating_sub(dialog.description.chars().count());
         let pasted: String = text
             .chars()

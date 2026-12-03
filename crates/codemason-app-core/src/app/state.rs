@@ -763,10 +763,14 @@ pub enum ProviderSetupStep {
         url_input: String,
         /// Cursor position inside `url_input`.
         url_cursor: usize,
+        /// The selected range `(start, end)` of `url_input`, in characters.
+        url_selection: Option<(usize, usize)>,
         /// Personal Access Token entered so far.
         token_input: String,
         /// Cursor position inside `token_input`.
         token_cursor: usize,
+        /// The selected range `(start, end)` of `token_input`, in characters.
+        token_selection: Option<(usize, usize)>,
         /// Which field is currently focused (0 = URL, 1 = Token).
         active_field: u8,
         /// Optional error message from a previous attempt.

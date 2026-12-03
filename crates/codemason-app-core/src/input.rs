@@ -1506,19 +1506,25 @@ pub(crate) fn handle_provider_setup_key(app: &mut App, key: KeyInput) {
         ProviderSetupStep::GitLabSetup {
             url_input,
             url_cursor,
+            url_selection,
             token_input,
             token_cursor,
+            token_selection,
             active_field,
             error,
         } => on_gitlab_setup(
             app,
             key,
-            url_input,
-            url_cursor,
-            token_input,
-            token_cursor,
-            active_field,
-            error,
+            GitlabFields {
+                url_input,
+                url_cursor,
+                url_selection,
+                token_input,
+                token_cursor,
+                token_selection,
+                active_field,
+                error,
+            },
         ),
 
         ProviderSetupStep::GitLabValidating {
@@ -2501,159 +2507,164 @@ fn on_reset_provider(app: &mut App, key: KeyInput, selected: usize) {
     }
 }
 
-/// Handle a key while the provider setup dialog shows the GitLab setup form.
-fn on_gitlab_setup(
-    app: &mut App,
-    key: KeyInput,
-    mut url_input: String,
-    mut url_cursor: usize,
-    mut token_input: String,
-    mut token_cursor: usize,
-    mut active_field: u8,
+/// The GitLab setup form's state, moved in and out of
+/// [`ProviderSetupStep::GitLabSetup`] on every key.
+struct GitlabFields {
+    url_input: String,
+    url_cursor: usize,
+    url_selection: Option<(usize, usize)>,
+    token_input: String,
+    token_cursor: usize,
+    token_selection: Option<(usize, usize)>,
+    active_field: u8,
     error: Option<String>,
-) {
-    match key.key {
-        Key::Tab | Key::BackTab => {
-            active_field = if active_field == 0 { 1 } else { 0 };
-            app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-                url_input,
-                url_cursor,
-                token_input,
-                token_cursor,
-                active_field,
-                error,
-            });
-        }
-        Key::Enter => {
-            let url = url_input.trim().to_string();
-            let tok = token_input.trim().to_string();
-            if url.is_empty() || tok.is_empty() {
-                app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-                    url_input,
-                    url_cursor,
-                    token_input,
-                    token_cursor,
-                    active_field,
-                    error: Some("Both URL and token are required.".to_string()),
-                });
-            } else {
-                // Start async validation
-                app.provider_setup = Some(ProviderSetupStep::GitLabValidating {
-                    instance_url: url.clone(),
-                    token: tok.clone(),
-                });
-                start_gitlab_validation(app, url, tok);
-            }
-        }
-        Key::Char(c) => {
-            if active_field == 0 {
-                url_input.insert(char_byte_offset(&url_input, url_cursor), c);
-                url_cursor += 1;
-            } else {
-                token_input.insert(char_byte_offset(&token_input, token_cursor), c);
-                token_cursor += 1;
-            }
-            app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-                url_input,
-                url_cursor,
-                token_input,
-                token_cursor,
-                active_field,
-                error: None,
-            });
-        }
-        Key::Backspace => {
-            if active_field == 0 {
-                if url_cursor > 0 {
-                    url_cursor -= 1;
-                    url_input.remove(char_byte_offset(&url_input, url_cursor));
-                }
-            } else if token_cursor > 0 {
-                token_cursor -= 1;
-                token_input.remove(char_byte_offset(&token_input, token_cursor));
-            }
-            app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-                url_input,
-                url_cursor,
-                token_input,
-                token_cursor,
-                active_field,
-                error: None,
-            });
-        }
-        Key::Left => {
-            if active_field == 0 {
-                url_cursor = url_cursor.saturating_sub(1);
-            } else {
-                token_cursor = token_cursor.saturating_sub(1);
-            }
-            app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-                url_input,
-                url_cursor,
-                token_input,
-                token_cursor,
-                active_field,
-                error,
-            });
-        }
-        Key::Right => {
-            if active_field == 0 {
-                if url_cursor < url_input.chars().count() {
-                    url_cursor += 1;
-                }
-            } else if token_cursor < token_input.chars().count() {
-                token_cursor += 1;
-            }
-            app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-                url_input,
-                url_cursor,
-                token_input,
-                token_cursor,
-                active_field,
-                error,
-            });
-        }
-        Key::Home => {
-            if active_field == 0 {
-                url_cursor = 0;
-            } else {
-                token_cursor = 0;
-            }
-            app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-                url_input,
-                url_cursor,
-                token_input,
-                token_cursor,
-                active_field,
-                error,
-            });
-        }
-        Key::End => {
-            if active_field == 0 {
-                url_cursor = url_input.chars().count();
-            } else {
-                token_cursor = token_input.chars().count();
-            }
-            app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-                url_input,
-                url_cursor,
-                token_input,
-                token_cursor,
-                active_field,
-                error,
-            });
-        }
-        _ => {
-            app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-                url_input,
-                url_cursor,
-                token_input,
-                token_cursor,
-                active_field,
-                error,
-            });
+}
+
+impl GitlabFields {
+    /// The step this state describes.
+    fn into_step(self) -> ProviderSetupStep {
+        ProviderSetupStep::GitLabSetup {
+            url_input: self.url_input,
+            url_cursor: self.url_cursor,
+            url_selection: self.url_selection,
+            token_input: self.token_input,
+            token_cursor: self.token_cursor,
+            token_selection: self.token_selection,
+            active_field: self.active_field,
+            error: self.error,
         }
     }
+
+    /// The field being typed into: `true` for the token, `false` for the URL.
+    fn on_token(&self) -> bool {
+        self.active_field == 1
+    }
+
+    /// The text, caret and selection of the active field.
+    fn active_mut(&mut self) -> (&mut String, &mut usize, &mut Option<(usize, usize)>) {
+        if self.on_token() {
+            (
+                &mut self.token_input,
+                &mut self.token_cursor,
+                &mut self.token_selection,
+            )
+        } else {
+            (
+                &mut self.url_input,
+                &mut self.url_cursor,
+                &mut self.url_selection,
+            )
+        }
+    }
+
+    /// Clear the active field's selection, keeping its caret.
+    fn clear_selection(&mut self) {
+        let (_, _, selection) = self.active_mut();
+        *selection = None;
+    }
+}
+
+/// Remove the active field's selected characters, leaving the caret at the
+/// start of the range.
+///
+/// # Returns
+///
+/// `true` when there was a selection (and it was removed).
+fn gitlab_remove_selection(fields: &mut GitlabFields) -> bool {
+    let (text, cursor, selection) = fields.active_mut();
+    let Some((start, end)) = selection.take() else {
+        return false;
+    };
+    let first = char_byte_offset(text, start);
+    let last = char_byte_offset(text, end);
+    text.replace_range(first..last, "");
+    *cursor = start;
+    true
+}
+
+/// Handle a key while the provider setup dialog shows the GitLab setup form.
+fn on_gitlab_setup(app: &mut App, key: KeyInput, mut fields: GitlabFields) {
+    match key.key {
+        Key::Tab | Key::BackTab => {
+            fields.active_field = if fields.on_token() { 0 } else { 1 };
+            fields.error = fields.error.take();
+        }
+        Key::Enter => {
+            let url = fields.url_input.trim().to_string();
+            let tok = fields.token_input.trim().to_string();
+            if url.is_empty() || tok.is_empty() {
+                fields.error = Some("Both URL and token are required.".to_string());
+                app.provider_setup = Some(fields.into_step());
+                return;
+            }
+            app.provider_setup = Some(ProviderSetupStep::GitLabValidating {
+                instance_url: url.clone(),
+                token: tok.clone(),
+            });
+            start_gitlab_validation(app, url, tok);
+            return;
+        }
+        Key::Char('a') if key.mods == Modifiers::CTRL => {
+            let (text, cursor, selection) = fields.active_mut();
+            let len = text.chars().count();
+            *selection = (len > 0).then_some((0, len));
+            *cursor = len;
+        }
+        Key::Char(c) if !key.mods.contains(Modifiers::CTRL) => {
+            gitlab_remove_selection(&mut fields);
+            let cursor_at = {
+                let (text, cursor, _) = fields.active_mut();
+                char_byte_offset(text, *cursor)
+            };
+            let (text, cursor, _) = fields.active_mut();
+            text.insert(cursor_at, c);
+            *cursor += 1;
+            fields.error = None;
+        }
+        Key::Backspace => {
+            if !gitlab_remove_selection(&mut fields) {
+                let (text, cursor, _) = fields.active_mut();
+                if *cursor > 0 {
+                    *cursor -= 1;
+                    let at = char_byte_offset(text, *cursor);
+                    text.remove(at);
+                }
+            }
+            fields.error = None;
+        }
+        Key::Delete => {
+            if !gitlab_remove_selection(&mut fields) {
+                let (text, cursor, _) = fields.active_mut();
+                if *cursor < text.chars().count() {
+                    let at = char_byte_offset(text, *cursor);
+                    text.remove(at);
+                }
+            }
+            fields.error = None;
+        }
+        Key::Left => {
+            fields.clear_selection();
+            let (_, cursor, _) = fields.active_mut();
+            *cursor = (*cursor).saturating_sub(1);
+        }
+        Key::Right => {
+            fields.clear_selection();
+            let (text, cursor, _) = fields.active_mut();
+            *cursor = (*cursor + 1).min(text.chars().count());
+        }
+        Key::Home => {
+            fields.clear_selection();
+            let (_, cursor, _) = fields.active_mut();
+            *cursor = 0;
+        }
+        Key::End => {
+            fields.clear_selection();
+            let (text, cursor, _) = fields.active_mut();
+            *cursor = text.chars().count();
+        }
+        _ => {}
+    }
+    app.provider_setup = Some(fields.into_step());
 }
 
 /// Handle a key while the provider setup dialog shows the GitLab credential validation step.
@@ -2663,8 +2674,10 @@ fn on_gitlab_validating(app: &mut App, key: KeyInput, instance_url: String, toke
         app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
             url_input: instance_url,
             url_cursor: 0,
+            url_selection: None,
             token_input: token,
             token_cursor: 0,
+            token_selection: None,
             active_field: 0,
             error: Some("Validation cancelled.".to_string()),
         });
@@ -3044,8 +3057,10 @@ fn start_gitlab_validation(app: &mut App, instance_url: String, token: String) {
             app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
                 url_input: instance_url,
                 url_cursor: 0,
+                url_selection: None,
                 token_input: token,
                 token_cursor: 0,
+                token_selection: None,
                 active_field: 0,
                 error: Some("No async runtime available.".to_string()),
             });

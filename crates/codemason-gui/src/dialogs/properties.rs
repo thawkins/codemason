@@ -26,13 +26,14 @@
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
 
+use codemason_agent::project::MAX_DESCRIPTION_CHARS;
 use codemason_app_core::app::App;
 use codemason_app_core::input_event::Key;
 use codemason_app_core::project_properties::{Choice, Field};
 
 use super::{material_actions, material_hint, material_modal, plain, send_key};
 use crate::material::list::list_item;
-use crate::material::text_field::{ValueCursor, outlined_value};
+use crate::material::text_field::{BoundStyle, outlined_bound_text_field, outlined_value};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -77,14 +78,27 @@ pub fn properties_title(name: &str) -> String {
     format!("Properties: {name}")
 }
 
-/// Send this frame's pastes to the App, which puts them in the
-/// description (`App::handle_paste_text`).
+/// The label of the chosen entry of `choices`.
+fn chosen(choices: &[Choice], index: usize) -> &str {
+    choices.get(index).map_or("", |c| c.label.as_str())
+}
+
+/// Take this frame's pastes into the description, before the key router.
+///
+/// `egui` turns `Ctrl+V` into an `Event::Paste` alone, so app-core never sees
+/// the key. A paste while the description is being edited is the editor's own
+/// (egui applies it at the caret and replaces the selection), so it is left
+/// alone to avoid inserting it twice; otherwise it goes to the App's
+/// `handle_paste_text`, which puts it in the description.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context, before the router reads input.
-/// * `app` - the App whose properties dialog is open.
+/// * `app` - the App whose properties dialog receives the paste.
 pub fn prepare(ctx: &egui::Context, app: &mut App) {
+    if app.sidebar.properties.is_none() || ctx.text_edit_focused() {
+        return;
+    }
     let mut pasted = Vec::new();
     ctx.input_mut(|input| {
         input.events.retain(|event| match event {
@@ -100,11 +114,6 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
     }
 }
 
-/// The label of the chosen entry of `choices`.
-fn chosen(choices: &[Choice], index: usize) -> &str {
-    choices.get(index).map_or("", |c| c.label.as_str())
-}
-
 /// Draw the properties dialog while the App shows it.
 ///
 /// # Arguments
@@ -117,7 +126,7 @@ fn chosen(choices: &[Choice], index: usize) -> &str {
 /// `true` while the dialog is open.
 pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     let palette = palette_for(app, ctx);
-    let Some(dialog) = app.sidebar.properties.as_ref() else {
+    let Some(dialog) = app.sidebar.properties.as_mut() else {
         return false;
     };
     let title = properties_title(&dialog.project_name);
@@ -129,12 +138,26 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         &title,
         WIDTH,
         |ui| {
+            // The description is typed into, so it is a real editor bound to
+            // the App's copy: a click or drag places the caret and selects,
+            // and Ctrl+A/C/X/V act on it.
+            let description = outlined_bound_text_field(
+                ui,
+                &palette,
+                DESCRIPTION_LABEL,
+                &mut dialog.description,
+                &mut dialog.caret,
+                &mut dialog.selection,
+                BoundStyle::plain(),
+                MAX_DESCRIPTION_CHARS,
+            );
+            if description.has_focus() {
+                dialog.focus = Field::Description;
+            }
+            ui.add_space(space::LG);
+            // The two choice fields are chosen, never typed into, so they are
+            // drawn read-only.
             for (label, field, value) in [
-                (
-                    DESCRIPTION_LABEL,
-                    Field::Description,
-                    dialog.description.as_str(),
-                ),
                 (
                     BACKEND_LABEL,
                     Field::Backend,
@@ -146,12 +169,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     chosen(&dialog.models, dialog.model),
                 ),
             ] {
-                // Only the description is typed into; the two choice fields
-                // hold no caret of their own, so they draw none.
-                let cursor = (field == Field::Description).then_some(ValueCursor {
-                    cursor: dialog.caret,
-                    selection: None,
-                });
                 outlined_value(
                     ui,
                     &palette,
@@ -160,7 +177,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     dialog.focus == field,
                     None,
                     false,
-                    cursor,
+                    None,
                 );
                 ui.add_space(space::LG);
             }

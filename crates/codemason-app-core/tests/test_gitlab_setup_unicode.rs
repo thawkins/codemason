@@ -19,8 +19,10 @@ fn gitlab_setup(active: u8) -> ProviderSetupStep {
     ProviderSetupStep::GitLabSetup {
         url_input: String::new(),
         url_cursor: 0,
+        url_selection: None,
         token_input: String::new(),
         token_cursor: 0,
+        token_selection: None,
         active_field: active,
         error: None,
     }

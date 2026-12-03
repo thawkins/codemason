@@ -1034,8 +1034,10 @@ impl App {
             self.provider_setup = Some(ProviderSetupStep::GitLabSetup {
                 url_input: url,
                 url_cursor: 0,
+                url_selection: None,
                 token_input: tok,
                 token_cursor: 0,
+                token_selection: None,
                 active_field: 0,
                 error: error
                     .clone()

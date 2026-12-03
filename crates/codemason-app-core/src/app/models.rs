@@ -1030,29 +1030,39 @@ impl App {
         } else if let ProviderSetupStep::GitLabSetup {
             url_input,
             url_cursor,
+            url_selection,
             token_input,
             token_cursor,
+            token_selection,
             active_field,
             ..
         } = step
         {
-            if *active_field == 0 {
-                let insert_pos = url_input
-                    .char_indices()
-                    .nth(*url_cursor)
-                    .map(|(byte, _)| byte)
-                    .unwrap_or_else(|| url_input.len());
-                url_input.insert_str(insert_pos, &clean);
-                *url_cursor += clean.chars().count();
+            // A paste replaces the active field's selection, as typing does.
+            let (text, cursor, selection) = if *active_field == 0 {
+                (url_input, url_cursor, url_selection)
             } else {
-                let insert_pos = token_input
+                (token_input, token_cursor, token_selection)
+            };
+            if let Some((start, end)) = selection.take() {
+                let first = text
                     .char_indices()
-                    .nth(*token_cursor)
-                    .map(|(byte, _)| byte)
-                    .unwrap_or_else(|| token_input.len());
-                token_input.insert_str(insert_pos, &clean);
-                *token_cursor += clean.chars().count();
+                    .nth(start)
+                    .map_or(text.len(), |(byte, _)| byte);
+                let last = text
+                    .char_indices()
+                    .nth(end)
+                    .map_or(text.len(), |(byte, _)| byte);
+                text.replace_range(first..last, "");
+                *cursor = start;
             }
+            let insert_pos = text
+                .char_indices()
+                .nth(*cursor)
+                .map(|(byte, _)| byte)
+                .unwrap_or_else(|| text.len());
+            text.insert_str(insert_pos, &clean);
+            *cursor += clean.chars().count();
         } else if let ProviderSetupStep::TelemetrySetup {
             endpoint_field,
             interval_field,
