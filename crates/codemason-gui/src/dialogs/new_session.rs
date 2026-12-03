@@ -129,7 +129,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             // frame's keys are routed, so the text lands where the pointer
             // chose (`dialogs::prepare`); the field itself only draws the
             // value and the caret the App holds.
-            let _ = outlined_editable_value(
+            outlined_editable_value(
                 ui,
                 &palette,
                 NAME_LABEL,
@@ -141,7 +141,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             );
             if let Some(branch) = &dialog.branch {
                 ui.add_space(space::SM);
-                let _ = outlined_editable_value(
+                outlined_editable_value(
                     ui,
                     &palette,
                     BRANCH_LABEL,

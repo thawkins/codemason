@@ -598,7 +598,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 // fields moves that caret before this frame's keys are routed
                 // (`dialogs::prepare`), which is what makes typing and a paste
                 // in the click's own frame land where the pointer chose.
-                let _ = outlined_editable_value(
+                outlined_editable_value(
                     ui,
                     &palette,
                     field.label,

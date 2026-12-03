@@ -202,7 +202,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             // list and the checkpoints chip still report their own clicks,
             // because they change what the form does rather than where a caret
             // sits.
-            let _ = outlined_editable_value(
+            outlined_editable_value(
                 ui,
                 &palette,
                 goal_label,
@@ -216,7 +216,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             for pair in TEXT_FIELDS[1..].chunks(2) {
                 ui.columns(2, |columns| {
                     for (column, (label, field)) in columns.iter_mut().zip(pair) {
-                        let _ = outlined_editable_value(
+                        outlined_editable_value(
                             column,
                             &palette,
                             label,

@@ -100,7 +100,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             // A click on this field moves its caret before this frame's keys
             // are routed, so the text lands where the pointer chose
             // (`dialogs::prepare`); the field draws the caret the App holds.
-            let _ = outlined_editable_value(
+            outlined_editable_value(
                 ui,
                 &palette,
                 NAME_LABEL,

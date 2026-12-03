@@ -101,6 +101,17 @@
   when the cursor is suppressed (the caret then draws at the end for every
   position).
 
+- Fixed: the CI `Security guards` job failed on the change above, because the
+  five dialogs called `outlined_editable_value` as `let _ = ...` to discard the
+  now-unused `Response`. `scripts/check-silent-errors.sh` (ANTIPAT M4) reads a
+  `let _ =` binding as a masked error, and those five files had a baseline of 0,
+  so the guard reported two masked sites in `loop_setup.rs` and `new_session.rs`
+  and one each in `properties.rs`, `provider.rs` and `rename.rs`. The draw is
+  infallible and `egui::Response` is not `#[must_use]`, so nothing was being
+  masked: the calls are now plain statements, which is what `outlined_value`
+  already does at its other call sites. No `// INTENTIONAL:` marker is needed,
+  because there is no error to justify.
+
 - Fixed: a session card's request row could hide its own number or drop a
   failure reason, found in review of #156. The row's supporting line was drawn
   left to right and a reason that did not fit was silently skipped
