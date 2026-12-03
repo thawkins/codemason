@@ -281,6 +281,47 @@ fn test_spec_create_ok_starts_the_generation_with_the_typed_values() {
 }
 
 #[test]
+fn test_spec_create_enter_in_a_field_creates_the_spec() {
+    let scratch = Scratch::new("create-enter");
+    let (_runtime, mut harness) = rig(&scratch.dir);
+    open_entry(&mut harness, "Create");
+    harness.get_by_label(NAME_LABEL).type_text("websocket");
+    harness.run();
+    harness.get_by_label(REQUIREMENT_LABEL).click();
+    harness.run();
+    harness
+        .get_by_label(REQUIREMENT_LABEL)
+        .type_text("real-time collaboration");
+    harness.run();
+    // Enter ends a single-line field's edit instead of inserting a newline, so
+    // the dialog must read it as the submission; otherwise it only drops the
+    // focus and nothing is created.
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(!create_open(&harness.ctx), "Enter submits the dialog");
+    let app = harness.state().app();
+    let text = transcript_text(app);
+    assert!(text.contains("websocket"), "{text}");
+    assert!(text.contains("Generating specification"), "{text}");
+    assert!(app.session.input.is_empty(), "{:?}", app.session.input);
+}
+
+#[test]
+fn test_spec_create_enter_with_an_unfinished_dialog_creates_nothing() {
+    let scratch = Scratch::new("create-enter-blank");
+    let (_runtime, mut harness) = rig(&scratch.dir);
+    open_entry(&mut harness, "Create");
+    harness.get_by_label(NAME_LABEL).type_text("websocket");
+    harness.run();
+    // The requirement is still blank, so Enter must not get past the same
+    // validation the Create button applies.
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(create_open(&harness.ctx), "the dialog stays open");
+    assert_eq!(transcript_text(harness.state().app()), "");
+}
+
+#[test]
 fn test_spec_create_cancel_closes_running_nothing() {
     let scratch = Scratch::new("create-cancel");
     let (_runtime, mut harness) = rig(&scratch.dir);

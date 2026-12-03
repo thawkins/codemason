@@ -788,14 +788,20 @@ running the same backend `/spec` runs with no command line involved:
 
 | Entry | What it does |
 | --- | --- |
-| **Create** | Opens a dialog with the `/spec create` options: **Name** and **Requirement** (both required), then the optional **From research** and **Target folder**. Create stays disabled until the name is a valid spec ID (letters, digits, `-`, `_`) and the requirement is filled in. |
-| **List** | Lists every spec under this project's `specs/` in the message window, exactly as `/spec list` does. |
+| **Create** | Opens a dialog with the `/spec create` options: **Name** and **Requirement** (both required), then the optional **From research** and **Target folder**. Create stays disabled until the name is a valid spec ID (letters, digits, `-`, `_`) and the requirement is filled in. `Enter` in any field creates the spec, under the same rule. |
+| **List** | Lists every spec under this project's `specs/` in the message window, exactly as `/spec list` does. Each activation opens its own report, so a second **List** never continues the first one's table. |
 | **Implement** | Opens a picker of this project's specs, each with its status and title, and starts the chosen one's implementation the way `/spec impl <spec-id>` does. A spec already `implemented` or `verified` is listed but cannot be chosen, because `/spec impl` refuses it. |
 
 `Esc`, **Cancel** or a click outside a dialog closes it without running
 anything. None of the three types a `/command` into the prompt, so a click
 takes effect at once and a requirement containing quotes or a leading `--` is
 the requirement it names.
+
+**Create** and **Implement** start work on the session, so while a turn is
+executing they refuse rather than run: the report says the agent is still
+executing and nothing was started, and names the typed `/spec ...` command,
+which queues for the next turn boundary like any other command. **List** only
+reads what is on disk, so it reports at once even mid-turn.
 
 ---
 

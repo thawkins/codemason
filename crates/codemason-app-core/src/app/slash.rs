@@ -9895,6 +9895,13 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         from_research: Option<String>,
         folder: Option<String>,
     ) {
+        // Each menu action is a command of its own, so it opens its own
+        // report block - what `execute_slash_command_inner` does for a typed
+        // command - instead of continuing whatever report came before it.
+        self.session.force_new_message = true;
+        if self.spec_menu_refuse_while_busy("/spec create") {
+            return;
+        }
         self.spec_create(
             name.trim().to_string(),
             requirement.trim().to_string(),
@@ -9907,6 +9914,10 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     /// List the specs under the focused session's `specs/` root in the
     /// message window, as `/spec list` does (with no filters).
     pub async fn spec_list_from_menu(&mut self) {
+        // A list reads no turn state, so it is safe mid-turn - but a second
+        // activation must not append its table to the previous one's last
+        // row, which is what `force_new_message` is for here.
+        self.session.force_new_message = true;
         let specs_root = self.cwd_path.join("specs");
         let manager = move || SpecManager::new(&specs_root);
         // The table, or the argument error the dialog cannot produce, is
@@ -9926,6 +9937,12 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     ///
     /// * `spec_id` - the spec the dialog picked.
     pub async fn spec_impl_from_menu(&mut self, spec_id: &str) {
+        // Each menu action is a command of its own, so it opens its own
+        // report block (see `spec_create_from_menu`).
+        self.session.force_new_message = true;
+        if self.spec_menu_refuse_while_busy("/spec impl") {
+            return;
+        }
         let specs_root = self.cwd_path.join("specs");
         let manager = move || SpecManager::new(&specs_root);
         // Every outcome is reported in the message window and the status line
@@ -9934,6 +9951,40 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         let _ = self
             .spec_impl(&manager, spec_id.trim().to_string(), None, false)
             .await;
+    }
+
+    /// Refuse a Spec menu action that would start work while a turn is
+    /// executing, reporting why.
+    ///
+    /// The menu's backends are called directly, so they bypass
+    /// [`Self::run_or_queue_slash_command`], which queues an ordinary command
+    /// for the next turn boundary (FR-017/FR-005). Running one anyway would
+    /// hand the session a second processor call and replace the running turn's
+    /// cancellation flag, and either turn's completion could then mark the
+    /// session idle - or, for `/spec impl`, advance the new run and complete a
+    /// task the old one never finished. The typed command is the queued form,
+    /// so it is named as the alternative.
+    ///
+    /// # Arguments
+    ///
+    /// * `action` - the command the menu entry stands for, as the report and
+    ///   the status line name it.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the action was refused, so the caller must not run it.
+    fn spec_menu_refuse_while_busy(&mut self, action: &str) -> bool {
+        if !self.is_input_blocked() {
+            return false;
+        }
+        self.append_assistant_text(&format!(
+            "From: {action}\n\n\
+             [warn] The agent is still executing - nothing was started. Run it \
+             again once the turn has finished, or type `{action}`, which queues \
+             for the next turn boundary."
+        ));
+        self.status = format!("spec: {action} deferred");
+        true
     }
 
     /// Run the `/spec` `SpecCommand::Create` arm.

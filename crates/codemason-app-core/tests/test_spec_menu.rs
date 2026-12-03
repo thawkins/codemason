@@ -48,6 +48,24 @@ impl Scratch {
         std::fs::write(dir.join("SPEC.md"), format!("{frontmatter}# {title}\n")).expect("SPEC.md");
         self
     }
+
+    /// Give `id` a `PLAN.md` holding one pending task, so `/spec impl` has
+    /// something to run.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the spec identifier.
+    fn plan(&self, id: &str) -> &Self {
+        std::fs::write(
+            self.root.join(id).join("PLAN.md"),
+            "## Tasks\n\n\
+             | ID | Title | Requirement | Effort | Priority | Status | Dependencies |\n\
+             |---|---|---|---|---|---|---|\n\
+             | T-001 | Add the thing | FR-001 | S | Critical | pending | - |\n",
+        )
+        .expect("PLAN.md");
+        self
+    }
 }
 
 impl Drop for Scratch {
@@ -196,4 +214,116 @@ async fn test_spec_list_from_menu_with_no_specs_says_so() {
 
     let text = transcript_text(&app);
     assert!(text.contains("No specs found"), "{text}");
+}
+
+// A second activation must open its own message, not append its table to the
+// last row of the first one's: `force_new_message` is what a typed command's
+// dispatcher sets before running it.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_spec_list_from_menu_twice_starts_a_second_message() {
+    let scratch = Scratch::new("list-twice");
+    scratch.spec("websocket", "Real-time collaboration", Some("draft"));
+    let mut app = app_in(scratch.root.parent().expect("project dir"));
+    let before = app.session.messages.len();
+
+    app.spec_list_from_menu().await;
+    app.spec_list_from_menu().await;
+
+    let rows = app.session.messages.len() - before;
+    assert_eq!(rows, 2, "one message per activation, got {rows}");
+    let last = app
+        .session
+        .messages
+        .last()
+        .expect("the second report")
+        .text_content();
+    assert!(
+        last.starts_with("From: /spec list"),
+        "the second report opens its own block: {last:?}"
+    );
+}
+
+/// Mark the app as executing a turn, as a running processor does.
+fn busy(app: &mut codemason_app_core::app::App) {
+    app.session.is_processing = true;
+}
+
+// The menu calls `App::spec_create` directly, so it bypasses the queue in
+// `run_or_queue_slash_command`: started mid-turn it would hand the session a
+// second processor call and replace the running turn's cancellation flag.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_spec_create_from_menu_is_refused_while_a_turn_runs() {
+    let scratch = Scratch::new("create-busy");
+    let mut app = app_in(scratch.root.parent().expect("project dir"));
+    busy(&mut app);
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    app.session.cancel_flag = Some(flag.clone());
+    let before = app.session.messages.len();
+
+    app.spec_create_from_menu("websocket", "real-time collab", None, None)
+        .await;
+
+    // Nothing was submitted: no generation prompt, no new turn, and the
+    // running turn keeps its own cancellation flag.
+    assert!(
+        std::sync::Arc::ptr_eq(app.session.cancel_flag.as_ref().expect("the flag"), &flag),
+        "the running turn's cancellation flag was replaced"
+    );
+    let added: Vec<String> = app.session.messages[before..]
+        .iter()
+        .map(|m| m.text_content())
+        .collect();
+    assert_eq!(added.len(), 1, "one refusal message expected: {added:?}");
+    assert!(added[0].starts_with("From: /spec create"), "{}", added[0]);
+    assert!(added[0].contains("still executing"), "{}", added[0]);
+    assert!(
+        !added[0].contains("Generating specification"),
+        "the generation started anyway: {}",
+        added[0]
+    );
+    assert!(app.status.contains("deferred"), "status: {}", app.status);
+}
+
+// The same guard for `/spec impl`: its completion advances `spec_impl_state`,
+// so a run started over a live turn could complete a task that turn never
+// finished.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_spec_impl_from_menu_is_refused_while_a_turn_runs() {
+    let scratch = Scratch::new("impl-busy");
+    scratch
+        .spec("alpha", "The alpha spec", Some("approved"))
+        .plan("alpha");
+    let mut app = app_in(scratch.root.parent().expect("project dir"));
+    busy(&mut app);
+    let before = app.session.messages.len();
+
+    app.spec_impl_from_menu("alpha").await;
+
+    assert!(
+        app.session.spec_impl_state.is_none(),
+        "an implementation run was started mid-turn"
+    );
+    let added: Vec<String> = app.session.messages[before..]
+        .iter()
+        .map(|m| m.text_content())
+        .collect();
+    assert_eq!(added.len(), 1, "one refusal message expected: {added:?}");
+    assert!(added[0].starts_with("From: /spec impl"), "{}", added[0]);
+    assert!(added[0].contains("still executing"), "{}", added[0]);
+    assert!(app.status.contains("deferred"), "status: {}", app.status);
+}
+
+// The refusal is only for a busy session: an idle one runs the action.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_spec_create_from_menu_runs_when_the_session_is_idle() {
+    let scratch = Scratch::new("create-idle");
+    let mut app = app_in(scratch.root.parent().expect("project dir"));
+
+    app.spec_create_from_menu("websocket", "real-time collab", None, None)
+        .await;
+
+    let text = transcript_text(&app);
+    assert!(text.contains("Generating specification"), "{text}");
+    assert!(!text.contains("still executing"), "{text}");
+    assert!(app.session.is_processing, "the generation turn started");
 }

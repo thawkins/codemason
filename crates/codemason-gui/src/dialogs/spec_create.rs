@@ -214,7 +214,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecCreate> {
             // The second option carries its own id: the two fields are drawn at
             // once and the label alone would collide with any other
             // "Requirement" field a later dialog draws.
-            outlined_text_field_with_id(
+            let requirement = outlined_text_field_with_id(
                 ui,
                 palette,
                 Id::unique("codemason_spec_create_requirement"),
@@ -224,7 +224,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecCreate> {
                 false,
             );
             ui.add_space(space::LG);
-            outlined_text_field_with_id(
+            let research = outlined_text_field_with_id(
                 ui,
                 palette,
                 Id::unique("codemason_spec_create_research"),
@@ -234,7 +234,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecCreate> {
                 false,
             );
             ui.add_space(space::LG);
-            outlined_text_field_with_id(
+            let folder = outlined_text_field_with_id(
                 ui,
                 palette,
                 Id::unique("codemason_spec_create_folder"),
@@ -245,13 +245,21 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecCreate> {
             );
             ui.add_space(space::LG);
             let ready = state.pick().is_some();
+            // Enter in any field submits, as the module docs say. Each is a
+            // single-line editor, so Enter ends its edit instead of inserting a
+            // newline; without this it would only drop the focus and create
+            // nothing. `swarm::show` reads its one field the same way.
+            let entered = [&name, &requirement, &research, &folder]
+                .iter()
+                .any(|field| field.lost_focus())
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
             dialog_actions(ui, |ui| {
                 let create = ui
                     .add_enabled_ui(ready, |ui| {
                         button(ui, palette, ButtonKind::Filled, None, OK_CREATE)
                     })
                     .inner;
-                ok = create.clicked() && ready;
+                ok = (create.clicked() || entered) && ready;
                 cancel = button(ui, palette, ButtonKind::Text, None, CANCEL_CREATE).clicked();
             });
         },

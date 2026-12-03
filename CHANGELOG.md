@@ -23,15 +23,27 @@
     `App::spec_list_from_menu` - the same backends the `/spec` arms call, so the
     report, the status line and the log entry are identical to a typed
     command's, while a requirement carrying quotes or a leading `--` is exactly
-    the requirement it names instead of being re-parsed. The ribbon gains a
-    **Spec** tab (Create, List, Implement) between **Review** and **Help**, and
-    the macOS native menu carries the same three items
-    (`platform::menu::spec_menu`, `MenuAction::SpecCreate` / `SpecList` /
-    `SpecImplement`), so the two surfaces cannot drift. Both dialogs are GUI
-    state in egui memory rather than App state, hold the keyboard while they are
-    open (the shell routes no keys or menu commands to the App), and close on
-    Cancel, `Esc` or a click outside without running anything. The spec index
-    they read (`codemason_app_core::app::spec_menu::spec_index`) is a plain
+    the requirement it names instead of being re-parsed. **Create** and
+    **Implement** start work on the session, so while a turn is executing they
+    refuse and say why instead of running: a direct call bypasses the queue in
+    `run_or_queue_slash_command`, and would otherwise hand the session a second
+    processor call, replace the running turn's cancellation flag and let either
+    turn's completion mark the session idle - or, for an implementation, advance
+    the new run and complete a task the old one never finished. The refusal names
+    the typed command, which queues for the next turn boundary. **List** only
+    reads what is on disk, so it reports at once; each activation sets
+    `force_new_message`, as a typed command's dispatcher does, so a second
+    **List** opens its own report instead of appending its table to the first
+    one's last row. The ribbon gains a **Spec** tab (Create, List, Implement)
+    between **Review** and **Help**, and the macOS native menu carries the same
+    three items (`platform::menu::spec_menu`, `MenuAction::SpecCreate` /
+    `SpecList` / `SpecImplement`), so the two surfaces cannot drift. Both dialogs
+    are GUI state in egui memory rather than App state, hold the keyboard while
+    they are open (the shell routes no keys or menu commands to the App), and
+    close on Cancel, `Esc` or a click outside without running anything; `Enter`
+    in any of **Create**'s four fields creates the spec, under the same
+    name-and-requirement rule its button applies. The spec index they read
+    (`codemason_app_core::app::spec_menu::spec_index`) is a plain
     directory read of an immediate subdirectory holding a readable `SPEC.md`,
     which is what `SpecIo::discover_specs` finds, so a dialog drawing inside the
     window's own frame needs no runtime re-entered around it. The two dialogs'
