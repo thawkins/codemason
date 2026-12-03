@@ -25,8 +25,13 @@ const PRE_AUTOMERGE_VERSION: &str = "15";
 /// A fresh database file unique to `name`, under the git-ignored
 /// `target/temp/` tree.
 fn db_path(name: &str) -> PathBuf {
+    // Per-process directory: a fixed shared path let a concurrent run of this
+    // test (another checkout, or a second nextest run) delete the database and
+    // its WAL files from under this one mid-test, so the reopen would see a
+    // half-written schema rather than the rewound one.
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/temp/automerge_column")
+        .join(std::process::id().to_string())
         .join(name);
     let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
     std::fs::create_dir_all(&dir).expect("create fixture dir");
