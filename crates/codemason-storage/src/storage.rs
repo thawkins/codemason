@@ -2336,6 +2336,19 @@ impl Storage {
     /// assert_eq!(storage.session_request("s").unwrap(), Some(request));
     /// ```
     pub fn set_session_request(&self, request: &SessionRequest) -> Result<()> {
+        self.write_session_request(request, AutofixOnBind::Keep)
+    }
+
+    /// [`Storage::set_session_request`], plus the Auto-fix change `autofix`
+    /// asks for, in the same transaction as the binding write. A separate
+    /// second write could fail (a busy database) after the binding landed,
+    /// leaving a request bound with Auto-fix off while the caller reported
+    /// an error.
+    fn write_session_request(
+        &self,
+        request: &SessionRequest,
+        autofix: AutofixOnBind,
+    ) -> Result<()> {
         let mut conn = lock_conn!(self)?;
         // The binding and its history row are written together. IMMEDIATE, not
         // the default DEFERRED: the decision below is a read (`previous`) that
@@ -2364,6 +2377,7 @@ impl Storage {
         // Keep the history only for the request already bound. A first bind,
         // or one after `clear_session_request`, drops whatever an earlier
         // binding left behind.
+        let first_bind = previous.is_none();
         let keep_history = previous.is_some_and(|(forge, host, repo, number)| {
             forge == request.forge
                 && host == request.host
@@ -2398,6 +2412,19 @@ impl Storage {
                 Utc::now().to_rfc3339()
             ],
         )?;
+        let enable = match autofix {
+            AutofixOnBind::Keep => false,
+            AutofixOnBind::OnIfFirst => first_bind,
+            AutofixOnBind::On => true,
+        };
+        if enable {
+            // What `set_session_autofix(.., true)` writes.
+            tx.execute(
+                "UPDATE session_requests SET autofix = 1, autofix_paused = 0, \
+                 autofix_resumed_at = ?2 WHERE session_id = ?1",
+                params![request.session_id, Utc::now().to_rfc3339()],
+            )?;
+        }
         if !keep_history {
             // Same transaction as the binding write, so a poll can never see
             // the new request with the old request's history.
@@ -2739,16 +2766,39 @@ impl Storage {
         request: &SessionRequest,
         autofix_default: bool,
     ) -> Result<String> {
+        let autofix = if autofix_default {
+            AutofixOnBind::OnIfFirst
+        } else {
+            AutofixOnBind::Keep
+        };
+        self.bind_root(request, autofix)
+    }
+
+    /// Binds `request` to the top-level session of `request.session_id`, as
+    /// [`Storage::bind_session_request`] does, and turns Auto-fix on for it
+    /// whatever its earlier setting, in the same transaction (the
+    /// `autofix_add` tool, which opens a request in order to watch it).
+    ///
+    /// # Returns
+    ///
+    /// The id of the session the request was bound to.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a query or the write fails; then nothing is
+    /// written.
+    pub fn bind_session_request_watched(&self, request: &SessionRequest) -> Result<String> {
+        self.bind_root(request, AutofixOnBind::On)
+    }
+
+    /// The shared body of the two binds above.
+    fn bind_root(&self, request: &SessionRequest, autofix: AutofixOnBind) -> Result<String> {
         let root = self.root_session_id(&request.session_id)?;
-        let was_bound = self.session_request(&root)?.is_some();
         let bound = SessionRequest {
             session_id: root.clone(),
             ..request.clone()
         };
-        self.set_session_request(&bound)?;
-        if autofix_default && !was_bound {
-            self.set_session_autofix(&root, true)?;
-        }
+        self.write_session_request(&bound, autofix)?;
         Ok(root)
     }
 
@@ -7574,6 +7624,17 @@ fn rekey_sidebar_sections(
     Ok(())
 }
 
+/// What a binding write does to the session's Auto-fix setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutofixOnBind {
+    /// Leave it as it is.
+    Keep,
+    /// Turn it on when the session had no binding before
+    /// (`vcs.autofix.default_on`, FR-16).
+    OnIfFirst,
+    /// Turn it on (and clear a pause) whatever it was.
+    On,
+}
 /// The pull request (GitHub) or merge request (GitLab) a session is bound
 /// to (spec SESSIONMENU FR-14).
 #[derive(Debug, Clone, PartialEq, Eq)]

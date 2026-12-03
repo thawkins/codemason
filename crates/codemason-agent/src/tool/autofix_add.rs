@@ -285,12 +285,9 @@ pub async fn add_request(
     let info = match &outcome {
         AddOutcome::Opened { info, .. } | AddOutcome::Existing { info, .. } => info,
     };
-    let root = storage
-        .bind_session_request(&info.to_session_request(&ctx.session_id, remote), false)
-        .context("could not store the binding")?;
     storage
-        .set_session_autofix(&root, true)
-        .context("could not turn Auto-fix on")?;
+        .bind_session_request_watched(&info.to_session_request(&ctx.session_id, remote))
+        .context("could not store the binding with Auto-fix on")?;
     Ok(outcome)
 }
 
