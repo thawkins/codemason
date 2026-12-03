@@ -93,6 +93,38 @@ async fn git_checked(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+/// The branch HEAD is on, by its full ref name with `refs/heads/` removed;
+/// `None` on a detached HEAD.
+///
+/// `rev-parse --abbrev-ref` and `symbolic-ref --short` both shorten to the
+/// shortest *unambiguous* name, so a tag or remote ref named like the branch
+/// turns `fix` into `heads/fix`, which is then pushed and looked up as a
+/// branch that does not exist.
+///
+/// # Errors
+///
+/// Returns an error when git cannot be run.
+async fn current_branch(dir: &Path) -> Result<Option<String>> {
+    let output = codemason_tools_vcs::git::run_git_output_async(
+        vec![
+            "symbolic-ref".to_string(),
+            "-q".to_string(),
+            "HEAD".to_string(),
+        ],
+        dir.to_path_buf(),
+    )
+    .await?;
+    // `-q` exits 1 with no output on a detached HEAD.
+    if !output.success {
+        return Ok(None);
+    }
+    let full = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok(full
+        .strip_prefix("refs/heads/")
+        .filter(|b| !b.is_empty())
+        .map(str::to_string))
+}
+
 /// Pushes `branch` to the remote with a plain (never forced) push, setting
 /// its upstream. Git compares against the live remote, so this recreates a
 /// branch deleted there and sends commits the remote lacks.
@@ -112,7 +144,9 @@ async fn push_branch(dir: &Path, remote_name: &str, branch: &str) -> Result<bool
             "--porcelain".to_string(),
             "--set-upstream".to_string(),
             remote_name.to_string(),
-            branch.to_string(),
+            // Fully qualified, so a tag of the same name cannot make the
+            // refspec ambiguous.
+            format!("refs/heads/{branch}:refs/heads/{branch}"),
         ],
         dir.to_path_buf(),
     )
@@ -219,10 +253,9 @@ pub async fn add_request(
         .context("Storage is not available in this session.")?;
     let dir = ctx.working_dir.as_path();
     let noun = remote.kind.noun();
-    let branch = git_checked(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
-    if branch.is_empty() || branch == "HEAD" {
-        bail!("HEAD is detached; check out a branch first");
-    }
+    let branch = current_branch(dir)
+        .await?
+        .context("HEAD is detached; check out a branch first")?;
     codemason_tools_vcs::git::reject_option_like(&branch, "branch")?;
 
     let open = open_requests_for_branch(source, remote, &branch)

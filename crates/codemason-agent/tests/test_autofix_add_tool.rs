@@ -243,6 +243,43 @@ async fn test_autofix_add_pushes_opens_and_binds() {
 }
 
 #[tokio::test]
+async fn test_autofix_add_branch_named_like_a_tag() {
+    // A tag of the same name makes `rev-parse --abbrev-ref HEAD` answer
+    // `heads/fix` and a bare `git push origin fix` ambiguous; the tool must
+    // still work on the branch `fix`.
+    let (work, bare) = fixture("tag-named");
+    git(&work, &["checkout", "-q", "-b", "fix"]);
+    commit(&work, "b.txt", "Fix it");
+    git(&work, &["tag", "fix", "main"]);
+
+    let server = MockServer::start().await;
+    no_open_pulls(&server, "fix").await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls"))
+        .and(body_partial_json(json!({ "head": "fix", "base": "main" })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(pull(43, "fix")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let storage = storage();
+    let remote = detect_remote_with_hosts(&work, None, &[]).expect("github remote");
+    add_request(
+        &ctx(Arc::clone(&storage), work.clone()),
+        &json!({ "base": "main" }),
+        &remote,
+        &source(&server),
+    )
+    .await
+    .expect("add");
+    assert_eq!(
+        git(&bare, &["rev-parse", "refs/heads/fix"]),
+        git(&work, &["rev-parse", "HEAD"]),
+        "the branch, not the tag, was pushed"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_add_guesses_the_branch_it_came_from() {
     let (work, bare) = fixture("guess");
     git(&work, &["checkout", "-q", "-b", "develop"]);

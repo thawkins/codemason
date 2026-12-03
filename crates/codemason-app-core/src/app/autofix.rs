@@ -183,8 +183,10 @@ impl App {
         if let Some(branch) = self
             .storage
             .session_checkout(id)
-            .ok()
-            .flatten()
+            .unwrap_or_else(|e| {
+                tracing::debug!(error = %e, id, "autofix: session checkout unreadable");
+                None
+            })
             .and_then(|c| c.branch)
         {
             return Some(branch);
@@ -645,12 +647,15 @@ fn autofix_lines(
         let short: String = sha.chars().take(10).collect();
         let counts: Vec<String> = ["ci", "conflict", "review"]
             .iter()
-            .map(|kind| {
-                let n = storage
-                    .autofix_attempts(&request.session_id, sha, kind)
-                    .unwrap_or(0);
-                format!("{kind} {n}")
-            })
+            .map(
+                |kind| match storage.autofix_attempts(&request.session_id, sha, kind) {
+                    Ok(n) => format!("{kind} {n}"),
+                    Err(e) => {
+                        tracing::warn!(error = %e, kind, "autofix: attempts unreadable");
+                        format!("{kind} ?")
+                    }
+                },
+            )
             .collect();
         lines.push(format!("Attempts at {short}: {}", counts.join(", ")));
     }
@@ -659,15 +664,27 @@ fn autofix_lines(
 
 /// The branch checked out in `dir`, or `None` outside a work tree or on a
 /// detached head.
+///
+/// Read as the full ref with `refs/heads/` removed: `rev-parse --abbrev-ref`
+/// answers `heads/fix` when a tag is also named `fix`, and the open request
+/// of a branch by that name would never be found.
 fn current_branch(dir: &Path) -> Option<String> {
     let output =
-        codemason_tools_vcs::git::run_git_output(&["rev-parse", "--abbrev-ref", "HEAD"], dir)
-            .ok()?;
+        match codemason_tools_vcs::git::run_git_output(&["symbolic-ref", "-q", "HEAD"], dir) {
+            Ok(output) => output,
+            Err(e) => {
+                tracing::debug!(error = %e, "autofix: git unavailable for the branch");
+                return None;
+            }
+        };
+    // `-q` exits 1 with no output on a detached head.
     if !output.success {
         return None;
     }
-    let branch = String::from_utf8(output.stdout).ok()?.trim().to_string();
-    (!branch.is_empty() && branch != "HEAD").then_some(branch)
+    let full = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    full.strip_prefix("refs/heads/")
+        .filter(|branch| !branch.is_empty())
+        .map(str::to_string)
 }
 
 impl App {
@@ -728,7 +745,10 @@ impl App {
                 };
                 storage
                     .autofix_attempts(&binding.request.session_id, sha, kind)
-                    .unwrap_or(0)
+                    .unwrap_or_else(|e| {
+                        tracing::warn!(error = %e, kind, "autofix panel: attempts unreadable");
+                        0
+                    })
             },
         );
     }
