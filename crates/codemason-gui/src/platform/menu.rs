@@ -18,6 +18,11 @@
 //!   to close (`craft_quit::on_menu_event`): the shell's close path decides,
 //!   asking first while an agent turn runs ([`super::window`]).
 //! - **About** opens the About dialog ([`crate::dialogs::about`]).
+//! - **Spec > Create** opens the spec Create dialog
+//!   ([`crate::dialogs::spec_create`]), **Spec > List** lists the specs in the
+//!   message window, and **Spec > Implement** opens the Implement picker
+//!   ([`crate::dialogs::spec_implement`]); the Spec menu sits before Help on
+//!   every platform, and the window's ribbon carries the same three entries.
 //!
 //! Dependencies: `craft-menu` (model, Mac layout, driver; muda backend on
 //! macOS), `craft-keymap` (the shortcuts) and `codemason-app-core`.
@@ -35,6 +40,18 @@ pub const APP_NAME: &str = "codemason";
 /// The command of the About item.
 pub const ABOUT_COMMAND: &str = "app.about";
 
+/// The Spec menu's title, and the prefix of its items' commands.
+pub const SPEC_MENU: &str = "Spec";
+
+/// The command of the Spec menu's Create item.
+pub const SPEC_CREATE_COMMAND: &str = "spec.create";
+
+/// The command of the Spec menu's List item.
+pub const SPEC_LIST_COMMAND: &str = "spec.list";
+
+/// The command of the Spec menu's Implement item.
+pub const SPEC_IMPLEMENT_COMMAND: &str = "spec.implement";
+
 /// What a menu command runs in the App.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
@@ -47,6 +64,13 @@ pub enum MenuAction {
     About,
     /// Open the Swarm prompt dialog ([`crate::dialogs::swarm`]).
     Swarm,
+    /// Open the Spec menu's Create dialog ([`crate::dialogs::spec_create`]).
+    SpecCreate,
+    /// List the specs in the message window, as `/spec list` does.
+    SpecList,
+    /// Open the Spec menu's Implement picker
+    /// ([`crate::dialogs::spec_implement`]).
+    SpecImplement,
 }
 
 /// The app's menus, before the platform layout: the app menu, holding About.
@@ -73,11 +97,37 @@ pub fn menu_bar(keymap: &Keymap) -> MenuBar {
                 )],
             )
             .role(MenuRole::App),
+            spec_menu(),
         ],
         documents: Vec::new(),
     };
     craft_menu::apply_keymap(&mut bar, keymap);
     bar
+}
+
+/// The Spec menu: Create, List and Implement.
+///
+/// It sits before Help wherever it is laid out, and is carried here so the
+/// macOS menu bar and the window's ribbon ([`crate::ribbon`]) offer the same
+/// three entries; a click reports one of [`SPEC_CREATE_COMMAND`],
+/// [`SPEC_LIST_COMMAND`] or [`SPEC_IMPLEMENT_COMMAND`].
+///
+/// # Returns
+///
+/// The menu, with no role so the platform layout leaves it where it is.
+#[must_use]
+pub fn spec_menu() -> Menu {
+    Menu::new(
+        SPEC_MENU,
+        vec![
+            Node::Item(Item::new(CommandRef::new(SPEC_CREATE_COMMAND), "Create")),
+            Node::Item(Item::new(CommandRef::new(SPEC_LIST_COMMAND), "List")),
+            Node::Item(Item::new(
+                CommandRef::new(SPEC_IMPLEMENT_COMMAND),
+                "Implement",
+            )),
+        ],
+    )
 }
 
 /// [`menu_bar`] laid out the macOS way (`craft_menu::mac_layout`): the app
@@ -109,6 +159,15 @@ pub fn mac_menu_layout(keymap: &Keymap) -> Layout {
 pub fn menu_action(command: &CommandRef) -> Option<MenuAction> {
     if *command == CommandRef::new(ABOUT_COMMAND) {
         return Some(MenuAction::About);
+    }
+    if *command == CommandRef::new(SPEC_CREATE_COMMAND) {
+        return Some(MenuAction::SpecCreate);
+    }
+    if *command == CommandRef::new(SPEC_LIST_COMMAND) {
+        return Some(MenuAction::SpecList);
+    }
+    if *command == CommandRef::new(SPEC_IMPLEMENT_COMMAND) {
+        return Some(MenuAction::SpecImplement);
     }
     command_key_input(command).map(MenuAction::Key)
 }

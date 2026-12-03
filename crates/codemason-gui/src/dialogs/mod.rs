@@ -58,6 +58,8 @@ pub mod rename;
 pub mod router;
 pub mod session_menu;
 pub mod shortcuts;
+pub mod spec_create;
+pub mod spec_implement;
 pub mod stores;
 pub mod swarm;
 pub mod template;

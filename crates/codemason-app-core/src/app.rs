@@ -73,6 +73,7 @@ pub use self::session_view::{Attention, SessionView};
 pub use self::sessions::title_from_prompt;
 pub mod skillgen;
 mod slash;
+pub mod spec_menu;
 mod team_event_routing;
 mod ui_command;
 pub use self::ui_command::UiCommand;
