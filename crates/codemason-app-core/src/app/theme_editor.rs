@@ -90,6 +90,11 @@ impl App {
             Ok(()) => {
                 self.themes.insert_from(draft, target);
                 self.theme_editor = None;
+                if self.status.starts_with("[warn] theme not saved:")
+                    || self.status.starts_with("unsaved theme edits:")
+                {
+                    self.status = "ready".to_string();
+                }
             }
             Err(err) => {
                 tracing::warn!(theme = %name, error = %err, "failed to save the theme");
