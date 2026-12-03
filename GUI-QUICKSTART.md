@@ -96,6 +96,10 @@ for it):
 - The chevron at the right of the tabs collapses the ribbon to its tabs;
   clicking any tab opens it again. codemason remembers whether the ribbon was
   collapsed (`gui-ribbon.json` in its config directory).
+- The turn's progress line sits at the right end of the tab strip, just left
+  of that chevron: a spinner while a turn runs, then the status text or
+  `Ready`. It takes at most 40% of the strip and ends in an ellipsis past
+  that, so the tabs keep the rest of their width.
 - The transcript fills its pane as a page, and the prompt is an outlined
   field under it, as wide as its pane.
 - A side panel fades in when you open it. The side panels use the theme's
@@ -201,11 +205,12 @@ If a provider is already configured, `/model` jumps straight to that provider's
 model list instead of asking you to pick a provider again. Use `/model show` to
 print metadata for the active model.
 
-The status bar along the bottom is one row. It shows a spinner while a turn is
-running, the status text, the selected provider and model with a health
-indicator for the provider (reachable, health check in progress, or
-unreachable / key missing), the thinking level, the agent, and how much of the
-model's context window the last request used. Warnings appear in it only while
+The status bar along the bottom is one row. It shows the selected provider and
+model with a health indicator for the provider (reachable, health check in
+progress, or unreachable / key missing), the thinking level, the agent, and how
+much of the model's context window the last request used. The turn's progress
+line is not here - it sits at the right end of the ribbon's tab strip (see
+[Starting the GUI](#1-starting-the-gui)). Warnings appear in the bar only while
 they apply (quota from 80%, a non-default backend, `AUTO`, code-index
 activity). The `Details` button at its end opens a popup with the version,
 project, branch, backend, and a chip for every service (GCF, CDX, LOG, EDIT,
@@ -1345,13 +1350,13 @@ GitLab (gitlab.com or your own instance):
    watched from the start. For an existing one, run
    `/autofix bind !12` and then `/autofix on`.
 
-The row shows `#`, and the status bar shows lines like
-`PR #67 auto-fix: CI failed (attempt 1/3)`. If the session is busy, the
-message is queued; if you are in another session, its row turns `o`. After
-3 tries on the same commit Auto-fix pauses (the row's pull-request icon turns amber) until you run
-`/autofix on` again. It stops when the request is merged or closed. It never
-merges or force-pushes, and its wake-up asks the agent to resolve the review
-threads it has addressed; a `git push` still asks
+The row shows `#`, and the progress line at the right end of the ribbon's tab
+strip reads like `PR #67 auto-fix: CI failed (attempt 1/3)`. If the session is
+busy, the message is queued; if you are in another session, its row turns `o`.
+After 3 tries on the same commit Auto-fix pauses (the row's pull-request icon
+turns amber) until you run `/autofix on` again. It stops when the request is
+merged or closed. It never merges or force-pushes, and its wake-up asks the
+agent to resolve the review threads it has addressed; a `git push` still asks
 for permission unless your permission mode allows it. `/autofix status`
 shows what it last did; `/autofix off` turns it off; `/autofix unbind`
 removes the binding.

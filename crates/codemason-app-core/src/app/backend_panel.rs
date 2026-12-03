@@ -22,6 +22,12 @@ use codemason_config::ExecutionBackendKind;
 
 use crate::app::state::{App, LogLevel};
 
+/// The status line after a backend switch could not be persisted.
+///
+/// A `[warn]` line never expires, so the retry that saves clears this exact
+/// message again ([`App::clear_resolved_status`]).
+const BACKEND_NOT_SAVED: &str = "[warn] backend: switch not saved";
+
 /// One row of the `/backend` panel - a registered backend and its health.
 #[derive(Debug, Clone)]
 pub struct BackendPanelRow {
@@ -254,18 +260,20 @@ impl App {
                     self.session.active_backend = kind.to_string();
                     // The sidebar shows each session's backend icon.
                     self.sidebar.dirty = true;
+                    // A retry that now saves clears the warning the failed
+                    // attempt left behind.
+                    self.clear_resolved_status(BACKEND_NOT_SAVED);
                     self.append_assistant_text(&format!(
                         "From: /backend\n[ok] This session now runs tools on **{kind}** \
                          (`{id}`). Its project sets its backend, so the global backend \
                          is unchanged. The change applies to the next turn."
                     ));
-                    self.status = format!("backend: {kind}");
                 }
                 Err(e) => {
                     self.append_assistant_text(&format!(
                         "From: /backend\n[warn] Failed to save the backend switch: {e}"
                     ));
-                    self.status = "backend: error".to_string();
+                    self.status = BACKEND_NOT_SAVED.to_string();
                 }
             }
             return;
@@ -279,13 +287,15 @@ impl App {
             self.append_assistant_text(&format!(
                 "From: /backend\n[i]  `{id}` is already the active execution backend."
             ));
-            self.status = "backend: active".to_string();
             return;
         }
         match self.persist_active_backend(kind) {
             Ok(()) => {
                 // Sessions on the global backend show its icon in the sidebar.
                 self.sidebar.dirty = true;
+                // A retry that now saves clears the warning the failed
+                // attempt left behind.
+                self.clear_resolved_status(BACKEND_NOT_SAVED);
                 self.append_assistant_text(&format!(
                     "From: /backend\n[ok] Active execution backend is now **{kind}** \
                      (`{id}`). The change applies to the next turn."
@@ -294,14 +304,13 @@ impl App {
                     LogLevel::Info,
                     format!("backend: switched active backend to {kind} ({id})"),
                 );
-                self.status = format!("backend: {kind}");
             }
             Err(e) => {
                 self.append_assistant_text(&format!(
                     "From: /backend\n[warn] Failed to persist the backend switch: {e}"
                 ));
                 self.push_log_no_agent(LogLevel::Error, format!("backend: save failed: {e}"));
-                self.status = "backend: error".to_string();
+                self.status = BACKEND_NOT_SAVED.to_string();
             }
         }
     }

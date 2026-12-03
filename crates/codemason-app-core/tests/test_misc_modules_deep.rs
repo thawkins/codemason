@@ -781,12 +781,13 @@ fn backend_panel_app_methods_open_move_activate_and_close() {
         );
     }
 
-    // Activating the already-active local row is a reported no-op.
+    // Activating the already-active local row is a no-op: it changes nothing,
+    // so it announces nothing.
+    let status_before = app.status.clone();
     app.backend_panel_activate_selected();
-    assert!(
-        app.status.contains("backend"),
-        "status must report the outcome, got {}",
-        app.status
+    assert_eq!(
+        app.status, status_before,
+        "re-activating the active backend announces nothing"
     );
 
     app.close_backend_panel();
@@ -1849,7 +1850,6 @@ fn backend_panel_switches_via_a_registered_descriptor() {
     let attempted = app.switch_backend_by_selector("docker");
     assert!(attempted, "a registered kind is always a switch attempt");
     if app.session.active_backend == "docker" {
-        assert_eq!(app.status, "backend: docker");
         // The switch is persisted into the user-global config file.
         let raw = std::fs::read_to_string(temp.path().join(".config/codemason/codemason.json"))
             .expect("read global config");
@@ -1881,7 +1881,6 @@ fn backend_panel_switch_by_bare_kind_synthesises_an_unregistered_row() {
     let attempted = app.switch_backend_by_selector("DOCKER");
     assert!(attempted, "the selector is case-insensitive");
     if app.session.active_backend == "docker" {
-        assert_eq!(app.status, "backend: docker");
         let raw = std::fs::read_to_string(temp.path().join(".config/codemason/codemason.json"))
             .expect("read global config");
         let parsed: serde_json::Value = serde_json::from_str(&raw).expect("parse config");

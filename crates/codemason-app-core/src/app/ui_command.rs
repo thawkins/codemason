@@ -120,12 +120,12 @@ impl App {
                         if let Err(message) =
                             crate::new_session_dialog::open(self, &project.id, false)
                         {
-                            self.status = format!("session: {message}");
+                            self.status = format!("[warn] session: {message}");
                         }
                     }
                     Err(_) => {
                         if let Err(message) = self.open_new_session() {
-                            self.status = format!("session: {message}");
+                            self.status = format!("[warn] session: {message}");
                         }
                     }
                 }

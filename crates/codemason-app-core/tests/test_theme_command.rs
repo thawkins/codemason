@@ -53,7 +53,6 @@ async fn test_theme_switches_and_reports() {
 
     app.execute_slash_command("/theme high-contrast").await;
     assert_eq!(app.theme, named("high-contrast"));
-    assert_eq!(app.status, "theme: high-contrast");
 
     app.execute_slash_command("/theme list").await;
     let listing = last_text(&app);
@@ -72,7 +71,6 @@ async fn test_theme_switches_and_reports() {
 
     app.execute_slash_command("/theme default").await;
     assert_eq!(app.theme, ThemeSelection::System);
-    assert_eq!(app.status, "theme: system");
 }
 
 #[tokio::test]
@@ -86,7 +84,10 @@ async fn test_theme_help_and_unknown_name() {
 
     app.execute_slash_command("/theme solarized").await;
     assert!(last_text(&app).contains("Unknown theme `solarized`"));
-    assert_eq!(app.status, "theme: usage");
+    assert_eq!(
+        app.status, "theme: usage",
+        "an unknown name is still reported"
+    );
     assert_eq!(
         app.theme,
         ThemeSelection::System,
@@ -148,7 +149,6 @@ async fn test_theme_takes_the_whole_argument_as_the_name() {
     );
     app.execute_slash_command("/theme Ocean Mist").await;
     assert_eq!(app.theme, named("ocean mist"));
-    assert_eq!(app.status, "theme: ocean mist");
 }
 
 #[tokio::test]
@@ -231,7 +231,6 @@ async fn test_theme_command_persists_choice() {
     assert_eq!(saved_theme(target).as_deref(), Some("nord"));
     let raw = std::fs::read_to_string(target).expect("config");
     assert!(raw.contains("\"username\": \"kept\""), "{raw}");
-    assert_eq!(app.status, "theme: nord");
 }
 
 /// Enter in the picker saves the previewed theme; Esc saves nothing.
@@ -263,4 +262,70 @@ async fn test_theme_palette_choice_persists() {
     app.run_palette_entry("theme:high-contrast").await;
 
     assert_eq!(saved_theme(target).as_deref(), Some("high-contrast"));
+}
+
+// ---------------------------------------------------------------------------
+// A failed theme save's warning is cleared by the switch that saves
+// ---------------------------------------------------------------------------
+
+/// A `[warn]` line never expires (see `App::arm_status_expiry`), so
+/// `/theme <name>` that cannot write the config must not leave
+/// `[warn] theme: ... (not saved: ...)` on screen once a later switch saves:
+/// the transcript reports the success, and the line would go on contradicting
+/// it for the rest of the window's life.
+#[tokio::test]
+async fn test_theme_command_retry_clears_the_save_warning() {
+    let config = crate::scratch_config_target();
+    let target = config.path().to_path_buf();
+    let parent = target.parent().expect("parent").to_path_buf();
+    let mut app = make_app();
+
+    // The config directory path is taken by a file, so the write must fail.
+    std::fs::create_dir_all(&parent).expect("dir");
+    std::fs::remove_dir(&parent).expect("drop the empty dir");
+    std::fs::write(&parent, "not a directory").expect("obstruct the parent");
+    app.execute_slash_command("/theme nord").await;
+    assert_eq!(
+        app.theme,
+        named("nord"),
+        "the switch applies even when it cannot be saved"
+    );
+    assert!(app.status.starts_with("[warn] theme: "), "{}", app.status);
+    assert_eq!(saved_theme(&target), None, "nothing was written");
+
+    // The retry, once the config can be written, saves and clears it.
+    std::fs::remove_file(&parent).expect("clear the obstruction");
+    app.execute_slash_command("/theme nord").await;
+    assert_eq!(saved_theme(&target).as_deref(), Some("nord"));
+    assert_eq!(
+        app.status, "ready",
+        "the switch that saved clears the warning the failed one set: {}",
+        app.status
+    );
+}
+
+/// The clearing is exact: a theme switch that saves leaves a status written by
+/// some other action alone, because that line is not the warning it resolves.
+#[tokio::test]
+async fn test_theme_command_retry_leaves_an_unrelated_status_alone() {
+    let config = crate::scratch_config_target();
+    let target = config.path().to_path_buf();
+    let parent = target.parent().expect("parent").to_path_buf();
+    let mut app = make_app();
+
+    std::fs::create_dir_all(&parent).expect("dir");
+    std::fs::remove_dir(&parent).expect("drop the empty dir");
+    std::fs::write(&parent, "not a directory").expect("obstruct the parent");
+    app.execute_slash_command("/theme nord").await;
+    assert!(app.status.starts_with("[warn] theme: "), "{}", app.status);
+
+    std::fs::remove_file(&parent).expect("clear the obstruction");
+    app.status = "codeindex: indexing".to_string();
+    app.execute_slash_command("/theme nord").await;
+    assert_eq!(saved_theme(&target).as_deref(), Some("nord"));
+    assert_eq!(
+        app.status, "codeindex: indexing",
+        "a switch clears only its own warning: {}",
+        app.status
+    );
 }

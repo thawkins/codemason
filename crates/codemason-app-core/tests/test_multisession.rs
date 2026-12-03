@@ -241,7 +241,7 @@ async fn test_multisession_new_session_outside_permitted_roots_is_refused() {
     app.execute_slash_command("/session new ./no-such-directory-here")
         .await;
     assert!(
-        app.status.starts_with("session:"),
+        app.status.starts_with("[warn] session:"),
         "status was: {}",
         app.status
     );
@@ -637,4 +637,75 @@ async fn test_multisession_websearch_reports_land_in_their_own_sessions() {
     );
     assert_eq!(app.status, "websearch: search complete");
     assert!(app.websearch_test_result.lock().expect("queue").is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// A focus change recomputes the progress line for the session it opens
+// ---------------------------------------------------------------------------
+
+/// The progress line describes *one* session's turn. Carrying `running: shell`
+/// over to an idle session would claim that session is running a turn it is
+/// not, so the focus change recomputes it from the session now in focus.
+#[tokio::test]
+async fn test_multisession_focus_change_recomputes_the_progress_line() {
+    let (mut app, a, b) = app_with_two_sessions().await;
+    app.session.is_processing = true;
+    app.status = "running: shell".to_string();
+
+    app.switch_to_session(&a)
+        .expect("switch to the idle session A");
+    assert_eq!(
+        app.status, "ready",
+        "an idle session does not inherit the running one's progress line: {}",
+        app.status
+    );
+
+    // Back to B, which is still running: the line says so again.
+    app.switch_to_session(&b)
+        .expect("switch back to the running session B");
+    assert_eq!(
+        app.status,
+        codemason_app_core::status::StatusCategory::Working.format("processing"),
+        "the running session's turn is shown again: {}",
+        app.status
+    );
+}
+
+/// A halted session's line is a progress line too, so a focus change reports
+/// the halt of the session it opens.
+#[tokio::test]
+async fn test_multisession_focus_change_shows_the_halted_line() {
+    let (mut app, a, b) = app_with_two_sessions().await;
+    app.session.agent_halted = true;
+    app.status = "ready".to_string();
+
+    app.switch_to_session(&a).expect("switch to A");
+    assert_eq!(app.status, "ready", "A is neither running nor halted");
+
+    app.switch_to_session(&b)
+        .expect("switch back to the halted session");
+    assert_eq!(
+        app.status, "halted - /resume to continue",
+        "the halted session's line is shown: {}",
+        app.status
+    );
+}
+
+/// A command's notice is not a progress line, so a focus change leaves it
+/// alone: it belongs to an action, not to the session's turn.
+#[tokio::test]
+async fn test_multisession_focus_change_leaves_a_notice_alone() {
+    let (mut app, a, b) = app_with_two_sessions().await;
+
+    app.status = "codeindex: indexing".to_string();
+    app.switch_to_session(&a).expect("switch to A");
+    assert_eq!(app.status, "codeindex: indexing");
+
+    app.status = "[warn] backend: switch not saved".to_string();
+    app.switch_to_session(&b).expect("switch back to B");
+    assert_eq!(
+        app.status, "[warn] backend: switch not saved",
+        "a warning is never cleared by a focus change: {}",
+        app.status
+    );
 }

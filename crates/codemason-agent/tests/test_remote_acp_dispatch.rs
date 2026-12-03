@@ -37,7 +37,10 @@ use codemason_agent::session::SessionManager;
 use codemason_agent::session::processor::{CachedConfig, SessionProcessor};
 use codemason_agent::storage::Storage;
 use codemason_agent::tool::create_default_registry;
-use codemason_config::{AcpAgentConfig, AcpConfig, Config as CodemasonConfig, ExecutionBackend};
+use codemason_config::{
+    AcpAgentConfig, AcpConfig, Config as CodemasonConfig, ExecutionBackend,
+    default_acp_turn_timeout_secs,
+};
 use serde_json::{Value, json};
 
 // ---------------------------------------------------------------------------
@@ -154,6 +157,11 @@ fn remote_config(id: &str, url: &str) -> CodemasonConfig {
 }
 
 /// A `Config` binding `agent_id` to a single enabled ACP agent running `script`.
+///
+/// The turn budget is the production default: it also caps the `initialize` /
+/// `session/new` handshake, and booting a Python subprocess has cost over 5s on
+/// a loaded runner, so a short budget can fail a slow boot before the scripted
+/// handshake reply is read.
 fn acp_config(agent_id: &str, script: &Path) -> CodemasonConfig {
     let mut config = CodemasonConfig::default();
     let entry = AcpAgentConfig {
@@ -164,7 +172,7 @@ fn acp_config(agent_id: &str, script: &Path) -> CodemasonConfig {
         args: vec![script.to_string_lossy().to_string()],
         env: HashMap::new(),
         cwd: None,
-        turn_timeout_secs: 10,
+        turn_timeout_secs: default_acp_turn_timeout_secs(),
         system_prompt: None,
     };
     let mut agents = HashMap::new();

@@ -281,15 +281,17 @@ fn test_new_project_dir_refusal_expires_like_a_typed_command() {
     assert_folder_dialog(&requests);
     let app = harness.state().app();
     assert!(
-        app.status.starts_with("session: ") && app.status.contains("outside"),
+        app.status.starts_with("[warn] session: ") && app.status.contains("outside"),
         "refused: {}",
         app.status
     );
     assert_eq!(app.session.session_id.as_deref(), Some(SESSION));
-    // The status expiry is armed on the refusal, as after a typed command,
-    // so it returns to "ready" after the grace period.
-    assert!(app.status_set_at.is_some(), "status expiry armed");
-    assert_eq!(app.status_snapshot, app.status);
+    // A refusal is a warning, and warnings are never auto-cleared: the line
+    // keeps it until something else replaces it (`App::arm_status_expiry`).
+    assert!(
+        app.status_set_at.is_none(),
+        "a [warn] refusal does not expire"
+    );
 }
 
 #[test]

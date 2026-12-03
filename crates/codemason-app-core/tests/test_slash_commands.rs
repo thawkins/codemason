@@ -541,12 +541,16 @@ async fn test_slash_system_replaces_existing() {
 async fn test_slash_agent_with_name_switches() {
     let mut app = make_app();
     assert_eq!(app.session.agent_name, "general");
+    let status_before = app.status.clone();
 
     app.execute_slash_command("/agent ask").await;
 
     assert_eq!(app.session.agent_name, "ask");
     assert_eq!(app.session.agent_info.name, "ask");
-    assert!(app.status.contains("ask"));
+    assert_eq!(
+        app.status, status_before,
+        "an agent switch announces nothing in the status line"
+    );
 }
 
 #[tokio::test]
@@ -1192,6 +1196,7 @@ async fn test_slash_undo_removes_multiple_following_messages() {
 async fn test_slash_name_no_session_shows_warning() {
     let mut app = make_app();
     assert!(app.session.session_id.is_none());
+    let status_before = app.status.clone();
 
     app.execute_slash_command("/name My Session").await;
     // The ensure_session() gate runs before the name handler, so a session
@@ -1200,10 +1205,18 @@ async fn test_slash_name_no_session_shows_warning() {
         app.session.session_id.is_some(),
         "session should be created"
     );
-    assert!(
-        app.status.contains("Session name set to"),
-        "should confirm name was set: {}",
-        app.status
+    let title = app
+        .session_processor
+        .session_manager
+        .storage()
+        .get_session(app.session.session_id.as_deref().expect("id"))
+        .expect("read")
+        .expect("stored")
+        .title;
+    assert_eq!(title, "My Session", "the name is stored");
+    assert_eq!(
+        app.status, status_before,
+        "naming a session announces nothing in the status line"
     );
 }
 
@@ -1218,13 +1231,13 @@ async fn test_slash_name_sets_session_name() {
         .create_session("s1", "/tmp/test")
         .expect("create session");
     let _ = storage;
+    let status_before = app.status.clone();
 
     app.execute_slash_command("/name My Test Session").await;
 
-    assert!(
-        app.status.contains("Session name set to 'My Test Session'"),
-        "should confirm name was set: {}",
-        app.status
+    assert_eq!(
+        app.status, status_before,
+        "naming a session announces nothing in the status line"
     );
 
     // Verify the name was persisted
@@ -1253,12 +1266,12 @@ async fn test_slash_name_clears_with_empty_argument() {
     let _ = storage;
 
     // Then clear it with empty argument
+    let status_before = app.status.clone();
     app.execute_slash_command("/name ").await;
 
-    assert!(
-        app.status.contains("Session name cleared"),
-        "should confirm name was cleared: {}",
-        app.status
+    assert_eq!(
+        app.status, status_before,
+        "clearing the name announces nothing in the status line"
     );
 
     // Verify the name was cleared
@@ -1280,13 +1293,13 @@ async fn test_slash_name_trims_whitespace() {
         .create_session("s1", "/tmp/test")
         .expect("create session");
     let _ = storage;
+    let status_before = app.status.clone();
 
     app.execute_slash_command("/name   Trimmed Name   ").await;
 
-    assert!(
-        app.status.contains("Session name set to 'Trimmed Name'"),
-        "should trim whitespace: {}",
-        app.status
+    assert_eq!(
+        app.status, status_before,
+        "naming a session announces nothing in the status line"
     );
 
     let storage = app.session_processor.session_manager.storage();

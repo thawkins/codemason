@@ -23,6 +23,13 @@ use crate::app::helpers::short_session_id;
 
 // Re-export status types from theme
 
+/// The status line when the chosen theme could not be saved as the startup
+/// theme.
+///
+/// A `[warn]` line never expires, so the switch that saves clears this exact
+/// message again ([`App::clear_resolved_status`]).
+const THEME_NOT_SAVED: &str = "[warn] theme: ";
+
 /// Default autopilot wall-clock limit applied by the `Alt+O` toggle.
 ///
 /// The key toggle is a one-keystroke action with no way to pass flags, so it
@@ -74,17 +81,17 @@ impl App {
     /// (the `theme` config key), so a restart keeps it.
     ///
     /// The switch always applies; a save failure is logged and shown in the
-    /// status line.
+    /// status line, and a later switch that saves clears that warning again.
     pub(crate) fn commit_theme(&mut self, selection: crate::theme_tokens::ThemeSelection) {
         self.theme = selection;
         let name = self.theme.display_name().to_string();
-        self.status = match crate::theme_tokens::persist(&name) {
-            Ok(()) => format!("theme: {name}"),
+        match crate::theme_tokens::persist(&name) {
+            Ok(()) => self.clear_resolved_status(THEME_NOT_SAVED),
             Err(err) => {
                 tracing::warn!(theme = %name, error = %err, "failed to save the theme");
-                format!("theme: {name} (not saved: {err})")
+                self.status = format!("{THEME_NOT_SAVED}{name} (not saved: {err})");
             }
-        };
+        }
     }
 
     /// Serves a key while the `/theme` picker is open: Up/Down (or k/j) move
@@ -108,7 +115,6 @@ impl App {
                 if let Some(picker) = self.theme_picker.take() {
                     self.theme = picker.original;
                 }
-                self.status = format!("theme: {}", self.theme.display_name());
             }
             Key::Up | Key::Char('k') if selected > 0 => self.theme_picker_select(selected - 1),
             Key::Down | Key::Char('j') => self.theme_picker_select(selected + 1),
@@ -1344,7 +1350,6 @@ impl App {
         self.session.current_agent_index = idx;
         self.session.agent_info = agent;
         self.session.agent_name = self.session.agent_info.name.clone();
-        self.status = format!("agent: {}", self.session.agent_name);
         self.push_log_no_agent(
             LogLevel::Info,
             format!(

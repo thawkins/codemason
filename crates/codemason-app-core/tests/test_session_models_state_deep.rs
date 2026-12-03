@@ -382,12 +382,16 @@ async fn load_session_restores_messages_and_cwd() {
         .create_message(&Message::user_text(&session.id, "restored"))
         .expect("seed message");
 
+    let status_before = app.status.clone();
     app.load_session(&session.id).expect("load session");
 
     assert_eq!(app.session.session_id.as_deref(), Some(session.id.as_str()));
     assert_eq!(app.session.messages.len(), 1);
     assert_eq!(app.session.messages[0].text_content(), "restored");
-    assert_eq!(app.status, "resumed (1 messages)");
+    assert_eq!(
+        app.status, status_before,
+        "resuming a session announces nothing in the status line"
+    );
     assert_eq!(app.cwd_path, dir, "the session working directory wins");
 }
 

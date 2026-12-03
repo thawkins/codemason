@@ -108,6 +108,7 @@ async fn test_agent_picker_logs_the_switch_like_slash_agent() {
         .position(|a| a.name != app.session.agent_name)
         .expect("a second cycleable agent");
     let name = app.cycleable_agents[target].name.clone();
+    let status_before = app.status.clone();
     app.provider_setup = Some(ProviderSetupStep::SelectAgent {
         agents: vec![(name.clone(), String::new(), false)],
         selected: 0,
@@ -115,7 +116,7 @@ async fn test_agent_picker_logs_the_switch_like_slash_agent() {
     let _ = crate::term_events::handle_key(&mut app, key(KeyCode::Enter)).await;
 
     assert_eq!(app.session.agent_name, name);
-    assert_eq!(app.status, format!("agent: {name}"));
+    assert_eq!(app.status, status_before);
     assert!(
         app.log_entries
             .iter()

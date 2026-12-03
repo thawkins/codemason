@@ -379,7 +379,10 @@ async fn clip_and_name_and_undo() {
     assert_eq!(app.status, "clip: nothing to copy");
 
     app.execute_slash_command("/name my-session").await;
-    assert_eq!(app.status, "Session name set to 'my-session'");
+    assert_eq!(
+        app.status, "clip: nothing to copy",
+        "renaming announces nothing in the status line"
+    );
 
     // No user message in the window yet, so undo reports the miss.
     app.execute_slash_command("/undo").await;

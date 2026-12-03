@@ -2,6 +2,31 @@
 
 **Version:** 1.0.185
 
+> **The progress line moves into the ribbon (unreleased).** No crate is added or
+> removed. The turn's progress line - the spinner while a turn runs, then the
+> status text or `Ready` - is drawn at the right end of the ribbon's tab strip
+> instead of as the first field of the status bar. `panels::status_bar::status_line_ui`
+> is the one place it is drawn (accessible name `Status`), `ribbon.rs` sizes its
+> slot from `status_line_width` up to 40% of the strip (`STATUS_LINE_SHARE`) and
+> elides a longer line, so the tabs keep the rest and the overflow button's rule
+> is unchanged; `status_bar::summary` no longer draws a status of its own. A
+> status line also stops announcing a change as it happens: session select,
+> rename, pin/unpin, mark read/unread, section create/rename/delete/move,
+> archive/unarchive, fork, delete, `/name`, resume, `/session new` scaffolding,
+> the "opened in"/"opened <url>" lines and the agent, model, theme and backend
+> switch messages are gone from it (each still reaches the transcript, the log,
+> the sidebar or the window title), while refusals and failures stay and gain a
+> `[warn]` prefix (`session:`, `theme not saved:`, `theme not reset:`,
+> `backend: ... not saved`); `App::arm_status_expiry` never expires a `[warn]`
+> line. Over `main`: 37 files changed, 297 insertions, 223 deletions; 1 test file
+> assertion added (`test_status_line_is_in_the_ribbon_not_the_status_bar`), 2
+> renamed (`test_agent_switch_announces_nothing_in_the_status_line`,
+> `test_load_session_leaves_the_status_line_alone`) and 24 assertion updates
+> across the app-core and gui suites. `cargo nextest run -p codemason-app-core`
+> runs **3,654** tests and `codemason-gui` **881**, all passing;
+> `cargo check --workspace --all-targets`, `cargo clippy`, `cargo fmt --check`
+> and the silent-error, security-unwrap and doc-link guards are clean.
+
 > **Auto-fix watches a request the agent creates (unreleased).** No crate is
 > added or removed. `VcsAutofixConfig::default_on` defaults to `true`, so the
 > request `github_create_pr`, `gitlab_create_mr`, `autofix_add` or a

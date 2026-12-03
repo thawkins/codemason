@@ -14,6 +14,30 @@ use std::sync::Arc;
 use crate::app::{App, ThemeEditorState};
 use crate::theme_tokens::{Rgb, ThemeTokens, save_theme, theme_file_name, user_themes_dir};
 
+/// The status line when the edited theme could not be written.
+///
+/// A `[warn]` line never expires, so the save that finally succeeds clears
+/// this exact message again ([`App::clear_resolved_status`]).
+const EDIT_NOT_SAVED: &str = "[warn] theme not saved: ";
+
+/// The status line when a built-in theme could not be reset.
+///
+/// Cleared by the reset that finally succeeds, like [`EDIT_NOT_SAVED`].
+const EDIT_NOT_RESET: &str = "[warn] theme not reset: ";
+
+/// The status line when the reset deleted the file but another one still
+/// replaces the theme.
+///
+/// Cleared by the reset that finally leaves nothing replacing it - the user
+/// removes the second file and presses reset again - like [`EDIT_NOT_RESET`].
+const EDIT_STILL_REPLACED: &str = "[warn] theme reset: ";
+
+/// The status line asking for a second Esc to discard unsaved edits.
+///
+/// Not a warning, but it describes an editor that is now open with edits, so
+/// the save that closes the editor clears it as well.
+const EDIT_UNSAVED: &str = "unsaved theme edits: press Esc again to discard them";
+
 impl App {
     /// Opens the theme editor on the catalog theme called `name`.
     ///
@@ -54,15 +78,19 @@ impl App {
     /// with unsaved edits the first Esc only warns in the status line and the
     /// next one discards them. (Esc also reaches the editor when the user
     /// only meant to leave a hex field or close the colour picker.)
+    ///
+    /// Closing the editor clears the prompt the previous Esc set, and a save
+    /// does too (see [`Self::save_theme_edit`]).
     pub fn escape_theme_edit(&mut self) {
         let Some(editor) = self.theme_editor.as_mut() else {
             return;
         };
         if editor.draft == *editor.original || editor.discard_armed {
             self.cancel_theme_edit();
+            self.clear_resolved_status(EDIT_UNSAVED);
         } else {
             editor.discard_armed = true;
-            self.status = "unsaved theme edits: press Esc again to discard them".to_string();
+            self.status = EDIT_UNSAVED.to_string();
         }
     }
 
@@ -70,7 +98,9 @@ impl App {
     ///
     /// The theme goes back to the file it was loaded from; a built-in theme
     /// no file replaces goes to the user themes directory. On failure the
-    /// editor stays open with the edit, and the status line says why.
+    /// editor stays open with the edit, and the status line says why - and a
+    /// retry that then succeeds clears that warning, because it would
+    /// otherwise stay on screen for good.
     pub fn save_theme_edit(&mut self) {
         let Some(editor) = self.theme_editor.as_ref() else {
             return;
@@ -82,7 +112,7 @@ impl App {
             .map(std::path::Path::to_path_buf)
             .or_else(|| user_themes_dir().map(|dir| dir.join(theme_file_name(&name))));
         let Some(target) = target else {
-            self.status = "theme not saved: no config directory".to_string();
+            self.status = format!("{EDIT_NOT_SAVED}no config directory");
             return;
         };
         let draft = editor.draft.clone();
@@ -90,11 +120,14 @@ impl App {
             Ok(()) => {
                 self.themes.insert_from(draft, target);
                 self.theme_editor = None;
-                self.status = format!("theme saved: {name}");
+                // Both the failed attempt's warning and the Esc prompt name a
+                // state that no longer holds: the edit is on disk.
+                self.clear_resolved_status(EDIT_NOT_SAVED);
+                self.clear_resolved_status(EDIT_UNSAVED);
             }
             Err(err) => {
                 tracing::warn!(theme = %name, error = %err, "failed to save the theme");
-                self.status = format!("theme not saved: {err}");
+                self.status = format!("{EDIT_NOT_SAVED}{err}");
             }
         }
     }
@@ -107,7 +140,15 @@ impl App {
     /// project's `.codemason/themes/`) is not reset, and the editor stays
     /// open. A file that cannot be deleted leaves the editor open too, and
     /// the status line says why. When another file still replaces the theme
-    /// after the reload, the status line names it.
+    /// after the reload, the status line names it; when nothing does, a
+    /// warning left by an earlier failed reset (or by the Esc prompt) is
+    /// cleared, because the theme is now the built-in one they described.
+    ///
+    /// The catalog is re-read before the reset is judged, because every
+    /// refusal below is a statement about what replaces the theme *now*. A
+    /// snapshot taken when the editor opened would keep refusing a project
+    /// file the user has since removed, and its `[warn]` - which never
+    /// expires - could not be cleared by any retry.
     pub fn reset_theme_to_default(&mut self) {
         let Some(editor) = self.theme_editor.as_ref() else {
             return;
@@ -116,10 +157,12 @@ impl App {
             return;
         }
         let name = editor.name.clone();
+        let (themes, _, _) = Self::load_themes(&self.cwd_path);
+        self.themes = themes;
         if let Some(path) = self.themes.source(&name).map(std::path::Path::to_path_buf) {
             if !theme_file_is_in_user_dir(&path) {
                 self.status = format!(
-                    "theme not reset: {name} comes from {}, outside your themes folder",
+                    "{EDIT_NOT_RESET}{name} comes from {}, outside your themes folder",
                     path.display()
                 );
                 return;
@@ -128,20 +171,29 @@ impl App {
                 && err.kind() != std::io::ErrorKind::NotFound
             {
                 tracing::warn!(theme = %name, error = %err, "failed to reset the theme");
-                self.status = format!("theme not reset: {err}");
+                self.status = format!("{EDIT_NOT_RESET}{err}");
                 return;
             }
         }
+        // Re-read after the delete: the catalog still maps `name` to the file
+        // that was just removed.
         let (themes, _, _) = Self::load_themes(&self.cwd_path);
         self.themes = themes;
         self.theme_editor = None;
-        self.status = match self.themes.source(&name) {
-            Some(other) => format!(
-                "theme reset: {name}, but it is still replaced by {}",
+        // A reset that reached here deleted the file and reloaded, so the
+        // warning an earlier failed reset (or the Esc prompt) left names a
+        // state that no longer holds. So does one left by an earlier reset
+        // whose *own* file is now the one this call deleted.
+        self.clear_resolved_status(EDIT_NOT_RESET);
+        self.clear_resolved_status(EDIT_UNSAVED);
+        if let Some(other) = self.themes.source(&name) {
+            self.status = format!(
+                "{EDIT_STILL_REPLACED}{name}, but it is still replaced by {}",
                 other.display()
-            ),
-            None => format!("theme reset: {name}"),
-        };
+            );
+        } else {
+            self.clear_resolved_status(EDIT_STILL_REPLACED);
+        }
     }
 
     /// The theme the window draws with: the theme being edited while the

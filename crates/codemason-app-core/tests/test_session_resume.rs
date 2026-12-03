@@ -125,8 +125,10 @@ fn test_load_session_sets_session_id() {
     assert_eq!(app.session.session_id.as_deref(), Some(session.id.as_str()));
 }
 
+/// Resuming is a change, not a state: the status line says nothing, and the
+/// log carries the resume as it always did (`test_load_session_pushes_log_entry`).
 #[test]
-fn test_load_session_updates_status() {
+fn test_load_session_leaves_the_status_line_alone() {
     let (mut app, mgr) = make_app_with_manager();
     let dir = std::env::current_dir().unwrap_or_default();
     let session = mgr.create_session(dir).expect("create session");
@@ -134,17 +136,12 @@ fn test_load_session_updates_status() {
     let m1 = Message::user_text(&session.id, "test");
     mgr.storage().create_message(&m1).unwrap();
 
+    let status_before = app.status.clone();
     app.load_session(&session.id).unwrap();
 
-    assert!(
-        app.status.contains("resumed"),
-        "status should mention resumed: {}",
-        app.status
-    );
-    assert!(
-        app.status.contains("1 messages"),
-        "status should mention message count: {}",
-        app.status
+    assert_eq!(
+        app.status, status_before,
+        "resuming a session announces nothing in the status line"
     );
 }
 
@@ -186,7 +183,6 @@ fn test_load_session_empty_history() {
         app.session.messages.is_empty(),
         "no messages in a fresh session"
     );
-    assert!(app.status.contains("0 messages"));
 }
 
 #[test]

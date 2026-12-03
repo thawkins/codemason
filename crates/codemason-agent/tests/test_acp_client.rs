@@ -21,7 +21,7 @@ use std::time::Duration;
 use codemason_agent::acp::{AcpError, AcpErrorKind, AcpUpdate, parse_update};
 use codemason_agent::agent::AgentInfo;
 use codemason_agent::session::acp_dispatch::acp_agent_for;
-use codemason_config::{AcpAgentConfig, AcpConfig, Config};
+use codemason_config::{AcpAgentConfig, AcpConfig, Config, default_acp_turn_timeout_secs};
 use serde_json::json;
 
 /// A config for a single ACP agent running `script` with `args`.
@@ -36,7 +36,13 @@ fn acp_config(id: &str, script: &str, args: &[&str]) -> AcpAgentConfig {
             .collect(),
         env: std::collections::HashMap::new(),
         cwd: None,
-        turn_timeout_secs: 10,
+        // The production default (300s). This budget also caps the `initialize`
+        // / `session/new` handshake (`handshake_timeout`), and booting a Python
+        // subprocess has cost 5.7s on a loaded Windows runner; a 10s budget left
+        // the handshake racing the reader task, so a slow boot was reported as
+        // `Timeout` instead of the frame's real error. The two tests that need
+        // the turn timeout to fire set their own 1s budget.
+        turn_timeout_secs: default_acp_turn_timeout_secs(),
         system_prompt: None,
     }
 }
@@ -137,6 +143,10 @@ async fn non_zero_exit_fails_the_turn_with_the_exit_code() {
 #[tokio::test]
 async fn malformed_frame_fails_the_turn_without_hanging() {
     // FR-036: a malformed JSON-RPC frame fails the turn rather than blocking.
+    // The reader task wakes the pending `initialize` waiter with
+    // `MalformedFrame` the moment it sees the bad line, so this is decided by
+    // the frame itself and not by a timeout - as long as the handshake window
+    // has not already elapsed while Python was booting (see `acp_config`).
     let script = write_script(
         "malformed_agent.py",
         "import sys, json\nfor line in sys.stdin:\n    if not line.strip():\n        continue\n    req = json.loads(line)\n    rid = req.get('id')\n    sys.stdout.write('this is not json\\n')\n    sys.stdout.flush()\n",

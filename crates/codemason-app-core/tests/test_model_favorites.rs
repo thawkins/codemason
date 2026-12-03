@@ -241,6 +241,10 @@ async fn test_model_favorites_cycle_recent_skips_unusable_models() {
 #[test]
 fn test_model_favorites_cycle_recent_with_nothing_to_switch_to() {
     let mut app = support::make_app();
+    let status_before = app.status.clone();
     assert!(!app.cycle_recent_model());
-    assert_eq!(app.status, "model: no other recent model");
+    assert_eq!(
+        app.status, status_before,
+        "nothing to switch to announces nothing"
+    );
 }
