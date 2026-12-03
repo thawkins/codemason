@@ -97,7 +97,9 @@ fn badge_font(ui: &egui::Ui) -> egui::FontId {
 /// The badge's outer size, in points.
 #[must_use]
 pub fn badge_size(ui: &egui::Ui, label: &str) -> Vec2 {
-    let text = text_galley(ui, label, badge_font(ui), Color32::WHITE);
+    // Measuring only: no pixel is painted, so the placeholder colour never
+    // reaches the screen (and must not be a theme literal).
+    let text = text_galley(ui, label, badge_font(ui), Color32::TRANSPARENT);
     Vec2::new(PADDING.mul_add(2.0, text.size().x), HEIGHT)
 }
 
