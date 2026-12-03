@@ -23,6 +23,13 @@ use crate::app::helpers::short_session_id;
 
 // Re-export status types from theme
 
+/// The status line when the chosen theme could not be saved as the startup
+/// theme.
+///
+/// A `[warn]` line never expires, so the switch that saves clears this exact
+/// message again ([`App::clear_resolved_status`]).
+const THEME_NOT_SAVED: &str = "[warn] theme: ";
+
 /// Default autopilot wall-clock limit applied by the `Alt+O` toggle.
 ///
 /// The key toggle is a one-keystroke action with no way to pass flags, so it
@@ -74,15 +81,16 @@ impl App {
     /// (the `theme` config key), so a restart keeps it.
     ///
     /// The switch always applies; a save failure is logged and shown in the
-    /// status line.
+    /// status line, and a later switch that saves clears that warning again.
     pub(crate) fn commit_theme(&mut self, selection: crate::theme_tokens::ThemeSelection) {
         self.theme = selection;
         let name = self.theme.display_name().to_string();
-        if let Err(err) = crate::theme_tokens::persist(&name) {
-            tracing::warn!(theme = %name, error = %err, "failed to save the theme");
-            self.status = format!("[warn] theme: {name} (not saved: {err})");
-        } else if self.status.starts_with("[warn] theme:") {
-            self.status = "ready".to_string();
+        match crate::theme_tokens::persist(&name) {
+            Ok(()) => self.clear_resolved_status(THEME_NOT_SAVED),
+            Err(err) => {
+                tracing::warn!(theme = %name, error = %err, "failed to save the theme");
+                self.status = format!("{THEME_NOT_SAVED}{name} (not saved: {err})");
+            }
         }
     }
 

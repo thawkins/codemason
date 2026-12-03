@@ -5242,6 +5242,31 @@ impl App {
         self.status_set_at = Some(std::time::Instant::now());
     }
 
+    /// Clear the status line when it still shows the message `owned` begins
+    /// with, leaving any other text in place.
+    ///
+    /// A `[warn]` line names something the user still has to act on, so
+    /// [`Self::arm_status_expiry`] never ages it out. That leaves the path
+    /// which *resolves* the failure to clear the warning its failure set:
+    /// retrying a failed backend, theme or theme-editor save and succeeding
+    /// must not leave `[warn] ... not saved` on screen next to a transcript
+    /// that says it worked. Only a line that is still that warning is
+    /// cleared - a later message that replaced it belongs to some other
+    /// action, so it is left alone - and the line goes to `ready`, never to
+    /// an announcement of the success (which is reported in the transcript).
+    ///
+    /// # Arguments
+    ///
+    /// * `owned` - the prefix of the message whose failure this call resolves.
+    pub fn clear_resolved_status(&mut self, owned: &str) {
+        if !self.status.starts_with(owned) {
+            return;
+        }
+        self.status = "ready".to_string();
+        self.status_set_at = None;
+        self.status_snapshot.clear();
+    }
+
     /// Poll the status auto-expiry timer and transition to `"ready"` if the
     /// grace period has elapsed and the status is unchanged.
     ///

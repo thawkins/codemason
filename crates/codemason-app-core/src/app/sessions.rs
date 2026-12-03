@@ -28,6 +28,27 @@ use super::state::App;
 /// Agent a leader whose task was never seen (after a restart) resumes as.
 const DEFAULT_LEADER_AGENT: &str = "team-leader";
 
+/// The status line's own text while the agent is halted on the user.
+const HALTED_STATUS: &str = "halted - /resume to continue";
+
+/// Whether `status` is a turn's progress line - the text
+/// [`App::refresh_progress_status`] may replace when the focus moves.
+///
+/// The forms are the ones the turn machinery writes: `ready`, the tool a
+/// session is running (`running: <tool>`), a working marker
+/// ([`crate::status::StatusCategory::Working`], which prefixes the running
+/// icon), a compaction phase, and the halted prompt. Anything else - an empty
+/// line, a `[warn]`, an `[error]`, a command's notice - was written by some
+/// other action and is not the focus change's to clear.
+fn is_progress_status(status: &str) -> bool {
+    let status = status.trim();
+    status.eq_ignore_ascii_case("ready")
+        || status.starts_with("running: ")
+        || status.starts_with(crate::status::ICON_RUNNING.trim())
+        || status.starts_with("compacting")
+        || status == HALTED_STATUS
+}
+
 /// A team agent a prompt can be typed to.
 enum TeamAgent {
     /// A team leader, running as `agent_name`.
@@ -754,6 +775,45 @@ impl App {
         });
     }
 
+    /// Shows the focused session's own progress on the status line.
+    ///
+    /// A focus change is silent - it announces nothing about the session it
+    /// opens - but the progress line describes *one* session's turn, so
+    /// carrying the previous session's `running: shell` over to an idle one
+    /// would claim that session is running a turn it is not. The line is
+    /// recomputed from the session now in focus (its turn, its compaction,
+    /// its halt), and only while it is still showing a progress line: a
+    /// command's notice or a refusal that replaced it belongs to some other
+    /// action and is left as it is.
+    ///
+    /// The tool a parked session was running is not kept per session, so a
+    /// turn resumed by focus reads `processing`; the spinner beside it is
+    /// driven by `is_processing` either way.
+    pub(super) fn refresh_progress_status(&mut self) {
+        if !is_progress_status(&self.status) {
+            return;
+        }
+        let next = if self.session.compact_in_progress {
+            if self.session.auto_compact_in_progress {
+                "compacting before send..."
+            } else {
+                "compacting..."
+            }
+            .to_string()
+        } else if self.session.is_processing {
+            crate::status::StatusCategory::Working.format("processing")
+        } else if self.session.agent_halted {
+            "halted - /resume to continue".to_string()
+        } else {
+            "ready".to_string()
+        };
+        if self.status != next {
+            self.status = next;
+            self.status_set_at = None;
+            self.status_snapshot.clear();
+        }
+    }
+
     pub(super) fn after_focus_change(&mut self) {
         self.session.unread = false;
         self.session.errored = false;
@@ -765,6 +825,7 @@ impl App {
         self.sidebar.dirty = true;
         self.apply_session_directory();
         self.refresh_active_backend();
+        self.refresh_progress_status();
         self.text_selection = None;
         self.scrollbar_drag = None;
         self.context_menu = None;

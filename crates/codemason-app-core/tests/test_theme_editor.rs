@@ -350,3 +350,196 @@ fn test_theme_editor_reset_keeps_a_project_symlink_into_the_user_dir() {
     let scratch = ScratchThemes::scrub_themes();
     assert_reset_refused_for_project_theme(&scratch, true);
 }
+
+// ---------------------------------------------------------------------------
+// A failed save's warning is cleared by the retry that saves
+// ---------------------------------------------------------------------------
+
+/// A `[warn]` line never expires (see `App::arm_status_expiry`), so the save
+/// that finally succeeds must clear the warning the failed attempt left - the
+/// edit is on disk, and the line would otherwise describe it as unsaved for
+/// the rest of the window's life.
+#[test]
+fn test_theme_editor_successful_save_clears_the_save_warning() {
+    let scratch = ScratchThemes::scrub_themes();
+    let mut app = make_app(&scratch);
+    // The themes directory path is taken by a file, so the save must fail.
+    std::fs::write(scratch.themes(), "not a directory").expect("write");
+    app.open_theme_editor("nord");
+    app.set_theme_colour("accent", RED);
+    app.save_theme_edit();
+    assert!(
+        app.status.starts_with("[warn] theme not saved: "),
+        "{}",
+        app.status
+    );
+
+    // The destination becomes usable again and the same edit is saved.
+    std::fs::remove_file(scratch.themes()).expect("clear the obstruction");
+    app.save_theme_edit();
+    assert!(app.theme_editor.is_none(), "the retry closes the editor");
+    assert!(scratch.themes().join("nord.json").is_file());
+    assert_eq!(
+        app.status, "ready",
+        "the saved retry clears the warning the failed one set: {}",
+        app.status
+    );
+}
+
+/// A save that succeeds clears only the warning it owns: a status line that
+/// some other action wrote in the meantime is left as it is.
+#[test]
+fn test_theme_editor_successful_save_leaves_an_unrelated_status_alone() {
+    let scratch = ScratchThemes::scrub_themes();
+    let mut app = make_app(&scratch);
+    std::fs::write(scratch.themes(), "not a directory").expect("write");
+    app.open_theme_editor("nord");
+    app.set_theme_colour("accent", RED);
+    app.save_theme_edit();
+    assert!(app.status.starts_with("[warn] theme not saved: "));
+
+    std::fs::remove_file(scratch.themes()).expect("clear the obstruction");
+    app.status = "codeindex: indexing".to_string();
+    app.save_theme_edit();
+    assert_eq!(
+        app.status, "codeindex: indexing",
+        "a save clears only its own warning: {}",
+        app.status
+    );
+}
+
+/// The Esc prompt that asks for a second press describes an editor that is
+/// about to close, so closing it - by that second Esc - clears the prompt.
+#[tokio::test]
+async fn test_theme_editor_esc_prompt_is_cleared_by_the_close() {
+    let scratch = ScratchThemes::scrub_themes();
+    let mut app = make_app(&scratch);
+    app.open_theme_editor("nord");
+    app.set_theme_colour("accent", RED);
+    let esc = KeyInput {
+        key: Key::Esc,
+        mods: Modifiers::default(),
+    };
+    let _ = app.handle_key(esc).await;
+    assert!(app.status.contains("Esc again"), "{}", app.status);
+    let _ = app.handle_key(esc).await;
+    assert!(app.theme_editor.is_none());
+    assert_eq!(
+        app.status, "ready",
+        "the prompt goes with the editor it describes: {}",
+        app.status
+    );
+}
+
+/// The Esc prompt is also cleared by the save that keeps the edit, because
+/// the state it warned about - unsaved edits - no longer holds.
+#[test]
+fn test_theme_editor_save_clears_the_esc_prompt() {
+    let scratch = ScratchThemes::scrub_themes();
+    let mut app = make_app(&scratch);
+    app.open_theme_editor("nord");
+    app.set_theme_colour("accent", RED);
+    app.escape_theme_edit();
+    assert!(app.status.contains("Esc again"), "{}", app.status);
+    app.save_theme_edit();
+    assert!(app.theme_editor.is_none());
+    assert_eq!(
+        app.status, "ready",
+        "the saved edit clears the unsaved-edits prompt: {}",
+        app.status
+    );
+}
+
+/// A reset that could not delete the user's copy leaves a `[warn]` behind;
+/// the retry, once the file can be deleted, clears it - the built-in theme is
+/// back, so nothing the warning says is true any more.
+#[cfg(unix)]
+#[test]
+fn test_theme_editor_successful_reset_clears_the_reset_warning() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if !crate::permission_bits_enforced() {
+        return;
+    }
+    let scratch = ScratchThemes::scrub_themes();
+    let mut app = make_app(&scratch);
+    let mut theme = (*app.themes.get("nord").expect("nord")).clone();
+    theme.accent = RED;
+    let user_copy = scratch.themes().join("nord.json");
+    save_theme(&theme, &user_copy).expect("save");
+    app.themes.load_dir(&scratch.themes());
+    assert_eq!(app.themes.source("nord"), Some(user_copy.as_path()));
+
+    // The themes directory is read-only, so the delete fails and the warning
+    // says why.
+    std::fs::set_permissions(scratch.themes(), std::fs::Permissions::from_mode(0o555))
+        .expect("make the themes directory read-only");
+    app.open_theme_editor("nord");
+    app.reset_theme_to_default();
+    assert!(
+        app.status.starts_with("[warn] theme not reset: "),
+        "{}",
+        app.status
+    );
+    assert!(
+        app.theme_editor.is_some(),
+        "the refused reset keeps the editor"
+    );
+
+    // The retry, once the file can be deleted, resets and clears the warning.
+    std::fs::set_permissions(scratch.themes(), std::fs::Permissions::from_mode(0o755))
+        .expect("restore the themes directory");
+    app.reset_theme_to_default();
+    assert!(app.theme_editor.is_none());
+    assert!(!user_copy.exists());
+    assert_eq!(
+        app.status, "ready",
+        "the reset that succeeded clears the warning the failed one set: {}",
+        app.status
+    );
+}
+/// A reset refused because a *project* file replaces the theme is judged
+/// against the catalog the editor was opened on, so the retry after the user
+/// removes that file must re-read the catalog rather than refuse again from a
+/// stale snapshot - its `[warn]` never expires, so a stale refusal would stay
+/// on screen for good.
+#[test]
+fn test_theme_editor_reset_retry_rereads_the_catalog_after_a_project_file_goes() {
+    let scratch = ScratchThemes::scrub_themes();
+    let mut app = make_app(&scratch);
+    let mut theme = (*app.themes.get("nord").expect("nord")).clone();
+    theme.accent = RED;
+    let project = scratch.dir.path().join(".codemason").join("themes");
+    std::fs::create_dir_all(&project).expect("project dir");
+    let source = project.join("nord.json");
+    save_theme(&theme, &source).expect("save");
+    app.themes.load_dir(&project);
+    assert_eq!(app.themes.source("nord"), Some(source.as_path()));
+
+    app.open_theme_editor("nord");
+    app.reset_theme_to_default();
+    assert!(
+        app.status.starts_with("[warn] theme not reset: "),
+        "{}",
+        app.status
+    );
+    assert!(
+        app.theme_editor.is_some(),
+        "the refused reset keeps the editor"
+    );
+
+    // The user removes the project file the refusal named; the catalog the
+    // editor cached still names it.
+    std::fs::remove_file(&source).expect("remove the project theme");
+
+    app.reset_theme_to_default();
+    assert!(
+        app.theme_editor.is_none(),
+        "the reset now has nothing to refuse"
+    );
+    assert_eq!(
+        app.status, "ready",
+        "the retry that succeeded clears the stale refusal: {}",
+        app.status
+    );
+}

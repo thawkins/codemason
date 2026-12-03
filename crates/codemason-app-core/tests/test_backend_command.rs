@@ -329,3 +329,81 @@ async fn backend_help_renders_usage_and_changes_no_state() {
     assert!(app.backend_panel.is_none(), "help never opens the panel");
     assert_eq!(app.session.active_backend, "local");
 }
+
+// ---------------------------------------------------------------------------
+// A failed save's warning is cleared by the retry that saves
+// ---------------------------------------------------------------------------
+
+/// A `[warn]` line never expires (see `App::arm_status_expiry`), so the retry
+/// that finally persists the switch must clear the warning the failed attempt
+/// left on the status line - without announcing the switch itself.
+#[cfg(unix)]
+#[test]
+fn backend_switch_retry_clears_the_save_warning() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if !crate::permission_bits_enforced() {
+        return;
+    }
+    let (_guard, _env, temp) = enter_project(r#"{"defaultAgent": "general"}"#);
+    let mut app = support::make_app();
+    app.session.session_id = Some("backend-test".to_string());
+
+    // A `docker` descriptor whose runtime resolves on `PATH` is healthy, so
+    // the switch reaches the write rather than being refused by the health
+    // gate. A read-only config directory then makes that write fail.
+    let config_dir = temp.path().join(".config").join("codemason");
+    std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o555))
+        .expect("make the config directory read-only");
+    app.switch_backend_by_selector("docker");
+    assert_eq!(
+        app.status, "[warn] backend: switch not saved",
+        "a failed save is surfaced: {}",
+        app.status
+    );
+
+    // The retry, once the destination is writable again, saves.
+    std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o755))
+        .expect("restore the config directory");
+    app.switch_backend_by_selector("docker");
+    assert_eq!(
+        app.session.active_backend, "docker",
+        "the retry saved the switch"
+    );
+    assert_eq!(
+        app.status, "ready",
+        "a saved retry clears the warning the failed one set: {}",
+        app.status
+    );
+}
+
+/// The same retry clears only the warning it owns: a status line that some
+/// other action wrote in the meantime is left as it is.
+#[cfg(unix)]
+#[test]
+fn backend_switch_retry_leaves_an_unrelated_status_alone() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if !crate::permission_bits_enforced() {
+        return;
+    }
+    let (_guard, _env, temp) = enter_project(r#"{"defaultAgent": "general"}"#);
+    let mut app = support::make_app();
+    app.session.session_id = Some("backend-test".to_string());
+
+    let config_dir = temp.path().join(".config").join("codemason");
+    std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o555))
+        .expect("make the config directory read-only");
+    app.switch_backend_by_selector("docker");
+    assert_eq!(app.status, "[warn] backend: switch not saved");
+
+    std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o755))
+        .expect("restore the config directory");
+    app.status = "codeindex: indexing".to_string();
+    app.switch_backend_by_selector("docker");
+    assert_eq!(app.session.active_backend, "docker");
+    assert_eq!(
+        app.status, "codeindex: indexing",
+        "a switch that saves clears only its own warning"
+    );
+}
