@@ -3749,6 +3749,19 @@ impl App {
             image_paths,
             origin,
         } = entry;
+        // An Auto-fix wake-up queued behind a running turn is stale once its
+        // binding is turned off, paused or unbound before the queue drains:
+        // it is dropped, and the drain goes on to the user's own entries.
+        if origin == MessageOrigin::Autofix
+            && let Some(session_id) = self.session.session_id.clone()
+            && !self.autofix_still_on(&session_id)
+        {
+            tracing::info!(
+                session_id,
+                "autofix: queued wake-up dropped; Auto-fix is off"
+            );
+            return false;
+        }
         // FR-002/FR-031: the input field stays live while a turn runs, so a
         // queued entry must not clear or replace the draft the user is typing.
         // Snapshot it and restore it once the entry has been handed to the

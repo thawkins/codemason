@@ -673,7 +673,7 @@ impl App {
     /// Whether session `session_id` is still bound with Auto-fix on and not
     /// paused. An unreadable state counts as off: a wake-up is never sent on
     /// a guess.
-    fn autofix_still_on(&self, session_id: &str) -> bool {
+    pub(crate) fn autofix_still_on(&self, session_id: &str) -> bool {
         match self.storage.session_autofix(session_id) {
             Ok(state) => state.is_some_and(|state| state.enabled && !state.paused),
             Err(e) => {

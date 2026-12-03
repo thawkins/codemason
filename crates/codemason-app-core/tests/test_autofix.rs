@@ -185,6 +185,42 @@ async fn test_autofix_trigger_after_autofix_off_is_dropped() {
 }
 
 #[tokio::test]
+async fn test_autofix_queued_wake_up_is_dropped_when_autofix_goes_off() {
+    let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
+    // The wake-up waits behind a running turn, and a user message behind it.
+    app.session.is_processing = true;
+    app.handle_event(trigger(&id, "ci", "PR auto-fix: CI failed", "Fix CI."))
+        .await;
+    app.session
+        .input_queue
+        .push_back(codemason_app_core::app::QueuedInput {
+            text: "/status".to_string(),
+            image_paths: Vec::new(),
+            origin: Default::default(),
+        });
+    assert_eq!(app.session.input_queue.len(), 2);
+
+    // Auto-fix is turned off before the turn ends.
+    app.storage
+        .set_session_autofix(&id, false)
+        .expect("autofix off");
+    app.session.is_processing = false;
+    app.advance_input_queue().await;
+    assert!(
+        app.session.input_queue.is_empty(),
+        "the stale wake-up is dropped and the user's entry still runs"
+    );
+    assert!(
+        !app.session
+            .messages
+            .iter()
+            .any(|m| m.text_content().contains("Fix CI.")),
+        "the stale wake-up never became a turn"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_unbind_forgets_the_status_summary() {
     let (mut app, id) = app_with_session().await;
     app.storage
