@@ -4,6 +4,19 @@
 
 ### Changed
 
+- Changed: an **Auto-fix wake-up** arrives in the transcript as one collapsed
+  row instead of a whole paragraph of prompt text. A user text starting
+  `Auto-fix: ` with a non-empty remainder after its first blank line is split by
+  `message_blocks::split_autofix_prompt` into a new `TranscriptBlock::Autofix`
+  (`headline`, `details`); the GUI draws it as a click-only row holding the
+  first line, cut at the row's edge, with a disclosure chevron at the row's end,
+  and opening it shows the quoted details and the ask as plain wrapped text. The
+  row starts collapsed, its AccessKit name is the whole headline even when the
+  drawn text is truncated, it publishes its `expanded` state, and the global
+  collapse closes it; `plain_text` is still the whole prompt, so copying it loses
+  nothing. The block is decided in `codemason-app-core`, not in the renderer, so
+  every frontend sees the same meaning.
+
 - Changed: the **session row card** in the Sessions pane is now the Material
   **rich tooltip** rather than a plain one, and its pull/merge requests are
   drawn as Material list items. The card sits on `surface_container` at

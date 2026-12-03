@@ -5,7 +5,9 @@
 //! source with its top-level fenced code blocks split out as
 //! [`TranscriptBlock::Code`], the user's text as plain text, reasoning,
 //! images, and tool calls and agent notices as the same styled lines
-//! [`crate::message_lines`] renders for them. Blocks carry meaning, not layout; how a block looks is
+//! [`crate::message_lines`] renders for them. An Auto-fix wake-up is
+//! [`TranscriptBlock::Autofix`], its prompt split into a headline and the rest
+//! by [`split_autofix_prompt`]. Blocks carry meaning, not layout; how a block looks is
 //! the frontend's choice.
 //!
 //! [`TranscriptBlock::Question`] and [`TranscriptBlock::QuestionSettled`] are
@@ -45,6 +47,14 @@ pub enum ToolState {
     Failed,
 }
 
+/// The first line of every Auto-fix wake-up prompt
+/// (`codemason_agent::autofix`'s `prompt`): `Auto-fix: <what> on <request> ...`.
+///
+/// A user text starting with it and carrying a blank line after that first line
+/// is an Auto-fix wake-up, drawn as one collapsible row (see
+/// [`split_autofix_prompt`]).
+pub const AUTOFIX_PROMPT_PREFIX: &str = "Auto-fix: ";
+
 /// One block of a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TranscriptBlock {
@@ -61,6 +71,21 @@ pub enum TranscriptBlock {
     },
     /// Text shown as written: what the user typed.
     Plain(String),
+    /// An Auto-fix wake-up: the prompt the Auto-fix watcher sends the session
+    /// when CI fails, the branch conflicts or a reviewer comments
+    /// (`codemason_agent::autofix`), split into its first line and the rest.
+    ///
+    /// A frontend draws it as one collapsible row - the headline, with a
+    /// disclosure control at the row's end - that opens to `details`. It starts
+    /// collapsed: wake-ups arrive repeatedly during a working day and the
+    /// transcript has to stay scannable, while one click reveals the whole
+    /// prompt.
+    Autofix {
+        /// The prompt's first line: what happened, on which request.
+        headline: String,
+        /// The rest of the prompt: the quoted details and the ask.
+        details: String,
+    },
     /// An agent notice, as styled lines.
     Notice(Vec<StyledLine>),
     /// A tool call: its header and result lines, and its status label
@@ -148,6 +173,7 @@ impl TranscriptBlock {
     pub fn plain_text(&self) -> String {
         match self {
             Self::Markdown(text) | Self::Plain(text) | Self::Code { text, .. } => text.clone(),
+            Self::Autofix { headline, details } => format!("{headline}\n\n{details}"),
             Self::Notice(lines) | Self::Thinking(lines) | Self::Tool { lines, .. } => lines
                 .iter()
                 .map(StyledLine::text)
@@ -394,6 +420,44 @@ pub fn split_code_blocks(markdown: &str) -> Vec<TranscriptBlock> {
     blocks
 }
 
+/// Split an Auto-fix wake-up prompt into its first line and the rest.
+///
+/// The prompt's shape is fixed by `codemason_agent::autofix`'s `prompt`: a first
+/// line starting [`AUTOFIX_PROMPT_PREFIX`] naming what happened and on which
+/// request, a blank line, then the quoted details and the ask. A text that
+/// starts with the prefix but has no blank line after its first line is an
+/// ordinary user message that merely begins the same way, and a text without
+/// the prefix is never a wake-up.
+///
+/// # Arguments
+///
+/// * `text` - the already-sanitised user text.
+///
+/// # Returns
+///
+/// `Some((headline, details))` for a wake-up prompt; `None` otherwise. The
+/// headline is the prompt's whole first line, prefix included, so a frontend
+/// drawing it names what happened rather than orphaning the feature that woke
+/// the session; `details` is everything after the blank line. Both keep their
+/// text verbatim apart from trailing newlines, so `headline + "\n\n" + details`
+/// is the original prompt.
+#[must_use]
+pub fn split_autofix_prompt(text: &str) -> Option<(&str, &str)> {
+    let (headline, details) = text.split_once("\n\n")?;
+    if headline
+        .strip_prefix(AUTOFIX_PROMPT_PREFIX)?
+        .trim()
+        .is_empty()
+    {
+        return None;
+    }
+    let details = details.trim_end_matches('\n');
+    if details.trim().is_empty() {
+        return None;
+    }
+    Some((headline.trim_end(), details))
+}
+
 /// The block of one part, or `None` for an empty text part.
 fn part_block<S: BuildHasher>(
     role: &Role,
@@ -422,7 +486,13 @@ fn part_block<S: BuildHasher>(
             }
             let text = text.into_owned();
             Some(match role {
-                Role::User => TranscriptBlock::Plain(text),
+                Role::User => match split_autofix_prompt(&text) {
+                    Some((headline, details)) => TranscriptBlock::Autofix {
+                        headline: headline.to_string(),
+                        details: details.to_string(),
+                    },
+                    None => TranscriptBlock::Plain(text),
+                },
                 Role::Assistant | Role::Compaction => TranscriptBlock::Markdown(text),
             })
         }

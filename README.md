@@ -397,7 +397,9 @@ per-project state lives in `.codemason/`. Start with
   request at the checked commit with the repository's default method and
   deletes its branch (never a fork's); the Auto-fix panel card shows
   `auto-merge on`. Wake-up prompts quote reviewer and CI text verbatim, so an
-  `@path` or `@url` in a comment is never expanded into the prompt. Project
+  `@path` or `@url` in a comment is never expanded into the prompt, and a
+  wake-up arrives in the transcript as one collapsed row - the prompt's first
+  line with a chevron at its end - that opens to the rest of the prompt. Project
 
   headings and multi-selections
   (`v` or `Ctrl`+click) have their own menus; a project's `Properties` sets
