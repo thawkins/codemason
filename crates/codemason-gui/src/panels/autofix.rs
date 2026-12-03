@@ -19,14 +19,13 @@
 //!   watcher's next scheduled tick;
 //! - one section per project ([`codemason_app_core::autofix_panel::AutofixSection`]),
 //!   headed by the project's name and how many requests it holds;
-//! - one entry per request Auto-fix is engaged with, as two [`DENSE_HEIGHT`]
-//!   rows: a [`crate::material::list::dense_link`] carrying the state swatch
-//!   (running, paused, or archived), the request's label and title and its
-//!   Auto-fix mode, then a second line indented to the headline's column with
-//!   where the request is, the state it is in once it is no longer open, what
-//!   woke it last and its wake-up counts. A click on the first line opens the
-//!   request's page in the browser through `App::open_url`, the same way the
-//!   sessions sidebar's request list opens one;
+//! - one card per request Auto-fix is engaged with, built from Material card
+//!   and badge anatomy: a status line of a state dot, the request's label and
+//!   its Auto-fix mode as a badge at the card's right edge, then the request's
+//!   title, where it is, and the rest of its facts on their own supporting
+//!   lines. A click on the card opens the request's page in the browser through
+//!   `App::open_url`, the same way the sessions sidebar's request list opens
+//!   one;
 //! - the watcher's poll problems, when its last poll had any, under a count
 //!   line that names them once instead of repeating a prefix on every row.
 //!
@@ -37,12 +36,16 @@
 
 use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{AutofixMode, AutofixRow, AutofixWatcherView};
-use egui::{Align, Color32, Label, Layout, RichText, Role};
+use egui::{
+    Align, Color32, CursorIcon, FontId, Label, Layout, RichText, Role, Sense, Vec2, WidgetInfo,
+};
 
 use super::rows::label_panel;
+use crate::material::badge::{BadgeTone, badge_at};
 use crate::material::button::small_button;
-use crate::material::elided_galley;
-use crate::material::list::{DENSE_HEIGHT, Disclosure, HEADLINE_INDENT, dense_item, dense_link};
+use crate::material::card::{self, CardKind, paint_card};
+use crate::material::list::{Disclosure, dense_item};
+use crate::material::{elided_galley, label_font, paint_focus_ring, paint_state_layer};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
@@ -288,17 +291,15 @@ fn section_heading(ui: &mut egui::Ui, project: &str, count: usize, palette: &Pal
     );
 }
 
-/// The facts about one request worth a second line, in reading order: whether
-/// it is waiting on the reader, whether it will be auto-merged, where it is,
-/// the state it is in once it is no
-/// longer open, what woke it last and its wake-up counts.
+/// The facts about one request, in reading order: whether it is waiting on the
+/// reader, whether it will be auto-merged, where it is, the state it is in once
+/// it is no longer open, what woke it last and its wake-up counts.
 ///
-/// What a paused mode *means* belongs here rather than in the row's mode
-/// column: that column is a fixed [`crate::material::list::DENSE_COLUMN`]
-/// shared with every other row, so an explanation in it would be cramped
-/// against a long title or cut away entirely. The line has the pane's whole
-/// width and is cut from the right, so the first fact listed is the one that
-/// always survives.
+/// These are the card's accessible description, in the order the card draws
+/// them: the flags the reader must not lose first, then where the request
+/// lives, then what has happened to it. A paused mode's *explanation* is here
+/// rather than on the card's status line, which shares its width with the
+/// request's label and its mode badge.
 ///
 /// # Arguments
 ///
@@ -306,10 +307,28 @@ fn section_heading(ui: &mut egui::Ui, project: &str, count: usize, palette: &Pal
 ///
 /// # Returns
 ///
-/// The parts, e.g. `["github.com/acme/app - fix/1", "merged", "CI failed",
-/// "ci 2"]`, led by `"waiting on you"` for a paused request. Where the request
-/// lives is always one part, so the line is never empty.
+/// The parts, e.g. `["waiting on you", "auto-merge on",
+/// "github.com/acme/app - fix/1", "merged", "CI failed", "ci 2"]`. Where the
+/// request lives is always one part, so the list is never empty.
 fn facts(request: &AutofixRow) -> Vec<String> {
+    let mut parts = lead_facts(request);
+    parts.push(location(request));
+    parts.extend(trail_facts(request));
+    parts
+}
+
+/// The flags that lead a request's description, before where it lives: the
+/// facts a reader must never lose to a cut.
+///
+/// # Arguments
+///
+/// * `request` - the row to describe.
+///
+/// # Returns
+///
+/// `"waiting on you"` for a paused request, then [`AUTOMERGE_FACT`] when it
+/// will be merged without asking; empty when it has neither.
+fn lead_facts(request: &AutofixRow) -> Vec<String> {
     let mut parts = Vec::new();
     if request.mode == AutofixMode::Paused {
         parts.push("waiting on you".to_string());
@@ -319,7 +338,23 @@ fn facts(request: &AutofixRow) -> Vec<String> {
     if request.automerge {
         parts.push(AUTOMERGE_FACT.to_string());
     }
-    parts.push(format!("{} - {}", request.repo, request.branch));
+    parts
+}
+
+/// The facts that follow where a request lives, in reading order: the state it
+/// is in once it is no longer open, what woke it last, its wake-up counts, and
+/// whether its session is archived.
+///
+/// # Arguments
+///
+/// * `request` - the row to describe.
+///
+/// # Returns
+///
+/// The trailing facts, e.g. `["merged", "CI failed", "ci 2"]`; empty when the
+/// request has nothing to say past where it is.
+fn trail_facts(request: &AutofixRow) -> Vec<String> {
+    let mut parts = Vec::new();
     if request.state != "open" && !request.state.is_empty() {
         parts.push(request.state.clone());
     }
@@ -339,87 +374,243 @@ fn facts(request: &AutofixRow) -> Vec<String> {
 /// The card's Auto-merge indicator.
 pub const AUTOMERGE_FACT: &str = "auto-merge on";
 
-/// Draw one watched request, returning its response so the caller can open
-/// it when it is clicked.
+/// Space between a card's edge and its content, in points: the Material card
+/// inset, tightened from the 16 of a dialog card because the pane is narrow.
+const CARD_INSET: f32 = space::MD;
+
+/// Height of a card's status line, in points: the height of the mode badge
+/// that sits at its right edge.
+const STATUS_HEIGHT: f32 = 18.0;
+
+/// Diameter of the state dot that leads a card's status line, in points.
+const DOT_SIZE: f32 = 8.0;
+
+/// Height of a card's title line, in points.
+const TITLE_LINE: f32 = 20.0;
+
+/// Height of one of a card's supporting lines, in points.
+const SUPPORT_LINE: f32 = 16.0;
+
+/// Space between the lines of a card, in points.
+const LINE_GAP: f32 = space::XS;
+
+/// Height of the tallest card, in points: its inset twice, the status line and
+/// the three lines under it (title, location, remaining facts).
+const CARD_HEIGHT: f32 = 2.0f32.mul_add(
+    LINE_GAP + SUPPORT_LINE,
+    2.0f32.mul_add(
+        LINE_GAP + TITLE_LINE,
+        CARD_INSET.mul_add(2.0, STATUS_HEIGHT),
+    ),
+);
+
+/// The height one row of `App::autofix_scroll_offset` scrolls, in points.
 ///
-/// The entry is two [`DENSE_HEIGHT`] rows: the link (state swatch, label with
-/// its title, Auto-fix mode) and, under it, the [`facts`] indented to the
-/// headline's column so the pair reads as one block rather than as a row and
-/// an unrelated paragraph.
+/// App-core bounds that offset by the panel's text lines, which give each
+/// request two rows, so a row of the offset is half a card: a scan of
+/// `Ctrl+PageDown` then travels the same distance over the list as it did when
+/// a request was two dense rows.
+const SCROLL_UNIT: f32 = CARD_HEIGHT / 2.0;
+
+/// Where a request lives: `host/repo - branch`.
+///
+/// # Arguments
+///
+/// * `request` - the row to locate.
+///
+/// # Returns
+///
+/// The one fact that always earns a supporting line of its own, so it can be
+/// read whole rather than cut behind the flags that lead the [`facts`].
+fn location(request: &AutofixRow) -> String {
+    format!("{} - {}", request.repo, request.branch)
+}
+
+/// The card's Auto-fix mode as a badge tone: success while the watcher runs,
+/// the primary container while it waits on the reader, and the neutral role
+/// once it is off.
+///
+/// # Arguments
+///
+/// * `mode` - the request's Auto-fix mode.
+///
+/// # Returns
+///
+/// The badge's colour family.
+fn mode_tone(mode: AutofixMode) -> BadgeTone {
+    match mode {
+        AutofixMode::On => BadgeTone::Success,
+        AutofixMode::Paused => BadgeTone::Primary,
+        AutofixMode::Off => BadgeTone::Neutral,
+    }
+}
+
+/// Paint one line of a card: `text` in `font`, cut with an ellipsis at `right`
+/// and vertically centred on `centre_y`.
+///
+/// The line is painted, not added as a label: its words are already the card's
+/// accessible name or description, so a label would put the same text in the
+/// accessibility tree a second time and browse navigation would announce it
+/// again. [`crate::material::list::list_item_with`] paints its own supporting
+/// line for the same reason.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to paint in.
+/// * `text` - what the line says.
+/// * `font` - the line's font.
+/// * `colour` - the line's colour.
+/// * `left` - the x the line starts at.
+/// * `right` - the x the line may not pass.
+/// * `centre_y` - the y of the line's vertical centre.
+///
+/// # Returns
+///
+/// Whether the line had to be cut.
+fn paint_line(
+    ui: &egui::Ui,
+    text: &str,
+    font: FontId,
+    colour: Color32,
+    left: f32,
+    right: f32,
+    centre_y: f32,
+) -> bool {
+    let galley = elided_galley(ui, text, font, colour, (right - left).max(0.0));
+    let cut = galley.elided;
+    let pos = egui::pos2(left, centre_y - galley.size().y / 2.0);
+    ui.painter().galley(pos, galley, colour);
+    cut
+}
+
+/// Draw one watched request as a Material card, returning its response so the
+/// caller can open it when it is clicked.
+///
+/// The card is one link to the request's page, laid out as Material card
+/// anatomy rather than as a list row:
+///
+/// - a status line: a state dot in the watcher's colour, the request's label
+///   (the card's eyebrow) and, at the right edge, its Auto-fix mode as a
+///   [badge](crate::material::badge) - so the mode is a labelled state the eye
+///   can find at a fixed place, never a column of running text;
+/// - the request's title as the card's headline, on its own line, where a long
+///   title can be cut against the card's edge instead of against a mode column;
+/// - where the request lives, on a supporting line of its own;
+/// - the rest of its facts (waiting on you, Auto-merge, state, last wake-up,
+///   wake-up counts, archived) on a second supporting line.
+///
+/// The surface, corners and outline come from
+/// [`crate::material::card::paint_card`], and the card draws the Material state
+/// layer and focus ring, so it behaves like every other Material surface in the
+/// window.
 fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> egui::Response {
-    let swatch = row_colour(
+    let accent = row_colour(
         request.watched,
         request.mode == AutofixMode::Paused,
         request.archived,
         palette,
     );
-    // The mode column is one fixed-width column shared with every other row,
-    // so it carries the mode's own word and nothing else: `paused (waiting on
-    // you)` would be wider than the column and run under a long title. What
-    // the mode means is the first of the [`facts`] below.
-    let response = dense_link(
-        ui,
-        palette,
-        0.0,
-        Some(swatch),
-        &request.headline(),
-        &[request.mode.label()],
-    );
-    let facts = facts(request);
-    let details = facts.join("  -  ");
-    // The second line is painted beside the link rather than inside it, so a
-    // screen reader hears it as the link's description: the row still has one
-    // accessible name and one action.
+    let title = request.title.trim();
+    let location = location(request);
+    // What the card says beside where the request lives: the flags that lead
+    // the description, then what has happened to it.
+    let mut others = lead_facts(request);
+    others.extend(trail_facts(request));
+    let mut height = CARD_INSET.mul_add(2.0, STATUS_HEIGHT);
+    if !title.is_empty() {
+        height += LINE_GAP + TITLE_LINE;
+    }
+    height += LINE_GAP + SUPPORT_LINE;
+    if !others.is_empty() {
+        height += LINE_GAP + SUPPORT_LINE;
+    }
+    let (rect, mut response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    // The card is one link with one name: the request and its mode. Everything
+    // else it draws is the link's description, so a screen reader hears one
+    // node and one action, and the painted lines are never announced twice.
+    let name = format!("{}  {}", request.headline(), request.mode.label());
+    response.widget_info(|| WidgetInfo::labeled(Role::Link, ui.is_enabled(), &name));
+    let description = facts(request).join(" - ");
     ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_description(details.clone());
+        node.set_description(description.clone());
     });
-    supporting(ui, palette, &details);
-    response
-}
-
-/// Paint an entry's supporting line under its link: `details` in the caption
-/// size, indented to the headline's column and cut with an ellipsis at the
-/// pane's edge.
-///
-/// The line is painted, not added as a label. Its words are already the
-/// link's description, so a label would put the same text in the accessibility
-/// tree a second time and browse navigation would announce it again;
-/// [`crate::material::list::list_item_with`] paints its own supporting line for
-/// the same reason. Nothing is lost to a screen reader, and hovering a cut
-/// line still shows it whole.
-///
-/// # Arguments
-///
-/// * `ui` - the ui to draw in; the line takes the pane's width.
-/// * `palette` - the colours.
-/// * `details` - what the line says.
-///
-/// # Returns
-///
-/// The line's response; it is inert, and carries the full text as hover text
-/// when the line was cut.
-fn supporting(ui: &mut egui::Ui, palette: &Palette, details: &str) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(
-        egui::Vec2::new(ui.available_width(), DENSE_HEIGHT),
-        egui::Sense::hover(),
-    );
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let colour = rgb(palette.m3.on_surface_variant);
-    let left = rect.left() + HEADLINE_INDENT;
-    let galley = elided_galley(
-        ui,
-        details,
-        egui::FontId::proportional(text_size::SMALL),
-        colour,
-        (rect.right() - left).max(0.0),
+    paint_card(ui, CardKind::Outlined, palette, rect);
+    let content = rgb(palette.m3.on_surface);
+    let variant = rgb(palette.m3.on_surface_variant);
+    let corners = card::corner_radius();
+    paint_state_layer(ui, &response, corners, content);
+    paint_focus_ring(ui, &response, corners, palette);
+    response = response.on_hover_cursor(CursorIcon::PointingHand);
+
+    let left = rect.left() + CARD_INSET;
+    let right = rect.right() - CARD_INSET;
+    let mut y = rect.top() + CARD_INSET;
+    // The status line: the state dot, the label, and the mode badge at the
+    // right edge.
+    let centre = y + STATUS_HEIGHT / 2.0;
+    ui.painter().circle_filled(
+        egui::pos2(left + DOT_SIZE / 2.0, centre),
+        DOT_SIZE / 2.0,
+        accent,
     );
-    let cut = galley.elided;
-    let pos = egui::pos2(left, rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley(pos, galley, colour);
+    let badge = badge_at(
+        ui,
+        palette,
+        mode_tone(request.mode),
+        request.mode.label(),
+        right,
+        centre,
+    );
+    let mut cut = paint_line(
+        ui,
+        &request.label,
+        label_font(ui.ctx(), text_size::SMALL),
+        variant,
+        left + DOT_SIZE + space::SM,
+        badge.left() - space::SM,
+        centre,
+    );
+    y += STATUS_HEIGHT;
+    if !title.is_empty() {
+        cut |= paint_line(
+            ui,
+            title,
+            label_font(ui.ctx(), text_size::BODY),
+            content,
+            left,
+            right,
+            y + LINE_GAP + TITLE_LINE / 2.0,
+        );
+        y += LINE_GAP + TITLE_LINE;
+    }
+    let small = FontId::proportional(text_size::SMALL);
+    cut |= paint_line(
+        ui,
+        &location,
+        small.clone(),
+        variant,
+        left,
+        right,
+        y + LINE_GAP + SUPPORT_LINE / 2.0,
+    );
+    y += LINE_GAP + SUPPORT_LINE;
+    if !others.is_empty() {
+        cut |= paint_line(
+            ui,
+            &others.join("  -  "),
+            small,
+            variant,
+            left,
+            right,
+            y + LINE_GAP + SUPPORT_LINE / 2.0,
+        );
+    }
     if cut {
-        return response.on_hover_text(details);
+        return response.on_hover_text(description);
     }
     response
 }
@@ -446,7 +637,7 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         .id_salt("autofix_rows")
         .auto_shrink([false, false]);
     if moved {
-        area = area.vertical_scroll_offset(f32::from(offset) * DENSE_HEIGHT);
+        area = area.vertical_scroll_offset(f32::from(offset) * SCROLL_UNIT);
     }
     let mut to_open: Option<String> = None;
     let output = area.show(ui, |ui| {
@@ -473,11 +664,12 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                 // The rows are sectioned by project, so a session's request
                 // sits with the other requests of the same checkout.
                 for (index, section) in app.autofix_panel.sections().into_iter().enumerate() {
-                    ui.add_space(if index > 0 { space::MD } else { space::XS });
+                    ui.add_space(if index > 0 { space::LG } else { space::XS });
                     section_heading(ui, section.project, section.rows.len(), palette);
-                    // An entry is two rows, so entries take the wider gap and
-                    // the pair stays tight.
-                    ui.add_space(space::XS);
+                    // Cards are whole surfaces, so they take the group gap
+                    // rather than the tight row gap: two cards that touch read
+                    // as one long surface.
+                    ui.add_space(space::SM);
                     for (position, request) in section.rows.iter().enumerate() {
                         if position > 0 {
                             ui.add_space(space::SM);

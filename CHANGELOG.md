@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Changed: each request in the **Auto-fix panel** is now a Material card rather
+  than a two-line list row. The card's status line carries a state dot, the
+  request's label and its Auto-fix mode as a Material badge at the card's right
+  edge; the title, where the request lives (`host/repo - branch`) and the rest of
+  its facts (waiting on you, `auto-merge on`, state, last wake-up, attempt
+  counts, archived) follow on their own lines inside the card's surface, corners
+  and outline. A long title is therefore cut at the card's edge instead of at the
+  mode column, and the mode reads as a labelled state at a fixed place. The card
+  keeps one accessible name and one action (a click opens the request), draws the
+  Material state layer and focus ring, and section headings take the wider group
+  gap so adjacent cards read as separate surfaces. `material::card` gains
+  `paint_card`, `padding` and `corner_radius` for a caller that lays its own
+  content out, and `material::badge` gains `badge_at`/`badge_size` for the same
+  reason.
+
 ### Added
 
 - Added: **Auto-merge** for a session's pull or merge request. The session
