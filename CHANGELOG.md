@@ -46,6 +46,21 @@
 
 ### Fixed
 
+- Fixed: clicking the **prompt** moved egui's caret but not the App's, so the
+  next frame put the caret back and a click never placed it where you clicked.
+  `panels/prompt.rs` read the caret from `TextEditOutput::cursor_range`, which
+  egui fills only on its keyboard-event path; a pointer press moves the caret
+  in `TextEditState::cursor` instead, so a click frame reported the pre-click
+  index (or nothing at all) and `App::session.input_cursor` kept its old value
+  - which `push_app_cursor` then pushed back into the editor, undoing the
+  click. The caret is now read from `output.state.cursor`, the state egui
+  stores after it has applied the pointer interaction, which is the same state
+  the right-click selection restore already reads. Typing and a focused frame
+  with no interaction report the same index as before.
+  `test_prompt_click_moves_the_caret_to_the_click` clicks the field's left
+  edge with the caret at the end of `hello world` and asserts the App's cursor
+  follows to 0; it fails against the old read (`left: 11, right: 0`).
+
 - Fixed: a session card's request row could hide its own number or drop a
   failure reason, found in review of #156. The row's supporting line was drawn
   left to right and a reason that did not fit was silently skipped

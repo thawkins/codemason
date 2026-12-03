@@ -376,7 +376,8 @@ preserved rather than being swallowed.
 
 ## 4. Issuing prompts to codemason
 
-Click in the **Prompt** pane at the bottom and type your prompt.
+Click in the **Prompt** pane at the bottom and type your prompt. A click puts the
+caret where you clicked, so you can fix a word in the middle of a long prompt.
 
 Press **`Enter`** to send.
 
