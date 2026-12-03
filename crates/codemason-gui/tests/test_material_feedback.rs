@@ -289,6 +289,40 @@ fn test_material_feedback_card_tooltip_wraps_a_long_fact_value() {
 }
 
 #[test]
+fn test_material_feedback_card_tooltip_wraps_to_a_narrow_width() {
+    let palette = support_material::palette();
+    let heading = "A narrow card needs this heading";
+    let value = "A branch name wider than its cell";
+    let tip = RowTip {
+        heading: heading.to_string(),
+        state: "waiting for operator".to_string(),
+        tone: TipTone::Waiting,
+        fields: vec![TipField::new("Long field label", value)],
+        hint: None,
+    };
+    let harness = support_material::builder()
+        .with_size(egui::vec2(200.0, 300.0))
+        .with_context_setup(|ctx| {
+            ctx.all_styles_mut(|style| style.spacing.tooltip_width = 120.0);
+        })
+        .build_ui(move |ui| {
+            card_tooltip(ui.ctx(), &tip, egui::pos2(10.0, 10.0), &palette);
+        });
+    let card_right = 10.0 + 120.0;
+    for text in [heading, "Long field label", value] {
+        let line = harness.get_by_label(text).rect();
+        assert!(
+            line.height() > 15.0,
+            "text should wrap within the narrow card: {text:?} {line:?}"
+        );
+        assert!(
+            line.right() <= card_right,
+            "text stays inside the narrow card: {text:?} {line:?}"
+        );
+    }
+}
+
+#[test]
 fn test_material_feedback_card_tooltip_says_only_what_it_has() {
     let palette = support_material::palette();
     let tip = RowTip {

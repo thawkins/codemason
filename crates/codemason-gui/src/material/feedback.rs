@@ -446,6 +446,7 @@ const TIP_WRAP_CHARS: usize = 40;
 /// * `font` - the font and size it is drawn in.
 /// * `colour` - the ink the card draws it in.
 /// * `italics` - whether it is set in italics.
+/// * `max_width` - an additional width limit for neighbouring content.
 ///
 /// # Returns
 ///
@@ -456,14 +457,18 @@ fn tip_galley(
     font: FontId,
     colour: Color32,
     italics: bool,
+    max_width: f32,
 ) -> Arc<Galley> {
     let mut format = egui::text::TextFormat::simple(font.clone(), colour);
     format.italics = italics;
     let mut job = LayoutJob::simple_format(text.to_owned(), format);
+    let available_width = ui.available_width().min(max_width);
+    job.wrap.max_width = available_width;
     if text.chars().count() > TIP_WRAP_CHARS {
         let head: String = text.chars().take(TIP_WRAP_CHARS).collect();
-        job.wrap.max_width =
-            ui.fonts_mut(|fonts| fonts.layout_no_wrap(head, font, colour).size().x);
+        job.wrap.max_width = ui
+            .fonts_mut(|fonts| fonts.layout_no_wrap(head, font, colour).size().x)
+            .min(available_width);
     }
     ui.fonts_mut(|fonts| fonts.layout_job(job))
 }
@@ -666,6 +671,7 @@ fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) 
         FontId::proportional(text_size::BODY),
         ink.content,
         false,
+        f32::INFINITY,
     )));
     ui.horizontal(|ui| {
         let (dot, _) = ui.allocate_exact_size(Vec2::splat(TIP_DOT), Sense::hover());
@@ -680,12 +686,14 @@ fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) 
             FontId::proportional(text_size::SMALL),
             ink.content,
             false,
+            f32::INFINITY,
         )));
     });
     if tip.fields.is_empty() && tip.hint.is_none() {
         return;
     }
     ui.add_space(2.0);
+    let field_column_width = ((ui.available_width() - 8.0) / 2.0).max(0.0);
     egui::Grid::new("material_tooltip_card_fields")
         .num_columns(2)
         .spacing([8.0, 2.0])
@@ -697,6 +705,7 @@ fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) 
                     FontId::proportional(text_size::SMALL),
                     ink.labels,
                     false,
+                    field_column_width,
                 )));
                 ui.add(egui::Label::new(tip_galley(
                     ui,
@@ -704,6 +713,7 @@ fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) 
                     FontId::proportional(text_size::SMALL),
                     ink.content,
                     false,
+                    field_column_width,
                 )));
                 ui.end_row();
             }
@@ -716,6 +726,7 @@ fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) 
             FontId::proportional(text_size::SMALL),
             ink.labels,
             true,
+            f32::INFINITY,
         )));
     }
 }
