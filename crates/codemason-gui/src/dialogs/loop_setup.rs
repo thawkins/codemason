@@ -18,12 +18,14 @@
 //! field.)
 //!
 //! The form is drawn as a Material dialog: each text field is an outlined
-//! read-only field ([`outlined_value`]) showing what the App holds, the
+//! field ([`outlined_editable_value`]) showing what the App holds, the
 //! active one drawn focused (with the caret the TUI draws as `> `), the
 //! agent picker is a Material list with the highlight on the selected agent,
-//! and the checkpoints switch is a filter chip. Clicking an agent moves the
-//! agent highlight (the state Up/Down move); clicking the chip moves to that
-//! field and sends Space. Start sends Enter and Cancel sends Esc.
+//! and the checkpoints switch is a filter chip. Clicking a text field moves
+//! the keyboard to it and its caret to the character the click landed on;
+//! clicking an agent moves the agent highlight (the state Up/Down move);
+//! clicking the chip moves to that field and sends Space. Start sends Enter
+//! and Cancel sends Esc.
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
 
@@ -35,7 +37,7 @@ use super::{
 };
 use crate::material::chip::{ChipKind, chip};
 use crate::material::list::list_item;
-use crate::material::text_field::{ValueCursor, outlined_value};
+use crate::material::text_field::{ValueCursor, outlined_editable_value};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -117,6 +119,27 @@ enum Click {
     Checkpoints,
 }
 
+/// The text field drawn under `label`, if the dialog has one.
+///
+/// The labels are the fields' accessible names, which is how a press reports
+/// which field it hit. A label no text field carries - the agent list's, the
+/// checkpoints chip's - names no field.
+///
+/// # Arguments
+///
+/// * `label` - the accessible name of the field a press landed on.
+///
+/// # Returns
+///
+/// The field, or `None` when the label is not a text field's.
+#[must_use]
+pub fn field_for_label(label: &str) -> Option<LoopSetupField> {
+    TEXT_FIELDS
+        .iter()
+        .find(|(name, _)| *name == label)
+        .map(|(_, field)| *field)
+}
+
 /// Draw the `/loop` setup dialog while the App shows it.
 ///
 /// # Arguments
@@ -173,7 +196,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             // The form: the goal on its own line, the rest two to a row, so
             // all seven fields and the actions fit a normal window.
             let (goal_label, goal_field) = TEXT_FIELDS[0];
-            outlined_value(
+            // A click on a text field moves its caret before this frame's keys
+            // are routed (`dialogs::prepare`), so the typing lands where the
+            // pointer chose; the field draws the caret the App holds. The agent
+            // list and the checkpoints chip still report their own clicks,
+            // because they change what the form does rather than where a caret
+            // sits.
+            outlined_editable_value(
                 ui,
                 &palette,
                 goal_label,
@@ -187,7 +216,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             for pair in TEXT_FIELDS[1..].chunks(2) {
                 ui.columns(2, |columns| {
                     for (column, (label, field)) in columns.iter_mut().zip(pair) {
-                        outlined_value(
+                        outlined_editable_value(
                             column,
                             &palette,
                             label,

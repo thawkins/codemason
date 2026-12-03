@@ -8,7 +8,9 @@
 //! random branch is proposed and never one that already exists. That mode
 //! shows the branch as a second, independently editable field: both start on
 //! the same random name, and `Tab` / `Shift+Tab` move the keyboard between
-//! them, so naming the session no longer renames the branch.
+//! them, so naming the session no longer renames the branch. A click on either
+//! field moves the keyboard there and puts its caret on the character it hit
+//! ([`NewSessionDialog::focus_at`]).
 //!
 //! The dialog replaces the `/session new ...` line the menu and the ribbon
 //! used to type into the prompt: that line landed in the prompt of whichever
@@ -99,6 +101,32 @@ impl NewSessionDialog {
             Field::Name => Some(&mut self.name),
             Field::Branch => self.branch.as_mut(),
         }
+    }
+
+    /// Puts the keyboard and the caret where a click on `field` landed: the
+    /// field takes the keyboard and its caret goes to `index`, in characters
+    /// from the start of its text. A click also drops any selection, so the
+    /// caret shows where typing will land rather than a highlighted run.
+    ///
+    /// A dialog on no branch has no branch field to click, so a click that
+    /// names it changes nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `field` - the field that was clicked.
+    /// * `index` - the character the click landed on, from the start of that
+    ///   field's text (`0` before the first character and the character count
+    ///   past the last).
+    pub fn focus_at(&mut self, field: Field, index: usize) {
+        if field == Field::Branch && self.branch.is_none() {
+            return;
+        }
+        self.focus = field;
+        if let Some(target) = self.focused_field_mut() {
+            target.set_cursor(index);
+            target.clear_selection();
+        }
+        self.error = None;
     }
 }
 

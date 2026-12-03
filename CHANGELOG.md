@@ -131,6 +131,57 @@
   edge with the caret at the end of `hello world` and asserts the App's cursor
   follows to 0; it fails against the old read (`left: 11, right: 0`).
 
+- Fixed: a click on a Material value field now puts the caret on the character
+  it landed on. The `New session`, `Rename session`, project `Properties`,
+  `/loop` setup and provider-setup dialogs draw their fields with
+  `material::text_field::outlined_editable_value`, which reports the character a
+  press hit (`ValuePress`), and each dialog then moves the field's own caret
+  there: the `New session` names and branch through `NewSessionDialog::focus_at`,
+  the session title through `RenameDialog::set_caret`, the description through
+  `ProjectProperties::set_caret`, the loop form through
+  `LoopSetupState::focus_at`, and the key, endpoint, GitLab and telemetry fields
+  through `App::provider_setup_set_caret`. Before this the fields took no clicks
+  at all, so only the arrow keys and Home/End could move the caret. Each setter
+  also drops the selection the field had, so typing after a click lands at the
+  click rather than replacing the title the rename dialog opens with selected; a
+  masked secret keeps its character count, so the reported index is a position
+  in the secret too, and a click on a choice field or the telemetry transport
+  toggle (not text) still changes nothing.
+
+- Fixed: three defects in that click-to-caret handling, found in review of the
+  change above. (1) The caret moved *after* the dialog drew, but the frame's
+  keys are routed *before* it draws, so a click and the typing or paste beside
+  it in one frame edited the previous field or the old insertion position and
+  were then undone by the caret move - clicking `Branch` and pasting in one
+  frame still changed `Session name`. The press is now resolved in
+  `dialogs::prepare`, before the router, against the geometry the field recorded
+  when it was drawn (`value_presses`); a press and the text beside it land
+  together, in the field and at the caret the pointer chose. (2) A press and
+  release delivered in one frame reported no hit at all, because egui clears
+  `IS_POINTER_BUTTON_DOWN_ON` on the release; reading the press from the frame's
+  events makes that case ordinary. (3) The provider dialog passed `None` for
+  every field's cursor, and the field reads `None` as "the caret sits after all
+  the text", so a click inside an API key, endpoint or GitLab field moved the
+  insertion position but left the visible caret at the end on every later frame:
+  `provider::Field` now carries each value's own `ValueCursor` (the telemetry
+  transport row carries none, being a toggle). Two regressions cover these:
+  `test_new_session_dialog_click_then_type_in_one_frame_types_where_clicked`
+  fails without the frame-ordered dispatch, and
+  `test_provider_dialog_draws_each_field_caret_where_the_step_holds_it` fails
+  when the cursor is suppressed (the caret then draws at the end for every
+  position).
+
+- Fixed: the CI `Security guards` job failed on the change above, because the
+  five dialogs called `outlined_editable_value` as `let _ = ...` to discard the
+  now-unused `Response`. `scripts/check-silent-errors.sh` (ANTIPAT M4) reads a
+  `let _ =` binding as a masked error, and those five files had a baseline of 0,
+  so the guard reported two masked sites in `loop_setup.rs` and `new_session.rs`
+  and one each in `properties.rs`, `provider.rs` and `rename.rs`. The draw is
+  infallible and `egui::Response` is not `#[must_use]`, so nothing was being
+  masked: the calls are now plain statements, which is what `outlined_value`
+  already does at its other call sites. No `// INTENTIONAL:` marker is needed,
+  because there is no error to justify.
+
 - Fixed: a session card's request row could hide its own number or drop a
   failure reason, found in review of #156. The row's supporting line was drawn
   left to right and a reason that did not fit was silently skipped

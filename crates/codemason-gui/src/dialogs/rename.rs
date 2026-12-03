@@ -8,7 +8,9 @@
 //! in its own place in the frame.
 //!
 //! The field is drawn as a Material outlined field showing what the App
-//! holds, with the session's current title under it; a refusal (a blank name)
+//! holds, with the session's current title under it; a click on it moves the
+//! caret to the character it landed on (and drops the selection the dialog
+//! opened with, so typing lands at the click); a refusal (a blank name)
 //! stays in the dialog with the reason. Save sends Enter and Cancel sends Esc.
 //!
 //! The dialog is one of the App's input locks, so the prompt treats it as one;
@@ -20,7 +22,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::input_event::Key;
 
 use super::{material_actions, material_hint, material_modal, plain};
-use crate::material::text_field::{ValueCursor, outlined_value};
+use crate::material::text_field::{ValueCursor, outlined_editable_value};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -95,7 +97,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             } else {
                 format!("Currently: {current}")
             };
-            outlined_value(
+            // A click on this field moves its caret before this frame's keys
+            // are routed, so the text lands where the pointer chose
+            // (`dialogs::prepare`); the field draws the caret the App holds.
+            outlined_editable_value(
                 ui,
                 &palette,
                 NAME_LABEL,
