@@ -115,6 +115,21 @@ impl ProjectProperties {
             Field::Model => self.model = index,
         }
     }
+
+    /// Gives the description the keyboard and puts its caret where a click on
+    /// it landed, in characters from the start of the text; a click also
+    /// closes an open choice list, since the keyboard has left the choice.
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - the character the click landed on, from the start of the
+    ///   description (`0` before the first character and the character count
+    ///   past the last).
+    pub fn set_caret(&mut self, index: usize) {
+        self.caret = index.min(self.description.chars().count());
+        self.focus = Field::Description;
+        self.list = None;
+    }
 }
 
 /// Opens the dialog for project `project_id` with its stored settings.

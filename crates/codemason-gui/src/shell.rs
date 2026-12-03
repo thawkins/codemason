@@ -436,6 +436,8 @@ impl Shell {
         let modal = dialogs::locks_prompt(&self.app)
             || dialogs::about::is_open(ctx)
             || dialogs::swarm::is_open(ctx)
+            || dialogs::spec_create::is_open(ctx)
+            || dialogs::spec_implement::is_open(ctx)
             || dialogs::diff_view::is_open(ctx);
         let Some((native, layout)) = self.native_menu.as_mut() else {
             return;
@@ -465,6 +467,14 @@ impl Shell {
                 }
                 Some(MenuAction::About) => dialogs::about::open(ctx),
                 Some(MenuAction::Swarm) => dialogs::swarm::open(ctx),
+                Some(MenuAction::SpecCreate) => dialogs::spec_create::open(ctx),
+                Some(MenuAction::SpecList) => {
+                    sources.runtime.block_on(self.app.spec_list_from_menu());
+                }
+                Some(MenuAction::SpecImplement) => {
+                    let specs_root = self.app.cwd_path.join("specs");
+                    dialogs::spec_implement::open(ctx, &specs_root);
+                }
                 None => tracing::debug!(?command, "menu command without an action"),
             }
             ctx.request_repaint();
@@ -588,6 +598,23 @@ impl Shell {
             dialogs::about::show(ui.ctx(), &palette);
             if let Some(goal) = dialogs::swarm::show(ui.ctx(), &palette) {
                 self.app.start_swarm(&goal, None);
+            }
+            if let Some(spec) = dialogs::spec_create::show(ui.ctx(), &palette)
+                && let Some(sources) = self.sources.as_ref()
+            {
+                sources.runtime.block_on(self.app.spec_create_from_menu(
+                    &spec.name,
+                    &spec.requirement,
+                    spec.from_research,
+                    spec.folder,
+                ));
+            }
+            if let Some(pick) = dialogs::spec_implement::show(ui.ctx(), &palette)
+                && let Some(sources) = self.sources.as_ref()
+            {
+                sources
+                    .runtime
+                    .block_on(self.app.spec_impl_from_menu(&pick.id));
             }
         }
         dialogs::show(ui.ctx(), &mut self.app);
@@ -791,6 +818,15 @@ impl Shell {
                 dialogs::swarm::open(ctx);
                 return;
             }
+            RibbonAction::Menu(MenuAction::SpecCreate) => {
+                dialogs::spec_create::open(ctx);
+                return;
+            }
+            RibbonAction::Menu(MenuAction::SpecImplement) => {
+                let specs_root = self.app.cwd_path.join("specs");
+                dialogs::spec_implement::open(ctx, &specs_root);
+                return;
+            }
             RibbonAction::Menu(MenuAction::Command(UiCommand::Template)) => {
                 // The template picker needs a name, so it asks for one.
                 dialogs::template::open(ctx, &self.app);
@@ -814,6 +850,14 @@ impl Shell {
             // Opened above, before the runtime is needed.
             MenuAction::About => dialogs::about::open(ctx),
             MenuAction::Swarm => dialogs::swarm::open(ctx),
+            MenuAction::SpecCreate => dialogs::spec_create::open(ctx),
+            MenuAction::SpecImplement => {
+                let specs_root = self.app.cwd_path.join("specs");
+                dialogs::spec_implement::open(ctx, &specs_root);
+            }
+            MenuAction::SpecList => {
+                sources.runtime.block_on(self.app.spec_list_from_menu());
+            }
         }
         ctx.request_repaint();
     }
@@ -1136,17 +1180,20 @@ impl Shell {
         clipboard::attach_pasted_images(ui.ctx(), &mut self.app);
         let focus = self.prompt.prepare(ui.ctx(), &mut self.app);
         dialogs::prepare(ui.ctx(), &mut self.app);
-        // While the About or Swarm dialog or the diff overlay is up, keys stay
-        // with it (Esc closes the dialog, not the turn). The quit confirmation
-        // is app-core's own modal: `locks_prompt` reports it, so the prompt
-        // hands every key to `App::handle_key`, which serves the dialog first.
-        // Those overlays are not drawn while it asks (see `show`), so they hold
-        // no keys then either - otherwise Esc would reach a dialog that is not
-        // on screen and the answer could not be given at all. The confirmation
-        // still takes every key: it is app-core's modal, served first.
+        // While the About, Swarm or Spec dialog or the diff overlay is up, keys
+        // stay with it (Esc closes the dialog, not the turn). The quit
+        // confirmation is app-core's own modal: `locks_prompt` reports it, so
+        // the prompt hands every key to `App::handle_key`, which serves the
+        // dialog first. Those overlays are not drawn while it asks (see
+        // `show`), so they hold no keys then either - otherwise Esc would reach
+        // a dialog that is not on screen and the answer could not be given at
+        // all. The confirmation still takes every key: it is app-core's modal,
+        // served first.
         let overlay_holds_keys = !self.app.quit_confirm_open
             && (dialogs::about::is_open(ui.ctx())
                 || dialogs::swarm::is_open(ui.ctx())
+                || dialogs::spec_create::is_open(ui.ctx())
+                || dialogs::spec_implement::is_open(ui.ctx())
                 || dialogs::diff_view::is_open(ui.ctx()));
         if !overlay_holds_keys {
             self.route_keys(ui.ctx(), focus);

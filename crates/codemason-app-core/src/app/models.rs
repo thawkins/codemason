@@ -1085,6 +1085,86 @@ impl App {
         }
     }
 
+    /// Put the caret of the provider-setup text field at `index` (in characters
+    /// from the start of that field's text) and give that field the keyboard.
+    ///
+    /// The dialog's fields are key-driven: a click reaches app-core as "the
+    /// caret goes here", never as an `egui::TextEdit` of its own. A masked
+    /// field (the API key, the GitLab token) is drawn edge-masked with as many
+    /// characters as the secret, so `index` is a position in the secret too.
+    ///
+    /// A step with no text field, or a `field` index it does not have, changes
+    /// nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `field` - the clicked field's index, as the dialog draws them.
+    /// * `index` - the character the click landed on.
+    pub fn provider_setup_set_caret(&mut self, field: u8, index: usize) {
+        let Some(step) = self.provider_setup.as_mut() else {
+            return;
+        };
+        match step {
+            ProviderSetupStep::EnterKey {
+                key_field,
+                endpoint_field,
+                active_field,
+                ..
+            } => {
+                let target = match field {
+                    0 => key_field,
+                    1 => endpoint_field,
+                    _ => return,
+                };
+                target.set_cursor(index);
+                target.clear_selection();
+                *active_field = field;
+            }
+            ProviderSetupStep::GitLabSetup {
+                url_input,
+                url_cursor,
+                token_input,
+                token_cursor,
+                active_field,
+                ..
+            } => match field {
+                0 => {
+                    *url_cursor = index.min(url_input.chars().count());
+                    *active_field = 0;
+                }
+                1 => {
+                    *token_cursor = index.min(token_input.chars().count());
+                    *active_field = 1;
+                }
+                _ => {}
+            },
+            ProviderSetupStep::TelemetrySetup {
+                endpoint_field,
+                protocol: _,
+                interval_field,
+                timeout_field,
+                port_field,
+                logs_field,
+                active_field,
+                ..
+            } => {
+                let target = match field {
+                    0 => endpoint_field,
+                    2 => interval_field,
+                    3 => timeout_field,
+                    4 => port_field,
+                    5 => logs_field,
+                    // The transport protocol is a toggle, not a text field.
+                    _ => return,
+                };
+                target.set_cursor(index);
+                target.clear_selection();
+                *active_field = field;
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn paste_provider_setup_from_clipboard(&mut self) {
         if let Some(text) = Self::get_clipboard() {
             self.paste_text_into_provider_setup(&text);

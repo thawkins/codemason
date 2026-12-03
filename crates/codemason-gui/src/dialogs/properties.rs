@@ -12,9 +12,12 @@
 //! The dialog is drawn in a Material dialog: each field is an outlined field
 //! showing the copy as the App holds it, the focused one drawn focused (as
 //! the TUI marks it with `> `), and an open choice list is a Material list
-//! with its highlight. Clicking an entry of an open list moves its highlight
-//! and sends Enter, so app-core picks it (a disabled entry is greyed out and
-//! does nothing). Save sends Enter and Cancel sends Esc.
+//! with its highlight. Clicking the description moves the keyboard and its
+//! caret to the character the click landed on; the two choice fields are not
+//! typed into, so a click on one does nothing. Clicking an entry of an open
+//! list moves its highlight and sends Enter, so app-core picks it (a disabled
+//! entry is greyed out and does nothing). Save sends Enter and Cancel sends
+//! Esc.
 //!
 //! Typed text the router cannot pair with a key (AltGr and Option
 //! characters, dead keys, IME commits) is forwarded as its characters

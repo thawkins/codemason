@@ -2,6 +2,55 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added: a **Spec** menu, placed before **Help**, with three entries that run
+  the `/spec` actions a window could previously only type. **Create** opens a
+  Material dialog holding the `/spec create` options in the command's own order
+  - **Name** and **Requirement** first (both required), then the optional
+    **From research** and **Target folder** - and its **Create spec** button
+    stays disabled until the name is a well-formed spec ID (the spec crate's own
+    rule, `spec_menu::valid_spec_id`) and the requirement is filled in.
+    **List** reports every spec under the focused session's `specs/` root in the
+    message window, exactly as `/spec list` does. **Implement** opens a picker of
+    those specs with each one's status and title, highlights the first spec that
+    can still be implemented, and starts the chosen one as
+    `/spec impl <spec-id>` does; a spec that is `implemented` or `verified` is
+    listed but cannot be chosen, because `/spec impl` refuses it, and the footer
+    says so instead of leaving a dead button. None of the three travels as
+    command text: the dialog hands its values to `App::spec_create_from_menu`,
+    the picker its ID to `App::spec_impl_from_menu`, and **List** calls
+    `App::spec_list_from_menu` - the same backends the `/spec` arms call, so the
+    report, the status line and the log entry are identical to a typed
+    command's, while a requirement carrying quotes or a leading `--` is exactly
+    the requirement it names instead of being re-parsed. **Create** and
+    **Implement** start work on the session, so while a turn is executing they
+    refuse and say why instead of running: a direct call bypasses the queue in
+    `run_or_queue_slash_command`, and would otherwise hand the session a second
+    processor call, replace the running turn's cancellation flag and let either
+    turn's completion mark the session idle - or, for an implementation, advance
+    the new run and complete a task the old one never finished. The refusal names
+    the typed command, which queues for the next turn boundary. **List** only
+    reads what is on disk, so it reports at once; each activation sets
+    `force_new_message`, as a typed command's dispatcher does, so a second
+    **List** opens its own report instead of appending its table to the first
+    one's last row. The ribbon gains a **Spec** tab (Create, List, Implement)
+    between **Review** and **Help**, and the macOS native menu carries the same
+    three items (`platform::menu::spec_menu`, `MenuAction::SpecCreate` /
+    `SpecList` / `SpecImplement`), so the two surfaces cannot drift. Both dialogs
+    are GUI state in egui memory rather than App state, hold the keyboard while
+    they are open (the shell routes no keys or menu commands to the App), and
+    close on Cancel, `Esc` or a click outside without running anything; `Enter`
+    in any of **Create**'s four fields creates the spec, under the same
+    name-and-requirement rule its button applies. The spec index they read
+    (`codemason_app_core::app::spec_menu::spec_index`) is a plain
+    directory read of an immediate subdirectory holding a readable `SPEC.md`,
+    which is what `SpecIo::discover_specs` finds, so a dialog drawing inside the
+    window's own frame needs no runtime re-entered around it. The two dialogs'
+    confirming buttons are **Create spec** and **Implement spec** rather than
+    the bare ribbon labels, so two buttons with one accessible name are never on
+    screen together.
+
 ### Fixed
 
 - Fixed: an Auto-fix wake-up that needed no action no longer leaves the session
@@ -108,6 +157,32 @@
   each dialog's `prepare` hook - which had been removed. All four hooks are
   restored, each guarded with `ctx.text_edit_focused()` so a focused bound editor
   applies its own paste and the App does not insert it a second time.
+
+- Fixed: a click on a Material value field now puts the caret on the character
+  it landed on. The provider-setup dialog draws its fields with
+  `material::text_field::outlined_editable_value`, which reports the character a
+  press hit (`ValuePress`), and `dialogs::prepare` then moves the field's own
+  caret there through `App::provider_setup_set_caret`. Before this its fields
+  took no clicks at all, so only the arrow keys and Home/End could move the
+  caret; each setter also drops the selection the field had, so typing after a
+  click lands at the click, a masked secret keeps its character count so the
+  reported index is a position in the secret too, and a click on a choice field
+  or the telemetry transport toggle (not text) still changes nothing.
+
+- Fixed: the frame ordering of that click-to-caret handling, found in review.
+  The caret moved *after* the dialog drew, but the frame's keys are routed
+  *before* it draws, so a click and the typing or paste beside it in one frame
+  edited the previous field or the old insertion position and were then undone
+  by the caret move. The press is now resolved in `dialogs::prepare`, before the
+  router, against the geometry the field recorded when it was drawn
+  (`value_presses`); a press and the text beside it land together, in the field
+  and at the caret the pointer chose. A press and release delivered in one frame
+  also reported no hit at all, because egui clears `IS_POINTER_BUTTON_DOWN_ON` on
+  the release; reading the press from the frame's events makes that case
+  ordinary. `test_provider_dialog_click_puts_the_caret_on_the_clicked_character`
+  covers it, and `test_provider_dialog_draws_each_field_caret_where_the_step_holds_it`
+  fails when the cursor is suppressed (the caret then draws at the end for every
+  position).
 
 - Fixed: a session card's request row could hide its own number or drop a
   failure reason, found in review of #156. The row's supporting line was drawn

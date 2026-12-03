@@ -16,11 +16,14 @@
 //! editor that has the focus, so the agent picker and the checkpoints chip
 //! still act on the field the App was on when nothing is being typed into.
 //!
-//! The form is drawn as a Material dialog: the agent picker is a Material list
-//! with the highlight on the selected agent, and the checkpoints switch is a
-//! filter chip. Clicking an agent moves the agent highlight (the state Up/Down
-//! move); clicking the chip moves to that field and sends Space. Start sends
-//! Enter and Cancel sends Esc.
+//! The form is drawn as a Material dialog: the text fields are Material
+//! outlined fields bound to the App's own `InputField`s
+//! ([`outlined_bound_field`]), so egui edits them and a click or drag places
+//! the caret and selects; the agent picker is a Material list with the
+//! highlight on the selected agent, and the checkpoints switch is a filter
+//! chip. Clicking an agent moves the agent highlight (the state Up/Down move);
+//! clicking the chip moves to that field and sends Space. Start sends Enter and
+//! Cancel sends Esc.
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
 
@@ -119,6 +122,27 @@ const TEXT_FIELDS: [(&str, LoopSetupField); 7] = [
 enum Click {
     Agent(usize),
     Checkpoints,
+}
+
+/// The text field drawn under `label`, if the dialog has one.
+///
+/// The labels are the fields' accessible names, which is how a press reports
+/// which field it hit. A label no text field carries - the agent list's, the
+/// checkpoints chip's - names no field.
+///
+/// # Arguments
+///
+/// * `label` - the accessible name of the field a press landed on.
+///
+/// # Returns
+///
+/// The field, or `None` when the label is not a text field's.
+#[must_use]
+pub fn field_for_label(label: &str) -> Option<LoopSetupField> {
+    TEXT_FIELDS
+        .iter()
+        .find(|(name, _)| *name == label)
+        .map(|(_, field)| *field)
 }
 
 /// Draw the `/loop` setup dialog while the App shows it.

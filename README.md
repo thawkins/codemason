@@ -269,7 +269,14 @@ per-project state lives in `.codemason/`. Start with
   than typing a `/command` line, so it acts at once even mid-turn; the
   commands that need more than a click ask for it - **Insert > Template**
   picks one of your prompt templates and its arguments, **Agent > Swarm**
-  asks for the goal. A **Help** tab's **About** opens a
+  asks for the goal, and the **Spec** tab before **Help** carries **Create**
+  (a dialog of the `/spec create` options: Name and Requirement, then the
+  optional From research and Target folder, whose Create spec button waits for
+  a valid spec ID and a filled requirement), **List** (this project's specs in
+  the message window, as `/spec list`) and **Implement** (a picker of them with
+  status and title that starts the chosen one as `/spec impl <spec-id>` does; a
+  spec already implemented or verified is listed but cannot be chosen, because
+  `/spec impl` refuses it). A **Help** tab's **About** opens a
   Material dialog with the CodeMason lockup (dark or light to match the theme),
   the version and the repository link; Close, `Esc` or a click outside dismisses
   it, it fits the smallest window, and app shortcuts do not act behind it.
