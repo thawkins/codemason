@@ -56,13 +56,16 @@ fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
         Some(sha) => KINDS
             .iter()
             .map(|kind| {
-                let n = storage
-                    .autofix_attempts(&request.session_id, sha, kind)
-                    .unwrap_or_else(|e| {
-                        tracing::debug!(error = %e, "autofix_status: attempts unreadable");
-                        0
-                    });
-                ((*kind).to_string(), json!(n))
+                // An unreadable count is `null`, never 0: "nothing tried
+                // yet" is a claim the tool could not check.
+                let n = match storage.autofix_attempts(&request.session_id, sha, kind) {
+                    Ok(n) => json!(n),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "autofix_status: attempts unreadable");
+                        Value::Null
+                    }
+                };
+                ((*kind).to_string(), n)
             })
             .collect(),
         None => serde_json::Map::new(),
