@@ -6,14 +6,14 @@
 //!
 //! Dependencies: `egui`, and this crate's palette and metrics.
 
-use egui::{CornerRadius, Frame, Margin, Stroke};
+use egui::{CornerRadius, Frame, Margin, Stroke, StrokeKind};
 
 use super::elevation_shadow;
 use crate::metrics::radius;
 use crate::palette::{Palette, rgb};
 
 /// Padding inside a card, in points.
-const PADDING: i8 = 16;
+pub const PADDING: i8 = 16;
 
 /// The style of a card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,4 +52,40 @@ pub fn card_frame(kind: CardKind, palette: &Palette) -> Frame {
             .fill(rgb(m3.surface))
             .stroke(Stroke::new(1.0, rgb(m3.outline_variant))),
     }
+}
+
+/// Paint `kind`'s card surface into `rect`, for a component that lays its own
+/// content out and so cannot nest a [`Frame`].
+///
+/// The fill, the medium (12 point) corners and the border are [`card_frame`]'s,
+/// so a hand-laid card looks like a framed one. A card's elevation shadow is
+/// `Frame`'s to draw and is not painted here: a component that wants it uses
+/// [`card_frame`].
+///
+/// # Arguments
+///
+/// * `ui` - the ui to paint in.
+/// * `kind` - the card's style.
+/// * `palette` - the colours.
+/// * `rect` - the card's rectangle.
+pub fn paint_card(ui: &egui::Ui, kind: CardKind, palette: &Palette, rect: egui::Rect) {
+    let frame = card_frame(kind, palette);
+    let painter = ui.painter();
+    painter.rect_filled(rect, frame.corner_radius, frame.fill);
+    if frame.stroke != Stroke::NONE {
+        painter.rect_stroke(rect, frame.corner_radius, frame.stroke, StrokeKind::Inside);
+    }
+}
+
+/// The padding inside a card, in points: [`card_frame`]'s inset, for a caller
+/// that lays its content out itself.
+#[must_use]
+pub fn padding() -> f32 {
+    f32::from(PADDING)
+}
+
+/// The corner radius of a card: the Material Design 3 "medium" shape.
+#[must_use]
+pub fn corner_radius() -> CornerRadius {
+    CornerRadius::same(radius::MD)
 }
