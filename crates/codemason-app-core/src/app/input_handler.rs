@@ -1016,8 +1016,18 @@ impl App {
     }
 
     /// Scroll the visible side panel up by one step (`LogScrollUp`).
+    ///
+    /// A flagged Context or Auto-fix tab is in front of the side panels, so it
+    /// is the one scrolled. Their offsets count rows from the top, so "up"
+    /// lowers them (the Log's counts lines from the bottom).
     fn scroll_side_panel_up(&mut self) {
-        if self.show_log {
+        if self.show_context_panel {
+            self.context_scroll_offset =
+                self.context_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
+        } else if self.show_autofix_panel {
+            self.autofix_scroll_offset =
+                self.autofix_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
+        } else if self.show_log {
             self.log_scroll_offset = self.log_scroll_offset.saturating_add(SCROLL_STEP_LINES);
         } else if self.show_profile {
             self.profile_scroll_offset =
@@ -1032,18 +1042,24 @@ impl App {
             self.telemetry_scroll_offset = self
                 .telemetry_scroll_offset
                 .saturating_add(SCROLL_STEP_LINES);
-        } else if self.show_context_panel {
-            self.context_scroll_offset =
-                self.context_scroll_offset.saturating_add(SCROLL_STEP_LINES);
-        } else if self.show_autofix_panel {
-            self.autofix_scroll_offset =
-                self.autofix_scroll_offset.saturating_add(SCROLL_STEP_LINES);
         }
     }
 
-    /// Scroll the visible side panel down by one step (`LogScrollDown`).
+    /// Scroll the visible side panel down by one step (`LogScrollDown`); see
+    /// [`App::scroll_side_panel_up`] for the order and the direction.
     fn scroll_side_panel_down(&mut self) {
-        if self.show_log {
+        if self.show_context_panel {
+            self.context_scroll_offset =
+                self.context_scroll_offset.saturating_add(SCROLL_STEP_LINES);
+        } else if self.show_autofix_panel {
+            // Bounded by the rows, so the view moves on the first "up" after
+            // overshooting the end instead of after many.
+            let last = u16::try_from(self.autofix_panel.rows.len()).unwrap_or(u16::MAX);
+            self.autofix_scroll_offset = self
+                .autofix_scroll_offset
+                .saturating_add(SCROLL_STEP_LINES)
+                .min(last);
+        } else if self.show_log {
             self.log_scroll_offset = self.log_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
         } else if self.show_profile {
             self.profile_scroll_offset =
@@ -1056,12 +1072,6 @@ impl App {
             self.telemetry_scroll_offset = self
                 .telemetry_scroll_offset
                 .saturating_sub(SCROLL_STEP_LINES);
-        } else if self.show_context_panel {
-            self.context_scroll_offset =
-                self.context_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
-        } else if self.show_autofix_panel {
-            self.autofix_scroll_offset =
-                self.autofix_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
         }
     }
 

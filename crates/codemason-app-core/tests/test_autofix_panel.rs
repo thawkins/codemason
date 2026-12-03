@@ -455,6 +455,26 @@ async fn test_autofix_panel_shares_the_left_column_one_tab_at_a_time() {
     );
 }
 
+#[tokio::test]
+async fn test_autofix_panel_scroll_keys_move_the_front_tab_the_right_way() {
+    use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
+    // The Auto-fix tab sits over the Log, so it is the pane the keys scroll.
+    // Its offset counts rows from the top: "up" lowers it.
+    let mut app = support::make_app();
+    app.show_log = true;
+    app.set_autofix_panel_shown(true);
+    app.autofix_scroll_offset = 6;
+    app.handle_key_event(KeyEvent::new(KeyCode::PageUp, KeyModifiers::CONTROL))
+        .await;
+    assert_eq!(app.autofix_scroll_offset, 3, "Ctrl+PageUp scrolls up");
+    assert_eq!(app.log_scroll_offset, 0, "the hidden Log is not scrolled");
+
+    // An empty panel has nothing to scroll past.
+    app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL))
+        .await;
+    assert_eq!(app.autofix_scroll_offset, 0, "bounded by the rows");
+}
+
 #[test]
 fn test_autofix_watcher_view_defaults_to_never_started() {
     let view = AutofixWatcherView::default();
