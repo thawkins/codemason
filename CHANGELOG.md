@@ -65,6 +65,17 @@
   filtered the reply), so the loop sends its continue nudge, still at most
   twice per turn. Seen twice on 2026-12-03 in GUI sessions whose last saved
   part was a completed `Edit` call.
+- Fixed: an existing database was left without the `session_requests.automerge`
+  column. Adding Auto-merge changed the migration batch without bumping
+  `SCHEMA_VERSION`, so a database written by the previous release reported
+  itself current, took the fast path and never ran the `ALTER TABLE`. Every read
+  that names the column then failed - `autofix_bindings`, `session_autofix` and
+  `automerge_armed` - which is why the GUI showed `Auto-fix (1)` in the tab title
+  while the panel itself drew "nothing watched", and why `/autofix status`, the
+  session menu's Auto-fix row and the Auto-merge toggle reported an empty watch
+  list on such a database. The version is now 16, so the reopen re-creates the
+  column (existing bindings take its `DEFAULT 0`: Auto-merge reads off).
+  `crates/codemason-storage/tests/test_automerge_column_migration.rs` covers it.
 - Fixed: Auto-fix wake-up prompts are sent verbatim. They quote reviewer
   comments and CI logs written outside the project, and went through the
   typed-input path, so an `@/path` or `@https://...` in a comment read that

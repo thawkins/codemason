@@ -44,6 +44,8 @@ mod test_activity_tool_call;
 mod test_autofix_dedup;
 #[path = "test_automation_runs_table.rs"]
 mod test_automation_runs_table;
+#[path = "test_automerge_column_migration.rs"]
+mod test_automerge_column_migration;
 #[path = "test_background_tasks_crud.rs"]
 mod test_background_tasks_crud;
 #[path = "test_compaction_prune.rs"]
