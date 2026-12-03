@@ -4,6 +4,19 @@
 
 ### Added
 
+- Added: **Auto-merge** for a session's pull or merge request. The session
+  row's right-click menu gains `Auto-merge: on/off` (`e`); with it on, the
+  Auto-fix watcher merges the request as soon as it would announce it ready to
+  merge - checks green on the head commit, no conflicts, no unresolved review
+  threads or outstanding change requests, and the forge reporting it
+  mergeable - at exactly that commit, with the repository's default merge
+  method, and deletes the source branch (never a fork's; GitLab uses
+  `should_remove_source_branch`). The outcome arrives as a `merged` or
+  `auto-merge failed: <reason>` notice; a refused merge is not retried on
+  every poll. Turning Auto-merge on also turns Auto-fix on. The request's card
+  in the Auto-fix panel leads with `auto-merge on`, and `autofix_status`
+  reports it.
+
 - Added: a **Check now** button in the Auto-fix panel, directly under its
   `Last poll` strip, which scans every watched pull or merge request at once
   instead of waiting for the watcher's next scheduled tick

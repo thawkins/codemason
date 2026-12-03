@@ -9,7 +9,7 @@ mod support;
 use codemason_app_core::app::App;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
-use codemason_gui::panels::autofix::{AUTOFIX_LABEL, CHECK_NOW, EMPTY_TEXT};
+use codemason_gui::panels::autofix::{AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, EMPTY_TEXT};
 use codemason_storage::{SessionRequest, Storage};
 use craft_keymap::Platform;
 use egui::accesskit::Role;
@@ -500,4 +500,45 @@ fn test_autofix_panel_check_now_sits_under_the_last_poll_and_scans_on_click() {
         "the status names the scan, got {:?}",
         app.status
     );
+}
+
+#[test]
+fn test_autofix_panel_card_shows_auto_merge() {
+    // A request that will be merged without asking says so on its card,
+    // first among its facts so a narrow pane never cuts it away; one without
+    // Auto-merge says nothing about it.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let dir = checkout("automerge");
+    bind_all(
+        &app.storage,
+        &[
+            (
+                "s-m".to_string(),
+                dir.clone(),
+                request("s-m", "acme/app", 1),
+            ),
+            ("s-n".to_string(), dir, request("s-n", "acme/app", 2)),
+        ],
+    );
+    assert!(app.storage.set_session_automerge("s-m", true).expect("on"));
+    let mut app = app;
+    app.sidebar.launch_log = Some(Vec::new());
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+
+    let merged = rig.harness.get_by_label_contains("PR #1 - Fix 1");
+    let description = merged.accesskit_node().description().unwrap_or_default();
+    assert!(
+        description.starts_with(AUTOMERGE_FACT),
+        "the card leads with its Auto-merge indicator: {description}"
+    );
+    let plain = rig.harness.get_by_label_contains("PR #2 - Fix 2");
+    let description = plain.accesskit_node().description().unwrap_or_default();
+    assert!(!description.contains(AUTOMERGE_FACT), "{description}");
 }

@@ -289,7 +289,8 @@ fn section_heading(ui: &mut egui::Ui, project: &str, count: usize, palette: &Pal
 }
 
 /// The facts about one request worth a second line, in reading order: whether
-/// it is waiting on the reader, where it is, the state it is in once it is no
+/// it is waiting on the reader, whether it will be auto-merged, where it is,
+/// the state it is in once it is no
 /// longer open, what woke it last and its wake-up counts.
 ///
 /// What a paused mode *means* belongs here rather than in the row's mode
@@ -313,6 +314,11 @@ fn facts(request: &AutofixRow) -> Vec<String> {
     if request.mode == AutofixMode::Paused {
         parts.push("waiting on you".to_string());
     }
+    // Early, because the line is cut from the right: a request that will be
+    // merged without asking must say so on its card whatever else it says.
+    if request.automerge {
+        parts.push(AUTOMERGE_FACT.to_string());
+    }
     parts.push(format!("{} - {}", request.repo, request.branch));
     if request.state != "open" && !request.state.is_empty() {
         parts.push(request.state.clone());
@@ -329,6 +335,9 @@ fn facts(request: &AutofixRow) -> Vec<String> {
     }
     parts
 }
+
+/// The card's Auto-merge indicator.
+pub const AUTOMERGE_FACT: &str = "auto-merge on";
 
 /// Draw one watched request, returning its response so the caller can open
 /// it when it is clicked.

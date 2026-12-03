@@ -1481,7 +1481,7 @@ an icon for the execution backend it runs on; a project heading is drawn a
 fifth larger than the session titles under it with a tighter gap above it.
 Right-click a session
 row (or press `m` on it with the sidebar focused) for its menu: Open PR/MR,
-Auto-fix on/off, Open in (editor, file manager, terminal), Pin, Mark as
+Auto-fix on/off, Auto-merge on/off, Open in (editor, file manager, terminal), Pin, Mark as
 unread, Rename, Fork, Move to section, Archive and Delete. Right-click a
 project heading for the project menu (New session, Open in, Rename project,
 Properties, Move up/down, Select all, Collapse/Expand all, Archive all, Delete all
@@ -1520,6 +1520,11 @@ request list marks the watched request with an eye) and amber
 when Auto-fix has paused after 3 tries on one commit (`/autofix on` resumes). It
 stops when the request is merged or closed, and never merges or force-pushes;
 its wake-up asks the agent to resolve the review threads it has addressed.
+To have codemason merge it for you, pick **Auto-merge: on** in the session
+row's menu: once the request is ready (checks green on the latest commit, no
+conflicts, every review thread resolved, and the forge says it can merge) it
+is merged with the repository's default method and its branch is deleted.
+The request's card in the Auto-fix panel then starts with `auto-merge on`.
 GitHub Enterprise Server hosts and the Auto-fix
 settings go under `vcs` in your global `codemason.json` (a project's config
 cannot set them); the enterprise token comes from `GH_ENTERPRISE_TOKEN`:

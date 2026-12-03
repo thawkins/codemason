@@ -543,6 +543,46 @@ impl App {
         self.set_session_autofix(id, !running)
     }
 
+    /// Flips Auto-merge for the request session `id` is bound to (menu
+    /// `Auto-merge: on/off`). Turning it on also turns Auto-fix on (the
+    /// watcher's ready verdict is what it acts on) and wakes the watcher, so a
+    /// request that is already ready is merged on the next poll.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the session is not bound or a write fails.
+    pub(crate) fn toggle_session_automerge(&mut self, id: &str) -> Result<String, String> {
+        let request = self
+            .session_request_of(id)
+            .ok_or("this session is not bound to a pull or merge request (/autofix bind)")?;
+        let on = !self
+            .storage
+            .session_autofix(&request.session_id)
+            .map_err(|e| e.to_string())?
+            .is_some_and(|state| state.automerge);
+        self.storage
+            .set_session_automerge(&request.session_id, on)
+            .map_err(|e| e.to_string())?;
+        self.sidebar.dirty = true;
+        self.autofix_panel_read_at = None;
+        if !on {
+            return Ok(format!("Auto-merge off for {}.", label_of(&request)));
+        }
+        if let Some(wake) = &self.autofix_wake {
+            wake.notify_one();
+        }
+        let note = if request.state == "open" {
+            String::new()
+        } else {
+            format!(" It is {}, so there is nothing to merge.", request.state)
+        };
+        Ok(format!(
+            "Auto-merge on for {}: it is merged once checks are green, it has no \
+             conflicts and every review thread is resolved.{note}",
+            label_of(&request)
+        ))
+    }
+
     /// Acts on one `Event::AutofixTrigger` (FR-18, FR-20, FR-22).
     ///
     /// A trigger with a prompt is sent to session `session_id` as a user
