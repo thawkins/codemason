@@ -329,13 +329,29 @@ impl App {
     ///
     /// * `session_id` - the session whose request to stop watching; a
     ///   sub-agent's id resolves to the root session that holds the binding.
+    /// * `expected` - the request the caller means to unbind, as
+    ///   `(forge, host, repo, number)`, or `None` to unbind whatever the
+    ///   session is bound to. A dialog passes it: a background bind can replace
+    ///   the session's request while the dialog is open, and answering it must
+    ///   not unbind a request the reader never saw.
     ///
     /// # Returns
     ///
     /// `Ok(Some(label))` with the label of the request that was unbound
-    /// (`PR #12` / `MR !5`), `Ok(None)` when the session was not bound, or
-    /// `Err` when the binding could not be read or cleared.
-    pub fn remove_autofix_binding(&mut self, session_id: &str) -> Result<Option<String>, String> {
+    /// (`PR #12` / `MR !5`), `Ok(None)` when the session was not bound or is
+    /// now bound to a different request, or `Err` when the binding could not
+    /// be read or cleared.
+    ///
+    /// The identity check and the delete are one statement in the storage
+    /// layer ([`codemason_storage::Storage::clear_session_request_if`]), not a
+    /// read followed by a write: a background bind that lands between the two
+    /// would otherwise be the request removed, which is the very case
+    /// `expected` exists to prevent.
+    pub fn remove_autofix_binding(
+        &mut self,
+        session_id: &str,
+        expected: Option<(&str, &str, &str, u64)>,
+    ) -> Result<Option<String>, String> {
         let root = self
             .storage
             .root_session_id(session_id)
@@ -343,9 +359,13 @@ impl App {
         let Some(request) = self.session_request_of(session_id) else {
             return Ok(None);
         };
-        self.storage
-            .clear_session_request(&root)
+        let removed = self
+            .storage
+            .clear_session_request_if(&root, expected)
             .map_err(|e| e.to_string())?;
+        if !removed {
+            return Ok(None);
+        }
         self.autofix_status.remove(&root);
         self.sidebar.dirty = true;
         self.autofix_panel_read_at = None;
@@ -353,17 +373,22 @@ impl App {
     }
 
     /// Arm the confirmation that stops watching a session's request, from the
-    /// Auto-fix panel's *Remove* row action.
+    /// Auto-fix panel's *Remove* card action.
     ///
-    /// The panel draws one entry per binding it read a moment ago, so the
+    /// The panel draws one card per binding it read a moment ago, so the
     /// session can have been unbound (or deleted) since. Rather than arming a
     /// dialog that would then report there was nothing to remove, a session
     /// with no binding arms nothing and says so.
     ///
+    /// The request's identity (`host`, `repo`, `number`) goes into the pending
+    /// action as well as its label, so an answer given after a background bind
+    /// replaced the request unbinds nothing: see
+    /// [`App::remove_autofix_binding`].
+    ///
     /// # Arguments
     ///
     /// * `session_id` - the bound session whose request the menu was opened
-    ///   on; the panel's rows carry root session ids already.
+    ///   on; the panel's cards carry root session ids already.
     pub fn open_autofix_remove(&mut self, session_id: &str) {
         let Some(request) = self.session_request_of(session_id) else {
             self.status = "autofix: nothing to remove (not bound)".to_string();
@@ -371,6 +396,10 @@ impl App {
         };
         self.open_row_action(super::RowAction::RemoveAutofix {
             session_id: session_id.to_string(),
+            forge: request.forge.clone(),
+            host: request.host.clone(),
+            repo: request.repo.clone(),
+            number: request.number,
             label: label_of(&request),
         });
     }
@@ -378,7 +407,7 @@ impl App {
     /// `/autofix unbind`.
     fn autofix_unbind(&mut self) -> Result<String, String> {
         let id = self.autofix_session_id()?;
-        match self.remove_autofix_binding(&id)? {
+        match self.remove_autofix_binding(&id, None)? {
             Some(label) => Ok(format!("Unbound from {label}.")),
             None => Ok("This session is not bound to a pull or merge request.".to_string()),
         }

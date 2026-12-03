@@ -580,3 +580,71 @@ fn test_session_request_history_automerge_on_turns_autofix_on() {
     assert!(!state.automerge);
     assert!(state.enabled, "turning auto-merge off leaves Auto-fix on");
 }
+
+#[test]
+fn test_session_request_history_conditional_clear_leaves_a_replacement_bound() {
+    // The Auto-fix panel's Remove confirmation names a request the reader saw.
+    // A background bind (`gh pr create` in a Bash call) can replace the binding
+    // while the question is open, so the clear names the request it means to
+    // remove: the check and the delete are one statement, and a binding that
+    // moved on is left alone, with its events.
+    let storage = Storage::open_in_memory().expect("storage");
+    storage
+        .create_session("s", "/nonexistent/conditional")
+        .expect("s");
+    storage
+        .bind_session_request(&request("s", 1, "open"), true)
+        .expect("bind 1");
+    storage
+        .record_autofix_wakeup(
+            &request("s", 1, "open"),
+            "0123456789abcdef",
+            "review",
+            &["note:501".to_string()],
+            "x",
+            codemason_storage::DedupScope::Ever,
+        )
+        .expect("record");
+
+    // PR #2 replaces PR #1 behind the question's back.
+    storage
+        .bind_session_request(&request("s", 2, "open"), true)
+        .expect("bind 2");
+
+    assert!(
+        !storage
+            .clear_session_request_if("s", Some(("gitlab", "gitlab.example.com", "group/app", 1)))
+            .expect("conditional clear"),
+        "the request the dialog named is no longer bound"
+    );
+    let live = storage
+        .session_request("s")
+        .expect("read")
+        .expect("the replacement stays bound");
+    assert_eq!(live.number, 2, "the replacement is untouched");
+
+    // The binding that did not move is removed, and takes its events with it.
+    assert!(
+        storage
+            .clear_session_request_if("s", Some(("gitlab", "gitlab.example.com", "group/app", 2)))
+            .expect("clear"),
+        "the request the dialog named is removed"
+    );
+    assert!(
+        storage.session_request("s").expect("read").is_none(),
+        "and the session is unbound"
+    );
+    assert_eq!(
+        storage
+            .new_autofix_items(
+                "s",
+                "0123456789abcdef",
+                "review",
+                &["note:501".to_string()],
+                codemason_storage::DedupScope::Ever,
+            )
+            .expect("read"),
+        ["note:501".to_string()],
+        "the removed binding's dedup history goes with it"
+    );
+}

@@ -759,3 +759,78 @@ fn test_autofix_panel_card_menu_remove_no_leaves_the_card() {
         "and the card stays on the pane"
     );
 }
+
+#[test]
+fn test_autofix_panel_card_menu_stays_with_its_request_when_cards_reorder() {
+    // A card's ids are scoped to the request (`session_id` plus its URL), not
+    // to where the card happens to sit in the pane. The watcher's poll re-reads
+    // the rows every two seconds and orders them watching-first then
+    // paused-first, so a poll can move a card while its menu is open. A
+    // position-based scope would hand that open menu - and the id egui derives
+    // its popup from - to whichever card slid into the slot.
+    let mut rig = rig();
+    let first = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    right_click(&mut rig, first.center());
+    rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
+
+    // Reorder the pane under the open menu, exactly as a poll that found a new
+    // mode or project would: the card PR #1 sat at now holds another request.
+    // The pane's own refresh is held off, so the reorder survives the frames
+    // below instead of being replaced by a fresh read.
+    {
+        let app = rig.harness.state_mut().app_mut();
+        let rows = &mut app.autofix_panel.rows;
+        let at = rows
+            .iter()
+            .position(|row| row.session_id == "s-a1")
+            .expect("PR #1 is listed");
+        let destination = rows.len() - 1;
+        rows.swap(at, destination);
+        app.autofix_panel_read_at = Some(std::time::Instant::now());
+    }
+    rig.harness.run_steps(2);
+    assert!(
+        rig.harness
+            .get_by_label_contains("PR #3 - Fix 3")
+            .rect()
+            .top()
+            < rig
+                .harness
+                .get_by_label_contains("PR #1 - Fix 1")
+                .rect()
+                .top(),
+        "PR #1 now sits below the card that took its place"
+    );
+
+    // The menu belongs to PR #1, and PR #1 is no longer at that position, so
+    // the popup's id no longer matches the one it was opened under and the menu
+    // closes. A position-based scope kept the same id across the reorder and the
+    // menu stayed open - over a different request, so its `Remove` would have
+    // armed the wrong card. Either way, no menu is left that targets the
+    // request which took the slot.
+    assert_eq!(
+        rig.harness.query_all_by_role(Role::MenuItem).count(),
+        0,
+        "no menu survives the reorder over the wrong card"
+    );
+
+    // What is left is the card the menu belonged to, wherever it now sits:
+    // opening its menu asks about PR #1, and the request that moved is
+    // untouched.
+    let moved = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    right_click(&mut rig, moved.center());
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, REMOVE)
+        .click();
+    rig.harness.run();
+    let app = rig.harness.state().app();
+    let title = codemason_gui::dialogs::confirm::row_action_title(app).expect("a question");
+    assert!(
+        title.contains("PR #1"),
+        "the menu targets the request it was opened on: {title}"
+    );
+    assert!(
+        app.storage.session_request("s-a2").expect("read").is_some(),
+        "the request that moved into the slot is untouched"
+    );
+}

@@ -651,6 +651,73 @@ async fn test_autofix_panel_remove_on_an_unbound_session_arms_nothing() {
     );
 }
 
+#[tokio::test]
+async fn test_autofix_panel_remove_leaves_a_replacement_binding_alone() {
+    // A background bind can replace the session's request while the dialog is
+    // open: `gh pr create` in a Bash call binds the new request and forgets the
+    // old one. The dialog named PR #8, so answering it must not unbind PR #9,
+    // which the reader never saw.
+    let mut app = app_watching("s-swap", "swap", 8);
+    app.open_autofix_remove("s-swap");
+    let armed = app.row_action_confirm.as_ref().expect("armed");
+    assert!(
+        armed.action.title().contains("PR #8"),
+        "the dialog named the request that was on the card: {}",
+        armed.action.title()
+    );
+
+    // The binding is replaced behind the dialog's back.
+    let mut replacement = binding(9, RemoteKind::GitHub).request;
+    replacement.session_id = "s-swap".to_string();
+    app.storage
+        .set_session_request(&replacement)
+        .expect("replace the binding");
+
+    app.row_action_confirm_accept();
+
+    let live = app
+        .storage
+        .session_request("s-swap")
+        .expect("read")
+        .expect("the replacement is still bound");
+    assert_eq!(live.number, 9, "the replacement is untouched");
+    assert!(
+        app.status.contains("the binding changed"),
+        "the answer says the confirmation was stale: {}",
+        app.status
+    );
+    assert!(
+        app.autofix_panel
+            .rows
+            .iter()
+            .any(|row| row.session_id == "s-swap"),
+        "and the session is still listed in the pane"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_panel_remove_unbinds_the_request_it_named() {
+    // The identity check must not stop the ordinary case: a binding that did
+    // not move is removed, and its label is reported.
+    let mut app = app_watching("s-same", "same", 10);
+    app.open_autofix_remove("s-same");
+
+    app.row_action_confirm_accept();
+
+    assert!(
+        app.storage
+            .session_request("s-same")
+            .expect("read")
+            .is_none(),
+        "the request the dialog named is unbound"
+    );
+    assert!(
+        app.status.contains("autofix: removed PR #10"),
+        "the status line says what was removed: {}",
+        app.status
+    );
+}
+
 #[test]
 fn test_autofix_panel_and_status_tool_agree_on_what_watched_means() {
     // The panel and the `autofix_status` tool both report "watched". They used

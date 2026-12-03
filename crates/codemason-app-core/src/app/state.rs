@@ -1377,10 +1377,27 @@ pub enum RowAction {
         members: usize,
     },
     /// Stop watching a pull/merge request: drop the session's binding, as
-    /// `/autofix unbind` does, from the Auto-fix panel's row menu.
+    /// `/autofix unbind` does, from the Auto-fix panel's card menu.
+    ///
+    /// The binding is named, not just the session, because a background bind
+    /// can replace a session's request while the dialog is open (a `gh pr
+    /// create` in a Bash call binds the new request and forgets the old one).
+    /// Answering with only the session id would then unbind the *replacement*,
+    /// which the reader never saw and did not ask about, so the answer checks
+    /// `forge`/`host`/`repo`/`number` against the live binding - the same four
+    /// fields a bind treats as one binding's identity - and leaves a different
+    /// one alone.
     RemoveAutofix {
         /// The bound session the request is watched for.
         session_id: String,
+        /// `github` or `gitlab`.
+        forge: String,
+        /// The host the request lives on, e.g. `github.com`.
+        host: String,
+        /// The repository path, e.g. `owner/name`.
+        repo: String,
+        /// The PR number or MR iid.
+        number: u64,
         /// The request's label, for the question (`PR #12` / `MR !5`).
         label: String,
     },

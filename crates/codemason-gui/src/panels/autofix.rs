@@ -513,6 +513,33 @@ struct RowOutcome {
 /// Draw one watched request as a Material card, returning what the frame must
 /// do about it.
 ///
+/// The card is drawn inside [`egui::Ui::push_id`] keyed by the request itself
+/// (`session_id` plus its URL), not by its position in the pane. Every id a card
+/// allocates (its response, and the menu popup egui derives from that response)
+/// is a child of that scope, so a refresh that reorders or drops cards (the
+/// watcher's poll re-reads the panel every two seconds) cannot move an open
+/// menu onto a different request. Without it the ids are position-based and a
+/// reorder while a menu is open would make *Remove* act on the card that took
+/// the original's place.
+///
+/// # Arguments
+///
+/// * `ui` - the pane's body.
+/// * `request` - the request to draw.
+/// * `palette` - the colours to draw with.
+///
+/// # Returns
+///
+/// What the frame must do: open the request, or arm its removal.
+fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcome {
+    ui.push_id((request.session_id.as_str(), request.url.as_str()), |ui| {
+        card(ui, request, palette)
+    })
+    .inner
+}
+
+/// Draw one card's surface and contents inside the caller's id scope.
+///
 /// The card is one link to the request's page, laid out as Material card
 /// anatomy rather than as a list row:
 ///
@@ -535,7 +562,17 @@ struct RowOutcome {
 /// text: a right-click on the status line, the title or a supporting line is the
 /// same gesture on the same request, which is what a card means to a pointer.
 /// The card keeps its own primary click, so opening the request is unchanged.
-fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcome {
+///
+/// # Arguments
+///
+/// * `ui` - the caller's id scope.
+/// * `request` - the request to draw.
+/// * `palette` - the colours to draw with.
+///
+/// # Returns
+///
+/// What the frame must do: open the request, or arm its removal.
+fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcome {
     let accent = row_colour(
         request.watched,
         request.mode == AutofixMode::Paused,

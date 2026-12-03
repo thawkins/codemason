@@ -54,7 +54,16 @@
   dialog at all and says `autofix: nothing to remove (not bound)`. The menu
   hangs off the whole card rather than off the text it draws, so a right-click
   on the status line, the title or a supporting line is the same gesture on the
-  same request.
+  same request. The confirmation names the request rather than just the
+  session: the pending action carries its `forge`, `host`, `repo` and `number`,
+  and `Storage::clear_session_request_if` checks them and deletes in one
+  statement inside an immediate transaction, so a background bind that replaced
+  the session's request while the question was open (a `gh pr create` in a Bash
+  call) is left bound and the answer reports `autofix: nothing to remove (the
+  binding changed)` instead of unbinding a request nobody saw. Each card's ids
+  are scoped to the request too (`egui::Ui::push_id` keyed by its `session_id`
+  and URL), not to its position in the pane, so the two-second poll cannot
+  reorder the cards under an open menu and hand its `Remove` to another card.
 - Added: a **Check now** button in the Auto-fix panel, directly under its
   `Last poll` strip, which scans every watched pull or merge request at once
   instead of waiting for the watcher's next scheduled tick
