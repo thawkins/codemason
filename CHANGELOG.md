@@ -59,11 +59,21 @@
 - Fixed: the session-row tooltip card widened instead of wrapping, so a row
   with a long title, branch name or request list opened a card that ran off the
   pane. Every line is now laid out by `material::feedback::tip_galley`, which
-  wraps anything over forty characters at the width those forty characters take,
-  so the heading, the state line, a fact's label and value, and the hint all
-  stay inside the width the card opens at; a line of forty characters or fewer
-  keeps its single line. The wrapped text is reported to accessibility with its
-  full text, so `get_by_label` still finds a wrapped line by its whole string.
+  wraps anything over forty characters at the width those forty characters take
+  and caps every line at the room the card actually has, so the heading, the
+  state line, a fact's label and value, and the hint all stay inside it; the
+  two-column facts grid gives each column half of what is left after its gap,
+  and the state line gives up the room the tone dot takes. A line of forty
+  characters or fewer therefore keeps its single line in a card wide enough to
+  hold it and wraps in one that is not. That budget is measured once per card
+  and passed to every line rather than read from the `ui` inside a grid cell:
+  a cell's available width shrinks as its neighbour takes room, so reading it
+  per line made the galley measure differently every frame and the card request
+  another repaint without ever settling - which the harness reports as
+  `Harness::run exceeded max_steps`, and which broke
+  `test_sessions_team_rows_gui_triangle_toggles_and_row_opens`. The wrapped
+  text is reported to accessibility with its full text, so `get_by_label` still
+  finds a wrapped line by its whole string.
 - Fixed: a turn could still stop mid-task and show Ready until the user typed
   "continue". After a tool call completed, the model sometimes replied with no
   text and no tool call (often a reasoning-only reply), and the stall guard

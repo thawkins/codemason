@@ -446,7 +446,10 @@ const TIP_WRAP_CHARS: usize = 40;
 /// * `font` - the font and size it is drawn in.
 /// * `colour` - the ink the card draws it in.
 /// * `italics` - whether it is set in italics.
-/// * `max_width` - an additional width limit for neighbouring content.
+/// * `max_width` - the widest the text may be laid out, in points. The caller
+///   measures it once per card so every frame produces the same galley; reading
+///   the room left over per line instead lets a grid cell's width chase the row
+///   it just drew, and the card then repaints for ever without settling.
 ///
 /// # Returns
 ///
@@ -462,13 +465,18 @@ fn tip_galley(
     let mut format = egui::text::TextFormat::simple(font.clone(), colour);
     format.italics = italics;
     let mut job = LayoutJob::simple_format(text.to_owned(), format);
-    let available_width = ui.available_width().min(max_width);
-    job.wrap.max_width = available_width;
+    // The budget is measured once by `card_lines`, never read per line: a
+    // grid cell's `ui.available_width()` shrinks as its neighbour takes room,
+    // so clamping to it inside the cell makes the wrap width follow the width
+    // the row just took. The galley then measures differently every frame,
+    // `Grid::save` sees a changed state and requests another repaint, and the
+    // card never settles (`grid.rs` "We need to always save state").
+    job.wrap.max_width = max_width;
     if text.chars().count() > TIP_WRAP_CHARS {
         let head: String = text.chars().take(TIP_WRAP_CHARS).collect();
         job.wrap.max_width = ui
             .fonts_mut(|fonts| fonts.layout_no_wrap(head, font, colour).size().x)
-            .min(available_width);
+            .min(max_width);
     }
     ui.fonts_mut(|fonts| fonts.layout_job(job))
 }
@@ -663,6 +671,11 @@ pub fn card_surface<R>(
 /// * `palette` - the colours (for the state dot's tone).
 /// * `ink` - the card's text colours.
 fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) {
+    // Measured once, here, and handed to every line: `tip_galley` must not read
+    // `ui.available_width()` itself, because inside a grid cell that shrinks as
+    // the neighbour takes room, so the galley would measure differently every
+    // frame and the card would never settle on one layout.
+    let budget = ui.available_width();
     // Every line is laid out by `tip_galley`, so anything over forty characters
     // wraps onto the card's own width instead of widening it.
     ui.add(egui::Label::new(tip_galley(
@@ -671,8 +684,10 @@ fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) 
         FontId::proportional(text_size::BODY),
         ink.content,
         false,
-        f32::INFINITY,
+        budget,
     )));
+    // The state line sits beside the dot, so it gets what the dot leaves.
+    let state_width = (budget - TIP_DOT - ui.spacing().item_spacing.x).max(0.0);
     ui.horizontal(|ui| {
         let (dot, _) = ui.allocate_exact_size(Vec2::splat(TIP_DOT), Sense::hover());
         ui.painter().circle_filled(
@@ -686,14 +701,14 @@ fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) 
             FontId::proportional(text_size::SMALL),
             ink.content,
             false,
-            f32::INFINITY,
+            state_width,
         )));
     });
     if tip.fields.is_empty() && tip.hint.is_none() {
         return;
     }
     ui.add_space(2.0);
-    let field_column_width = ((ui.available_width() - 8.0) / 2.0).max(0.0);
+    let field_column_width = ((budget - 8.0) / 2.0).max(0.0);
     egui::Grid::new("material_tooltip_card_fields")
         .num_columns(2)
         .spacing([8.0, 2.0])
@@ -726,7 +741,7 @@ fn card_lines(ui: &mut egui::Ui, tip: &RowTip, palette: &Palette, ink: CardInk) 
             FontId::proportional(text_size::SMALL),
             ink.labels,
             true,
-            f32::INFINITY,
+            budget,
         )));
     }
 }
