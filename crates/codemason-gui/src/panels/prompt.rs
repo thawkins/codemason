@@ -373,6 +373,17 @@ impl PromptInput {
         // Tab does not, so typing still reaches the prompt.
         let other_focused = ctx.text_edit_focused() && focused_id != Some(id);
         let modal_open = ctx.memory(|m| m.top_modal_layer().is_some());
+        // A focused control of an inline question or plan widget owns its
+        // `Space`: egui presses the focused button on `Space` as well as
+        // `Enter` (`FAKE_PRIMARY_CLICKED`), so a `Space` reclaimed here would
+        // type a space into the draft and move the focus off the decision
+        // button before it could be pressed. Only the spacebar is excluded -
+        // an ordinary letter still moves the typing to the prompt, and an IME
+        // commit still reaches it, exactly as they do from a focused button.
+        // This is read before reclamation, which is the point: reclaiming
+        // moves the focus away first.
+        let widget_owns_keys = crate::panels::question_widget::holds_keyboard(ctx).is_some()
+            || crate::panels::plan_widget::holds_keyboard(ctx);
         // Typing takes the focus only from nobody: never from another widget
         // or from under a modal.
         // A focused button or slider keeps its own navigation keys (a slider
@@ -381,7 +392,7 @@ impl PromptInput {
         if !focused
             && !other_focused
             && !modal_open
-            && ctx.input(|i| types_into_prompt(&i.events, navigation))
+            && ctx.input(|i| types_into_prompt(&i.events, navigation, widget_owns_keys))
         {
             ctx.memory_mut(|m| m.request_focus(id));
             focused = true;
@@ -399,14 +410,18 @@ impl PromptInput {
             // modal, or a composition's Enter would answer the question
             // mid-word (spec `userquestion` FR-023, FR-027).
             self.compose_for_field(ctx, other_focused);
-            // A focused control of an inline question widget is a widget that
-            // owns its own keys, so the router must not forward `Tab`,
-            // `Shift+Tab`, `Enter` or `Space` to the App: they move and activate
-            // that control, and forwarding them would also cycle agents and send
-            // the prompt's draft (spec `userquestion` FR-023, TC-012). Anywhere
-            // else in the widget the prompt still takes typed text, as it does
-            // from a focused button (see `types_into_prompt` above).
-            if other_focused || crate::panels::question_widget::holds_keyboard(ctx).is_some() {
+            // A focused control of an inline question or plan widget is a
+            // widget that owns its own keys, so the router must not forward
+            // `Tab`, `Shift+Tab`, `Enter` or `Space` to the App: they move and
+            // activate that control, and forwarding them would also cycle
+            // agents and send the prompt's draft (spec `userquestion` FR-023,
+            // TC-012). Anywhere else in the widget the prompt still takes typed
+            // text, as it does from a focused button (see `types_into_prompt`
+            // above).
+            if other_focused
+                || crate::panels::question_widget::holds_keyboard(ctx).is_some()
+                || crate::panels::plan_widget::holds_keyboard(ctx)
+            {
                 return Focus::Widget {
                     has_selection: focused_has_selection(ctx),
                 };
@@ -526,12 +541,30 @@ fn focused_has_selection(ctx: &egui::Context) -> bool {
 ///
 /// `navigation` says whether the cursor keys (arrows, Home, End) count:
 /// not while another widget has the keyboard focus, which keeps them.
-fn types_into_prompt(events: &[Event], navigation: bool) -> bool {
+///
+/// `widget_owns_space` excludes the spacebar for a focused control of an inline
+/// question or plan widget. egui presses the focused button on `Space` as well
+/// as `Enter`, so counting the spacebar as typing took the focus off that
+/// button before egui could see the press, and the draft gained a space
+/// instead of the plan getting a decision. A `Space` press is a single
+/// [`Key::Char(' ')`] whose `Text` is that same space, so both the press and
+/// its text must be skipped - skipping only the press would leave the text
+/// behind to type the space anyway. Every other key keeps its ordinary
+/// behaviour: a letter still moves the typing to the prompt, as it does from
+/// any focused button.
+fn types_into_prompt(events: &[Event], navigation: bool, widget_owns_space: bool) -> bool {
     let mut previous: Option<KeyInput> = None;
     for event in events {
         if let Some(key) = to_key_input(event) {
             if is_prompt_edit_key(key) && (navigation || !is_navigation_key(key)) {
-                return true;
+                // The bare spacebar belongs to a focused inline-widget control
+                // while one holds the keyboard; every other editing key still
+                // takes the typing.
+                if !(widget_owns_space && is_bare_space(key)) {
+                    return true;
+                }
+                previous = Some(key);
+                continue;
             }
             previous = Some(key);
             continue;
@@ -542,7 +575,11 @@ fn types_into_prompt(events: &[Event], navigation: bool) -> bool {
                 let chord_text = previous.is_some_and(|key| {
                     (key.mods.ctrl || key.mods.alt || key.mods.cmd) && is_key_text(key, text)
                 });
-                if !chord_text {
+                // The text a widget-owned spacebar press typed is that press's,
+                // and it belongs to the widget's control rather than the draft.
+                let widget_space_text = widget_owns_space
+                    && previous.is_some_and(|key| is_bare_space(key) && is_key_text(key, text));
+                if !chord_text && !widget_space_text {
                     return true;
                 }
             }
@@ -551,6 +588,12 @@ fn types_into_prompt(events: &[Event], navigation: bool) -> bool {
         previous = None;
     }
     false
+}
+
+/// Whether `key` is the bare spacebar: the press egui reads as "activate the
+/// focused control", and the one an inline widget's button owns.
+fn is_bare_space(key: KeyInput) -> bool {
+    key.key == Key::Char(' ') && !key.mods.ctrl && !key.mods.alt && !key.mods.cmd
 }
 
 /// Whether `key` only moves the cursor: an arrow, Home or End.

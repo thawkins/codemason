@@ -193,7 +193,7 @@ async fn agent_switch_requested_records_pending_plan_task() {
 }
 
 #[tokio::test]
-async fn agent_restore_requested_opens_plan_approval_dialog() {
+async fn agent_restore_requested_opens_plan_approval_widget() {
     let mut app = app_with_session("s1");
     app.handle_event(Event::AgentRestoreRequested {
         session_id: "s1".to_string(),
@@ -204,9 +204,19 @@ async fn agent_restore_requested_opens_plan_approval_dialog() {
         .session
         .plan_approval_pending
         .as_ref()
-        .expect("plan approval dialog opened");
+        .expect("plan approval widget opened");
     assert_eq!(pending.plan_text, "the plan summary");
-    assert!(pending.cursor_approve);
+    // The widget is anchored after the last message of the transcript, which
+    // is the assistant message carrying the plan; a turn that carried on would
+    // grow past it, so the message is closed here.
+    assert_eq!(
+        pending.anchor,
+        app.session.messages.last().map(|m| m.id.clone())
+    );
+    assert!(
+        app.session.force_new_message,
+        "the turn is closed at the plan"
+    );
 }
 
 // ===========================================================================
@@ -1009,9 +1019,9 @@ async fn tool_call_end_with_error_logs_failure() {
 async fn plan_approval_state_is_publicly_constructible() {
     let state = PlanApprovalState {
         plan_text: "p".to_string(),
-        cursor_approve: false,
+        anchor: Some("m1".to_string()),
     };
-    assert!(!state.cursor_approve);
+    assert_eq!(state.anchor.as_deref(), Some("m1"));
 }
 
 // ===========================================================================

@@ -180,6 +180,8 @@ mod test_overlays;
 mod test_palette;
 #[path = "test_panels.rs"]
 mod test_panels;
+#[path = "test_plan_widget.rs"]
+mod test_plan_widget;
 #[path = "test_prompt.rs"]
 mod test_prompt;
 #[path = "test_provider_dialog_masking_gui.rs"]

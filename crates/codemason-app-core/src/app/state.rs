@@ -2274,6 +2274,75 @@ impl SettledQuestion {
 /// transcript can hold, and the oldest record is dropped first.
 pub const SETTLED_QUESTIONS_MAX: usize = 32;
 
+/// What the reader decided about a plan that was awaiting review.
+///
+/// A plan offered while a turn ends is the one block the reader has to act on,
+/// so its decision is a small closed set rather than a pair of booleans: the
+/// transcript widget offers each of these as one action, and the record that
+/// replaces the widget names the one taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanDecision {
+    /// Discard the plan and have the plan agent revise it.
+    Reject,
+    /// Accept the plan and return to the ordinary agent, which keeps the plan
+    /// in its context but starts no work.
+    Approve,
+    /// Accept the plan and dispatch an implementation turn at once.
+    Implement,
+    /// Accept the plan and hand its execution to a swarm.
+    ImplementWithSwarm,
+}
+
+impl PlanDecision {
+    /// The words the settled record shows for this decision.
+    ///
+    /// # Returns
+    ///
+    /// `"Rejected"`, `"Approved"`, `"Implement"` or `"Implement with a swarm"`.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Reject => "Rejected",
+            Self::Approve => "Approved",
+            Self::Implement => "Implement",
+            Self::ImplementWithSwarm => "Implement with a swarm",
+        }
+    }
+
+    /// Whether this decision accepts the plan, so the agent is restored rather
+    /// than re-delegated for revision.
+    ///
+    /// # Returns
+    ///
+    /// `false` for [`Self::Reject`], `true` for every other decision.
+    #[must_use]
+    pub fn accepts(self) -> bool {
+        !matches!(self, Self::Reject)
+    }
+}
+
+/// One plan whose review has finished, kept so its transcript record stays
+/// readable after the widget is gone.
+///
+/// A settled plan carries only the decision and where the record belongs: the
+/// plan text is already in the transcript message the widget was anchored
+/// after, so repeating it would draw the plan twice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettledPlan {
+    /// The decision the reader took.
+    pub decision: PlanDecision,
+    /// The transcript message the widget was drawn after, so the record
+    /// replaces the widget in place rather than moving to the end of the
+    /// transcript.
+    pub anchor: Option<String>,
+}
+
+/// The most settled plan records one session keeps.
+///
+/// A settled plan is a look-back card, not history: the cap bounds what one
+/// long session's transcript can hold, and the oldest record is dropped first.
+pub const SETTLED_PLANS_MAX: usize = 8;
+
 /// Resolve a default option index against `option_count` alone.
 ///
 /// `default_index` when in range, otherwise `0`; `0` when there are no options.
@@ -2304,6 +2373,11 @@ pub enum MessageOrigin {
     /// fetch a URL into the prompt, and the prompt is neither the user's
     /// history nor addressed to whichever sub-agent happens to be focused.
     Autofix,
+    /// A turn this app dispatched on the reader's behalf from the plan-review
+    /// widget (`Implement`, `Implement with a swarm`). Its text is fixed by the
+    /// app rather than typed, so it is not the user's history and cannot be a
+    /// slash command.
+    Plan,
 }
 
 /// One queued user message: the text plus any image attachments staged when the
@@ -4430,13 +4504,18 @@ pub struct PendingMemoryDelete {
     pub preview: String,
 }
 
-/// State held while waiting for the user to approve or reject a plan.
+/// State held while a plan awaits the reader's decision.
+///
+/// Replaces the former window modal: the plan is drawn as a widget in the
+/// transcript of the session that produced it, so this state carries what the
+/// widget needs and nothing about a cursor or a dialog.
 #[derive(Debug, Clone)]
 pub struct PlanApprovalState {
     /// The plan text produced by the plan agent.
     pub plan_text: String,
-    /// Whether the dialog cursor is on Approve (true) or Reject (false).
-    pub cursor_approve: bool,
+    /// The transcript message the plan was written at, so the widget is drawn
+    /// there rather than after everything the transcript ends with.
+    pub anchor: Option<String>,
 }
 
 /// State for a `/spec impl` run that drives tasks one at a time.

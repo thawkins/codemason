@@ -131,8 +131,6 @@ pub enum ActiveDialog {
     ForceCleanup,
     /// The post-loop rollback offer (`session.pending_rollback`).
     Rollback,
-    /// The plan approval (`session.plan_approval_pending`).
-    PlanApproval,
     /// The tool-output overlay (`App::output_view`).
     OutputView,
     /// The project properties dialog (`sidebar.properties`).
@@ -268,9 +266,6 @@ pub fn active(app: &App) -> Option<ActiveDialog> {
     if app.session.pending_rollback.is_some() {
         return Some(ActiveDialog::Rollback);
     }
-    if app.session.plan_approval_pending.is_some() {
-        return Some(ActiveDialog::PlanApproval);
-    }
     // The prompt draws the slash and file completion menus; the research
     // view is not ported yet.
     let later = app.slash_menu.is_some() || app.file_menu.is_some() || app.research_view.is_some();
@@ -390,7 +385,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::CompactPrune) => confirm::show_compact_prune(ctx, app),
         Some(ActiveDialog::ForceCleanup) => confirm::show_force_cleanup(ctx, app),
         Some(ActiveDialog::Rollback) => confirm::show_rollback(ctx, app),
-        Some(ActiveDialog::PlanApproval) => confirm::show_plan_approval(ctx, app),
         Some(ActiveDialog::OutputView) => output_view::show(ctx, app),
         Some(ActiveDialog::Properties) => properties::show(ctx, app),
         Some(ActiveDialog::SessionMenu) => session_menu::show(ctx, app),
@@ -454,7 +448,6 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::CompactPrune
             | ActiveDialog::ForceCleanup
             | ActiveDialog::Rollback
-            | ActiveDialog::PlanApproval
             | ActiveDialog::SessionMenu
             | ActiveDialog::RowAction
             | ActiveDialog::MemoryDelete
@@ -548,7 +541,6 @@ fn take_caret_presses(ctx: &egui::Context, app: &mut App) {
                 | ActiveDialog::CompactPrune
                 | ActiveDialog::ForceCleanup
                 | ActiveDialog::Rollback
-                | ActiveDialog::PlanApproval
                 | ActiveDialog::SessionMenu
                 | ActiveDialog::RowAction
                 | ActiveDialog::ContextMenu

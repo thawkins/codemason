@@ -878,13 +878,6 @@ impl App {
                     self.quit_confirm_cancel();
                 }
             }
-            InputAction::ApprovePlan => self.approve_pending_plan(),
-            InputAction::RejectPlan => self.reject_pending_plan(),
-            InputAction::TogglePlanCursor => {
-                if let Some(ref mut state) = self.session.plan_approval_pending {
-                    state.cursor_approve = !state.cursor_approve;
-                }
-            }
             InputAction::FocusNextTeammate => self.cycle_focused_teammate(true),
             InputAction::FocusPrevTeammate => self.cycle_focused_teammate(false),
         }
@@ -1528,36 +1521,6 @@ impl App {
     fn cancel_pending_router_save(&mut self) {
         if self.pending_router_save.take().is_some() {
             self.status = "Router save cancelled".to_string();
-        }
-    }
-
-    /// Approve the pending plan (`ApprovePlan`) and restore it into the
-    /// session.
-    fn approve_pending_plan(&mut self) {
-        if let Some(state) = self.session.plan_approval_pending.take() {
-            if let Some(ref session_id) = self.session.session_id.clone() {
-                self.push_log_no_agent(LogLevel::Info, "plan approved".to_string());
-                self.execute_plan_restore(session_id, &state.plan_text);
-            }
-        }
-    }
-
-    /// Reject the pending plan (`RejectPlan`) and re-delegate it to the plan
-    /// agent for revision.
-    fn reject_pending_plan(&mut self) {
-        if let Some(state) = self.session.plan_approval_pending.take() {
-            if let Some(ref session_id) = self.session.session_id.clone() {
-                self.push_log_no_agent(LogLevel::Info, "plan rejected - re-delegating".to_string());
-                self.append_assistant_text(
-                    "From: /plan\n[refresh] **Plan rejected** - re-delegating to plan agent for revision.\n",
-                );
-                self.execute_plan_delegation(
-                    session_id,
-                    "Revise the plan based on this feedback: please provide an improved plan"
-                        .to_string(),
-                    state.plan_text,
-                );
-            }
         }
     }
 }

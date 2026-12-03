@@ -16,6 +16,8 @@
 //!   the transcript while a `/research` run is going.
 //! - [`question_widget`] is the inline question widget a pending question is
 //!   drawn as inside the transcript (spec `userquestion`).
+//! - [`plan_widget`] is the inline plan-review widget a plan awaiting the
+//!   reader's decision is drawn as inside the transcript.
 //! - [`rows`] is the line list the side panels draw with.
 
 pub mod autofix;
@@ -27,6 +29,7 @@ pub mod log;
 pub mod memory;
 pub mod mermaid;
 pub mod messages;
+pub mod plan_widget;
 pub mod profile;
 pub mod prompt;
 pub mod question_widget;
