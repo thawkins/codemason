@@ -4,7 +4,8 @@
 //! call. Some models (most often while working through a multi-step skill)
 //! end a step with a short progress note that announces the next action
 //! ("Checks 1-3 PASS. Now the full test suite.") and then stop without making
-//! the call. Others are cut off by the provider mid-reply. In both cases the
+//! the call. Others are cut off by the provider mid-reply, or reply with no
+//! text and no tool call at all after a tool result. In every case the
 //! turn ends as if it were complete, and the user has to type "continue" to
 //! get the work going again; `/resume` finds nothing because the run ended
 //! normally.
@@ -27,9 +28,9 @@ pub const MAX_STALL_NUDGES: u32 = 2;
 /// The user-side message fed back to the model when a turn stalled. It plays
 /// the role of the "continue" the user would otherwise have to type.
 pub const STALL_NUDGE: &str = "Your last message ended without a tool call, \
-    but the task is not finished: you announced a next step or were cut off. \
-    Continue now by making the tool call for that step. If the task is in fact \
-    complete, reply with your final answer instead.";
+    but the task is not finished: you announced a next step, were cut off, or \
+    sent nothing. Continue now by making the tool call for that step. If the \
+    task is in fact complete, reply with your final answer instead.";
 
 /// Replies longer than this are treated as a deliverable (a report or
 /// summary), never as a progress note, whatever their last sentence says.
@@ -61,9 +62,10 @@ const INTENT_PREFIXES: &[&str] = &[
 ///
 /// # Returns
 ///
-/// `true` when the reply was truncated by the provider (`Length` or a silent
-/// `Truncation`) and is non-empty, or when it is a short progress note whose
-/// last sentence announces a next step.
+/// `true` when the reply is empty (unless cancelled or content-filtered),
+/// when it was truncated by the provider (`Length` or a silent
+/// `Truncation`), or when it is a short progress note whose last sentence
+/// announces a next step.
 #[must_use]
 pub fn is_stalled_turn(finish: Option<&FinishReason>, after_tool_work: bool, text: &str) -> bool {
     if !after_tool_work {
@@ -71,7 +73,13 @@ pub fn is_stalled_turn(finish: Option<&FinishReason>, after_tool_work: bool, tex
     }
     let text = text.trim();
     if text.is_empty() {
-        return false;
+        // An empty reply after tool work delivered nothing: the model went
+        // silent mid-task (often a reasoning-only reply). It is not a stall
+        // only when the user cancelled or the provider filtered the reply.
+        return !matches!(
+            finish,
+            Some(FinishReason::Cancelled | FinishReason::ContentFilter)
+        );
     }
     if matches!(
         finish,

@@ -3350,8 +3350,8 @@ impl SessionProcessor {
         }
         // Primary-agent stall guard: a turn that ran tools and then
         // ended on a progress note announcing its next step ("Now the
-        // full test suite."), or on a provider-truncated reply, did
-        // not finish.
+        // full test suite."), on a provider-truncated reply, or on an
+        // empty reply (no text, no tool call), did not finish.
         let stalled = agent.mode != crate::agent::AgentMode::Subagent
             && crate::session::stall_guard::is_stalled_turn(
                 state.last_finish_reason.as_ref(),
