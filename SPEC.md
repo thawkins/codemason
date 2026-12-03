@@ -2741,7 +2741,8 @@ and milestones: `docs/plans/SESSIONMENU.md`.
 | Item | Key | Shown | Action |
 |------|-----|-------|--------|
 | Open PR / Open MR | `G` | session bound to a request | Opens the request's web URL in the default browser (`xdg-open`, `open`, `explorer`); only `http(s)://` URLs are opened |
-| Auto-fix: on/off | `X` | session bound to a request | Turns Auto-fix on or off (same as `/autofix on\|off`) |
+| Auto-fix: on/off | `X` | session bound to a request | Turns Auto-fix on or off (same as `/autofix on\|off`); reads `paused (resume)` on a paused request and resumes it |
+| Auto-merge: on/off | `E` | session bound to a request | Merges the request once Auto-fix finds it ready (green CI, no conflicts, no unresolved review threads), with the repository's default method, and deletes its branch; turning it on also turns Auto-fix on |
 | PR/MRs (N) | | the session has had a request | Submenu: every pull/merge request the session has had, newest first (`PR #12 [open] title`); choosing or clicking one opens its URL in the default browser |
 | Open in | | an opener exists | Submenu: Editor (`$VISUAL`/`$EDITOR`; a terminal editor runs in a new terminal window), File manager, Terminal (`$TERMINAL`, else the first common terminal on `PATH`) |
 | Pin / Unpin | `P` | always | Same as `p` |
@@ -2918,6 +2919,31 @@ user to land a commit the agent is in the middle of changing. The window it
 reads is the one `autofix_attempts` counts, `autofix_resumed_at` included, so
 `/autofix on` clears the suppression exactly as it clears the attempt
 history.
+
+**Auto-merge** (`session_requests.automerge`, `Storage::set_session_automerge`,
+the session menu's `Auto-merge: on/off`). When the watcher records the ready
+notice for a head commit and the session has Auto-merge on, it merges the
+request at exactly that commit (`autofix::merge_request`): the head SHA goes
+to the forge, which refuses the merge if the branch moved after the poll, so
+the gate is the ready verdict above and nothing weaker. GitHub uses the first
+method the repository allows (merge commit, squash, rebase, from
+`GET /repos/{repo}`) and then deletes the source branch when it lives in the
+same repository (never a fork's); GitLab merges with the project's own
+settings and asks for `should_remove_source_branch` only for a same-project
+merge request. The attempt has its own claim (item `merge` under the `ready`
+kind, through `Storage::record_autofix_ready_notice`): the ready notice's gate
+and one attempt per head commit, independent of whether the notice was
+already published, so Auto-merge turned on after a commit was announced ready
+still merges it. `Storage::automerge_armed` (same request, Auto-fix on, not
+paused, Auto-merge on) is checked again immediately before the forge's merge
+call, so turning either off, a pause or a rebind during the poll cancels the
+merge silently. The result is a prompt-less `merged` or `automerge_failed`
+notice; a refused merge carries the forge's redacted reason and is not retried
+on later polls of the same commit. Turning Auto-merge on also turns
+Auto-fix on (only a watched binding gets a ready verdict) and wakes the
+watcher; turning it off leaves Auto-fix as it is. The Auto-fix panel card of a
+request with Auto-merge on leads its second line with `auto-merge on`, and
+`autofix_status` reports `automerge`.
 
 
 Each new item is stored in `autofix_events` once it has woken the session, so a

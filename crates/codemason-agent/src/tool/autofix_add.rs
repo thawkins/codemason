@@ -32,6 +32,10 @@ pub struct AutofixAddTool;
 
 /// Most commit subjects listed in a generated request description.
 const MAX_BODY_COMMITS: usize = 50;
+/// Most remote branches weighed as the base, newest commit first. Each costs
+/// one `git rev-list`, so a repository with thousands of remote branches would
+/// otherwise run thousands of processes; the default branch is always weighed.
+const MAX_BASE_CANDIDATES: usize = 50;
 
 /// Picks the base branch from `candidates`: `(branch, ahead)` pairs where
 /// `ahead` is how many commits `HEAD` has that the branch lacks. The branch
@@ -93,6 +97,38 @@ async fn git_checked(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+/// The branch HEAD is on, by its full ref name with `refs/heads/` removed;
+/// `None` on a detached HEAD.
+///
+/// `rev-parse --abbrev-ref` and `symbolic-ref --short` both shorten to the
+/// shortest *unambiguous* name, so a tag or remote ref named like the branch
+/// turns `fix` into `heads/fix`, which is then pushed and looked up as a
+/// branch that does not exist.
+///
+/// # Errors
+///
+/// Returns an error when git cannot be run.
+async fn current_branch(dir: &Path) -> Result<Option<String>> {
+    let output = codemason_tools_vcs::git::run_git_output_async(
+        vec![
+            "symbolic-ref".to_string(),
+            "-q".to_string(),
+            "HEAD".to_string(),
+        ],
+        dir.to_path_buf(),
+    )
+    .await?;
+    // `-q` exits 1 with no output on a detached HEAD.
+    if !output.success {
+        return Ok(None);
+    }
+    let full = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok(full
+        .strip_prefix("refs/heads/")
+        .filter(|b| !b.is_empty())
+        .map(str::to_string))
+}
+
 /// Pushes `branch` to the remote with a plain (never forced) push, setting
 /// its upstream. Git compares against the live remote, so this recreates a
 /// branch deleted there and sends commits the remote lacks.
@@ -112,7 +148,9 @@ async fn push_branch(dir: &Path, remote_name: &str, branch: &str) -> Result<bool
             "--porcelain".to_string(),
             "--set-upstream".to_string(),
             remote_name.to_string(),
-            branch.to_string(),
+            // Fully qualified, so a tag of the same name cannot make the
+            // refspec ambiguous.
+            format!("refs/heads/{branch}:refs/heads/{branch}"),
         ],
         dir.to_path_buf(),
     )
@@ -143,28 +181,43 @@ async fn ahead_of(dir: &Path, reference: &str) -> Result<Option<u64>> {
 }
 
 /// The base branch for `branch`: see [`pick_base`].
+///
+/// Weighs the [`MAX_BASE_CANDIDATES`] remote branches with the newest
+/// commits, plus the default branch, as last fetched (nothing is fetched
+/// here). Refs are read by their full name: `%(refname:short)` turns
+/// `refs/remotes/origin/x` into `remotes/origin/x` when a local branch is
+/// also named `origin/x`, and the candidate was then silently dropped.
 async fn guess_base(dir: &Path, remote: &ProjectRemote, branch: &str) -> Result<Option<String>> {
-    let prefix = format!("{}/", remote.remote_name);
+    let namespace = format!("refs/remotes/{}/", remote.remote_name);
+    let count = format!("--count={MAX_BASE_CANDIDATES}");
     let refs = git(
         dir,
         &[
             "for-each-ref",
-            "--format=%(refname:short)",
-            &format!("refs/remotes/{}", remote.remote_name),
+            "--sort=-committerdate",
+            &count,
+            "--format=%(refname)",
+            &namespace,
         ],
     )
     .await?
     .unwrap_or_default();
+    let mut names: Vec<String> = refs
+        .lines()
+        .filter_map(|full| full.trim().strip_prefix(&namespace))
+        .filter(|name| *name != branch && *name != "HEAD")
+        .map(str::to_string)
+        .collect();
+    if let Some(default) = remote.default_branch.as_deref()
+        && default != branch
+        && !names.iter().any(|name| name == default)
+    {
+        names.push(default.to_string());
+    }
     let mut candidates = Vec::new();
-    for full in refs.lines().map(str::trim) {
-        let Some(name) = full.strip_prefix(&prefix) else {
-            continue; // `origin` itself: the symbolic `origin/HEAD`
-        };
-        if name == branch || name == "HEAD" {
-            continue;
-        }
-        if let Some(ahead) = ahead_of(dir, full).await? {
-            candidates.push((name.to_string(), ahead));
+    for name in names {
+        if let Some(ahead) = ahead_of(dir, &format!("{namespace}{name}")).await? {
+            candidates.push((name, ahead));
         }
     }
     Ok(pick_base(&candidates, remote.default_branch.as_deref()))
@@ -219,10 +272,9 @@ pub async fn add_request(
         .context("Storage is not available in this session.")?;
     let dir = ctx.working_dir.as_path();
     let noun = remote.kind.noun();
-    let branch = git_checked(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
-    if branch.is_empty() || branch == "HEAD" {
-        bail!("HEAD is detached; check out a branch first");
-    }
+    let branch = current_branch(dir)
+        .await?
+        .context("HEAD is detached; check out a branch first")?;
     codemason_tools_vcs::git::reject_option_like(&branch, "branch")?;
 
     let open = open_requests_for_branch(source, remote, &branch)
@@ -252,12 +304,9 @@ pub async fn add_request(
     let info = match &outcome {
         AddOutcome::Opened { info, .. } | AddOutcome::Existing { info, .. } => info,
     };
-    let root = storage
-        .bind_session_request(&info.to_session_request(&ctx.session_id, remote), false)
-        .context("could not store the binding")?;
     storage
-        .set_session_autofix(&root, true)
-        .context("could not turn Auto-fix on")?;
+        .bind_session_request_watched(&info.to_session_request(&ctx.session_id, remote))
+        .context("could not store the binding with Auto-fix on")?;
     Ok(outcome)
 }
 
@@ -284,8 +333,10 @@ async fn open_new(
     if base == branch {
         bail!("`{branch}` cannot be merged into itself; pass a different 'base'");
     }
+    // Fully qualified: a local branch named `origin/<base>` would otherwise
+    // be the one `origin/<base>` resolves to.
     let base_ref = format!("{remote_name}/{base}");
-    if let Some(0) = ahead_of(dir, &base_ref).await? {
+    if let Some(0) = ahead_of(dir, &format!("refs/remotes/{base_ref}")).await? {
         bail!("`{branch}` has no commits that `{base_ref}` lacks; nothing to merge");
     }
 
@@ -394,8 +445,8 @@ impl Tool for AutofixAddTool {
          merges the current branch into the branch it was derived from, bind it to this \
          session and turn Auto-fix on, so the session is woken when CI fails, the branch \
          conflicts or a reviewer comments. The base branch is the remote branch the current \
-         commit diverged from most recently (else the default branch); pass 'base' to choose \
-         it. The branch is pushed first when needed (never forced). If the branch already \
+         commit diverged from most recently (else the default branch), judged from the \
+         remote branches as last fetched; pass 'base' to choose it. The branch is pushed first when needed (never forced). If the branch already \
          has an open PR/MR, that one is bound instead. Optional: 'base', 'title' (default: \
          last commit subject), 'body' (default: commit list), 'draft' (boolean)."
     }

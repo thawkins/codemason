@@ -157,6 +157,7 @@ fn opening_the_panel_leaves_a_running_turn_and_the_queue_untouched() {
         .push_back(codemason_app_core::app::QueuedInput {
             text: "queued one".to_string(),
             image_paths: Vec::new(),
+            origin: Default::default(),
         });
 
     app.open_plugin_store(StoreKind::Codex, "", false);
@@ -241,6 +242,7 @@ async fn esc_on_an_empty_query_dismisses_the_panel_without_side_effects() {
         .push_back(codemason_app_core::app::QueuedInput {
             text: "queued".to_string(),
             image_paths: Vec::new(),
+            origin: Default::default(),
         });
     app.open_plugin_store(StoreKind::Codex, "", false);
 

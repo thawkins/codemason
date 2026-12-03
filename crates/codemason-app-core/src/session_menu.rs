@@ -49,6 +49,10 @@ pub enum MenuAction {
     /// Turn Auto-fix on or off for the bound request (`Auto-fix: on/off`,
     /// shown only when the session is bound).
     ToggleAutofix,
+    /// Turn Auto-merge on or off for the bound request (`Auto-merge: on/off`,
+    /// shown only when the session is bound): merge it once Auto-fix finds it
+    /// ready.
+    ToggleAutomerge,
     /// Open the `PR/MRs` submenu: every pull/merge request the session has
     /// had (shown when it has had one).
     Requests,
@@ -336,19 +340,26 @@ fn build_items(app: &App, session_id: &str) -> Vec<MenuItem> {
             MenuAction::OpenRequest,
             0,
         ));
-        let on = match app.storage.session_autofix(&request.session_id) {
-            Ok(state) => state.is_some_and(|state| state.enabled),
+        let state = match app.storage.session_autofix(&request.session_id) {
+            Ok(state) => state,
             Err(e) => {
                 tracing::warn!(error = %e, "could not read Auto-fix state");
-                false
+                None
             }
         };
-        items.push(item(
-            if on { "Auto-fix: on" } else { "Auto-fix: off" },
-            Some('x'),
-            MenuAction::ToggleAutofix,
-            0,
-        ));
+        // A paused binding is waiting on the user; the row resumes it.
+        let label = match &state {
+            Some(state) if state.enabled && state.paused => "Auto-fix: paused (resume)",
+            Some(state) if state.enabled => "Auto-fix: on",
+            _ => "Auto-fix: off",
+        };
+        items.push(item(label, Some('x'), MenuAction::ToggleAutofix, 0));
+        let automerge = if state.is_some_and(|state| state.automerge) {
+            "Auto-merge: on"
+        } else {
+            "Auto-merge: off"
+        };
+        items.push(item(automerge, Some('e'), MenuAction::ToggleAutomerge, 0));
     }
     let total = app
         .sidebar
@@ -551,6 +562,7 @@ fn dispatch_agent(
         }
         MenuAction::OpenRequest
         | MenuAction::ToggleAutofix
+        | MenuAction::ToggleAutomerge
         | MenuAction::Requests
         | MenuAction::OpenUrl(_)
         | MenuAction::OpenIn
@@ -833,6 +845,7 @@ fn dispatch_project(app: &mut App, project_id: &str, action: MenuAction) -> Resu
         | MenuAction::OpenUrl(_)
         | MenuAction::OpenRequest
         | MenuAction::ToggleAutofix
+        | MenuAction::ToggleAutomerge
         | MenuAction::TogglePin
         | MenuAction::ToggleUnread
         | MenuAction::Rename
@@ -893,6 +906,7 @@ fn dispatch_selection(app: &mut App, action: MenuAction) -> Result<(), String> {
         | MenuAction::OpenUrl(_)
         | MenuAction::OpenRequest
         | MenuAction::ToggleAutofix
+        | MenuAction::ToggleAutomerge
         | MenuAction::Rename
         | MenuAction::Fork
         | MenuAction::Launch(_)
@@ -923,6 +937,9 @@ fn dispatch_session(app: &mut App, session_id: &str, action: MenuAction) -> Resu
         MenuAction::ToggleAutofix => app
             .toggle_session_autofix(session_id)
             .map(|message| app.status = format!("autofix: {message}")),
+        MenuAction::ToggleAutomerge => app
+            .toggle_session_automerge(session_id)
+            .map(|message| app.status = format!("automerge: {message}")),
         MenuAction::TogglePin => app.toggle_session_pin(session_id),
         MenuAction::ToggleUnread => app.toggle_session_unread(session_id),
         MenuAction::Rename => crate::rename_dialog::open(app, session_id),

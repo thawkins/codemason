@@ -29,6 +29,7 @@ fn entry(text: &str) -> QueuedInput {
     QueuedInput {
         text: text.to_string(),
         image_paths: Vec::new(),
+        origin: Default::default(),
     }
 }
 

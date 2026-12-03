@@ -277,12 +277,14 @@ async fn queue_list_with_entries_renders_rows() {
         .push_back(codemason_app_core::app::QueuedInput {
             text: "first queued message".to_string(),
             image_paths: Vec::new(),
+            origin: Default::default(),
         });
     app.session
         .input_queue
         .push_back(codemason_app_core::app::QueuedInput {
             text: "second queued message".to_string(),
             image_paths: Vec::new(),
+            origin: Default::default(),
         });
 
     app.execute_slash_command("/queue list").await;
@@ -300,6 +302,7 @@ async fn queue_clear_with_entries_empties_the_queue() {
         .push_back(codemason_app_core::app::QueuedInput {
             text: "only entry".to_string(),
             image_paths: Vec::new(),
+            origin: Default::default(),
         });
 
     app.execute_slash_command("/queue clear").await;

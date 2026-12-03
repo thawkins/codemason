@@ -25,6 +25,7 @@ fn entry(text: &str) -> QueuedInput {
     QueuedInput {
         text: text.to_string(),
         image_paths: Vec::new(),
+        origin: Default::default(),
     }
 }
 
@@ -272,6 +273,7 @@ async fn test_drained_entry_with_attachments_is_dispatched() {
     app.session.input_queue.push_back(QueuedInput {
         text: "with image".to_string(),
         image_paths: vec![std::path::PathBuf::from("/tmp/shot.png")],
+        origin: Default::default(),
     });
 
     message_end(&mut app, FinishReason::Stop).await;

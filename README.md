@@ -355,7 +355,8 @@ per-project state lives in `.codemason/`. Start with
   spinner, and a session waiting on you (a permission prompt or a question)
   shows a bright yellow `!` just to the right of it
 - **Session menu and Auto-fix** — right-click (or `m` on) a sidebar session
-  for Open PR/MR, Open in (editor, file manager, terminal), Pin, Mark as
+  for Open PR/MR, Auto-fix on/off, Auto-merge on/off, Open in (editor, file
+  manager, terminal), Pin, Mark as
   unread, Rename, Fork, Move to section, Archive, Delete and, on a machine that
   can start one, a `Terminal` entry that opens a terminal at the session's
   worktree (a deleted worktree is reported in a dialog naming the path, not
@@ -384,7 +385,12 @@ per-project state lives in `.codemason/`. Start with
   is fail-closed - an unknown reviewer identity or an unreadable review-thread
   list is never reported as ready - and a plain conversation comment does not
   hold it back. A request the agent creates is watched from the
-  start (`vcs.autofix.default_on: false` binds it unwatched). Project
+  start (`vcs.autofix.default_on: false` binds it unwatched). With
+  **Auto-merge** on (session menu, `e`), that same ready verdict merges the
+  request at the checked commit with the repository's default method and
+  deletes its branch (never a fork's); the Auto-fix panel card shows
+  `auto-merge on`. Wake-up prompts quote reviewer and CI text verbatim, so an
+  `@path` or `@url` in a comment is never expanded into the prompt. Project
 
   headings and multi-selections
   (`v` or `Ctrl`+click) have their own menus; a project's `Properties` sets

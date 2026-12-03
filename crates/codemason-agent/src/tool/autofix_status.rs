@@ -56,13 +56,16 @@ fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
         Some(sha) => KINDS
             .iter()
             .map(|kind| {
-                let n = storage
-                    .autofix_attempts(&request.session_id, sha, kind)
-                    .unwrap_or_else(|e| {
-                        tracing::debug!(error = %e, "autofix_status: attempts unreadable");
-                        0
-                    });
-                ((*kind).to_string(), json!(n))
+                // An unreadable count is `null`, never 0: "nothing tried
+                // yet" is a claim the tool could not check.
+                let n = match storage.autofix_attempts(&request.session_id, sha, kind) {
+                    Ok(n) => json!(n),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "autofix_status: attempts unreadable");
+                        Value::Null
+                    }
+                };
+                ((*kind).to_string(), n)
             })
             .collect(),
         None => serde_json::Map::new(),
@@ -80,6 +83,7 @@ fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
         "branch": request.head_branch,
         "state": request.state,
         "autofix": mode(binding),
+        "automerge": binding.state.automerge,
         "watched": is_watched(binding),
         "archived": binding.archived,
         "head_sha": binding.state.head_sha,
@@ -215,7 +219,7 @@ impl Tool for AutofixStatusTool {
     fn description(&self) -> &'static str {
         "Report PR/MR Auto-fix: the pull requests (GitHub) and merge requests (GitLab) \
          that Auto-fix watches, and the state of the Auto-fix watcher. For each request: \
-         repo, number, title, URL, branch, state, Auto-fix on/off/paused, last poll, last \
+         repo, number, title, URL, branch, state, Auto-fix on/off/paused, Auto-merge, last poll, last \
          trigger and attempt counts. For the watcher: running/stopped/never_started, last \
          poll time, interval, attempt cap and problems from its last poll. Read-only. \
          Optional: 'all' (boolean, default false) lists every bound request, not only \

@@ -249,6 +249,29 @@ impl GitHubClient {
         self.handle_response(resp, path).await
     }
 
+    /// DELETE request to the GitHub API. The usual answer is `204 No Content`,
+    /// so no body is read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the request fails or the API answers with a
+    /// non-success status (its body in the message).
+    pub async fn delete(&self, path: &str) -> Result<()> {
+        let url = self.resolve_url(path);
+        let resp = self
+            .request(reqwest::Method::DELETE, &url)
+            .send()
+            .await
+            .with_context(|| format!("GitHub DELETE {path} failed"))?;
+        let status = resp.status();
+        self.check_status(status, resp.headers(), path)?;
+        if !status.is_success() {
+            let body = crate::http_client::read_error_body(resp).await;
+            bail!("GitHub API error {status} for {path}: {body}");
+        }
+        Ok(())
+    }
+
     /// PATCH request to the GitHub API.
     pub async fn patch(&self, path: &str, body: &Value) -> Result<Value> {
         let url = self.resolve_url(path);

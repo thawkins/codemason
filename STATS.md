@@ -2,6 +2,28 @@
 
 **Version:** 1.0.185
 
+> **Auto-fix review fixes and Auto-merge (unreleased).** No crate is added or
+> removed. A review of the Auto-fix feature fixed: wake-up prompts expanded
+> `@path`/`@url` references found in reviewer comments and CI logs (now sent
+> verbatim through `MessageOrigin::Autofix`), an approving review's body woke
+> the session, a wake-up arriving after `/autofix off` still ran, a failed CI
+> read lost the whole request lookup and the badge missed `startup_failure`,
+> a branch named like a tag broke `autofix_add` and `/autofix bind`, the
+> session menu turned a paused binding off instead of resuming it, stale
+> status-bar summaries survived unbind, a side panel opened behind the Auto-fix
+> tab, the Auto-fix and Context tabs scrolled the wrong way, bind and Auto-fix
+> on were two writes, a renamed repository's own PR was missed, the base guess
+> dropped refs and ran one process per remote branch, and Check now could
+> queue a second scan. **Auto-merge** is new: a `session_requests.automerge`
+> column, `Storage::set_session_automerge`, `autofix::merge_request`,
+> `GitHubClient::delete`, the `Auto-merge: on/off` session-menu item and the
+> card's `auto-merge on` fact. Over `main`: 51 files changed, 1,625 insertions,
+> 146 deletions. `cargo nextest run` over codemason-storage, -tools-vcs,
+> -agent, -app-core and -gui runs **8,494** tests, all passing; `cargo clippy`,
+> `cargo fmt --check` and the silent-error, security-unwrap, env-isolation,
+> poison-lock, inline-test, VCS-duplication, dead-code and doc-link guards are
+> clean.
+
 > **The progress line moves into the ribbon (unreleased).** No crate is added or
 > removed. The turn's progress line - the spinner while a turn runs, then the
 > status text or `Ready` - is drawn at the right end of the ribbon's tab strip

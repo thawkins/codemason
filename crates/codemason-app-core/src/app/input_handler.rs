@@ -21,6 +21,10 @@ use crate::app::state::{App, LogLevel, ProviderSetupStep, SelectionPane};
 // Helpers
 use crate::app::helpers::short_session_id;
 
+/// Dense rows of the Auto-fix pane that `AutofixPanelView::text_lines` does
+/// not count: the `Last poll` strip's spacing and the **Check now** button.
+const AUTOFIX_CHROME_ROWS: usize = 4;
+
 // Re-export status types from theme
 
 /// The status line when the chosen theme could not be saved as the startup
@@ -619,13 +623,13 @@ impl App {
             InputAction::ToggleContextPanel => {
                 // Toggle the Context panel (Alt+C). The Context pane is a
                 // pinned tab beside the sessions sidebar, so it leaves the
-                // other side panels alone.
+                // side panels alone (it turns the Auto-fix tab off).
                 self.set_context_panel_shown(!self.show_context_panel);
             }
             InputAction::ToggleAutofixPanel => {
                 // Toggle the Auto-fix panel (Alt+X). Like the Context pane it
                 // is a pinned tab beside the sessions sidebar, so it leaves
-                // the other side panels alone.
+                // the side panels alone (it turns the Context tab off).
                 self.set_autofix_panel_shown(!self.show_autofix_panel);
             }
             InputAction::ToggleEditLog => self.toggle_edit_log_from_key(),
@@ -1016,8 +1020,18 @@ impl App {
     }
 
     /// Scroll the visible side panel up by one step (`LogScrollUp`).
+    ///
+    /// A flagged Context or Auto-fix tab is in front of the side panels, so it
+    /// is the one scrolled. Their offsets count rows from the top, so "up"
+    /// lowers them (the Log's counts lines from the bottom).
     fn scroll_side_panel_up(&mut self) {
-        if self.show_log {
+        if self.show_context_panel {
+            self.context_scroll_offset =
+                self.context_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
+        } else if self.show_autofix_panel {
+            self.autofix_scroll_offset =
+                self.autofix_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
+        } else if self.show_log {
             self.log_scroll_offset = self.log_scroll_offset.saturating_add(SCROLL_STEP_LINES);
         } else if self.show_profile {
             self.profile_scroll_offset =
@@ -1032,18 +1046,31 @@ impl App {
             self.telemetry_scroll_offset = self
                 .telemetry_scroll_offset
                 .saturating_add(SCROLL_STEP_LINES);
-        } else if self.show_context_panel {
-            self.context_scroll_offset =
-                self.context_scroll_offset.saturating_add(SCROLL_STEP_LINES);
-        } else if self.show_autofix_panel {
-            self.autofix_scroll_offset =
-                self.autofix_scroll_offset.saturating_add(SCROLL_STEP_LINES);
         }
     }
 
-    /// Scroll the visible side panel down by one step (`LogScrollDown`).
+    /// Scroll the visible side panel down by one step (`LogScrollDown`); see
+    /// [`App::scroll_side_panel_up`] for the order and the direction.
     fn scroll_side_panel_down(&mut self) {
-        if self.show_log {
+        if self.show_context_panel {
+            self.context_scroll_offset =
+                self.context_scroll_offset.saturating_add(SCROLL_STEP_LINES);
+        } else if self.show_autofix_panel {
+            // Bounded by the pane's content, so the view moves on the first
+            // "up" after overshooting the end instead of after many. The
+            // offset counts dense rows; each request draws two (link and
+            // supporting line) under its section heading, below the header
+            // strips, and `text_lines` has one line for each of those plus
+            // the attempt counts, so it is never shorter than the drawn
+            // content. The viewport height is the GUI's, so the bound may
+            // still sit up to one screen past the last card, which egui clamps.
+            let last = u16::try_from(self.autofix_panel.text_lines().len() + AUTOFIX_CHROME_ROWS)
+                .unwrap_or(u16::MAX);
+            self.autofix_scroll_offset = self
+                .autofix_scroll_offset
+                .saturating_add(SCROLL_STEP_LINES)
+                .min(last);
+        } else if self.show_log {
             self.log_scroll_offset = self.log_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
         } else if self.show_profile {
             self.profile_scroll_offset =
@@ -1056,12 +1083,6 @@ impl App {
             self.telemetry_scroll_offset = self
                 .telemetry_scroll_offset
                 .saturating_sub(SCROLL_STEP_LINES);
-        } else if self.show_context_panel {
-            self.context_scroll_offset =
-                self.context_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
-        } else if self.show_autofix_panel {
-            self.autofix_scroll_offset =
-                self.autofix_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
         }
     }
 
@@ -1076,6 +1097,7 @@ impl App {
             self.show_tasks_panel = false;
             self.show_memory = false;
             self.show_telemetry = false;
+            self.dismiss_pinned_panels();
             self.spool_log_window_history();
         } else {
             if self
@@ -1138,6 +1160,7 @@ impl App {
             self.show_profile = false;
             self.show_memory = false;
             self.show_telemetry = false;
+            self.dismiss_pinned_panels();
         } else {
             // Leaving TODO mode: clear Todo-pane selection state.
             if self
@@ -1167,6 +1190,7 @@ impl App {
             self.show_profile = false;
             self.show_tasks_panel = false;
             self.show_telemetry = false;
+            self.dismiss_pinned_panels();
             // Reset cursor to the first memory whenever the panel is opened.
             self.memory_cursor = 0;
             self.memory_scroll_offset = 0;

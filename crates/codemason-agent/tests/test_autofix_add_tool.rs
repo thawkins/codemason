@@ -243,6 +243,43 @@ async fn test_autofix_add_pushes_opens_and_binds() {
 }
 
 #[tokio::test]
+async fn test_autofix_add_branch_named_like_a_tag() {
+    // A tag of the same name makes `rev-parse --abbrev-ref HEAD` answer
+    // `heads/fix` and a bare `git push origin fix` ambiguous; the tool must
+    // still work on the branch `fix`.
+    let (work, bare) = fixture("tag-named");
+    git(&work, &["checkout", "-q", "-b", "fix"]);
+    commit(&work, "b.txt", "Fix it");
+    git(&work, &["tag", "fix", "main"]);
+
+    let server = MockServer::start().await;
+    no_open_pulls(&server, "fix").await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls"))
+        .and(body_partial_json(json!({ "head": "fix", "base": "main" })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(pull(43, "fix")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let storage = storage();
+    let remote = detect_remote_with_hosts(&work, None, &[]).expect("github remote");
+    add_request(
+        &ctx(Arc::clone(&storage), work.clone()),
+        &json!({ "base": "main" }),
+        &remote,
+        &source(&server),
+    )
+    .await
+    .expect("add");
+    assert_eq!(
+        git(&bare, &["rev-parse", "refs/heads/fix"]),
+        git(&work, &["rev-parse", "HEAD"]),
+        "the branch, not the tag, was pushed"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_add_guesses_the_branch_it_came_from() {
     let (work, bare) = fixture("guess");
     git(&work, &["checkout", "-q", "-b", "develop"]);
@@ -279,6 +316,41 @@ async fn test_autofix_add_guesses_the_branch_it_came_from() {
     assert!(
         !git(&bare, &["branch", "--list", "feature"]).is_empty(),
         "the branch deleted on the remote is pushed again"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_add_guess_ignores_a_local_branch_named_like_a_remote_ref() {
+    // A local branch literally named `origin/develop` made
+    // `%(refname:short)` print `remotes/origin/develop` for the remote one,
+    // which was then dropped as a candidate, and the base fell back to main.
+    let (work, _bare) = fixture("refname");
+    git(&work, &["checkout", "-q", "-b", "develop"]);
+    commit(&work, "d.txt", "develop work");
+    git(&work, &["push", "-q", "origin", "develop"]);
+    git(&work, &["branch", "origin/develop", "main"]);
+    git(&work, &["checkout", "-q", "-b", "feature", "develop"]);
+    commit(&work, "f.txt", "Feature");
+
+    let server = MockServer::start().await;
+    no_open_pulls(&server, "feature").await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls"))
+        .and(body_partial_json(
+            json!({ "head": "feature", "base": "develop" }),
+        ))
+        .respond_with(ResponseTemplate::new(201).set_body_json(pull(8, "feature")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let remote = detect_remote_with_hosts(&work, None, &[]).expect("remote");
+    let outcome = add_request(&ctx(storage(), work), &json!({}), &remote, &source(&server))
+        .await
+        .expect("add");
+    assert!(
+        matches!(outcome, AddOutcome::Opened { ref base, .. } if base == "develop"),
+        "{outcome:?}"
     );
 }
 

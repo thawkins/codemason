@@ -170,6 +170,74 @@ async fn test_autofix_status_shows_binding_and_unbind_clears_it() {
 }
 
 #[tokio::test]
+async fn test_autofix_trigger_after_autofix_off_is_dropped() {
+    let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
+    // The watcher published this wake-up just before the user turned
+    // Auto-fix off; it must not start a turn now.
+    app.storage
+        .set_session_autofix(&id, false)
+        .expect("autofix off");
+    app.session.is_processing = true;
+    app.handle_event(trigger(&id, "ci", "PR auto-fix: CI failed", "Fix CI."))
+        .await;
+    assert!(app.session.input_queue.is_empty(), "nothing is sent");
+}
+
+#[tokio::test]
+async fn test_autofix_queued_wake_up_is_dropped_when_autofix_goes_off() {
+    let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
+    // The wake-up waits behind a running turn, and a user message behind it.
+    app.session.is_processing = true;
+    app.handle_event(trigger(&id, "ci", "PR auto-fix: CI failed", "Fix CI."))
+        .await;
+    app.session
+        .input_queue
+        .push_back(codemason_app_core::app::QueuedInput {
+            text: "/status".to_string(),
+            image_paths: Vec::new(),
+            origin: Default::default(),
+        });
+    assert_eq!(app.session.input_queue.len(), 2);
+
+    // Auto-fix is turned off before the turn ends.
+    app.storage
+        .set_session_autofix(&id, false)
+        .expect("autofix off");
+    app.session.is_processing = false;
+    app.advance_input_queue().await;
+    assert!(
+        app.session.input_queue.is_empty(),
+        "the stale wake-up is dropped and the user's entry still runs"
+    );
+    assert!(
+        !app.session
+            .messages
+            .iter()
+            .any(|m| m.text_content().contains("Fix CI.")),
+        "the stale wake-up never became a turn"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_unbind_forgets_the_status_summary() {
+    let (mut app, id) = app_with_session().await;
+    app.storage
+        .set_session_request(&binding(&id))
+        .expect("bind");
+    app.handle_event(trigger(&id, "paused", "MR !5 auto-fix paused", ""))
+        .await;
+    assert!(app.autofix_status.contains_key(&id));
+
+    app.execute_slash_command("/autofix unbind").await;
+    assert!(
+        !app.autofix_status.contains_key(&id),
+        "the status bar must not keep describing a request that is no longer bound"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_bind_without_remote_and_unknown_subcommand() {
     let (mut app, _id) = app_with_session().await;
     app.session.directory = checkout_without_remote("no_remote");
@@ -209,6 +277,15 @@ fn github_binding(session_id: &str) -> SessionRequest {
         head_branch: "menu".to_string(),
         state: "open".to_string(),
     }
+}
+
+/// Binds session `id` with Auto-fix on, as it is for every trigger the
+/// watcher publishes.
+fn watch(app: &App, id: &str) {
+    app.storage.set_session_request(&binding(id)).expect("bind");
+    app.storage
+        .set_session_autofix(id, true)
+        .expect("autofix on");
 }
 
 fn trigger(session_id: &str, kind: &str, summary: &str, prompt: &str) -> Event {
@@ -257,6 +334,7 @@ async fn test_autofix_on_off_and_status() {
 #[tokio::test]
 async fn test_autofix_trigger_queues_for_busy_background_session() {
     let (mut app, a, b) = app_with_two_sessions().await;
+    watch(&app, &a);
     let index = app.background.position(&a).expect("A in background");
     app.background.view_mut_for_test(index).is_processing = true;
     app.status = "typing".to_string();
@@ -329,6 +407,7 @@ async fn test_autofix_trigger_opens_closed_session_and_reports_merge() {
 #[tokio::test]
 async fn test_autofix_trigger_for_focused_busy_session_sets_status() {
     let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
     app.session.is_processing = true;
     app.handle_event(trigger(
         &id,
@@ -347,6 +426,7 @@ async fn test_autofix_trigger_for_focused_busy_session_sets_status() {
 #[tokio::test]
 async fn test_autofix_triggers_in_one_tick_start_one_turn() {
     let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
     // A turn was just dispatched: `cancel_flag` is set synchronously, but
     // `is_processing` waits for `MessageStart`.
     app.session.cancel_flag = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
@@ -359,6 +439,77 @@ async fn test_autofix_triggers_in_one_tick_start_one_turn() {
         Some("Second."),
         "the second trigger is queued, not started alongside the first"
     );
+}
+
+#[tokio::test]
+async fn test_autofix_trigger_sends_forge_text_verbatim() {
+    let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
+    // A reviewer's comment is quoted into the prompt. Its `@` tokens are the
+    // reviewer's words, never a request to read a local file or fetch a URL.
+    let prompt = "Auto-fix: review on PR #12\n  > see @/etc/hostname and @https://example.com/x";
+    app.handle_event(trigger(&id, "review", "PR #12 auto-fix: review", prompt))
+        .await;
+    assert!(
+        !app.log_entries
+            .iter()
+            .any(|e| e.message.contains("resolving refs:")),
+        "forge text must not be expanded as @ references: {:?}",
+        app.log_entries
+            .iter()
+            .map(|e| e.message.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        !app.input_history.iter().any(|h| h == prompt),
+        "an Auto-fix prompt is not the user's input history"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_trigger_queued_for_busy_session_stays_verbatim() {
+    let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
+    app.session.is_processing = true;
+    app.handle_event(trigger(
+        &id,
+        "review",
+        "PR #12 auto-fix: review",
+        "> see @/etc/hostname",
+    ))
+    .await;
+    assert_eq!(
+        app.session.input_queue.front().map(|q| q.origin),
+        Some(codemason_app_core::app::MessageOrigin::Autofix),
+        "a queued wake-up keeps its origin, so the drain sends it verbatim too"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_check_now_does_not_queue_a_second_scan_mid_tick() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut app = support::make_app();
+    let wake = Arc::new(tokio::sync::Notify::new());
+    let polling = Arc::new(AtomicBool::new(true));
+    app.autofix_wake = Some(Arc::clone(&wake));
+    app.autofix_polling = Some(Arc::clone(&polling));
+
+    // A tick is running: it is the scan asked for, so no wake is stored for
+    // the loop to consume the moment that tick ends.
+    assert!(app.check_autofix_now());
+    let woken = tokio::time::timeout(std::time::Duration::from_millis(50), wake.notified()).await;
+    assert!(
+        woken.is_err(),
+        "no second scan is queued behind the running one"
+    );
+
+    // A parked watcher is woken.
+    polling.store(false, Ordering::SeqCst);
+    assert!(app.check_autofix_now());
+    tokio::time::timeout(std::time::Duration::from_secs(1), wake.notified())
+        .await
+        .expect("a parked watcher is woken");
 }
 
 /// The watcher heartbeat [`codemason_agent::autofix::HEARTBEAT_KEY`] holds,

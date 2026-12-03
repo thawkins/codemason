@@ -381,6 +381,7 @@ fn test_queue_menu_shows_queued_items() {
             app.session.input_queue.push_back(QueuedInput {
                 text: text.to_string(),
                 image_paths: Vec::new(),
+                origin: Default::default(),
             });
         }
     });
@@ -418,6 +419,7 @@ fn test_queue_entry_delete_button_removes_only_that_entry() {
             app.session.input_queue.push_back(QueuedInput {
                 text: text.to_string(),
                 image_paths: Vec::new(),
+                origin: Default::default(),
             });
         }
     });
@@ -455,6 +457,7 @@ fn test_queue_entry_delete_button_sits_before_its_own_entry() {
             app.session.input_queue.push_back(QueuedInput {
                 text: text.to_string(),
                 image_paths: Vec::new(),
+                origin: Default::default(),
             });
         }
     });
@@ -487,6 +490,7 @@ fn test_queue_entry_delete_button_disappears_with_the_last_entry() {
         app.session.input_queue.push_back(QueuedInput {
             text: "only queued".to_string(),
             image_paths: Vec::new(),
+            origin: Default::default(),
         });
     });
     harness.run();
@@ -510,6 +514,7 @@ fn test_queue_menu_rows_are_material_items_with_the_cursor_selected() {
             app.session.input_queue.push_back(QueuedInput {
                 text: text.to_string(),
                 image_paths: Vec::new(),
+                origin: Default::default(),
             });
         }
     });

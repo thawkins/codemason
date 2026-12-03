@@ -1097,6 +1097,8 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
         ("last_polled_at", "TEXT"),
         ("last_trigger", "TEXT"),
         ("autofix_resumed_at", "TEXT"),
+        // Merge the request once the watcher finds it ready.
+        ("automerge", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let has_col: bool = tx
             .prepare_cached(&format!(
@@ -2336,6 +2338,19 @@ impl Storage {
     /// assert_eq!(storage.session_request("s").unwrap(), Some(request));
     /// ```
     pub fn set_session_request(&self, request: &SessionRequest) -> Result<()> {
+        self.write_session_request(request, AutofixOnBind::Keep)
+    }
+
+    /// [`Storage::set_session_request`], plus the Auto-fix change `autofix`
+    /// asks for, in the same transaction as the binding write. A separate
+    /// second write could fail (a busy database) after the binding landed,
+    /// leaving a request bound with Auto-fix off while the caller reported
+    /// an error.
+    fn write_session_request(
+        &self,
+        request: &SessionRequest,
+        autofix: AutofixOnBind,
+    ) -> Result<()> {
         let mut conn = lock_conn!(self)?;
         // The binding and its history row are written together. IMMEDIATE, not
         // the default DEFERRED: the decision below is a read (`previous`) that
@@ -2364,6 +2379,7 @@ impl Storage {
         // Keep the history only for the request already bound. A first bind,
         // or one after `clear_session_request`, drops whatever an earlier
         // binding left behind.
+        let first_bind = previous.is_none();
         let keep_history = previous.is_some_and(|(forge, host, repo, number)| {
             forge == request.forge
                 && host == request.host
@@ -2398,6 +2414,19 @@ impl Storage {
                 Utc::now().to_rfc3339()
             ],
         )?;
+        let enable = match autofix {
+            AutofixOnBind::Keep => false,
+            AutofixOnBind::OnIfFirst => first_bind,
+            AutofixOnBind::On => true,
+        };
+        if enable {
+            // What `set_session_autofix(.., true)` writes.
+            tx.execute(
+                "UPDATE session_requests SET autofix = 1, autofix_paused = 0, \
+                 autofix_resumed_at = ?2 WHERE session_id = ?1",
+                params![request.session_id, Utc::now().to_rfc3339()],
+            )?;
+        }
         if !keep_history {
             // Same transaction as the binding write, so a poll can never see
             // the new request with the old request's history.
@@ -2739,16 +2768,39 @@ impl Storage {
         request: &SessionRequest,
         autofix_default: bool,
     ) -> Result<String> {
+        let autofix = if autofix_default {
+            AutofixOnBind::OnIfFirst
+        } else {
+            AutofixOnBind::Keep
+        };
+        self.bind_root(request, autofix)
+    }
+
+    /// Binds `request` to the top-level session of `request.session_id`, as
+    /// [`Storage::bind_session_request`] does, and turns Auto-fix on for it
+    /// whatever its earlier setting, in the same transaction (the
+    /// `autofix_add` tool, which opens a request in order to watch it).
+    ///
+    /// # Returns
+    ///
+    /// The id of the session the request was bound to.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a query or the write fails; then nothing is
+    /// written.
+    pub fn bind_session_request_watched(&self, request: &SessionRequest) -> Result<String> {
+        self.bind_root(request, AutofixOnBind::On)
+    }
+
+    /// The shared body of the two binds above.
+    fn bind_root(&self, request: &SessionRequest, autofix: AutofixOnBind) -> Result<String> {
         let root = self.root_session_id(&request.session_id)?;
-        let was_bound = self.session_request(&root)?.is_some();
         let bound = SessionRequest {
             session_id: root.clone(),
             ..request.clone()
         };
-        self.set_session_request(&bound)?;
-        if autofix_default && !was_bound {
-            self.set_session_autofix(&root, true)?;
-        }
+        self.write_session_request(&bound, autofix)?;
         Ok(root)
     }
 
@@ -2789,8 +2841,8 @@ impl Storage {
         let conn = lock_conn_read!(self)?;
         let row = conn
             .query_row(
-                "SELECT autofix, autofix_paused, head_sha, last_polled_at, last_trigger \
-                 FROM session_requests WHERE session_id = ?1",
+                "SELECT autofix, autofix_paused, head_sha, last_polled_at, last_trigger, \
+                 automerge FROM session_requests WHERE session_id = ?1",
                 params![session_id],
                 |r| {
                     Ok(AutofixState {
@@ -2799,6 +2851,7 @@ impl Storage {
                         head_sha: r.get(2)?,
                         last_polled_at: r.get(3)?,
                         last_trigger: r.get(4)?,
+                        automerge: r.get::<_, i64>(5)? != 0,
                     })
                 },
             )
@@ -2855,6 +2908,67 @@ impl Storage {
         Ok(changed > 0)
     }
 
+    /// Turns Auto-merge on or off for session `session_id`'s binding
+    /// (SESSIONMENU, Auto-merge).
+    ///
+    /// Auto-merge acts on the watcher's "ready to merge" verdict, which only
+    /// a watched binding gets, so turning it on also turns Auto-fix on as
+    /// `/autofix on` does (clearing a pause and restarting the attempt
+    /// count). Turning it off leaves Auto-fix as it is.
+    ///
+    /// # Returns
+    ///
+    /// `false` when the session has no binding (nothing changed).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn set_session_automerge(&self, session_id: &str, on: bool) -> Result<bool> {
+        let conn = lock_conn!(self)?;
+        let changed = if on {
+            conn.execute(
+                "UPDATE session_requests SET automerge = 1, autofix = 1, autofix_paused = 0, \
+                 autofix_resumed_at = CASE WHEN autofix = 1 AND autofix_paused = 0 \
+                     THEN autofix_resumed_at ELSE ?2 END \
+                 WHERE session_id = ?1",
+                params![session_id, Utc::now().to_rfc3339()],
+            )?
+        } else {
+            conn.execute(
+                "UPDATE session_requests SET automerge = 0 WHERE session_id = ?1",
+                params![session_id],
+            )?
+        };
+        Ok(changed > 0)
+    }
+
+    /// Whether `binding`'s session is still bound to that same request (forge,
+    /// host, repository and number) with Auto-fix on, not paused, and
+    /// Auto-merge on: the check the watcher repeats immediately before it asks
+    /// the forge to merge, so a `/autofix off`, a pause, a rebind or Auto-merge
+    /// turned off while the poll ran wins over the merge.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn automerge_armed(&self, binding: &SessionRequest) -> Result<bool> {
+        let conn = lock_conn_read!(self)?;
+        let armed = conn
+            .prepare_cached(
+                "SELECT 1 FROM session_requests WHERE session_id = ?1 AND repo = ?2 \
+                 AND number = ?3 AND forge = ?4 AND host = ?5 AND autofix = 1 \
+                 AND autofix_paused = 0 AND automerge = 1",
+            )?
+            .exists(params![
+                binding.session_id,
+                binding.repo,
+                i64::try_from(binding.number).unwrap_or(i64::MAX),
+                binding.forge,
+                binding.host
+            ])?;
+        Ok(armed)
+    }
+
     /// Pauses (or resumes) Auto-fix for session `session_id` without
     /// changing its on/off setting (FR-19).
     ///
@@ -2904,7 +3018,8 @@ impl Storage {
             "SELECT r.session_id, r.forge, r.host, r.repo, r.number, r.title, r.web_url, \
              r.head_branch, r.state, r.autofix, r.autofix_paused, r.head_sha, \
              r.last_polled_at, r.last_trigger, s.archived_at IS NOT NULL, \
-             COALESCE(s.title, ''), COALESCE(s.project_id, ''), COALESCE(p.name, '') \
+             COALESCE(s.title, ''), COALESCE(s.project_id, ''), COALESCE(p.name, ''), \
+             r.automerge \
              FROM session_requests r LEFT JOIN sessions s ON s.id = r.session_id \
              LEFT JOIN projects p ON p.id = s.project_id \
              ORDER BY r.session_id",
@@ -2929,6 +3044,7 @@ impl Storage {
                         head_sha: r.get(11)?,
                         last_polled_at: r.get(12)?,
                         last_trigger: r.get(13)?,
+                        automerge: r.get::<_, i64>(18)? != 0,
                     },
                     archived: r.get(14)?,
                     session_title: r.get(15)?,
@@ -7574,6 +7690,17 @@ fn rekey_sidebar_sections(
     Ok(())
 }
 
+/// What a binding write does to the session's Auto-fix setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutofixOnBind {
+    /// Leave it as it is.
+    Keep,
+    /// Turn it on when the session had no binding before
+    /// (`vcs.autofix.default_on`, FR-16).
+    OnIfFirst,
+    /// Turn it on (and clear a pause) whatever it was.
+    On,
+}
 /// The pull request (GitHub) or merge request (GitLab) a session is bound
 /// to (spec SESSIONMENU FR-14).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -7683,6 +7810,8 @@ pub struct AutofixState {
     pub last_polled_at: Option<String>,
     /// Summary of the last wake-up.
     pub last_trigger: Option<String>,
+    /// Auto-merge is on: the watcher merges the request once it is ready.
+    pub automerge: bool,
 }
 
 /// How far back [`Storage::new_autofix_items`] looks for an item already

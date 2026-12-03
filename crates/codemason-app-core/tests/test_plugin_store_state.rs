@@ -385,6 +385,7 @@ fn closing_a_loaded_panel_discards_the_browser_and_requests_a_repaint() {
     app.session.input_queue.push_back(QueuedInput {
         text: "queued".to_string(),
         image_paths: Vec::new(),
+        origin: Default::default(),
     });
     app.open_plugin_store(StoreKind::Codex, "wea", false);
 

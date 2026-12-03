@@ -19,6 +19,7 @@ fn entry(text: &str) -> QueuedInput {
     QueuedInput {
         text: text.to_string(),
         image_paths: Vec::new(),
+        origin: Default::default(),
     }
 }
 
@@ -34,6 +35,7 @@ fn test_queued_input_is_clonable_and_comparable() {
     let queued = QueuedInput {
         text: "hello".to_string(),
         image_paths: vec![std::path::PathBuf::from("/tmp/a.png")],
+        origin: Default::default(),
     };
     assert_eq!(queued.clone(), queued);
     assert_ne!(queued, entry("hello"));
@@ -110,6 +112,7 @@ fn test_queued_input_preserves_image_attachments() {
             std::path::PathBuf::from("/tmp/one.png"),
             std::path::PathBuf::from("/tmp/two.jpg"),
         ],
+        origin: Default::default(),
     });
     let head = app.session.input_queue.front().expect("entry queued");
     assert_eq!(head.text, "describe this image");

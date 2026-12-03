@@ -491,3 +491,92 @@ fn test_session_request_history_binding_without_a_session_has_no_project() {
     assert_eq!(bindings[0].project_id, "", "no session, so no project id");
     assert_eq!(bindings[0].session_title, "");
 }
+
+#[test]
+fn test_session_request_history_watched_bind_turns_autofix_on() {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage.create_session("s", "/tmp/p").expect("session");
+    // Bound before with Auto-fix off and a pause left over.
+    storage
+        .bind_session_request(&request("s", 1, "open"), false)
+        .expect("first bind");
+    storage.set_autofix_paused("s", true).expect("pause");
+
+    let root = storage
+        .bind_session_request_watched(&request("s", 2, "open"))
+        .expect("watched bind");
+    assert_eq!(root, "s");
+    let state = storage.session_autofix("s").expect("read").expect("bound");
+    assert!(state.enabled, "a watched bind turns Auto-fix on");
+    assert!(!state.paused);
+    assert_eq!(
+        storage
+            .session_request("s")
+            .expect("read")
+            .map(|r| r.number),
+        Some(2)
+    );
+}
+
+#[test]
+fn test_session_request_history_default_on_applies_to_a_first_bind_only() {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage.create_session("s", "/tmp/p").expect("session");
+    storage
+        .bind_session_request(&request("s", 1, "open"), true)
+        .expect("first bind");
+    assert!(
+        storage
+            .session_autofix("s")
+            .expect("read")
+            .expect("b")
+            .enabled
+    );
+    storage.set_session_autofix("s", false).expect("off");
+    storage
+        .bind_session_request(&request("s", 2, "open"), true)
+        .expect("rebind");
+    assert!(
+        !storage
+            .session_autofix("s")
+            .expect("read")
+            .expect("b")
+            .enabled,
+        "a rebind keeps the user's off"
+    );
+}
+
+#[test]
+fn test_session_request_history_automerge_on_turns_autofix_on() {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage.create_session("s", "/tmp/p").expect("session");
+    assert!(
+        !storage.set_session_automerge("s", true).expect("write"),
+        "nothing to change on an unbound session"
+    );
+    storage
+        .bind_session_request(&request("s", 1, "open"), false)
+        .expect("bind");
+    storage.set_autofix_paused("s", true).expect("pause");
+
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let state = storage.session_autofix("s").expect("read").expect("bound");
+    assert!(state.automerge);
+    assert!(
+        state.enabled,
+        "auto-merge needs the watcher's ready verdict"
+    );
+    assert!(!state.paused);
+    assert!(
+        storage
+            .autofix_bindings()
+            .expect("bindings")
+            .iter()
+            .all(|b| b.state.automerge)
+    );
+
+    assert!(storage.set_session_automerge("s", false).expect("off"));
+    let state = storage.session_autofix("s").expect("read").expect("bound");
+    assert!(!state.automerge);
+    assert!(state.enabled, "turning auto-merge off leaves Auto-fix on");
+}

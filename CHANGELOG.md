@@ -4,6 +4,22 @@
 
 ### Added
 
+- Added: **Auto-merge** for a session's pull or merge request. The session
+  row's right-click menu gains `Auto-merge: on/off` (`e`); with it on, the
+  Auto-fix watcher merges the request as soon as it would announce it ready to
+  merge - checks green on the head commit, no conflicts, no unresolved review
+  threads or outstanding change requests, and the forge reporting it
+  mergeable - at exactly that commit, with the repository's default merge
+  method, and deletes the source branch (never a fork's; GitLab uses
+  `should_remove_source_branch`). The outcome arrives as a `merged` or
+  `auto-merge failed: <reason>` notice; a refused merge is not retried on
+  every poll, a merge is cancelled if Auto-merge, Auto-fix or the binding
+  changes before the merge call, a fork's branch is never removed (GitLab
+  included), and turning Auto-merge on after a commit was announced ready
+  still merges it. Turning Auto-merge on also turns Auto-fix on. The request's card
+  in the Auto-fix panel leads with `auto-merge on`, and `autofix_status`
+  reports it.
+
 - Added: a **Check now** button in the Auto-fix panel, directly under its
   `Last poll` strip, which scans every watched pull or merge request at once
   instead of waiting for the watcher's next scheduled tick
@@ -40,6 +56,45 @@
 
 ### Fixed
 
+- Fixed: Auto-fix wake-up prompts are sent verbatim. They quote reviewer
+  comments and CI logs written outside the project, and went through the
+  typed-input path, so an `@/path` or `@https://...` in a comment read that
+  file or fetched that URL into the prompt (and an `@username` was
+  fuzzy-matched against project files). They are also no longer added to the
+  input history or routed to a focused sub-agent.
+- Fixed: an approving review with a body ("LGTM") no longer wakes the session
+  or hides the ready-to-merge notice for the approved commit.
+- Fixed: a wake-up that arrives after `/autofix off`, a pause or an unbind is
+  dropped instead of starting a turn.
+- Fixed: a pull request whose CI cannot be read (a token without the Checks
+  permission, a transient error) is still found by `/autofix bind` and the
+  request history refresh; the CI badge now counts a workflow that failed to
+  start (`startup_failure`), as the watcher does.
+- Fixed: `autofix_add` and `/autofix bind` work on a branch that shares its
+  name with a tag (git reported it as `heads/<branch>`), and the push uses a
+  fully qualified refspec.
+- Fixed: the session menu's Auto-fix row on a paused request reads
+  `Auto-fix: paused (resume)` and resumes it instead of switching it off;
+  `/autofix bind` and `/autofix unbind` clear the old request's status-bar
+  summary; the sidebar and Auto-fix tab count update when a bind finishes.
+- Fixed: turning on the Log, Profile, Tasks or Memory panel is no longer hidden
+  behind a flagged Auto-fix or Context tab, Auto-fix and Context no longer hide
+  each other, and Ctrl+PageUp/PageDown scroll the Auto-fix and Context tabs
+  (not the Log behind them) in the right direction.
+- Fixed: an unreadable Auto-fix attempt count is shown as `?` (`null` in the
+  `autofix_status` tool) and logged, instead of reading as 0.
+- Fixed: `autofix_add` and `vcs.autofix.default_on` bind a request and turn
+  Auto-fix on in one transaction, so a failed second write can no longer leave
+  a request bound with Auto-fix off.
+- Fixed: a renamed repository's own open pull request is found (head and base
+  repository ids are compared, not the old name in `origin`), so
+  `autofix_add` no longer tries to open a duplicate.
+- Fixed: `autofix_add` guesses the base from full ref names (a local branch
+  named `origin/x` no longer hides the remote one) and weighs at most the 50
+  most recently updated remote branches plus the default branch, instead of
+  running one git process per remote branch.
+- Fixed: **Check now** no longer queues a second full scan when clicked while
+  the watcher is already polling.
 - Fixed: a `[warn]` line never expires (see `App::arm_status_expiry`), which is right for a refusal - it names something the user still has to act on - but three of them had no path that could ever clear them, so the line went on describing a resolved failure for the rest of the window's life. `App::clear_resolved_status(prefix)` clears a line only while it is still that exact warning, leaving to `ready` and never to an announcement of the success (the transcript reports that), and any other text that replaced the warning meanwhile is left alone. It clears **a backend switch that saves on retry** (`[warn] backend: switch not saved`, in both the session-scoped and the global success arms of `apply_backend_selection`), **a theme that saves on retry** (`[warn] theme: ... (not saved: ...)`, in `commit_theme`), and **a theme-editor save or reset that succeeds on retry** (`[warn] theme not saved: ...`, `[warn] theme not reset: ...`). The Esc prompt the editor arms on its first press (`unsaved theme edits: press Esc again to discard them`) describes an editor that is about to close, so it is cleared with the editor - by the second Esc that discards and by the save that keeps the edit - instead of outliving it and claiming unsaved edits after they are on disk or gone. `reset_theme_to_default` also re-reads the theme catalog before it judges a reset: every refusal in it is a statement about what replaces the theme *now*, and the snapshot taken when the editor opened kept refusing a project theme file the user had since removed, so that refusal's `[warn]` could not be cleared by any retry at all. A reset that deleted its own file but found a second one still replacing the theme (`[warn] theme reset: <name>, but it is still replaced by <path>`) can be retried too: once the user removes that file, the reset that now finds nothing replacing the theme clears the line.
 - Fixed: a focus change carried the previous session's progress line over to the one it opened. The line describes *one* session's turn, and selecting a session is silent by design, so nothing recomputed it: switching from a session showing `running: shell` to an idle one left `running: shell` on screen with no spinner beside it, and the running session's own completion could not correct it because `handle_background_event` restores the foreground status afterwards. `App::refresh_progress_status` now recomputes it from the session in focus (its compaction phase, its turn, its halt, else `ready`) and is called from `after_focus_change`. It only replaces a progress line (`is_progress_status`: `ready`, `running: <tool>`, the working marker, a compaction phase, the halted prompt), so a command's notice or a `[warn]` that replaced the line belongs to some other action and is left as it is.
 - Fixed: two defects in the unified session card, found in review of #144. **A selected list item lost its contrast roles.** Extracting `ListColors` for the card left `list_item_with` handing every row `ListColors::normal`, so a selected row kept `on_surface` for its headline and `on_surface_variant` for its second line on `secondary_container` - the pairing `supporting_role(m3, selected)` existed to avoid, because those two roles are checked against the `surface` roles and fall below AA on that fill in several themes. A selected row now takes `ListColors::selected` (both lines `on_secondary_container`) through the new `ListColors::for_state`, so the model picker's selected row keeps the ink it had. **The card kept stating facts its row had moved on from.** A card the pointer has walked onto is kept open by design, so that its request list can be scrolled and its rows clicked; it used to describe the row as it was when the card opened, so a session that started running, finished or began waiting for permission while the pointer sat on the card went on being described as idle. The cached tip is gone: `SessionsView::show_row_card` now reads the card's tip from this frame's `rows` (which still holds a row scrolled out of the viewport) through the new `row_card_tip`, and a row that has left the sidebar - a filter that hides it, an archived project - closes the card instead of leaving its facts on screen.

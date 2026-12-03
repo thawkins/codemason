@@ -248,6 +248,8 @@ pub struct AutofixRow {
     pub archived: bool,
     /// Summary of the last wake-up.
     pub last_trigger: Option<String>,
+    /// Whether Auto-merge is on: the request is merged once it is ready.
+    pub automerge: bool,
     /// Wake-ups per kind at the commit last seen, [`ATTEMPT_KINDS`] order.
     pub attempts: [(&'static str, u32); 3],
 }
@@ -310,6 +312,9 @@ impl AutofixRow {
     #[must_use]
     pub fn details(&self) -> String {
         let mut text = format!("{} - {}", self.repo, self.branch);
+        if self.automerge {
+            text.push_str(" - auto-merge on");
+        }
         if let Some(trigger) = &self.last_trigger {
             text.push_str(" - ");
             text.push_str(trigger);
@@ -494,6 +499,7 @@ pub fn autofix_view(
             watched: is_watched(&binding),
             archived: binding.archived,
             last_trigger: binding.state.last_trigger.clone(),
+            automerge: binding.state.automerge,
             attempts: counts,
         });
     }

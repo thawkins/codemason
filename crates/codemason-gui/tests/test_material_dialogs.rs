@@ -659,6 +659,7 @@ fn open_queue_clear(app: &mut App) -> String {
         .push_back(codemason_app_core::app::QueuedInput {
             text: "a queued prompt".to_string(),
             image_paths: Vec::new(),
+            origin: Default::default(),
         });
     app.queue_clear_confirm_open = true;
     app.queue_clear_confirm_selected = codemason_app_core::app::QUEUE_CLEAR_CONFIRM_NO;

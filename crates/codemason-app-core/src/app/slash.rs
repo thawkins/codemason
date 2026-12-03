@@ -6132,6 +6132,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
                     self.show_tasks_panel = false;
                     self.show_memory = false;
                     self.show_telemetry = false;
+                    self.dismiss_pinned_panels();
                     self.spool_log_window_history();
                 }
             }
@@ -6206,6 +6207,7 @@ Usage: `/log [clear subagents|panics|research|editlog|logwindow|help]`",
                 self.show_profile = false;
                 self.show_memory = false;
                 self.show_telemetry = false;
+                self.dismiss_pinned_panels();
             }
         } else {
             let sub = args.split_whitespace().next().unwrap_or("");
@@ -11759,6 +11761,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     self.show_profile = false;
                     self.show_tasks_panel = false;
                     self.show_telemetry = false;
+                    self.dismiss_pinned_panels();
                 }
 
                 let mut output = String::from("From: /memory show\n\n");

@@ -545,6 +545,59 @@ async fn test_session_menu_autofix_toggle_and_sidebar_glyphs() {
     app.storage.set_autofix_paused(&a, true).expect("pause");
     app.sidebar.dirty = true;
     draw_effects(&mut app);
+
+    // The row offers to resume a paused binding, and picking it resumes it
+    // rather than switching Auto-fix off.
+    put_cursor_on(&mut app, &a);
+    app.handle_key_event(key(KeyCode::Char('m'))).await;
+    assert_eq!(
+        app.sidebar.menu.as_ref().expect("menu").items[1].label,
+        "Auto-fix: paused (resume)"
+    );
+    app.handle_key_event(key(KeyCode::Char('x'))).await;
+    let state = app
+        .storage
+        .session_autofix(&a)
+        .expect("read")
+        .expect("bound");
+    assert!(state.enabled, "resuming a paused binding keeps Auto-fix on");
+    assert!(!state.paused);
+
+    // Auto-merge sits under Auto-fix and turns on and off from the menu.
+    put_cursor_on(&mut app, &a);
+    app.handle_key_event(key(KeyCode::Char('m'))).await;
+    let menu = app.sidebar.menu.clone().expect("menu open");
+    assert_eq!(menu.items[2].action, MenuAction::ToggleAutomerge);
+    assert_eq!(menu.items[2].label, "Auto-merge: off");
+    assert_eq!(menu.items[2].accel, Some('e'));
+    app.handle_key_event(key(KeyCode::Char('e'))).await;
+    let state = app
+        .storage
+        .session_autofix(&a)
+        .expect("read")
+        .expect("bound");
+    assert!(state.automerge, "the row turns Auto-merge on");
+    assert!(state.enabled, "and the watcher that decides it is ready");
+    assert!(
+        app.status.contains("Auto-merge on for MR !4"),
+        "{}",
+        app.status
+    );
+    put_cursor_on(&mut app, &a);
+    app.handle_key_event(key(KeyCode::Char('m'))).await;
+    assert_eq!(
+        app.sidebar.menu.as_ref().expect("menu").items[2].label,
+        "Auto-merge: on"
+    );
+    app.handle_key_event(key(KeyCode::Char('e'))).await;
+    assert!(
+        !app.storage
+            .session_autofix(&a)
+            .expect("read")
+            .expect("bound")
+            .automerge,
+        "and off again"
+    );
 }
 
 #[tokio::test]

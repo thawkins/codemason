@@ -183,8 +183,10 @@ impl App {
         if let Some(branch) = self
             .storage
             .session_checkout(id)
-            .ok()
-            .flatten()
+            .unwrap_or_else(|e| {
+                tracing::debug!(error = %e, id, "autofix: session checkout unreadable");
+                None
+            })
             .and_then(|c| c.branch)
         {
             return Some(branch);
@@ -252,6 +254,12 @@ impl App {
                 Ok(outcome) => bind_message(remote.kind, branch.as_deref(), &outcome),
                 Err(e) => format!("/autofix bind failed: {e}"),
             };
+            // The binding row was written here, after the command returned
+            // and the sidebar refreshed, so the sidebar glyph and the Auto-fix
+            // tab count need telling that it changed.
+            events.publish(codemason_agent::event::Event::SessionUpdated {
+                session_id: notice_session.clone(),
+            });
             events.publish(codemason_agent::event::Event::AgentNotice {
                 session_id: notice_session,
                 message,
@@ -261,8 +269,10 @@ impl App {
     }
 
     /// `/autofix bind [number|url]`.
-    fn autofix_bind(&self, arg: &str) -> Result<String, String> {
+    fn autofix_bind(&mut self, arg: &str) -> Result<String, String> {
         let id = self.autofix_session_id()?;
+        // The last Auto-fix summary describes the request being replaced.
+        self.forget_autofix_summary(&id);
         let project = self.focused_project()?;
         let remote = project.remote.ok_or_else(|| {
             format!(
@@ -289,8 +299,19 @@ impl App {
         ))
     }
 
+    /// Drops the status-bar Auto-fix summary of the binding session `id`
+    /// belongs to, once that binding is replaced or removed.
+    fn forget_autofix_summary(&mut self, id: &str) {
+        match self.storage.root_session_id(id) {
+            Ok(root) => {
+                self.autofix_status.remove(&root);
+            }
+            Err(e) => tracing::debug!(error = %e, id, "autofix: root session unknown"),
+        }
+    }
+
     /// `/autofix unbind`.
-    fn autofix_unbind(&self) -> Result<String, String> {
+    fn autofix_unbind(&mut self) -> Result<String, String> {
         let id = self.autofix_session_id()?;
         let root = self
             .storage
@@ -302,6 +323,7 @@ impl App {
         self.storage
             .clear_session_request(&root)
             .map_err(|e| e.to_string())?;
+        self.autofix_status.remove(&root);
         Ok(format!("Unbound from {}.", label_of(&request)))
     }
 
@@ -425,6 +447,7 @@ impl App {
             &config,
         );
         self.autofix_wake = Some(watcher.wake_handle());
+        self.autofix_polling = Some(watcher.polling_handle());
         // Runs for the life of the process.
         drop(watcher.spawn());
     }
@@ -437,12 +460,13 @@ impl App {
     /// are exactly what a scheduled poll produces: one code path, and no
     /// second set of forge credentials or attempt counting.
     ///
-    /// A watcher that has not started yet is started first. Its loop runs
-    /// `tick()` before it first waits, so it already scans what this call asks
-    /// for, and it is deliberately *not* notified: `Notify::notify_one` stores
-    /// a permit when nobody is parked, which the loop's next wait consumes at
-    /// once - two full rounds of forge calls for one click. Only an existing
-    /// watcher, already parked in its wait, is notified.
+    /// A watcher is never woken while it is already scanning:
+    /// `Notify::notify_one` stores a permit when nobody is parked, which the
+    /// loop's next wait consumes at once - two full rounds of forge calls for
+    /// one click. So a watcher that has not started yet is started (its loop
+    /// runs `tick()` before it first waits) and not notified, a watcher whose
+    /// tick is in progress is left to finish it, and only a parked watcher is
+    /// notified.
     ///
     /// # Returns
     ///
@@ -456,7 +480,13 @@ impl App {
             self.start_autofix_watcher();
             return self.autofix_wake.is_some();
         };
-        wake.notify_one();
+        let scanning = self
+            .autofix_polling
+            .as_ref()
+            .is_some_and(|polling| polling.load(std::sync::atomic::Ordering::SeqCst));
+        if !scanning {
+            wake.notify_one();
+        }
         true
     }
 
@@ -493,7 +523,9 @@ impl App {
     }
 
     /// Flips Auto-fix for the request session `id` is bound to (menu
-    /// `Auto-fix: on/off`).
+    /// `Auto-fix: on/off`). A paused binding is turned back on, as
+    /// `/autofix on` does: it is waiting on the user, and the menu row offers
+    /// to resume it rather than to switch it off.
     ///
     /// # Errors
     ///
@@ -503,12 +535,52 @@ impl App {
             .storage
             .root_session_id(id)
             .map_err(|e| e.to_string())?;
-        let on = self
+        let running = self
             .storage
             .session_autofix(&root)
             .map_err(|e| e.to_string())?
-            .is_some_and(|state| state.enabled);
-        self.set_session_autofix(id, !on)
+            .is_some_and(|state| state.enabled && !state.paused);
+        self.set_session_autofix(id, !running)
+    }
+
+    /// Flips Auto-merge for the request session `id` is bound to (menu
+    /// `Auto-merge: on/off`). Turning it on also turns Auto-fix on (the
+    /// watcher's ready verdict is what it acts on) and wakes the watcher, so a
+    /// request that is already ready is merged on the next poll.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the session is not bound or a write fails.
+    pub(crate) fn toggle_session_automerge(&mut self, id: &str) -> Result<String, String> {
+        let request = self
+            .session_request_of(id)
+            .ok_or("this session is not bound to a pull or merge request (/autofix bind)")?;
+        let on = !self
+            .storage
+            .session_autofix(&request.session_id)
+            .map_err(|e| e.to_string())?
+            .is_some_and(|state| state.automerge);
+        self.storage
+            .set_session_automerge(&request.session_id, on)
+            .map_err(|e| e.to_string())?;
+        self.sidebar.dirty = true;
+        self.autofix_panel_read_at = None;
+        if !on {
+            return Ok(format!("Auto-merge off for {}.", label_of(&request)));
+        }
+        if let Some(wake) = &self.autofix_wake {
+            wake.notify_one();
+        }
+        let note = if request.state == "open" {
+            String::new()
+        } else {
+            format!(" It is {}, so there is nothing to merge.", request.state)
+        };
+        Ok(format!(
+            "Auto-merge on for {}: it is merged once checks are green, it has no \
+             conflicts and every review thread is resolved.{note}",
+            label_of(&request)
+        ))
     }
 
     /// Acts on one `Event::AutofixTrigger` (FR-18, FR-20, FR-22).
@@ -533,6 +605,16 @@ impl App {
         summary: &str,
         prompt: &str,
     ) {
+        // A wake-up the watcher published before `/autofix off`, a pause or an
+        // unbind landed is stale: the user has just said not to act on it.
+        if !prompt.is_empty() && !self.autofix_still_on(session_id) {
+            tracing::info!(
+                session_id,
+                kind,
+                "autofix: trigger dropped; Auto-fix is off"
+            );
+            return;
+        }
         self.autofix_status
             .insert(session_id.to_string(), summary.to_string());
         self.sidebar.dirty = true;
@@ -562,14 +644,15 @@ impl App {
                 app.session.input_queue.push_back(super::QueuedInput {
                     text: prompt.to_string(),
                     image_paths: Vec::new(),
+                    origin: super::MessageOrigin::Autofix,
                 });
             } else {
-                // Keep whatever the user is typing in that session.
-                let draft = std::mem::take(&mut app.session.input);
-                let cursor = app.session.input_cursor;
-                app.dispatch_user_message(prompt.to_string(), Vec::new());
-                app.session.input = draft;
-                app.session.input_cursor = cursor;
+                // An Auto-fix message leaves the draft being typed alone.
+                app.dispatch_message(
+                    prompt.to_string(),
+                    Vec::new(),
+                    super::MessageOrigin::Autofix,
+                );
             }
             if !focused {
                 app.session.unread = true;
@@ -585,6 +668,19 @@ impl App {
         });
         self.status = if focused { summary.to_string() } else { status };
         tracing::info!(session_id, kind, summary, "autofix trigger");
+    }
+
+    /// Whether session `session_id` is still bound with Auto-fix on and not
+    /// paused. An unreadable state counts as off: a wake-up is never sent on
+    /// a guess.
+    pub(crate) fn autofix_still_on(&self, session_id: &str) -> bool {
+        match self.storage.session_autofix(session_id) {
+            Ok(state) => state.is_some_and(|state| state.enabled && !state.paused),
+            Err(e) => {
+                tracing::warn!(error = %e, session_id, "autofix: state unreadable");
+                false
+            }
+        }
     }
 
     /// Opens stored session `session_id` in the background, leaving the
@@ -622,12 +718,15 @@ fn autofix_lines(
         let short: String = sha.chars().take(10).collect();
         let counts: Vec<String> = ["ci", "conflict", "review"]
             .iter()
-            .map(|kind| {
-                let n = storage
-                    .autofix_attempts(&request.session_id, sha, kind)
-                    .unwrap_or(0);
-                format!("{kind} {n}")
-            })
+            .map(
+                |kind| match storage.autofix_attempts(&request.session_id, sha, kind) {
+                    Ok(n) => format!("{kind} {n}"),
+                    Err(e) => {
+                        tracing::warn!(error = %e, kind, "autofix: attempts unreadable");
+                        format!("{kind} ?")
+                    }
+                },
+            )
             .collect();
         lines.push(format!("Attempts at {short}: {}", counts.join(", ")));
     }
@@ -636,15 +735,27 @@ fn autofix_lines(
 
 /// The branch checked out in `dir`, or `None` outside a work tree or on a
 /// detached head.
+///
+/// Read as the full ref with `refs/heads/` removed: `rev-parse --abbrev-ref`
+/// answers `heads/fix` when a tag is also named `fix`, and the open request
+/// of a branch by that name would never be found.
 fn current_branch(dir: &Path) -> Option<String> {
     let output =
-        codemason_tools_vcs::git::run_git_output(&["rev-parse", "--abbrev-ref", "HEAD"], dir)
-            .ok()?;
+        match codemason_tools_vcs::git::run_git_output(&["symbolic-ref", "-q", "HEAD"], dir) {
+            Ok(output) => output,
+            Err(e) => {
+                tracing::debug!(error = %e, "autofix: git unavailable for the branch");
+                return None;
+            }
+        };
+    // `-q` exits 1 with no output on a detached head.
     if !output.success {
         return None;
     }
-    let branch = String::from_utf8(output.stdout).ok()?.trim().to_string();
-    (!branch.is_empty() && branch != "HEAD").then_some(branch)
+    let full = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    full.strip_prefix("refs/heads/")
+        .filter(|branch| !branch.is_empty())
+        .map(str::to_string)
 }
 
 impl App {
@@ -660,6 +771,11 @@ impl App {
     pub fn set_autofix_panel_shown(&mut self, shown: bool) {
         self.show_autofix_panel = shown;
         if shown {
+            // It sits over the side panels like the Context tab, but not
+            // over the Context tab itself; see `dismiss_pinned_panels`.
+            if self.show_context_panel {
+                self.set_context_panel_shown(false);
+            }
             self.autofix_panel_read_at = None;
             self.refresh_autofix_panel();
         }
@@ -700,7 +816,10 @@ impl App {
                 };
                 storage
                     .autofix_attempts(&binding.request.session_id, sha, kind)
-                    .unwrap_or(0)
+                    .unwrap_or_else(|e| {
+                        tracing::warn!(error = %e, kind, "autofix panel: attempts unreadable");
+                        0
+                    })
             },
         );
     }

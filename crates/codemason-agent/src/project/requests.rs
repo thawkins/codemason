@@ -326,12 +326,14 @@ fn gitlab_ci_failed(item: &Value) -> bool {
 }
 
 /// Whether CI failed for a GitHub pull request's head commit: any completed
-/// check run whose conclusion is a failure, or any commit status whose latest
-/// state for its context is `failure` or `error`.
+/// check run whose conclusion is a failure, any check suite that concluded
+/// `startup_failure` (a workflow that never started a job, so it has no check
+/// run), or any commit status whose latest state for its context is `failure`
+/// or `error`.
 ///
 /// A check still running is not a failure, and a passing check says nothing
-/// about the others, so only failures are collected. Both reads are the ones
-/// the Auto-fix watcher makes, so a red badge and a wake-up agree.
+/// about the others, so only failures are collected. These are the reads the
+/// Auto-fix watcher makes, so a red badge and a wake-up agree.
 ///
 /// # Errors
 ///
@@ -353,6 +355,18 @@ async fn github_ci_failed(
         run["status"] == "completed" && matches!(conclusion, "failure" | "timed_out")
     });
     if failed_run {
+        return Ok(true);
+    }
+    let suites = github_get(
+        client,
+        &format!("/repos/{repo}/commits/{head_sha}/check-suites?"),
+        Some("check_suites"),
+    )
+    .await?;
+    if suites
+        .iter()
+        .any(|suite| suite["status"] == "completed" && suite["conclusion"] == "startup_failure")
+    {
         return Ok(true);
     }
     let statuses = github_get(
@@ -429,11 +443,7 @@ pub async fn open_requests_for_branch(
             body.as_array()
                 .map_or(&[][..], Vec::as_slice)
                 .iter()
-                .filter(|item| {
-                    item["head"]["repo"]["full_name"]
-                        .as_str()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(&remote.path))
-                })
+                .filter(|item| github_same_repo(item, &remote.path))
                 .filter_map(RequestInfo::from_github)
                 .collect::<Vec<_>>()
         }
@@ -469,6 +479,25 @@ pub async fn open_requests_for_branch(
         .collect())
 }
 
+/// Whether pull request `item` comes from the repository it targets rather
+/// than from a fork.
+///
+/// The head and base repository ids are compared when the response carries
+/// them: after a rename `origin` still names the old `owner/name` (the API
+/// redirects), while the response names the new one, so comparing with
+/// `path` would leave the repository's own pull request out and let
+/// `autofix_add` try to open a duplicate. Without ids, the head repository's
+/// name is compared with `path`.
+fn github_same_repo(item: &Value, path: &str) -> bool {
+    let head = &item["head"]["repo"];
+    match (head["id"].as_u64(), item["base"]["repo"]["id"].as_u64()) {
+        (Some(head_id), Some(base_id)) => head_id == base_id,
+        _ => head["full_name"]
+            .as_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(path)),
+    }
+}
+
 /// Reads pull request `number` (GitHub) or merge request iid `number`
 /// (GitLab) of the repository at `remote`.
 ///
@@ -484,17 +513,25 @@ pub async fn get_request(
 ) -> std::result::Result<RequestInfo, FetchError> {
     let mut info = single_request(source, remote, number).await?;
     // GitHub reports a conflict on the pull request but not its checks, so
-    // they need a second pair of calls. GitLab already answered on the same
-    // response. A failed check read leaves the conflict finding standing
-    // rather than losing it, and an open, non-conflicting request is not
-    // asked about at all.
+    // they need further calls. GitLab already answered on the same response.
+    // A conflicting or closed request is not asked about at all. A check read
+    // that fails for any reason but a rate limit (a token without the Checks
+    // permission, a transient 5xx) leaves CI unknown rather than losing the
+    // request that was already read: binding it and refreshing its history row
+    // do not depend on its checks.
     if let RequestSource::GitHub(client) = source
         && info.state == RequestState::Open
         && !info.problem.conflict
         && let Some(head_sha) = info.head_sha.clone()
         && !head_sha.is_empty()
     {
-        info.problem.ci_failed = github_ci_failed(client, &remote.path, &head_sha).await?;
+        match github_ci_failed(client, &remote.path, &head_sha).await {
+            Ok(failed) => info.problem.ci_failed = failed,
+            Err(e @ FetchError::RateLimited(_)) => return Err(e),
+            Err(FetchError::Other(e)) => {
+                tracing::debug!(error = %e, number, "request CI state unreadable");
+            }
+        }
     }
     Ok(info)
 }

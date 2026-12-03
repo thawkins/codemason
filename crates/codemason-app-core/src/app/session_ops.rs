@@ -28,7 +28,7 @@ use codemason_tools_core::{Tool, ToolContext};
 use crate::app::state::{
     App, ConnectorCatalogueInstallResult, ContextAction, ContextItem, ContextItems,
     ContextMenuState, ContextPartitionSnapshot, FileMenuEntry, FileMenuState, LlmRequestStat,
-    LlmStatsSummary, LogEntry, LogLevel, PendingQuestion, PluginStoreBrowser,
+    LlmStatsSummary, LogEntry, LogLevel, MessageOrigin, PendingQuestion, PluginStoreBrowser,
     PluginStoreInstallResult, ProviderSetupStep, QuestionOutcome, QueuedInput, SelectionPane,
     SettledQuestion, StorePane, atomic_config_update, image_mime_type, is_image_path,
     percent_decode_path, save_clipboard_image_to_temp,
@@ -865,6 +865,11 @@ impl App {
     pub fn set_context_panel_shown(&mut self, shown: bool) {
         self.show_context_panel = shown;
         if shown {
+            // The Context and Auto-fix tabs sit over the side panels and give
+            // the front back to them when closed, but not over each other.
+            if self.show_autofix_panel {
+                self.set_autofix_panel_shown(false);
+            }
             self.schedule_context_snapshot_refresh();
             return;
         }
@@ -881,6 +886,22 @@ impl App {
             .is_some_and(|m| m.pane == SelectionPane::ContextPanel)
         {
             self.context_menu = None;
+        }
+    }
+
+    /// Turns the Context and Auto-fix panels off, with their hide side
+    /// effects, when a side panel (Log, Profile, Tasks, Memory) is turned on.
+    ///
+    /// All of them are tabs of the left column's one group, which fronts the
+    /// first flagged tab, and Context and Auto-fix come first. A side panel
+    /// turned on while one of them is still flagged would stay hidden behind
+    /// it, so the side panel the user just asked for takes the column.
+    pub(crate) fn dismiss_pinned_panels(&mut self) {
+        if self.show_context_panel {
+            self.set_context_panel_shown(false);
+        }
+        if self.show_autofix_panel {
+            self.set_autofix_panel_shown(false);
         }
     }
 
@@ -1083,16 +1104,37 @@ impl App {
         text: String,
         image_paths: Vec<std::path::PathBuf>,
     ) {
+        self.dispatch_message(text, image_paths, MessageOrigin::User);
+    }
+
+    /// Sends `text` (and `image_paths`) as a user turn of the focused session.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - the message.
+    /// * `image_paths` - images to attach (may be empty).
+    /// * `origin` - who wrote it. A [`MessageOrigin::Autofix`] message goes to
+    ///   the session itself (never a focused sub-agent or teammate), is not
+    ///   added to the input history, leaves the file menu alone, and has no
+    ///   `@` references expanded, because it quotes text written outside the
+    ///   project.
+    pub(crate) fn dispatch_message(
+        &mut self,
+        text: String,
+        image_paths: Vec<std::path::PathBuf>,
+        origin: MessageOrigin,
+    ) {
+        let typed = origin == MessageOrigin::User;
         self.session.auto_compact_failed = false;
         // A team leader or teammate gets a direct user turn.
-        if self.send_to_focused_team_agent(&text) {
+        if typed && self.send_to_focused_team_agent(&text) {
             if !image_paths.is_empty() {
                 self.status = format!("{} (images are not sent to team agents)", self.status);
             }
             return;
         }
         // A running sub-agent is already in a turn: the message joins it.
-        if self.send_to_focused_subagent(&text) {
+        if typed && self.send_to_focused_subagent(&text) {
             if !image_paths.is_empty() {
                 self.status = format!("{} (images are not sent to sub-agents)", self.status);
             }
@@ -1134,16 +1176,22 @@ impl App {
         // T-010/FR-013: user message added; refresh the Context panel so the
         // history message count stays current while the panel is open.
         self.schedule_context_snapshot_refresh();
-        self.add_to_history(text.clone());
-        self.session.input.clear();
-        self.session.input_cursor = 0;
-        self.file_menu = None;
+        if typed {
+            self.add_to_history(text.clone());
+            self.session.input.clear();
+            self.session.input_cursor = 0;
+            self.file_menu = None;
+        }
         self.set_status_working("processing");
         self.session.stream_in_bytes = 0;
         self.session.stream_out_bytes = 0;
         // R-10: trim messages to bound memory.
         self.trim_messages_if_needed();
-        let refs = codemason_agent::reference::parse::parse_refs(&text);
+        let refs = if typed {
+            codemason_agent::reference::parse::parse_refs(&text)
+        } else {
+            Vec::new()
+        };
         let has_refs = !refs.is_empty();
         if has_refs {
             let ref_names: Vec<String> = refs.iter().map(|r| r.raw.clone()).collect();
@@ -3586,7 +3634,11 @@ impl App {
                 "queue full (max {}) - wait for the current turn to finish",
                 self.input_queue_capacity
             );
-            return Err(QueuedInput { text, image_paths });
+            return Err(QueuedInput {
+                text,
+                image_paths,
+                origin: MessageOrigin::User,
+            });
         }
         // History is updated at entry time, before execution (FR-003).
         self.add_to_history(text.clone());
@@ -3598,9 +3650,11 @@ impl App {
         // completion menu, otherwise it would float over a field it no longer
         // belongs to once the entry runs.
         self.slash_menu = None;
-        self.session
-            .input_queue
-            .push_back(QueuedInput { text, image_paths });
+        self.session.input_queue.push_back(QueuedInput {
+            text,
+            image_paths,
+            origin: MessageOrigin::User,
+        });
         // FR-014: echo the enqueue into the log panel with the post-enqueue depth.
         self.push_log_no_agent(
             LogLevel::Info,
@@ -3663,17 +3717,13 @@ impl App {
             };
             if next_pending {
                 // `Next` runs exactly one entry, so the drain ends here.
-                self.dispatch_queued_input(entry.text, entry.image_paths)
-                    .await;
+                self.dispatch_queued_input(entry).await;
                 return;
             }
             // A plain message starts an asynchronous turn that sets `is_processing`,
             // so it ends the drain; a synchronous slash command leaves the boundary
             // free and the loop continues with the next queued entry.
-            if self
-                .dispatch_queued_input(entry.text, entry.image_paths)
-                .await
-            {
+            if self.dispatch_queued_input(entry).await {
                 return;
             }
         }
@@ -3693,11 +3743,25 @@ impl App {
     /// Returns `true` when a chat turn was started (a plain message, which leaves
     /// the boundary busy and ends the drain) and `false` when a synchronous slash
     /// command ran and left the boundary free for the next queued entry.
-    async fn dispatch_queued_input(
-        &mut self,
-        text: String,
-        image_paths: Vec<std::path::PathBuf>,
-    ) -> bool {
+    async fn dispatch_queued_input(&mut self, entry: QueuedInput) -> bool {
+        let QueuedInput {
+            text,
+            image_paths,
+            origin,
+        } = entry;
+        // An Auto-fix wake-up queued behind a running turn is stale once its
+        // binding is turned off, paused or unbound before the queue drains:
+        // it is dropped, and the drain goes on to the user's own entries.
+        if origin == MessageOrigin::Autofix
+            && let Some(session_id) = self.session.session_id.clone()
+            && !self.autofix_still_on(&session_id)
+        {
+            tracing::info!(
+                session_id,
+                "autofix: queued wake-up dropped; Auto-fix is off"
+            );
+            return false;
+        }
         // FR-002/FR-031: the input field stays live while a turn runs, so a
         // queued entry must not clear or replace the draft the user is typing.
         // Snapshot it and restore it once the entry has been handed to the
@@ -3707,11 +3771,13 @@ impl App {
         let saved_anchor = self.session.kb_select_anchor;
         // FR-003: the entry was added to history when it was queued.
         self.suppress_next_history_entry = true;
-        let started_turn = if text.starts_with('/') {
+        // Only the user's own text can be a slash command: an Auto-fix prompt
+        // is a chat turn whatever it starts with.
+        let started_turn = if origin == MessageOrigin::User && text.starts_with('/') {
             self.execute_slash_command(&text).await;
             false
         } else {
-            self.dispatch_user_message(text, image_paths);
+            self.dispatch_message(text, image_paths, origin);
             true
         };
         self.suppress_next_history_entry = false;

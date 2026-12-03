@@ -41,6 +41,7 @@ fn binding(number: u64, forge: RemoteKind) -> AutofixBinding {
             head_sha: Some("0123456789abcdef".to_string()),
             last_polled_at: Some("2026-05-05T10:00:00Z".to_string()),
             last_trigger: None,
+            automerge: false,
         },
         archived: false,
         session_title: format!("Session {number}"),
@@ -426,6 +427,85 @@ fn test_autofix_panel_view_is_empty_until_the_panel_is_shown() {
     assert_eq!(app.autofix_panel.counts(), "Nothing watched");
     app.set_autofix_panel_shown(false);
     assert!(!app.show_autofix_panel);
+}
+
+#[tokio::test]
+async fn test_autofix_panel_shares_the_left_column_one_tab_at_a_time() {
+    // The Auto-fix, Context and side panels are tabs of one group that fronts
+    // the first flagged one (Context, then Auto-fix). A side panel turned on
+    // must clear the pinned tabs or it stays hidden behind them.
+    let mut app = support::make_app();
+    app.set_autofix_panel_shown(true);
+    app.execute_slash_command("/log").await;
+    assert!(app.show_log);
+    assert!(
+        !app.show_autofix_panel,
+        "turning the Log on must not leave Auto-fix in front of it"
+    );
+
+    // A pinned tab sits over a side panel and leaves it on, to hand the
+    // front back when closed.
+    app.set_autofix_panel_shown(true);
+    assert!(app.show_log);
+
+    app.set_context_panel_shown(true);
+    assert!(app.show_context_panel);
+    assert!(
+        !app.show_autofix_panel,
+        "Context and Auto-fix share the column"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_panel_scroll_keys_move_the_front_tab_the_right_way() {
+    use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
+    // The Auto-fix tab sits over the Log, so it is the pane the keys scroll.
+    // Its offset counts rows from the top: "up" lowers it.
+    let mut app = support::make_app();
+    app.show_log = true;
+    app.set_autofix_panel_shown(true);
+    app.autofix_scroll_offset = 6;
+    app.handle_key_event(KeyEvent::new(KeyCode::PageUp, KeyModifiers::CONTROL))
+        .await;
+    assert_eq!(app.autofix_scroll_offset, 3, "Ctrl+PageUp scrolls up");
+    assert_eq!(app.log_scroll_offset, 0, "the hidden Log is not scrolled");
+
+    // An empty panel holds only its header lines, so the offset stays
+    // bounded however often Ctrl+PageDown is pressed.
+    for _ in 0..10 {
+        app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL))
+            .await;
+    }
+    let content = u16::try_from(app.autofix_panel.text_lines().len()).expect("small");
+    assert!(
+        app.autofix_scroll_offset <= content + 4,
+        "bounded by the pane's content: {}",
+        app.autofix_scroll_offset
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_panel_scroll_reaches_the_last_card_of_a_long_list() {
+    use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
+    // Each request draws two dense rows under a section heading, so a bound
+    // of one row per request stopped Ctrl+PageDown halfway down a long list.
+    let mut app = support::make_app();
+    app.set_autofix_panel_shown(true);
+    app.autofix_panel = autofix_view(
+        (1..=20).map(|n| binding(n, RemoteKind::GitHub)),
+        Some(&heartbeat(now())),
+        now(),
+        |_, _| 0,
+    );
+    for _ in 0..40 {
+        app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL))
+            .await;
+    }
+    assert!(
+        app.autofix_scroll_offset >= 40,
+        "two rows per request must be reachable: {}",
+        app.autofix_scroll_offset
+    );
 }
 
 #[test]

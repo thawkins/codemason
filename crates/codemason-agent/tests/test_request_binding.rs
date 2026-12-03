@@ -316,3 +316,118 @@ fn test_request_binding_enterprise_host_uses_only_enterprise_token() {
     assert!(matches!(with, Some(RequestSource::GitHub(_))));
     assert!(other_host.is_none(), "an unconfigured host gets no client");
 }
+
+/// An open GitHub pull request at head `sha` whose check runs and commit
+/// statuses are all green, served by `server`.
+async fn mount_open_pull_with_green_checks(server: &MockServer, sha: &str) {
+    let mut pull = github_pull(7, "fix", "acme/app");
+    pull["head"]["sha"] = json!(sha);
+    pull["mergeable"] = json!(true);
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/acme/app/commits/{sha}/check-runs")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "check_runs": [] })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/acme/app/commits/{sha}/statuses")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn test_request_binding_github_ci_read_failure_keeps_the_request() {
+    // A token without the Checks permission is refused the check-run list.
+    // The pull request itself was read, so the lookup must still answer it.
+    let server = MockServer::start().await;
+    mount_open_pull_with_green_checks(&server, "abc").await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/commits/abc/check-runs"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("Resource not accessible"))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let source = RequestSource::GitHub(GitHubClient::with_base_url(
+        server.uri(),
+        "token".to_string(),
+    ));
+    let info = get_request(
+        &source,
+        &remote(RemoteKind::GitHub, "github.com", "acme/app"),
+        7,
+    )
+    .await
+    .expect("an unreadable check list does not lose the request");
+    assert_eq!(info.number, 7);
+    assert!(!info.problem.ci_failed);
+}
+
+#[tokio::test]
+async fn test_request_binding_github_startup_failure_is_failed_ci() {
+    // A workflow that never starts a job leaves no check run, only a suite
+    // concluded `startup_failure`; the watcher wakes the session for it, so
+    // the badge must report it too.
+    let server = MockServer::start().await;
+    mount_open_pull_with_green_checks(&server, "abc").await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/commits/abc/check-suites"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "check_suites": [
+                { "id": 1, "status": "completed", "conclusion": "startup_failure" }
+            ]
+        })))
+        .mount(&server)
+        .await;
+    let source = RequestSource::GitHub(GitHubClient::with_base_url(
+        server.uri(),
+        "token".to_string(),
+    ));
+    let info = get_request(
+        &source,
+        &remote(RemoteKind::GitHub, "github.com", "acme/app"),
+        7,
+    )
+    .await
+    .expect("request");
+    assert!(info.problem.ci_failed);
+}
+
+#[tokio::test]
+async fn test_request_binding_github_open_requests_after_a_repo_rename() {
+    // `origin` still names acme/app; GitHub redirects and answers with the
+    // repository's new name. The pull request is from the repository itself
+    // (its head and base repo are one), so it must still be found; a fork's
+    // stays out.
+    let server = MockServer::start().await;
+    let renamed = |number: u64, head_id: u64, head_name: &str| {
+        let mut pull = github_pull(number, "fix", head_name);
+        pull["head"]["repo"]["id"] = json!(head_id);
+        pull["base"] = json!({ "ref": "main", "repo": { "id": 1, "full_name": "acme/app-v2" } });
+        pull
+    };
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            renamed(4, 1, "acme/app-v2"),
+            renamed(5, 2, "someone/app-v2"),
+        ])))
+        .mount(&server)
+        .await;
+    let source = RequestSource::GitHub(GitHubClient::with_base_url(
+        server.uri(),
+        "test-token".to_string(),
+    ));
+    let open = open_requests_for_branch(
+        &source,
+        &remote(RemoteKind::GitHub, "github.com", "acme/app"),
+        "fix",
+    )
+    .await
+    .expect("lookup");
+    assert_eq!(open.iter().map(|r| r.number).collect::<Vec<_>>(), [4]);
+}

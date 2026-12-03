@@ -156,6 +156,7 @@ async fn test_queued_slash_command_drains_at_the_boundary() {
         .push_back(codemason_app_core::app::QueuedInput {
             text: "/status".to_string(),
             image_paths: Vec::new(),
+            origin: Default::default(),
         });
 
     // The turn ends: the queued slash command runs and leaves the queue empty.
@@ -182,6 +183,7 @@ async fn test_consecutive_queued_slash_commands_all_drain() {
             .push_back(codemason_app_core::app::QueuedInput {
                 text: text.to_string(),
                 image_paths: Vec::new(),
+                origin: Default::default(),
             });
     }
 
@@ -205,6 +207,7 @@ async fn test_queued_slash_command_defers_while_processing() {
         .push_back(codemason_app_core::app::QueuedInput {
             text: "/status".to_string(),
             image_paths: Vec::new(),
+            origin: Default::default(),
         });
 
     app.advance_input_queue().await;
