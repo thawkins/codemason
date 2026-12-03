@@ -2929,10 +2929,17 @@ the gate is the ready verdict above and nothing weaker. GitHub uses the first
 method the repository allows (merge commit, squash, rebase, from
 `GET /repos/{repo}`) and then deletes the source branch when it lives in the
 same repository (never a fork's); GitLab merges with the project's own
-settings and `should_remove_source_branch`. The result is a prompt-less
-`merged` or `automerge_failed` notice; a refused merge carries the forge's
-redacted reason and is not retried on later polls of the same commit, because
-it rides on the once-per-commit ready notice. Turning Auto-merge on also turns
+settings and asks for `should_remove_source_branch` only for a same-project
+merge request. The attempt has its own claim (item `merge` under the `ready`
+kind, through `Storage::record_autofix_ready_notice`): the ready notice's gate
+and one attempt per head commit, independent of whether the notice was
+already published, so Auto-merge turned on after a commit was announced ready
+still merges it. `Storage::automerge_armed` (same request, Auto-fix on, not
+paused, Auto-merge on) is checked again immediately before the forge's merge
+call, so turning either off, a pause or a rebind during the poll cancels the
+merge silently. The result is a prompt-less `merged` or `automerge_failed`
+notice; a refused merge carries the forge's redacted reason and is not retried
+on later polls of the same commit. Turning Auto-merge on also turns
 Auto-fix on (only a watched binding gets a ready verdict) and wakes the
 watcher; turning it off leaves Auto-fix as it is. The Auto-fix panel card of a
 request with Auto-merge on leads its second line with `auto-merge on`, and

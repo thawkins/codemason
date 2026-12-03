@@ -13,7 +13,10 @@
   method, and deletes the source branch (never a fork's; GitLab uses
   `should_remove_source_branch`). The outcome arrives as a `merged` or
   `auto-merge failed: <reason>` notice; a refused merge is not retried on
-  every poll. Turning Auto-merge on also turns Auto-fix on. The request's card
+  every poll, a merge is cancelled if Auto-merge, Auto-fix or the binding
+  changes before the merge call, a fork's branch is never removed (GitLab
+  included), and turning Auto-merge on after a commit was announced ready
+  still merges it. Turning Auto-merge on also turns Auto-fix on. The request's card
   in the Auto-fix panel leads with `auto-merge on`, and `autofix_status`
   reports it.
 
