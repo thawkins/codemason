@@ -81,7 +81,30 @@
   placement and `Ctrl+A`/`C`/`X`/`V` handling. A masked field keeps displaying
   bullets. `keys::is_field_chord` keeps `Ctrl+A`/`C`/`X`/`V` in egui's input
   while a field is focused, because the editor applies them itself and forwarding
-  the chord as well would apply it twice.
+  the chord as well would apply it twice. A press on one of these fields moves the
+  App's caret before the frame's keys are routed (`dialogs::take_caret_presses`
+  over the box the field recorded when it was drawn last frame), so a click and
+  the keystroke beside it in one frame land together in the field the pointer
+  chose, at the caret it chose.
+
+- Changed: an **Auto-fix wake-up** arrives in the transcript as one collapsed
+  row instead of a whole paragraph of prompt text. A user text starting
+  `Auto-fix: ` whose first line is a single line and which has a non-empty
+  remainder after its first blank line is split by
+  `message_blocks::split_autofix_prompt` into a new `TranscriptBlock::Autofix`
+  (`headline`, `details`); a headline carrying a newline is not the prompt's
+  single-line headline, so such a text (a user's own message, or a prompt
+  quoting a forge title with a line break in it) stays `Plain` and fully visible
+  rather than hiding its continuation in a truncated header. The GUI draws the
+  block as a click-only row holding the first line, cut at the row's edge, with
+  a disclosure chevron at the row's end, and opening it shows the quoted details
+  and the ask as plain wrapped text. The
+  row starts collapsed, its AccessKit name is the whole headline even when the
+  drawn text is truncated, it publishes its `expanded` state, and the global
+  collapse closes it; the split returns both halves verbatim, whitespace
+  included, so `plain_text` is still the whole prompt and copying it loses
+  nothing. The block is decided in `codemason-app-core`, not in the renderer, so
+  every frontend sees the same meaning.
 
 - Changed: the **session row card** in the Sessions pane is now the Material
   **rich tooltip** rather than a plain one, and its pull/merge requests are

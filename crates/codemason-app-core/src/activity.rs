@@ -123,6 +123,9 @@ impl ActivitySummary {
             TranscriptBlock::Markdown(_)
             | TranscriptBlock::Code { .. }
             | TranscriptBlock::Plain(_)
+            // A wake-up is not activity: it is a request to work, and folding it
+            // into a run would hide the reason the session woke.
+            | TranscriptBlock::Autofix { .. }
             | TranscriptBlock::Notice(_)
             | TranscriptBlock::Image { .. }
             | TranscriptBlock::Activity(_)

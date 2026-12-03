@@ -92,6 +92,8 @@ mod test_activity_rows;
 mod test_app_id;
 #[path = "test_autofix_panel_gui.rs"]
 mod test_autofix_panel_gui;
+#[path = "test_autofix_row.rs"]
+mod test_autofix_row;
 #[path = "test_bridge.rs"]
 mod test_bridge;
 #[path = "test_clipboard.rs"]
