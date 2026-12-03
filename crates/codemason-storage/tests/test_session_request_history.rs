@@ -545,3 +545,38 @@ fn test_session_request_history_default_on_applies_to_a_first_bind_only() {
         "a rebind keeps the user's off"
     );
 }
+
+#[test]
+fn test_session_request_history_automerge_on_turns_autofix_on() {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage.create_session("s", "/tmp/p").expect("session");
+    assert!(
+        !storage.set_session_automerge("s", true).expect("write"),
+        "nothing to change on an unbound session"
+    );
+    storage
+        .bind_session_request(&request("s", 1, "open"), false)
+        .expect("bind");
+    storage.set_autofix_paused("s", true).expect("pause");
+
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let state = storage.session_autofix("s").expect("read").expect("bound");
+    assert!(state.automerge);
+    assert!(
+        state.enabled,
+        "auto-merge needs the watcher's ready verdict"
+    );
+    assert!(!state.paused);
+    assert!(
+        storage
+            .autofix_bindings()
+            .expect("bindings")
+            .iter()
+            .all(|b| b.state.automerge)
+    );
+
+    assert!(storage.set_session_automerge("s", false).expect("off"));
+    let state = storage.session_autofix("s").expect("read").expect("bound");
+    assert!(!state.automerge);
+    assert!(state.enabled, "turning auto-merge off leaves Auto-fix on");
+}

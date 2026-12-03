@@ -1097,6 +1097,8 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
         ("last_polled_at", "TEXT"),
         ("last_trigger", "TEXT"),
         ("autofix_resumed_at", "TEXT"),
+        // Merge the request once the watcher finds it ready.
+        ("automerge", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let has_col: bool = tx
             .prepare_cached(&format!(
@@ -2839,8 +2841,8 @@ impl Storage {
         let conn = lock_conn_read!(self)?;
         let row = conn
             .query_row(
-                "SELECT autofix, autofix_paused, head_sha, last_polled_at, last_trigger \
-                 FROM session_requests WHERE session_id = ?1",
+                "SELECT autofix, autofix_paused, head_sha, last_polled_at, last_trigger, \
+                 automerge FROM session_requests WHERE session_id = ?1",
                 params![session_id],
                 |r| {
                     Ok(AutofixState {
@@ -2849,6 +2851,7 @@ impl Storage {
                         head_sha: r.get(2)?,
                         last_polled_at: r.get(3)?,
                         last_trigger: r.get(4)?,
+                        automerge: r.get::<_, i64>(5)? != 0,
                     })
                 },
             )
@@ -2905,6 +2908,40 @@ impl Storage {
         Ok(changed > 0)
     }
 
+    /// Turns Auto-merge on or off for session `session_id`'s binding
+    /// (SESSIONMENU, Auto-merge).
+    ///
+    /// Auto-merge acts on the watcher's "ready to merge" verdict, which only
+    /// a watched binding gets, so turning it on also turns Auto-fix on as
+    /// `/autofix on` does (clearing a pause and restarting the attempt
+    /// count). Turning it off leaves Auto-fix as it is.
+    ///
+    /// # Returns
+    ///
+    /// `false` when the session has no binding (nothing changed).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn set_session_automerge(&self, session_id: &str, on: bool) -> Result<bool> {
+        let conn = lock_conn!(self)?;
+        let changed = if on {
+            conn.execute(
+                "UPDATE session_requests SET automerge = 1, autofix = 1, autofix_paused = 0, \
+                 autofix_resumed_at = CASE WHEN autofix = 1 AND autofix_paused = 0 \
+                     THEN autofix_resumed_at ELSE ?2 END \
+                 WHERE session_id = ?1",
+                params![session_id, Utc::now().to_rfc3339()],
+            )?
+        } else {
+            conn.execute(
+                "UPDATE session_requests SET automerge = 0 WHERE session_id = ?1",
+                params![session_id],
+            )?
+        };
+        Ok(changed > 0)
+    }
+
     /// Pauses (or resumes) Auto-fix for session `session_id` without
     /// changing its on/off setting (FR-19).
     ///
@@ -2954,7 +2991,8 @@ impl Storage {
             "SELECT r.session_id, r.forge, r.host, r.repo, r.number, r.title, r.web_url, \
              r.head_branch, r.state, r.autofix, r.autofix_paused, r.head_sha, \
              r.last_polled_at, r.last_trigger, s.archived_at IS NOT NULL, \
-             COALESCE(s.title, ''), COALESCE(s.project_id, ''), COALESCE(p.name, '') \
+             COALESCE(s.title, ''), COALESCE(s.project_id, ''), COALESCE(p.name, ''), \
+             r.automerge \
              FROM session_requests r LEFT JOIN sessions s ON s.id = r.session_id \
              LEFT JOIN projects p ON p.id = s.project_id \
              ORDER BY r.session_id",
@@ -2979,6 +3017,7 @@ impl Storage {
                         head_sha: r.get(11)?,
                         last_polled_at: r.get(12)?,
                         last_trigger: r.get(13)?,
+                        automerge: r.get::<_, i64>(18)? != 0,
                     },
                     archived: r.get(14)?,
                     session_title: r.get(15)?,
@@ -7744,6 +7783,8 @@ pub struct AutofixState {
     pub last_polled_at: Option<String>,
     /// Summary of the last wake-up.
     pub last_trigger: Option<String>,
+    /// Auto-merge is on: the watcher merges the request once it is ready.
+    pub automerge: bool,
 }
 
 /// How far back [`Storage::new_autofix_items`] looks for an item already

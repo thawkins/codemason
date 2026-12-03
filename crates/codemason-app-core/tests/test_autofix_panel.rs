@@ -41,6 +41,7 @@ fn binding(number: u64, forge: RemoteKind) -> AutofixBinding {
             head_sha: Some("0123456789abcdef".to_string()),
             last_polled_at: Some("2026-05-05T10:00:00Z".to_string()),
             last_trigger: None,
+            automerge: false,
         },
         archived: false,
         session_title: format!("Session {number}"),
