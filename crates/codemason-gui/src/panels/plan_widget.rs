@@ -49,7 +49,7 @@ use egui::{Id, IdSet, RichText};
 
 use crate::material::button::{ButtonKind, button};
 use crate::material::card::{CardKind, card_frame};
-use crate::material::dialog::dialog_actions;
+use crate::material::dialog::dialog_actions_wrapped;
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
@@ -260,6 +260,13 @@ pub fn settled_ui(ui: &mut egui::Ui, palette: &Palette, decision: PlanDecision) 
 /// The four buttons of [`BUTTONS`], added right to left so the primary action
 /// sits at the right edge.
 ///
+/// The row wraps ([`dialog_actions_wrapped`]) rather than overflowing: the card
+/// is drawn in a transcript pane the reader can narrow, and each Material
+/// button reserves its whole label width, so a one-line row would put `Approve`
+/// and `Reject` outside the pane, where vertical scrolling cannot reach them.
+/// Wrapping still adds the buttons in `BUTTONS` order, so `Implement` keeps the
+/// right edge and the row reads the same at any width.
+///
 /// # Arguments
 ///
 /// * `ui` - the card's ui.
@@ -275,7 +282,7 @@ fn actions_ui(
     focus: &mut ButtonFocus,
 ) -> Option<PlanDecision> {
     let mut decision = None;
-    dialog_actions(ui, |ui| {
+    dialog_actions_wrapped(ui, |ui| {
         for (label, kind, chosen) in BUTTONS {
             let response = button(ui, palette, kind, None, label);
             focus.add(response.id);

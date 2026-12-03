@@ -36,8 +36,14 @@ struct State {
 /// A harness 800 x 600 points that draws the transcript and, as the shell
 /// does, applies its actions afterwards.
 fn harness(app: App) -> Harness<'static, State> {
+    harness_sized(app, egui::vec2(800.0, 600.0))
+}
+
+/// The same harness at `size`, so a test can narrow the pane the way a reader
+/// drags the transcript's edge.
+fn harness_sized(app: App, size: egui::Vec2) -> Harness<'static, State> {
     Harness::builder()
-        .with_size(egui::vec2(800.0, 600.0))
+        .with_size(size)
         .with_max_steps(64)
         .build_ui_state(
             |ui, state: &mut State| {
@@ -239,5 +245,91 @@ async fn test_a_settled_plan_leaves_no_keyboard_stop_behind() {
     assert!(
         !holds_keyboard(&harness.ctx),
         "a settled plan must not keep the keyboard"
+    );
+}
+
+#[tokio::test]
+async fn test_space_on_a_focused_plan_button_takes_that_decision() {
+    // The widget documents `Space` as an activation key alongside `Enter`, but
+    // only `Enter` (via a click) was covered: a focused Material button is an
+    // ordinary egui stop, so the press must reach it and settle *that* plan
+    // with *that* decision, not be swallowed by the prompt.
+    for (label, _, expected) in BUTTONS {
+        let mut harness = harness(app_with_plan("1. Read the code", Some("m-0")));
+        harness.run();
+
+        harness.get_by_label(label).focus();
+        harness.run();
+        assert!(
+            holds_keyboard(&harness.ctx),
+            "{label}: the focused button must hold the keyboard before the press"
+        );
+
+        harness.key_press(egui::Key::Space);
+        harness.run();
+
+        let app = &harness.state().app;
+        assert!(
+            app.session.plan_approval_pending.is_none(),
+            "Space on the focused {label} button must settle the plan"
+        );
+        assert_eq!(
+            app.session.settled_plans.last().map(|p| p.decision),
+            Some(expected),
+            "Space on the focused {label} button must record {expected:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_a_narrow_pane_wraps_the_buttons_inside_the_card() {
+    // The card is drawn in a transcript pane the reader can narrow, and each
+    // Material button reserves its whole label width: on one unwrapped row the
+    // four labels overflow the pane and the trailing buttons land outside it,
+    // where vertical scrolling cannot reach them. The row wraps instead, so
+    // every button stays inside the pane - and the order is unchanged, so
+    // `Implement` still holds its row's right edge.
+    //
+    // 360 points is narrower than the four labels side by side (they need well
+    // over 500), so a one-row layout cannot satisfy both assertions below.
+    let width = 360.0;
+    let mut harness = harness_sized(
+        app_with_plan("1. Read the code", None),
+        egui::vec2(width, 600.0),
+    );
+    harness.run();
+
+    let mut tops: Vec<f32> = Vec::new();
+    let mut rects = Vec::new();
+    for (label, _, _) in BUTTONS {
+        let rect = harness.get_by_label(label).rect();
+        assert!(
+            rect.left() >= 0.0 && rect.right() <= width,
+            "the {label:?} button {rect:?} must stay inside the {width}-point pane"
+        );
+        if !tops.iter().any(|top| (*top - rect.top()).abs() < 1.0) {
+            tops.push(rect.top());
+        }
+        rects.push((label, rect));
+    }
+    tops.sort_by(|a, b| a.partial_cmp(b).expect("finite row height"));
+    assert!(
+        tops.len() > 1,
+        "four labels cannot fit one {width}-point row, so the row must wrap; \
+         every button was drawn on the row starting at {tops:?}"
+    );
+
+    // Wrapping does not reorder: `Implement` is on the first row and is its
+    // rightmost button, so the primary action keeps the right edge.
+    let (_, implement) = rects[0];
+    assert!(
+        (implement.top() - tops[0]).abs() < 1.0,
+        "Implement {implement:?} must be on the first row {tops:?}"
+    );
+    assert!(
+        rects.iter().all(|(_, r)| {
+            (r.top() - tops[0]).abs() > 1.0 || r.right() <= implement.right() + 0.5
+        }),
+        "Implement {implement:?} must be the rightmost button of its row"
     );
 }
