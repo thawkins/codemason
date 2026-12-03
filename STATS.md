@@ -2,6 +2,16 @@
 
 **Version:** 1.0.185
 
+> **Empty replies after tool work no longer end the turn (unreleased).** No
+> crate is added or removed. `session::stall_guard::is_stalled_turn` treats a
+> reply with no text and no tool call after tool work as a stall (unless the
+> turn was cancelled or content-filtered), so the loop sends its continue
+> nudge instead of showing Ready. Over `main`: 6 files changed, 128
+> insertions, 15 deletions. `cargo nextest run -p codemason-agent` runs
+> **2,961** tests, all passing; `cargo clippy -D warnings`, `cargo fmt
+> --check` and the security-unwrap, silent-error and env-isolation guards are
+> clean.
+
 > **Auto-fix review fixes and Auto-merge (unreleased).** No crate is added or
 > removed. A review of the Auto-fix feature fixed: wake-up prompts expanded
 > `@path`/`@url` references found in reviewer comments and CI logs (now sent
