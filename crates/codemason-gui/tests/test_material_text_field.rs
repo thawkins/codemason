@@ -1,11 +1,12 @@
 //! Tests for `codemason_gui::material::text_field`: the field's height,
-//! typing into it, its accessible name, and when the label floats.
+//! typing into it, its accessible name, when the label floats, and where a
+//! click on a value the caller edits lands.
 
 #[path = "support_material.rs"]
 mod support_material;
 
 use codemason_gui::material::text_field::{
-    HEIGHT, label_floats, outlined_text_field, outlined_value,
+    HEIGHT, label_floats, outlined_editable_value, outlined_text_field, outlined_value,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -243,5 +244,101 @@ fn test_material_text_field_outlined_value_draws_a_caret_short_of_the_end() {
     assert!(
         at_home < at_end,
         "Home puts the caret before the end of the text: {at_home} vs {at_end}"
+    );
+}
+
+/// A click on an editable value puts the caret on the character it hit.
+///
+/// The field draws text another component edits, so it holds no caret of its
+/// own: it reports the character a press landed on and the caller moves its
+/// caret there. Before [`outlined_editable_value`] the field took no clicks at
+/// all (`Sense::hover`), so clicking a name in the `New session` dialog left
+/// the caret where it was and only the arrow keys could move it.
+#[test]
+fn test_material_text_field_editable_value_reports_the_clicked_character() {
+    use codemason_gui::material::text_field::ValuePress;
+
+    /// What one harness records: the field's rect, and the last hit.
+    #[derive(Default)]
+    struct Drawn {
+        rect: Option<egui::Rect>,
+        press: Option<ValuePress>,
+    }
+
+    let palette = support_material::palette();
+    // The value is drawn from the field's left padding; the hits below are
+    // positions across the field, from its left edge (0) to just inside its
+    // right (1).
+    let press = |across: Option<f32>| -> Option<ValuePress> {
+        let mut harness = support_material::builder()
+            .with_size(egui::vec2(400.0, 120.0))
+            .build_ui_state(
+                move |ui, drawn: &mut Drawn| {
+                    let (response, hit) = outlined_editable_value(
+                        ui,
+                        &palette,
+                        "Session name",
+                        "abcdef",
+                        true,
+                        None,
+                        false,
+                        None,
+                    );
+                    drawn.rect = Some(response.rect);
+                    // The press frame reports the hit; the release frame after
+                    // it reports nothing, so keep the last frame that did.
+                    if hit.is_some() {
+                        drawn.press = hit;
+                    }
+                },
+                Drawn::default(),
+            );
+        harness.run();
+        let rect = harness.state().rect.expect("the field is drawn");
+        if let Some(across) = across {
+            let pos = egui::pos2(rect.width().mul_add(across, rect.left()), rect.center().y);
+            // The press, then the release: a click, as a pointer sends it.
+            for pressed in [true, false] {
+                harness.event(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                });
+                harness.step();
+            }
+        }
+        harness.state().press
+    };
+
+    // The field's own left padding, before the first glyph.
+    let left = press(Some(0.02)).expect("a press on the field reports where it landed");
+    assert_eq!(left.index, 0, "a press in the left padding starts the text");
+
+    // Past the last glyph: the value's character count, never past it.
+    let right = press(Some(0.98)).expect("a press on the field reports where it landed");
+    assert_eq!(right.index, 6, "a press past the text ends it");
+
+    // Inside the text the hit is strictly between the two ends, and moves
+    // right with the pointer.
+    let first = press(Some(0.10)).expect("a press on the text reports where it landed");
+    let second = press(Some(0.20)).expect("a press on the text reports where it landed");
+    assert!(
+        first.index < second.index,
+        "a click further right lands further in: {} vs {}",
+        first.index,
+        second.index
+    );
+    assert!(
+        (1..6).contains(&first.index),
+        "a click in the middle of the text lands inside it: {}",
+        first.index
+    );
+
+    // A press that missed the field reports nothing, so the caller leaves the
+    // caret it owns alone.
+    assert!(
+        press(None).is_none(),
+        "a press with no pointer on the field moves no caret"
     );
 }

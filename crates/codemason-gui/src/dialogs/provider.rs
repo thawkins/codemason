@@ -12,7 +12,8 @@
 //!   or Continue sends Enter, and a newly highlighted entry scrolls into view;
 //! - a step with text fields shows them as the App holds them (secrets
 //!   masked by `codemason_app_core::text_utils::mask_secret`), with the
-//!   active field marked; typing
+//!   active field marked; a click on one moves the keyboard and the caret to
+//!   the character it landed on, typing
 //!   reaches them as key presses through the router, as in the TUI, and a
 //!   paste (Ctrl+V, which egui reports as a paste event alone) goes to
 //!   `App::paste_text_into_provider_setup` ([`prepare`]);
@@ -35,7 +36,7 @@ use egui::Id;
 
 use super::{material_actions, material_hint, material_modal, plain, send_key};
 use crate::material::list::list_item;
-use crate::material::text_field::outlined_value;
+use crate::material::text_field::outlined_editable_value;
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -508,6 +509,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     let view = view(step);
     let palette = palette_for(app, ctx);
     let mut picked = None;
+    // A click on a text field says "the caret goes here"; the caret belongs to
+    // the App's step, so it is moved after the modal is drawn.
+    let mut press: Option<(u8, usize)> = None;
     let highlight = view.choice.as_ref().map(|c| c.selected);
     let moved = ctx.data_mut(|d| {
         let last = d.get_temp::<Option<usize>>(last_highlight_id()).flatten();
@@ -553,7 +557,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             let error_field = view.fields.iter().position(|f| f.active).unwrap_or(0);
             for (i, field) in view.fields.iter().enumerate() {
                 let error = view.error.as_deref().filter(|_| i == error_field);
-                outlined_value(
+                // A click on a text field says "the caret goes here"; the caret
+                // belongs to the App's step, so it moves after the modal. The
+                // telemetry step's transport row is a toggle, and
+                // `provider_setup_set_caret` ignores it.
+                let (_, hit) = outlined_editable_value(
                     ui,
                     &palette,
                     field.label,
@@ -563,6 +571,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     error.is_some(),
                     None,
                 );
+                if let (Some(hit), Ok(index)) = (hit, u8::try_from(i)) {
+                    press = Some((index, hit.index));
+                }
                 ui.add_space(space::LG);
             }
             if view.fields.is_empty()
@@ -576,6 +587,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             material_actions(ui, &palette, &view.buttons, true);
         },
     );
+    if let Some((field, index)) = press {
+        app.provider_setup_set_caret(field, index);
+    }
     if let Some(index) = picked {
         set_selected(app, index);
     }

@@ -6,7 +6,8 @@
 //! unfocused, and moves into a gap in the top border otherwise
 //! ([`label_floats`]). Optional supporting text goes under the field.
 //! [`outlined_value`] draws the same field read-only, for text another
-//! component edits.
+//! component edits; [`outlined_editable_value`] draws it so a click reports
+//! which character it landed on, for a caller that moves that field's caret.
 //!
 //! Dependencies: `egui`, and this crate's palette and metrics.
 
@@ -271,6 +272,19 @@ impl ValueCursor {
     }
 }
 
+/// Where a press on an [`outlined_editable_value`] landed.
+///
+/// The field does not edit its own text, so it cannot move a caret itself: it
+/// reports the character a click hit and the caller moves the caret of the
+/// field it edits (an `InputField`, or a plain `String` plus an index).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ValuePress {
+    /// The character the press landed on, in characters from the start of the
+    /// value: `0` before the first character and the value's character count
+    /// past the last.
+    pub index: usize,
+}
+
 /// Draw a read-only outlined field showing `value`: the look of
 /// [`outlined_text_field`] for text another component edits (the App's
 /// key-driven fields, which typing reaches through the key router).
@@ -301,32 +315,98 @@ pub fn outlined_value(
     error: bool,
     cursor: Option<ValueCursor>,
 ) -> Response {
+    field_value(ui, palette, label, value, active, supporting, error, cursor).0
+}
+
+/// [`outlined_value`] that also reports where a click on it landed, so the
+/// caller can move the caret of the field it edits to that character.
+///
+/// The field takes clicks but not keyboard focus, so it never steals the
+/// keyboard from the prompt behind it; it moves no caret itself, because the
+/// caret belongs to the value's owner (the App's `InputField`, or a plain
+/// `String` with its own index).
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the field fills its available width.
+/// * `palette` - the colours.
+/// * `label` - the field's label, also its accessible name.
+/// * `value` - the text shown, as given (mask secrets before); masking that
+///   keeps the character count (see `codemason_types::sanitize::mask_edges`)
+///   makes [`ValuePress::index`] a position in the unmasked value too.
+/// * `active` - whether typing goes to this field; drawn as focused.
+/// * `supporting` - optional supporting (or error) text under the field.
+/// * `error` - whether the field is in the error state.
+/// * `cursor` - where the editing caret and selection sit; see
+///   [`outlined_value`].
+///
+/// # Returns
+///
+/// The field's response and, while a primary press is held on it, the
+/// character the press landed on.
+pub fn outlined_editable_value(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    value: &str,
+    active: bool,
+    supporting: Option<&str>,
+    error: bool,
+    cursor: Option<ValueCursor>,
+) -> (Response, Option<ValuePress>) {
+    let (response, press) =
+        field_value(ui, palette, label, value, active, supporting, error, cursor);
+    // Only an editable value says "the caret goes here": a field nothing edits
+    // keeps the plain arrow, so it never looks editable.
+    (response.on_hover_cursor(egui::CursorIcon::Text), press)
+}
+
+/// Draw the read-only field, reporting where a press landed.
+fn field_value(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    value: &str,
+    active: bool,
+    supporting: Option<&str>,
+    error: bool,
+    cursor: Option<ValueCursor>,
+) -> (Response, Option<ValuePress>) {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::hover());
-    ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_role(egui::accesskit::Role::TextInput);
-        node.set_label(label);
-        node.set_value(value);
+    // A click anywhere on the field reaches the value's owner; it does not take
+    // keyboard focus, so the prompt behind the dialog keeps the keyboard and
+    // the key router keeps routing to this field.
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::CLICK);
+    // `widget_info` gives the node its rect, role and label; the value goes in
+    // beside them, so assistive technology reads the text the field shows.
+    response.widget_info(|| egui::WidgetInfo {
+        current_text_value: Some(value.to_owned()),
+        ..egui::WidgetInfo::labeled(egui::accesskit::Role::TextInput, ui.is_enabled(), label)
     });
     let border_slot = ui.painter().add(Shape::Noop);
     let input = input_rect(rect);
-    let mut caret_x = 0.0;
-    if !value.is_empty() {
+    // The value laid out once and where it is drawn: the selection, the caret
+    // and a click all read the same galley.
+    let laid_out = (!value.is_empty()).then(|| {
         let colour = content_colour(ui, palette, rgb(palette.m3.on_surface));
         let text = text_galley(ui, value, egui::FontId::proportional(INPUT_SIZE), colour);
         let pos = egui::pos2(input.left(), rect.center().y - text.size().y / 2.0);
+        (text, pos, colour)
+    });
+    let mut caret_x = 0.0;
+    if let Some((text, pos, colour)) = &laid_out {
         let clip = input.expand2(Vec2::new(0.0, 4.0));
         // The selection sits under the glyphs, so it never hides them.
         if let Some((start, end)) = cursor.and_then(|c| c.selection) {
             let fill = content_colour(ui, palette, rgb(palette.m3.secondary_container));
-            let selection = caret_span(&text, pos, input, start, end);
+            let selection = caret_span(text, *pos, input, start, end);
             ui.painter()
                 .with_clip_rect(clip)
                 .rect_filled(selection, 1.0, fill);
         }
         ui.painter()
             .with_clip_rect(clip)
-            .galley(pos, text.clone(), colour);
+            .galley(*pos, text.clone(), *colour);
         // The caret follows the caller's position, not the end of the text: a
         // selected title, or a caret moved left, is drawn where typing lands.
         let chars = cursor.map_or_else(|| value.chars().count(), |c| c.cursor);
@@ -348,7 +428,25 @@ pub fn outlined_value(
         supporting,
     };
     decorate(ui, palette, rect, border_slot, &look);
-    response
+    // A press anywhere on the field puts the value's caret on the character it
+    // hit, the way a click on an `egui::TextEdit` does. The field holds no
+    // caret itself - the value belongs to its owner - so it reports the hit and
+    // the caller moves the caret it owns. The galley's own offset decides, so
+    // the caret lands on the character under the pointer rather than near it.
+    let press = if response.is_pointer_button_down_on() {
+        response.interact_pointer_pos().map(|click| ValuePress {
+            index: laid_out.as_ref().map_or(0, |(text, pos, _)| {
+                let offset = click - *pos;
+                text.cursor_from_pos(egui::vec2(offset.x, offset.y))
+                    .index
+                    .0
+                    .min(value.chars().count())
+            }),
+        })
+    } else {
+        None
+    };
+    (response, press)
 }
 
 /// The rect of the characters `start..end` of `galley`, drawn at `pos` and kept

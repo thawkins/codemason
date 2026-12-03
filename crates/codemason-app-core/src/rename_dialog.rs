@@ -36,6 +36,18 @@ impl RenameDialog {
         let name = self.name.text().trim();
         (!name.is_empty()).then(|| name.to_string())
     }
+
+    /// Puts the caret where a click on the name field landed, in characters
+    /// from the start of the title, and drops the selection the dialog opened
+    /// with, so typing lands at the click instead of replacing the title.
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - the character the click landed on.
+    pub fn set_caret(&mut self, index: usize) {
+        self.name.set_cursor(index);
+        self.name.clear_selection();
+    }
 }
 
 /// Opens the dialog for session `session_id` with its stored title in the

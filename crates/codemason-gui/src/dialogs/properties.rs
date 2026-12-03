@@ -12,9 +12,12 @@
 //! The dialog is drawn in a Material dialog: each field is an outlined field
 //! showing the copy as the App holds it, the focused one drawn focused (as
 //! the TUI marks it with `> `), and an open choice list is a Material list
-//! with its highlight. Clicking an entry of an open list moves its highlight
-//! and sends Enter, so app-core picks it (a disabled entry is greyed out and
-//! does nothing). Save sends Enter and Cancel sends Esc.
+//! with its highlight. Clicking the description moves the keyboard and its
+//! caret to the character the click landed on; the two choice fields are not
+//! typed into, so a click on one does nothing. Clicking an entry of an open
+//! list moves its highlight and sends Enter, so app-core picks it (a disabled
+//! entry is greyed out and does nothing). Save sends Enter and Cancel sends
+//! Esc.
 //!
 //! Typed text the router cannot pair with a key (AltGr and Option
 //! characters, dead keys, IME commits) is forwarded as its characters
@@ -32,7 +35,7 @@ use codemason_app_core::project_properties::{Choice, Field};
 
 use super::{material_actions, material_hint, material_modal, plain, send_key};
 use crate::material::list::list_item;
-use crate::material::text_field::{ValueCursor, outlined_value};
+use crate::material::text_field::{ValueCursor, outlined_editable_value, outlined_value};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -122,6 +125,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     };
     let title = properties_title(&dialog.project_name);
     let mut picked: Option<usize> = None;
+    // A click on the description says "the caret goes here"; the caret belongs
+    // to the App's field, so it is moved after the dialog is drawn.
+    let mut press: Option<usize> = None;
     material_modal(
         ctx,
         &palette,
@@ -147,21 +153,39 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 ),
             ] {
                 // Only the description is typed into; the two choice fields
-                // hold no caret of their own, so they draw none.
-                let cursor = (field == Field::Description).then_some(ValueCursor {
+                // hold no caret of their own, so they draw none and take no
+                // click.
+                let typed = field == Field::Description;
+                let cursor = typed.then_some(ValueCursor {
                     cursor: dialog.caret,
                     selection: None,
                 });
-                outlined_value(
-                    ui,
-                    &palette,
-                    label,
-                    value,
-                    dialog.focus == field,
-                    None,
-                    false,
-                    cursor,
-                );
+                if typed {
+                    let (_, hit) = outlined_editable_value(
+                        ui,
+                        &palette,
+                        label,
+                        value,
+                        dialog.focus == field,
+                        None,
+                        false,
+                        cursor,
+                    );
+                    if let Some(hit) = hit {
+                        press = Some(hit.index);
+                    }
+                } else {
+                    outlined_value(
+                        ui,
+                        &palette,
+                        label,
+                        value,
+                        dialog.focus == field,
+                        None,
+                        false,
+                        cursor,
+                    );
+                }
                 ui.add_space(space::LG);
             }
             if let (Some(cursor), Some((choices, _))) = (dialog.list, dialog.focused_choices()) {
@@ -219,6 +243,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             );
         },
     );
+    if let Some(index) = press
+        && let Some(dialog) = app.sidebar.properties.as_mut()
+    {
+        dialog.set_caret(index);
+    }
     if let Some(i) = picked
         && let Some(dialog) = app.sidebar.properties.as_mut()
     {

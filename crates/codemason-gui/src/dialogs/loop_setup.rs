@@ -18,12 +18,14 @@
 //! field.)
 //!
 //! The form is drawn as a Material dialog: each text field is an outlined
-//! read-only field ([`outlined_value`]) showing what the App holds, the
+//! field ([`outlined_editable_value`]) showing what the App holds, the
 //! active one drawn focused (with the caret the TUI draws as `> `), the
 //! agent picker is a Material list with the highlight on the selected agent,
-//! and the checkpoints switch is a filter chip. Clicking an agent moves the
-//! agent highlight (the state Up/Down move); clicking the chip moves to that
-//! field and sends Space. Start sends Enter and Cancel sends Esc.
+//! and the checkpoints switch is a filter chip. Clicking a text field moves
+//! the keyboard to it and its caret to the character the click landed on;
+//! clicking an agent moves the agent highlight (the state Up/Down move);
+//! clicking the chip moves to that field and sends Space. Start sends Enter
+//! and Cancel sends Esc.
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
 
@@ -35,7 +37,7 @@ use super::{
 };
 use crate::material::chip::{ChipKind, chip};
 use crate::material::list::list_item;
-use crate::material::text_field::{ValueCursor, outlined_value};
+use crate::material::text_field::{ValueCursor, outlined_editable_value};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -115,6 +117,9 @@ pub fn prepare(ctx: &egui::Context, app: &App) {
 enum Click {
     Agent(usize),
     Checkpoints,
+    /// A text field was clicked: the keyboard goes to it and its caret to the
+    /// character the click landed on.
+    Caret(LoopSetupField, usize),
 }
 
 /// Draw the `/loop` setup dialog while the App shows it.
@@ -173,7 +178,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             // The form: the goal on its own line, the rest two to a row, so
             // all seven fields and the actions fit a normal window.
             let (goal_label, goal_field) = TEXT_FIELDS[0];
-            outlined_value(
+            let (_, hit) = outlined_editable_value(
                 ui,
                 &palette,
                 goal_label,
@@ -183,11 +188,14 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 false,
                 state.field_ref(goal_field).map(ValueCursor::of),
             );
+            if let Some(hit) = hit {
+                click = Some(Click::Caret(goal_field, hit.index));
+            }
             ui.add_space(space::MD);
             for pair in TEXT_FIELDS[1..].chunks(2) {
                 ui.columns(2, |columns| {
                     for (column, (label, field)) in columns.iter_mut().zip(pair) {
-                        outlined_value(
+                        let (_, hit) = outlined_editable_value(
                             column,
                             &palette,
                             label,
@@ -197,6 +205,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                             false,
                             state.field_ref(*field).map(ValueCursor::of),
                         );
+                        if let Some(hit) = hit {
+                            click = Some(Click::Caret(*field, hit.index));
+                        }
                     }
                 });
                 ui.add_space(space::MD);
@@ -258,6 +269,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 state.active_field = LoopSetupField::Checkpoints;
             }
             send_key(ctx, plain(Key::Char(' ')));
+        }
+        Some(Click::Caret(field, index)) => {
+            if let Some(state) = app.loop_setup.as_mut() {
+                state.focus_at(field, index);
+            }
         }
         None => {}
     }

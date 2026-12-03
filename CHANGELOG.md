@@ -46,6 +46,24 @@
 
 ### Fixed
 
+- Fixed: a click on a Material value field now puts the caret on the character
+  it landed on. The `New session`, `Rename session`, project `Properties`,
+  `/loop` setup and provider-setup dialogs draw their fields with
+  `material::text_field::outlined_editable_value`, which reports the character a
+  press hit (`ValuePress`), and each dialog then moves the field's own caret
+  there after the modal returns (the field is borrowed while it draws): the
+  `New session` names and branch through `NewSessionDialog::focus_at`, the
+  session title through `RenameDialog::set_caret`, the description through
+  `ProjectProperties::set_caret`, the loop form through
+  `LoopSetupState::focus_at`, and the key, endpoint, GitLab and telemetry fields
+  through `App::provider_setup_set_caret`. Before this the fields took no clicks
+  at all, so only the arrow keys and Home/End could move the caret. Each setter
+  also drops the selection the field had, so typing after a click lands at the
+  click rather than replacing the title the rename dialog opens with selected; a
+  masked secret keeps its character count, so the reported index is a position
+  in the secret too, and a click on a choice field or the telemetry transport
+  toggle (not text) still changes nothing.
+
 - Fixed: a session card's request row could hide its own number or drop a
   failure reason, found in review of #156. The row's supporting line was drawn
   left to right and a reason that did not fit was silently skipped

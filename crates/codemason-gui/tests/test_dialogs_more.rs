@@ -16,8 +16,8 @@ mod support;
 use codemason_agent::event::Event;
 use codemason_app_core::app::{
     App, ConfigSavePickerState, ContextAction, HistoryPickerState, LoopSetupField,
-    PendingForceCleanup, PlanApprovalState, QUESTION_ANSWER_DELAY, RollbackOfferState,
-    SelectionPane,
+    PendingForceCleanup, PlanApprovalState, ProviderSetupStep, QUESTION_ANSWER_DELAY,
+    RollbackOfferState, SelectionPane,
 };
 use codemason_app_core::geometry::Area;
 use codemason_app_core::log_channel::tui_log_channel;
@@ -141,6 +141,34 @@ fn type_key(harness: &mut Harness<'static, Shell>, key: egui::Key, text: Option<
     }
     input.events.push(key_event(key, false));
     harness.run();
+}
+
+/// Click at `pos`: a press frame, then a release frame.
+fn click_at(harness: &mut Harness<'static, Shell>, pos: egui::Pos2) {
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run();
+}
+
+/// A point a few points into `rect`'s text: past the field's own left padding,
+/// so the click lands on a character rather than before the first one.
+fn over_text(rect: egui::Rect, into_text: f32) -> egui::Pos2 {
+    egui::pos2(
+        rect.left() + 16.0 + into_text,
+        rect.top() + rect.height() / 2.0,
+    )
+}
+
+/// The middle of `rect`, for a click on a field whose text is not the point.
+fn inside_rect(rect: egui::Rect) -> egui::Pos2 {
+    rect.center()
 }
 
 /// Draw the pending question so app-core stamps its first-shown instant, then
@@ -2009,4 +2037,190 @@ fn test_rename_dialog_draws_its_buttons_and_refusal() {
     // The dialog is the App's modal, so the prompt gives up its typing.
     assert_eq!(active(harness.state().app()), Some(ActiveDialog::Rename));
     assert!(codemason_gui::dialogs::locks_prompt(harness.state().app()));
+}
+
+/// A click on the `Rename session` field puts the caret on the character it
+/// hit, and drops the selection the dialog opened with, so typing lands at the
+/// click instead of replacing the whole title.
+///
+/// Before the field took clicks, only the arrow keys and Home/End could move
+/// the caret: a click on a name in any of these dialogs did nothing.
+#[test]
+fn test_rename_dialog_click_puts_the_caret_on_the_clicked_character() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        let mut name = codemason_app_core::input_field::InputField::with_text("Old title");
+        name.select_all();
+        app.sidebar.rename = Some(codemason_app_core::rename_dialog::RenameDialog {
+            session_id: SESSION.to_string(),
+            current: "Old title".to_string(),
+            name,
+            error: None,
+        });
+    });
+    harness.run();
+    let field = harness.get_by_label(RENAME_NAME_LABEL).rect();
+    click_at(&mut harness, over_text(field, 20.0));
+    let dialog = harness
+        .state()
+        .app()
+        .sidebar
+        .rename
+        .clone()
+        .expect("still open");
+    assert_eq!(
+        dialog.name.selection_range(),
+        None,
+        "the click drops the selection the dialog opened with"
+    );
+    let caret = dialog.name.cursor();
+    assert!(
+        caret > 0 && caret < "Old title".chars().count(),
+        "the caret moved into the title, not to an end: {caret}"
+    );
+
+    // Typing lands where the click put the caret, so the title survives.
+    type_key(&mut harness, egui::Key::X, Some("x"));
+    let typed = harness
+        .state()
+        .app()
+        .sidebar
+        .rename
+        .as_ref()
+        .map(|d| d.name.text().to_string());
+    assert!(
+        typed
+            .as_deref()
+            .is_some_and(|t| t.len() == "Old title".len() + 1),
+        "typing inserted a character instead of replacing the title: {typed:?}"
+    );
+}
+
+/// A click on the description in the project `Properties` dialog moves the
+/// keyboard and its caret there; the two choice fields hold no caret, so a
+/// click on one changes nothing.
+#[test]
+fn test_properties_dialog_click_puts_the_caret_on_the_clicked_character() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        let mut dialog = properties();
+        dialog.description = "a description".to_string();
+        dialog.caret = 0;
+        // The dialog opens on a choice field, so the click has to move the
+        // keyboard as well as the caret.
+        dialog.focus = Field::Backend;
+        app.sidebar.properties = Some(dialog);
+    });
+    harness.run();
+    let description = harness.get_by_label(DESCRIPTION_LABEL).rect();
+    click_at(&mut harness, over_text(description, 20.0));
+    let dialog = harness
+        .state()
+        .app()
+        .sidebar
+        .properties
+        .clone()
+        .expect("still open");
+    assert_eq!(
+        dialog.focus,
+        Field::Description,
+        "the click gives the description the keyboard"
+    );
+    assert!(
+        dialog.caret > 0 && dialog.caret < "a description".chars().count(),
+        "the caret moved into the description: {}",
+        dialog.caret
+    );
+
+    // A choice field is not typed into: a click on it leaves the caret alone.
+    let before = dialog.caret;
+    let backend = harness.get_by_label(BACKEND_LABEL).rect();
+    click_at(&mut harness, inside_rect(backend));
+    let dialog = harness
+        .state()
+        .app()
+        .sidebar
+        .properties
+        .as_ref()
+        .expect("still open");
+    assert_eq!(
+        (dialog.focus, dialog.caret),
+        (Field::Description, before),
+        "a click on a choice field changes nothing"
+    );
+}
+
+/// A click on a `/loop` setup text field moves the keyboard to it and its
+/// caret to the character it hit, as the arrow keys do.
+#[test]
+fn test_loop_dialog_click_puts_the_caret_on_the_clicked_character() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        codemason_app_core::app::open_loop_setup(app);
+        if let Some(state) = app.loop_setup.as_mut() {
+            state.goal_field =
+                codemason_app_core::input_field::InputField::with_text("a long goal");
+            state.active_field = LoopSetupField::Agent;
+        }
+    });
+    harness.run();
+    let goal = harness.get_by_label("goal").rect();
+    click_at(&mut harness, over_text(goal, 20.0));
+    let state = harness
+        .state()
+        .app()
+        .loop_setup
+        .as_ref()
+        .expect("the dialog stays open");
+    assert_eq!(
+        state.active_field,
+        LoopSetupField::Goal,
+        "the click gives the field the keyboard"
+    );
+    let caret = state.goal_field.cursor();
+    assert!(
+        caret > 0 && caret < "a long goal".chars().count(),
+        "the caret moved into the goal: {caret}"
+    );
+}
+
+/// A click on the provider setup's API key field moves the keyboard and the
+/// caret there, and the masked value still reports a position in the secret.
+#[test]
+fn test_provider_dialog_click_puts_the_caret_on_the_clicked_character() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        app.provider_setup = Some(ProviderSetupStep::EnterKey {
+            provider_id: "openai".to_string(),
+            provider_name: "OpenAI (GPT)".to_string(),
+            key_field: codemason_app_core::input_field::InputField::with_text(
+                "sk-abcdefghijklmnopqrstuvwxyz",
+            ),
+            endpoint_field: codemason_app_core::input_field::InputField::with_text("https://x"),
+            active_field: 1,
+            error: None,
+        });
+    });
+    harness.run();
+    let field = harness.get_by_label("API key").rect();
+    click_at(&mut harness, over_text(field, 20.0));
+    let Some(ProviderSetupStep::EnterKey {
+        ref key_field,
+        ref endpoint_field,
+        active_field,
+        ..
+    }) = harness.state().app().provider_setup
+    else {
+        panic!("still entering the key");
+    };
+    assert_eq!(
+        active_field, 0,
+        "the click gives the key field the keyboard"
+    );
+    let caret = key_field.cursor();
+    assert!(
+        caret > 0 && caret < "sk-abcdefghijklmnopqrstuvwxyz".chars().count(),
+        "the masked field reports a position in the secret: {caret}"
+    );
+    assert_eq!(
+        endpoint_field.cursor(),
+        "https://x".chars().count(),
+        "the other field's caret is untouched"
+    );
 }

@@ -8,7 +8,9 @@
 //! in its own place in the frame.
 //!
 //! The field is drawn as a Material outlined field showing what the App
-//! holds, with the session's current title under it; a refusal (a blank name)
+//! holds, with the session's current title under it; a click on it moves the
+//! caret to the character it landed on (and drops the selection the dialog
+//! opened with, so typing lands at the click); a refusal (a blank name)
 //! stays in the dialog with the reason. Save sends Enter and Cancel sends Esc.
 //!
 //! The dialog is one of the App's input locks, so the prompt treats it as one;
@@ -20,7 +22,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::input_event::Key;
 
 use super::{material_actions, material_hint, material_modal, plain};
-use crate::material::text_field::{ValueCursor, outlined_value};
+use crate::material::text_field::{ValueCursor, outlined_editable_value};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -83,6 +85,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     };
     let title = rename_title();
     let current = dialog.current.clone();
+    // A click on the field says "the caret goes here"; the caret belongs to the
+    // App's field, so it is moved after the dialog is drawn (the field is
+    // borrowed immutably while it draws).
+    let mut press: Option<usize> = None;
     material_modal(
         ctx,
         &palette,
@@ -95,7 +101,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             } else {
                 format!("Currently: {current}")
             };
-            outlined_value(
+            let (_, hit) = outlined_editable_value(
                 ui,
                 &palette,
                 NAME_LABEL,
@@ -105,6 +111,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 dialog.error.is_some(),
                 Some(ValueCursor::of(&dialog.name)),
             );
+            if let Some(hit) = hit {
+                press = Some(hit.index);
+            }
             if let Some(error) = dialog.error.as_deref() {
                 ui.add_space(space::SM);
                 ui.label(
@@ -124,5 +133,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(ui, &palette, HINT);
         },
     );
+    if let Some(index) = press
+        && let Some(dialog) = app.sidebar.rename.as_mut()
+    {
+        dialog.set_caret(index);
+    }
     true
 }
