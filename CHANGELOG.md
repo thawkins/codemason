@@ -2,6 +2,43 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added: a **Spec** menu, placed before **Help**, with three entries that run
+  the `/spec` actions a window could previously only type. **Create** opens a
+  Material dialog holding the `/spec create` options in the command's own order
+  - **Name** and **Requirement** first (both required), then the optional
+    **From research** and **Target folder** - and its **Create spec** button
+    stays disabled until the name is a well-formed spec ID (the spec crate's own
+    rule, `spec_menu::valid_spec_id`) and the requirement is filled in.
+    **List** reports every spec under the focused session's `specs/` root in the
+    message window, exactly as `/spec list` does. **Implement** opens a picker of
+    those specs with each one's status and title, highlights the first spec that
+    can still be implemented, and starts the chosen one as
+    `/spec impl <spec-id>` does; a spec that is `implemented` or `verified` is
+    listed but cannot be chosen, because `/spec impl` refuses it, and the footer
+    says so instead of leaving a dead button. None of the three travels as
+    command text: the dialog hands its values to `App::spec_create_from_menu`,
+    the picker its ID to `App::spec_impl_from_menu`, and **List** calls
+    `App::spec_list_from_menu` - the same backends the `/spec` arms call, so the
+    report, the status line and the log entry are identical to a typed
+    command's, while a requirement carrying quotes or a leading `--` is exactly
+    the requirement it names instead of being re-parsed. The ribbon gains a
+    **Spec** tab (Create, List, Implement) between **Review** and **Help**, and
+    the macOS native menu carries the same three items
+    (`platform::menu::spec_menu`, `MenuAction::SpecCreate` / `SpecList` /
+    `SpecImplement`), so the two surfaces cannot drift. Both dialogs are GUI
+    state in egui memory rather than App state, hold the keyboard while they are
+    open (the shell routes no keys or menu commands to the App), and close on
+    Cancel, `Esc` or a click outside without running anything. The spec index
+    they read (`codemason_app_core::app::spec_menu::spec_index`) is a plain
+    directory read of an immediate subdirectory holding a readable `SPEC.md`,
+    which is what `SpecIo::discover_specs` finds, so a dialog drawing inside the
+    window's own frame needs no runtime re-entered around it. The two dialogs'
+    confirming buttons are **Create spec** and **Implement spec** rather than
+    the bare ribbon labels, so two buttons with one accessible name are never on
+    screen together.
+
 ### Changed
 
 - Changed: the **session row card** in the Sessions pane is now the Material

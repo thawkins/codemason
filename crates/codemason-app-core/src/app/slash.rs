@@ -9874,6 +9874,68 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         std::ops::ControlFlow::Continue(())
     }
 
+    /// Create a spec from the Spec menu's Create dialog.
+    ///
+    /// The same path `/spec create <name> <feature> [--from-research <name>]
+    /// [--folder <path>]` takes: the generation prompt goes to the general
+    /// agent and the report is written to the message window, but every option
+    /// arrives as a value rather than as command text, so a requirement with
+    /// quotes or a leading `--` is the requirement it names.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the spec identifier, as the dialog validated it.
+    /// * `requirement` - the feature description.
+    /// * `from_research` - the research artifact to link, if any.
+    /// * `folder` - the project whose `specs/` root receives the spec, if any.
+    pub async fn spec_create_from_menu(
+        &mut self,
+        name: &str,
+        requirement: &str,
+        from_research: Option<String>,
+        folder: Option<String>,
+    ) {
+        self.spec_create(
+            name.trim().to_string(),
+            requirement.trim().to_string(),
+            from_research.filter(|name| !name.trim().is_empty()),
+            folder.filter(|path| !path.trim().is_empty()),
+        )
+        .await;
+    }
+
+    /// List the specs under the focused session's `specs/` root in the
+    /// message window, as `/spec list` does (with no filters).
+    pub async fn spec_list_from_menu(&mut self) {
+        let specs_root = self.cwd_path.join("specs");
+        let manager = move || SpecManager::new(&specs_root);
+        // The table, or the argument error the dialog cannot produce, is
+        // reported in the message window and the status line by the `/spec
+        // list` arm itself; its ControlFlow value only matters to a dispatcher.
+        // INTENTIONAL: the arm reports every outcome, so the value is dropped.
+        let _ = self.spec_list(&manager, String::new()).await;
+    }
+
+    /// Implement `spec_id` from the Spec menu's Implement dialog.
+    ///
+    /// The same path `/spec impl <spec_id>` takes: the plan's tasks run in
+    /// dependency order, one agent turn each, and the run stops on a task the
+    /// agent marks blocked.
+    ///
+    /// # Arguments
+    ///
+    /// * `spec_id` - the spec the dialog picked.
+    pub async fn spec_impl_from_menu(&mut self, spec_id: &str) {
+        let specs_root = self.cwd_path.join("specs");
+        let manager = move || SpecManager::new(&specs_root);
+        // Every outcome is reported in the message window and the status line
+        // by the `/spec impl` arm itself.
+        // INTENTIONAL: the arm reports every outcome, so the value is dropped.
+        let _ = self
+            .spec_impl(&manager, spec_id.trim().to_string(), None, false)
+            .await;
+    }
+
     /// Run the `/spec` `SpecCommand::Create` arm.
     async fn spec_create(
         &mut self,
