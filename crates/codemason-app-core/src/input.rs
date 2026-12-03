@@ -133,12 +133,6 @@ pub enum InputAction {
     /// Dismiss the quit confirmation dialog: the `Cancel` option or `Esc`.
     /// Leaves the app running.
     CancelQuitApp,
-    /// Confirm the plan approval dialog (Enter when cursor_approve = true).
-    ApprovePlan,
-    /// Reject the plan approval dialog (Enter when cursor_approve = false, or `r`/Esc).
-    RejectPlan,
-    /// Toggle the plan approval dialog cursor left/right (<-/-> arrow keys).
-    TogglePlanCursor,
     /// Cycle focus to the next teammate (Alt+Down).
     FocusNextTeammate,
     /// Cycle focus to the previous teammate (Alt+Up).
@@ -893,22 +887,6 @@ fn pending_decision_key(app: &App, key: KeyInput) -> KeyResult {
         });
     }
 
-    // If a plan approval dialog is active, intercept keys
-    if let Some(ref state) = app.session.plan_approval_pending {
-        let cursor_approve = state.cursor_approve;
-        return KeyResult::Done(match key.key {
-            Key::Enter => {
-                if cursor_approve {
-                    Some(InputAction::ApprovePlan)
-                } else {
-                    Some(InputAction::RejectPlan)
-                }
-            }
-            Key::Left | Key::Right => Some(InputAction::TogglePlanCursor),
-            Key::Char('r') | Key::Esc => Some(InputAction::RejectPlan),
-            _ => None,
-        });
-    }
     KeyResult::Pass
 }
 

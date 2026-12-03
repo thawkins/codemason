@@ -130,7 +130,11 @@ impl ActivitySummary {
             // A question is not activity: folding it into a run would hide the
             // one block the user has to act on.
             | TranscriptBlock::Question { .. }
-            | TranscriptBlock::QuestionSettled { .. } => {}
+            | TranscriptBlock::QuestionSettled { .. }
+            // A plan awaiting review is likewise the block the user must act
+            // on, so it is never folded into a run.
+            | TranscriptBlock::Plan { .. }
+            | TranscriptBlock::PlanSettled { .. } => {}
         }
     }
 

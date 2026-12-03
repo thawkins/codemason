@@ -44,6 +44,24 @@
   reason. A card whose title or facts did not fit shows both whole when the
   pointer rests on it, so nothing is lost to the cut.
 
+- Changed: a plan awaiting review is drawn as an **inline card in the
+  transcript** of the session that produced it, not as a window modal. The
+  modal covered the transcript the plan belongs to and took every key while it
+  was open, so a reader could neither re-read the code above the plan nor type
+  while deciding. The card is anchored directly after the message that carried
+  the plan, draws the plan through the transcript's own Markdown renderer, and
+  offers one button per decision: `Implement` (filled, rightmost), `Implement
+  with a swarm` (tonal), `Approve` (outlined) and `Reject` (text). Once decided
+  it is replaced in place by a one-line record naming the decision, so the
+  transcript keeps a trace without repeating the plan text. The card adds no
+  window-wide chord: `Tab` walks its buttons and `Enter` activates the focused
+  one, and the prompt keeps those presses in egui's input while a button holds
+  the focus rather than also cycling agents or sending its draft. A background
+  session's plan never blocks the window, and never appears on another
+  session's transcript. The decision travels through one app-core path
+  (`App::resolve_plan_pending`), which records the settled plan before the
+  pending slot is cleared.
+
 ### Fixed
 
 - Fixed: a session card's request row could hide its own number or drop a

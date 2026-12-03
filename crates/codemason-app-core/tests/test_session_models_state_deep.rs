@@ -29,8 +29,8 @@ use codemason_agent::team::{MemberStatus, TeamConfig, TeamMember};
 use codemason_app_core::app::App;
 use codemason_app_core::app::{
     ConfiguredProvider, FileMenuEntry, FileMenuState, HOUSEKEEPING_INTERVAL, LogEntry, LogLevel,
-    LogLineGroup, PendingQuestion, PlanApprovalState, PluginStoreBrowser, ProviderSetupStep,
-    ProviderSource, QuestionRequest,
+    LogLineGroup, PendingQuestion, PlanApprovalState, PlanDecision, PluginStoreBrowser,
+    ProviderSetupStep, ProviderSource, QuestionRequest,
 };
 use codemason_app_core::input_field::InputField;
 use codemason_codeindex::CodeIndex;
@@ -958,16 +958,23 @@ async fn plan_approval_restores_the_previous_agent() {
     app.session.agent_stack.push(previous);
     app.session.plan_approval_pending = Some(PlanApprovalState {
         plan_text: "1. do the thing".to_string(),
-        cursor_approve: true,
+        anchor: None,
     });
 
-    app.handle_key_event(key(KeyCode::Enter)).await;
+    // The decision travels through app-core's single resolution path, which is
+    // what the inline transcript widget calls.
+    assert!(app.resolve_plan_pending(PlanDecision::Approve));
 
     assert!(app.session.plan_approval_pending.is_none());
     let all = slash_support::all_messages(&app);
     assert!(all.contains("Plan summary"), "messages: {all}");
     assert!(all.contains("1. do the thing"), "messages: {all}");
     assert!(app.session.force_new_message);
+    assert_eq!(
+        app.session.settled_plans.last().map(|p| p.decision),
+        Some(PlanDecision::Approve),
+        "the decision is recorded"
+    );
 }
 
 #[tokio::test]
@@ -975,10 +982,10 @@ async fn plan_approval_with_empty_stack_logs_an_error() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.session.plan_approval_pending = Some(PlanApprovalState {
         plan_text: "1. orphan plan".to_string(),
-        cursor_approve: true,
+        anchor: None,
     });
 
-    app.handle_key_event(key(KeyCode::Enter)).await;
+    assert!(app.resolve_plan_pending(PlanDecision::Approve));
 
     // Only the prose half ("agent stack is empty") is asserted here. The tool
     // name half of the same log line was migrated to `ExitPlanMode` by the

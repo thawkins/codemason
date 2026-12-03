@@ -7,14 +7,14 @@ Builds on: `docs/NEWUI.md` (Phase 5 dialogs, marked partly done)
 
 Overview
 --------
-The GUI's dialogs are drawn two ways. Twenty-two `modal()` call sites still use
+The GUI's dialogs are drawn two ways. Twenty-one `modal()` call sites still use
 the generic helper, which is a bare `egui::Modal` with `ui.heading(title)` and
 plain `ui.button(...)` actions - the TUI's look transcribed, not the Material
 Design 3 look the rest of the window uses. The other nine dialogs were already
 rebuilt on `material_modal()` with `surface_container_high`, a 28 pt radius,
 elevation 3, outlined fields, list items and right-aligned filled/text actions.
 
-This plan converts the remaining twenty-two modals and eight non-modal popup
+This plan converts the remaining twenty-one modals and eight non-modal popup
 surfaces, in dependency order, without touching the key paths that drive them.
 
 Ground rules (they hold for every task)
@@ -50,47 +50,51 @@ Inventory
 | `dialogs/diff_view.rs`, `dialogs/image_view.rs` | `dialog_frame` directly |
 | `dialogs/session_menu.rs` | `material::menu::menu_frame` |
 
-### B. Plain modals to convert (22 call sites, 9 files)
+### B. Plain modals to convert (21 call sites, 9 files)
 
 | # | File | Function | Dialog |
 | --- | --- | --- | --- |
 | 1 | `permission.rs` | `show` | Permission required |
 | 2 | `question.rs` | `show` | Agent Question |
 | 3 | `confirm.rs` | `show_rollback` | Roll back the loop's changes? |
-| 4 | `confirm.rs` | `show_plan_approval` | Approve plan? |
-| 5 | `confirm.rs` | `show_force_cleanup` | Force-cleanup Confirmation |
-| 6 | `confirm.rs` | `show_notice` | notice |
-| 7 | `confirm.rs` | `show_db_prune` | `/db prune` |
-| 8 | `confirm.rs` | `show_compact_prune` | Delete every compaction summary? |
-| 9 | `confirm.rs` | `show_memory_clear` | `/memory clear` |
-| 10 | `confirm.rs` | `show_memory_delete` | memory delete |
-| 11 | `confirm.rs` | `show_row_action` | destructive row action |
-| 12 | `confirm.rs` | `show_memory_view` | full-memory view |
-| 13 | `lists.rs` | `show_mcp_discover` | MCP Server Discovery |
-| 14 | `lists.rs` | `show_plugins_list` | `/plugins list` |
-| 15 | `lists.rs` | `show_backend_panel` | `/backend` |
-| 16 | `pickers.rs` | `show_history` | History |
-| 17 | `pickers.rs` | `show_theme` | Theme |
-| 18 | `pickers.rs` | `show_config_saves` | Saved configurations |
-| 19 | `palette.rs` | `show` | Command palette |
-| 20 | `loop_setup.rs` | `show` | `/loop setup` |
-| 21 | `shortcuts.rs` | `show` | Keyboard shortcuts |
-| 22 | `output_view.rs` | `show` | tool-output overlay |
+| 4 | `confirm.rs` | `show_force_cleanup` | Force-cleanup Confirmation |
+| 5 | `confirm.rs` | `show_notice` | notice |
+| 6 | `confirm.rs` | `show_db_prune` | `/db prune` |
+| 7 | `confirm.rs` | `show_compact_prune` | Delete every compaction summary? |
+| 8 | `confirm.rs` | `show_memory_clear` | `/memory clear` |
+| 9 | `confirm.rs` | `show_memory_delete` | memory delete |
+| 10 | `confirm.rs` | `show_row_action` | destructive row action |
+| 11 | `confirm.rs` | `show_memory_view` | full-memory view |
+| 12 | `lists.rs` | `show_mcp_discover` | MCP Server Discovery |
+| 13 | `lists.rs` | `show_plugins_list` | `/plugins list` |
+| 14 | `lists.rs` | `show_backend_panel` | `/backend` |
+| 15 | `pickers.rs` | `show_history` | History |
+| 16 | `pickers.rs` | `show_theme` | Theme |
+| 17 | `pickers.rs` | `show_config_saves` | Saved configurations |
+| 18 | `palette.rs` | `show` | Command palette |
+| 19 | `loop_setup.rs` | `show` | `/loop setup` |
+| 20 | `shortcuts.rs` | `show` | Keyboard shortcuts |
+| 21 | `output_view.rs` | `show` | tool-output overlay |
 
 ### C. Non-modal surfaces on `egui::Frame::popup` (7 sites, 8 surfaces)
 
 | # | File | Surface | Target |
 | --- | --- | --- | --- |
-| 23 | `dialogs/banner.rs` | run-cost banner | `material::feedback::snackbar` |
-| 24 | `dialogs/progress.rs` | model loading / download | new `material::feedback::circular_progress` |
-| 25 | `dialogs/which_key.rs` | leader-key popup | `material::menu` |
-| 26 | `dialogs/context_menu.rs` | right-click Cut/Copy/Paste | `material::menu` |
-| 27 | `panels/queue.rs` | `Alt+Q` queue menu | `material::menu` |
-| 28 | `panels/sessions.rs` | PR/MR request popup | `material::menu` + list items |
-| 29 | `panels/prompt.rs` | completion / slash popup | `material::list::dense_item` |
+| 22 | `dialogs/banner.rs` | run-cost banner | `material::feedback::snackbar` |
+| 23 | `dialogs/progress.rs` | model loading / download | new `material::feedback::circular_progress` |
+| 24 | `dialogs/which_key.rs` | leader-key popup | `material::menu` |
+| 25 | `dialogs/context_menu.rs` | right-click Cut/Copy/Paste | `material::menu` |
+| 26 | `panels/queue.rs` | `Alt+Q` queue menu | `material::menu` |
+| 27 | `panels/sessions.rs` | PR/MR request popup | `material::menu` + list items |
+| 28 | `panels/prompt.rs` | completion / slash popup | `material::list::dense_item` |
 
 `dialogs/stores/snapshot.rs` is data only and is not a dialog; `stores/` is
 already Material.
+
+> Note: `confirm.rs::show_plan_approval` is no longer a dialog. The plan
+> awaiting review is drawn as an inline card in the transcript of the session
+> that produced it (`panels/plan_widget.rs`), so it is not part of this
+> conversion and is not counted above.
 
 Milestones
 ----------
@@ -161,7 +165,7 @@ secret question reports `Role::PasswordInput`) and one to
 
 ### M3: confirmations (1 day) - DONE
 
-**T3.1** `confirm.rs`'s ten plain dialogs onto `material_modal` at width 440.
+**T3.1** `confirm.rs`'s plain dialogs onto `material_modal` at width 440.
 `yes_no_buttons` becomes two buttons on the Material action row - `No` text,
 `Yes` filled - still sending `Right` then `Enter`, so app-core's Yes/No cursor
 stays the source of truth and the "opens on No" guarantee is preserved.
@@ -170,22 +174,20 @@ filled `Close`.
 **T3.2** Delete the now-unused `yes_no_buttons` and any `ui.weak` calls under
 `confirm.rs`.
 
-Verify: `test_dialogs_more.rs`'s rollback / plan-approval / force-cleanup /
-notice / db-prune cases and `tests/test_row_action_confirm_gui.rs`,
+Verify: `test_dialogs_more.rs`'s rollback / force-cleanup / notice / db-prune
+cases and `tests/test_row_action_confirm_gui.rs`,
 `test_memory_clear_confirm_gui.rs` pass with assertions on button labels only.
 
-Done: all ten dialogs are `material_modal` at width 440 (`WIDTH`), with
+Done: the dialogs are `material_modal` at width 440 (`WIDTH`), with
 `dialog_body` for their text, `material_hint` for every former `ui.weak`, and
 `material_actions` for the one-key answers (Confirm/Cancel, OK, Close, Roll
 back/Keep changes). `yes_no_buttons` is gone, replaced by `yes_no_actions`:
 the "Selected: Yes|No" hint plus a row from the new `action_row` helper.
-`material_actions` sends exactly one key per button, but a Yes/No or
-Approve/Reject button has to move app-core's own cursor first (Right) and then
-send Enter, so `action_row` takes a key sequence per button; the row still
-starts with the confirming action, so `Yes`/`Approve` are filled and rightmost
-and `No`/`Reject` are text buttons to their left. The plan approval's Approve
-sends `[Right, Enter]` only while app-core's cursor is on Reject, exactly as
-before. `show_memory_view` keeps its scroll body and gets a single filled
+`material_actions` sends exactly one key per button, but a Yes/No button has to
+move app-core's own cursor first (Right) and then send Enter, so `action_row`
+takes a key sequence per button; the row still starts with the confirming
+action, so `Yes` is filled and rightmost and `No` is a text button to its left.
+`show_memory_view` keeps its scroll body and gets a single filled
 `Close`. Three tests added: `test_dialogs_more.rs` gained
 `test_db_prune_dialog_is_a_material_row_with_the_confirming_button_rightmost`
 (Yes is right of No, and clicking Yes moves the cursor before confirming) and
@@ -193,6 +195,14 @@ before. `show_memory_view` keeps its scroll body and gets a single filled
 `test_side_panels.rs`'s memory-view case now also clicks the Material `Close`
 and checks the view shuts. Gates: 713 tests pass, clippy and fmt clean, doc
 links ok.
+
+> Later change: the plan-approval dialog that shipped with M3 has been removed.
+> A plan awaiting review is now an inline card in the transcript of the session
+> that produced it (`panels/plan_widget.rs`: `Implement`, `Implement with a
+> swarm`, `Approve`, `Reject`), decided through app-core's single
+> `App::resolve_plan_pending` path. `PLAN_TITLE`, `APPROVE`, `REJECT`,
+> `ActiveDialog::PlanApproval`, `PlanApprovalState::cursor_approve` and
+> `InputAction::{ApprovePlan, RejectPlan, TogglePlanCursor}` are gone with it.
 
 ### M4: pickers and lists (1.5 days) - DONE
 

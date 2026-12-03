@@ -9,8 +9,11 @@ session delegates the description verbatim and waits for the plan agent to
 report back; the plan agent cannot edit files.
 
 The plan agent's output is analysis, not implementation. Implementation
-happens in your normal session after you review the plan - the help text
-notes that an approval prompt precedes any implementation step.
+happens in your normal session after you review the plan - the plan arrives as
+a **card in the transcript**, drawn directly after the message that carried it,
+with four buttons: `Implement`, `Implement with a swarm`, `Approve` and
+`Reject`. Nothing is decided until you press one, and the card never covers the
+transcript you are reading it in.
 
 ## Syntax
 
@@ -67,7 +70,23 @@ Plan with explicit scope constraints in the description:
   report streams into the message window as the plan agent completes.
 - Empty input or `help` prints the usage line:
   `Usage: /plan <task description>` (with the note that implementation
-  follows an approval prompt).
+  follows a review of the plan).
+- The plan itself arrives as an inline card in the transcript of the session
+  that produced it, anchored directly after the message that carried it, with
+  one button per decision:
+
+  | Button | What it does |
+  | --- | --- |
+  | `Implement` | Accept the plan and start implementing it at once |
+  | `Implement with a swarm` | Accept the plan and hand its execution to a swarm |
+  | `Approve` | Accept the plan and start nothing |
+  | `Reject` | Discard the plan and have the plan agent revise it |
+
+  Once decided, the card is replaced in place by a one-line record naming the
+  decision, so the transcript keeps a trace without repeating the plan text.
+  The card takes no window-scope key: a click (or `Tab` to a button and
+  `Enter`) is how it is decided, and the background session's plan never
+  blocks the window.
 - The current session remains usable after the plan returns; no mode change
   occurs.
 

@@ -1,29 +1,32 @@
-//! The confirmation dialogs: the post-loop rollback offer, plan approval,
-//! team force-cleanup, the router configuration save, the single-button
-//! notice, the `/db prune` confirmation, the destructive row-action
-//! confirmation of the Agents, Teams and Sessions panels, the Memory
-//! panel's delete confirmation, the `/memory clear` confirmation, and the
-//! full-memory view the Memory panel opens.
+//! The confirmation dialogs: the post-loop rollback offer, team force-cleanup,
+//! the router configuration save, the single-button notice, the `/db prune`
+//! confirmation, the destructive row-action confirmation of the Agents, Teams
+//! and Sessions panels, the Memory panel's delete confirmation, the
+//! `/memory clear` confirmation, and the full-memory view the Memory panel
+//! opens.
+//!
+//! A plan awaiting review is **not** one of these: it is drawn as an inline
+//! widget in the transcript of the session that produced it
+//! ([`crate::panels::plan_widget`]), so it never covers the transcript it
+//! belongs to and never takes a window-scope key.
 //!
 //! Each is a small app-core state with keys only (`input.rs`): Enter
-//! confirms and Esc cancels, the plan approval moves its Approve/Reject
-//! cursor with Left/Right (and `r` rejects), and the `/db prune` dialog moves
-//! between Yes and No with Left/Right/Tab. The TUI draws no dialog for the
-//! rollback offer and the plan approval; here each gets one, with the same
-//! keys. The keys reach the App through the router, and each button sends
-//! the key presses that make the same choice, so the App's own arm acts.
+//! confirms and Esc cancels, and the `/db prune` dialog moves between Yes and
+//! No with Left/Right/Tab. The TUI draws no dialog for the rollback offer;
+//! here it gets one, with the same keys. The keys reach the App through the
+//! router, and each button sends the key presses that make the same choice, so
+//! the App's own arm acts.
 //!
 //! The row-action, memory-clear and `/db prune` dialogs select No when they
 //! open (app-core's default), so a stray Enter performs nothing; Left, Right
 //! and Tab move between Yes and No. The memory delete confirms with Enter and
 //! cancels with Esc, as in the TUI.
 //!
-//! The rollback offer, plan approval and force-cleanup answer something the
-//! agent (or a loop) is waiting on. Each is one `Option` slot that app-core
-//! takes before it acts (`ConfirmRollback`, `ApprovePlan`,
-//! `ConfirmForceCleanup` and their cancels in `input_handler.rs`), so the
-//! answer clears it locally at once and a second Enter or click finds
-//! nothing to answer; no queue sits behind it.
+//! The rollback offer and force-cleanup answer something the agent (or a
+//! loop) is waiting on. Each is one `Option` slot that app-core takes before
+//! it acts (`ConfirmRollback`, `ConfirmForceCleanup` and their cancels in
+//! `input_handler.rs`), so the answer clears it locally at once and a second
+//! Enter or click finds nothing to answer; no queue sits behind it.
 //!
 //! Each is a Material dialog: the title is its headline, its text is
 //! `dialog_body`, and its answers are one right-aligned action row with the
@@ -55,15 +58,6 @@ pub const ROLL_BACK: &str = "Roll back";
 
 /// The button that keeps the loop's changes (Esc).
 pub const KEEP_CHANGES: &str = "Keep changes";
-
-/// Title of the plan approval dialog.
-pub const PLAN_TITLE: &str = "Approve plan?";
-
-/// The button that approves the plan.
-pub const APPROVE: &str = "Approve";
-
-/// The button that rejects the plan (`r`).
-pub const REJECT: &str = "Reject";
 
 /// Title of the force-cleanup confirmation (the TUI's heading).
 pub const FORCE_CLEANUP_TITLE: &str = "Force-cleanup Confirmation";
@@ -186,70 +180,6 @@ pub fn show_rollback(ctx: &egui::Context, app: &mut App) -> bool {
                 ui,
                 &palette,
                 "Enter rolls back to the pre-loop snapshot  Esc keeps the changes",
-            );
-        },
-    );
-    true
-}
-
-/// Draw the plan approval dialog (`App::session.plan_approval_pending`).
-///
-/// Approve sends Right first when the TUI's cursor is on Reject (Left and
-/// Right toggle it), then Enter; Reject sends `r`.
-///
-/// # Arguments
-///
-/// * `ctx` - the frame's context.
-/// * `app` - the App whose pending plan is read.
-///
-/// # Returns
-///
-/// `true` while the plan waits for approval.
-pub fn show_plan_approval(ctx: &egui::Context, app: &mut App) -> bool {
-    let Some(state) = app.session.plan_approval_pending.as_ref() else {
-        return false;
-    };
-    let approve: &[KeyInput] = if state.cursor_approve {
-        &[ENTER]
-    } else {
-        &[plain(Key::Right), ENTER]
-    };
-    let palette = crate::palette::palette_for(app, ctx);
-    let cursor = if state.cursor_approve {
-        APPROVE
-    } else {
-        REJECT
-    };
-    material_modal(
-        ctx,
-        &palette,
-        "codemason_plan_dialog",
-        PLAN_TITLE,
-        WIDTH,
-        |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("plan_text")
-                .max_height(super::body_height(ctx, 0.6, super::DIALOG_CHROME))
-                .show(ui, |ui| {
-                    ui.label(state.plan_text.as_str());
-                });
-            ui.add_space(space::LG);
-            // Approve moves app-core's cursor to itself first (Right) unless
-            // it is already there, so its own Next/Previous arm confirms.
-            action_row(
-                ui,
-                &palette,
-                &[
-                    (APPROVE, ButtonKind::Filled, approve, true),
-                    (REJECT, ButtonKind::Text, &[plain(Key::Char('r'))], true),
-                ],
-            );
-            ui.add_space(space::LG);
-            material_hint(ui, &palette, &format!("Selected: {cursor}"));
-            material_hint(
-                ui,
-                &palette,
-                "Left/Right choose  Enter confirm  r or Esc reject",
             );
         },
     );

@@ -399,14 +399,18 @@ impl PromptInput {
             // modal, or a composition's Enter would answer the question
             // mid-word (spec `userquestion` FR-023, FR-027).
             self.compose_for_field(ctx, other_focused);
-            // A focused control of an inline question widget is a widget that
-            // owns its own keys, so the router must not forward `Tab`,
-            // `Shift+Tab`, `Enter` or `Space` to the App: they move and activate
-            // that control, and forwarding them would also cycle agents and send
-            // the prompt's draft (spec `userquestion` FR-023, TC-012). Anywhere
-            // else in the widget the prompt still takes typed text, as it does
-            // from a focused button (see `types_into_prompt` above).
-            if other_focused || crate::panels::question_widget::holds_keyboard(ctx).is_some() {
+            // A focused control of an inline question or plan widget is a
+            // widget that owns its own keys, so the router must not forward
+            // `Tab`, `Shift+Tab`, `Enter` or `Space` to the App: they move and
+            // activate that control, and forwarding them would also cycle
+            // agents and send the prompt's draft (spec `userquestion` FR-023,
+            // TC-012). Anywhere else in the widget the prompt still takes typed
+            // text, as it does from a focused button (see `types_into_prompt`
+            // above).
+            if other_focused
+                || crate::panels::question_widget::holds_keyboard(ctx).is_some()
+                || crate::panels::plan_widget::holds_keyboard(ctx)
+            {
                 return Focus::Widget {
                     has_selection: focused_has_selection(ctx),
                 };

@@ -14,14 +14,21 @@
 //! interactive widget for a pending question, the second the non-interactive
 //! record that replaces it once it settles.
 //!
+//! [`TranscriptBlock::Plan`] and [`TranscriptBlock::PlanSettled`] are the same
+//! pair for a plan awaiting review (spec `agentui`): the first is the widget
+//! that offers the decision, the second the record naming the decision taken.
+//! They replace a window modal, so the plan is read where it belongs - in the
+//! transcript of the session that produced it.
+//!
 //! Every text a block carries is passed through `sanitize_terminal` first
 //! (SEC-080), as the line renderer does.
 //!
 //! Depends on `codemason-types` (messages, `sanitize_terminal`),
 //! `pulldown-cmark` (finding code blocks) and [`crate::message_lines`]
-//! (tool-call and notice lines). The question blocks read
-//! [`crate::app::QuestionRequest`] and [`crate::app::SettledQuestion`]; `app`
-//! does not depend on this module, so the reference is one-way.
+//! (tool-call and notice lines). The question and plan blocks read
+//! [`crate::app::QuestionRequest`], [`crate::app::SettledQuestion`] and
+//! [`crate::app::PlanDecision`]; `app` does not depend on this module, so the
+//! reference is one-way.
 
 use std::collections::HashMap;
 use std::hash::BuildHasher;
@@ -139,6 +146,22 @@ pub enum TranscriptBlock {
         /// question was answered is shown (FR-021).
         secret: bool,
     },
+    /// A plan awaiting review, drawn as an interactive widget inside the
+    /// transcript of the session that produced it (spec `agentui`).
+    ///
+    /// A plan is the one block the user has to act on once a turn ends, so it
+    /// lives where the plan is read rather than in a window modal that hides
+    /// the transcript it belongs to.
+    Plan {
+        /// The plan text as the plan agent wrote it.
+        text: String,
+    },
+    /// A plan that is no longer awaiting review, drawn as a non-interactive
+    /// record naming the decision taken.
+    PlanSettled {
+        /// The decision the reader took.
+        decision: crate::app::PlanDecision,
+    },
 }
 
 impl TranscriptBlock {
@@ -189,6 +212,10 @@ impl TranscriptBlock {
                     response.as_str()
                 };
                 format!("{question}\nAnswer: {answer}\n{}", outcome.label())
+            }
+            Self::Plan { text } => text.clone(),
+            Self::PlanSettled { decision } => {
+                format!("Plan decided: {}", decision.label())
             }
         }
     }
@@ -247,6 +274,38 @@ impl TranscriptBlock {
             outcome: record.outcome,
             secret: record.secret,
         }
+    }
+
+    /// The pending-plan block for a plan awaiting review, for a frontend to
+    /// draw as an interactive widget (spec `agentui`).
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - the plan text the plan agent wrote.
+    ///
+    /// # Returns
+    ///
+    /// A [`TranscriptBlock::Plan`] snapshot of it, sanitised like every other
+    /// block's text (SEC-080).
+    #[must_use]
+    pub fn plan(text: &str) -> Self {
+        Self::Plan {
+            text: sanitize_terminal(text).into_owned(),
+        }
+    }
+
+    /// The settled-record block for a plan whose review has finished.
+    ///
+    /// # Arguments
+    ///
+    /// * `decision` - the decision the reader took.
+    ///
+    /// # Returns
+    ///
+    /// A [`TranscriptBlock::PlanSettled`] naming it.
+    #[must_use]
+    pub fn plan_settled(decision: crate::app::PlanDecision) -> Self {
+        Self::PlanSettled { decision }
     }
 }
 

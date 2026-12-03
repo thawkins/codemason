@@ -208,7 +208,16 @@ per-project state lives in `.codemason/`. Start with
   (askpass) question, a countdown naming the default a timed question will
   answer with, and a settled card recording the answer once it is no longer
   pending - so a background session's question never blocks the window and
-  never appears on another session's transcript (spec `userquestion`), native
+  never appears on another session's transcript (spec `userquestion`), a plan
+  awaiting review drawn as an inline card in the transcript of the session that
+  produced it - anchored directly after the message that carried the plan, its
+  body drawn through the transcript's own Markdown renderer, with one Material
+  button per decision (`Implement` filled and rightmost, `Implement with a
+  swarm` tonal, `Approve` outlined, `Reject` text) and a one-line record naming
+  the decision once it is taken, so the plan is read where it was written
+  without a modal covering the transcript, a background session's plan never
+  blocks the window, and `Tab`/`Enter` reach the card's own buttons without
+  also cycling agents or sending the prompt's draft, native
   file dialogs for attaching images and opening projects (an image staged for
   the next message shows as a removable thumbnail above the editor, its close
   mark drops just that image and leaves the file on disk, and double-clicking

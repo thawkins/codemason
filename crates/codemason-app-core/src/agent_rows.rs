@@ -1494,14 +1494,19 @@ fn pending_for(app: &App, id: &str) -> bool {
     let in_view = |view: &SessionView| {
         view.permission_queue.iter().any(|r| r.session_id == id)
             || view.questions.iter().any(|q| q.request.session_id == id)
+            // A plan awaiting review is answered in the transcript of the
+            // session that produced it, so that session is the one blocked on
+            // the user - focused or parked in the background.
+            || (view.plan_approval_pending.is_some() && view.session_id.as_deref() == Some(id))
     };
     in_view(&app.session) || app.background.iter().any(in_view)
 }
 
 /// Whether the agent of `row` is waiting on the user right now: its session
-/// has a permission request or a question pending. The Sessions pane marks
-/// such a row with an exclamation mark beside its activity indicator, so a
-/// session blocked on the user is told apart from one that is simply idle.
+/// has a permission request, a question or a plan awaiting review. The
+/// Sessions pane marks such a row with an exclamation mark beside its activity
+/// indicator, so a session blocked on the user is told apart from one that is
+/// simply idle.
 ///
 /// # Arguments
 ///
