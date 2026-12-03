@@ -523,3 +523,35 @@ fn test_autofix_panel_helpers_are_reachable_from_the_app_module() {
     app.autofix_panel = autofix_view(Vec::new(), None, now(), |_, _| 0);
     assert_eq!(app.autofix_panel.text_lines()[0], "Watcher never started");
 }
+
+#[test]
+fn test_autofix_panel_and_status_tool_agree_on_what_watched_means() {
+    // The panel and the `autofix_status` tool both report "watched". They used
+    // to carry a copy of the predicate each, so a change to one left a request
+    // listed in the panel and missing from the tool (or the reverse). Both now
+    // ask `AutofixBinding::is_watched`, and this pins the four conditions that
+    // definition is made of.
+    let open_on = binding(3, RemoteKind::GitHub);
+    assert!(is_watched(&open_on), "on, open and live is polled");
+    assert!(open_on.is_watched(), "the shared definition agrees");
+
+    assert!(
+        !is_watched(&paused(open_on.clone())),
+        "a paused request is not polled"
+    );
+
+    let mut off = open_on.clone();
+    off.state.enabled = false;
+    assert!(!is_watched(&off), "Auto-fix off is not polled");
+
+    let mut merged = open_on.clone();
+    merged.request.state = "merged".to_string();
+    assert!(
+        !is_watched(&merged),
+        "a merged request is not polled: nothing is left to watch"
+    );
+
+    let mut archived = open_on.clone();
+    archived.archived = true;
+    assert!(!is_watched(&archived), "an archived session is not polled");
+}

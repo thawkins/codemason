@@ -10,6 +10,7 @@ use codemason_agent::event::EventBus;
 use codemason_agent::session::permissions::{
     is_hardwired_auto_approved_tool, is_write_capable_permission_category,
 };
+use codemason_agent::tool::autofix_status::render;
 use codemason_agent::tool::{ToolContext, create_default_registry};
 use codemason_storage::{SessionRequest, Storage};
 use serde_json::{Value, json};
@@ -194,4 +195,35 @@ async fn test_autofix_status_tool_records_poll_problems() {
         "{problems:?}"
     );
     assert!(text.contains("problem: PR #7"), "{text}");
+}
+
+#[test]
+fn test_autofix_status_tool_renders_an_unreadable_attempt_as_unknown() {
+    // `request_json` answers `null` for an attempt count it could not read, so
+    // it never claims "nothing tried yet" on a guess. That must survive the
+    // rendering: printed as `0`, the only text the model sees would say the
+    // opposite of what the report actually knows.
+    let report = json!({
+        "all": true,
+        "watcher": { "state": "running", "pid": 1, "last_poll_at": "2020-01-01T00:00:00+00:00",
+                     "poll_secs": 60, "max_attempts": 3, "watched_last_poll": 1,
+                     "triggered_last_poll": 0, "problems": [] },
+        "config": { "max_attempts": 3, "default_on": true, "poll_secs": 60 },
+        "requests": [{
+            "session_id": "s", "session_title": "S", "label": "PR #7", "forge": "github",
+            "host": "github.com", "repo": "acme/app", "number": 7, "title": "Fix",
+            "url": "https://github.com/acme/app/pull/7", "branch": "fix", "state": "open",
+            "autofix": "on", "automerge": false, "watched": true, "archived": false,
+            "project_id": "p", "project_name": "app",
+            "head_sha": "abcdef0123456789", "last_polled_at": null, "last_trigger": null,
+            // `ci` could be read, `conflict` could not, `review` was never tried.
+            "attempts": { "ci": 1, "conflict": null, "review": 0 }
+        }]
+    });
+
+    let text = render(&report);
+    assert!(
+        text.contains("1/?/0 at abcdef0123"),
+        "the unreadable count is `?`, not `0`: {text}"
+    );
 }

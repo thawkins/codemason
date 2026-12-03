@@ -3415,6 +3415,51 @@ impl Storage {
         Ok(true)
     }
 
+    /// Withdraws the Auto-merge claim for `head_sha` if the merge never
+    /// happened, so the commit can be merged once the session is armed again.
+    ///
+    /// [`Storage::record_autofix_ready_notice`] claims one merge attempt per
+    /// head commit under the [`MERGE_ITEM`] id. A claim is only correct to keep
+    /// when the forge was actually asked: a merge cancelled before the call
+    /// (Auto-merge or Auto-fix turned off, a pause, a rebind, while the poll
+    /// ran) leaves the commit unmerged but claimed, and no later poll could
+    /// ever merge it. Releasing the claim is therefore the other half of the
+    /// cancel path.
+    ///
+    /// Only the claim is removed: the ready notice's own row (`ready` kind)
+    /// is a separate id and stays, so a re-armed merge does not re-publish it.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the bound session.
+    /// * `head_sha` - the head commit whose claim to withdraw.
+    /// * `kind` - the notice kind the claim was recorded under
+    ///   ([`crate::`]-side `READY_KIND` in the agent crate).
+    /// * `item` - the claim's item id.
+    ///
+    /// # Returns
+    ///
+    /// Whether a claim was removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the delete fails.
+    pub fn release_autofix_claim(
+        &self,
+        session_id: &str,
+        head_sha: &str,
+        kind: &str,
+        item: &str,
+    ) -> Result<bool> {
+        let conn = lock_conn!(self)?;
+        let removed = conn.execute(
+            "DELETE FROM autofix_events \
+             WHERE session_id = ?1 AND head_sha = ?2 AND kind = ?3 AND item_id = ?4",
+            params![session_id, head_sha, kind, item],
+        )?;
+        Ok(removed > 0)
+    }
+
     /// The top-level session of `session_id`: follows `parent_id` up from a
     /// sub-agent, teammate or skill session. Returns `session_id` itself
     /// when it has no parent or is not stored.
@@ -7795,6 +7840,20 @@ pub struct AutofixBinding {
     pub project_id: String,
     /// The bound session's project name; empty when the project is gone.
     pub project_name: String,
+}
+
+impl AutofixBinding {
+    /// Whether the watcher polls this binding: Auto-fix on, not paused, the
+    /// request open when last seen, and the session not archived.
+    ///
+    /// This is the single definition of "watched" for every surface that
+    /// reports it - the Auto-fix panel and the `autofix_status` tool both ask
+    /// here, so the panel's list and the tool's answer cannot drift apart and
+    /// leave a request shown in one and missing from the other.
+    #[must_use]
+    pub fn is_watched(&self) -> bool {
+        self.state.enabled && !self.state.paused && self.request.state == "open" && !self.archived
+    }
 }
 
 /// Auto-fix state of a bound session (spec SESSIONMENU FR-16, FR-19).

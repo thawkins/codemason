@@ -180,6 +180,39 @@ async fn ahead_of(dir: &Path, reference: &str) -> Result<Option<u64>> {
     )
 }
 
+/// Whether the working tree has changes that a commit would pick up (staged,
+/// unstaged or untracked). `None` when git cannot be asked: the caller reports
+/// that as unknown rather than as a clean tree.
+async fn has_uncommitted_changes(dir: &Path) -> Result<Option<bool>> {
+    Ok(git(dir, &["status", "--porcelain"])
+        .await?
+        .map(|out| !out.is_empty()))
+}
+
+/// `title` as a GitLab draft title: prefixed with `Draft:` unless it already
+/// carries a draft marker.
+///
+/// GitLab reads both `Draft:` and the older `WIP:` prefix, in any case, and
+/// treats a title that already has one as a draft, so adding a second prefix
+/// only spoils the title.
+#[must_use]
+pub fn mark_gitlab_draft(title: &str) -> String {
+    let head = title.trim_start();
+    let first = head
+        .split(|c: char| c == ':' || c.is_whitespace())
+        .next()
+        .unwrap_or_default();
+    // The marker form only (`Draft:`, `draft:`, `WIP:`): `Drafting the plan`
+    // is ordinary prose and is prefixed.
+    let already_marked = (first.eq_ignore_ascii_case("draft") || first.eq_ignore_ascii_case("wip"))
+        && head[first.len()..].starts_with(':');
+    if already_marked {
+        title.to_string()
+    } else {
+        format!("Draft: {title}")
+    }
+}
+
 /// The base branch for `branch`: see [`pick_base`].
 ///
 /// Weighs the [`MAX_BASE_CANDIDATES`] remote branches with the newest
@@ -234,6 +267,10 @@ pub enum AddOutcome {
         base: String,
         /// Whether the branch was pushed first.
         pushed: bool,
+        /// Whether the working tree had changes that were not committed and
+        /// so are not in the request (`None` when that could not be read).
+        /// Reported, never committed: staging the user's work is their call.
+        dirty: Option<bool>,
     },
     /// The branch already had one open request; it was bound (after
     /// pushing when `pushed`).
@@ -242,6 +279,9 @@ pub enum AddOutcome {
         info: RequestInfo,
         /// Whether follow-up commits were pushed to it first.
         pushed: bool,
+        /// Whether the working tree had changes that are not in the request
+        /// (`None` when that could not be read).
+        dirty: Option<bool>,
     },
 }
 
@@ -286,6 +326,7 @@ pub async fn add_request(
             AddOutcome::Existing {
                 info: one.clone(),
                 pushed,
+                dirty: has_uncommitted_changes(dir).await?,
             }
         }
         [] => open_new(dir, input, remote, source, &branch).await?,
@@ -333,6 +374,16 @@ async fn open_new(
     if base == branch {
         bail!("`{branch}` cannot be merged into itself; pass a different 'base'");
     }
+    // The remote's default branch is the branch requests merge *into*; a
+    // request from it would merge the trunk into some other branch and, once
+    // Auto-fix is on, wake this session over the whole repository's CI. An
+    // explicit `base` does not make that right, so this is refused outright.
+    if remote.default_branch.as_deref() == Some(branch) {
+        bail!(
+            "`{branch}` is the remote's default branch; create a branch for the change first \
+             (git switch -c <name>) and run autofix_add on it"
+        );
+    }
     // Fully qualified: a local branch named `origin/<base>` would otherwise
     // be the one `origin/<base>` resolves to.
     let base_ref = format!("{remote_name}/{base}");
@@ -341,7 +392,8 @@ async fn open_new(
     }
 
     let pushed = push_branch(dir, remote_name, branch).await?;
-
+    // Read after the push, so it describes what the request does not contain.
+    let dirty = has_uncommitted_changes(dir).await?;
     let title = match input["title"]
         .as_str()
         .map(str::trim)
@@ -384,8 +436,11 @@ async fn open_new(
             RequestInfo::from_github(&created)
         }
         RequestSource::GitLab(client) => {
+            // GitLab marks a draft with the title prefix; a title the user
+            // already wrote as `Draft:` (or `WIP:`) must not be prefixed a
+            // second time, which would render as "Draft: Draft: ...".
             let title = if draft {
-                format!("Draft: {title}")
+                mark_gitlab_draft(&title)
             } else {
                 title
             };
@@ -410,7 +465,12 @@ async fn open_new(
             remote.kind.noun().long
         )
     })?;
-    Ok(AddOutcome::Opened { info, base, pushed })
+    Ok(AddOutcome::Opened {
+        info,
+        base,
+        pushed,
+        dirty,
+    })
 }
 
 /// The `origin` remote of `dir`, recognising the configured GitHub
@@ -446,9 +506,12 @@ impl Tool for AutofixAddTool {
          session and turn Auto-fix on, so the session is woken when CI fails, the branch \
          conflicts or a reviewer comments. The base branch is the remote branch the current \
          commit diverged from most recently (else the default branch), judged from the \
-         remote branches as last fetched; pass 'base' to choose it. The branch is pushed first when needed (never forced). If the branch already \
-         has an open PR/MR, that one is bound instead. Optional: 'base', 'title' (default: \
-         last commit subject), 'body' (default: commit list), 'draft' (boolean)."
+         remote branches as last fetched; pass 'base' to choose it. Only committed work is \
+         in the request: uncommitted changes stay local and the report says so. Refused on \
+         the remote's default branch. The branch is pushed first when needed (never forced). \
+         If the branch already has an open PR/MR, that one is bound instead. Optional: 'base', \
+         'title' (default: last commit subject), 'body' (default: commit list), 'draft' \
+         (boolean)."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -481,6 +544,7 @@ impl Tool for AutofixAddTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
+        super::param_schema::validate_tool_input(&self.parameters_schema(), &input)?;
         let storage = ctx
             .storage
             .as_ref()
@@ -501,11 +565,25 @@ impl Tool for AutofixAddTool {
 }
 
 /// The tool output for `outcome`.
-fn report(kind: RemoteKind, outcome: &AddOutcome) -> ToolOutput {
+///
+/// Public so the report text can be pinned by a test: the lines about a push
+/// and about uncommitted changes are the only place the caller learns what did
+/// *not* reach the request (see `tests/test_autofix_add_tool.rs`).
+#[must_use]
+pub fn report(kind: RemoteKind, outcome: &AddOutcome) -> ToolOutput {
     let noun = kind.noun();
-    let (info, verb, base, pushed) = match outcome {
-        AddOutcome::Opened { info, base, pushed } => (info, "Opened", Some(base), *pushed),
-        AddOutcome::Existing { info, pushed } => (info, "Found open", None, *pushed),
+    let (info, verb, base, pushed, dirty) = match outcome {
+        AddOutcome::Opened {
+            info,
+            base,
+            pushed,
+            dirty,
+        } => (info, "Opened", Some(base), *pushed, *dirty),
+        AddOutcome::Existing {
+            info,
+            pushed,
+            dirty,
+        } => (info, "Found open", None, *pushed, *dirty),
     };
     let label = format!("{} {}{}", noun.short, noun.sigil, info.number);
     let into = base.map(|b| format!(" into `{b}`")).unwrap_or_default();
@@ -514,11 +592,26 @@ fn report(kind: RemoteKind, outcome: &AddOutcome) -> ToolOutput {
     } else {
         ""
     };
+    // The request contains the branch's commits and nothing else, so an
+    // uncommitted change is silently absent from it. Say so: the agent (or the
+    // person reading the report) otherwise believes the fix is in the request.
+    // An unread working tree says that instead of claiming the tree is clean.
+    let dirty_note = match dirty {
+        Some(true) => {
+            " The working tree has uncommitted changes, which are NOT in the request: commit \
+             them, then run autofix_add again to push."
+        }
+        Some(false) => "",
+        None => {
+            " Could not read whether the working tree has uncommitted changes, so anything not \
+             committed may be missing from the request."
+        }
+    };
     ToolOutput {
         content: format!(
             "{verb} {label} \"{}\": `{}`{into}. {}\n\nBound to this session with Auto-fix \
              on: the session is woken when CI fails, the branch conflicts or a reviewer \
-             comments.{push_note}",
+             comments.{push_note}{dirty_note}",
             info.title, info.source_branch, info.web_url
         ),
         metadata: Some(json!({
@@ -530,6 +623,7 @@ fn report(kind: RemoteKind, outcome: &AddOutcome) -> ToolOutput {
             "branch": info.source_branch,
             "base": base,
             "pushed": pushed,
+            "uncommitted_changes": dirty,
             "autofix": "on",
         })),
     }

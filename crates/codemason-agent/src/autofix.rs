@@ -302,17 +302,20 @@ fn push_kind(
 }
 
 /// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages.
-/// `path` already has a query string; `key` names the array inside an
-/// object response (`check_runs`, `statuses`), `None` for a bare array.
+/// `path` may already carry a query (`?filter=latest`); the separator is
+/// chosen here, so a caller cannot build `.../check-suites?&per_page=100`.
+/// `key` names the array inside an object response (`check_runs`,
+/// `statuses`), `None` for a bare array.
 async fn github_list(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     path: &str,
     key: Option<&str>,
 ) -> Result<Vec<Value>, FetchError> {
+    let separator = if path.contains('?') { '&' } else { '?' };
     let mut all = Vec::new();
     for page in 1..=MAX_PAGES {
         let body = client
-            .get(&format!("{path}&per_page={PER_PAGE}&page={page}"))
+            .get(&format!("{path}{separator}per_page={PER_PAGE}&page={page}"))
             .await
             .map_err(|e| api_error(&e))?;
         let items = match key {
@@ -673,7 +676,7 @@ async fn github_snapshot(
     // there is no log to fetch.
     let suites = github_list(
         client,
-        &format!("/repos/{repo}/commits/{head_sha}/check-suites?"),
+        &format!("/repos/{repo}/commits/{head_sha}/check-suites"),
         Some("check_suites"),
     )
     .await?;
@@ -701,7 +704,7 @@ async fn github_snapshot(
     }
     let statuses = github_list(
         client,
-        &format!("/repos/{repo}/commits/{head_sha}/statuses?"),
+        &format!("/repos/{repo}/commits/{head_sha}/statuses"),
         None,
     )
     .await?;
@@ -802,7 +805,7 @@ async fn github_snapshot(
     // comments in it. `threads.unresolved` is read separately below.
     let reviews = github_list(
         client,
-        &format!("/repos/{repo}/pulls/{number}/reviews?"),
+        &format!("/repos/{repo}/pulls/{number}/reviews"),
         None,
     )
     .await?;
@@ -855,7 +858,7 @@ async fn github_snapshot(
     // review-thread state and are where a plain "please also do X" lands.
     let conversation = github_list(
         client,
-        &format!("/repos/{repo}/issues/{number}/comments?"),
+        &format!("/repos/{repo}/issues/{number}/comments"),
         None,
     )
     .await?;
@@ -1547,6 +1550,30 @@ impl AutofixWatcher {
         let outcome = merge_request(source, remote, binding.number, snap, &armed).await;
         let (kind, summary) = match outcome {
             Ok(MergeOutcome::Cancelled) => {
+                // The claim bought an attempt the forge never saw. Keeping it
+                // would retire this commit for good: a later poll re-arming
+                // Auto-merge (or simply the next tick after the user turns it
+                // back on) claims nothing and never merges, so the request
+                // reports "ready to merge" for ever. Withdraw it instead.
+                match self.storage.release_autofix_claim(
+                    session_id,
+                    &snap.head_sha,
+                    READY_KIND,
+                    MERGE_ITEM,
+                ) {
+                    Ok(true) => {
+                        tracing::info!(
+                            session_id,
+                            "autofix: withdrew the claim of a cancelled auto-merge"
+                        );
+                    }
+                    Ok(false) => {}
+                    Err(e) => tracing::warn!(
+                        error = %e,
+                        session_id,
+                        "autofix: could not withdraw the cancelled merge claim"
+                    ),
+                }
                 tracing::info!(session_id, "autofix: auto-merge cancelled before merging");
                 return None;
             }

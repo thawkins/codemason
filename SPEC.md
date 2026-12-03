@@ -641,8 +641,8 @@ has a JSON schema, a permission category, and an async `execute` method.
 | `os_info` | Report read-only host OS/hardware introspection (OS identity and distro, CPU, GPU adapters and graphics-API versions, physical hardware, memory, uptime, process environment); also `/osinfo show` |
 | `tool_info` | Return a JSON-encoded dump of the tool registry (name, description, parameters schema, permission category, source, hidden state) |
 | `commands_info` | Return a JSON-encoded catalog of every slash command (trigger, description, subcommands, flags) including plugin-contributed commands |
-| `autofix_add` | Open a pull/merge request on `origin` that merges the current branch into the branch it was derived from, bind it to the session and turn Auto-fix on. The base is the remote branch with the fewest commits missing from `HEAD` (ties prefer the default branch; falls back to it), unless `base` is given. The branch is always pushed with a plain (never forced) `git push --set-upstream` before the request is opened or reused, so the live remote decides what is sent (a branch deleted there is recreated; follow-up commits reach an existing request); an existing open request for the branch is bound instead of opening a duplicate. Optional `title` (default: last commit subject), `body` (default: commit list), `draft`. Category `git:write` |
-| `autofix_status` | Report the pull/merge requests Auto-fix watches (repo, number, title, URL, branch, state, on/off/paused, last poll, last trigger, attempt counts; `all: true` lists every binding) and the watcher state (`running`, `stopped` or `never_started`, from the heartbeat the watcher stores under the `autofix.watcher` setting after every poll: pid, last poll, interval, attempt cap, problems). Read-only, category `system`, auto-approved |
+| `autofix_add` | Open a pull/merge request on `origin` that merges the current branch into the branch it was derived from, bind it to the session and turn Auto-fix on. The base is the remote branch with the fewest commits missing from `HEAD` (ties prefer the default branch; falls back to it), unless `base` is given. The branch is always pushed with a plain (never forced) `git push --set-upstream` before the request is opened or reused, so the live remote decides what is sent (a branch deleted there is recreated; follow-up commits reach an existing request); an existing open request for the branch is bound instead of opening a duplicate. Only committed work reaches the request, so a dirty working tree is reported (`uncommitted_changes` in the metadata plus a line saying the changes are not in the request), and an unreadable working tree is `null` there rather than reading as clean. The remote's default branch is refused before anything is pushed (a request from the trunk merges the trunk into another branch and, with Auto-fix on, watches the whole repository's CI); an explicit `base` does not make it right. A GitLab `draft` title already carrying `Draft:` or `WIP:` in any case (as a marker, so `Drafting the plan` is not one) is not prefixed again. Optional `title` (default: last commit subject), `body` (default: commit list), `draft`; the parameter set is closed, so an undeclared key fails and is named. Category `git:write` |
+| `autofix_status` | Report the pull/merge requests Auto-fix watches (repo, number, title, URL, branch, state, on/off/paused, project id and name, last poll, last trigger, attempt counts; `all: true` lists every binding) and the watcher state (`running`, `stopped` or `never_started`, from the heartbeat the watcher stores under the `autofix.watcher` setting after every poll: pid, last poll, interval, attempt cap, problems). An attempt count that cannot be read is `null` in the metadata and `?` in the report, never `0`. Watched-ness comes from `AutofixBinding::is_watched`, the single definition the panel and the tool share. The parameter set is closed. Read-only, category `system`, auto-approved |
 
 ### 3.2.1 Tool System Categories Summary
 
@@ -2864,7 +2864,11 @@ request's state and head commit and:
   token's user cannot be read (a GitHub App installation token cannot call
   `/user`), review comments are skipped and CI and conflicts still fire.
 
-Every list endpoint is read page by page (up to 10 pages of 100). A poll's
+Every list endpoint is read page by page (up to 10 pages of 100), and
+`github_list` picks its own query separator, so a path that already carries a
+query (`?filter=latest`) is extended with `&` and one without gets `?` - the
+call sites no longer supply a trailing separator and cannot build
+`...?&per_page=100`. A poll's
 result and its wake-ups are stored only while the session is still bound
 to the same request with Auto-fix on, checked in the same write, so
 rebinding or `/autofix off` during a poll wins.
@@ -2937,7 +2941,12 @@ already published, so Auto-merge turned on after a commit was announced ready
 still merges it. `Storage::automerge_armed` (same request, Auto-fix on, not
 paused, Auto-merge on) is checked again immediately before the forge's merge
 call, so turning either off, a pause or a rebind during the poll cancels the
-merge silently. The result is a prompt-less `merged` or `automerge_failed`
+merge silently - and withdraws the claim it bought
+(`Storage::release_autofix_claim`), because keeping it would retire that commit
+for good: a later poll would claim nothing and never merge while the request
+still reported "ready to merge". The ready notice itself is left in place, so a
+re-armed merge does not publish it again. The result is a prompt-less `merged`
+or `automerge_failed`
 notice; a refused merge carries the forge's redacted reason and is not retried
 on later polls of the same commit. Turning Auto-merge on also turns
 Auto-fix on (only a watched binding gets a ready verdict) and wakes the
@@ -2969,8 +2978,11 @@ Re-binding the request already bound keeps the history. Each kind with new
 items
 publishes `Event::AutofixTrigger { session_id, kind, summary, prompt }`. The
 GUI sends the prompt to the session as a user message, or queues it when
-the session is busy; a session that is not open is opened in the
-background. A background session is marked unread and the
+the session is busy; the queue obeys the same capacity as a typed submission
+(`inputqueue` FR-004/FR-015), so an unresponsive session does not collect
+wake-ups without bound, and a wake-up dropped for want of room is named in
+the Auto-fix status line rather than discarded silently. A session that is not
+open is opened in the background. A background session is marked unread and the
 `on_notification` hook runs with `CODEMASON_NOTIFICATION_KIND=autofix`. The
 prompt names the request, branch, commit and details, and tells the agent
 never to merge or force-push, and to resolve the review threads it has
@@ -2980,7 +2992,11 @@ After `vcs.autofix.max_attempts` (default 3) wake-ups of one kind at one
 head commit, the next one pauses Auto-fix instead (amber dot on the sidebar row) until
 `/autofix on`, which restarts the attempt count; items already acted on
 are still not reported again. A merged or closed request is reported once and no longer
-polled; the binding stays so `Open PR/MR` still works. The status bar shows
+polled; the binding stays so `Open PR/MR` still works. A state the parse does
+not recognise is **closed**, on both forges (`from_github` and `from_gitlab`
+read only the states each forge sends: `open`; `opened`/`locked`, `merged`,
+`closed`), so an unreadable field or a state a newer forge introduces never
+keeps a finished request in the poll set. The status bar shows
 the focused session's latest Auto-fix summary, e.g. `PR #67 auto-fix: CI
 failed (attempt 2/3)`; `/autofix status` shows the binding, on/off/paused,
 last poll, last trigger and attempt counts. `Pinned` stays listed while the
