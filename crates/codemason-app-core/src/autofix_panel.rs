@@ -100,10 +100,7 @@ impl AutofixMode {
 /// `true` when the next poll will look at this request.
 #[must_use]
 pub fn is_watched(binding: &AutofixBinding) -> bool {
-    binding.state.enabled
-        && !binding.state.paused
-        && binding.request.state == "open"
-        && !binding.archived
+    binding.is_watched()
 }
 
 /// `PR #12` / `MR !5`, named as the request's forge spells it.

@@ -31,13 +31,10 @@ fn label(binding: &AutofixBinding) -> String {
     format!("{short} {sigil}{}", binding.request.number)
 }
 
-/// Whether the watcher polls this binding: Auto-fix on, not paused, the
-/// request open when last seen, the session not archived.
+/// Whether the watcher polls this binding (see
+/// [`AutofixBinding::is_watched`], the one definition every surface asks).
 fn is_watched(binding: &AutofixBinding) -> bool {
-    binding.state.enabled
-        && !binding.state.paused
-        && binding.request.state == "open"
-        && !binding.archived
+    binding.is_watched()
 }
 
 /// `on`, `off` or `paused`.
@@ -86,6 +83,8 @@ fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
         "automerge": binding.state.automerge,
         "watched": is_watched(binding),
         "archived": binding.archived,
+        "project_id": binding.project_id,
+        "project_name": binding.project_name,
         "head_sha": binding.state.head_sha,
         "last_polled_at": binding.state.last_polled_at,
         "last_trigger": binding.state.last_trigger,
@@ -121,7 +120,12 @@ fn watcher_json(beat: Option<&WatcherHeartbeat>) -> Value {
 
 /// The markdown report. It carries every field the tool advertises: only
 /// this text reaches the model, not the metadata.
-fn render(report: &Value) -> String {
+///
+/// Public so the rendering can be tested against a hand-made report - including
+/// the case the database rarely produces for real, an attempt count that could
+/// not be read (see `tests/test_autofix_status_tool.rs`).
+#[must_use]
+pub fn render(report: &Value) -> String {
     let watcher = &report["watcher"];
     let config = &report["config"];
     let mut out = String::from("## Auto-fix status\n\n");
@@ -177,12 +181,20 @@ fn render(report: &Value) -> String {
             _ => r["session_id"].as_str().unwrap_or_default().to_string(),
         };
         let attempts = &r["attempts"];
+        // An unreadable count is `null` in the metadata (`request_json`), and
+        // it stays unknown here: printing it as `0` would make the one claim
+        // that function refuses to make ("nothing tried yet"), and this text
+        // is the only part of the report the model reads.
+        let count = |kind: &str| match attempts[kind].as_u64() {
+            Some(n) => n.to_string(),
+            None => "?".to_string(),
+        };
         let attempts = match r["head_sha"].as_str() {
             Some(sha) => format!(
                 "{}/{}/{} at {}",
-                attempts["ci"].as_u64().unwrap_or(0),
-                attempts["conflict"].as_u64().unwrap_or(0),
-                attempts["review"].as_u64().unwrap_or(0),
+                count("ci"),
+                count("conflict"),
+                count("review"),
                 sha.chars().take(10).collect::<String>()
             ),
             None => "-".to_string(),
@@ -244,6 +256,7 @@ impl Tool for AutofixStatusTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
+        super::param_schema::validate_tool_input(&self.parameters_schema(), &input)?;
         let storage = ctx
             .storage
             .as_ref()

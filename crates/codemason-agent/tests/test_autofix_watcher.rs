@@ -1941,7 +1941,8 @@ async fn test_autofix_watcher_automerge_turned_off_mid_merge_is_cancelled() {
     assert!(storage.set_session_automerge("s", true).expect("on"));
     let watcher = Arc::new(github_watcher(&storage, &server));
     GithubPoll::default().mount(&server).await;
-    github_merge_endpoints(&server, 200, 0).await;
+    // One merge in total: none in the cancelled tick, one after re-arming.
+    github_merge_endpoints(&server, 200, 1).await;
     Mock::given(method("GET"))
         .and(path("/repos/acme/app"))
         .respond_with(
@@ -1958,6 +1959,18 @@ async fn test_autofix_watcher_automerge_turned_off_mid_merge_is_cancelled() {
     assert!(storage.set_session_automerge("s", false).expect("off"));
     let events = tick.await.expect("tick");
     assert_eq!(kinds(&events), ["ready"], "no merge, and no failure notice");
+
+    // The cancelled attempt did not happen at the forge, so it must not have
+    // burnt this commit's one attempt: turning Auto-merge back on merges it.
+    // (The claim is made before the settings read, so keeping it here would
+    // retire the commit for good and this request would report "ready to
+    // merge" for ever.)
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["merged"],
+        "a cancelled merge does not spend the commit's attempt"
+    );
 }
 
 #[tokio::test]

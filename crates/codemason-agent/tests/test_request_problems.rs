@@ -9,7 +9,7 @@
 //! `detailed_merge_status` on GitLab, and failed CI from a merge request's
 //! head pipeline.
 
-use codemason_agent::project::requests::RequestInfo;
+use codemason_agent::project::requests::{RequestInfo, RequestState};
 use serde_json::json;
 
 /// The problems GitHub reports for pull request object `pull`.
@@ -152,6 +152,49 @@ fn test_gitlab_merge_request_with_both_problems_names_both() {
     let problem = gitlab_problem(mr);
     assert!(problem.conflict && problem.ci_failed);
     assert_eq!(problem.labels(), ["CI failed", "merge conflict"]);
+}
+
+#[test]
+fn test_an_unreadable_request_state_is_not_open() {
+    // A state neither parse recognises must not read as open: an open request
+    // is what the Auto-fix watcher keeps polling and what a session row counts,
+    // so defaulting to open would keep a finished request alive for ever.
+    // GitHub checks `state == "open"` (fail closed); GitLab must agree.
+    let github = RequestInfo::from_github(&github_pull(json!({"state": "mystery"})))
+        .expect("a pull request");
+    assert_eq!(
+        github.state,
+        RequestState::Closed,
+        "GitHub: unknown is closed"
+    );
+
+    let gitlab =
+        RequestInfo::from_gitlab(&gitlab_mr(json!({"state": "mystery"}))).expect("a merge request");
+    assert_eq!(
+        gitlab.state,
+        RequestState::Closed,
+        "GitLab: unknown is closed"
+    );
+
+    // The states each forge does send still parse.
+    for (state, expected) in [
+        ("open", RequestState::Open),
+        ("closed", RequestState::Closed),
+    ] {
+        let pull = RequestInfo::from_github(&github_pull(json!({"state": state})))
+            .expect("a pull request");
+        assert_eq!(pull.state, expected, "GitHub {state}");
+    }
+    for (state, expected) in [
+        ("opened", RequestState::Open),
+        ("locked", RequestState::Open),
+        ("closed", RequestState::Closed),
+        ("merged", RequestState::Merged),
+    ] {
+        let mr =
+            RequestInfo::from_gitlab(&gitlab_mr(json!({"state": state}))).expect("a merge request");
+        assert_eq!(mr.state, expected, "GitLab {state}");
+    }
 }
 
 #[test]

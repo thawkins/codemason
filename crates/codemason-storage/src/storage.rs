@@ -1133,6 +1133,20 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
              PRIMARY KEY (session_id, head_sha, kind, item_id)
          );",
     )?;
+    // Which claim wrote a row, when it was a claim that must be withdrawn
+    // again if the attempt never reached the forge (see
+    // `Storage::claim_autofix_merge`). NULL for every other row: a wake-up or a
+    // ready notice is not withdrawable.
+    let has_claim_token: bool = tx
+        .prepare_cached(
+            "SELECT COUNT(*) FROM pragma_table_info('autofix_events') WHERE name='claim_token'",
+        )?
+        .query_row([], |r| r.get::<_, i64>(0))
+        .unwrap_or(0)
+        > 0;
+    if !has_claim_token {
+        tx.execute_batch("ALTER TABLE autofix_events ADD COLUMN claim_token TEXT;")?;
+    }
     // Every pull/merge request ever bound to a session (created by a
     // tool or bound by the user), so the sidebar can count and list them
     // after the session is rebound. Seeded from the current bindings.
@@ -3423,6 +3437,138 @@ impl Storage {
         )?;
         tx.commit()?;
         Ok(true)
+    }
+
+    /// Claims this poll's one Auto-merge attempt at `head_sha` and returns the
+    /// claim, or `None` when it may not merge.
+    ///
+    /// This is [`Storage::record_autofix_ready_notice`] with a token recorded
+    /// on the row, so a cancel can withdraw *this* claim and no one else's.
+    /// `None` means what that call's `false` means - another process recorded
+    /// the claim first, the session was woken about this commit, or the binding
+    /// changed (or was paused) - plus the forge not being asked yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a write fails; then nothing is recorded.
+    pub fn claim_autofix_merge(
+        &self,
+        binding: &SessionRequest,
+        head_sha: &str,
+        kind: &str,
+        item: &str,
+        summary: &str,
+    ) -> Result<Option<AutofixClaim>> {
+        let session_id = binding.session_id.as_str();
+        let mut conn = lock_conn!(self)?;
+        // IMMEDIATE for the reason `record_autofix_ready_notice` uses it: the
+        // reads that decide this write must not be stale when it lands, or two
+        // processes both claim the commit.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: bool = tx
+            .prepare_cached(
+                "SELECT 1 FROM session_requests WHERE session_id = ?1 AND repo = ?2 \
+                 AND number = ?3 AND forge = ?4 AND host = ?5 AND autofix = 1 \
+                 AND autofix_paused = 0",
+            )?
+            .exists(params![
+                session_id,
+                binding.repo,
+                i64::try_from(binding.number).unwrap_or(i64::MAX),
+                binding.forge,
+                binding.host
+            ])?;
+        if !current {
+            return Ok(None);
+        }
+        let woken: bool = tx
+            .prepare_cached(
+                "SELECT 1 FROM autofix_events e \
+                 JOIN session_requests r ON r.session_id = e.session_id \
+                 WHERE e.session_id = ?1 AND e.head_sha = ?2 AND e.kind <> ?3 \
+                   AND e.fired_at > COALESCE(r.autofix_resumed_at, '') LIMIT 1",
+            )?
+            .exists(params![session_id, head_sha, kind])?;
+        if woken {
+            return Ok(None);
+        }
+        let token = uuid::Uuid::new_v4().to_string();
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO autofix_events \
+             (session_id, head_sha, kind, item_id, fired_at, claim_token) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                session_id,
+                head_sha,
+                kind,
+                item,
+                Utc::now().to_rfc3339(),
+                token
+            ],
+        )?;
+        if inserted == 0 {
+            return Ok(None);
+        }
+        tx.execute(
+            "UPDATE session_requests SET last_trigger = ?2 WHERE session_id = ?1",
+            params![session_id, summary],
+        )?;
+        tx.commit()?;
+        Ok(Some(AutofixClaim {
+            session_id: session_id.to_string(),
+            head_sha: head_sha.to_string(),
+            kind: kind.to_string(),
+            item: item.to_string(),
+            token,
+        }))
+    }
+
+    /// Withdraws the Auto-merge claim for `head_sha` if the merge never
+    /// happened, so the commit can be merged once the session is armed again.
+    ///
+    /// [`Storage::claim_autofix_merge`] claims one merge attempt per head
+    /// commit under the `merge` item. A claim is only correct to keep when the
+    /// forge was actually asked: a merge cancelled before the call (Auto-merge
+    /// or Auto-fix turned off, a pause, a rebind, while the poll ran) leaves the
+    /// commit unmerged but claimed, and no later poll could ever merge it.
+    /// Releasing the claim is therefore the other half of the cancel path.
+    ///
+    /// The removal is scoped to the `claim_token` the withdrawing poll got from
+    /// [`Storage::claim_autofix_merge`], not to the item id alone. A rebind
+    /// clears the old history, so by the time a cancelled poll handles its
+    /// cancel another watcher can have claimed the newly bound request at the
+    /// same head SHA; deleting by `(session, sha, kind, item)` would then remove
+    /// *that* claim and let a third poll claim it again while the second merge
+    /// is still in flight, which is exactly what the cross-process
+    /// one-attempt-per-commit guarantee exists to prevent. A token that no
+    /// longer matches removes nothing.
+    ///
+    /// Only the claim is removed: the ready notice's own row (`ready` item) is
+    /// a separate id and stays, so a re-armed merge does not re-publish it.
+    ///
+    /// # Returns
+    ///
+    /// Whether this poll's claim was removed. `false` means it had already been
+    /// replaced (by a rebind) or removed, so there is nothing to undo.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the delete fails.
+    pub fn release_autofix_claim(&self, claim: &AutofixClaim) -> Result<bool> {
+        let conn = lock_conn!(self)?;
+        let removed = conn.execute(
+            "DELETE FROM autofix_events \
+             WHERE session_id = ?1 AND head_sha = ?2 AND kind = ?3 AND item_id = ?4 \
+               AND claim_token = ?5",
+            params![
+                claim.session_id,
+                claim.head_sha,
+                claim.kind,
+                claim.item,
+                claim.token
+            ],
+        )?;
+        Ok(removed > 0)
     }
 
     /// The top-level session of `session_id`: follows `parent_id` up from a
@@ -7807,6 +7953,20 @@ pub struct AutofixBinding {
     pub project_name: String,
 }
 
+impl AutofixBinding {
+    /// Whether the watcher polls this binding: Auto-fix on, not paused, the
+    /// request open when last seen, and the session not archived.
+    ///
+    /// This is the single definition of "watched" for every surface that
+    /// reports it - the Auto-fix panel and the `autofix_status` tool both ask
+    /// here, so the panel's list and the tool's answer cannot drift apart and
+    /// leave a request shown in one and missing from the other.
+    #[must_use]
+    pub fn is_watched(&self) -> bool {
+        self.state.enabled && !self.state.paused && self.request.state == "open" && !self.archived
+    }
+}
+
 /// Auto-fix state of a bound session (spec SESSIONMENU FR-16, FR-19).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutofixState {
@@ -7822,6 +7982,30 @@ pub struct AutofixState {
     pub last_trigger: Option<String>,
     /// Auto-merge is on: the watcher merges the request once it is ready.
     pub automerge: bool,
+}
+
+/// One Auto-merge attempt claimed by the poll that is about to make it
+/// (spec SESSIONMENU, Auto-merge).
+///
+/// The claim is the row [`Storage::claim_autofix_merge`] recorded, and the
+/// `token` in it is what [`Storage::release_autofix_claim`] matches on: the
+/// row is identified by more than `(session, head commit, item)` because a
+/// rebind clears the history, so a second watcher can hold a claim for the same
+/// commit under the same ids while this poll is still merging. Without the
+/// token a cancel would remove that claim and break the
+/// one-attempt-per-commit guarantee.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutofixClaim {
+    /// The bound session.
+    pub session_id: String,
+    /// The commit the attempt is for.
+    pub head_sha: String,
+    /// The notice kind the claim was recorded under.
+    pub kind: String,
+    /// The claim's item id.
+    pub item: String,
+    /// What makes this claim identifiable as *this* claim.
+    pub token: String,
 }
 
 /// How far back [`Storage::new_autofix_items`] looks for an item already

@@ -43,7 +43,12 @@ pub fn bind_created(ctx: &ToolContext, mut request: SessionRequest) {
         return;
     }
     let Some(host) = web_url_host(&request.web_url) else {
-        tracing::debug!(url = %request.web_url, "created request has no web URL; not bound");
+        tracing::warn!(
+            url = %request.web_url,
+            number = request.number,
+            "created request has no parseable web URL; not bound to the session, so Auto-fix \
+             will not watch it"
+        );
         return;
     };
     request.session_id.clone_from(&ctx.session_id);
@@ -55,7 +60,15 @@ pub fn bind_created(ctx: &ToolContext, mut request: SessionRequest) {
         .as_ref()
         .is_none_or(|c| c.vcs.autofix.default_on());
     if let Err(e) = storage.bind_session_request(&request, autofix_default) {
-        tracing::debug!(error = %e, number = request.number, "request not bound to session");
+        // The request exists on the forge either way, so this does not fail
+        // the tool - but the session is now unbound and nothing will wake it,
+        // which is not a debug-level detail.
+        tracing::warn!(
+            error = %e,
+            number = request.number,
+            repo = %request.repo,
+            "created request could not be bound to the session, so Auto-fix will not watch it"
+        );
     }
 }
 

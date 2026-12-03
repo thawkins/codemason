@@ -85,9 +85,14 @@ pub fn parse_request_ref(arg: &str, remote: &ProjectRemote) -> Result<u64, Strin
             return Err(format!("`{arg}` is not a {} of {}", noun.long, remote.path));
         }
         let digits = after.split(['/', '?', '#']).next().unwrap_or_default();
+        // Same floor as the bare-number path below: the forges number their
+        // requests from 1, so `/pull/0` names nothing and must not be looked
+        // up (and then bound) as request 0.
         return digits
             .parse()
-            .map_err(|_| format!("`{arg}` has no {} number", noun.short));
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| format!("`{arg}` has no {} number", noun.short));
     }
     arg.trim_start_matches(['#', '!'])
         .parse()
@@ -641,11 +646,28 @@ impl App {
                 || app.session.auto_compact_in_progress
                 || app.session.pending_send_after_compact.is_some()
             {
-                app.session.input_queue.push_back(super::QueuedInput {
-                    text: prompt.to_string(),
-                    image_paths: Vec::new(),
-                    origin: super::MessageOrigin::Autofix,
-                });
+                // The same cap the user's own submissions obey (spec
+                // `inputqueue` FR-004/FR-015). Without it an unresponsive
+                // session would collect wake-ups until the queue grew without
+                // bound, and every one of them would later run as a turn.
+                if app.session.input_queue.len() >= app.input_queue_capacity {
+                    tracing::warn!(
+                        session_id,
+                        kind,
+                        capacity = app.input_queue_capacity,
+                        "autofix: input queue is full; dropping the wake-up"
+                    );
+                    app.autofix_status.insert(
+                        session_id.to_string(),
+                        format!("{summary} (not delivered: the input queue is full)"),
+                    );
+                } else {
+                    app.session.input_queue.push_back(super::QueuedInput {
+                        text: prompt.to_string(),
+                        image_paths: Vec::new(),
+                        origin: super::MessageOrigin::Autofix,
+                    });
+                }
             } else {
                 // An Auto-fix message leaves the draft being typed alone.
                 app.dispatch_message(
