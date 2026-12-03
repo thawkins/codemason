@@ -64,6 +64,20 @@
   stay inside the width the card opens at; a line of forty characters or fewer
   keeps its single line. The wrapped text is reported to accessibility with its
   full text, so `get_by_label` still finds a wrapped line by its whole string.
+- Fixed: a database written by an older build was missing
+  `session_requests.automerge`, so `autofix_status`, the Auto-fix panel and the
+  watcher's own refresh all failed with `no such column: r.automerge` on any
+  install that predated the Auto-merge change. `automerge` was added to
+  `add_session_columns` without bumping `SCHEMA_VERSION`, and `Storage::migrate`
+  skips the whole DDL batch and every column probe when the stored version
+  already matches - so the column existed on a fresh database (which is what CI
+  builds) and was absent on every upgraded one. `SCHEMA_VERSION` is now 16, and
+  its doc comment states the rule that a column is never added without a bump;
+  a reopen applies the probe and adds the column. New test
+  `test_schema_version_fast_path_repairs_a_column_its_version_lacks` rewinds a
+  database to that exact v15 shape (no `automerge`, version 15) and asserts the
+  reopen repairs it and that `Storage::autofix_bindings` reads the old binding
+  again, with Auto-merge off.
 - Fixed: Auto-fix wake-up prompts are sent verbatim. They quote reviewer
   comments and CI logs written outside the project, and went through the
   typed-input path, so an `@/path` or `@https://...` in a comment read that
