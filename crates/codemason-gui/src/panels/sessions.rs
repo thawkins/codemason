@@ -2023,11 +2023,11 @@ fn paint_request_entry(
         ink.content,
         clip.width(),
     );
-    let pill_size = badge_size(ui, palette, entry.tone, entry.pill);
+    let pill_size = badge_size(ui, entry.pill);
     let label_widths: Vec<f32> = entry
         .labels
         .iter()
-        .map(|label| badge_size(ui, palette, BadgeTone::Error, label).x)
+        .map(|label| badge_size(ui, label).x)
         .collect();
     // The repository and number are measured before the reasons are placed, so a
     // request that cannot land still names its number: the reasons wrap under the

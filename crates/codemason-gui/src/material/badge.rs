@@ -70,46 +70,75 @@ pub fn badge_colours(palette: &Palette, tone: BadgeTone) -> (Color32, Color32) {
     (rgb(fill), rgb(text))
 }
 
-/// Draw a badge.
-///
-/// # Arguments
-///
-/// * `ui` - the ui to draw in.
-/// * `palette` - the colours.
-/// * `tone` - the badge's colour family.
-/// * `label` - the badge's text, also its accessible name.
-///
-/// # Returns
-///
-/// The badge's response (it is not interactive).
-pub fn badge(ui: &mut egui::Ui, palette: &Palette, tone: BadgeTone, label: &str) -> Response {
-    let text = badge_text(ui, palette, tone, label);
-    let size = Vec2::new(PADDING.mul_add(2.0, text.size().x), HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), label));
-    if ui.is_rect_visible(rect) {
-        paint_badge(ui, palette, tone, label, rect);
+/// The font a badge's label is drawn in: the window's bold UI family, or
+/// egui's proportional family when the font stack is not installed (a test
+/// harness).
+fn badge_font(ui: &egui::Ui) -> egui::FontId {
+    let bold = egui::FontFamily::Name(crate::fonts::BOLD_FAMILY.into());
+    let installed = ui
+        .ctx()
+        .fonts_mut(|f| f.definitions().families.contains_key(&bold));
+    if installed {
+        bold_font(text_size::SMALL, false)
+    } else {
+        egui::FontId::proportional(text_size::SMALL)
     }
-    response
 }
 
-/// The size a badge showing `label` takes: the label's width plus the
-/// padding either side, and [`HEIGHT`].
+/// The size a badge needs to draw `label`: its text plus the padding beside
+/// it, and the badge's own height.
+///
+/// A caller that paints its own row measures its badges first, so the row can
+/// reserve their width before it is laid out.
 ///
 /// # Arguments
 ///
-/// * `ui` - the ui the badge is drawn in, for its fonts.
-/// * `palette` - the colours.
-/// * `tone` - the badge's colour family.
+/// * `ui` - the ui the badge would be drawn in, for its font stack.
 /// * `label` - the badge's text.
 ///
 /// # Returns
 ///
-/// The badge's size.
+/// The badge's outer size, in points.
 #[must_use]
-pub fn badge_size(ui: &egui::Ui, palette: &Palette, tone: BadgeTone, label: &str) -> Vec2 {
-    let text = badge_text(ui, palette, tone, label);
+pub fn badge_size(ui: &egui::Ui, label: &str) -> Vec2 {
+    // Measuring only: no pixel is painted, so the placeholder colour never
+    // reaches the screen (and must not be a theme literal).
+    let text = text_galley(ui, label, badge_font(ui), Color32::TRANSPARENT);
     Vec2::new(PADDING.mul_add(2.0, text.size().x), HEIGHT)
+}
+
+/// Paint a badge for a caller that lays its own row out: the badge's right
+/// edge at `right`, vertically centred on `centre_y`.
+///
+/// The badge is painted, not added as a widget, so a row that reports one
+/// accessible name for its whole content (a card that is one link) does not
+/// announce the badge a second time. It is otherwise [`badge`]'s drawing:
+/// the tone's container fill at [`CornerRadius`] `8` with its `on_` colour.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to paint in.
+/// * `palette` - the colours.
+/// * `tone` - the badge's colour family.
+/// * `label` - the badge's text.
+/// * `right` - the x of the badge's right edge.
+/// * `centre_y` - the y of the badge's vertical centre.
+///
+/// # Returns
+///
+/// The rectangle the badge occupies.
+pub fn badge_at(
+    ui: &egui::Ui,
+    palette: &Palette,
+    tone: BadgeTone,
+    label: &str,
+    right: f32,
+    centre_y: f32,
+) -> egui::Rect {
+    let size = badge_size(ui, label);
+    let rect = egui::Rect::from_min_size(egui::pos2(right - size.x, centre_y - size.y / 2.0), size);
+    paint_badge_in(ui, palette, tone, label, rect);
+    rect
 }
 
 /// Paint a badge in `rect` without adding a widget to the accessibility tree.
@@ -117,7 +146,8 @@ pub fn badge_size(ui: &egui::Ui, palette: &Palette, tone: BadgeTone, label: &str
 /// A badge marks something on a row that already has an accessible name - a
 /// list item whose description states the same fact - and a second node saying
 /// it again would be read twice. The rectangle is [`badge_size`]'s, placed by
-/// the caller.
+/// the caller. [`badge_at`] anchors the same drawing by its right edge; both
+/// end at [`paint_badge_in`], so a badge looks the same however it was placed.
 ///
 /// # Arguments
 ///
@@ -133,45 +163,52 @@ pub fn paint_badge(
     label: &str,
     rect: egui::Rect,
 ) {
+    paint_badge_in(ui, palette, tone, label, rect);
+}
+
+/// Draw the badge's pill and label into `rect`.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to paint in.
+/// * `palette` - the colours.
+/// * `tone` - the badge's colour family.
+/// * `label` - the badge's text.
+/// * `rect` - where the badge goes.
+fn paint_badge_in(
+    ui: &egui::Ui,
+    palette: &Palette,
+    tone: BadgeTone,
+    label: &str,
+    rect: egui::Rect,
+) {
     if !ui.is_rect_visible(rect) {
         return;
     }
     let (fill, content) = badge_colours(palette, tone);
-    let text = badge_text(ui, palette, tone, label);
+    let text = text_galley(ui, label, badge_font(ui), content);
     ui.painter()
         .rect_filled(rect, CornerRadius::same(RADIUS), fill);
     let pos = egui::pos2(rect.left() + PADDING, rect.center().y - text.size().y / 2.0);
     ui.painter().galley(pos, text, content);
 }
 
-/// The badge's label laid out in the small label font, in its tone's content
-/// colour, and in the window's bold family when it is installed.
+/// Draw a badge.
 ///
 /// # Arguments
 ///
-/// * `ui` - the ui the badge is drawn in, for its fonts.
+/// * `ui` - the ui to draw in.
 /// * `palette` - the colours.
 /// * `tone` - the badge's colour family.
-/// * `label` - the badge's text.
+/// * `label` - the badge's text, also its accessible name.
 ///
 /// # Returns
 ///
-/// The laid-out label.
-fn badge_text(
-    ui: &egui::Ui,
-    palette: &Palette,
-    tone: BadgeTone,
-    label: &str,
-) -> std::sync::Arc<egui::Galley> {
-    let (_, content) = badge_colours(palette, tone);
-    let bold = egui::FontFamily::Name(crate::fonts::BOLD_FAMILY.into());
-    let installed = ui
-        .ctx()
-        .fonts_mut(|f| f.definitions().families.contains_key(&bold));
-    let font = if installed {
-        bold_font(text_size::SMALL, false)
-    } else {
-        egui::FontId::proportional(text_size::SMALL)
-    };
-    text_galley(ui, label, font, content)
+/// The badge's response (it is not interactive).
+pub fn badge(ui: &mut egui::Ui, palette: &Palette, tone: BadgeTone, label: &str) -> Response {
+    let size = badge_size(ui, label);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), label));
+    badge_at(ui, palette, tone, label, rect.right(), rect.center().y);
+    response
 }

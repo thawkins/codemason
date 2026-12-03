@@ -5,7 +5,9 @@
 mod support_material;
 
 use codemason_app_core::theme_tokens::ThemeCatalog;
-use codemason_gui::material::badge::{BadgeTone, HEIGHT, badge, badge_colours};
+use codemason_gui::material::badge::{
+    BadgeTone, HEIGHT, badge, badge_at, badge_colours, badge_size,
+};
 use codemason_gui::palette::Palette;
 use codemason_gui::theme::{AA_CONTRAST, contrast_ratio};
 use egui_kittest::kittest::Queryable;
@@ -40,4 +42,45 @@ fn test_material_badge_has_label_and_contrast() {
             assert!(ratio >= AA_CONTRAST, "{name} {tone:?} {ratio:.2}");
         }
     }
+}
+
+#[test]
+fn test_material_badge_at_paints_a_badge_of_the_size_it_reports() {
+    // A card that lays its own row out measures a badge with `badge_size` and
+    // paints it with `badge_at`, so the two must agree, and the painted badge
+    // must be the badge a framed ui would have drawn.
+    let palette = support_material::palette();
+    let painted = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let recorded = std::sync::Arc::clone(&painted);
+    let harness = support_material::builder().build_ui(move |ui| {
+        let right = 200.0;
+        let centre_y = 40.0;
+        let rect = badge_at(
+            ui,
+            &palette,
+            BadgeTone::Success,
+            "Installed",
+            right,
+            centre_y,
+        );
+        *recorded.lock().expect("recording") = Some((rect, badge_size(ui, "Installed")));
+    });
+    let (rect, size) = painted.lock().expect("recorded").expect("drawn");
+    assert!((rect.width() - size.x).abs() < 0.5, "{rect:?} {size:?}");
+    assert!((rect.height() - HEIGHT).abs() < 0.5, "{rect:?}");
+    assert!((rect.right() - 200.0).abs() < 0.5, "{rect:?}");
+    assert!(
+        (rect.center().y - 40.0).abs() < 0.5,
+        "vertically centred on the caller's line: {rect:?}"
+    );
+    let galley = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+            _ => None,
+        })
+        .any(|text| text == "Installed");
+    assert!(galley, "the badge's label is painted");
 }

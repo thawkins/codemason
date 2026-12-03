@@ -169,3 +169,68 @@ fn in_memory_always_full_migration() {
         .expect("version set");
     assert_eq!(v, SCHEMA_VERSION.to_string());
 }
+
+/// A database written by an older build gets every column the current build
+/// queries, even the ones added without a `SCHEMA_VERSION` bump at the time.
+///
+/// The fast path in [`Storage::migrate`] skips the whole DDL batch and every
+/// column probe when the stored version already matches, so a column added to
+/// an existing table without a bump exists on a fresh database and is missing
+/// on every upgraded one - CI starts from a fresh database and never sees it.
+/// `session_requests.automerge` shipped that way in version 15, and the queries
+/// that name it (`Storage::autofix_bindings`) failed on every database that
+/// predated it. This rewinds a current database to that exact state - version
+/// 15, no `automerge` - and asserts the reopen repairs it.
+#[test]
+fn test_schema_version_fast_path_repairs_a_column_its_version_lacks() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/schema_fast_path_repair");
+    let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
+    std::fs::create_dir_all(&dir).expect("create fixture dir");
+    let path = dir.join("codemason.db");
+
+    {
+        let storage = Storage::open(&path).expect("first open");
+        // A binding that predates the column, so the read below has a row.
+        storage
+            .set_session_request(&codemason_storage::SessionRequest {
+                session_id: "sess-old".to_string(),
+                forge: "github".to_string(),
+                host: "github.com".to_string(),
+                repo: "owner/repo".to_string(),
+                number: 7,
+                title: "an old binding".to_string(),
+                web_url: "https://github.com/owner/repo/pull/7".to_string(),
+                head_branch: "feature".to_string(),
+                state: "open".to_string(),
+            })
+            .expect("bind a request");
+        let guard = storage.conn_lock_for_test().expect("lock");
+        guard
+            .execute_batch(
+                "ALTER TABLE session_requests DROP COLUMN automerge;
+                 UPDATE settings SET value = '15' WHERE key = 'schema_version';",
+            )
+            .expect("rewind to the v15 shape");
+    }
+
+    let storage = Storage::open(&path).expect("reopen");
+    let version = storage
+        .get_setting("schema_version")
+        .expect("get setting")
+        .expect("version set");
+    assert_eq!(
+        version,
+        SCHEMA_VERSION.to_string(),
+        "the reopen records the current version"
+    );
+    let bindings = storage.autofix_bindings().expect("autofix_bindings works");
+    assert_eq!(bindings.len(), 1, "the old binding survives the reopen");
+    assert_eq!(bindings[0].request.number, 7);
+    assert!(
+        !bindings[0].state.automerge,
+        "an upgraded binding starts with Auto-merge off"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
