@@ -35,8 +35,11 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use tokio::sync::mpsc::UnboundedSender;
 
-/// A running window: the runtime, the agent-event and log senders, and the
-/// harness over the shell.
+/// The window the panel tests draw in.
+const WINDOW: egui::Vec2 = egui::vec2(1200.0, 800.0);
+
+/// A run in a window this size: the runtime, the agent-event and log
+/// senders, and the harness over the shell.
 struct Rig {
     _runtime: tokio::runtime::Runtime,
     events: UnboundedSender<Event>,
@@ -61,6 +64,15 @@ fn rig_with(
     configure: impl FnOnce(&tokio::runtime::Runtime, &mut App),
     layout_file: Option<PathBuf>,
 ) -> Rig {
+    rig_sized(WINDOW, configure, layout_file)
+}
+
+/// [`rig_with`] in a window of `size` points.
+fn rig_sized(
+    size: egui::Vec2,
+    configure: impl FnOnce(&tokio::runtime::Runtime, &mut App),
+    layout_file: Option<PathBuf>,
+) -> Rig {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let app = build_app(&runtime, |app| configure(&runtime, app));
     let (events_tx, events) = tokio::sync::mpsc::unbounded_channel();
@@ -75,7 +87,7 @@ fn rig_with(
     // fonts lack; these tests are about the panels, so they may draw as
     // tofu.
     let harness = Harness::builder()
-        .with_size(egui::vec2(1200.0, 800.0))
+        .with_size(size)
         .allow_missing_glyphs()
         .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
     Rig {
@@ -89,6 +101,12 @@ fn rig_with(
 /// [`rig_with`] without a layout file.
 fn rig(configure: impl FnOnce(&tokio::runtime::Runtime, &mut App)) -> Rig {
     rig_with(configure, None)
+}
+
+/// [`rig`] in a window of `size`: the session menu's popup needs a window
+/// tall enough for all of its items, or it opens upwards to fit.
+fn rig_window(size: egui::Vec2, configure: impl FnOnce(&tokio::runtime::Runtime, &mut App)) -> Rig {
+    rig_sized(size, configure, None)
 }
 
 /// Create two stored sessions, `a` then `b`, leaving `b` focused.
@@ -231,7 +249,10 @@ fn test_sessions_panel_right_click_opens_session_menu() {
 #[test]
 fn test_sessions_panel_session_menu_pops_up_at_the_pointer() {
     let mut ids = None;
-    let mut rig = rig(|rt, app| ids = Some(two_sessions(rt, app)));
+    // Tall enough that the whole menu fits below a row near the top.
+    let mut rig = rig_window(egui::vec2(1200.0, 1000.0), |rt, app| {
+        ids = Some(two_sessions(rt, app))
+    });
     let (a, _b) = ids.expect("sessions");
     rig.harness.run();
 
@@ -297,7 +318,10 @@ fn test_sessions_panel_session_menu_click_outside_closes_it() {
 #[test]
 fn test_sessions_panel_keys_move_and_m_opens_session_menu() {
     let mut ids = None;
-    let mut rig = rig(|rt, app| ids = Some(two_sessions(rt, app)));
+    // Tall enough that the whole menu fits under the highlighted row.
+    let mut rig = rig_window(egui::vec2(1200.0, 1000.0), |rt, app| {
+        ids = Some(two_sessions(rt, app))
+    });
     let _ = ids.expect("sessions");
     rig.harness.run();
     focus_prompt(&mut rig.harness);

@@ -135,6 +135,7 @@ the current one keeps running |\n\
 | `/session unarchive <id-or-title>` | Restore an archived session to the list |\n\
 | `/session unread [id-or-title]` | Mark a session unread, or read again |\n\
 | `/session fork [id-or-title]` | Copy a session's transcript into a new session |\n\
+| `/session reset [id-or-title]` | Remove a session's whole transcript (asks first); the session stays, unused |\n\
 | `/session delete <id-or-title>` | Permanently delete a session (asks first) |\n\
 | `/session section` | List sidebar sections |\n\
 | `/session section <name>` / `--none` | Move the focused session to a section, or back to its project |\n\
@@ -1807,6 +1808,107 @@ impl App {
         Ok(())
     }
 
+    /// Opens the `Reset session?` confirmation for session `id`: answering
+    /// `Reset` removes the session's whole transcript and leaves the session
+    /// itself in place, unused. A running session is refused before asking,
+    /// because the turn it is running would write a new message straight back
+    /// into the history the reset just emptied.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the session is running, does not exist, or its
+    /// stored history cannot be counted.
+    pub(crate) fn request_reset_session(&mut self, id: &str) -> Result<(), String> {
+        if self.session_is_running(id) {
+            return Err("that session is running; stop it first".to_string());
+        }
+        if self
+            .storage
+            .get_session(id)
+            .map_err(|e| e.to_string())?
+            .is_none()
+        {
+            return Err(format!("session not found: {id}"));
+        }
+        let messages = self
+            .storage
+            .get_messages(id)
+            .map_err(|e| e.to_string())?
+            .len();
+        let title = match self.session_title(id) {
+            t if t.is_empty() => format!("untitled {}", short_session_id(id)),
+            t => t,
+        };
+        self.open_row_action(crate::app::RowAction::ResetSession {
+            session_id: id.to_string(),
+            title,
+            messages,
+        });
+        Ok(())
+    }
+
+    /// Resets session `id` to the state a session has before its first
+    /// prompt: every message is deleted from storage, and its open view, if
+    /// any, loses its transcript, queued input and undo/redo stack, and its
+    /// unread/failed marks. The session row itself keeps its id, project,
+    /// directory, title and place in the sidebar, so it stays open and is
+    /// listed exactly as before. Callers ask the user before calling this.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the session is running or storage fails; the
+    /// stored history is then left as it was.
+    pub(crate) fn reset_session_by_id(&mut self, id: &str) -> Result<(), String> {
+        if self.session_is_running(id) {
+            return Err("that session is running; stop it first".to_string());
+        }
+        let removed = self
+            .storage
+            .delete_messages(id)
+            .map_err(|e| e.to_string())?;
+        self.storage
+            .set_session_unread(id, false)
+            .map_err(|e| e.to_string())?;
+        let focused = self.session.session_id.as_deref() == Some(id);
+        if focused {
+            self.reset_view_transcript();
+            self.clear_input_queue();
+            self.schedule_context_snapshot_refresh();
+        } else if let Some(index) = self.background.position(id) {
+            // The view is reset in focus, because the resets below are `App`
+            // state (the render cache, the step bookkeeping) shared with the
+            // focused view.
+            self.swap_with_background(index);
+            self.reset_view_transcript();
+            self.swap_with_background(index);
+        }
+        self.forget_session_step_state(id);
+        self.sidebar.dirty = true;
+        self.status = format!("session reset: {removed} message(s) removed");
+        Ok(())
+    }
+
+    /// Returns the focused session's view to its pre-first-prompt transcript:
+    /// no messages, nothing queued behind the removed turn, no undo history,
+    /// no settled question or plan cards and no attention mark. The agent,
+    /// model, directory, backend and token totals are left as they are - they
+    /// describe how and where the session works, not what it has said.
+    fn reset_view_transcript(&mut self) {
+        self.session.messages.clear();
+        self.session.scroll_offset = 0;
+        self.session.force_new_message = false;
+        self.session.last_prompt.clear();
+        self.session.undo_stack.clear();
+        self.session.settled_questions.clear();
+        self.session.settled_plans.clear();
+        self.session.input_queue.clear();
+        self.session.queue_next_pending = false;
+        self.session.pending_send_after_compact = None;
+        self.session.unread = false;
+        self.session.errored = false;
+        self.reset_message_cache();
+    }
+
     /// Copies session `id`'s transcript into a new session in the same
     /// directory and focuses it (SESSIONMENU FR-10). A running session is
     /// refused: its last turn is not finished.
@@ -2084,6 +2186,9 @@ impl App {
             "fork" => self
                 .session_or_focused(rest)
                 .and_then(|id| self.fork_session_by_id(&id)),
+            "reset" => self
+                .session_or_focused(rest)
+                .and_then(|id| self.request_reset_session(&id)),
             "section" => self.handle_section_command(rest),
             "delete" if rest.is_empty() => Err("usage: /session delete <id-or-title>".to_string()),
             "delete" => self

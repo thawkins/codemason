@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added: a **Reset** item on a session row's context menu (and
+  `/session reset [id-or-title]`), which empties one session and leaves it in
+  place, unused. It asks first with the row-action confirmation dialog, whose
+  default is `No` and whose confirming button reads `Reset`; the body names
+  the session and how many stored messages go. On `Reset`,
+  `Storage::delete_messages` removes every message and its search-index row in
+  one transaction, the open view (focused or parked) loses its transcript,
+  queued input, undo/redo stack, settled question and plan cards and its
+  unread/failed marks, and the session row keeps its id, project, directory,
+  title, section and place in the sidebar - so it stays listed and can start a
+  new conversation. A running session is refused before the question, because
+  the turn in flight would write a new message straight back into the history
+  the reset emptied. The item is drawn as destructive alongside `Delete`, and
+  it sits in the same group.
+
 ## [1.0.188] - 2026-12-04
 
 The prompt's `@` file browser opens on the `@` keystroke itself, the **Agent**
