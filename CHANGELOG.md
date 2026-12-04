@@ -495,6 +495,19 @@
   filtered the reply), so the loop sends its continue nudge, still at most
   twice per turn. Seen twice on 2026-12-03 in GUI sessions whose last saved
   part was a completed `Edit` call.
+- Fixed: a long turn stopped auto-continuing at its **third** stall, so every
+  later stall ended the turn and the user had to type "continue" themselves. The
+  nudge budget was one per-turn allowance of two (`MAX_STALL_NUDGES`), spent by
+  the first two stalls whatever real work followed them; a stall at step 118 of
+  a long turn found it empty. The budget is now a *streak*: at most
+  `MAX_CONSECUTIVE_STALL_NUDGES` (2) nudges before the model next does real
+  work, and at most `MAX_STALL_NUDGES_PER_TURN` (8) across the whole turn. A
+  step whose tools ran resets the streak
+  (`TurnState::consecutive_stall_nudges`), because a model alternating work and
+  narration is not the loop the bound exists to stop. A stall the budget still
+  refuses now publishes `Stall not auto-continued: ... Type "continue" to
+  resume.` instead of ending the turn silently after the `Stall detected.`
+  notice had already promised the model would be asked to continue.
 - Fixed: an existing database could be left without the
   `session_requests.automerge` column. Adding Auto-merge changed the migration
   batch without bumping `SCHEMA_VERSION`, so a database written by a release

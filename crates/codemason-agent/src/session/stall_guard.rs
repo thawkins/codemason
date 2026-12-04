@@ -11,8 +11,17 @@
 //! normally.
 //!
 //! [`is_stalled_turn`] recognises those endings so the loop can feed the model
-//! [`STALL_NUDGE`] and keep going, at most [`MAX_STALL_NUDGES`] times per
-//! turn. The text check is deliberately narrow: only short replies whose last
+//! [`STALL_NUDGE`] and keep going. The budget is a *streak*: at most
+//! [`MAX_CONSECUTIVE_STALL_NUDGES`] nudges before the model next does real
+//! work (a step that runs its tools resets the streak), and at most
+//! [`MAX_STALL_NUDGES_PER_TURN`] in the whole turn. Two separate bounds are
+//! needed because one per-turn budget is exhausted by the first two stalls of a
+//! long turn, leaving every later stall unanswered - the model then narrates,
+//! the turn ends, and the user has to type "continue" themselves. Each stall in
+//! a long turn is a fresh stall; a *streak* is the shape that indicates a model
+//! stuck narrating instead of acting.
+//!
+//! The text check is deliberately narrow: only short replies whose last
 //! sentence announces the model's own next step, or that end on a colon or an
 //! ellipsis, qualify. A question to the user or an instruction addressed to the
 //! user ("Next: run ...") never does.
@@ -21,9 +30,15 @@
 
 use codemason_types::event::FinishReason;
 
-/// Upper bound on stall nudges in one turn, so a model that keeps narrating
-/// without acting cannot loop forever.
-pub const MAX_STALL_NUDGES: u32 = 2;
+/// Upper bound on consecutive stall nudges before the model next does real
+/// work, so a model that keeps narrating without acting cannot loop forever.
+pub const MAX_CONSECUTIVE_STALL_NUDGES: u32 = 2;
+
+/// Upper bound on stall nudges across a whole turn, whatever real work
+/// happens between them. A generous ceiling: it exists only to bound a turn
+/// that alternates one tool step and one stall for hundreds of steps, not to
+/// cut off an ordinary long turn's stalls.
+pub const MAX_STALL_NUDGES_PER_TURN: u32 = 8;
 
 /// The user-side message fed back to the model when a turn stalled. It plays
 /// the role of the "continue" the user would otherwise have to type.

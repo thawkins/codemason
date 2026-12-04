@@ -594,6 +594,125 @@ async fn test_empty_reply_after_tool_step_is_nudged_to_continue() -> Result<()> 
 }
 
 // ---------------------------------------------------------------------------
+// stall streak: a long turn keeps being nudged
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn test_second_stall_after_further_tool_work_is_nudged_to_continue() -> Result<()> {
+    // Seen in the GUI at step 118: a long turn stalled, was nudged, did more
+    // tool work, then stalled again - and the second stall was refused because
+    // one per-turn budget had already been spent, so the turn ended and the
+    // user had to type "continue" themselves. Real work between the stalls must
+    // restore the streak.
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, captured, _dir) = make_processor(
+        event_bus.clone(),
+        vec![
+            ScriptedReply::ToolCall {
+                name: "think",
+                args: r#"{"thought": "step one"}"#.to_string(),
+            },
+            ScriptedReply::TextOnly("Now the full test suite."),
+            ScriptedReply::TextOnly("Next, the changelog."),
+            ScriptedReply::ToolCall {
+                name: "think",
+                args: r#"{"thought": "step two"}"#.to_string(),
+            },
+            ScriptedReply::TextOnly("Now the docs."),
+            ScriptedReply::TextOnly("finished after the second nudge"),
+        ],
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    let reply = processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("multi-step run should succeed");
+
+    let requests = captured.lock().expect("captured lock").clone();
+    assert_eq!(
+        requests.len(),
+        6,
+        "tool, two stalls, tool, a third stall, then the nudged answer"
+    );
+    let nudge = codemason_agent::session::stall_guard::STALL_NUDGE;
+    assert!(
+        requests[5].messages.iter().any(|m| m.role == "user"
+            && matches!(&m.content, codemason_agent::llm::ChatContent::Text(t) if t.starts_with(nudge))),
+        "the stall after the second tool step must be nudged: {:?}",
+        requests[5].messages
+    );
+    assert!(
+        reply
+            .text_content()
+            .ends_with("finished after the second nudge"),
+        "the nudged step's answer must close the turn: {:?}",
+        reply.text_content()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_repeated_stalls_without_work_stop_and_say_why() -> Result<()> {
+    // The streak bound still stops a model that narrates without end: two
+    // nudges with no tool call between them, then the turn ends and the notice
+    // names the reason instead of leaving the user to guess.
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let mut rx = event_bus.subscribe();
+    let (processor, working_dir, captured, _dir) = make_processor(
+        event_bus.clone(),
+        vec![
+            ScriptedReply::ToolCall {
+                name: "think",
+                args: r#"{"thought": "step one"}"#.to_string(),
+            },
+            ScriptedReply::TextOnly("Now the first check."),
+            ScriptedReply::TextOnly("Now the second check."),
+            ScriptedReply::TextOnly("Now the third check."),
+        ],
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("run should end without an error");
+
+    assert_eq!(
+        captured.lock().expect("captured lock").len(),
+        4,
+        "tool step plus two nudged stalls; the third stall ends the turn"
+    );
+    let seen = collect_events(&mut rx);
+    assert!(
+        seen.notices
+            .iter()
+            .any(|m| m.starts_with("Stall not auto-continued:")),
+        "a refused nudge must say so: {:?}",
+        seen.notices
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // provider-error path
 // ---------------------------------------------------------------------------
 
