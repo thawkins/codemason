@@ -616,6 +616,26 @@ fn actions_job_id(run: &Value) -> Option<u64> {
     rest.split(['/', '?', '#']).next()?.parse().ok()
 }
 
+/// How long a check suite may sit unfinished with no check run before it is
+/// taken for an app that never runs anything rather than CI about to start.
+/// A CI app creates its runs seconds after the suite (a run waiting for a
+/// runner is still a run), so ten minutes is far past any real start-up.
+const IDLE_SUITE_GRACE: chrono::Duration = chrono::Duration::minutes(10);
+
+/// Whether an unfinished check `suite` belongs to an installed GitHub App that
+/// never creates a check run (audit AF-04): such an app leaves a `queued`,
+/// run-less suite on every commit, which would otherwise hold "ready" and
+/// Auto-merge back forever. A suite with runs, a young suite, or one missing
+/// either field still counts as CI in flight, so the rule can only ever let
+/// "ready" wait, never fire early.
+fn is_idle_app_suite(suite: &Value, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let no_runs = suite["latest_check_runs_count"].as_u64() == Some(0);
+    let created = suite["created_at"]
+        .as_str()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
+    no_runs && created.is_some_and(|at| now.signed_duration_since(at) > IDLE_SUITE_GRACE)
+}
+
 async fn github_snapshot(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     remote: &ProjectRemote,
@@ -682,7 +702,9 @@ async fn github_snapshot(
     .await?;
     for suite in &suites {
         if suite["status"] != "completed" {
-            in_flight += 1;
+            if !is_idle_app_suite(suite, chrono::Utc::now()) {
+                in_flight += 1;
+            }
             continue;
         }
         if suite["conclusion"] != "startup_failure" {

@@ -46,6 +46,8 @@ mod test_autofix_dedup;
 mod test_automation_runs_table;
 #[path = "test_automerge_column_migration.rs"]
 mod test_automerge_column_migration;
+#[path = "test_automerge_rebind.rs"]
+mod test_automerge_rebind;
 #[path = "test_background_tasks_crud.rs"]
 mod test_background_tasks_crud;
 #[path = "test_compaction_prune.rs"]

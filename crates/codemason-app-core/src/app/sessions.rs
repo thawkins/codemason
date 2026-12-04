@@ -704,6 +704,14 @@ impl App {
         for index in 0..self.background.len() {
             let status = self.status.clone();
             self.swap_with_background(index);
+            // These polls act on the parked session's project (its swarm's
+            // team store, the team a decomposition creates), so they run in
+            // its directory, not the focused one (audit AC3-01/AC3-02). Only
+            // `cwd_path` moves: the focused project's services stay loaded.
+            let focused_cwd = self.cwd_path.clone();
+            if !self.session.directory.as_os_str().is_empty() {
+                self.cwd_path = self.session.directory.clone();
+            }
             self.poll_rollback_result();
             self.poll_compaction_result();
             self.poll_pending_swarm().await;
@@ -711,6 +719,7 @@ impl App {
             self.poll_swarm_unblock();
             self.poll_swarm_completion().await;
             self.poll_autopilot_continue();
+            self.cwd_path = focused_cwd;
             self.swap_with_background(index);
             self.status = status;
         }

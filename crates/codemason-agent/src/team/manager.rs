@@ -776,6 +776,20 @@ impl Drop for TeamManager {
     /// `Notify` so a parked `notified()` arm does not miss the bounce)
     /// removes every tick the moment the manager goes away.
     fn drop(&mut self) {
+        self.stop_runtime();
+    }
+}
+
+impl TeamManager {
+    /// Stop every background task this manager runs: the watchdog, each
+    /// teammate's mailbox poll loop and agent loop. Idempotent.
+    ///
+    /// [`Drop`] calls this, but the tasks themselves hold strong handles on
+    /// the manager, so once the watchdog has started `Drop` cannot run while
+    /// they do. [`super::TeamManagers`] therefore calls it whenever it
+    /// unbinds a manager (audit AG3-07): before that, `/team close` and a
+    /// pruned stale team left their teammates running with no owner.
+    pub fn stop_runtime(&self) {
         self.watchdog_cancel.store(true, Ordering::Relaxed);
         for entry in self.handles.iter() {
             entry.cancel.store(true, Ordering::Relaxed);

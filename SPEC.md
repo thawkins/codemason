@@ -3019,7 +3019,10 @@ the same prompt-less shape as `paused` and `closed`, so the GUI shows it as a
 notice and sends the session nothing. GitHub requires
 `mergeable == true` and `mergeable_state == clean` (not `behind`, `blocked`,
 `draft`, `unstable` or `unknown`), no failed check run, suite or status, no
-check run, suite or commit status still queued or running, **and** no review
+check run, suite or commit status still queued or running (a suite with no
+check run that has been unfinished for over ten minutes is an installed app
+that never runs anything, not CI about to start, and does not hold "ready"
+back: `autofix::IDLE_SUITE_GRACE`), **and** no review
 outstanding: no inline comment outside a resolved review thread, no open
 review thread with a comment by someone other than the token's user, and no
 reviewer who asked for changes and has not since approved or whose review
