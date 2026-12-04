@@ -248,6 +248,90 @@ fn test_mentions_file_menu_closes_while_a_range_is_typed() {
 }
 
 #[test]
+fn test_an_empty_project_still_opens_the_browser_with_its_empty_state() {
+    // An empty project - or one holding only hidden entries - has no rows to
+    // list, but the browser must still open: it draws its empty state, and
+    // `Ctrl+\` (which only acts while the picker is open) can reveal the hidden
+    // files it is not showing. Closing here made a bare `@` open nothing, which
+    // read as the picker being broken rather than the project being empty.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp");
+    std::fs::create_dir_all(&root).expect("mkdir target/temp");
+    let dir = tempfile::Builder::new()
+        .prefix("mention-browser-empty-")
+        .tempdir_in(root)
+        .expect("tempdir");
+    std::fs::write(dir.path().join(".hidden"), "hidden\n").expect("write hidden file");
+
+    let mut app = support::make_app();
+    app.cwd = dir.path().display().to_string();
+    app.cwd_path = dir.path().to_path_buf();
+
+    app.session.input = "@".to_string();
+    app.session.input_cursor = 1;
+    app.update_file_menu();
+
+    let menu = app
+        .file_menu
+        .as_ref()
+        .expect("the browser opens even with nothing visible to list");
+    assert!(
+        menu.matches.is_empty(),
+        "the hidden file is not listed: {:?}",
+        menu.matches.iter().map(|e| &e.display).collect::<Vec<_>>()
+    );
+    assert_eq!(menu.current_dir, None, "it is still the project root");
+
+    // The hidden file becomes reachable through the picker's own toggle.
+    app.file_menu_show_hidden = true;
+    app.update_file_menu();
+    let shown: Vec<&str> = app
+        .file_menu
+        .as_ref()
+        .expect("still open")
+        .matches
+        .iter()
+        .map(|e| e.display.as_str())
+        .collect();
+    assert!(
+        shown.contains(&".hidden"),
+        "the hidden file is revealed: {shown:?}"
+    );
+}
+
+#[test]
+fn test_a_vanished_folder_closes_the_browser_instead_of_listing_nothing() {
+    // The other side of the rule above: a folder the browser was showing that
+    // no longer exists has nothing to browse and no empty state worth drawing,
+    // so the picker closes rather than presenting a root listing it is not
+    // actually at.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp");
+    std::fs::create_dir_all(&root).expect("mkdir target/temp");
+    let dir = tempfile::Builder::new()
+        .prefix("mention-browser-vanished-")
+        .tempdir_in(root)
+        .expect("tempdir");
+
+    let mut app = support::make_app();
+    app.cwd = dir.path().display().to_string();
+    app.cwd_path = dir.path().to_path_buf();
+    // A folder this browser believes it is inside, that does not exist.
+    app.session.input = "@".to_string();
+    app.session.input_cursor = 1;
+    app.file_menu = Some(codemason_app_core::app::FileMenuState {
+        matches: Vec::new(),
+        selected: 0,
+        scroll_offset: 0,
+        query: String::new(),
+        current_dir: Some(std::path::PathBuf::from("gone")),
+    });
+    app.update_file_menu();
+    assert!(
+        app.file_menu.is_none(),
+        "a folder that is gone closes the picker"
+    );
+}
+
+#[test]
 fn test_attaching_a_file_after_a_word_leaves_a_separator() {
     // `parse_refs` skips an `@` preceded by an alphanumeric character, because
     // that is an email address. A mention glued to the end of a typed word

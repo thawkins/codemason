@@ -29,6 +29,19 @@
   twice the width with a 280-point floor), so it never covers more than half
   the field it belongs to, and it still scrolls to keep the highlighted row in
   view.
+  An empty listing still opens the browser, so an empty project - or one
+  holding only hidden entries - draws the picker's empty state instead of
+  appearing not to open, and `Ctrl+\` (which only acts while the picker is
+  open) can reveal what it is not showing; only a folder that no longer exists
+  closes it. The rows are virtualised with `ScrollArea::show_rows`, so a folder
+  of thousands of entries lays out only the rows in view rather than a widget
+  and an accessibility node for each, and the highlighted row is brought into
+  view by an exact `vertical_scroll_offset` whenever the highlight moves **or
+  the listing under it changes** (a filter, an opened folder, a reopened
+  popup), tracked by `CompletionMarker` (a hash of the row identities plus the
+  index, cleared when the popup closes) - the old marker compared only the
+  index, so scrolling one listing with the wheel could leave the next one's
+  highlighted first row off screen.
 - Added: **Cleanup**, a new entry at the end of the GUI's **Agent** ribbon
   tab (its own **Maintenance** group, `MenuAction::Cleanup`). It opens a Material
   dialog listing what codemason has left on disk that no live work is using,
@@ -304,6 +317,15 @@
 
 ### Changed
 
+- Changed: `Enter` in the `/` command menu acts on the **highlighted** row, not
+  on the typed text. It completes that command into the prompt as
+  `/<trigger> ` and runs the typed text only when the highlight is the command
+  the text spells out. Typing `/clear` and moving the selection to `/memory`
+  (its description also contains "clear") now completes `/memory ` instead of
+  running `/clear` and wiping the session history; a half-typed `/he` still
+  never runs whatever happened to be highlighted. Both behaviours follow from
+  the one rule, and typing a space closes the menu, so an Enter after arguments
+  still submits them.
 - Changed: **documentation pass** (uncommitted, at `1.0.187`). No code, crate or
   public API changes: every one of the last ten commits
   (`abf12ed0`, `eea2f951`, `94bb471e`, `d199dfbd`, `adb6a9d6`, `d6db4c0b`,

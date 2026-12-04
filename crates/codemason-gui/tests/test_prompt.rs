@@ -1033,6 +1033,126 @@ fn test_prompt_enter_completes_a_command_instead_of_running_it() {
 }
 
 #[test]
+fn test_prompt_completion_popup_scrolls_the_highlight_back_after_a_new_listing() {
+    // The wheel can leave the list scrolled with the highlight still at row 0.
+    // Filtering to a different listing then puts the highlight back at the top
+    // of rows that listing has never been scrolled through, so the popup must
+    // scroll that row into view again: a marker that compared only the index
+    // kept the old wheel position and left the highlighted row above the
+    // visible rows.
+    let (_rt, mut harness) = rig_with(|_| {}, Harness::builder().with_max_steps(32));
+    focus_prompt(&mut harness);
+
+    prompt(&harness).type_text("/");
+    harness.run();
+
+    let list = harness
+        .get_by_role_and_label(Role::ListBox, SLASH_LABEL)
+        .rect();
+    let first = {
+        let menu = harness
+            .state()
+            .app()
+            .slash_menu
+            .clone()
+            .expect("slash menu");
+        format!(
+            "/{}  {}",
+            menu.matches[0].trigger, menu.matches[0].description
+        )
+    };
+    let before = harness
+        .get_by_role_and_label(Role::ListBoxOption, &first)
+        .rect();
+    assert!(
+        before.top() >= list.top() - 0.5,
+        "the highlight starts on screen ({before:?} in {list:?})"
+    );
+
+    // Wheel the list away from the highlight, leaving the selection at row 0.
+    harness.hover_at(list.center());
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -10_000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run();
+    assert_eq!(
+        harness
+            .state()
+            .app()
+            .slash_menu
+            .as_ref()
+            .expect("slash menu")
+            .selected,
+        0,
+        "the wheel does not move the highlight"
+    );
+
+    // A different listing - the filter narrows to a fresh set of rows - puts
+    // the highlight on a row of rows this scroll position never saw.
+    prompt(&harness).type_text("s");
+    harness.run();
+
+    let menu = harness
+        .state()
+        .app()
+        .slash_menu
+        .clone()
+        .expect("slash menu");
+    let highlighted = {
+        let entry = &menu.matches[menu.selected];
+        format!("/{}  {}", entry.trigger, entry.description)
+    };
+    let list = harness
+        .get_by_role_and_label(Role::ListBox, SLASH_LABEL)
+        .rect();
+    let after = harness
+        .get_by_role_and_label(Role::ListBoxOption, &highlighted)
+        .rect();
+    assert!(
+        after.top() >= list.top() - 0.5 && after.bottom() <= list.bottom() + 0.5,
+        "the highlighted row of the new listing is scrolled into view \
+         ({highlighted:?}: {after:?} in {list:?})"
+    );
+}
+
+#[test]
+fn test_prompt_completion_popup_lays_out_only_the_rows_in_view() {
+    // A directory of many entries must not build a widget and an accessibility
+    // node for every one of them each frame: only the rows in view are laid
+    // out, which is what keeps a large folder from making the popup lag. The
+    // list is virtualised, so the rows past the first screenful exist as
+    // scrollable geometry but not as nodes.
+    let files: Vec<String> = (0..200).map(|i| format!("file_{i:03}.rs")).collect();
+    let file_refs: Vec<&str> = files.iter().map(String::as_str).collect();
+    let project = scratch_project("browser-virtualised", &file_refs);
+    let (_rt, mut harness) = rig(move |app| app.cwd_path = project);
+    focus_prompt(&mut harness);
+
+    prompt(&harness).type_text("@");
+    harness.run();
+
+    let listed = harness
+        .state()
+        .app()
+        .file_menu
+        .as_ref()
+        .expect("browser")
+        .matches
+        .len();
+    assert!(listed > 100, "the browser lists the folder: {listed}");
+
+    let drawn = harness.get_all_by_role(Role::ListBoxOption).count();
+    assert!(
+        drawn > 0 && drawn <= codemason_gui::panels::prompt::COMPLETION_MAX_ROWS + 2,
+        "only the rows in view are drawn, not all {listed}: {drawn}"
+    );
+}
+
+#[test]
 fn test_prompt_slash_menu_scrolls_to_the_highlighted_row() {
     // The open `/` list draws every row in one scroll area, so a highlight
     // moved past the rows on screen scrolls the list instead of leaving the
@@ -1091,12 +1211,13 @@ fn test_prompt_slash_menu_scrolls_to_the_highlighted_row() {
         last_rect.top() >= list.top() - 0.5 && last_rect.bottom() <= list.bottom() + 0.5,
         "the highlighted row {last:?} is scrolled into view ({last_rect:?} in {list:?})"
     );
-    let first_rect = harness
-        .get_by_role_and_label(Role::ListBoxOption, &first)
-        .rect();
+    // Only the rows in view are laid out, so a row scrolled above the list is
+    // not drawn at all rather than drawn off screen.
     assert!(
-        first_rect.top() < list.top(),
-        "the first row scrolled out of view ({first_rect:?} in {list:?})"
+        harness
+            .query_by_role_and_label(Role::ListBoxOption, &first)
+            .is_none(),
+        "the first row scrolled out of view and stopped being laid out"
     );
 }
 
@@ -1129,9 +1250,7 @@ fn test_prompt_slash_menu_scrolls_with_the_wheel() {
     let list = harness
         .get_by_role_and_label(Role::ListBox, SLASH_LABEL)
         .rect();
-    let before = harness
-        .get_by_role_and_label(Role::ListBoxOption, &first)
-        .rect();
+    harness.get_by_role_and_label(Role::ListBoxOption, &first);
 
     harness.hover_at(list.center());
     harness.event(egui::Event::MouseWheel {
@@ -1143,12 +1262,13 @@ fn test_prompt_slash_menu_scrolls_with_the_wheel() {
     });
     harness.run();
 
-    let after = harness
-        .get_by_role_and_label(Role::ListBoxOption, &first)
-        .rect();
+    // The row that was at the top has been scrolled away, so - the list being
+    // virtualised - it is no longer laid out at all.
     assert!(
-        after.top() < before.top() - 0.5,
-        "the wheel scrolled the table ({before:?} -> {after:?})"
+        harness
+            .query_by_role_and_label(Role::ListBoxOption, &first)
+            .is_none(),
+        "the wheel scrolled the table past its first row"
     );
     // The far end of the table is reachable, not cut off at the rows the
     // first screenful drew.

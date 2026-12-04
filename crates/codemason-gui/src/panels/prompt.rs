@@ -269,7 +269,7 @@ const ANY_APP_KEY: Focus = Focus::Prompt {
 /// [`crate::material::list::ROOMY_HEIGHT`] rows tall, and a longer list
 /// scrolls (the wheel, or the highlight moving out of view) rather than
 /// covering the transcript.
-const COMPLETION_MAX_ROWS: usize = 8;
+pub const COMPLETION_MAX_ROWS: usize = 8;
 
 /// How much of the prompt's width the `@` file browser may take at most: half
 /// of it, so the browser never covers more than half the field it belongs to
@@ -1038,6 +1038,11 @@ fn completion_popup(ui: &egui::Ui, app: &mut App, anchor: egui::Rect) {
         };
         shown.show(ui, anchor, &palette)
     } else {
+        // The popup is gone: a reopened popup is a fresh listing, so the scroll
+        // marker goes with it. Otherwise reopening the same menu kept its last
+        // wheel position and the highlighted top row could be off screen.
+        ui.ctx()
+            .data_mut(|d| d.remove::<CompletionMarker>(completion_scrolled_to()));
         None
     };
     let Some(i) = clicked else {
@@ -1082,10 +1087,47 @@ struct CompletionList<'a> {
     shape: CompletionShape,
 }
 
-/// Where the drawn completion popup's own scroll state lives: the last row it
-/// scrolled to, so the popup follows the highlight only when it moves.
+/// Where the drawn completion popup's own scroll state lives, so the popup
+/// follows the highlight only when what it is showing changed.
 fn completion_scrolled_to() -> Id {
     Id::unique("codemason_completion_scrolled_to")
+}
+
+/// What the popup last scrolled for: the highlighted row, under the identity
+/// of the rows it was highlighted in.
+///
+/// The index alone is not enough. Filtering to a different set of rows, opening
+/// another folder, or reopening the popup all leave the highlight at the same
+/// index, so a marker that compared only the index kept a wheel position from a
+/// listing that was no longer on screen - and the selected row, back at 0, was
+/// left above the visible rows of a list the user had only just opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CompletionMarker {
+    /// The drawn rows, hashed: the same rows in the same order are the same
+    /// listing, and any other rows are not.
+    listing: u64,
+    /// The highlighted row.
+    selected: usize,
+}
+
+/// The identity of a completion list's rows, for [`CompletionMarker`].
+///
+/// # Arguments
+///
+/// * `rows` - the rows as drawn, lead text and detail.
+///
+/// # Returns
+///
+/// A hash of the row count and every row's text.
+fn listing_hash(rows: &[(&str, &str)]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    rows.len().hash(&mut hasher);
+    for (lead, detail) in rows {
+        lead.hash(&mut hasher);
+        detail.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 impl CompletionList<'_> {
@@ -1126,12 +1168,18 @@ impl CompletionList<'_> {
         let max_height = (anchor.top() - window.top() - COMPLETION_TOP_GAP)
             .min(ROOMY_HEIGHT * COMPLETION_MAX_ROWS as f32)
             .max(ROOMY_HEIGHT);
-        // The highlight moved (a key, a fresh filter): bring it into view
-        // without disturbing a wheel scroll of a still list.
+        // Scroll for the highlight only when it moved, or when the rows it is
+        // highlighted in changed: a fresh listing puts the highlight back at
+        // the top, and the wheel position of the listing that is no longer
+        // drawn must not leave that row off screen.
+        let marker = CompletionMarker {
+            listing: listing_hash(self.rows),
+            selected: self.selected,
+        };
         let scrolled_to = ctx.data_mut(|d| {
-            let last = d.get_temp::<usize>(completion_scrolled_to());
-            d.insert_temp(completion_scrolled_to(), self.selected);
-            last != Some(self.selected)
+            let last = d.get_temp::<CompletionMarker>(completion_scrolled_to());
+            d.insert_temp(completion_scrolled_to(), marker);
+            last != Some(marker)
         });
         egui::Area::new(Id::unique("codemason_completion_popup"))
             .order(egui::Order::Foreground)
@@ -1163,57 +1211,69 @@ impl CompletionList<'_> {
                                 width * SLASH_LEAD_FRACTION,
                             ),
                         };
-                        let body = |ui: &mut egui::Ui| {
-                            // The rows sit flush, as table rows do.
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            for (i, (row, detail)) in self.rows.iter().enumerate() {
-                                let selected = i == self.selected;
-                                let shown = match self.shape {
-                                    CompletionShape::Mentions => material::list::dense_icon_option(
-                                        ui,
-                                        palette,
-                                        0.0,
-                                        self.icons.get(i).copied(),
-                                        row,
+                        // Only the rows in view are laid out: a directory of
+                        // thousands of entries would otherwise build a widget
+                        // and an accessibility node for every one of them each
+                        // frame, for at most [`COMPLETION_MAX_ROWS`] rows on
+                        // screen.
+                        let mut row = |ui: &mut egui::Ui, i: usize| {
+                            let (lead, detail) = self.rows[i];
+                            let selected = i == self.selected;
+                            let shown = match self.shape {
+                                CompletionShape::Mentions => material::list::dense_icon_option(
+                                    ui,
+                                    palette,
+                                    0.0,
+                                    self.icons.get(i).copied(),
+                                    lead,
+                                    selected,
+                                    ROOMY_HEIGHT,
+                                ),
+                                CompletionShape::Commands => material::list::dense_table_option(
+                                    ui,
+                                    palette,
+                                    material::list::TABLE_INDENT,
+                                    &material::list::TableOption {
+                                        lead: leads.get(i).map_or(lead, String::as_str),
+                                        detail,
+                                        lead_width,
                                         selected,
-                                        ROOMY_HEIGHT,
-                                    ),
-                                    CompletionShape::Commands => {
-                                        let lead = if i < leads.len() {
-                                            leads[i].as_str()
-                                        } else {
-                                            row
-                                        };
-                                        material::list::dense_table_option(
-                                            ui,
-                                            palette,
-                                            material::list::TABLE_INDENT,
-                                            &material::list::TableOption {
-                                                lead,
-                                                detail,
-                                                lead_width,
-                                                selected,
-                                                height: ROOMY_HEIGHT,
-                                            },
-                                        )
-                                    }
-                                };
-                                if selected && scrolled_to {
-                                    shown.scroll_to_me(None);
-                                }
-                                if shown.clicked() {
-                                    clicked = Some(i);
-                                }
+                                        height: ROOMY_HEIGHT,
+                                    },
+                                ),
+                            };
+                            if shown.clicked() {
+                                clicked = Some(i);
                             }
                         };
                         if self.rows.is_empty() {
                             crate::dialogs::material_hint(ui, palette, self.empty);
                         } else {
-                            egui::ScrollArea::vertical()
+                            // The rows sit flush, as table rows do, so a row
+                            // and its gap are exactly [`ROOMY_HEIGHT`] - which
+                            // is what `show_rows` assumes when it decides which
+                            // rows are in view.
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            let mut area = egui::ScrollArea::vertical()
                                 .id_salt(self.label)
                                 .max_height(max_height)
-                                .auto_shrink([false, false])
-                                .show(ui, body);
+                                .auto_shrink([false, false]);
+                            // The highlight moved, or the rows changed under it:
+                            // scroll it back into view in one step. A requested
+                            // rect would be animated over several frames, and
+                            // the offset is exactly computable here because every
+                            // row is one `ROOMY_HEIGHT`.
+                            if scrolled_to {
+                                let view = max_height / ROOMY_HEIGHT;
+                                let top = (self.selected as f32)
+                                    .min((self.rows.len() as f32 - view).max(0.0));
+                                area = area.vertical_scroll_offset((top * ROOMY_HEIGHT).max(0.0));
+                            }
+                            area.show_rows(ui, ROOMY_HEIGHT, self.rows.len(), |ui, range| {
+                                for i in range {
+                                    row(ui, i);
+                                }
+                            });
                         }
                     });
                     list.response.widget_info(|| {

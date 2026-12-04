@@ -2505,6 +2505,19 @@ or sent by a dialog to close itself leaves the turn running; the stop-agent
 duty was removed from `Alt+X`, which is now the Auto-fix panel's), and `Tab`
 completes the slash-command menu.
 
+**Enter in the slash-command menu** (`input::slash_menu_key`) acts on the
+*highlighted* row, never on the typed text alone: Enter completes that command
+into the prompt as `/<trigger> ` with the cursor after the space, so arguments
+can follow, and runs the typed text only when the highlight *is* the command
+the text spells out. Both halves of that one rule are needed. A half-typed
+`/he` therefore never runs whatever happened to be highlighted, and a
+highlight the user moved off the command they typed is what Enter completes
+instead of running it - typing `/clear` with the selection on `/memory` (whose
+description also contains "clear") completes `/memory `, and clearing the
+session history takes a second Enter on the completed text. Arguments are not
+part of the comparison: a space closes the menu, so the Enter that follows one
+reaches the submit path with them.
+
 **Command palette.** `palette.show` opens `App::palette`
 (`crates/codemason-app-core/src/palette.rs`), which lists every catalog action
 (`action:<id>`, with its key), every slash command (`slash:<trigger>`), every
@@ -2615,14 +2628,24 @@ returns to searching the whole tree. A folder row is opened with `Tab` or
 the prompt as `@path`. At the root the browser is not "inside" anything
 (`FileMenuState::current_dir` is `None` there), so a query typed at the top
 fuzzy-matches the project index as before and a file several folders down is
-still found; inside a folder the same query filters that folder. `Ctrl+\`
+still found; inside a folder the same query filters that folder. An empty
+listing still opens the browser (only a folder that no longer exists closes
+it), so an empty project - or one holding only hidden entries - draws the
+picker's empty state and `Ctrl+\` can reveal what it is not showing. `Ctrl+\`
 toggles hidden files, `Esc` closes the browser, and a `#` after the path
 closes it so a line range can be typed (see below). The GUI draws it as a
 Material menu surface of roomy list options, each row leading with a folder,
 file or search icon (`material::list::dense_icon_option`; the icon is
 decorative and the path stays the row's accessible name), at most half the
-prompt's width (`MENTION_WIDTH_FACTOR`) and at most eight rows tall, scrolling
-to keep the highlighted row in view.
+prompt's width (`MENTION_WIDTH_FACTOR`) and at most eight rows tall
+(`COMPLETION_MAX_ROWS`). The rows are virtualised with `ScrollArea::show_rows`,
+so a folder of thousands of entries lays out only the rows in view rather than
+a widget and an accessibility node for each; the highlighted row is scrolled
+into view by an exact `vertical_scroll_offset` whenever the highlight moves or
+the listing under it changes (a filter, an opened folder, or a reopened popup,
+tracked by `CompletionMarker`: the row identity hash plus the index, cleared
+when the popup closes), so a wheel scroll of one listing never leaves the next
+one's highlighted row off screen.
 
 **Line-range mentions.** A file mention may name lines: `@src/a.rs#20-45`
 (lines 20 to 45, 1-based, inclusive) or `@src/a.rs#20` (one line)

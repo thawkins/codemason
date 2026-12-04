@@ -2334,9 +2334,19 @@ impl App {
             }
         }
 
-        if entries.is_empty() {
+        if entries.is_empty() && !abs.is_dir() {
+            // The folder this browser was showing is gone: there is nothing
+            // left to browse, so the picker closes rather than offering rows
+            // for a path that no longer exists.
             self.file_menu = None;
         } else {
+            // An empty listing still opens the browser, so an empty project -
+            // or one holding only hidden entries - draws its empty state, and
+            // `Ctrl+\` (which only acts while the picker is open) can reveal
+            // the hidden files it is not showing. Closing here made a bare `@`
+            // open nothing at all in such a project, which read as the picker
+            // being broken rather than as the project having no files.
+            //
             // The project root is the browser's root, not a folder inside it:
             // `current_dir: None` is what lets a query typed there search the
             // whole tree instead of filtering the top level.

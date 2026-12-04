@@ -970,25 +970,32 @@ fn slash_menu_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
             None
         }
         Key::Enter => {
-            // Enter completes the highlighted command into the prompt
+            // Enter completes the *highlighted* command into the prompt
             // (`/<trigger> `, cursor after the space) so arguments can follow,
-            // unless the typed text already names a command this menu
-            // offers - with or without arguments - which runs as it always
-            // has. A half-typed `/he` therefore never runs whatever happened
-            // to be highlighted.
+            // and runs the typed text only when that highlight is the very
+            // command the text spells out. Two cases follow from that one
+            // rule: a half-typed `/he` never runs whatever happened to be
+            // highlighted, and a highlight the user moved off the command
+            // they typed - `/clear` with the selection on `/memory`, whose
+            // description also contains "clear" - is what Enter completes
+            // instead of running the typed one. Arguments are not considered:
+            // typing a space closes this menu, so `Enter` reaches the submit
+            // path with them.
             let typed = app.session.input.trim_end().to_string();
             let typed_command = typed.split_whitespace().next().unwrap_or_default();
-            let (names_a_command, has_entry, filter) = {
+            let (runs_typed, has_entry, filter) = {
                 let menu = app.slash_menu.as_ref()?;
+                let highlighted = menu
+                    .matches
+                    .get(menu.selected)
+                    .map(|entry| format!("/{}", entry.trigger));
                 (
-                    menu.matches
-                        .iter()
-                        .any(|entry| format!("/{}", entry.trigger) == typed_command),
+                    highlighted.as_deref() == Some(typed_command),
                     menu.selected < menu.matches.len(),
                     menu.filter.clone(),
                 )
             };
-            if names_a_command {
+            if runs_typed {
                 // Slash commands are queueable like plain messages (FR-017
                 // amendment): a `SlashCommand` action is emitted while the
                 // agent executes and the submit handler enqueues it. No busy

@@ -463,6 +463,68 @@ async fn slash_menu_navigation_select_and_escape() {
 }
 
 #[tokio::test]
+async fn slash_menu_enter_completes_the_highlighted_command_not_the_typed_one() {
+    // Enter acts on the *highlighted* row, so moving the highlight off the
+    // command that was typed must not run the typed one. `/clear` is typed, and
+    // a command whose description also matches "clear" is highlighted: Enter
+    // completes that command into the prompt, and nothing runs - running
+    // `/clear` would have wiped the session history instead.
+    let mut app = support::make_app();
+    app.session.input = "/clear".to_string();
+    app.session.input_cursor = app.session.input.chars().count();
+    app.slash_menu = Some(SlashMenuState {
+        matches: vec![slash_entry("clear"), slash_entry("memory")],
+        selected: 1,
+        filter: "clear".to_string(),
+    });
+
+    let action = handle_key(&mut app, key(KeyCode::Enter)).await;
+    assert!(
+        action.is_none(),
+        "Enter completed the highlight instead of running /clear: {action:?}"
+    );
+    assert_eq!(
+        app.session.input, "/memory ",
+        "the highlighted command is what Enter completed"
+    );
+    assert_eq!(app.session.input_cursor, app.session.input.chars().count());
+
+    // With the highlight on the typed command, Enter runs it as it always has.
+    let mut app = support::make_app();
+    app.session.input = "/clear".to_string();
+    app.session.input_cursor = app.session.input.chars().count();
+    app.slash_menu = Some(SlashMenuState {
+        matches: vec![slash_entry("clear"), slash_entry("memory")],
+        selected: 0,
+        filter: "clear".to_string(),
+    });
+    let action = handle_key(&mut app, key(KeyCode::Enter)).await;
+    match action {
+        Some(InputAction::SlashCommand(cmd)) => assert_eq!(cmd, "/clear"),
+        other => panic!("expected the typed command to run, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn slash_menu_enter_completes_a_half_typed_command() {
+    // The complement of the case above: typing `/he` highlights `help` (no
+    // command is spelled out yet), so Enter completes it rather than running
+    // whatever happened to be highlighted.
+    let mut app = support::make_app();
+    app.session.input = "/he".to_string();
+    app.session.input_cursor = app.session.input.chars().count();
+    app.slash_menu = Some(SlashMenuState {
+        matches: vec![slash_entry("help"), slash_entry("history")],
+        selected: 0,
+        filter: "he".to_string(),
+    });
+
+    let action = handle_key(&mut app, key(KeyCode::Enter)).await;
+    assert!(action.is_none(), "a half-typed command does not run");
+    assert_eq!(app.session.input, "/help ");
+}
+
+#[tokio::test]
 async fn file_menu_navigation_and_editing_keys() {
     let mut app = support::make_app();
     app.session.input = "@/x".to_string();
