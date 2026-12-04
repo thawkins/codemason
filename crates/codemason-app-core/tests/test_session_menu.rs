@@ -105,6 +105,216 @@ async fn test_session_menu_section_slash_commands() {
 }
 
 #[tokio::test]
+async fn test_session_menu_reset_asks_first_and_removes_the_transcript() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.storage
+        .create_message(&codemason_agent::message::Message::user_text(&b, "hello"))
+        .expect("message");
+    assert_eq!(app.storage.get_messages(&b).expect("stored").len(), 1);
+
+    app.execute_slash_command(&format!("/session reset {b}"))
+        .await;
+
+    // Nothing is removed until the answer: the dialog opens on `No`.
+    assert!(app.row_action_confirm_open(), "Reset asks first");
+    assert!(!app.row_action_confirm_is_yes(), "the default is No");
+    assert_eq!(
+        app.storage.get_messages(&b).expect("stored").len(),
+        1,
+        "answering nothing removes nothing"
+    );
+
+    app.handle_key_event(key(KeyCode::Right)).await;
+    assert!(app.row_action_confirm_is_yes());
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(!app.row_action_confirm_open(), "the dialog closes");
+    assert!(
+        app.storage.get_messages(&b).expect("stored").is_empty(),
+        "the whole transcript is gone"
+    );
+    assert!(
+        app.storage.get_session(&b).expect("get").is_some(),
+        "the session itself stays"
+    );
+    assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
+    assert!(app.status.contains("session reset"), "{}", app.status);
+}
+
+#[tokio::test]
+async fn test_session_menu_reset_clears_the_open_view() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.session
+        .messages
+        .push(codemason_agent::message::Message::user_text(&b, "hello"));
+    app.session.unread = true;
+
+    app.execute_slash_command(&format!("/session reset {b}"))
+        .await;
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(app.session.messages.is_empty(), "the view is emptied");
+    assert!(!app.session.unread, "no unread mark after a reset");
+}
+
+/// Reset is refused while any work that writes history is in flight, not only
+/// while a turn is visibly processing: a compaction of either kind, a
+/// `/compress` run, a dispatched turn that has not started (`cancel_flag` set,
+/// `is_processing` not yet), and a send parked behind a compaction all persist
+/// into the transcript when they complete.
+#[tokio::test]
+async fn test_session_menu_reset_refuses_a_busy_session() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.storage
+        .create_message(&codemason_agent::message::Message::user_text(&b, "hello"))
+        .expect("message");
+
+    // The flag is shared by every case, so the "dispatched but not started"
+    // case has a real cancel flag like the one `dispatch_message` sets.
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let busy: [(
+        &str,
+        fn(&mut codemason_app_core::app::App, &std::sync::Arc<std::sync::atomic::AtomicBool>),
+    ); 5] = [
+        ("a turn processing", |app, _| {
+            app.session.is_processing = true
+        }),
+        ("a manual compaction", |app, _| {
+            app.session.compact_in_progress = true;
+        }),
+        ("an auto compaction", |app, _| {
+            app.session.auto_compact_in_progress = true;
+        }),
+        ("a compress run", |app, _| {
+            app.session.compress_in_progress = true;
+        }),
+        ("a dispatched turn that has not started", |app, f| {
+            app.session.cancel_flag = Some(f.clone());
+        }),
+    ];
+    for (what, set) in busy {
+        set(&mut app, &flag);
+        app.execute_slash_command(&format!("/session reset {b}"))
+            .await;
+        assert!(
+            !app.row_action_confirm_open(),
+            "no dialog while {what} is in flight"
+        );
+        assert!(
+            app.status.contains("still working"),
+            "the refusal for {what} says what to wait for: {}",
+            app.status
+        );
+        assert_eq!(
+            app.storage.get_messages(&b).expect("stored").len(),
+            1,
+            "nothing is removed while {what} is in flight"
+        );
+        app.session.is_processing = false;
+        app.session.compact_in_progress = false;
+        app.session.auto_compact_in_progress = false;
+        app.session.compress_in_progress = false;
+        app.session.cancel_flag = None;
+    }
+}
+
+/// A compaction that finishes after the reset would write its summarised
+/// history back into the session, so the processor's cached session state - its
+/// converted chat messages and the provider-reported token count with its
+/// estimate anchor, which sizes the next pre-send compaction check - is cleared
+/// with the transcript.
+#[tokio::test]
+async fn test_session_menu_reset_clears_the_cached_session_state() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.storage
+        .create_message(&codemason_agent::message::Message::user_text(&b, "hello"))
+        .expect("message");
+    let state = app
+        .session_processor
+        .session_manager
+        .session_state_cache(&b);
+    state
+        .lock()
+        .expect("state")
+        .set_reported_input_tokens(40_000, Some(39_000));
+    assert_eq!(
+        state.lock().expect("state").last_reported_input_tokens(),
+        40_000
+    );
+
+    app.execute_slash_command(&format!("/session reset {b}"))
+        .await;
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert_eq!(
+        state.lock().expect("state").last_reported_input_tokens(),
+        0,
+        "the deleted history is no longer described by a token count"
+    );
+}
+
+/// A remote-backed session's conversation lives on the remote server too, and
+/// `RemoteBackend::create_session` reuses the conversation registered for this
+/// local session id, which a reset does not change. The mapping goes with the
+/// transcript so the next turn opens a fresh remote conversation.
+#[tokio::test]
+async fn test_session_menu_reset_forgets_the_remote_conversation() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    codemason_agent::backend::remember_remote_session("remote-a", &b, "remote-session-1");
+    codemason_agent::backend::remember_remote_session("remote-b", &b, "remote-session-2");
+    assert_eq!(
+        codemason_agent::backend::cached_remote_session("remote-a", &b).as_deref(),
+        Some("remote-session-1")
+    );
+
+    app.execute_slash_command(&format!("/session reset {b}"))
+        .await;
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert_eq!(
+        codemason_agent::backend::cached_remote_session("remote-a", &b),
+        None,
+        "the remote conversation is not continued"
+    );
+    assert_eq!(
+        codemason_agent::backend::cached_remote_session("remote-b", &b),
+        None,
+        "every backend's mapping goes, not only one"
+    );
+}
+
+/// A plan whose review finished during an idle turn sits in
+/// `plan_approval_pending`, not in `settled_plans`. Left there it would still be
+/// drawn after the transcript was cleared, and approving it would restore its
+/// text into the emptied session.
+#[tokio::test]
+async fn test_session_menu_reset_clears_a_pending_plan() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.session.plan_approval_pending = Some(codemason_app_core::app::PlanApprovalState {
+        plan_text: "the old plan".to_string(),
+        anchor: None,
+    });
+    app.session.last_input_tokens = 40_000;
+
+    app.execute_slash_command(&format!("/session reset {b}"))
+        .await;
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(
+        app.session.plan_approval_pending.is_none(),
+        "the deleted plan is not still on offer"
+    );
+    assert_eq!(
+        app.session.last_input_tokens, 0,
+        "the context-usage figure described the deleted transcript"
+    );
+}
+
+#[tokio::test]
 async fn test_session_menu_delete_refuses_while_a_sub_agent_runs() {
     let (mut app, a, _b) = app_with_sidebar().await;
     let child = format!("{a}-child");

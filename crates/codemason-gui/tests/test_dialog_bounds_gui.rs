@@ -120,7 +120,7 @@ fn test_dialog_bounds_long_session_menu_stays_in_a_small_window() {
     assert!(inside_window(last), "item {last:?} in window {WINDOW:?}");
 }
 
-/// The 13 items a bound session's menu lists: `Open PR`, `Auto-fix` and
+/// The 14 items a bound session's menu lists: `Open PR`, `Auto-fix` and
 /// `PR/MRs` in the leading group, then the base items. Five groups add four
 /// rules.
 fn session_menu_items() -> Vec<MenuItem> {
@@ -143,17 +143,18 @@ fn session_menu_items() -> Vec<MenuItem> {
         item("Fork", Some('f'), MenuAction::Fork, 1),
         item("Move to section", None, MenuAction::MoveTo, 2),
         item("Pause", None, MenuAction::ToggleRun, 3),
+        item("Reset", None, MenuAction::Reset, 3),
         item("Archive", Some('a'), MenuAction::Archive, 3),
         item("Delete", Some('d'), MenuAction::Delete, 3),
         item("Terminal", Some('t'), MenuAction::Terminal, 4),
     ]
 }
 
-/// What a menu of 13 items in five groups needs: 13 rows, the four rules
+/// What a menu of 14 items in five groups needs: 14 rows, the four rules
 /// between the groups, and the surface's padding above and below.
 fn session_menu_height() -> f32 {
     [
-        13.0 * DENSE_ITEM_HEIGHT,
+        14.0 * DENSE_ITEM_HEIGHT,
         4.0 * space::SM,
         2.0 * SURFACE_PADDING,
     ]
@@ -207,10 +208,11 @@ fn test_dialog_bounds_session_menu_shows_every_item_without_scrolling() {
 fn test_dialog_bounds_session_menu_flips_above_a_pointer_with_no_room_below() {
     let height = session_menu_height();
     // Near the bottom of a window too short to hold the menu below the
-    // pointer, so it opens upwards from the pointer's bottom edge.
-    let pointer = egui::pos2(600.0, 500.0);
+    // pointer, but tall enough to hold it above, so it opens upwards from
+    // the pointer's bottom edge.
+    let pointer = egui::pos2(600.0, 560.0);
     let items = session_menu_items();
-    let (_rt, mut harness) = rig_sized(egui::vec2(1200.0, 520.0), |app| {
+    let (_rt, mut harness) = rig_sized(egui::vec2(1200.0, 600.0), |app| {
         app.sidebar.selected.insert("s-a".to_string());
         app.sidebar.menu = Some(SessionMenu {
             target: MenuTarget::Selection,

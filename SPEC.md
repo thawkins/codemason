@@ -861,12 +861,23 @@ replayed:
   list, so a block that exists only in the persisted record would arrive one turn
   too late.
 - **Omitting.** `echo_reasoning` is declared per family (`true` for Anthropic
-  Messages, `false` for the other five). The encoder writes
-  `{"type":"thinking","thinking":<text>}` plus `signature` - and writes no
-  `signature` key at all for a block recorded without one, rather than a `null` -
-  only where the profile declares it. Every other family omits the part, and that
-  omission is a declared term of the contract rather than the silent drop it was
-  before.
+  Messages and native Ollama, `false` for the other four). For Anthropic the
+  encoder writes `{"type":"thinking","thinking":<text>}` plus `signature` - and
+  writes no `signature` key at all for a block recorded without one, rather than
+  a `null`. Native Ollama has no signature slot: the reasoning text goes on the
+  assistant message's own `thinking` field. Without it a thinking model (seen
+  with `deepseek-v4.1-flash` on Ollama Cloud) read back a turn in which no step
+  had thought, drifted to acting without thinking, and then to ending turns on
+  a progress note. Every other family omits the part, and that omission is a
+  declared term of the contract rather than the silent drop it was before.
+- **One assistant turn per step.** A step's text and its tool calls are one
+  assistant turn on the wire: native Ollama writes `content` beside
+  `tool_calls` in one message, and OpenAI chat keeps the text as `content`
+  beside `tool_calls` instead of dropping it. Native Ollama used to write a
+  text-only assistant message followed by a call-only one, so every narrated
+  step in the history showed the model a turn ending on "Now the tests:", and
+  the model copied it: the root cause of the stalls `session::stall_guard`
+  nudges.
 
 Neither history converter consults `echo_reasoning`: the omission is a property
 of the wire contract, so deciding it anywhere but the encoder would re-implement
@@ -2849,6 +2860,7 @@ and milestones: `docs/plans/SESSIONMENU.md`.
 | Fork | `F` | always | Copies the transcript into a new session (`kind = 'fork'`) and focuses it; refused while the session is running; same as `f` |
 | Move to section | | always | Submenu: back to its project, each section, `New section...` (prefills `/session section new`) |
 | Archive | `A` | always | Same as `a`; refused while running |
+| Reset | | always | Removes the session's whole transcript and leaves the session itself in place and unused. Asks first (default No), naming the session and how many stored messages go. On `Reset`, `Storage::delete_messages` removes every message and its search-index row in one transaction, the open view (focused or parked) loses its transcript, queued input, undo/redo stack, settled question and plan cards, a plan still awaiting review, its unread/failed marks and its `last_input_tokens`, the processor's cached session state is cleared (its converted chat messages and the provider-reported input-token count with its estimate anchor would otherwise size the next pre-send compaction check from a conversation the session no longer holds), and the cached remote conversation is dropped (`RemoteBackend::create_session` reuses the remote session registered for this local id, which a reset does not change), and the session row keeps its id, project, directory, title, section and place in the sidebar. Refused while the session has work in flight - a turn being processed, a manual or automatic compaction, a `/compress` run, a turn dispatched but not yet started, or a send parked behind a compaction - because each writes its result into the history the reset emptied. The same as `/session reset [id-or-title]` |
 | Delete | `D` | always | Asks first (default No), naming the child-session count; deletes the session, its sub-agent sessions, messages, binding and Auto-fix records; forks survive, unlinked. Refused while the session or any of its sub-agent, teammate or skill sessions is running |
 
 **Project menu.** The same keys and right-click on a project heading open

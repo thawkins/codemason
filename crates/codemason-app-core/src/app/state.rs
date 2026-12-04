@@ -1368,6 +1368,16 @@ pub enum RowAction {
         /// Where they come from (a project name, `the selection`).
         label: String,
     },
+    /// Remove every message of a session and leave the session itself in
+    /// place, unused (the sidebar's `Reset`).
+    ResetSession {
+        /// The session the answer empties.
+        session_id: String,
+        /// The session title (or `untitled <id>`), for the dialog body.
+        title: String,
+        /// How many stored messages go.
+        messages: usize,
+    },
     /// Pause, run or delete an agent row of the Sessions pane (its row
     /// icons, its menu, `Space` / `Delete`); see [`crate::agent_rows`].
     Agent {
@@ -1459,6 +1469,7 @@ impl RowAction {
             Self::DeleteSessions { session_ids, .. } => {
                 format!(" Delete {} sessions? ", session_ids.len())
             }
+            Self::ResetSession { .. } => " Reset session? ".to_string(),
             Self::Agent {
                 verb,
                 target,
@@ -1483,6 +1494,7 @@ impl RowAction {
     pub fn confirm_label(&self) -> &'static str {
         match self {
             Self::DeleteSession { .. } | Self::DeleteSessions { .. } => "Delete",
+            Self::ResetSession { .. } => "Reset",
             Self::Agent { verb, target, .. } => crate::agent_rows::confirm_label(*verb, target),
             Self::RemoveAutofix { .. } => "Remove",
         }
@@ -1508,6 +1520,19 @@ impl RowAction {
                 session_ids.len(),
                 short_suffix(label, 30)
             ),
+            Self::ResetSession {
+                title, messages, ..
+            } => {
+                let count = match messages {
+                    0 => "no stored messages".to_string(),
+                    1 => "1 stored message".to_string(),
+                    n => format!("{n} stored messages"),
+                };
+                format!(
+                    "{} keeps its id and place; {count} are removed and cannot be recovered",
+                    short_suffix(title, 40)
+                )
+            }
             Self::Agent { verb, target, .. } => crate::agent_rows::consequence(*verb, target),
             Self::RemoveAutofix { label, .. } => {
                 format!("{label} is no longer watched or woken; the request itself is left open")

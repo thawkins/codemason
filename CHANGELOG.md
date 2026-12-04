@@ -2,8 +2,48 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added: a **Reset** item on a session row's context menu (and
+  `/session reset [id-or-title]`), which empties one session and leaves it in
+  place, unused. It asks first with the row-action confirmation dialog, whose
+  default is `No` and whose confirming button reads `Reset`; the body names
+  the session and how many stored messages go. On `Reset`,
+  `Storage::delete_messages` removes every message and its search-index row in
+  one transaction, and the session row keeps its id, project, directory, title,
+  section and place in the sidebar - so it stays listed and can start a new
+  conversation. Every other copy of the conversation goes with it, or the next
+  turn would send the history the reset emptied: the open view (focused or
+  parked) loses its transcript, queued input, undo/redo stack, settled question
+  and plan cards, a plan still awaiting review, its unread/failed marks and its
+  `last_input_tokens` (the size of the last request, which describes the deleted
+  transcript); the processor's cached session state is cleared, so its converted
+  chat messages and the provider-reported input-token count with its estimate
+  anchor no longer size the next pre-send compaction check from a conversation
+  the session no longer holds; and the remote conversation is dropped, because
+  `RemoteBackend::create_session` reuses the remote session registered for this
+  local id and a reset does not change it. A session with work still in flight
+  is refused before the question, not only one visibly processing: a turn being
+  processed, a manual or automatic compaction, a `/compress` run, a turn
+  dispatched but not yet started, and a send parked behind a compaction all
+  persist into the transcript when they complete. The item is drawn as
+  destructive alongside `Delete`, and it sits in the same group.
+
 ### Fixed
 
+- Fixed: the root cause of the frequent mid-task stalls on Ollama Cloud
+  (`Stall detected. ... finish=stop output_tokens=24`). The native Ollama
+  encoder wrote each step that narrated before calling a tool as two assistant
+  messages - the note ("Now the tests:") as a finished reply, then the calls -
+  so the replayed history taught the model to end its turn on a progress note,
+  and it did so more often the longer the turn ran. A step's text and calls are
+  now one assistant message. The stall guard stays as a backstop.
+- Fixed: native Ollama now replays each step's reasoning as the message's
+  `thinking` field (`OLLAMA_NATIVE.echo_reasoning` is `true`). Without it a
+  thinking model read back a turn in which no step had thought and drifted to
+  answering without thinking; the context meter now counts that reasoning.
+- Fixed: the OpenAI chat encoder dropped a step's text whenever the step also
+  called a tool; the text now goes out as `content` beside `tool_calls`.
 - Fixed: Auto-merge no longer carries over when a session is rebound to a
   different pull or merge request. The rebind reset Auto-fix's pause and head
   commit but kept `session_requests.automerge`, so a request the agent opened

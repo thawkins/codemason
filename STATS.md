@@ -2,6 +2,17 @@
 
 **Version:** 1.0.187
 
+> **The root cause of the Ollama Cloud stalls (unreleased).** No crate, file or
+> public API is added or removed. `2f623695` changes the wire encoders in
+> `codemason-llm` only: native Ollama sends a step's text and tool calls as one
+> assistant message and replays its reasoning as `thinking`
+> (`OLLAMA_NATIVE.echo_reasoning` is now `true`), and OpenAI chat keeps a step's
+> text beside its `tool_calls`. Three tests are added to
+> `test_wire_encode_message.rs`; the replay and profile-table tests each have
+> one assertion updated to the new contract. `codemason-llm`: 695 tests and 30 doc tests pass. README.md and
+> QUICKSTART.md are unchanged (no user-facing command or setting moved); SPEC.md
+> and CHANGELOG.md describe the change.
+
 > **Deep-refactor audit 2026-12-05 and car A (unreleased).** No crate is added
 > or removed. `docs/reports/deep-refactor-audit-2026-12-05.md` audits the 193
 > commits since the previous train and plans a 14-car cleanup train. Car A fixes

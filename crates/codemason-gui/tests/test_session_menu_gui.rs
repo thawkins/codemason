@@ -93,6 +93,7 @@ async fn test_session_menu_m_opens_menu_with_accelerators_and_rules() {
         MenuAction::MoveTo,
         // The row's run/pause toggle, greyed while nothing runs.
         MenuAction::ToggleRun,
+        MenuAction::Reset,
         MenuAction::Archive,
         MenuAction::Delete,
     ]);
@@ -101,6 +102,15 @@ async fn test_session_menu_m_opens_menu_with_accelerators_and_rules() {
         expected.push(MenuAction::Terminal);
     }
     assert_eq!(actions, expected);
+    // `Reset` is its own label and is drawn as destructive: choosing it
+    // removes the whole transcript.
+    let reset = menu
+        .items
+        .iter()
+        .find(|i| i.action == MenuAction::Reset)
+        .expect("a Reset item");
+    assert_eq!(reset.label, "Reset");
+    assert!(reset.danger, "Reset is drawn as destructive");
     draw_effects(&mut app);
     let _area = app.sidebar.menu.as_ref().expect("menu").area;
     // The menu's top border is `lines[0]`, so an item's screen line is its
