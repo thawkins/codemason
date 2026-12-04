@@ -52,6 +52,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::event::Event;
+use codemason_app_core::app::cleanup::CleanupReport;
 use codemason_app_core::app::{App, LogLevel, UiCommand};
 use codemason_app_core::input_event::KeyInput;
 use codemason_app_core::log_channel::TuiLogReceiver;
@@ -881,11 +882,19 @@ impl Shell {
     ///
     /// The entries travel as values from the dialog, so nothing is parsed from
     /// command text and nothing is queued behind a running turn. Without
-    /// attached sources there is no runtime to await the removal on, so the
-    /// selection is dropped rather than half-run.
+    /// attached sources there is no runtime to await the removal on, so nothing
+    /// is removed and every ticked entry is reported as kept, naming the reason.
     fn run_cleanup(&mut self, choice: dialogs::cleanup::CleanupChoice) {
         let Some(sources) = self.sources.as_ref() else {
-            tracing::debug!("cleanup: no runtime, the selection is dropped");
+            let report = CleanupReport {
+                removed: Vec::new(),
+                skipped: choice
+                    .entries
+                    .iter()
+                    .map(|entry| format!("{}: no runtime to remove it on", entry.label))
+                    .collect(),
+            };
+            self.app.report_cleanup(&report);
             return;
         };
         let report = sources

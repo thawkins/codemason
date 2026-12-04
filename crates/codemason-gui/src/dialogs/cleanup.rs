@@ -51,6 +51,10 @@ pub const SELECT_NONE: &str = "Select none";
 pub const NOTHING_TO_CLEAN: &str =
     "Nothing unused: no stale worktree, swarm folder or team folder was found.";
 
+/// What the dialog says when the scan could not read a group, so an empty list
+/// is not a clean tree.
+pub const SCAN_INCOMPLETE: &str = "The scan could not read everything:";
+
 /// The headings the dialog lists, in order, each with its kind.
 const SECTIONS: [CleanupKind; 3] = [CleanupKind::Worktree, CleanupKind::Swarm, CleanupKind::Team];
 
@@ -64,6 +68,9 @@ struct CleanupState {
     entries: Vec<CleanupEntry>,
     /// Whether each entry is ticked, in step with `entries`.
     checked: Vec<bool>,
+    /// What the scan could not read, one line per group. Non-empty means the
+    /// empty inventory is not "nothing unused" but "nothing could be looked at".
+    problems: Vec<String>,
 }
 
 /// What the person decided.
@@ -85,7 +92,8 @@ fn state_id() -> Id {
 /// * `ctx` - the window's context.
 /// * `app` - the App whose storage and open sessions the scan reads.
 pub fn open(ctx: &egui::Context, app: &App) {
-    open_with(ctx, app.cleanup_entries());
+    let (entries, problems) = app.cleanup_scan();
+    open_with_problems(ctx, entries, problems);
 }
 
 /// Open the Cleanup dialog on an inventory the caller already has, rather than
@@ -97,8 +105,31 @@ pub fn open(ctx: &egui::Context, app: &App) {
 /// * `entries` - the rows to list, unticked.
 #[doc(hidden)]
 pub fn open_with(ctx: &egui::Context, entries: Vec<CleanupEntry>) {
+    open_with_problems(ctx, entries, Vec::new());
+}
+
+/// [`open_with`] with the groups the scan could not read, so an inventory that
+/// is empty because nothing could be looked at says so instead of "nothing
+/// unused".
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `entries` - the rows to list, unticked.
+/// * `problems` - one line per group the scan could not read.
+#[doc(hidden)]
+pub fn open_with_problems(ctx: &egui::Context, entries: Vec<CleanupEntry>, problems: Vec<String>) {
     let checked = vec![false; entries.len()];
-    ctx.data_mut(|d| d.insert_temp(state_id(), CleanupState { entries, checked }));
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            state_id(),
+            CleanupState {
+                entries,
+                checked,
+                problems,
+            },
+        );
+    });
 }
 
 /// Whether the Cleanup dialog is open.
@@ -137,8 +168,21 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<CleanupChoice> {
         WIDTH,
         |ui| {
             if state.entries.is_empty() {
+                // An empty list only means "nothing unused" when the scan could
+                // read every group. Otherwise it found nothing because it could
+                // not look, and saying "nothing unused" would be a false clean.
+                let text = if state.problems.is_empty() {
+                    NOTHING_TO_CLEAN.to_string()
+                } else {
+                    let mut text = String::from(SCAN_INCOMPLETE);
+                    for problem in &state.problems {
+                        text.push_str("\n- ");
+                        text.push_str(problem);
+                    }
+                    text
+                };
                 ui.label(
-                    egui::RichText::new(NOTHING_TO_CLEAN)
+                    egui::RichText::new(text)
                         .size(crate::metrics::text_size::BODY)
                         .color(crate::palette::rgb(palette.m3.on_surface_variant)),
                 );
@@ -218,6 +262,21 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<CleanupChoice> {
                 }
             });
             ui.add_space(space::MD);
+            // The list is only part of the tree when a group could not be read:
+            // say so, or an incomplete scan reads as a complete one.
+            if !state.problems.is_empty() {
+                let mut text = String::from(SCAN_INCOMPLETE);
+                for problem in &state.problems {
+                    text.push_str("\n- ");
+                    text.push_str(problem);
+                }
+                ui.label(
+                    egui::RichText::new(text)
+                        .size(crate::metrics::text_size::SMALL)
+                        .color(crate::palette::rgb(palette.m3.error)),
+                );
+                ui.add_space(space::MD);
+            }
             crate::dialogs::material_hint(
                 ui,
                 palette,

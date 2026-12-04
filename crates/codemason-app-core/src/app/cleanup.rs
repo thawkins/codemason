@@ -133,12 +133,29 @@ impl App {
     /// see, worktrees first and each group sorted by label.
     ///
     /// A storage failure leaves that one group empty rather than failing the
-    /// scan: one unreadable project must not hide the other kinds.
+    /// scan: one unreadable project must not hide the other kinds. The failure
+    /// itself is logged at `warn`, and [`Self::cleanup_scan`] additionally
+    /// reports it, so a dialog can tell "nothing is unused" from "nothing could
+    /// be read".
     #[must_use]
     pub fn cleanup_entries(&self) -> Vec<CleanupEntry> {
-        let mut entries = self.unused_worktrees();
-        entries.extend(self.unused_team_folders());
-        entries
+        self.cleanup_scan().0
+    }
+
+    /// [`Self::cleanup_entries`], with the problems the scan hit.
+    ///
+    /// # Returns
+    ///
+    /// The entries it could read, and one line per group it could not, each
+    /// naming what failed and why. An empty entry list with an empty problem
+    /// list is the honest "nothing unused"; an empty entry list with problems is
+    /// a scan that found nothing because it could not look.
+    #[must_use]
+    pub fn cleanup_scan(&self) -> (Vec<CleanupEntry>, Vec<String>) {
+        let mut problems = Vec::new();
+        let mut entries = self.unused_worktrees(&mut problems);
+        entries.extend(self.unused_team_folders(&mut problems));
+        (entries, problems)
     }
 
     /// The unused session worktrees of every listed project.
@@ -147,12 +164,13 @@ impl App {
     /// at its root: the storage query only knows what each live session's row
     /// says, so a view sitting at `<worktree>/src` whose row still names the
     /// worktree itself is exactly the case this extra check exists for.
-    fn unused_worktrees(&self) -> Vec<CleanupEntry> {
+    fn unused_worktrees(&self, problems: &mut Vec<String>) -> Vec<CleanupEntry> {
         let mut entries = Vec::new();
         let projects = match self.project_manager().list() {
             Ok(projects) => projects,
             Err(e) => {
-                tracing::debug!(error = %e, "cleanup: project list failed");
+                tracing::warn!(error = %e, "cleanup: project list failed");
+                problems.push(format!("the project list could not be read: {e}"));
                 return entries;
             }
         };
@@ -160,7 +178,11 @@ impl App {
             let candidates = match self.prunable_worktree_paths(&project.id) {
                 Ok(candidates) => candidates,
                 Err(e) => {
-                    tracing::debug!(project = %project.id, error = %e, "cleanup: worktree scan failed");
+                    tracing::warn!(project = %project.id, error = %e, "cleanup: worktree scan failed");
+                    problems.push(format!(
+                        "the worktrees of project '{}' could not be read: {e}",
+                        project.name
+                    ));
                     continue;
                 }
             };
@@ -208,7 +230,18 @@ impl App {
     /// using `<worktree>`, so a prefix comparison that crosses a path separator
     /// would wrongly report the checkout as free.
     fn worktree_in_use(&self, path: &std::path::Path) -> bool {
-        self.directories_in_use()
+        Self::path_in_use(path, &self.directories_in_use())
+    }
+
+    /// [`Self::worktree_in_use`] against a list already gathered by the caller.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - the worktree directory to test.
+    /// * `directories_in_use` - the directories open views work in, as
+    ///   [`Self::directories_in_use`] returns them.
+    fn path_in_use(path: &std::path::Path, directories_in_use: &[PathBuf]) -> bool {
+        directories_in_use
             .iter()
             .any(|dir| path_is_within(dir, path))
     }
@@ -232,12 +265,12 @@ impl App {
     }
 
     /// The swarm and team folders nothing in this process drives.
-    fn unused_team_folders(&self) -> Vec<CleanupEntry> {
+    fn unused_team_folders(&self, problems: &mut Vec<String>) -> Vec<CleanupEntry> {
         let live = self.live_team_dirs();
         let open = self.open_teams();
         let mut entries = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        for (name, dir, _project_local) in self.visible_team_dirs() {
+        for (name, dir, _project_local) in self.visible_team_dirs(problems) {
             if !seen.insert(dir.clone()) || live.contains(&dir) || open.contains(&name) {
                 continue;
             }
@@ -300,9 +333,9 @@ impl App {
     /// false exactly when the extra root is needed. The checkout is therefore
     /// resolved from storage through the session's own directory, which is the
     /// same route `ProjectManager::resolve_for_dir` takes.
-    fn visible_team_dirs(&self) -> Vec<(String, PathBuf, bool)> {
+    fn visible_team_dirs(&self, problems: &mut Vec<String>) -> Vec<(String, PathBuf, bool)> {
         let mut roots: Vec<PathBuf> = vec![self.cwd_path.clone()];
-        for root in self.team_discovery_roots() {
+        for root in self.team_discovery_roots(problems) {
             if !roots.contains(&root) {
                 roots.push(root);
             }
@@ -323,17 +356,28 @@ impl App {
     /// in, for team discovery.
     ///
     /// A directory storage cannot place in a project is skipped: an unreadable
-    /// row must not hide the teams the other roots still offer.
-    fn team_discovery_roots(&self) -> Vec<PathBuf> {
+    /// row must not hide the teams the other roots still offer. It is reported
+    /// in `problems` rather than dropped silently, so a scan that could not
+    /// reach a project's teams does not read as "there are none".
+    fn team_discovery_roots(&self, problems: &mut Vec<String>) -> Vec<PathBuf> {
         let mut roots = Vec::new();
         for dir in self.directories_in_use() {
-            if let Ok(project) = self
+            match self
                 .storage
                 .project_for_directory(&dir.display().to_string())
             {
-                let worktree = PathBuf::from(&project.worktree);
-                if !worktree.as_os_str().is_empty() {
-                    roots.push(worktree);
+                Ok(project) => {
+                    let worktree = PathBuf::from(&project.worktree);
+                    if !worktree.as_os_str().is_empty() {
+                        roots.push(worktree);
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(directory = %dir.display(), error = %e, "cleanup: team root unreadable");
+                    problems.push(format!(
+                        "the teams of '{}' could not be read: {e}",
+                        dir.display()
+                    ));
                 }
             }
         }
@@ -361,6 +405,13 @@ impl App {
         let mut report = CleanupReport::default();
         let mut projects: std::collections::HashMap<String, Project> =
             std::collections::HashMap::new();
+        // The "is it still unused" and "is anyone working in it" answers are the
+        // same for every entry of one project, and both cost a storage query
+        // plus a stat per archived session and a walk of every open view, so
+        // they are gathered once per project rather than once per ticked row.
+        let mut prunable: std::collections::HashMap<String, Vec<PathBuf>> =
+            std::collections::HashMap::new();
+        let directories_in_use = self.directories_in_use();
         for entry in entries {
             match entry.kind {
                 CleanupKind::Worktree => {
@@ -371,12 +422,17 @@ impl App {
                             continue;
                         }
                     };
-                    if let Err(reason) = self.cleanup_recheck_worktree(&project, &entry.path) {
+                    if let Err(reason) = self.cleanup_recheck_worktree(
+                        &project,
+                        &entry.path,
+                        &mut prunable,
+                        &directories_in_use,
+                    ) {
                         report.skipped.push(format!("{}: {reason}", entry.label));
                         continue;
                     }
                     match remove_unused_worktree(&self.storage, &project, &entry.path) {
-                        Ok(()) => report.removed.push(entry.label.clone()),
+                        Ok(_) => report.removed.push(entry.label.clone()),
                         Err(reason) => report.skipped.push(format!("{}: {reason}", entry.label)),
                     }
                 }
@@ -398,15 +454,36 @@ impl App {
     /// ([`Storage::forget_removed_worktree`]), so both questions are asked
     /// again here rather than trusted from the scan.
     ///
+    /// # Arguments
+    ///
+    /// * `project` - the project the worktree belongs to.
+    /// * `path` - the worktree directory.
+    /// * `prunable` - per-project unused-worktree lists, filled on first use so
+    ///   the storage query runs once per project, not once per entry.
+    /// * `directories_in_use` - the directories every open view works in, read
+    ///   once by the caller.
+    ///
     /// # Returns
     ///
     /// `Ok(())` when the worktree may go, or the reason it must be kept.
-    fn cleanup_recheck_worktree(&self, project: &Project, path: &Path) -> Result<(), String> {
-        let prunable = self.prunable_worktree_paths(&project.id)?;
-        if !prunable.iter().any(|candidate| candidate == path) {
+    fn cleanup_recheck_worktree(
+        &self,
+        project: &Project,
+        path: &Path,
+        prunable: &mut std::collections::HashMap<String, Vec<PathBuf>>,
+        directories_in_use: &[PathBuf],
+    ) -> Result<(), String> {
+        if !prunable.contains_key(&project.id) {
+            let candidates = self.prunable_worktree_paths(&project.id)?;
+            prunable.insert(project.id.clone(), candidates);
+        }
+        let unused = prunable
+            .get(&project.id)
+            .is_some_and(|candidates| candidates.iter().any(|candidate| candidate == path));
+        if !unused {
             return Err("no longer unused: a live session uses it again".to_string());
         }
-        if self.worktree_in_use(path) {
+        if Self::path_in_use(path, directories_in_use) {
             return Err("an open session is working in it".to_string());
         }
         Ok(())
@@ -541,6 +618,10 @@ impl App {
         self.session
             .team_message_counts
             .retain(|(team, _), _| team != team_name);
+        // A removed team's tasks are gone with its folder, so the cached counts
+        // are cleared rather than only marked stale, as every other teardown
+        // does (`/team cleanup`, `/swarm`'s own teardown).
+        self.session.team_task_counts.clear();
         self.session.team_task_counts_dirty = true;
         self.drop_team_from_pane(team_name);
     }

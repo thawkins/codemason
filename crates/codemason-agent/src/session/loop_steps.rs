@@ -111,6 +111,9 @@ pub(crate) struct LoopState {
     /// and wasted re-serialisation when the runner bails out.
     pub compaction_attempted_this_turn: bool,
     /// Last LLM-reported input token count (0 if provider omits usage).
+    ///
+    /// Mirrored from the stream's usage event so the step's own error paths see
+    /// it; [`LlmStepResult::last_input_tokens`] is what the caller persists.
     pub last_reported_input_tokens: u64,
     /// Finish signal observed most recently this turn (the loop re-checks it
     /// on every step since a single step can contain several retry attempts).
@@ -1212,11 +1215,15 @@ impl SessionProcessor {
                                 // figure (or the tool-heavy local estimate) and
                                 // compacted prematurely.
                                 //
-                                // The anchor is dropped when `auto` is off, for
+                                // The anchor is written beside it, from this
+                                // attempt's own request, so the persisted pair
+                                // describes one request even when the stream
+                                // fails before the caller reaches its own
+                                // write. It is dropped when `auto` is off, for
                                 // the same reason the post-exchange write drops
                                 // it: a pair whose halves describe different
-                                // requests would double-count growth once `auto`
-                                // is turned back on.
+                                // requests would double-count growth once
+                                // `auto` is turned back on.
                                 let anchor = turn.session_config.compaction.auto.then(|| {
                                     crate::compaction::estimate_request_tokens(
                                         Some(system_prompt.as_ref()),
@@ -1723,15 +1730,7 @@ impl SessionProcessor {
                 // again. Clear both so the local estimate decides until the
                 // provider reports a real count for the compacted history.
                 loop_state.last_reported_input_tokens = 0;
-                {
-                    let session_state_lock = self
-                        .session_manager
-                        .as_ref()
-                        .session_state_cache(session_id);
-                    if let Ok(mut guard) = session_state_lock.lock() {
-                        guard.clear_reported_input_tokens();
-                    }
-                }
+                self.persist_reported_input_tokens(session_id, 0, None);
                 if from_stream {
                     tracing::info!(
                         original_tokens = outcome.original_tokens,

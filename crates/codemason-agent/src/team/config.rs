@@ -107,6 +107,19 @@ impl TeamStatus {
             Self::Disbanded => "disbanded",
         }
     }
+
+    /// Whether a team in this state may still take on work.
+    ///
+    /// Only a team that is [`Active`](Self::Active) may: a completed one has
+    /// finished and a disbanded one is being removed, so a spawn, a runtime or
+    /// a turn that arrives afterwards must not start work in it. The one
+    /// predicate exists so the spawn gate
+    /// ([`TeamManager::spawn_teammate`](crate::team::TeamManager)) and the
+    /// runtime bind cannot spell the rule two different ways.
+    #[must_use]
+    pub fn accepts_new_work(self) -> bool {
+        matches!(self, Self::Active)
+    }
 }
 
 /// Lifecycle state of an individual teammate session.

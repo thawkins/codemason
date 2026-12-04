@@ -215,21 +215,27 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             }
             ui.add_space(space::MD);
             for pair in TEXT_FIELDS[1..].chunks(2) {
-                let mut touched = Vec::new();
+                // Only one editor can gain the keyboard in a frame, so the row
+                // carries at most one field to report.
+                let mut gained = None;
                 ui.columns(2, |columns| {
                     for (column, (label, field)) in columns.iter_mut().zip(pair) {
                         let response = state.field_mut(*field).map(|field| {
                             outlined_bound_field(column, &palette, label, field, None, false, 0)
                         });
-                        if response.is_some_and(|response| {
+                        // Every field is asked, because `focus_led_by` also
+                        // surrenders a keyboard the App has moved away from;
+                        // only the first that gained it is the row's report.
+                        let led = response.is_some_and(|response| {
                             focus_led_by(&response, state.active_field == *field)
-                        }) {
-                            touched.push(*field);
+                        });
+                        if led && gained.is_none() {
+                            gained = Some(*field);
                         }
                     }
                 });
-                if let Some(field) = touched.first() {
-                    focused_field = Some(*field);
+                if let Some(field) = gained {
+                    focused_field = Some(field);
                 }
                 ui.add_space(space::MD);
             }

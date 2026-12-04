@@ -94,6 +94,65 @@
 
 ### Fixed
 
+- Fixed: the **Cleanup** dialog called an unreadable tree a clean one. Every
+  failure in its scan was logged at `debug!` and then dropped, so a storage or
+  filesystem error produced the same empty inventory as a tidy project and the
+  dialog said `Nothing unused: no stale worktree, swarm folder or team folder
+  was found.` A destructive action must not be the one to guess that an empty
+  list means an empty tree. `App::cleanup_scan` now returns the entries *and* one
+  line per group it could not read (the project list, one project's worktree
+  scan, a project's team root), each also logged at `warn`, and the dialog draws
+  those lines under a `SCAN_INCOMPLETE` heading - both in place of
+  `NOTHING_TO_CLEAN` when there is nothing to list and beneath the list when
+  there is, so a partial scan is never drawn as a complete one.
+  `test_cleanup_dialog_does_not_call_a_failed_scan_unused` opens the dialog on an
+  empty inventory with one problem and asserts that `Nothing unused` is absent
+  and the reason is named; it fails against the old dialog, which knew no
+  problems.
+
+- Fixed: `prune_worktrees` reported a worktree as removed when it had merely
+  dropped git's stale record for a directory someone had already deleted by
+  hand. `remove_unused_worktree` now returns `Ok(true)` when it removed a
+  directory and `Ok(false)` when the directory was already gone, so the caller
+  counts removals without testing the path itself ahead of the call. Its clean
+  check also asks git with an explicit `--untracked-files=normal`: that is a
+  command-line flag and so beats a `status.showUntrackedFiles=no` in the user's
+  config, under which a worktree whose only uncommitted work was new files read
+  as clean - the uniform "has uncommitted changes" refusal would not have fired
+  and the raw git error would have been reported instead.
+
+- Fixed: a team whose status was `Completed` reported as being "torn down" when a
+  spawn was refused in it. `TeamStatus::accepts_new_work()` is now the one
+  predicate the spawn gate, the runtime bind and `TeamManager::team_is_live` ask,
+  so the rule is spelled once and the refusal names the status the team actually
+  holds.
+
+- Fixed: `/team cleanup` could delete a team folder whose roster was still live,
+  and the three teardown surfaces disagreed about what "still busy" means. The
+  slash command counted `MemberStatus::Working` from the *cached* session view,
+  so a teammate that was spawning, idle-with-a-claimed-task or shutting down was
+  invisible to the guard, and it removed the directory without marking the team
+  `Disbanded` first - the write `team_cleanup`, `/team delete` and the Cleanup
+  dialog all make to stop a spawn racing the removal. It now runs the shared
+  `cleanup_refusal` over the on-disk roster (falling back to the cached one only
+  when the store cannot be read) and marks `Disbanded` inside
+  `TeamStore::update`'s exclusive lock before `remove_dir_all`, aborting the
+  removal when that write fails rather than deleting a directory whose config
+  was not the one just checked.
+
+- Fixed: a right-to-left drag in the GitLab field set could panic. The selection
+  is stored as an anchor and a caret, and dragging right to left leaves the
+  anchor the higher of the two, so `remove_selection` handed `replace_range` a
+  reversed range - which panics in `String::replace_range`. Both the field's own
+  `gitlab_remove_selection` and the duplicate in `App::project_properties`' paste
+  path now order the ends first.
+
+- Fixed: the Cleanup dialog's **Delete** silently removed nothing when the shell
+  had no runtime attached. `Shell::run_cleanup` logged one `debug!` line and
+  dropped the whole selection, so the user saw the dialog close and no `/cleanup`
+  reply at all. Every ticked entry is now reported through the ordinary
+  `App::report_cleanup` path as kept, naming `no runtime to remove it on`.
+
 - Fixed: automatic context compaction ran at the start of a turn regardless of
   how much of the window was actually in use, so a session summarised itself
   while the usage the status bar showed was far below `compaction.threshold`.
@@ -172,14 +231,41 @@
 
 ### Changed
 
+- Changed: the rule "a key press that follows typing in the same frame must wait
+  for that text" is spelled once, in `keys::press_after_edit(events, settling)`.
+  The prompt (`panels/prompt.rs::app_key_after_edit`) and a dialog's bound fields
+  (`dialogs::app_key_after_edit`) defer the same way but differ in which presses
+  they defer, so they now supply the predicate and share the classification of
+  what counts as an edit instead of carrying two copies of it.
+
+- Changed: `material::text_field` lost the surface this change's own rework left
+  behind: `outlined_bound_secret_field` (definition only, no caller),
+  `BoundStyle::supporting` / `::error` / `::password` (the one `BoundStyle` in the
+  tree is `BoundStyle::plain()`), and the `#[allow(clippy::too_many_arguments)]`
+  attributes on `outlined_bound_text_field` and `bound_text`, which duplicate the
+  workspace's own `too_many_arguments = "allow"`. `outlined_bound_field` now
+  draws through `bound_text` directly rather than through a private `bound_field`
+  wrapper that existed only to carry the three deleted callers' arguments.
+
+- Changed: the Cleanup dialog's removal re-checks gather their evidence once per
+  project rather than once per ticked row. `App::cleanup_recheck_worktree` took
+  a `prunable_worktree_paths` query and a walk of every open view for each
+  worktree it tested; the caller now gathers the open-view directories once and
+  fills a per-project unused-worktree map on first use, so a sweep over N
+  worktrees of one project costs one storage query instead of N.
+  `App::path_in_use` is the shared, list-taking form of `worktree_in_use`.
+
 - Changed: the project **Properties** dialog's description field, the session
   **new session** dialog's name and branch, **rename**, and all seven `/loop`
   setup fields are drawn as `material::text_field` bound fields rather than plain
   `TextEdit`s, so they share the prompt's click-and-drag selection, caret
   placement and `Ctrl+A`/`C`/`X`/`V` handling. A masked field keeps displaying
-  bullets. `keys::is_field_chord` keeps `Ctrl+A`/`C`/`X`/`V` in egui's input
-  while a field is focused, because the editor applies them itself and forwarding
-  the chord as well would apply it twice. A press on one of these fields moves the
+  bullets. `keys::is_field_chord` keeps `Ctrl+A` in egui's input while a field is
+  focused, because the editor applies it itself and forwarding the chord as well
+  would select a buffer the editor does not own. The clipboard chords are not
+  routed at all: `egui-winit` turns `Ctrl+C`/`X`/`V` into
+  `Event::Copy`/`Cut`/`Paste` and consumes the key press, so `to_key_input` never
+  yields one of them as a `Char` chord. A press on one of these fields moves the
   App's caret before the frame's keys are routed (`dialogs::take_caret_presses`
   over the box the field recorded when it was drawn last frame), so a click and
   the keystroke beside it in one frame land together in the field the pointer
@@ -297,12 +383,12 @@
   caret where the App's own editing put it.
 
 - Fixed: paste was dead in the session-name, branch, rename, properties and
-  `/loop` setup dialogs. `egui` turns `Ctrl+V` into an `Event::Paste` alone, and
-  `keys::is_field_chord` deliberately keeps that chord out of the App's key
-  routing while a field is focused, so the paste reaches the App only through
-  each dialog's `prepare` hook - which had been removed. All four hooks are
-  restored, each guarded with `ctx.text_edit_focused()` so a focused bound editor
-  applies its own paste and the App does not insert it a second time.
+  `/loop` setup dialogs. `egui` turns `Ctrl+V` into an `Event::Paste` alone and
+  `egui-winit` consumes the key press, so the paste never travels the App's key
+  routing and reaches it only through each dialog's `prepare` hook - which had
+  been removed. All four hooks are restored, each guarded with
+  `ctx.text_edit_focused()` so a focused bound editor applies its own paste and
+  the App does not insert it a second time.
 
 - Fixed: a click on a Material value field now puts the caret on the character
   it landed on. The provider-setup dialog draws its fields with

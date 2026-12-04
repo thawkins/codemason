@@ -11,7 +11,8 @@ use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::cleanup::{
-    CANCEL_CLEANUP, CLEANUP_TITLE, DELETE_CLEANUP, NOTHING_TO_CLEAN, is_open, open, open_with,
+    CANCEL_CLEANUP, CLEANUP_TITLE, DELETE_CLEANUP, NOTHING_TO_CLEAN, SCAN_INCOMPLETE, is_open,
+    open, open_with, open_with_problems,
 };
 use codemason_gui::keys::default_keymap;
 use codemason_gui::platform::menu::MenuAction;
@@ -42,12 +43,18 @@ fn rig() -> (tokio::runtime::Runtime, Harness<'static, Shell>) {
     (runtime, harness)
 }
 
+/// The scratch tree this test builds its fake folders under, so a run never
+/// writes outside the repository's own `target/temp`.
+fn scratch() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp/cleanup_gui")
+}
+
 /// An entry for a team folder named `name`, of `kind`.
 fn folder_entry(kind: CleanupKind, name: &str) -> CleanupEntry {
     CleanupEntry {
         kind,
         label: name.to_string(),
-        path: std::path::PathBuf::from("/tmp/teams").join(name),
+        path: scratch().join("teams").join(name),
         project_id: None,
     }
 }
@@ -111,6 +118,38 @@ fn test_cleanup_dialog_says_so_when_nothing_is_unused() {
 }
 
 #[test]
+fn test_cleanup_dialog_does_not_call_a_failed_scan_unused() {
+    // A scan that could not read a group must not render "Nothing unused": that
+    // would claim the tree is clean when it was never looked at.
+    let (_runtime, harness) = rig();
+    let ctx = harness.ctx.clone();
+    open_with_problems(
+        &ctx,
+        Vec::new(),
+        vec!["the project list could not be read: disk I/O error".to_string()],
+    );
+    let mut harness = harness;
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Label, NOTHING_TO_CLEAN)
+            .is_none(),
+        "a failed scan is not the empty inventory"
+    );
+    // The heading and the reason are one label, so it is found by its prefix.
+    assert!(
+        harness.query_by_label_contains(SCAN_INCOMPLETE).is_some(),
+        "the failure is reported instead"
+    );
+    assert!(
+        harness
+            .query_by_label_contains("the project list could not be read: disk I/O error")
+            .is_some(),
+        "the reason is named"
+    );
+}
+
+#[test]
 fn test_cleanup_dialog_draws_each_kind_under_its_heading() {
     let (_runtime, harness) = rig();
     let ctx = harness.ctx.clone();
@@ -120,7 +159,7 @@ fn test_cleanup_dialog_draws_each_kind_under_its_heading() {
             CleanupEntry {
                 kind: CleanupKind::Worktree,
                 label: "app / done".to_string(),
-                path: std::path::PathBuf::from("/tmp/trees/app-done"),
+                path: scratch().join("trees").join("app-done"),
                 project_id: Some("project-1".to_string()),
             },
             folder_entry(CleanupKind::Swarm, "swarm-20250101-120000"),
@@ -211,9 +250,7 @@ fn test_cleanup_dialog_delete_removes_the_ticked_folders() {
     let (_runtime, harness) = rig();
     let ctx = harness.ctx.clone();
     // A real folder on disk for the team, so the Delete has something to do.
-    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/temp/cleanup_gui")
-        .join("teams");
+    let base = scratch().join("teams");
     let _ = std::fs::remove_dir_all(&base); // INTENTIONAL: may not exist yet
     let team_dir = base.join("alpha-team");
     std::fs::create_dir_all(&team_dir).expect("team folder");
@@ -272,6 +309,7 @@ fn test_cleanup_dialog_constants_are_its_contract() {
     assert_eq!(CANCEL_CLEANUP, "Cancel");
     assert_eq!(DELETE_CLEANUP, "Delete");
     assert!(NOTHING_TO_CLEAN.starts_with("Nothing unused"));
+    assert!(!SCAN_INCOMPLETE.starts_with("Nothing unused"));
     assert_eq!(CleanupKind::Worktree.section(), "Worktrees");
     assert_eq!(CleanupKind::Swarm.section(), "Swarm folders");
     assert_eq!(CleanupKind::Team.section(), "Team folders");

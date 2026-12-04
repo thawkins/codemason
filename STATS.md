@@ -2,6 +2,53 @@
 
 **Version:** 1.0.185
 
+> **Review fixes across the dialog fields, the Cleanup dialog and the team
+> teardown (unreleased).** No crate is added or removed. A `/simplify all` pass
+> over the bound-dialog-field work and the Cleanup feature turned up four real
+> defects beside the tidying, all of them in the same shape - a failure that
+> nothing surfaced. The Cleanup dialog called an unreadable tree a clean one:
+> every scan failure was dropped at `debug!`, so `App::cleanup_scan` now returns
+> the entries *and* one line per group it could not read (also logged at `warn`)
+> and the dialog draws them under `SCAN_INCOMPLETE`, withholding
+> `NOTHING_TO_CLEAN`, because a destructive action must not be the one to guess
+> that an empty list means an empty tree. `/team cleanup` guarded itself against
+> the *cached* session view, so a teammate that was spawning, idle-with-a-claimed
+> task or shutting down was invisible to it - it now runs the shared
+> `cleanup_refusal` over the on-disk roster and marks the team `Disbanded` under
+> `TeamStore::update`'s exclusive lock before `remove_dir_all`, which is what
+> stops a spawn racing the removal. `Shell::run_cleanup` dropped the whole
+> selection with one `debug!` line when no runtime was attached, so the dialog
+> closed and nothing was reported; every ticked entry now comes back through
+> `App::report_cleanup` as kept. And a right-to-left drag in the GitLab field set
+> handed `String::replace_range` a reversed range, which panics - both
+> `gitlab_remove_selection` and the paste path's duplicate in
+> `app/models.rs` order the anchor and caret first. The rest is deduplication
+> with a behaviour contract: `keys::press_after_edit` holds the one
+> "a press after an edit waits" rule the prompt and a dialog both needed,
+> `TeamStatus::accepts_new_work` holds the one "may this team take work" rule the
+> spawn gate, the runtime bind and `team_is_live` asked three ways,
+> `remove_unused_worktree` returns whether it removed a directory so callers stop
+> testing the path ahead of it (its clean check also passes
+> `--untracked-files=normal`, which beats a `status.showUntrackedFiles=no` config
+> that made a worktree of new files read as clean), and the Cleanup re-checks
+> gather the open-view directories and each project's unused-worktree list once
+> per sweep instead of once per ticked row. `material::text_field` lost the
+> surface the rework itself orphaned (`outlined_bound_secret_field`, three
+> `BoundStyle` builders, a private `bound_field` wrapper and two
+> `too_many_arguments` allows the workspace already grants). Four new cases in
+> `test_gitlab_setup_unicode` pin the reversed-range fix - typing, `Backspace`,
+> `Delete` and paste over a descending selection, plus the forward direction so
+> ordering the ends fixes one without breaking the other; three of the four fail
+> with the ordering removed, panicking in `replace_range`.
+> `test_cleanup_dialog_does_not_call_a_failed_scan_unused` fails against the old
+> dialog. Over `main`: 27 files changed, 735 insertions, 329 deletions, of which
+> 24 are source or test files and 3 are `CHANGELOG.md`, `SPEC.md` and `STATS.md`.
+> `cargo nextest run` passes **7,666** tests across the workspace - 950 in
+> `codemason-gui`, 3,734 in `codemason-app-core` and 2,982 in `codemason-agent` -
+> and `cargo clippy --all-targets`, `cargo fmt --check` and the security-unwrap,
+> silent-error, inline-test, dead-code-reason and test-env-isolation guards are
+> clean.
+
 > **The dialog text fields are bound fields, and their key ordering is fixed
 > (unreleased).** No crate is added or removed. The project **Properties**
 > description, the **New session** name and branch, **Rename**, and all seven
@@ -14,8 +61,8 @@
 > and an unfocused egui `TextEdit` never advances its stored cursor, so pasting
 > `yz` into a box holding `x` gave `yzx` - the copy now happens only while
 > `response.has_focus()`. Paste was separately dead, because egui turns `Ctrl+V`
-> into an `Event::Paste` alone and `keys::is_field_chord` keeps that chord out of
-> the App's routing, so each of the four dialogs' `prepare` hooks is restored,
+> into an `Event::Paste` alone and `egui-winit` consumes the key press, so each of
+> the four dialogs' `prepare` hooks is restored,
 > guarded by `ctx.text_edit_focused()`. And a `Tab` that moved the App's focus
 > was undone by the editor it left (`focus_led_by` takes the active field only
 > from a *gained* focus and asks a still-focused editor to surrender), a

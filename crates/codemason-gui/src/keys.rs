@@ -141,6 +141,51 @@ pub fn to_key_input(ev: &egui::Event) -> Option<KeyInput> {
     }
 }
 
+/// The index of the first key press in `events` that `settling` accepts and
+/// that an editing event precedes in the same frame.
+///
+/// The key router forwards a frame's presses before any widget runs, so a
+/// press that follows typing in the same frame would reach the App ahead of
+/// the text it is meant to act on. The two surfaces that defer it - the
+/// prompt and a dialog's bound fields - differ only in which presses they
+/// defer, so the classification of what counts as an edit lives here, once.
+///
+/// # Arguments
+///
+/// * `events` - this frame's input events, in order.
+/// * `settling` - whether a press must wait for the edit before it.
+///
+/// # Returns
+///
+/// The index of the first press to defer, or `None` when no accepted press
+/// follows an edit.
+pub(crate) fn press_after_edit(
+    events: &[egui::Event],
+    settling: impl Fn(KeyInput) -> bool,
+) -> Option<usize> {
+    let mut edited = false;
+    for (i, event) in events.iter().enumerate() {
+        if let Some(key) = to_key_input(event) {
+            if edited && settling(key) {
+                return Some(i);
+            }
+            edited = true;
+            continue;
+        }
+        if matches!(
+            event,
+            egui::Event::Text(_)
+                | egui::Event::Paste(_)
+                | egui::Event::Copy
+                | egui::Event::Cut
+                | egui::Event::Ime(_)
+        ) {
+            edited = true;
+        }
+    }
+    None
+}
+
 /// The neutral key for an egui key, given whether Shift is held.
 fn neutral_key(key: egui::Key, shift: bool) -> Key {
     match key {
@@ -331,15 +376,20 @@ fn is_field_edit_key(input: KeyInput) -> bool {
     is_prompt_edit_key(input) && !matches!(input.key, Key::Up | Key::Down)
 }
 
-/// Whether `input` is a chord a focused text field applies itself: `Ctrl+A`
-/// (select all), `Ctrl+C` (copy), `Ctrl+X` (cut) or `Ctrl+V` (paste), with
+/// Whether `input` is `Ctrl+A` (select all), the one editing chord a focused
+/// text field applies itself and the App must therefore not also apply, with
 /// Cmd standing in for Ctrl on macOS.
 ///
 /// [`is_field_edit_key`] rejects every Ctrl chord because the prompt's own
 /// buffer is edited by the App; a dialog field drawn as an egui `TextEdit`
-/// edits itself, so these four must stay in egui's input instead of being
-/// forwarded (the App would apply them to a buffer the editor owns, and the
-/// editor would apply them again).
+/// edits itself, so this one must stay in egui's input instead of being
+/// forwarded (the App would select a buffer the editor does not own).
+///
+/// The clipboard chords are not here: `egui-winit` turns `Ctrl+C`/`Ctrl+X`/
+/// `Ctrl+V` into [`egui::Event::Copy`]/[`egui::Event::Cut`]/
+/// [`egui::Event::Paste`] and consumes the key press itself, so
+/// [`to_key_input`] never yields one of them as a `Char` chord. Those events
+/// are handled on their own path ([`clipboard_key_input`]).
 fn is_field_chord(input: KeyInput, platform: Platform) -> bool {
     if input.mods.alt || input.mods.shift {
         return false;
@@ -349,7 +399,7 @@ fn is_field_chord(input: KeyInput, platform: Platform) -> bool {
     } else {
         input.mods.ctrl && !input.mods.cmd
     };
-    command && matches!(input.key, Key::Char('a' | 'c' | 'x' | 'v'))
+    command && matches!(input.key, Key::Char('a'))
 }
 
 /// Whether `input` holds none of Ctrl, Alt or Cmd (Shift alone is allowed).

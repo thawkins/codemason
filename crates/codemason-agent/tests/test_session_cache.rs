@@ -32,7 +32,7 @@ fn test_session_state_stores_thinking_config() {
 fn test_session_state_persists_last_reported_input_tokens() {
     let mut state = SessionState::new("test-session");
     assert_eq!(state.last_reported_input_tokens(), 0);
-    state.set_last_reported_input_tokens(12345);
+    state.set_reported_input_tokens(12345, None);
     assert_eq!(state.last_reported_input_tokens(), 12345);
     state.clear();
     assert_eq!(state.last_reported_input_tokens(), 0);
@@ -51,8 +51,8 @@ fn test_session_state_persists_the_reported_anchor_estimate() {
     state.clear();
     assert_eq!(state.reported_anchor_estimate(), None);
 
-    // The count-only setter clears the anchor: it describes no known request.
-    state.set_last_reported_input_tokens(40_000);
+    // The count-only write clears the anchor: it describes no known request.
+    state.set_reported_input_tokens(40_000, None);
     assert_eq!(state.reported_anchor_estimate(), None);
 }
 

@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use codemason_agent::agent::AgentMode;
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::team::{
-    Mailbox, MailboxMessage, MemberStatus, MessageType, PlanStatus, TaskStatus, TeamStore,
-    TransitionCause, pending_plans, read_hook_failures, render_hook_failures, render_pending_plans,
-    render_undelivered, status_label, undelivered_messages,
+    Mailbox, MailboxMessage, MemberStatus, MessageType, PlanStatus, TaskStatus, TeamStatus,
+    TeamStore, TransitionCause, pending_plans, read_hook_failures, render_hook_failures,
+    render_pending_plans, render_undelivered, status_label, undelivered_messages,
 };
 use codemason_agent::{event::Event, mcp::McpClient, message::Message};
 use codemason_types::ThinkingLevel;
@@ -8124,15 +8124,32 @@ than assumed.
     async fn team_cleanup(&mut self) -> std::ops::ControlFlow<()> {
         let team_opt = self.session.active_team.clone();
         if let Some(team) = team_opt {
-            // Guard: ensure no teammates are still working.
-            let active_count = self
-                .session
-                .team_members
-                .iter()
-                .filter(|m| matches!(m.status, MemberStatus::Working))
-                .count();
-            if active_count > 0 {
-                // Build list of active teammate names
+            let working_dir = self.cwd_path.clone();
+            let team_name = team.name.clone();
+            // FR-022/FR-045: the live-roster guard is the shared
+            // `cleanup_refusal` `/team delete` and the `team_cleanup` tool use,
+            // so the three surfaces cannot disagree. The on-disk roster is
+            // preferred because a destructive action must not be decided by the
+            // cached view; the cached one is the fallback when the store cannot
+            // be read.
+            let refusal = match TeamStore::load_by_name(&team_name, &working_dir) {
+                Ok(store) => codemason_agent::team::cleanup_refusal(
+                    &team_name,
+                    store
+                        .config
+                        .members
+                        .iter()
+                        .map(|m| (m.name.as_str(), m.status)),
+                ),
+                Err(_) => codemason_agent::team::cleanup_refusal(
+                    &team_name,
+                    self.session
+                        .team_members
+                        .iter()
+                        .map(|m| (m.name.as_str(), m.status)),
+                ),
+            };
+            if let Some(refusal) = refusal {
                 let active_names: Vec<String> = self
                     .session
                     .team_members
@@ -8144,12 +8161,7 @@ than assumed.
                 // Log a warning with the list of active teammates
                 self.push_log_no_agent(
                     LogLevel::Warn,
-                    format!(
-                        "Cannot clean up team '{}': {} teammate(s) still active: {}",
-                        team.name,
-                        active_names.len(),
-                        active_names.join(", ")
-                    ),
+                    format!("Cannot clean up team '{}': {refusal}", team.name),
                 );
 
                 // Also show a message in the chat window listing active teammates
@@ -8165,18 +8177,39 @@ than assumed.
 
                 self.status = format!(
                     "{} teammate(s) still active - shut them down first",
-                    active_count
+                    active_names.len()
                 );
                 return std::ops::ControlFlow::Break(());
             }
 
-            let working_dir = self.cwd_path.clone();
-            let team_name = team.name.clone();
             // Nothing of a finalising job may write into the
             // directory while it is removed (ENOTEMPTY).
             self.stop_swarm_autocomplete(&team_name).await;
+            // Mark the team disbanded under the store's exclusive lock before
+            // the directory goes, as the `team_cleanup` tool and the Cleanup
+            // dialog do. `TeamManager::spawn_teammate` refuses a team whose
+            // status is not `Active` under that same lock, so this is what stops
+            // a spawn that loses the race from re-creating `config.json` inside
+            // the tree being deleted. The roster is re-checked here for the same
+            // reason: the cached view above can be stale.
             let removed = match TeamStore::load_by_name(&team_name, &working_dir) {
-                Ok(store) => std::fs::remove_dir_all(&store.dir).is_ok(),
+                Ok(store) => {
+                    let marked = TeamStore::update(&store.dir, |config| {
+                        let blocking: Vec<String> = codemason_agent::team::blocking_members(
+                            config.members.iter().map(|m| (m.name.as_str(), m.status)),
+                        );
+                        if !blocking.is_empty() {
+                            anyhow::bail!(
+                                "teammate(s) still live or shutting down: {}",
+                                blocking.join(", ")
+                            );
+                        }
+                        config.status = TeamStatus::Disbanded;
+                        Ok(())
+                    })
+                    .is_ok();
+                    marked && std::fs::remove_dir_all(&store.dir).is_ok()
+                }
                 Err(_) => false,
             };
             self.session.active_team = None;
