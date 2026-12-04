@@ -234,7 +234,7 @@ fn test_a_due_question_behind_one_that_is_not_due_still_expires() {
     ));
     let behind_deadline = app.session.questions[1].request.expire_at_ms;
 
-    app.advance_permission_clock_for_tests(Duration::from_millis(6_000));
+    app.advance_permission_clock_for_tests(Duration::from_secs(6));
     app.poll_question_expiry();
 
     assert_eq!(
