@@ -639,8 +639,9 @@ pub fn table_lead_width(ui: &egui::Ui, labels: &[&str], max: f32) -> f32 {
     labels
         .iter()
         .map(|label| {
-            // The colour does not change a galley's size.
-            text_galley(ui, label, font.clone(), Color32::PLACEHOLDER)
+            // The colour does not change a galley's size, and measuring paints
+            // no pixel, so it must not be a theme literal either.
+            text_galley(ui, label, font.clone(), Color32::TRANSPARENT)
                 .size()
                 .x
         })
