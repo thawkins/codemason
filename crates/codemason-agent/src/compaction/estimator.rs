@@ -419,12 +419,12 @@ pub fn anchored_request_tokens(
     anchor_estimate: Option<usize>,
     current_estimate: usize,
 ) -> u64 {
+    if reported_tokens == 0 {
+        return current_estimate as u64;
+    }
     match anchor_estimate {
-        Some(anchor) if reported_tokens > 0 => {
-            reported_tokens + current_estimate.saturating_sub(anchor) as u64
-        }
-        Some(_) | None if reported_tokens > 0 => reported_tokens,
-        Some(_) | None => current_estimate as u64,
+        Some(anchor) => reported_tokens + current_estimate.saturating_sub(anchor) as u64,
+        None => reported_tokens,
     }
 }
 

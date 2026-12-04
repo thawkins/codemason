@@ -643,23 +643,7 @@ fn strip_carriage_returns(events: &mut [Event]) {
 /// instead. Every completion-menu key counts, since a menu can open from the
 /// text typed ahead of it.
 fn app_key_after_edit(events: &[Event]) -> Option<usize> {
-    let mut edited = false;
-    for (i, event) in events.iter().enumerate() {
-        if let Some(key) = to_key_input(event) {
-            if edited && is_prompt_app_key(key, ANY_APP_KEY) {
-                return Some(i);
-            }
-            edited = true;
-            continue;
-        }
-        if matches!(
-            event,
-            Event::Text(_) | Event::Paste(_) | Event::Copy | Event::Cut | Event::Ime(_)
-        ) {
-            edited = true;
-        }
-    }
-    None
+    crate::keys::press_after_edit(events, |key| is_prompt_app_key(key, ANY_APP_KEY))
 }
 
 /// `events` without the ones the composer used, keeping the IME events.

@@ -2550,9 +2550,14 @@ impl GitlabFields {
 /// `true` when there was a selection (and it was removed).
 fn gitlab_remove_selection(fields: &mut GitlabFields) -> bool {
     let (text, cursor, selection) = fields.active_mut();
-    let Some((start, end)) = selection.take() else {
+    let Some((anchor, caret)) = selection.take() else {
         return false;
     };
+    // A selection is stored as an anchor and a caret, and a drag from right to
+    // left makes the anchor the higher end - the same pairing
+    // `project_properties::remove_selection` orders before it converts the ends
+    // to byte offsets, because `replace_range` panics on a reversed range.
+    let (start, end) = (anchor.min(caret), anchor.max(caret));
     let first = char_byte_offset(text, start);
     let last = char_byte_offset(text, end);
     text.replace_range(first..last, "");

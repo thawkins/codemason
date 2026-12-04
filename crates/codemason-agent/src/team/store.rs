@@ -451,42 +451,91 @@ impl TeamStore {
     ///
     /// Returns `(name, dir, is_project_local)` tuples, deduplicating by name
     /// (project-local wins over global).
+    ///
+    /// A root that cannot be read is treated as holding no teams, so a caller
+    /// that only wants the best-effort list keeps working. That is exactly what
+    /// makes this the wrong function for a scan that must distinguish "there are
+    /// no teams" from "nothing could be looked at": use
+    /// [`Self::list_teams_checked`], which reports the failure.
     #[must_use]
     pub fn list_teams(working_dir: &Path) -> Vec<(String, PathBuf, bool)> {
+        Self::list_teams_checked(working_dir).unwrap_or_default()
+    }
+
+    /// [`Self::list_teams`], reporting a root that could not be read.
+    ///
+    /// A root that does not exist holds no teams and is not an error - the
+    /// project-local and global teams directories are both optional. A root that
+    /// exists but cannot be listed (a permission denied, a file where a
+    /// directory was expected) is: silently returning an empty list there reads
+    /// as "this project has no teams", which is the wrong answer for a scan that
+    /// offers leftovers for deletion.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the root when it exists but cannot be listed, or
+    /// when one of its entries cannot be read.
+    pub fn list_teams_checked(working_dir: &Path) -> Result<Vec<(String, PathBuf, bool)>> {
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut results: Vec<(String, PathBuf, bool)> = Vec::new();
 
         // Project-local first (higher priority).
-        if let Some(proj_dir) = find_project_teams_dir(working_dir)
-            && let Ok(entries) = fs::read_dir(&proj_dir)
-        {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() && path.join("config.json").exists() {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    seen.insert(name.clone());
-                    results.push((name, path, true));
-                }
-            }
+        if let Some(proj_dir) = find_project_teams_dir(working_dir) {
+            Self::collect_teams(&proj_dir, true, &mut seen, &mut results)?;
         }
 
         // Global (lower priority; skip if already seen).
-        if let Some(global_dir) = global_teams_dir()
-            && let Ok(entries) = fs::read_dir(&global_dir)
-        {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() && path.join("config.json").exists() {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    if !seen.contains(&name) {
-                        results.push((name, path, false));
-                    }
-                }
-            }
+        if let Some(global_dir) = global_teams_dir() {
+            Self::collect_teams(&global_dir, false, &mut seen, &mut results)?;
         }
 
         results.sort_by(|a, b| a.0.cmp(&b.0));
-        results
+        Ok(results)
+    }
+
+    /// Append the teams in `dir` to `out`, seeing each name at most once.
+    ///
+    /// # Arguments
+    ///
+    /// * `dir` - a teams root (project-local or global).
+    /// * `project_local` - whether `dir` is the project-local root, which wins a
+    ///   name shared with the global one and so records it in `seen`.
+    /// * `seen` - the names already taken, shared across both roots.
+    /// * `out` - the list being built.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `dir` exists but cannot be listed, or when one of
+    /// its entries cannot be read. A missing `dir` is not an error.
+    fn collect_teams(
+        dir: &Path,
+        project_local: bool,
+        seen: &mut std::collections::HashSet<String>,
+        out: &mut Vec<(String, PathBuf, bool)>,
+    ) -> Result<()> {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            // Neither root is guaranteed to exist; only an unreadable one is a
+            // problem worth reporting.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => {
+                return Err(anyhow::Error::new(e).context(format!("read {}", dir.display())));
+            }
+        };
+        for entry in entries {
+            let entry = entry.with_context(|| format!("read an entry of {}", dir.display()))?;
+            let path = entry.path();
+            if path.is_dir() && path.join("config.json").exists() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if project_local {
+                    seen.insert(name.clone());
+                    out.push((name, path, true));
+                } else if !seen.contains(&name) {
+                    out.push((name, path, false));
+                }
+            }
+        }
+        Ok(())
     }
 
     // -- Convenience helpers ------------------------------------------------

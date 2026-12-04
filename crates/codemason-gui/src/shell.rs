@@ -52,6 +52,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::event::Event;
+use codemason_app_core::app::cleanup::CleanupReport;
 use codemason_app_core::app::{App, LogLevel, UiCommand};
 use codemason_app_core::input_event::KeyInput;
 use codemason_app_core::log_channel::TuiLogReceiver;
@@ -808,55 +809,18 @@ impl Shell {
     /// window's dialogs. Without attached sources there is no runtime, so key
     /// presses and commands are dropped.
     fn run_ribbon_action(&mut self, ctx: &egui::Context, action: RibbonAction) {
-        let key = match action {
+        let menu_action = match action {
             RibbonAction::Files(intent) => {
                 let start = &self.app.cwd_path;
                 let start = (!start.as_os_str().is_empty()).then_some(start.as_path());
                 self.files.ask(intent, start);
                 return;
             }
-            RibbonAction::Menu(MenuAction::About) => {
-                dialogs::about::open(ctx);
-                return;
-            }
-            RibbonAction::Menu(MenuAction::Swarm) => {
-                dialogs::swarm::open(ctx);
-                return;
-            }
-            RibbonAction::Menu(MenuAction::Cleanup) => {
-                dialogs::cleanup::open(ctx, &self.app);
-                return;
-            }
-            RibbonAction::Menu(MenuAction::SpecCreate) => {
-                dialogs::spec_create::open(ctx);
-                return;
-            }
-            RibbonAction::Menu(MenuAction::SpecImplement) => {
-                let specs_root = self.app.cwd_path.join("specs");
-                dialogs::spec_implement::open(ctx, &specs_root);
-                return;
-            }
-            RibbonAction::Menu(MenuAction::Command(UiCommand::Template)) => {
-                // The template picker needs a name, so it asks for one.
-                dialogs::template::open(ctx, &self.app);
-                return;
-            }
-            RibbonAction::Menu(menu_action) => Some(menu_action),
-        };
-        let (Some(menu_action), Some(sources)) = (key, self.sources.as_ref()) else {
-            tracing::debug!(?action, "ribbon command not run");
-            return;
+            RibbonAction::Menu(menu_action) => menu_action,
         };
         match menu_action {
-            MenuAction::Key(key) => {
-                // A chosen command: the ribbon's Stop is an Esc.
-                self.app.esc_stops_turn = true;
-                sources.runtime.block_on(self.app.handle_key(key));
-            }
-            MenuAction::Command(command) => {
-                sources.runtime.block_on(self.app.run_ui_command(command));
-            }
-            // Opened above, before the runtime is needed.
+            // A dialog opens from egui memory alone, so it needs no runtime:
+            // the window still answers its ribbon before it is wired up.
             MenuAction::About => dialogs::about::open(ctx),
             MenuAction::Swarm => dialogs::swarm::open(ctx),
             MenuAction::Cleanup => dialogs::cleanup::open(ctx, &self.app),
@@ -865,8 +829,34 @@ impl Shell {
                 let specs_root = self.app.cwd_path.join("specs");
                 dialogs::spec_implement::open(ctx, &specs_root);
             }
+            MenuAction::Command(UiCommand::Template) => {
+                // The template picker needs a name, so it asks for one.
+                dialogs::template::open(ctx, &self.app);
+            }
+            // Everything below runs an App method, which `tokio::spawn`s, so
+            // it needs the runtime the window's sources carry.
+            MenuAction::Key(key) => {
+                let Some(runtime) = self.runtime() else {
+                    tracing::debug!(?action, "ribbon command not run");
+                    return;
+                };
+                // A chosen command: the ribbon's Stop is an Esc.
+                self.app.esc_stops_turn = true;
+                runtime.block_on(self.app.handle_key(key));
+            }
+            MenuAction::Command(command) => {
+                let Some(runtime) = self.runtime() else {
+                    tracing::debug!(?action, "ribbon command not run");
+                    return;
+                };
+                runtime.block_on(self.app.run_ui_command(command));
+            }
             MenuAction::SpecList => {
-                sources.runtime.block_on(self.app.spec_list_from_menu());
+                let Some(runtime) = self.runtime() else {
+                    tracing::debug!(?action, "ribbon command not run");
+                    return;
+                };
+                runtime.block_on(self.app.spec_list_from_menu());
             }
         }
         ctx.request_repaint();
@@ -881,11 +871,19 @@ impl Shell {
     ///
     /// The entries travel as values from the dialog, so nothing is parsed from
     /// command text and nothing is queued behind a running turn. Without
-    /// attached sources there is no runtime to await the removal on, so the
-    /// selection is dropped rather than half-run.
+    /// attached sources there is no runtime to await the removal on, so nothing
+    /// is removed and every ticked entry is reported as kept, naming the reason.
     fn run_cleanup(&mut self, choice: dialogs::cleanup::CleanupChoice) {
         let Some(sources) = self.sources.as_ref() else {
-            tracing::debug!("cleanup: no runtime, the selection is dropped");
+            let report = CleanupReport {
+                removed: Vec::new(),
+                skipped: choice
+                    .entries
+                    .iter()
+                    .map(|entry| format!("{}: no runtime to remove it on", entry.label))
+                    .collect(),
+            };
+            self.app.report_cleanup(&report);
             return;
         };
         let report = sources

@@ -41,7 +41,7 @@ use crate::team::store::TeamStore;
 use crate::team::task::{
     Task, TaskCancellation, TaskClaim, TaskList, TaskStatus, TaskTransition, transition_task,
 };
-use crate::team::{DEFAULT_AGENT_TYPE, TeamMember, TeamStatus};
+use crate::team::{DEFAULT_AGENT_TYPE, TeamMember};
 use crate::tool::TeamManagerInterface;
 
 /// How often the watchdog re-examines each member, derived from `timeout` (FR-013).
@@ -1455,8 +1455,7 @@ impl TeamManager {
     /// `config.json` loads and reports `TeamStatus::Active`).
     #[must_use]
     pub fn team_is_live(&self) -> bool {
-        TeamStore::load(&self.team_dir)
-            .is_ok_and(|store| store.config.status == crate::team::TeamStatus::Active)
+        TeamStore::load(&self.team_dir).is_ok_and(|store| store.config.status.accepts_new_work())
     }
 
     /// Decide what a teammate's agent loop does after a turn.
@@ -2220,10 +2219,9 @@ impl TeamManager {
                 // own roster check see a live member and abort; a spawn that
                 // reaches it afterwards sees `Disbanded` and stops here instead
                 // of creating a teammate whose directory is about to vanish.
-                if config.status != TeamStatus::Active {
+                if !config.status.accepts_new_work() {
                     anyhow::bail!(
-                        "cannot spawn teammate '{teammate_name}' in team '{}': the team is {} \
-                         and is being torn down",
+                        "cannot spawn teammate '{teammate_name}' in team '{}': the team is {}",
                         self.team_name,
                         config.status.as_str()
                     );

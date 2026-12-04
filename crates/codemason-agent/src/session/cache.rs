@@ -612,8 +612,7 @@ impl SessionState {
         self.last_updated = std::time::Instant::now();
         self.last_history_version = 0;
         self.cached_serialised = None;
-        self.last_reported_input_tokens = 0;
-        self.reported_anchor_estimate = None;
+        self.clear_reported_input_tokens();
     }
 
     /// Return the provider-reported input token count from the most recent LLM request.
@@ -657,15 +656,6 @@ impl SessionState {
     /// a request that carries the compacted history.
     pub fn clear_reported_input_tokens(&mut self) {
         self.set_reported_input_tokens(0, None);
-    }
-
-    /// Update the provider-reported input token count from the most recent LLM request.
-    ///
-    /// Clears the matching local estimate, so the next decision treats the
-    /// reported count as authoritative rather than re-using an anchor that
-    /// describes a different request.
-    pub fn set_last_reported_input_tokens(&mut self, tokens: u64) {
-        self.set_reported_input_tokens(tokens, None);
     }
 
     /// Return the cached chat-message list when the supplied history

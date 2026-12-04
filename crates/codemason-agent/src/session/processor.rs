@@ -858,11 +858,11 @@ impl SessionProcessor {
         // teardown is about to remove. The teardown writes `Disbanded` under
         // the config lock before `remove_dir_all`, so this read either sees the
         // disbanded status or the spawn gate in `spawn_teammate_internal` does.
-        if store.config.status != crate::team::TeamStatus::Active {
+        if !store.config.status.accepts_new_work() {
             tracing::info!(
                 team = %tc.team_name,
                 status = store.config.status.as_str(),
-                "not binding a TeamManager for a team that is being torn down"
+                "not binding a TeamManager for a team that cannot take on work"
             );
             return;
         }
@@ -3191,6 +3191,8 @@ impl SessionProcessor {
             // request instead of comparing the raw estimate - which charges
             // every tool definition - against the threshold.
             //
+            // The stream's own write already persisted a pair for the failed
+            // case; this is the successful exchange's, from the same request.
             // With `compaction.auto` off the anchor is not recomputed, and
             // it must be dropped rather than carried over: the stored pair
             // is a matched set, so keeping the previous request's anchor

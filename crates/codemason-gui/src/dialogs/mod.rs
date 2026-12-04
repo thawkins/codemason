@@ -419,7 +419,15 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
     // drawn, which runs after the router, so a key press that follows an edit
     // would otherwise reach the App's copy of the field a frame early. Such a
     // press is queued for after the draw instead ([`defer_keys_after_edit`]).
-    defer_keys_after_edit(ctx);
+    //
+    // Only the dialogs that bind an app-core field need it. Every other surface
+    // - the prompt itself, and the overlays whose own widgets read
+    // `key_pressed(Enter)` - keeps its presses in `input.events`, so an `Esc`
+    // still reaches the router with the focus it was pressed under and an
+    // overlay's `Enter` is not stolen before its widget draws.
+    if binds_app_core_field(app) {
+        defer_keys_after_edit(ctx);
+    }
     // The provider dialog draws its fields as Material value fields, whose
     // caret the App holds, so a click there has to move that caret before any
     // of this frame's keys are routed ([`take_caret_presses`]).
@@ -502,6 +510,65 @@ fn defer_keys_after_edit(ctx: &egui::Context) {
     }
 }
 
+/// Whether the active dialog draws at least one field bound to an app-core
+/// buffer, so this frame's typing reaches that buffer during the draw rather
+/// than through the router ([`outlined_bound_field`]).
+///
+/// These are exactly the dialogs whose `prepare` hands the keyboard to egui's
+/// own editor. Every other dialog either holds no editable field or edits a
+/// `String` the App owns through its own key handler, whose presses must keep
+/// their place in the frame.
+///
+/// # Arguments
+///
+/// * `app` - the App whose active dialog is read.
+///
+/// # Returns
+///
+/// `true` for the dialogs `Properties`, `New session`, `Rename` and `/loop`
+/// setup, which bind app-core fields; `false` otherwise.
+///
+/// [`outlined_bound_field`]: crate::material::text_field::outlined_bound_field
+fn binds_app_core_field(app: &App) -> bool {
+    matches!(
+        active(app),
+        Some(
+            ActiveDialog::Properties
+                | ActiveDialog::NewSession
+                | ActiveDialog::Rename
+                | ActiveDialog::LoopSetup
+        )
+    )
+}
+
+/// Rewrite this frame's pastes as the text they hold, so they travel the router
+/// as the characters they carry rather than being lost.
+///
+/// `egui` turns a paste chord into an [`egui::Event::Paste`], which is not a key
+/// press, so `KeyRouter` never forwards it. As an [`egui::Event::Text`] the paste
+/// is delivered as its characters in the place the frame holds it: the field
+/// that has the keyboard at that point takes it, so a navigation key before it
+/// has already moved the keyboard and one after it has not.
+///
+/// A paste while a bound field is being edited is the editor's own - egui
+/// applies it at the caret and replaces the selection - so it is left alone to
+/// avoid inserting it twice. Callers therefore test
+/// [`egui::Context::text_edit_focused`] and only call this when no editor holds
+/// the keyboard.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before the router reads input.
+pub(crate) fn rewrite_pastes_as_text(ctx: &egui::Context) {
+    ctx.input_mut(|input| {
+        for event in &mut input.events {
+            if let egui::Event::Paste(text) = event {
+                *event = egui::Event::Text(text.clone());
+            }
+        }
+    });
+}
+
 /// Where in `events` the first settling key press follows an edit, or `None`
 /// when no edit precedes one.
 ///
@@ -518,27 +585,7 @@ fn defer_keys_after_edit(ctx: &egui::Context) {
 ///
 /// The index of the first press to defer, or `None`.
 fn app_key_after_edit(events: &[egui::Event]) -> Option<usize> {
-    let mut edited = false;
-    for (i, event) in events.iter().enumerate() {
-        if let Some(key) = crate::keys::to_key_input(event) {
-            if edited && is_dialog_act_key(key) {
-                return Some(i);
-            }
-            edited = true;
-            continue;
-        }
-        if matches!(
-            event,
-            egui::Event::Text(_)
-                | egui::Event::Paste(_)
-                | egui::Event::Copy
-                | egui::Event::Cut
-                | egui::Event::Ime(_)
-        ) {
-            edited = true;
-        }
-    }
-    None
+    crate::keys::press_after_edit(events, is_dialog_act_key)
 }
 
 /// Whether `key` is a press a dialog acts on by settling the field it is

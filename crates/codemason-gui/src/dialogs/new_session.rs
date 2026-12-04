@@ -81,13 +81,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
     if app.sidebar.new_session.is_none() || ctx.text_edit_focused() {
         return;
     }
-    ctx.input_mut(|input| {
-        for event in &mut input.events {
-            if let egui::Event::Paste(text) = event {
-                *event = egui::Event::Text(text.clone());
-            }
-        }
-    });
+    super::rewrite_pastes_as_text(ctx);
 }
 
 /// Draw the `New session` dialog while the App shows it.

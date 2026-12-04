@@ -1044,7 +1044,12 @@ impl App {
             } else {
                 (token_input, token_cursor, token_selection)
             };
-            if let Some((start, end)) = selection.take() {
+            if let Some((anchor, caret)) = selection.take() {
+                // `GitlabFields` stores an anchor and a caret, which a
+                // right-to-left drag leaves in reverse order; `replace_range`
+                // panics on a reversed range, so the ends are ordered first (as
+                // `gitlab_remove_selection` does).
+                let (start, end) = (anchor.min(caret), anchor.max(caret));
                 let first = text
                     .char_indices()
                     .nth(start)

@@ -264,6 +264,10 @@ impl InputField {
     }
 
     /// Move the cursor to the start of the previous word.
+    ///
+    /// Clears the selection anchor, so a word-wise move never leaves a
+    /// selection behind; `Ctrl+Shift+Left` therefore moves by a word without
+    /// selecting one.
     pub fn move_word_left(&mut self) {
         self.anchor = None;
         if self.cursor == 0 {
@@ -281,6 +285,8 @@ impl InputField {
     }
 
     /// Move the cursor to the start of the next word.
+    ///
+    /// Clears the selection anchor, as [`Self::move_word_left`] does.
     pub fn move_word_right(&mut self) {
         self.anchor = None;
         let chars: Vec<char> = self.text.chars().collect();
@@ -446,19 +452,14 @@ impl InputField {
                 true
             }
             Left if key.mods == (Modifiers::CTRL | Modifiers::SHIFT) => {
-                if self.anchor.is_none() {
-                    self.anchor = Some(self.cursor);
-                }
+                // `move_word_left` clears the anchor itself, so this moves by a
+                // word without selecting one (the shift is not a selection
+                // modifier for a word-wise move in this field).
                 self.move_word_left();
-                self.drop_collapsed_anchor();
                 true
             }
             Right if key.mods == (Modifiers::CTRL | Modifiers::SHIFT) => {
-                if self.anchor.is_none() {
-                    self.anchor = Some(self.cursor);
-                }
                 self.move_word_right();
-                self.drop_collapsed_anchor();
                 true
             }
             Left if key.mods == Modifiers::SHIFT => {

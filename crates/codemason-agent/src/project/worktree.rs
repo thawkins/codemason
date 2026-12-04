@@ -264,13 +264,9 @@ pub fn prune_worktrees(storage: &Storage, project: &Project) -> Result<PruneRepo
             continue;
         }
         let path = PathBuf::from(&worktree);
-        let existed = path.exists();
         match remove_unused_worktree(storage, project, &path) {
-            Ok(()) => {
-                if existed {
-                    report.removed.push(path);
-                }
-            }
+            Ok(true) => report.removed.push(path),
+            Ok(false) => {}
             Err(reason) => report.skipped.push(SkippedWorktree { path, reason }),
         }
     }
@@ -292,8 +288,10 @@ pub fn prune_worktrees(storage: &Storage, project: &Project) -> Result<PruneRepo
 ///
 /// # Returns
 ///
-/// `Ok(())` once the worktree is gone from disk (or was already gone) and the
-/// sessions that used it point somewhere that exists.
+/// `Ok(true)` when a directory was removed, `Ok(false)` when it was already gone
+/// (only git's stale record was dropped) - so a caller counting removals never
+/// has to test the path itself, ahead of the call, to tell the two apart. In
+/// both cases the sessions that used it point somewhere that exists.
 ///
 /// # Errors
 ///
@@ -303,27 +301,49 @@ pub fn remove_unused_worktree(
     storage: &Storage,
     project: &Project,
     path: &Path,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let worktree = path.display().to_string();
     let fallback = project.worktree.display().to_string();
-    if path.exists() {
-        let dirty = match git(&["status", "--porcelain"], path) {
-            Ok(status) => !status.is_empty(),
-            Err(e) => return Err(e.to_string()),
-        };
-        if dirty {
+    let removed = if path.exists() {
+        if worktree_is_dirty(path)? {
             return Err("has uncommitted changes".to_string());
         }
         if let Err(e) = git(&["worktree", "remove", &worktree], &project.worktree) {
             return Err(e.to_string());
         }
-    } else if project.worktree.exists() {
-        // The directory was deleted by hand; drop git's stale record.
-        if let Err(e) = git(&["worktree", "prune"], &project.worktree) {
-            tracing::debug!(error = %e, "git worktree prune failed");
+        true
+    } else {
+        if project.worktree.exists() {
+            // The directory was deleted by hand; drop git's stale record.
+            if let Err(e) = git(&["worktree", "prune"], &project.worktree) {
+                tracing::debug!(error = %e, "git worktree prune failed");
+            }
         }
-    }
+        false
+    };
     storage
         .forget_removed_worktree(&worktree, &fallback)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(removed)
+}
+
+/// Whether `path` has changes that a commit would pick up (staged, unstaged or
+/// untracked).
+///
+/// `--untracked-files=normal` is passed explicitly because it is a command-line
+/// flag and so beats `status.showUntrackedFiles=no`: with that setting in the
+/// user's config, a bare `--porcelain` lists only tracked modifications, and a
+/// worktree whose only uncommitted work is new files would read as clean - the
+/// clean check would not fire, and the caller would report git's raw refusal
+/// instead of the uniform reason every other skip carries.
+///
+/// # Errors
+///
+/// Returns git's error text when it cannot be asked at all, so a caller reports
+/// that as the skip reason rather than treating the worktree as clean.
+fn worktree_is_dirty(path: &Path) -> Result<bool, String> {
+    match git(&["status", "--porcelain", "--untracked-files=normal"], path) {
+        Ok(status) => Ok(!status.is_empty()),
+        Err(e) => Err(e.to_string()),
+    }
 }

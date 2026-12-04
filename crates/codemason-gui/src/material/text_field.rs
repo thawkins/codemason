@@ -236,109 +236,22 @@ pub fn outlined_bound_field(
     error: bool,
     char_limit: usize,
 ) -> Response {
-    bound_field(
-        ui,
-        palette,
-        field_id(label),
-        label,
-        field,
-        false,
-        supporting,
-        error,
-        char_limit,
-    )
-}
-
-/// [`outlined_bound_field`] at a caller-chosen editor id, for several bound
-/// fields drawn at once.
-///
-/// # Arguments
-///
-/// * `ui` - the ui to draw in; the field fills its available width.
-/// * `palette` - the colours.
-/// * `id` - the editor's id, unique among the fields drawn at once.
-/// * `label` - the field's label, also its accessible name.
-/// * `field` - the buffer being edited, and the caret and selection to keep.
-/// * `supporting` - optional supporting (or error) text under the field.
-/// * `error` - whether the field is in the error state.
-/// * `char_limit` - the most characters the field may hold; `0` for no limit.
-///
-/// # Returns
-///
-/// The field's response (`id`).
-pub fn outlined_bound_field_with_id(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    id: Id,
-    label: &str,
-    field: &mut InputField,
-    supporting: Option<&str>,
-    error: bool,
-    char_limit: usize,
-) -> Response {
-    bound_field(
-        ui, palette, id, label, field, false, supporting, error, char_limit,
-    )
-}
-
-/// [`outlined_bound_field`] for a field whose text is a secret: the editor
-/// masks what is typed and refuses to copy it, as [`outlined_secret_field`].
-///
-/// # Arguments
-///
-/// * `ui` - the ui to draw in; the field fills its available width.
-/// * `palette` - the colours.
-/// * `label` - the field's label, also its accessible name.
-/// * `field` - the buffer being edited.
-/// * `supporting` - optional supporting (or error) text under the field.
-/// * `error` - whether the field is in the error state.
-/// * `char_limit` - the most characters the field may hold; `0` for no limit.
-///
-/// # Returns
-///
-/// The field's response ([`field_id`]).
-pub fn outlined_bound_secret_field(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    label: &str,
-    field: &mut InputField,
-    supporting: Option<&str>,
-    error: bool,
-    char_limit: usize,
-) -> Response {
-    bound_field(
-        ui,
-        palette,
-        field_id(label),
-        label,
-        field,
-        true,
-        supporting,
-        error,
-        char_limit,
-    )
-}
-
-/// Draw the outlined field over `field`, masking its text when `password` is
-/// set, and write the editor's result back into it.
-fn bound_field(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    id: Id,
-    label: &str,
-    field: &mut InputField,
-    password: bool,
-    supporting: Option<&str>,
-    error: bool,
-    char_limit: usize,
-) -> Response {
     let mut text = field.text().to_string();
     let mut state = FieldSelection {
         anchor: field.selection_anchor().unwrap_or(field.cursor()),
         cursor: field.cursor(),
     };
     let response = bound_text(
-        ui, palette, id, label, &mut text, &mut state, password, supporting, error, char_limit,
+        ui,
+        palette,
+        field_id(label),
+        label,
+        &mut text,
+        &mut state,
+        false,
+        supporting,
+        error,
+        char_limit,
     );
     if text != field.text() {
         field.set_text(text, state.cursor);
@@ -374,7 +287,6 @@ fn bound_field(
 /// # Returns
 ///
 /// The field's response ([`field_id`]).
-#[allow(clippy::too_many_arguments)] // one field's whole look and binding
 pub fn outlined_bound_text_field(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -418,7 +330,7 @@ pub struct BoundStyle<'a> {
     pub password: bool,
 }
 
-impl<'a> BoundStyle<'a> {
+impl BoundStyle<'_> {
     /// A plain field with no supporting text and no error.
     #[must_use]
     pub const fn plain() -> Self {
@@ -427,28 +339,6 @@ impl<'a> BoundStyle<'a> {
             error: false,
             password: false,
         }
-    }
-
-    /// This style with `supporting` shown under the field.
-    #[must_use]
-    pub const fn supporting(mut self, supporting: &'a str) -> Self {
-        self.supporting = Some(supporting);
-        self
-    }
-
-    /// This style in the error state, showing `supporting` as its reason.
-    #[must_use]
-    pub const fn error(mut self, supporting: &'a str) -> Self {
-        self.supporting = Some(supporting);
-        self.error = true;
-        self
-    }
-
-    /// This style masking what the field holds.
-    #[must_use]
-    pub const fn password(mut self) -> Self {
-        self.password = true;
-        self
     }
 }
 
@@ -494,7 +384,6 @@ struct FieldSelection {
 
 /// Draw the outlined field over `text`, masking it when `password` is set, and
 /// write the editor's caret and selection back into `state`.
-#[allow(clippy::too_many_arguments)] // one field's whole look and binding
 fn bound_text(
     ui: &mut egui::Ui,
     palette: &Palette,

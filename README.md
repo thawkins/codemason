@@ -284,7 +284,14 @@ per-project state lives in `.codemason/`. Start with
   than typing a `/command` line, so it acts at once even mid-turn; the
   commands that need more than a click ask for it - **Insert > Template**
   picks one of your prompt templates and its arguments, **Agent > Swarm**
-  asks for the goal, and the **Spec** tab before **Help** carries **Create**
+  asks for the goal, **Agent > Cleanup** (the **Maintenance** group at the end
+  of that tab) lists the unused session worktrees, swarm folders and team
+  folders nothing live is using as tickable rows and deletes only what you
+  tick - a worktree with uncommitted changes is refused, a team whose roster
+  still has a live teammate is kept and named, and an entry that became busy
+  after the list was drawn is re-checked and kept with its reason, so an
+  unreadable scan is drawn under a `SCAN_INCOMPLETE` heading rather than as a
+  clean tree - and the **Spec** tab before **Help** carries **Create**
   (a dialog of the `/spec create` options: Name and Requirement, then the
   optional From research and Target folder, whose Create spec button waits for
   a valid spec ID and a filled requirement), **List** (this project's specs in

@@ -10,6 +10,12 @@ use codemason_app_core::app::UiCommand;
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_gui::Shell;
+use codemason_gui::dialogs::about::is_open as about_open;
+use codemason_gui::dialogs::cleanup::is_open as cleanup_open;
+use codemason_gui::dialogs::spec_create::is_open as spec_create_open;
+use codemason_gui::dialogs::spec_implement::is_open as spec_implement_open;
+use codemason_gui::dialogs::swarm::is_open as swarm_open;
+use codemason_gui::dialogs::template::is_open as template_open;
 use codemason_gui::icons::Icon;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::platform::menu::MenuAction;
@@ -325,4 +331,62 @@ fn test_ribbon_command_keeps_the_unsent_draft() {
     let app = rig.harness.state().app();
     assert_eq!(app.session.input, "half-typed prompt");
     assert_eq!(app.session.input_cursor, 4);
+}
+
+/// A running window with no sources attached, on its first frame.
+///
+/// A Shell without sources is the state a window has before its runtime is
+/// wired: the ribbon is drawn and clickable, but no command can run. Every
+/// dialog entry must still open, because opening one only sets egui memory.
+fn rig_without_sources() -> Harness<'static, Shell> {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let app = {
+        let _enter = runtime.enter();
+        let mut app = support::make_app();
+        app.themes = ThemeCatalog::builtin();
+        app.theme = ThemeSelection::Named("document-light".to_string());
+        app
+    };
+    let shell = Shell::new(app).with_keymap(default_keymap(Platform::Linux));
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1400.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
+    harness.run();
+    harness
+}
+
+/// Click the ribbon entry labelled `entry`, reached through `tab`.
+fn click_ribbon_entry(harness: &mut Harness<'static, Shell>, tab: &str, entry: &str) {
+    harness.get_by_label(tab).click();
+    harness.run();
+    harness.get_by_label(entry).click();
+    harness.run();
+}
+
+#[test]
+fn test_every_ribbon_dialog_entry_opens_without_sources() {
+    // Each entry a click opens a dialog for, with the tab it sits on and the
+    // module's own `is_open`.
+    let dialogs: [(&str, &str, fn(&egui::Context) -> bool); 6] = [
+        ("Help", "About", about_open),
+        ("Agent", "Swarm", swarm_open),
+        ("Agent", "Cleanup", cleanup_open),
+        ("Insert", "Template", template_open),
+        ("Spec", "Create", spec_create_open),
+        ("Spec", "Implement", spec_implement_open),
+    ];
+    for (tab, entry, is_open) in dialogs {
+        let mut harness = rig_without_sources();
+        let ctx = harness.ctx.clone();
+        assert!(
+            !is_open(&ctx),
+            "{entry} starts closed, so opening it is what the assertion sees"
+        );
+        click_ribbon_entry(&mut harness, tab, entry);
+        assert!(
+            is_open(&ctx),
+            "{tab} > {entry} opens its dialog with no sources attached"
+        );
+    }
 }
