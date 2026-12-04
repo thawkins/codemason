@@ -197,7 +197,13 @@ per-project state lives in `.codemason/`. Start with
   a provider setup dialog, slash-command autocomplete (`Tab` completes), agent
   cycling, streaming chat with markdown and syntax highlighting, step-numbered
   tool calls with pretty-printed JSON in the log pane, a live permission
-  countdown timer (120-second timeout with EXPIRED state), an
+  countdown timer (120-second timeout with EXPIRED state), and dialog text
+  fields (project **Properties**, **New session** name and branch, **Rename**,
+  all seven `/loop` setup fields) that behave like the prompt's own editor —
+  click-and-drag selection, a click placing the caret on the character it
+  landed on, `Ctrl+A`/`C`/`X`/`V`, `Tab` moving between fields, and an `Enter`
+  or `Esc` seeing the edit it settles rather than the text the field held
+  before it - with a masked field still showing bullets - an
   `AskUserQuestion` drawn as an inline card **in the transcript of the session
   that asked it** rather than as a window modal - anchored directly after the
   message that carried the call, and that message ends at the call, so the

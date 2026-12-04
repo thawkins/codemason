@@ -2,6 +2,67 @@
 
 **Version:** 1.0.185
 
+> **The dialog text fields are bound fields, and their key ordering is fixed
+> (unreleased).** No crate is added or removed. The project **Properties**
+> description, the **New session** name and branch, **Rename**, and all seven
+> `/loop` setup fields are drawn as `material::text_field` bound fields rather
+> than plain `TextEdit`s, so they share the prompt's click-and-drag selection,
+> caret placement and `Ctrl+A`/`C`/`X`/`V` handling; a masked field still shows
+> bullets. Three defects came out of that, all of them frame-ordering or stale
+> state rather than policy (each fixed in `d5c1fcaa`): `bound_text` copied the
+> editor's reported selection into the App's `(caret, selection)` on every frame,
+> and an unfocused egui `TextEdit` never advances its stored cursor, so pasting
+> `yz` into a box holding `x` gave `yzx` - the copy now happens only while
+> `response.has_focus()`. Paste was separately dead, because egui turns `Ctrl+V`
+> into an `Event::Paste` alone and `keys::is_field_chord` keeps that chord out of
+> the App's routing, so each of the four dialogs' `prepare` hooks is restored,
+> guarded by `ctx.text_edit_focused()`. And a `Tab` that moved the App's focus
+> was undone by the editor it left (`focus_led_by` takes the active field only
+> from a *gained* focus and asks a still-focused editor to surrender), a
+> `Text`/`Paste` that `Enter` settled in the same frame saved the value held
+> before the edit (`defer_keys_after_edit` moves the settling press into the
+> post-draw queue, leaving navigation in its frame position so a paste after a
+> `Tab` still lands in the selected field), a collapsed `set_selection` left an
+> anchor that deleted the next character typed, `project_properties::
+> remove_selection` could hand `replace_range` a reversed range on a
+> right-to-left drag (`replace_range` panics), and a reopened dialog restored
+> the caret the last visit left behind instead of the binding's. A click on a
+> Material value field also places the caret on the character it landed on: the
+> provider dialog's fields report the hit through `ValuePress` and
+> `dialogs::prepare` resolves it against `text_field::value_presses` before the
+> key router runs, reading the press from the frame's events so a press and
+> release delivered together count. Over `main`: 24 files changed, 1,360
+> insertions, 416 deletions, of which 23 are source or test files and the rest is
+> `CHANGELOG.md`; the new cases sit in `test_input_field_extra`,
+> `test_dialogs_more`, `test_material_dialogs`,
+> `test_provider_dialog_masking_gui` and `test_plugin_store_stores_report`.
+> `cargo nextest run -p codemason-gui` runs **927** tests,
+> `-p codemason-app-core` **3,708** and `-p codemason` **95**, all passing;
+> `cargo clippy -D warnings`, `cargo fmt --check` and the security-unwrap,
+> silent-error, inline-test, theme-literal, dead-code-reason, poison-lock,
+> shared-guard, test-env-isolation, file-tool-containment, tool-rename and
+> doc-link guards are clean, and `cargo test --doc` passes.
+
+> **The plugin-store launch frame is deterministic (unreleased).** No crate is
+> added or removed, and the only file changed is
+> `crates/codemason-app-core/tests/test_plugin_store_stores_report.rs` (this
+> entry covers `5b47e348`, kept separate from the feature above because it fixes
+> a pre-existing failure). The file's two launch tests assert the browse panel is
+> `Loading` after `/plugins codex` / `/plugins claude`, but
+> `App::open_plugin_store_category` starts the store fetch on the runtime's
+> blocking pool and polls it on the next line, so a descheduled launching thread
+> let the in-memory `FixtureStoreFetcher` fill the cache and the launch frame
+> read `Ready`. A live fetch cannot win that race, so it was an artefact of the
+> fixture, and it reproduced only in the full suite (each file passed 40/40
+> alone). `GatedFixtureFetcher` holds its index until a gate opens, so the fetch
+> is genuinely in flight when the launch returns; `FetchGate` opens that gate on
+> drop, because the runtime's drop waits for the blocking pool and a closed gate
+> would stall the test into its timeout. `app_with_fixture_seam` now returns
+> `(App, FetchGate)` and the five call sites keep the gate for their body. No
+> assertion changed. Over `main`: 1 file changed, 72 insertions, 12 deletions.
+> The full `codemason-app-core` suite that failed now passes (3,708/3,708) and
+> this file passed 30 consecutive runs.
+
 > **The session row card is the Material rich tooltip (unreleased).** No crate is
 > added or removed. The Sessions pane's row card was a plain tooltip drawing the
 > plain tooltip's `inverse_surface`/`inverse_on_surface` pair; it is now the

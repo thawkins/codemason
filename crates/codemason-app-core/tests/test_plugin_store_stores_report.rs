@@ -23,13 +23,14 @@
 #![allow(unsafe_code)]
 #![cfg(test)]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, MutexGuard};
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::PluginStoreStatus;
 use codemason_plugins::{
-    DEFAULT_CLAUDE_STORE_URL, DEFAULT_CODEX_STORE_URL, EndpointSource, FixtureStoreFetcher,
-    StoreKind,
+    DEFAULT_CLAUDE_STORE_URL, DEFAULT_CODEX_STORE_URL, EndpointSource, FetchLimits,
+    FixtureStoreFetcher, StoreEndpoint, StoreError, StoreIndex, StoreIndexFetcher, StoreKind,
 };
 
 #[path = "support/mod.rs"]
@@ -90,13 +91,72 @@ fn enter_empty_project() -> (MutexGuard<'static, ()>, LaunchEnv, tempfile::TempD
 
 /// An app with a session and the offline fixture seam installed for both
 /// compiled defaults, so no launch can reach the live network (FR-037, NFR-003).
-fn app_with_fixture_seam() -> App {
+///
+/// The returned [`FetchGate`] holds every fixture answer until it is dropped, so
+/// a test sees the launch frame before any fetch can land, and releases the
+/// waiting worker on the way out (see [`GatedFixtureFetcher`]).
+fn app_with_fixture_seam() -> (App, FetchGate) {
+    let fetcher = GatedFixtureFetcher::new();
+    let gate = FetchGate(Arc::clone(&fetcher.open));
     let mut app = support::make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.set_plugin_store_fetcher(Arc::new(
-        FixtureStoreFetcher::new().with_default_endpoints(),
-    ));
-    app
+    app.set_plugin_store_fetcher(Arc::new(fetcher));
+    (app, gate)
+}
+
+/// An offline fetcher answering the compiled default fixtures, but only once its
+/// gate is opened.
+///
+/// The launch starts the store fetch off-loop and polls it on the same line
+/// ([`App::open_plugin_store_category`]), so an in-memory fixture that answers
+/// instantly can land *before* the launch has returned. The panel would then be
+/// `Ready` where the launch frame is meant to show `Loading`, which is a
+/// scheduling race, not a behaviour: a live fetch never beats the launch call,
+/// and the launch's contract is the loading row. Holding the answer until the
+/// gate opens makes the launch frame deterministic, and the fixture stays
+/// hermetic - it contacts no network either way (FR-037, NFR-003).
+struct GatedFixtureFetcher {
+    inner: FixtureStoreFetcher,
+    open: Arc<AtomicBool>,
+}
+
+impl GatedFixtureFetcher {
+    /// The default fixtures with the gate closed, so a fetch waits in flight.
+    fn new() -> Self {
+        Self {
+            inner: FixtureStoreFetcher::new().with_default_endpoints(),
+            open: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+impl StoreIndexFetcher for GatedFixtureFetcher {
+    fn fetch_index(
+        &self,
+        kind: StoreKind,
+        endpoint: &StoreEndpoint,
+        limits: &FetchLimits,
+    ) -> Result<StoreIndex, StoreError> {
+        while !self.open.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        self.inner.fetch_index(kind, endpoint, limits)
+    }
+}
+
+/// Opens the [`GatedFixtureFetcher`] gate when it drops.
+///
+/// A dropped gate must never leave a worker waiting: the fetch runs on the async
+/// runtime's blocking pool, and the runtime's own drop waits for it, so a gate
+/// kept closed for the whole test would stall the test past its timeout. Tying
+/// the release to a drop gives every test its launch frame and still lets the
+/// body end promptly, with nothing to remember to call.
+struct FetchGate(Arc<AtomicBool>);
+
+impl Drop for FetchGate {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 /// The number of assistant messages on `app`.
@@ -129,7 +189,7 @@ fn flat_text(app: &App) -> String {
 #[allow(clippy::await_holding_lock)]
 async fn codex_launch_with_no_config_opens_the_panel_and_prints_nothing() {
     let (_lock, _env, _temp) = enter_empty_project();
-    let mut app = app_with_fixture_seam();
+    let (mut app, _gate) = app_with_fixture_seam();
     let before = assistant_count(&app);
 
     app.execute_slash_command("/plugins codex").await;
@@ -155,7 +215,7 @@ async fn codex_launch_with_no_config_opens_the_panel_and_prints_nothing() {
 #[allow(clippy::await_holding_lock)]
 async fn claude_launch_with_no_config_opens_the_panel_and_prints_nothing() {
     let (_lock, _env, _temp) = enter_empty_project();
-    let mut app = app_with_fixture_seam();
+    let (mut app, _gate) = app_with_fixture_seam();
     let before = assistant_count(&app);
 
     app.execute_slash_command("/plugins claude").await;
@@ -175,7 +235,7 @@ async fn both_stores_launch_with_no_config_and_emit_no_error() {
     // FR-036: with no `plugins.stores` block, the launch path emits no
     // configuration error and opens the browse panel for BOTH stores.
     let (_lock, _env, _temp) = enter_empty_project();
-    let mut app = app_with_fixture_seam();
+    let (mut app, _gate) = app_with_fixture_seam();
 
     for (invocation, kind) in [
         ("/plugins codex", StoreKind::Codex),
@@ -205,7 +265,7 @@ async fn stores_report_tags_both_endpoints_as_default_with_no_config() {
     // FR-038: with no `plugins.stores` block, the report tags each store's
     // effective endpoint as sourced from the compiled default.
     let (_lock, _env, _temp) = enter_empty_project();
-    let mut app = app_with_fixture_seam();
+    let (mut app, _gate) = app_with_fixture_seam();
 
     app.execute_slash_command("/plugins stores").await;
     let raw = last_text(&app);
@@ -248,7 +308,7 @@ async fn stores_report_matches_the_direct_provenance_resolution() {
     // The TUI report and the pure provenance resolver agree: with no config both
     // stores resolve to `EndpointSource::Default` and their compiled URL.
     let (_lock, _env, _temp) = enter_empty_project();
-    let mut app = app_with_fixture_seam();
+    let (mut app, _gate) = app_with_fixture_seam();
 
     app.execute_slash_command("/plugins stores").await;
     let text = flat_text(&app);

@@ -1,19 +1,17 @@
 //! The `New session` dialog, over `App::sidebar.new_session`.
 //!
 //! app-core runs the dialog as a small form
-//! (`codemason_app_core::new_session_dialog`): typed characters fill the
-//! focused field, the usual editing keys edit it, `Tab` / `Shift+Tab` move
+//! (`codemason_app_core::new_session_dialog`): `Tab` / `Shift+Tab` move
 //! between the name and (for a session on its own branch) the branch, `Enter`
 //! starts the session - in the project the dialog was opened on and, for a
 //! session on its own branch, in a fresh worktree at the branch shown - and
-//! `Esc` cancels. Every one of those reaches the App through the router, as in
-//! the TUI, in the order the frame holds them: a paste is rewritten as the
-//! text it holds ([`prepare`]), so a paste that follows a `Tab` in one frame
-//! lands in the field that `Tab` selected and a paste that precedes it in the
-//! field that `Tab` was leaving.
+//! `Esc` cancels. Those reach the App through the router, as in the TUI. The
+//! fields are Material outlined fields bound to the App's own `InputField`s
+//! ([`outlined_bound_field`]), so egui edits them: a click or drag places the
+//! caret and selects, and `Ctrl+A` / `Ctrl+C` / `Ctrl+X` / `Ctrl+V` work as in
+//! any other text field.
 //!
-//! The fields are drawn as Material outlined fields showing what the App
-//! holds; a supporting line above them says whether the session gets its own
+//! A supporting line above the fields says whether the session gets its own
 //! worktree. Start sends Enter and Cancel sends Esc. A refusal (a checkout
 //! outside the permitted roots, a branch that already has a worktree, a blank
 //! branch) keeps the dialog open with the reason, so the fields can be
@@ -29,7 +27,7 @@ use codemason_app_core::input_event::Key;
 use codemason_app_core::new_session_dialog::Field;
 
 use super::{material_actions, material_hint, material_modal, plain};
-use crate::material::text_field::{ValueCursor, outlined_editable_value};
+use crate::material::text_field::{focus_led_by, outlined_bound_field};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -61,15 +59,16 @@ const HINT: &str = "Tab next field  Enter create  Esc cancel";
 /// router in their own place in the frame.
 ///
 /// `egui` turns `Ctrl+V` into an `Event::Paste`, which is not a key press, so
-/// the router never forwards it. Taking the pastes out here and inserting them
-/// straight away would put every one of them before the frame's `Tab` and
-/// before the frame's typing, so `Tab` then `Ctrl+V` in one frame pasted into
-/// the field the `Tab` was leaving. Rewritten as an `Event::Text`, a paste is
+/// the router never forwards it. Rewritten as an `Event::Text`, a paste is
 /// delivered as the characters it holds, in the position the frame holds it:
 /// the field that has the keyboard at that point takes it
 /// (`new_session_dialog::handle_key`), a `Tab` before it has already moved the
 /// keyboard, a `Tab` after it has not, and the ordinary typing around it lands
 /// where it was typed.
+///
+/// A paste while one of the fields is being edited is the editor's own: egui
+/// applies it at the caret and replaces the selection, so it is left alone to
+/// avoid inserting it twice.
 ///
 /// The dialog is one of the App's input locks, so the prompt behind it takes
 /// none of this.
@@ -79,7 +78,7 @@ const HINT: &str = "Tab next field  Enter create  Esc cancel";
 /// * `ctx` - the frame's context, before the router reads input.
 /// * `app` - the App whose `New session` dialog is open.
 pub fn prepare(ctx: &egui::Context, app: &mut App) {
-    if app.sidebar.new_session.is_none() {
+    if app.sidebar.new_session.is_none() || ctx.text_edit_focused() {
         return;
     }
     ctx.input_mut(|input| {
@@ -103,7 +102,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
 /// `true` while the dialog is open.
 pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     let palette = palette_for(app, ctx);
-    let Some(dialog) = app.sidebar.new_session.as_ref() else {
+    let Some(dialog) = app.sidebar.new_session.as_mut() else {
         return false;
     };
     let title = dialog.title();
@@ -112,6 +111,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     } else {
         WORKTREE_HINT
     };
+    let error = dialog.error.clone();
     material_modal(
         ctx,
         &palette,
@@ -125,34 +125,24 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     .color(rgb(palette.m3.on_surface_variant)),
             );
             ui.add_space(space::SM);
-            // A click on one of these fields moves its caret before this
-            // frame's keys are routed, so the text lands where the pointer
-            // chose (`dialogs::prepare`); the field itself only draws the
-            // value and the caret the App holds.
-            outlined_editable_value(
-                ui,
-                &palette,
-                NAME_LABEL,
-                dialog.name.text(),
-                dialog.focus == Field::Name,
-                None,
-                false,
-                Some(ValueCursor::of(&dialog.name)),
-            );
-            if let Some(branch) = &dialog.branch {
+            let name =
+                outlined_bound_field(ui, &palette, NAME_LABEL, &mut dialog.name, None, false, 0);
+            let branch = dialog.branch.as_mut().map(|branch| {
                 ui.add_space(space::SM);
-                outlined_editable_value(
-                    ui,
-                    &palette,
-                    BRANCH_LABEL,
-                    branch.text(),
-                    dialog.focus == Field::Branch,
-                    None,
-                    false,
-                    Some(ValueCursor::of(branch)),
-                );
+                outlined_bound_field(ui, &palette, BRANCH_LABEL, branch, None, false, 0)
+            });
+            // A click into a field makes egui give it the keyboard, and the
+            // App's own `Tab` / `Shift+Tab` moves its `focus`; only a field that
+            // has just gained the keyboard leads here, so a `Tab` is not undone
+            // by the editor it left behind (see [`focus_led_by`]).
+            if focus_led_by(&name, dialog.focus == Field::Name) {
+                dialog.focus = Field::Name;
+            } else if let Some(branch) = branch.as_ref()
+                && focus_led_by(branch, dialog.focus == Field::Branch)
+            {
+                dialog.focus = Field::Branch;
             }
-            if let Some(error) = dialog.error.as_deref() {
+            if let Some(error) = error.as_deref() {
                 ui.add_space(space::SM);
                 ui.label(
                     egui::RichText::new(error)

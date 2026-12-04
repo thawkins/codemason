@@ -5,14 +5,22 @@
 //! and a label. The label sits inside the field while it is empty and
 //! unfocused, and moves into a gap in the top border otherwise
 //! ([`label_floats`]). Optional supporting text goes under the field.
-//! [`outlined_value`] draws the same field read-only, for text another
-//! component edits; [`outlined_editable_value`] draws it so a click reports
-//! which character it landed on, for a caller that moves that field's caret.
+//! [`outlined_bound_field`] is the same field over an app-core
+//! [`InputField`](codemason_app_core::input_field::InputField), so a dialog
+//! bound to app-core state gets egui's own editing: a mouse-placed caret,
+//! drag and double-click selection, and Ctrl+A/C/X/V.
+//! [`outlined_value`] draws the same field read-only, for a value another
+//! component edits and nothing types into; [`outlined_editable_value`] draws
+//! it so a click reports which character it landed on, for a caller that moves
+//! that field's caret.
 //!
-//! Dependencies: `egui`, and this crate's palette and metrics.
+//! Dependencies: `egui`, `codemason-app-core` (the bound field's buffer), and
+//! this crate's palette and metrics.
 
+use codemason_app_core::input_field::InputField;
 use egui::{
-    CornerRadius, Frame, Id, Rect, Response, Sense, Shape, Stroke, StrokeKind, TextEdit, Vec2,
+    Color32, CornerRadius, Frame, Id, Rect, Response, Sense, Shape, Stroke, StrokeKind, TextEdit,
+    Vec2,
 };
 
 use super::{content_colour, text_galley};
@@ -189,6 +197,461 @@ pub fn outlined_secret_field_with_id(
     error: bool,
 ) -> Response {
     field(ui, palette, id, label, text, true, supporting, error)
+}
+
+/// Draw an outlined field bound to an app-core [`InputField`], so egui's own
+/// editor does the editing: a click or drag places the caret and selects,
+/// a double click selects a word, and `Ctrl+A` / `Ctrl+C` / `Ctrl+X` /
+/// `Ctrl+V` (or the platform's own chords) act on the field.
+///
+/// The buffer is app-core's, so the dialog keeps one copy of the text and the
+/// App's key handling sees the same value. On return the field's text, caret
+/// and selection are written back into `field`, so a caller never has to
+/// mirror egui's editor state; a field nothing typed into is left exactly as
+/// it was.
+///
+/// [`outlined_value`] stays for a value no one edits (a chosen backend or
+/// model label), and for text the App edits through its own key handler.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the field fills its available width.
+/// * `palette` - the colours.
+/// * `label` - the field's label, also its accessible name.
+/// * `field` - the buffer being edited, and the caret and selection to keep.
+/// * `supporting` - optional supporting (or error) text under the field.
+/// * `error` - whether the field is in the error state.
+/// * `char_limit` - the most characters the field may hold; `0` for no limit.
+///
+/// # Returns
+///
+/// The field's response ([`field_id`]): `has_focus()` while it is being
+/// edited, `changed()` when this frame's edit changed the text.
+pub fn outlined_bound_field(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    field: &mut InputField,
+    supporting: Option<&str>,
+    error: bool,
+    char_limit: usize,
+) -> Response {
+    bound_field(
+        ui,
+        palette,
+        field_id(label),
+        label,
+        field,
+        false,
+        supporting,
+        error,
+        char_limit,
+    )
+}
+
+/// [`outlined_bound_field`] at a caller-chosen editor id, for several bound
+/// fields drawn at once.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the field fills its available width.
+/// * `palette` - the colours.
+/// * `id` - the editor's id, unique among the fields drawn at once.
+/// * `label` - the field's label, also its accessible name.
+/// * `field` - the buffer being edited, and the caret and selection to keep.
+/// * `supporting` - optional supporting (or error) text under the field.
+/// * `error` - whether the field is in the error state.
+/// * `char_limit` - the most characters the field may hold; `0` for no limit.
+///
+/// # Returns
+///
+/// The field's response (`id`).
+pub fn outlined_bound_field_with_id(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    field: &mut InputField,
+    supporting: Option<&str>,
+    error: bool,
+    char_limit: usize,
+) -> Response {
+    bound_field(
+        ui, palette, id, label, field, false, supporting, error, char_limit,
+    )
+}
+
+/// [`outlined_bound_field`] for a field whose text is a secret: the editor
+/// masks what is typed and refuses to copy it, as [`outlined_secret_field`].
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the field fills its available width.
+/// * `palette` - the colours.
+/// * `label` - the field's label, also its accessible name.
+/// * `field` - the buffer being edited.
+/// * `supporting` - optional supporting (or error) text under the field.
+/// * `error` - whether the field is in the error state.
+/// * `char_limit` - the most characters the field may hold; `0` for no limit.
+///
+/// # Returns
+///
+/// The field's response ([`field_id`]).
+pub fn outlined_bound_secret_field(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    field: &mut InputField,
+    supporting: Option<&str>,
+    error: bool,
+    char_limit: usize,
+) -> Response {
+    bound_field(
+        ui,
+        palette,
+        field_id(label),
+        label,
+        field,
+        true,
+        supporting,
+        error,
+        char_limit,
+    )
+}
+
+/// Draw the outlined field over `field`, masking its text when `password` is
+/// set, and write the editor's result back into it.
+fn bound_field(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    field: &mut InputField,
+    password: bool,
+    supporting: Option<&str>,
+    error: bool,
+    char_limit: usize,
+) -> Response {
+    let mut text = field.text().to_string();
+    let mut state = FieldSelection {
+        anchor: field.selection_anchor().unwrap_or(field.cursor()),
+        cursor: field.cursor(),
+    };
+    let response = bound_text(
+        ui, palette, id, label, &mut text, &mut state, password, supporting, error, char_limit,
+    );
+    if text != field.text() {
+        field.set_text(text, state.cursor);
+    }
+    if response.has_focus() {
+        field.set_selection(state.anchor, state.cursor);
+    }
+    response
+}
+
+/// Draw an outlined field over a `String` another component edits, with the
+/// caret and selection that component keeps.
+///
+/// This is [`outlined_bound_field`] for a value that is not an app-core
+/// [`InputField`]: a project description, a GitLab instance URL or an API key
+/// held as a `String` with its own caret and selection. egui does the editing,
+/// and this call writes the text, caret and selection back into the caller's
+/// variables, so the two stay in step.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the field fills its available width.
+/// * `palette` - the colours.
+/// * `label` - the field's label, also its accessible name.
+/// * `text` - the text being edited.
+/// * `caret` - the caret position, in characters.
+/// * `selection` - the selected `(start, end)` character range, when one is
+///   active.
+/// * `style` - the field's optional supporting (or error) text, whether it is
+///   in the error state, and whether it masks its text as a secret.
+/// * `char_limit` - the most characters the field may hold; `0` for no limit.
+///
+/// # Returns
+///
+/// The field's response ([`field_id`]).
+#[allow(clippy::too_many_arguments)] // one field's whole look and binding
+pub fn outlined_bound_text_field(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    text: &mut String,
+    caret: &mut usize,
+    selection: &mut Option<(usize, usize)>,
+    style: BoundStyle<'_>,
+    char_limit: usize,
+) -> Response {
+    let mut state = FieldSelection {
+        anchor: selection.map_or(*caret, |(start, _)| start),
+        cursor: *caret,
+    };
+    let response = bound_text(
+        ui,
+        palette,
+        field_id(label),
+        label,
+        text,
+        &mut state,
+        style.password,
+        style.supporting,
+        style.error,
+        char_limit,
+    );
+    *caret = state.cursor;
+    *selection = (state.anchor != state.cursor).then_some((state.anchor, state.cursor));
+    response
+}
+
+/// How a bound field is drawn: its supporting text, its error state, and
+/// whether it masks what it holds.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BoundStyle<'a> {
+    /// Supporting (or error) text under the field.
+    pub supporting: Option<&'a str>,
+    /// Whether the field is in the error state.
+    pub error: bool,
+    /// Whether the field masks its text and refuses to copy it.
+    pub password: bool,
+}
+
+impl<'a> BoundStyle<'a> {
+    /// A plain field with no supporting text and no error.
+    #[must_use]
+    pub const fn plain() -> Self {
+        Self {
+            supporting: None,
+            error: false,
+            password: false,
+        }
+    }
+
+    /// This style with `supporting` shown under the field.
+    #[must_use]
+    pub const fn supporting(mut self, supporting: &'a str) -> Self {
+        self.supporting = Some(supporting);
+        self
+    }
+
+    /// This style in the error state, showing `supporting` as its reason.
+    #[must_use]
+    pub const fn error(mut self, supporting: &'a str) -> Self {
+        self.supporting = Some(supporting);
+        self.error = true;
+        self
+    }
+
+    /// This style masking what the field holds.
+    #[must_use]
+    pub const fn password(mut self) -> Self {
+        self.password = true;
+        self
+    }
+}
+
+/// Whether a bound field's editor should decide which field its dialog has
+/// active, given whether the App already holds that field active.
+///
+/// Two things move a dialog's active field. A click into an editor makes `egui`
+/// give it the keyboard, so the editor leads; the App's own `Tab`/`Shift+Tab`
+/// (and `Up`/`Down` where a dialog uses them) make the App lead. Only a *gain*
+/// of the keyboard is evidence of the first: an editor that merely still holds
+/// the keyboard it was given says nothing about where the reader wants to be
+/// now, and letting it speak would undo the App's move - the assignment would
+/// write the old field back, leaving typing and paste in the field the reader
+/// navigated away from. So a dialog takes the active field only from a gained
+/// editor, and an editor that still holds the keyboard while the App's active
+/// field is elsewhere is asked to surrender it.
+///
+/// # Arguments
+///
+/// * `editor` - a bound field's response.
+/// * `is_app_active` - whether the App already holds this field active.
+///
+/// # Returns
+///
+/// `true` when this editor's field should become the dialog's active field.
+#[must_use]
+pub fn focus_led_by(editor: &Response, is_app_active: bool) -> bool {
+    if editor.gained_focus() {
+        return true;
+    }
+    if editor.has_focus() && !is_app_active {
+        editor.surrender_focus();
+    }
+    false
+}
+
+/// A text field's caret and selection anchor, in characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FieldSelection {
+    anchor: usize,
+    cursor: usize,
+}
+
+/// Draw the outlined field over `text`, masking it when `password` is set, and
+/// write the editor's caret and selection back into `state`.
+#[allow(clippy::too_many_arguments)] // one field's whole look and binding
+fn bound_text(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    state: &mut FieldSelection,
+    password: bool,
+    supporting: Option<&str>,
+    error: bool,
+    char_limit: usize,
+) -> Response {
+    let m3 = &palette.m3;
+    let width = ui.available_width();
+    let (rect, area) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::CLICK);
+    let border_slot = ui.painter().add(Shape::Noop);
+    let input = input_rect(rect);
+    let on_surface = content_colour(ui, palette, rgb(m3.on_surface));
+    let mut edit = TextEdit::singleline(&mut *text)
+        .id(id)
+        .frame(Frame::NONE)
+        .font(egui::FontId::proportional(INPUT_SIZE))
+        .password(password)
+        .text_color(on_surface)
+        .desired_width(input.width());
+    if char_limit > 0 {
+        edit = edit.char_limit(char_limit);
+    }
+    // The editor's stored caret is only the truth while the editor holds the
+    // focus. Otherwise the binding owns it - the App's arrow keys, a `/loop`
+    // field reset, a rename dialog reopened with its name selected all move it -
+    // so the stored caret is synchronised from the binding. A field's editor id
+    // is derived from its label and therefore outlives the dialog that drew it,
+    // so seeding a fresh state on the first draw is not enough: a later visit
+    // would restore the caret the last one left behind, and a click on the
+    // field's padding (which focuses it without placing a caret) would then read
+    // that stale selection back into the binding.
+    seed_editor_caret(ui.ctx(), id, state);
+    let response = ui.place(input, edit);
+    if area.clicked() {
+        ui.memory_mut(|m| m.request_focus(response.id));
+    }
+    area.on_hover_cursor(egui::CursorIcon::Text);
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_label(label));
+    // Only the focused editor owns the caret and selection. While it is not
+    // being edited, typing reaches the App through the key router, so the
+    // caller's caret is the truth and the editor's own (which stays where it
+    // was seeded) must not overwrite it.
+    if response.has_focus()
+        && let Some((anchor, cursor)) = editor_selection(ui.ctx(), response.id)
+    {
+        state.anchor = anchor;
+        state.cursor = cursor;
+    }
+    // The editor stores its own caret at the end of its draw, even while it is
+    // not being edited, so the seeding above is undone by the very frame it is
+    // meant for. Seed it again afterwards for an unfocused field, so the state a
+    // later visit loads - and a padding click that focuses without placing a
+    // caret - is the binding's, never the caret left behind by the last visit.
+    if !response.has_focus() {
+        seed_editor_caret(ui.ctx(), response.id, state);
+    }
+    let look = Look {
+        label,
+        empty: text.is_empty(),
+        focused: response.has_focus(),
+        error,
+        supporting,
+    };
+    decorate(ui, palette, rect, border_slot, &look);
+    record_bound_geometry(ui, label, rect, text, on_surface, password);
+    response
+}
+
+/// Record where a bound field's characters sit, for the next frame's presses.
+///
+/// The frame's keys are routed *before* the dialog is drawn, so a press and the
+/// typing beside it in one frame cannot be ordered by the editor: the press is
+/// resolved against the box recorded here last frame
+/// ([`crate::dialogs::prepare`] and [`value_presses`]). Recording it is what
+/// lets the App move its own caret first, and the editor then seed itself from
+/// it when it draws.
+///
+/// The stops are laid out exactly as the editor shows the text - the same font,
+/// and the same mask when it is a secret - so a press reports a character of
+/// the value the App holds: for a masked field that is a position in the
+/// secret, which is what moving the caret needs.
+///
+/// # Arguments
+///
+/// * `ui` - the ui the field was drawn in.
+/// * `label` - the field's label, which names the value the caller edits.
+/// * `rect` - the field's box.
+/// * `text` - the text the field shows.
+/// * `colour` - the colour the editor draws the text in, which is what makes the
+///   caret stops the ones the editor itself laid out.
+/// * `password` - whether the text is masked.
+fn record_bound_geometry(
+    ui: &egui::Ui,
+    label: &str,
+    rect: Rect,
+    text: &str,
+    colour: Color32,
+    password: bool,
+) {
+    let input = input_rect(rect);
+    let chars = text.chars().count();
+    let shown: String = if password {
+        std::iter::repeat_n('*', chars).collect()
+    } else {
+        text.to_owned()
+    };
+    let mut caret_xs = Vec::with_capacity(chars + 1);
+    if shown.is_empty() {
+        caret_xs.push(input.left());
+    } else {
+        let galley = text_galley(ui, &shown, egui::FontId::proportional(INPUT_SIZE), colour);
+        for at in 0..=chars {
+            caret_xs
+                .push(galley.pos_from_cursor(egui::text::CCursor::new(at)).left() + input.left());
+        }
+    }
+    record_geometry(ui, label, rect, caret_xs);
+}
+
+/// Store `state` as editor `id`'s caret and selection, keeping the rest of its
+/// stored state (scroll, undoer).
+///
+/// This is only for an editor that does not hold the focus: while it does, the
+/// editor is the truth and the binding follows it.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, where the editor's state is kept.
+/// * `id` - the editor's id.
+/// * `state` - the caret and selection the field's binding holds.
+fn seed_editor_caret(ctx: &egui::Context, id: Id, state: &FieldSelection) {
+    if ctx.memory(|m| m.focused()) == Some(id) {
+        return;
+    }
+    let mut editor = TextEdit::load_state(ctx, id).unwrap_or_default();
+    editor
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(state.anchor),
+            egui::text::CCursor::new(state.cursor),
+        )));
+    editor.store(ctx, id);
+}
+
+/// The selection an editor with id `id` holds, as `(anchor, caret)`
+/// character positions, or `None` before it has been drawn once.
+fn editor_selection(ctx: &egui::Context, id: Id) -> Option<(usize, usize)> {
+    egui::TextEdit::load_state(ctx, id)
+        .and_then(|state| state.cursor.char_range())
+        .map(|range| (range.secondary.index.0, range.primary.index.0))
 }
 
 /// Draw the outlined field, masking its text when `password` is set.

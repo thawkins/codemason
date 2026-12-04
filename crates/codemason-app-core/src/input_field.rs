@@ -74,6 +74,70 @@ impl InputField {
         self.cursor = pos.min(self.text.chars().count());
     }
 
+    /// The selection anchor, in characters: where a shift-selection or a mouse
+    /// drag started, or `None` when nothing is selected.
+    ///
+    /// The pair `(anchor, cursor)` is what a GUI text editor reports as its
+    /// selection range; [`Self::selection_range`] normalises the two ends.
+    #[must_use]
+    pub fn selection_anchor(&self) -> Option<usize> {
+        self.anchor
+    }
+
+    /// Replace the whole text and place the caret, as a GUI text editor does
+    /// when the user types, pastes or clicks into it.
+    ///
+    /// The text is taken as given (no filtering: the caller decides what it
+    /// accepts), the caret is clamped to the new character count, and any
+    /// selection is cleared because the anchor may point past the new text.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - the field's new contents.
+    /// * `cursor` - the caret position, in characters.
+    pub fn set_text(&mut self, text: impl Into<String>, cursor: usize) {
+        self.text = text.into();
+        self.cursor = cursor.min(self.text.chars().count());
+        self.anchor = None;
+    }
+
+    /// Place the caret and set the selection in one step, reporting both ends
+    /// as `(anchor, cursor)` character positions.
+    ///
+    /// This is how a GUI text editor hands back what its own edit produced: an
+    /// egui `TextEdit` reports a `primary` caret and a `secondary` anchor, and
+    /// the selection is `anchor..cursor` in either order. Both are clamped to
+    /// the text length; `anchor == cursor` leaves nothing selected.
+    ///
+    /// # Arguments
+    ///
+    /// * `anchor` - where the selection starts (the secondary end).
+    /// * `cursor` - the caret (the primary end).
+    pub fn set_selection(&mut self, anchor: usize, cursor: usize) {
+        let len = self.text.chars().count();
+        self.cursor = cursor.min(len);
+        self.anchor = Some(anchor.min(len));
+        self.drop_collapsed_anchor();
+    }
+
+    /// Drop the anchor when it sits on the caret, so a collapsed selection
+    /// leaves nothing selected.
+    ///
+    /// [`Self::selection_range`] tests `anchor != cursor`, but
+    /// [`Self::insert_char`] only clears the anchor when that reports a range,
+    /// so an anchor left on the caret would be read as a one-character
+    /// selection on the next key and delete the character just typed
+    /// (`set_selection(1, 1)` on `x`, then `y` and `z`, gave `xz`). Every
+    /// setter that places an anchor collapses it here, so the two ends can
+    /// never be left equal: a shift-selection that runs into either end of the
+    /// text (`select_left` at the start) and a select-all of empty text both
+    /// end on the caret too.
+    fn drop_collapsed_anchor(&mut self) {
+        if self.anchor == Some(self.cursor) {
+            self.anchor = None;
+        }
+    }
+
     /// Whether the field is empty.
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
@@ -239,6 +303,7 @@ impl InputField {
             self.anchor = Some(self.cursor);
         }
         self.cursor = self.cursor.saturating_sub(1);
+        self.drop_collapsed_anchor();
     }
 
     /// Start or extend a selection one character to the right.
@@ -247,12 +312,14 @@ impl InputField {
             self.anchor = Some(self.cursor);
         }
         self.cursor = (self.cursor + 1).min(self.len_chars());
+        self.drop_collapsed_anchor();
     }
 
     /// Select all text.
     pub fn select_all(&mut self) {
         self.anchor = Some(0);
         self.cursor = self.len_chars();
+        self.drop_collapsed_anchor();
     }
 
     /// Clear any active selection without moving the cursor.
@@ -383,6 +450,7 @@ impl InputField {
                     self.anchor = Some(self.cursor);
                 }
                 self.move_word_left();
+                self.drop_collapsed_anchor();
                 true
             }
             Right if key.mods == (Modifiers::CTRL | Modifiers::SHIFT) => {
@@ -390,6 +458,7 @@ impl InputField {
                     self.anchor = Some(self.cursor);
                 }
                 self.move_word_right();
+                self.drop_collapsed_anchor();
                 true
             }
             Left if key.mods == Modifiers::SHIFT => {

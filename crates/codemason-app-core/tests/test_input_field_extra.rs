@@ -104,6 +104,53 @@ fn insert_char_replaces_selection() {
     assert!(f.selection_range().is_none());
 }
 
+/// A collapsed selection leaves no anchor behind, so the next character goes
+/// in *after* the one the caller placed the caret at.
+///
+/// A bound dialog field hands back an egui editor's `(anchor, caret)` every
+/// frame, and a caret with nothing selected reports the two ends equal. If that
+/// left an anchor on the field, the next `insert_char` would read it as a
+/// one-character selection and delete the character just typed: `set_selection(1,
+/// 1)` on `x` then `y`, `z` gave `xz`.
+#[test]
+fn set_selection_with_equal_ends_leaves_nothing_selected() {
+    let mut f = InputField::with_text("x");
+    f.set_selection(1, 1);
+    assert!(
+        f.selection_anchor().is_none(),
+        "a collapsed range selects nothing"
+    );
+    assert!(f.selection_range().is_none());
+    f.insert_char('y');
+    f.insert_char('z');
+    assert_eq!(f.text(), "xyz", "each character appends");
+    assert_eq!(f.cursor(), 3);
+}
+
+/// A right-to-left selection is a real one: its ends are reported in either
+/// order, so the anchor is the higher end and the caret the lower.
+#[test]
+fn set_selection_keeps_a_reversed_range_selected() {
+    let mut f = InputField::with_text("hello");
+    f.set_selection(4, 1);
+    assert_eq!(f.selection_anchor(), Some(4));
+    assert_eq!(f.cursor(), 1);
+    assert_eq!(f.selection_range(), Some((1, 4)), "the range is normalised");
+    assert_eq!(f.selected_text().as_deref(), Some("ell"));
+    f.insert_char('Z');
+    assert_eq!(f.text(), "hZo", "the selection was replaced");
+}
+
+/// `set_selection` clamps both ends to the text, so a stale editor position
+/// from a longer buffer cannot point past the end.
+#[test]
+fn set_selection_clamps_both_ends() {
+    let mut f = InputField::with_text("abc");
+    f.set_selection(99, 99);
+    assert_eq!(f.cursor(), 3);
+    assert_eq!(f.selection_anchor(), None, "equal after clamping");
+}
+
 #[test]
 fn insert_str_empty_is_noop() {
     let mut f = InputField::with_text("keep");
@@ -540,4 +587,42 @@ fn is_global_quit_key_matches_ctrl_c_and_ctrl_d_only() {
         KeyModifiers::ALT
     )));
     assert!(!is_global_quit_key(k(KeyCode::Enter)));
+}
+
+/// A shift-selection that runs into the start of the text leaves no anchor
+/// behind, so the character typed after it appends instead of eating itself.
+///
+/// [`set_selection`] drops a collapsed anchor, but the keyboard selection
+/// setters do not: `select_left` at the start of `x` leaves `anchor == cursor
+/// == 0`, and `insert_char` only clears an anchor when `selection_range()` is
+/// nonempty, so the next key read that pair as the one-character selection
+/// `0..1` and deleted the character just typed (`ax` then `b` gave `bx`).
+#[test]
+fn select_left_at_the_start_leaves_no_anchor_behind() {
+    let mut f = InputField::with_text("x");
+    f.move_left();
+    f.select_left();
+    assert_eq!(f.cursor(), 0);
+    f.insert_char('a');
+    assert!(
+        f.selection_anchor().is_none(),
+        "typing replaced the selection, so nothing is selected"
+    );
+    f.insert_char('b');
+    assert_eq!(f.text(), "abx", "each character goes in at the caret");
+    assert_eq!(f.cursor(), 2);
+}
+
+/// The same at the end of the text: a shift-selection that clamps to the caret
+/// leaves nothing selected.
+#[test]
+fn select_right_at_the_end_leaves_no_anchor_behind() {
+    let mut f = InputField::with_text("x");
+    f.move_end();
+    f.select_right();
+    assert_eq!(f.cursor(), 1);
+    f.insert_char('a');
+    assert!(f.selection_anchor().is_none());
+    f.insert_char('b');
+    assert_eq!(f.text(), "xab", "each character appends");
 }

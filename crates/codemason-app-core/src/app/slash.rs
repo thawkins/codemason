@@ -12114,8 +12114,10 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.provider_setup = Some(ProviderSetupStep::GitLabSetup {
                     url_input: url,
                     url_cursor: 0,
+                    url_selection: None,
                     token_input: String::new(),
                     token_cursor: 0,
+                    token_selection: None,
                     active_field: 0,
                     error: None,
                 });

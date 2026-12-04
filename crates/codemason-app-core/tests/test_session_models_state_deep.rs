@@ -1503,8 +1503,10 @@ fn paste_text_into_provider_setup_covers_every_field_shape() {
     app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
         url_input: String::new(),
         url_cursor: 0,
+        url_selection: None,
         token_input: String::new(),
         token_cursor: 0,
+        token_selection: None,
         active_field: 0,
         error: None,
     });

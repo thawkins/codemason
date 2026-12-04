@@ -3,29 +3,27 @@
 //! app-core runs the dialog as a key-driven form
 //! (`handle_loop_setup_key` in `app/loop_dialog.rs`): Tab and Shift+Tab move
 //! between the fields, Up/Down pick the agent or toggle checkpoints (and move
-//! between text fields), Space toggles checkpoints, typed characters fill the
-//! focused text field, Enter validates and starts the loop (a missing goal
-//! keeps the dialog open with an error) and Esc cancels, keeping the values
-//! for the next `/loop`. The keys reach the App through the router, as in
-//! the TUI.
+//! between text fields), Space toggles checkpoints, Enter validates and
+//! starts the loop (a missing goal keeps the dialog open with an error) and
+//! Esc cancels, keeping the values for the next `/loop`. The keys reach the
+//! App through the router, as in the TUI.
 //!
-//! Typed text the router cannot pair with a key (AltGr and Option
-//! characters, dead keys, IME commits) is forwarded as its characters by the
-//! router (`Focus::Modal`), and a paste into a text field is typed
-//! character by character by [`prepare`], so the form gets every character
-//! once, through the same key path as the TUI. (The fields stay key-driven, like the provider
-//! fields; binding text editors to them would give two editors of one
-//! field.)
+//! Each text field is a Material outlined field bound to the App's own
+//! [`InputField`](codemason_app_core::input_field::InputField)
+//! ([`outlined_bound_field`]), so egui edits it: a click or drag places the
+//! caret and selects, and `Ctrl+A` / `Ctrl+C` / `Ctrl+X` / `Ctrl+V` work as in
+//! any other text field. Which field the App thinks is active follows the
+//! editor that has the focus, so the agent picker and the checkpoints chip
+//! still act on the field the App was on when nothing is being typed into.
 //!
-//! The form is drawn as a Material dialog: each text field is an outlined
-//! field ([`outlined_editable_value`]) showing what the App holds, the
-//! active one drawn focused (with the caret the TUI draws as `> `), the
-//! agent picker is a Material list with the highlight on the selected agent,
-//! and the checkpoints switch is a filter chip. Clicking a text field moves
-//! the keyboard to it and its caret to the character the click landed on;
-//! clicking an agent moves the agent highlight (the state Up/Down move);
-//! clicking the chip moves to that field and sends Space. Start sends Enter
-//! and Cancel sends Esc.
+//! The form is drawn as a Material dialog: the text fields are Material
+//! outlined fields bound to the App's own `InputField`s
+//! ([`outlined_bound_field`]), so egui edits them and a click or drag places
+//! the caret and selects; the agent picker is a Material list with the
+//! highlight on the selected agent, and the checkpoints switch is a filter
+//! chip. Clicking an agent moves the agent highlight (the state Up/Down move);
+//! clicking the chip moves to that field and sends Space. Start sends Enter and
+//! Cancel sends Esc.
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
 
@@ -37,7 +35,7 @@ use super::{
 };
 use crate::material::chip::{ChipKind, chip};
 use crate::material::list::list_item;
-use crate::material::text_field::{ValueCursor, outlined_editable_value};
+use crate::material::text_field::{focus_led_by, outlined_bound_field};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -62,17 +60,6 @@ const WIDTH: f32 = 480.0;
 /// Tallest the agent list grows before it scrolls, in points.
 const AGENT_LIST_HEIGHT: f32 = 3.0 * crate::material::list::TWO_LINE_HEIGHT;
 
-/// The text fields in display order, with the TUI's labels.
-const TEXT_FIELDS: [(&str, LoopSetupField); 7] = [
-    ("goal", LoopSetupField::Goal),
-    ("verify cmd", LoopSetupField::VerifyCmd),
-    ("scope", LoopSetupField::Scope),
-    ("read-only", LoopSetupField::ReadOnly),
-    ("tools", LoopSetupField::ToolSet),
-    ("max steps", LoopSetupField::MaxSteps),
-    ("cost limit", LoopSetupField::CostLimit),
-];
-
 /// Type this frame's pastes into the focused text field, as key presses.
 ///
 /// app-core has no paste path for the form, so while a text field is active
@@ -84,11 +71,18 @@ const TEXT_FIELDS: [(&str, LoopSetupField); 7] = [
 /// it would pick agents or toggle checkpoints. The paste is removed from the
 /// input either way, so it never reaches the prompt behind the dialog.
 ///
+/// A paste while one of the fields is being edited is the editor's own - egui
+/// applies it at the caret and replaces the selection - so it is left alone
+/// to avoid inserting it twice.
+///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context, before the router reads input.
 /// * `app` - the App whose active loop field is read.
 pub fn prepare(ctx: &egui::Context, app: &App) {
+    if ctx.text_edit_focused() {
+        return;
+    }
     let mut pasted = String::new();
     ctx.input_mut(|input| {
         input.events.retain(|event| match event {
@@ -112,6 +106,17 @@ pub fn prepare(ctx: &egui::Context, app: &App) {
         send_key(ctx, plain(Key::Char(c)));
     }
 }
+
+/// The text fields in display order, with the TUI's labels.
+const TEXT_FIELDS: [(&str, LoopSetupField); 7] = [
+    ("goal", LoopSetupField::Goal),
+    ("verify cmd", LoopSetupField::VerifyCmd),
+    ("scope", LoopSetupField::Scope),
+    ("read-only", LoopSetupField::ReadOnly),
+    ("tools", LoopSetupField::ToolSet),
+    ("max steps", LoopSetupField::MaxSteps),
+    ("cost limit", LoopSetupField::CostLimit),
+];
 
 /// What a click in the dialog asks for.
 enum Click {
@@ -151,11 +156,14 @@ pub fn field_for_label(label: &str) -> Option<LoopSetupField> {
 ///
 /// `true` while the dialog is open.
 pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
-    let Some(state) = app.loop_setup.as_ref() else {
+    let palette = palette_for(app, ctx);
+    let Some(state) = app.loop_setup.as_mut() else {
         return false;
     };
-    let palette = palette_for(app, ctx);
     let mut click: Option<Click> = None;
+    // The text field the editor in this frame has the focus, if any; the
+    // App's `active_field` follows it below.
+    let mut focused_field: Option<LoopSetupField> = None;
     material_modal(
         ctx,
         &palette,
@@ -196,38 +204,33 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             // The form: the goal on its own line, the rest two to a row, so
             // all seven fields and the actions fit a normal window.
             let (goal_label, goal_field) = TEXT_FIELDS[0];
-            // A click on a text field moves its caret before this frame's keys
-            // are routed (`dialogs::prepare`), so the typing lands where the
-            // pointer chose; the field draws the caret the App holds. The agent
-            // list and the checkpoints chip still report their own clicks,
-            // because they change what the form does rather than where a caret
-            // sits.
-            outlined_editable_value(
-                ui,
-                &palette,
-                goal_label,
-                state.field_ref(goal_field).map_or("", |f| f.text()),
-                state.active_field == goal_field,
-                None,
-                false,
-                state.field_ref(goal_field).map(ValueCursor::of),
-            );
+            let goal = state
+                .field_mut(goal_field)
+                .map(|field| outlined_bound_field(ui, &palette, goal_label, field, None, false, 0));
+            if goal
+                .as_ref()
+                .is_some_and(|response| focus_led_by(response, state.active_field == goal_field))
+            {
+                focused_field = Some(goal_field);
+            }
             ui.add_space(space::MD);
             for pair in TEXT_FIELDS[1..].chunks(2) {
+                let mut touched = Vec::new();
                 ui.columns(2, |columns| {
                     for (column, (label, field)) in columns.iter_mut().zip(pair) {
-                        outlined_editable_value(
-                            column,
-                            &palette,
-                            label,
-                            state.field_ref(*field).map_or("", |f| f.text()),
-                            state.active_field == *field,
-                            None,
-                            false,
-                            state.field_ref(*field).map(ValueCursor::of),
-                        );
+                        let response = state.field_mut(*field).map(|field| {
+                            outlined_bound_field(column, &palette, label, field, None, false, 0)
+                        });
+                        if response.is_some_and(|response| {
+                            focus_led_by(&response, state.active_field == *field)
+                        }) {
+                            touched.push(*field);
+                        }
                     }
                 });
+                if let Some(field) = touched.first() {
+                    focused_field = Some(*field);
+                }
                 ui.add_space(space::MD);
             }
             let checkpoints_active = state.active_field == LoopSetupField::Checkpoints;
@@ -276,6 +279,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             );
         },
     );
+    // The editor that has the focus owns which field is active, so the App's
+    // own Up/Down and Space still act on the field being typed into.
+    if let Some(field) = focused_field
+        && let Some(state) = app.loop_setup.as_mut()
+    {
+        state.active_field = field;
+    }
     match click {
         Some(Click::Agent(i)) => {
             if let Some(state) = app.loop_setup.as_mut() {

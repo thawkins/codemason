@@ -415,9 +415,14 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
 /// * `app` - the App whose dialog state is read.
 pub fn prepare(ctx: &egui::Context, app: &mut App) {
     banner::prepare(ctx, app);
-    // A click on an editable value moves that value's caret before any of this
-    // frame's keys are routed, so a press and the typing or paste beside it in
-    // one frame land in the field the pointer chose, at the caret it chose.
+    // A bound dialog field applies this frame's typing while the dialog is
+    // drawn, which runs after the router, so a key press that follows an edit
+    // would otherwise reach the App's copy of the field a frame early. Such a
+    // press is queued for after the draw instead ([`defer_keys_after_edit`]).
+    defer_keys_after_edit(ctx);
+    // The provider dialog draws its fields as Material value fields, whose
+    // caret the App holds, so a click there has to move that caret before any
+    // of this frame's keys are routed ([`take_caret_presses`]).
     take_caret_presses(ctx, app);
     match active(app) {
         Some(ActiveDialog::ModelPicker) => model_picker::prepare(ctx, app),
@@ -460,15 +465,117 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
     }
 }
 
+/// Move the `Enter` or `Esc` that a field's edit precedes in this frame out of
+/// `input`, into the queue [`take_keys`] drains after the draw.
+///
+/// A bound dialog field is an `egui` editor the dialog draws *after* the key
+/// router has run, so a `Text`, `Paste` or `Cut` reaches the App's copy of the
+/// field only when [`show`] writes it back - one frame later than the press
+/// that follows it. An `Enter` in the same frame would then reach
+/// `App::handle_key` first and confirm the value the dialog held *before* the
+/// edit, saving the old text and closing. Queuing that press for after the draw
+/// makes the confirm see what the reader typed, exactly as the prompt's own
+/// `app_key_after_edit` split makes a submit follow the typing it precedes.
+///
+/// Only the settling presses move ([`is_dialog_act_key`]): navigation keeps its
+/// place in the frame so a paste that follows a `Tab` still reaches the field
+/// the `Tab` selected.
+///
+/// The press arrives through the same path a dialog button's press takes
+/// ([`send_key`]), so it still reaches app-core once and in order.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before the router reads input.
+fn defer_keys_after_edit(ctx: &egui::Context) {
+    let Some(at) = ctx.input(|input| app_key_after_edit(&input.events)) else {
+        return;
+    };
+    let deferred = ctx.input_mut(|input| input.events.split_off(at));
+    if deferred.is_empty() {
+        return;
+    }
+    for event in deferred {
+        if let Some(key) = crate::keys::to_key_input(&event) {
+            send_key(ctx, key);
+        }
+    }
+}
+
+/// Where in `events` the first settling key press follows an edit, or `None`
+/// when no edit precedes one.
+///
+/// The rule is the prompt's own ([`crate::panels::prompt::app_key_after_edit`]):
+/// an `Enter` or `Esc` that a `Text`, `Paste`, `Cut`, `Copy` or IME commit
+/// precedes in the same frame takes effect on the frame *after* the edit, never
+/// before it.
+///
+/// # Arguments
+///
+/// * `events` - this frame's input events, in order.
+///
+/// # Returns
+///
+/// The index of the first press to defer, or `None`.
+fn app_key_after_edit(events: &[egui::Event]) -> Option<usize> {
+    let mut edited = false;
+    for (i, event) in events.iter().enumerate() {
+        if let Some(key) = crate::keys::to_key_input(event) {
+            if edited && is_dialog_act_key(key) {
+                return Some(i);
+            }
+            edited = true;
+            continue;
+        }
+        if matches!(
+            event,
+            egui::Event::Text(_)
+                | egui::Event::Paste(_)
+                | egui::Event::Copy
+                | egui::Event::Cut
+                | egui::Event::Ime(_)
+        ) {
+            edited = true;
+        }
+    }
+    None
+}
+
+/// Whether `key` is a press a dialog acts on by settling the field it is
+/// drawing - Enter to confirm, Esc to cancel - with no modifier that makes them
+/// editing keys.
+///
+/// Navigation is deliberately left out. A `Tab` moves which field is being
+/// edited rather than settling the one it left, so it must keep its place in the
+/// frame: a `Paste`, `Tab`, `Paste` sequence has to hand the second paste to the
+/// field the Tab selected. Deferring the `Tab` would leave the second paste with
+/// the field the first paste went to.
+///
+/// # Arguments
+///
+/// * `key` - the press.
+///
+/// # Returns
+///
+/// `true` when the press confirms or cancels the dialog.
+fn is_dialog_act_key(key: KeyInput) -> bool {
+    !key.mods.alt && !key.mods.ctrl && !key.mods.cmd && matches!(key.key, Key::Enter | Key::Esc)
+}
+
 /// Move the caret of the value each press this frame landed on.
 ///
-/// The dialogs draw their text as Material value fields showing what the App
-/// holds; the caret belongs to the App, so the field reports the character a
-/// press hit ([`text_field::value_presses`]) and this maps the pressed field's
-/// label to the value the App edits and moves that caret there. It runs at the
-/// top of [`prepare`], before the router, so a press and the typing or paste
-/// that follows it in the same frame land together: the text goes into the
-/// field the pointer chose, at the caret it chose.
+/// A press arrives in the same frame as the typing or paste beside it, but the
+/// frame's keys are routed *before* the dialog is drawn. A bound editor only
+/// takes the keyboard when it is drawn, which is too late: the character would
+/// go to the field the App had active before the click. So the character a
+/// press landed on is resolved here, before the router, against the box the
+/// field recorded when it was drawn last frame ([`text_field::value_presses`]),
+/// and the App's own caret and active field move first. The typing then reaches
+/// the field the pointer chose, at the caret it chose, and the bound editor
+/// seeds its own caret from the App when it draws.
+///
+/// The provider dialog draws read-only value fields over the App's state rather
+/// than bound editors, and follows the same path.
 ///
 /// A press on a field nothing edits (a choice field, the telemetry transport
 /// toggle) matches no label and moves nothing.
@@ -508,8 +615,7 @@ fn take_caret_presses(ctx: &egui::Context, app: &mut App) {
                 }
             }
             Some(ActiveDialog::LoopSetup) => {
-                let field = loop_setup::field_for_label(label);
-                if let Some(field) = field
+                if let Some(field) = loop_setup::field_for_label(label)
                     && let Some(state) = app.loop_setup.as_mut()
                 {
                     state.focus_at(field, index);

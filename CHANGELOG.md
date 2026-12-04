@@ -115,6 +115,18 @@
 
 ### Changed
 
+- Changed: the project **Properties** dialog's description field, the session
+  **new session** dialog's name and branch, **rename**, and all seven `/loop`
+  setup fields are drawn as `material::text_field` bound fields rather than plain
+  `TextEdit`s, so they share the prompt's click-and-drag selection, caret
+  placement and `Ctrl+A`/`C`/`X`/`V` handling. A masked field keeps displaying
+  bullets. `keys::is_field_chord` keeps `Ctrl+A`/`C`/`X`/`V` in egui's input
+  while a field is focused, because the editor applies them itself and forwarding
+  the chord as well would apply it twice. A press on one of these fields moves the
+  App's caret before the frame's keys are routed (`dialogs::take_caret_presses`
+  over the box the field recorded when it was drawn last frame), so a click and
+  the keystroke beside it in one frame land together in the field the pointer
+  chose, at the caret it chose.
 - Changed: `AGENTS.md` forbids polling a pull request. Its **GitHub Access**
   section now says not to monitor a GitHub pull request with `gh pr` or any
   equivalent polling loop, and to enable **Auto-fix** on the request instead
@@ -217,56 +229,87 @@
   edge with the caret at the end of `hello world` and asserts the App's cursor
   follows to 0; it fails against the old read (`left: 11, right: 0`).
 
-- Fixed: a click on a Material value field now puts the caret on the character
-  it landed on. The `New session`, `Rename session`, project `Properties`,
-  `/loop` setup and provider-setup dialogs draw their fields with
-  `material::text_field::outlined_editable_value`, which reports the character a
-  press hit (`ValuePress`), and each dialog then moves the field's own caret
-  there: the `New session` names and branch through `NewSessionDialog::focus_at`,
-  the session title through `RenameDialog::set_caret`, the description through
-  `ProjectProperties::set_caret`, the loop form through
-  `LoopSetupState::focus_at`, and the key, endpoint, GitLab and telemetry fields
-  through `App::provider_setup_set_caret`. Before this the fields took no clicks
-  at all, so only the arrow keys and Home/End could move the caret. Each setter
-  also drops the selection the field had, so typing after a click lands at the
-  click rather than replacing the title the rename dialog opens with selected; a
-  masked secret keeps its character count, so the reported index is a position
-  in the secret too, and a click on a choice field or the telemetry transport
-  toggle (not text) still changes nothing.
+- Fixed: a bound text field in a dialog inserted a paste at the wrong place, and
+  typing after a paste prepended itself. `material::text_field`'s `bound_text`
+  copied the editor's reported selection into the App's `(caret, selection)`
+  state on every frame, but an egui `TextEdit` that does not hold the focus never
+  advances its stored cursor, so it reported offset `0` forever: after pasting
+  `yz` into a box already holding `x` the buffer read `yzx` instead of `xyz`,
+  and the next typed character went in at the front too. The copy now happens
+  only while `response.has_focus()`, so an unfocused editor leaves the App's
+  caret where the App's own editing put it.
 
-- Fixed: three defects in that click-to-caret handling, found in review of the
-  change above. (1) The caret moved *after* the dialog drew, but the frame's
-  keys are routed *before* it draws, so a click and the typing or paste beside
-  it in one frame edited the previous field or the old insertion position and
-  were then undone by the caret move - clicking `Branch` and pasting in one
-  frame still changed `Session name`. The press is now resolved in
-  `dialogs::prepare`, before the router, against the geometry the field recorded
-  when it was drawn (`value_presses`); a press and the text beside it land
-  together, in the field and at the caret the pointer chose. (2) A press and
-  release delivered in one frame reported no hit at all, because egui clears
-  `IS_POINTER_BUTTON_DOWN_ON` on the release; reading the press from the frame's
-  events makes that case ordinary. (3) The provider dialog passed `None` for
-  every field's cursor, and the field reads `None` as "the caret sits after all
-  the text", so a click inside an API key, endpoint or GitLab field moved the
-  insertion position but left the visible caret at the end on every later frame:
-  `provider::Field` now carries each value's own `ValueCursor` (the telemetry
-  transport row carries none, being a toggle). Two regressions cover these:
-  `test_new_session_dialog_click_then_type_in_one_frame_types_where_clicked`
-  fails without the frame-ordered dispatch, and
-  `test_provider_dialog_draws_each_field_caret_where_the_step_holds_it` fails
-  when the cursor is suppressed (the caret then draws at the end for every
+- Fixed: paste was dead in the session-name, branch, rename, properties and
+  `/loop` setup dialogs. `egui` turns `Ctrl+V` into an `Event::Paste` alone, and
+  `keys::is_field_chord` deliberately keeps that chord out of the App's key
+  routing while a field is focused, so the paste reaches the App only through
+  each dialog's `prepare` hook - which had been removed. All four hooks are
+  restored, each guarded with `ctx.text_edit_focused()` so a focused bound editor
+  applies its own paste and the App does not insert it a second time.
+
+- Fixed: a click on a Material value field now puts the caret on the character
+  it landed on. The provider-setup dialog draws its fields with
+  `material::text_field::outlined_editable_value`, which reports the character a
+  press hit (`ValuePress`), and `dialogs::prepare` then moves the field's own
+  caret there through `App::provider_setup_set_caret`. Before this its fields
+  took no clicks at all, so only the arrow keys and Home/End could move the
+  caret; each setter also drops the selection the field had, so typing after a
+  click lands at the click, a masked secret keeps its character count so the
+  reported index is a position in the secret too, and a click on a choice field
+  or the telemetry transport toggle (not text) still changes nothing.
+
+- Fixed: the frame ordering of that click-to-caret handling, found in review.
+  The caret moved *after* the dialog drew, but the frame's keys are routed
+  *before* it draws, so a click and the typing or paste beside it in one frame
+  edited the previous field or the old insertion position and were then undone
+  by the caret move. The press is now resolved in `dialogs::prepare`, before the
+  router, against the geometry the field recorded when it was drawn
+  (`value_presses`); a press and the text beside it land together, in the field
+  and at the caret the pointer chose. A press and release delivered in one frame
+  also reported no hit at all, because egui clears `IS_POINTER_BUTTON_DOWN_ON` on
+  the release; reading the press from the frame's events makes that case
+  ordinary. `test_provider_dialog_click_puts_the_caret_on_the_clicked_character`
+  covers it, and `test_provider_dialog_draws_each_field_caret_where_the_step_holds_it`
+  fails when the cursor is suppressed (the caret then draws at the end for every
   position).
 
-- Fixed: the CI `Security guards` job failed on the change above, because the
-  five dialogs called `outlined_editable_value` as `let _ = ...` to discard the
-  now-unused `Response`. `scripts/check-silent-errors.sh` (ANTIPAT M4) reads a
-  `let _ =` binding as a masked error, and those five files had a baseline of 0,
-  so the guard reported two masked sites in `loop_setup.rs` and `new_session.rs`
-  and one each in `properties.rs`, `provider.rs` and `rename.rs`. The draw is
-  infallible and `egui::Response` is not `#[must_use]`, so nothing was being
-  masked: the calls are now plain statements, which is what `outlined_value`
-  already does at its other call sites. No `// INTENTIONAL:` marker is needed,
-  because there is no error to justify.
+- Fixed: `Tab` did not move between the bound fields of the **New session**,
+  **Rename**, **Properties** and `/loop` setup dialogs, the active field kept
+  typing after the App had navigated away from it, and a `Text` or `Paste` that
+  `Enter` settled in the same frame saved the value the dialog held *before* the
+  edit. A bound field is an egui editor the dialog draws *after* the key router,
+  which left two ordering gaps. A dialog took its active field from the editor's
+  `has_focus()`, so a `Tab` that moved the App's focus was undone by the editor
+  it left; the new `material::text_field::focus_led_by` takes the active field
+  only from a *gained* focus and asks a still-focused editor whose field is no
+  longer active to surrender the keyboard. A settling press now travels after
+  the draw: `dialogs::defer_keys_after_edit` moves the `Enter` or `Esc` that a
+  `Text`, `Paste`, `Cut`, `Copy` or IME commit precedes in the same frame into the
+  queue `dialogs::take_keys` drains once the dialog has drawn, so the confirm
+  sees what was typed - the prompt's own `app_key_after_edit` split, applied to
+  a dialog. Only the settling presses move (`is_dialog_act_key`): navigation
+  keeps its frame position, so a paste that follows a `Tab` still reaches the
+  field the `Tab` selected.
+
+- Fixed: a collapsed selection left a stale anchor that ate the next typed
+  character, and a right-to-left drag could panic. `InputField::set_selection`
+  stored the anchor even when the clamped ends were equal, so a collapsed range
+  behaved like a live selection and the next keystroke deleted a character
+  instead of inserting one - `set_selection(1, 1)` on `x`, then `y` and `z`, gave
+  `xz`; the anchor is now `None` when the ends are equal
+  (`test_input_field_extra::set_selection_with_equal_ends_leaves_nothing_selected`).
+  `project_properties::remove_selection` turned the selection ends into byte
+  offsets in the order they were dragged, so a right-to-left drag made the anchor
+  the higher end and handed `replace_range` a reversed range, which panics; both
+  ends are now ordered first
+  (`test_dialogs_more::test_properties_dialog_typing_over_a_reversed_selection_replaces_it`).
+
+- Fixed: a bound dialog field drew its caret where the last visit left it.
+  An egui `TextEdit` keeps its own stored cursor, and a field the dialog redraws
+  after being closed and reopened inherited that stale position instead of the
+  binding's. The stored caret is now synchronised from the binding on every frame
+  the editor does not hold the focus, so a reappearing dialog shows the caret its
+  value has.
 
 - Fixed: a session card's request row could hide its own number or drop a
   failure reason, found in review of #156. The row's supporting line was drawn
@@ -628,6 +671,26 @@
   change. The crate is a `codemason-bench` dev-dependency, used only to read
   back the workbooks its tests generate; the reading code is unchanged and
   `codemason-bench`'s 154 tests pass against 0.39.
+- Fixed: `test_plugin_store_stores_report`'s two launch tests failed under load
+  in the full `codemason-app-core` suite and passed 40/40 in isolation.
+  `codex_launch_with_no_config_opens_the_panel_and_prints_nothing` and its
+  `claude` twin assert the browse panel is `Loading` after the launch, but
+  `App::open_plugin_store_category` starts the store fetch on the runtime's
+  blocking pool (`start_store_fetch`) and polls it on the very next line
+  (`poll_store_cache`) - so when the launching thread is descheduled between
+  those two lines, the offline `FixtureStoreFetcher` can answer from memory, fill
+  the cache slot, and the poll then installs the index, making the launch frame
+  show `Ready` where a live fetch would still be in flight. The fixture now
+  answers through `GatedFixtureFetcher`, which holds its index until a gate is
+  opened and so is genuinely in flight when the launch returns, as a network
+  fetch is. `FetchGate` opens that gate when it drops, because the runtime's own
+  drop waits for the blocking pool and a permanently closed gate would stall the
+  test into its timeout; `app_with_fixture_seam` returns `(App, FetchGate)` and
+  every test in the file keeps the gate for the length of its body. Both stores'
+  fixtures stay hermetic, so no network is contacted either way. The assertions
+  are unchanged - only the fixture's timing is, which is the property the tests
+  never meant to depend on. The full suite that reproduced it now passes
+  (3708/3708) and this file passes 30 consecutive runs.
 
 ### Changed
 
