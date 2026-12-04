@@ -315,6 +315,20 @@
   `SPEC.md`, `docs/plans/SESSIONMENU.md` (FR-19), `QUICKSTART.md` and
   `GUI-QUICKSTART.md` say the same thing.
 
+### Fixed
+
+- Fixed: an `@` file-browser row found by fuzzy search is spelled with `/` on
+  every OS. The project index keeps native separators, because the resolver
+  joins its entries onto the working directory, so on Windows a root-level
+  query listed `deep\nested\buried.rs` while the browser's own folder rows read
+  `deep/nested/...` - and choosing the file wrote the backslashes into the
+  prompt, where `@deep\nested\buried.rs` is not a path the parser recognises as
+  one. The fuzzy branch of `App::update_file_menu` now formats its rows through
+  `app::models::slash_path`, the same helper the folder listing uses, so a row
+  and the mention it writes read identically everywhere. `test_mentions`'
+  `test_typing_after_a_bare_at_searches_the_whole_tree` also accepts the row and
+  asserts the mention written back, which is what catches this on Windows.
+
 ### Changed
 
 - Changed: `Enter` in the `/` command menu acts on the **highlighted** row, not

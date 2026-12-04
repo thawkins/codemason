@@ -2628,7 +2628,11 @@ returns to searching the whole tree. A folder row is opened with `Tab` or
 the prompt as `@path`. At the root the browser is not "inside" anything
 (`FileMenuState::current_dir` is `None` there), so a query typed at the top
 fuzzy-matches the project index as before and a file several folders down is
-still found; inside a folder the same query filters that folder. An empty
+still found; inside a folder the same query filters that folder. A row is
+spelled with `/` on every OS (`app::models::slash_path`, shared by the folder
+listing and the fuzzy branch), even though the project index keeps native
+separators because the resolver joins its entries onto the working directory,
+so a row and the `@path` mention it writes read identically. An empty
 listing still opens the browser (only a folder that no longer exists closes
 it), so an empty project - or one holding only hidden entries - draws the
 picker's empty state and `Ctrl+\` can reveal what it is not showing. `Ctrl+\`

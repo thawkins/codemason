@@ -2408,7 +2408,17 @@ impl App {
 }
 
 /// `path` joined with `/` on every OS, matching the other file-menu entries.
-fn slash_path(path: &std::path::Path) -> String {
+///
+/// The project index stores native separators (`deep\nested\buried.rs` on
+/// Windows) because the resolver joins it onto the working directory, while
+/// every `@` row - and the mention written back into the prompt - is spelled
+/// with `/`. Both the browser's own listing and a fuzzy match go through here
+/// so a row reads the same everywhere.
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub) because the module is private, so keep pub(crate) and
+// silence the opposing lint.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn slash_path(path: &std::path::Path) -> String {
     path.components()
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()

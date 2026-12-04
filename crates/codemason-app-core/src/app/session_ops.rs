@@ -5779,9 +5779,18 @@ impl App {
                 .into_iter()
                 .take(15)
                 .map(|m| {
+                    // The index keeps native separators (`deep\nested\a.rs` on
+                    // Windows) because the resolver joins it onto the working
+                    // directory; a row - and the mention it writes back into the
+                    // prompt - is spelled with `/` like the browser's own rows.
+                    // The index marks a directory by appending a literal `/`.
                     let is_dir = m.path.to_string_lossy().ends_with('/');
+                    let mut display = crate::app::models::slash_path(&m.path);
+                    if is_dir {
+                        display.push('/');
+                    }
                     FileMenuEntry {
-                        display: m.path.to_string_lossy().to_string(),
+                        display,
                         path: m.path,
                         is_dir,
                     }

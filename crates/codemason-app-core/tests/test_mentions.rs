@@ -169,6 +169,29 @@ fn test_typing_after_a_bare_at_searches_the_whole_tree() {
         shown.contains(&"deep/nested/buried.rs"),
         "a query at the root searches the whole tree: {shown:?}"
     );
+
+    // The row is spelled with `/` on every OS. The project index keeps native
+    // separators (the resolver joins it onto the working directory), so on
+    // Windows this row used to read `deep\nested\buried.rs` while the browser's
+    // own rows read `deep/nested/...`, and the mention written back into the
+    // prompt carried the backslashes with it.
+    let chosen = app
+        .file_menu
+        .as_ref()
+        .expect("browser")
+        .matches
+        .iter()
+        .position(|e| e.display == "deep/nested/buried.rs")
+        .expect("the row is listed as a `/` path");
+    app.file_menu.as_mut().expect("browser").selected = chosen;
+    assert!(
+        app.accept_file_menu_selection(),
+        "choosing the file writes the mention"
+    );
+    assert_eq!(
+        app.session.input, "@deep/nested/buried.rs",
+        "the mention is spelled with `/`, matching the row"
+    );
 }
 
 #[test]
