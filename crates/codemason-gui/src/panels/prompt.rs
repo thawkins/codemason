@@ -57,9 +57,12 @@
 //!   which inserts each commit exactly once and moves the cursor by
 //!   grapheme.
 //!
-//! The `@` mention completions (`App::file_menu`) and the `/` command
-//! completions (`App::slash_menu`) are drawn as a popup at the prompt; their
-//! keys are forwarded to the App. The images staged for the next message
+//! The `@` file browser (`App::file_menu`) and the `/` command completions
+//! (`App::slash_menu`) are drawn as a popup at the prompt; their keys are
+//! forwarded to the App. The browser opens on the `@` itself, rooted at the
+//! project, one folder level at a time, each row leading with a folder, file
+//! or search icon, and it takes at most half the field's width. The images
+//! staged for the next message
 //! (`pending_attachments`, from a paste, `Alt+V` or the file dialog) are
 //! drawn as removable thumbnails above the prompt, and a double click on one
 //! shows it at full size. A right-click opens
@@ -102,7 +105,7 @@ use crate::icons::Icon;
 use crate::keys::{Focus, is_key_text, is_prompt_app_key, is_prompt_edit_key, to_key_input};
 use crate::material;
 use crate::material::icon_button::{IconButtonKind, icon_button_inline};
-use crate::material::list::dense_item_option;
+use crate::material::list::ROOMY_HEIGHT;
 use crate::material::menu::{menu_frame, menu_item};
 use crate::palette::Palette;
 use crate::panels::messages::{COLLAPSE_ALL_LABEL, SCROLL_TO_BOTTOM_LABEL};
@@ -245,7 +248,11 @@ pub const ATTACHMENTS_LABEL: &str = "Attachments";
 const THUMBNAIL_STRIP_HEIGHT: f32 = material::thumbnail::SIZE + crate::metrics::space::SM;
 
 /// Placeholder shown in an empty prompt.
-const HINT: &str = "Ask codemason...";
+///
+/// It must stay one text row wide: the hint wraps in a multiline `TextEdit`,
+/// and a wrapped hint would make an empty prompt two rows tall (the prompt
+/// grows upwards from the dock's bottom edge).
+const HINT: &str = "Ask codemason... @ files, ? shortcuts, / commands";
 
 /// A focus under which every key [`is_prompt_app_key`] can match does, for
 /// the conservative frame split in [`app_key_after_edit`].
@@ -258,10 +265,28 @@ const ANY_APP_KEY: Focus = Focus::Prompt {
     question_opens_shortcuts: true,
 };
 
-/// Rows of a completion list shown at once (the TUI's
-/// `FILE_MENU_VISIBLE_ROWS`; the App keeps the file menu's `scroll_offset`
-/// in step).
-const COMPLETION_ROWS: usize = 8;
+/// The most rows of a completion list on screen at once: the popup is eight
+/// [`crate::material::list::ROOMY_HEIGHT`] rows tall, and a longer list
+/// scrolls (the wheel, or the highlight moving out of view) rather than
+/// covering the transcript.
+const COMPLETION_MAX_ROWS: usize = 8;
+
+/// How much of the prompt's width the `@` file browser may take at most: half
+/// of it, so the browser never covers more than half the field it belongs to
+/// and the draft being written stays readable beside it.
+const MENTION_WIDTH_FACTOR: f32 = 0.5;
+
+/// How much of the prompt's width the `/` command table may take: half of it,
+/// so the table sits at the prompt's left end instead of covering the draft.
+const SLASH_WIDTH_FACTOR: f32 = 0.5;
+
+/// The most of the command table's width its command column takes, so a long
+/// plugin trigger cannot squeeze the description column out.
+const SLASH_LEAD_FRACTION: f32 = 0.5;
+
+/// Gap between the completion popup's top edge and the top of the window, in
+/// points.
+const COMPLETION_TOP_GAP: f32 = 8.0;
 
 /// Widget id of the prompt input.
 ///
@@ -968,29 +993,48 @@ fn push_app_cursor(ctx: &egui::Context, id: Id, cursor: usize) {
 fn completion_popup(ui: &egui::Ui, app: &mut App, anchor: egui::Rect) {
     let palette = crate::palette::palette_for(app, ui.ctx());
     let clicked = if let Some(menu) = app.file_menu.as_ref() {
-        let rows: Vec<String> = menu.matches.iter().map(|m| m.display.clone()).collect();
+        let rows: Vec<(&str, &str)> = menu
+            .matches
+            .iter()
+            .map(|m| (m.display.as_str(), ""))
+            .collect();
+        // A browser row leads with what the entry is, so a folder and a file
+        // read apart at a glance.
+        let icons: Vec<Icon> = menu
+            .matches
+            .iter()
+            .map(|m| {
+                if m.display == codemason_app_core::app::BACK_TO_FUZZY {
+                    Icon::Search
+                } else if m.is_dir {
+                    Icon::FolderOpen
+                } else {
+                    Icon::Read
+                }
+            })
+            .collect();
         let shown = CompletionList {
             label: MENTION_LABEL,
             rows: &rows,
+            icons: &icons,
             selected: menu.selected,
-            first: menu.scroll_offset,
             empty: "No matching files",
+            shape: CompletionShape::Mentions,
         };
         shown.show(ui, anchor, &palette)
     } else if let Some(menu) = app.slash_menu.as_ref() {
-        let rows: Vec<String> = menu
+        let rows: Vec<(&str, &str)> = menu
             .matches
             .iter()
-            .map(|m| format!("/{}  {}", m.trigger, m.description))
+            .map(|m| (m.trigger.as_str(), m.description.as_str()))
             .collect();
         let shown = CompletionList {
             label: SLASH_LABEL,
             rows: &rows,
+            icons: &[],
             selected: menu.selected,
-            // The App keeps no scroll offset for this menu: keep the
-            // highlighted row in view.
-            first: menu.selected.saturating_sub(COMPLETION_ROWS - 1),
             empty: "No matching commands",
+            shape: CompletionShape::Commands,
         };
         shown.show(ui, anchor, &palette)
     } else {
@@ -1010,23 +1054,57 @@ fn completion_popup(ui: &egui::Ui, app: &mut App, anchor: egui::Rect) {
     ui.ctx().request_repaint();
 }
 
-/// One completion list as drawn: its rows, the highlighted one and the
-/// first row in view.
+/// How a completion list draws its rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CompletionShape {
+    /// `@` mentions: the project browser, one path per row, each with a
+    /// folder, file or search icon, [`MENTION_WIDTH_FACTOR`] of the prompt's
+    /// width.
+    Mentions,
+    /// `/` commands: a two-column table of trigger and description,
+    /// [`SLASH_WIDTH_FACTOR`] of the prompt's width.
+    Commands,
+}
+
+/// One completion list as drawn: its rows, the highlighted one, the first row
+/// in view and how the rows are laid out.
 struct CompletionList<'a> {
     label: &'static str,
-    rows: &'a [String],
+    /// Each row: the lead text (a file name, a command's trigger) and, for a
+    /// [`CompletionShape::Commands`] table, its description. A mention's
+    /// second column is empty.
+    rows: &'a [(&'a str, &'a str)],
+    /// The lead icon of each row, one per row, for a shape that shows them. A
+    /// [`CompletionShape::Commands`] table draws none.
+    icons: &'a [Icon],
     selected: usize,
-    first: usize,
     empty: &'static str,
+    shape: CompletionShape,
+}
+
+/// Where the drawn completion popup's own scroll state lives: the last row it
+/// scrolled to, so the popup follows the highlight only when it moves.
+fn completion_scrolled_to() -> Id {
+    Id::unique("codemason_completion_scrolled_to")
 }
 
 impl CompletionList<'_> {
     /// Draw the list in a popup above `anchor`.
     ///
-    /// The popup is a Material menu surface ([`menu_frame`]) of dense list
-    /// options ([`dense_item_option`]): the highlighted row is the selected
-    /// option, and the rows are cut to [`COMPLETION_ROWS`] so the popup never
-    /// grows past them.
+    /// The popup is a Material menu surface ([`menu_frame`]) of roomy list
+    /// options ([`dense_icon_option`], [`ROOMY_HEIGHT`] each): the
+    /// highlighted row is the selected option.
+    ///
+    /// Every row is drawn inside one scrolling area, so the wheel and the
+    /// scrollbar scroll the whole list; the area is at most
+    /// [`COMPLETION_MAX_ROWS`] rows tall and at most the room between the
+    /// prompt's top and the top of the window, and it scrolls to keep the
+    /// highlighted row in view when the highlight moves (Up/Down).
+    ///
+    /// The width follows the shape ([`CompletionShape`]): either is at most
+    /// half the prompt's width ([`MENTION_WIDTH_FACTOR`],
+    /// [`SLASH_WIDTH_FACTOR`]), clamped to the window so it never runs past
+    /// either edge.
     ///
     /// # Arguments
     ///
@@ -1040,23 +1118,102 @@ impl CompletionList<'_> {
     /// The index of a clicked row, if any.
     fn show(&self, ui: &egui::Ui, anchor: egui::Rect, palette: &Palette) -> Option<usize> {
         let mut clicked = None;
+        let ctx = ui.ctx();
+        let window = ctx.content_rect();
+        let width = self.pref_width(anchor, window);
+        // The popup never covers the whole transcript: it stops at the room
+        // above the prompt, and at most [`COMPLETION_MAX_ROWS`] rows tall.
+        let max_height = (anchor.top() - window.top() - COMPLETION_TOP_GAP)
+            .min(ROOMY_HEIGHT * COMPLETION_MAX_ROWS as f32)
+            .max(ROOMY_HEIGHT);
+        // The highlight moved (a key, a fresh filter): bring it into view
+        // without disturbing a wheel scroll of a still list.
+        let scrolled_to = ctx.data_mut(|d| {
+            let last = d.get_temp::<usize>(completion_scrolled_to());
+            d.insert_temp(completion_scrolled_to(), self.selected);
+            last != Some(self.selected)
+        });
         egui::Area::new(Id::unique("codemason_completion_popup"))
             .order(egui::Order::Foreground)
             .fixed_pos(anchor.left_top())
             .pivot(egui::Align2::LEFT_BOTTOM)
-            .show(ui.ctx(), |ui| {
+            .show(ctx, |ui| {
+                ui.set_width(width);
                 menu_frame(palette).show(ui, |ui| {
                     let list = ui.vertical(|ui| {
-                        let rows = self.rows.iter().enumerate();
-                        for (i, row) in rows.skip(self.first).take(COMPLETION_ROWS) {
-                            if dense_item_option(ui, palette, 0.0, row, i == self.selected)
-                                .clicked()
-                            {
-                                clicked = Some(i);
+                        // A command table shows its trigger with the leading
+                        // slash; a mention list shows the path as it is.
+                        let leads: Vec<String> = match self.shape {
+                            CompletionShape::Mentions => Vec::new(),
+                            CompletionShape::Commands => self
+                                .rows
+                                .iter()
+                                .map(|(lead, _)| format!("/{lead}"))
+                                .collect(),
+                        };
+                        // A table's command column is one width for every row,
+                        // the widest trigger the list holds (capped so a long
+                        // plugin command leaves the description room), so the
+                        // descriptions line up down the table.
+                        let lead_width = match self.shape {
+                            CompletionShape::Mentions => 0.0,
+                            CompletionShape::Commands => material::list::table_lead_width(
+                                ui,
+                                &leads.iter().map(String::as_str).collect::<Vec<_>>(),
+                                width * SLASH_LEAD_FRACTION,
+                            ),
+                        };
+                        let body = |ui: &mut egui::Ui| {
+                            // The rows sit flush, as table rows do.
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            for (i, (row, detail)) in self.rows.iter().enumerate() {
+                                let selected = i == self.selected;
+                                let shown = match self.shape {
+                                    CompletionShape::Mentions => material::list::dense_icon_option(
+                                        ui,
+                                        palette,
+                                        0.0,
+                                        self.icons.get(i).copied(),
+                                        row,
+                                        selected,
+                                        ROOMY_HEIGHT,
+                                    ),
+                                    CompletionShape::Commands => {
+                                        let lead = if i < leads.len() {
+                                            leads[i].as_str()
+                                        } else {
+                                            row
+                                        };
+                                        material::list::dense_table_option(
+                                            ui,
+                                            palette,
+                                            material::list::TABLE_INDENT,
+                                            &material::list::TableOption {
+                                                lead,
+                                                detail,
+                                                lead_width,
+                                                selected,
+                                                height: ROOMY_HEIGHT,
+                                            },
+                                        )
+                                    }
+                                };
+                                if selected && scrolled_to {
+                                    shown.scroll_to_me(None);
+                                }
+                                if shown.clicked() {
+                                    clicked = Some(i);
+                                }
                             }
-                        }
+                        };
                         if self.rows.is_empty() {
                             crate::dialogs::material_hint(ui, palette, self.empty);
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .id_salt(self.label)
+                                .max_height(max_height)
+                                .auto_shrink([false, false])
+                                .show(ui, body);
                         }
                     });
                     list.response.widget_info(|| {
@@ -1065,6 +1222,30 @@ impl CompletionList<'_> {
                 });
             });
         clicked
+    }
+
+    /// The popup's width in points for this shape, clamped to the window.
+    ///
+    /// Both shapes take at most half the prompt's width, so the popup covers
+    /// no more than half the field it belongs to and the draft stays readable
+    /// beside it.
+    ///
+    /// # Arguments
+    ///
+    /// * `anchor` - the prompt's visible rectangle.
+    /// * `window` - the window's content rectangle.
+    ///
+    /// # Returns
+    ///
+    /// The width the popup is drawn at.
+    fn pref_width(&self, anchor: egui::Rect, window: egui::Rect) -> f32 {
+        // Both shapes take at most half the prompt's width, so neither covers
+        // the draft, and neither runs past the window's own edges.
+        let factor = match self.shape {
+            CompletionShape::Mentions => MENTION_WIDTH_FACTOR,
+            CompletionShape::Commands => SLASH_WIDTH_FACTOR,
+        };
+        (anchor.width() * factor).min(window.width())
     }
 }
 

@@ -4,6 +4,31 @@
 
 ### Added
 
+- Added: typing `@` in the prompt now opens the file browser on that
+  keystroke, before the next character is typed - it used to wait for a letter
+  after the `@` and offer nothing until then. `App::mention_spans` records a
+  bare `@` as a mention with an empty token, so `App::update_file_menu`
+  populates the picker at once. The browser is rooted at the project
+  (`App::cwd_path`) and lists that one folder level, taken from disk: folders
+  (with a trailing `/`), files, and inside a folder its `../` and a
+  `<back to fuzzy>` row (`app::BACK_TO_FUZZY`, now a shared constant rather
+  than a literal in three places) that returns to searching the whole tree.
+  `Enter` or `Tab` opens the highlighted folder and shows its contents; a file
+  row is written into the prompt as `@path`. The browser's root is the project
+  rather than a folder inside it (`populate_directory_menu` stores
+  `current_dir: None` there), so a query typed at the top still fuzzy-matches
+  the project index and a file several folders down is still found, while a
+  query typed inside a folder filters that folder - and clearing a query back
+  to `@` with Backspace returns to the listing rather than closing the picker.
+  A `@` preceded by a letter stays an email address and opens nothing.
+  In the GUI the browser is a Material menu surface of roomy list options
+  (`material::list::dense_icon_option`, new, which draws the same row with a
+  leading icon), each row leading with a folder, file or search icon; the icon
+  is decorative, so the path stays the row's whole accessible name. It is now
+  at most half the prompt's width (`MENTION_WIDTH_FACTOR` is `0.5`, replacing
+  twice the width with a 280-point floor), so it never covers more than half
+  the field it belongs to, and it still scrolls to keep the highlighted row in
+  view.
 - Added: **Cleanup**, a new entry at the end of the GUI's **Agent** ribbon
   tab (its own **Maintenance** group, `MenuAction::Cleanup`). It opens a Material
   dialog listing what codemason has left on disk that no live work is using,

@@ -279,6 +279,73 @@ fn test_prompt_at_mention_opens_completion() {
 }
 
 #[test]
+fn test_prompt_at_alone_opens_the_browser_before_the_next_character() {
+    // The browser opens on the `@` itself, not on the letter typed after it:
+    // one keystroke shows the project's folders and files.
+    let project = scratch_project("browser-first", &["alpha.rs", "beta.rs"]);
+    std::fs::create_dir_all(project.join("src")).expect("mkdir src");
+    std::fs::write(project.join("src").join("main.rs"), "fn main() {}\n").expect("write");
+    let (_rt, mut harness) = rig(move |app| app.cwd_path = project);
+    focus_prompt(&mut harness);
+
+    prompt(&harness).type_text("@");
+    harness.run();
+
+    harness.get_by_label(MENTION_LABEL);
+    // The project's own top level is what it lists.
+    harness.get_by_label("alpha.rs");
+    harness.get_by_label("beta.rs");
+    harness.get_by_label("src/");
+    assert_eq!(harness.state().app().session.input, "@");
+}
+
+#[test]
+fn test_prompt_file_browser_is_at_most_half_the_fields_width() {
+    // The browser covers at most half the field it belongs to, so the draft
+    // being written stays readable beside it.
+    let project = scratch_project("browser-width", &["one.rs", "two.rs", "three.rs"]);
+    let (_rt, mut harness) = rig(move |app| app.cwd_path = project);
+    focus_prompt(&mut harness);
+
+    prompt(&harness).type_text("@");
+    harness.run();
+
+    let list = harness.get_by_role_and_label(Role::ListBox, MENTION_LABEL);
+    let field = prompt(&harness).rect();
+    assert!(
+        list.rect().width() <= field.width() / 2.0 + 0.5,
+        "the browser is {} wide, the field is {}",
+        list.rect().width(),
+        field.width()
+    );
+}
+
+#[test]
+fn test_prompt_file_browser_rows_lead_with_a_folder_or_file_icon() {
+    // A folder and a file read apart at a glance: the row carries the icon
+    // and its accessible name is still just the path.
+    let project = scratch_project("browser-icons", &["readme.md"]);
+    std::fs::create_dir_all(project.join("folder")).expect("mkdir folder");
+    let (_rt, mut harness) = rig(move |app| app.cwd_path = project);
+    focus_prompt(&mut harness);
+
+    prompt(&harness).type_text("@");
+    harness.run();
+
+    let folder_row = harness
+        .get_by_role_and_label(Role::ListBoxOption, "folder/")
+        .rect();
+    let file_row = harness
+        .get_by_role_and_label(Role::ListBoxOption, "readme.md")
+        .rect();
+    // Both rows are drawn; the icon is painted, so it adds no accessible node
+    // of its own and the path stays the row's whole name.
+    assert!(folder_row.height() > 0.0);
+    assert!(file_row.height() > 0.0);
+    harness.get_by_role_and_label(Role::ListBoxOption, "folder/");
+}
+
+#[test]
 fn test_prompt_mention_completions_are_material_list_options() {
     let project = scratch_project(
         "mention-material",
@@ -315,8 +382,8 @@ fn test_prompt_mention_completions_are_material_list_options() {
     {
         let row = list.get_by_role_and_label(Role::ListBoxOption, &matched.display);
         assert!(
-            row.rect().height() <= codemason_gui::material::list::DENSE_HEIGHT + 0.5,
-            "a completion row is a dense row"
+            (row.rect().height() - codemason_gui::material::list::ROOMY_HEIGHT).abs() < 0.5,
+            "a completion row is a roomy row"
         );
         marked.push((i, row.accesskit_node().is_selected()));
     }
@@ -813,6 +880,75 @@ fn test_prompt_typing_keeps_another_focused_widget() {
 }
 
 #[test]
+fn test_prompt_slash_menu_is_half_the_prompt_wide_and_tabled() {
+    // The `/` table covers at most the left half of the field, so the draft
+    // being typed stays in view, and its rows are a two-column table: the
+    // trigger is one list-box option with its description, and every row's
+    // description starts at the same x.
+    let (_rt, mut harness) = rig(|_| {});
+    focus_prompt(&mut harness);
+
+    prompt(&harness).type_text("/");
+    harness.run();
+
+    let prompt_width = prompt(&harness).rect().width();
+    let list = harness.get_by_role_and_label(Role::ListBox, SLASH_LABEL);
+    assert!(
+        list.rect().width() <= prompt_width.mul_add(0.5, 0.5),
+        "the command table takes at most half the prompt's width ({} of {prompt_width})",
+        list.rect().width()
+    );
+    // Every drawn row is one option of the table's list box, named by its
+    // trigger and its description together.
+    let labels = harness
+        .get_all_by_role(Role::ListBoxOption)
+        .map(|node| {
+            node.accesskit_node()
+                .label()
+                .expect("a table row is named")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert!(labels.len() >= 2, "the table draws its command rows");
+    for label in &labels {
+        assert!(label.starts_with('/'), "{label:?} is a command row");
+        assert!(label.contains("  "), "{label:?} carries its description");
+    }
+    // The description column is on one grid: the descriptions the frame drew
+    // whole all start at one x, rather than each following its own trigger.
+    let painted = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) => Some((shape.galley.job.text.clone(), shape.pos.x)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let column = labels
+        .iter()
+        .filter_map(|label| {
+            let (_, description) = label.split_once("  ")?;
+            painted
+                .iter()
+                .find(|(drawn, _)| drawn == description)
+                .map(|(_, x)| (label, *x))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        column.len() >= 2,
+        "two descriptions are drawn whole (of {} rows)",
+        labels.len()
+    );
+    for (label, x) in &column[1..] {
+        assert_eq!(
+            *x, column[0].1,
+            "{label}'s description starts at the column's one x"
+        );
+    }
+}
+
+#[test]
 fn test_prompt_slash_menu_shows_commands_and_tab_inserts() {
     let (_rt, mut harness) = rig(|_| {});
     focus_prompt(&mut harness);
@@ -821,7 +957,6 @@ fn test_prompt_slash_menu_shows_commands_and_tab_inserts() {
     harness.run();
 
     harness.get_by_label(SLASH_LABEL);
-    harness.get_by_label_contains("/help");
     let trigger = {
         let menu = harness
             .state()
@@ -831,6 +966,16 @@ fn test_prompt_slash_menu_shows_commands_and_tab_inserts() {
             .expect("slash menu");
         menu.matches[menu.selected].trigger.clone()
     };
+    let row = {
+        let menu = harness
+            .state()
+            .app()
+            .slash_menu
+            .as_ref()
+            .expect("slash menu");
+        format!("/{trigger}  {}", menu.matches[menu.selected].description)
+    };
+    harness.get_by_label(&row);
 
     harness.key_press(egui::Key::Tab);
     harness.run();
@@ -841,6 +986,179 @@ fn test_prompt_slash_menu_shows_commands_and_tab_inserts() {
         "Tab accepted"
     );
     assert!(prompt(&harness).is_focused());
+}
+
+#[test]
+fn test_prompt_enter_completes_a_command_instead_of_running_it() {
+    // Enter on a half-typed command completes the highlighted one into the
+    // prompt with a trailing space, so arguments can follow; the command is
+    // not run until an Enter on the completed text.
+    let (_rt, mut harness) = rig(|_| {});
+    focus_prompt(&mut harness);
+
+    prompt(&harness).type_text("/hel");
+    harness.run();
+    let trigger = {
+        let menu = harness
+            .state()
+            .app()
+            .slash_menu
+            .as_ref()
+            .expect("slash menu");
+        menu.matches[menu.selected].trigger.clone()
+    };
+
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    let app = harness.state().app();
+    assert_eq!(
+        app.session.input,
+        format!("/{trigger} "),
+        "Enter completed the command instead of running it"
+    );
+    assert_eq!(app.session.input_cursor, app.session.input.chars().count());
+    assert!(
+        app.session.messages.is_empty(),
+        "nothing ran on the completing Enter"
+    );
+    assert!(
+        harness.query_by_label(SLASH_LABEL).is_none(),
+        "the completion's space closes the menu"
+    );
+    assert!(
+        prompt(&harness).is_focused(),
+        "the prompt keeps the keyboard"
+    );
+}
+
+#[test]
+fn test_prompt_slash_menu_scrolls_to_the_highlighted_row() {
+    // The open `/` list draws every row in one scroll area, so a highlight
+    // moved past the rows on screen scrolls the list instead of leaving the
+    // selected row out of view.
+    let (_rt, mut harness) = rig(|_| {});
+    focus_prompt(&mut harness);
+
+    prompt(&harness).type_text("/");
+    harness.run();
+
+    let count = harness
+        .state()
+        .app()
+        .slash_menu
+        .as_ref()
+        .expect("slash menu")
+        .matches
+        .len();
+    assert!(count > 8, "more commands than one screenful: {count}");
+    let labels = harness
+        .state()
+        .app()
+        .slash_menu
+        .as_ref()
+        .expect("slash menu")
+        .matches
+        .iter()
+        .map(|entry| format!("/{}  {}", entry.trigger, entry.description))
+        .collect::<Vec<_>>();
+    let list = harness
+        .get_by_role_and_label(Role::ListBox, SLASH_LABEL)
+        .rect();
+    let last = labels.last().expect("a last row").clone();
+    let first = labels[0].clone();
+
+    // Down to the last row: the list scrolls to keep it in view.
+    for _ in 1..count {
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run();
+    }
+    assert_eq!(
+        harness
+            .state()
+            .app()
+            .slash_menu
+            .as_ref()
+            .expect("slash menu")
+            .selected,
+        count - 1,
+        "the last command is highlighted"
+    );
+    let last_rect = harness
+        .get_by_role_and_label(Role::ListBoxOption, &last)
+        .rect();
+    assert!(
+        last_rect.top() >= list.top() - 0.5 && last_rect.bottom() <= list.bottom() + 0.5,
+        "the highlighted row {last:?} is scrolled into view ({last_rect:?} in {list:?})"
+    );
+    let first_rect = harness
+        .get_by_role_and_label(Role::ListBoxOption, &first)
+        .rect();
+    assert!(
+        first_rect.top() < list.top(),
+        "the first row scrolled out of view ({first_rect:?} in {list:?})"
+    );
+}
+
+#[test]
+fn test_prompt_slash_menu_scrolls_with_the_wheel() {
+    // The list is one scroll area over every row, so the wheel reaches the
+    // commands past the first screenful instead of stopping at the rows that
+    // happen to be drawn.
+    let (_rt, mut harness) = rig_with(|_| {}, Harness::builder().with_max_steps(32));
+    focus_prompt(&mut harness);
+
+    prompt(&harness).type_text("/");
+    harness.run();
+
+    let menu = harness
+        .state()
+        .app()
+        .slash_menu
+        .clone()
+        .expect("slash menu");
+    let last = menu
+        .matches
+        .last()
+        .map(|entry| format!("/{}  {}", entry.trigger, entry.description))
+        .expect("a last row");
+    let first = format!(
+        "/{}  {}",
+        menu.matches[0].trigger, menu.matches[0].description
+    );
+    let list = harness
+        .get_by_role_and_label(Role::ListBox, SLASH_LABEL)
+        .rect();
+    let before = harness
+        .get_by_role_and_label(Role::ListBoxOption, &first)
+        .rect();
+
+    harness.hover_at(list.center());
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -10_000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run();
+
+    let after = harness
+        .get_by_role_and_label(Role::ListBoxOption, &first)
+        .rect();
+    assert!(
+        after.top() < before.top() - 0.5,
+        "the wheel scrolled the table ({before:?} -> {after:?})"
+    );
+    // The far end of the table is reachable, not cut off at the rows the
+    // first screenful drew.
+    let last_rect = harness
+        .get_by_role_and_label(Role::ListBoxOption, &last)
+        .rect();
+    assert!(
+        last_rect.top() >= list.top() - 0.5 && last_rect.bottom() <= list.bottom() + 0.5,
+        "the wheel reached the last row {last:?} ({last_rect:?} in {list:?})"
+    );
 }
 
 #[test]

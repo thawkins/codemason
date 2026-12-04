@@ -5,6 +5,219 @@
 mod support;
 
 #[test]
+fn test_a_bare_at_opens_the_browser_at_the_project_root() {
+    // `@` alone is the state the browser opens in: the project's own top
+    // level, so the folders and files that can be referenced are named before
+    // a single letter is typed.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp");
+    std::fs::create_dir_all(&root).expect("mkdir target/temp");
+    let dir = tempfile::Builder::new()
+        .prefix("mention-browser-root-")
+        .tempdir_in(root)
+        .expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("src")).expect("mkdir src");
+    std::fs::write(dir.path().join("src").join("main.rs"), "fn main() {}\n").expect("write");
+    std::fs::write(dir.path().join("README.md"), "hi\n").expect("write");
+
+    let mut app = support::make_app();
+    app.cwd = dir.path().display().to_string();
+    app.cwd_path = dir.path().to_path_buf();
+
+    app.session.input = "@".to_string();
+    app.session.input_cursor = 1;
+    app.update_file_menu();
+
+    let menu = app
+        .file_menu
+        .as_ref()
+        .expect("a bare `@` opens the browser");
+    assert_eq!(
+        menu.current_dir, None,
+        "the browser's root is the project itself, so a query typed there \
+         searches the whole tree"
+    );
+    let shown: Vec<&str> = menu.matches.iter().map(|e| e.display.as_str()).collect();
+    assert!(shown.contains(&"src/"), "the folder is listed: {shown:?}");
+    assert!(
+        shown.contains(&"README.md"),
+        "the file is listed: {shown:?}"
+    );
+    assert!(
+        !shown.contains(&codemason_app_core::app::BACK_TO_FUZZY),
+        "the root has nowhere to go back to: {shown:?}"
+    );
+}
+
+#[test]
+fn test_the_browser_shows_one_directory_and_opens_the_chosen_folder() {
+    // Typing filters the folder being browsed and Enter opens the highlighted
+    // folder, so the browser walks the tree a level at a time; the folder's
+    // own contents replace the root's listing.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp");
+    std::fs::create_dir_all(&root).expect("mkdir target/temp");
+    let dir = tempfile::Builder::new()
+        .prefix("mention-browser-walk-")
+        .tempdir_in(root)
+        .expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("crates")).expect("mkdir crates");
+    std::fs::write(dir.path().join("top.rs"), "fn main() {}\n").expect("write");
+    std::fs::write(dir.path().join("crates").join("inner.rs"), "fn main() {}\n").expect("write");
+
+    let mut app = support::make_app();
+    app.cwd = dir.path().display().to_string();
+    app.cwd_path = dir.path().to_path_buf();
+
+    app.session.input = "@".to_string();
+    app.session.input_cursor = 1;
+    app.update_file_menu();
+    // Only the browsed directory's own entries are listed: a nested file is
+    // reachable by opening its folder, not by a bare `@`.
+    let shown: Vec<String> = app
+        .file_menu
+        .as_ref()
+        .expect("browser")
+        .matches
+        .iter()
+        .map(|e| e.display.clone())
+        .collect();
+    assert!(shown.iter().any(|d| d == "crates/"), "{shown:?}");
+    assert!(!shown.iter().any(|d| d == "crates/inner.rs"), "{shown:?}");
+
+    // Open the folder.
+    let index = app
+        .file_menu
+        .as_ref()
+        .expect("browser")
+        .matches
+        .iter()
+        .position(|e| e.display == "crates/")
+        .expect("the folder is a row");
+    app.file_menu.as_mut().expect("browser").selected = index;
+    assert!(
+        !app.accept_file_menu_selection(),
+        "opening a folder does not put a path in the prompt"
+    );
+    let inside = app.file_menu.as_ref().expect("the folder's own listing");
+    assert_eq!(
+        inside.current_dir.as_deref(),
+        Some(std::path::Path::new("crates"))
+    );
+    let shown: Vec<&str> = inside.matches.iter().map(|e| e.display.as_str()).collect();
+    assert!(
+        shown.contains(&"crates/inner.rs"),
+        "the folder's contents are listed: {shown:?}"
+    );
+    assert!(
+        shown.contains(&codemason_app_core::app::BACK_TO_FUZZY),
+        "inside a folder there is a way back to the tree: {shown:?}"
+    );
+
+    // Back to the tree: the browser closes its folder and searches again.
+    let back = app
+        .file_menu
+        .as_ref()
+        .expect("browser")
+        .matches
+        .iter()
+        .position(|e| e.display == codemason_app_core::app::BACK_TO_FUZZY)
+        .expect("the back row is listed");
+    app.file_menu.as_mut().expect("browser").selected = back;
+    assert!(!app.accept_file_menu_selection());
+    let menu = app.file_menu.as_ref().expect("the tree's listing");
+    assert_eq!(menu.current_dir, None, "the browser left the folder");
+}
+
+#[test]
+fn test_typing_after_a_bare_at_searches_the_whole_tree() {
+    // The root is not a folder being browsed: a query typed there fuzzy-matches
+    // the project index, so a file two folders down is still found.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp");
+    std::fs::create_dir_all(&root).expect("mkdir target/temp");
+    let dir = tempfile::Builder::new()
+        .prefix("mention-browser-search-")
+        .tempdir_in(root)
+        .expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("deep").join("nested")).expect("mkdir");
+    std::fs::write(
+        dir.path().join("deep").join("nested").join("buried.rs"),
+        "fn main() {}\n",
+    )
+    .expect("write");
+
+    let mut app = support::make_app();
+    app.cwd = dir.path().display().to_string();
+    app.cwd_path = dir.path().to_path_buf();
+
+    // Open the browser first, then type: that is the order the user types in.
+    app.session.input = "@".to_string();
+    app.session.input_cursor = 1;
+    app.update_file_menu();
+    assert!(app.file_menu.is_some());
+
+    app.session.input = "@buried".to_string();
+    app.session.input_cursor = "@buried".chars().count();
+    app.update_file_menu();
+    let shown: Vec<&str> = app
+        .file_menu
+        .as_ref()
+        .expect("the search finds the file")
+        .matches
+        .iter()
+        .map(|e| e.display.as_str())
+        .collect();
+    assert!(
+        shown.contains(&"deep/nested/buried.rs"),
+        "a query at the root searches the whole tree: {shown:?}"
+    );
+}
+
+#[test]
+fn test_backspace_to_a_bare_at_returns_to_the_browser() {
+    // Clearing the query with Backspace goes back to the browser at the folder
+    // it was showing, rather than leaving no menu at all.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp");
+    std::fs::create_dir_all(&root).expect("mkdir target/temp");
+    let dir = tempfile::Builder::new()
+        .prefix("mention-browser-backspace-")
+        .tempdir_in(root)
+        .expect("tempdir");
+    std::fs::write(dir.path().join("alpha.rs"), "fn main() {}\n").expect("write");
+
+    let mut app = support::make_app();
+    app.cwd = dir.path().display().to_string();
+    app.cwd_path = dir.path().to_path_buf();
+
+    app.session.input = "@alp".to_string();
+    app.session.input_cursor = "@alp".chars().count();
+    app.update_file_menu();
+    assert!(app.file_menu.is_some());
+
+    app.session.input = "@".to_string();
+    app.session.input_cursor = 1;
+    app.update_file_menu();
+    let menu = app.file_menu.as_ref().expect("the browser is back");
+    assert_eq!(menu.current_dir, None);
+    assert!(
+        menu.matches.iter().any(|e| e.display == "alpha.rs"),
+        "the browser lists the project again"
+    );
+}
+
+#[test]
+fn test_a_bare_at_after_a_word_is_still_an_email_shaped_skip() {
+    // `word@` is email-shaped, so it is not a mention: the browser must not
+    // open for it, exactly as before.
+    let mut app = support::make_app();
+    app.session.input = "user@".to_string();
+    app.session.input_cursor = "user@".chars().count();
+    app.update_file_menu();
+    assert!(
+        app.file_menu.is_none(),
+        "a `@` preceded by an alphanumeric is an email address, not a mention"
+    );
+}
+
+#[test]
 fn test_mentions_file_menu_closes_while_a_range_is_typed() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp");
     std::fs::create_dir_all(&root).expect("mkdir target/temp");

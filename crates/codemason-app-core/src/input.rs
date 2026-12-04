@@ -940,12 +940,13 @@ fn input_menu_key(app: &mut App, key: KeyInput) -> KeyResult {
 /// # Arguments
 /// * `app` - application state with `slash_menu` open; the menu selection and
 ///   the input buffer are mutated.
-/// * `key` - the key press: `Up`/`Down` move the selection, `Enter` runs the
-///   command, `Tab` accepts the selection, `Esc` closes the menu, and
-///   characters and `Backspace` edit the input.
+/// * `key` - the key press: `Up`/`Down` move the selection, `Tab` and `Enter`
+///   complete the highlighted command into the prompt, `Esc` closes the menu,
+///   and characters and `Backspace` edit the input.
 ///
 /// # Returns
-/// `SlashCommand` for `Enter`; `None` for every other key.
+/// `SlashCommand` for an `Enter` that the typed text already spells out;
+/// `None` for every other key.
 fn slash_menu_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
     match key.key {
         Key::Up => {
@@ -969,31 +970,37 @@ fn slash_menu_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
             None
         }
         Key::Enter => {
-            // Slash commands are queueable like plain messages (FR-017
-            // amendment): a `SlashCommand` action is emitted while the agent
-            // executes and the submit handler enqueues it. No busy refusal.
-            // Select the highlighted command, or use the typed text.
-            // If the user typed more than just the trigger, preserve the full
-            // input so subcommands and arguments are not lost.
-            let command = {
+            // Enter completes the highlighted command into the prompt
+            // (`/<trigger> `, cursor after the space) so arguments can follow,
+            // unless the typed text already names a command this menu
+            // offers - with or without arguments - which runs as it always
+            // has. A half-typed `/he` therefore never runs whatever happened
+            // to be highlighted.
+            let typed = app.session.input.trim_end().to_string();
+            let typed_command = typed.split_whitespace().next().unwrap_or_default();
+            let (names_a_command, has_entry, filter) = {
                 let menu = app.slash_menu.as_ref()?;
-                let raw = app.session.input.trim_end().to_string();
-                if let Some(entry) = menu.matches.get(menu.selected) {
-                    let with_slash = format!("/{}", entry.trigger);
-                    // Raw input extends beyond the matched trigger with a space -> use raw
-                    if raw.starts_with(&with_slash)
-                        && raw.len() > with_slash.len()
-                        && raw.as_bytes().get(with_slash.len()) == Some(&b' ')
-                    {
-                        raw
-                    } else {
-                        format!("/{}", entry.trigger)
-                    }
-                } else {
-                    menu.filter.clone()
-                }
+                (
+                    menu.matches
+                        .iter()
+                        .any(|entry| format!("/{}", entry.trigger) == typed_command),
+                    menu.selected < menu.matches.len(),
+                    menu.filter.clone(),
+                )
             };
-            Some(InputAction::SlashCommand(command))
+            if names_a_command {
+                // Slash commands are queueable like plain messages (FR-017
+                // amendment): a `SlashCommand` action is emitted while the
+                // agent executes and the submit handler enqueues it. No busy
+                // refusal.
+                return Some(InputAction::SlashCommand(typed));
+            }
+            if has_entry {
+                app.accept_slash_menu_selection();
+                return None;
+            }
+            // No entry to complete: run what was typed.
+            Some(InputAction::SlashCommand(filter))
         }
         Key::Tab => {
             app.accept_slash_menu_selection();

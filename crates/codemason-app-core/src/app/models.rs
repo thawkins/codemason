@@ -14,8 +14,8 @@ use codemason_llm::providers::thinking::full_reasoning_levels;
 
 // State types from app/state.rs
 use crate::app::state::{
-    App, ConfiguredProvider, FileMenuEntry, FileMenuState, LogLevel, ModelPickerEntry,
-    PROVIDER_LIST, ProviderSetupStep, ProviderSource,
+    App, BACK_TO_FUZZY, ConfiguredProvider, FileMenuEntry, FileMenuState, LogLevel,
+    ModelPickerEntry, PROVIDER_LIST, ProviderSetupStep, ProviderSource,
 };
 
 // Helpers
@@ -2318,28 +2318,35 @@ impl App {
                         is_dir: true,
                     },
                 );
-            }
 
-            // Add explicit "back to fuzzy search" action.
-            entries.insert(
-                0,
-                FileMenuEntry {
-                    display: "<back to fuzzy>".to_string(),
-                    path: std::path::PathBuf::new(),
-                    is_dir: true,
-                },
-            );
+                // Add explicit "back to fuzzy search" action. It is only
+                // offered inside a folder: the browser's root is the project
+                // itself, and a query typed there already searches the whole
+                // tree, so there is nothing to go back to.
+                entries.insert(
+                    0,
+                    FileMenuEntry {
+                        display: BACK_TO_FUZZY.to_string(),
+                        path: std::path::PathBuf::new(),
+                        is_dir: true,
+                    },
+                );
+            }
         }
 
         if entries.is_empty() {
             self.file_menu = None;
         } else {
+            // The project root is the browser's root, not a folder inside it:
+            // `current_dir: None` is what lets a query typed there search the
+            // whole tree instead of filtering the top level.
+            let current_dir = (!dir_rel.as_os_str().is_empty()).then(|| dir_rel.to_path_buf());
             self.file_menu = Some(FileMenuState {
                 selected: 0,
                 matches: entries,
                 scroll_offset: 0,
                 query: filter.unwrap_or_default().to_string(),
-                current_dir: Some(dir_rel.to_path_buf()),
+                current_dir,
             });
         }
     }

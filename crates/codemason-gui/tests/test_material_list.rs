@@ -5,8 +5,9 @@
 mod support_material;
 
 use codemason_gui::material::list::{
-    DENSE_HEIGHT, Disclosure, ListColors, ONE_LINE_HEIGHT, TWO_LINE_HEIGHT, dense_item,
-    dense_item_option, dense_link, list_item, list_item_inked,
+    DENSE_HEIGHT, Disclosure, ListColors, ONE_LINE_HEIGHT, ROOMY_HEIGHT, TABLE_INDENT,
+    TWO_LINE_HEIGHT, TableOption, dense_item, dense_item_option, dense_link, dense_table_option,
+    list_item, list_item_inked, table_lead_width,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -30,6 +31,18 @@ fn painted_colour(output: &egui::FullOutput, text: &str) -> egui::Color32 {
         .find(|(painted, _)| painted == text)
         .unwrap_or_else(|| panic!("{text} was not painted"))
         .1
+}
+
+/// The x the last frame painted `text` at.
+fn painted_x(output: &egui::FullOutput, text: &str) -> f32 {
+    output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.job.text == text => Some(shape.pos.x),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{text} was not painted"))
 }
 
 #[test]
@@ -236,4 +249,75 @@ fn test_material_dense_link_is_a_clickable_link() {
     row.click();
     harness.run();
     assert!(*harness.state(), "the click reached the row");
+}
+
+#[test]
+fn test_material_dense_table_option_lines_its_columns_up() {
+    // A table's rows are list-box options of one height, each with a lead
+    // column of the width the table was given, so the second column starts at
+    // the same x down the table however long a lead value is. The row's
+    // accessible name carries both columns, and its clicks reach the caller.
+    let palette = support_material::palette();
+    let rows = [("/help", "Show available slash commands"), ("/x", "Short")];
+    // The state is the chosen row and the column width the frame measured.
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(320.0, 160.0))
+        .build_ui_state(
+            move |ui, state: &mut (Option<usize>, f32)| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let lead_width = table_lead_width(
+                    ui,
+                    &rows.iter().map(|(lead, _)| *lead).collect::<Vec<_>>(),
+                    100.0,
+                );
+                state.1 = lead_width;
+                let list = ui.vertical(|ui| {
+                    for (i, (lead, detail)) in rows.iter().enumerate() {
+                        let option = TableOption {
+                            lead,
+                            detail,
+                            lead_width,
+                            selected: i == 0,
+                            height: ROOMY_HEIGHT,
+                        };
+                        if dense_table_option(ui, &palette, TABLE_INDENT, &option).clicked() {
+                            state.0 = Some(i);
+                        }
+                    }
+                });
+                list.response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::ListBox, true, "Slash commands")
+                });
+            },
+            (None, 0.0),
+        );
+    // The first column is as wide as its widest value, and no wider than the
+    // cap it was given.
+    let lead_width = harness.state().1;
+    assert!(
+        lead_width > 0.0 && lead_width <= 100.0,
+        "the column measures its widest trigger within the cap ({lead_width})"
+    );
+    let list = harness.get_by_role_and_label(Role::ListBox, "Slash commands");
+    let long =
+        list.get_by_role_and_label(Role::ListBoxOption, "/help  Show available slash commands");
+    let short = list.get_by_role_and_label(Role::ListBoxOption, "/x  Short");
+    for row in [&long, &short] {
+        assert!(
+            (row.rect().height() - ROOMY_HEIGHT).abs() < 0.5,
+            "a table row is a roomy row"
+        );
+    }
+    assert_eq!(long.accesskit_node().is_selected(), Some(true));
+    assert_eq!(short.accesskit_node().is_selected(), Some(false));
+    // Both rows paint their detail column at the same x: the table's rows are
+    // laid out on one grid, not one after another's text.
+    assert_eq!(
+        painted_x(harness.output(), "Short"),
+        painted_x(harness.output(), "Show available slash commands"),
+        "the detail column starts at one x for every row"
+    );
+    short.click();
+    harness.run();
+    assert_eq!(harness.state().0, Some(1));
 }

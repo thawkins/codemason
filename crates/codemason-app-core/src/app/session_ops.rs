@@ -5722,8 +5722,14 @@ impl App {
     }
 
     /// Refresh the file-mention autocomplete menu based on the active mention
-    /// span. Populates directory listings when navigating into a directory,
-    /// otherwise fuzzy-matches against the cached project file list.
+    /// span.
+    ///
+    /// A bare `@` opens the browser at the project root: the picker's own
+    /// listing of the working directory, one row per folder and file, so `@`
+    /// alone shows what can be referenced before a single letter is typed.
+    /// Typing then filters the directory being browsed, and choosing a folder
+    /// opens it. A query typed with no browser open is fuzzy-matched against
+    /// the cached project file list, which finds a file anywhere in the tree.
     pub fn update_file_menu(&mut self) {
         let Some(active) = self.active_mention_span() else {
             self.file_menu = None;
@@ -5734,6 +5740,20 @@ impl App {
         // the menu would replace the mention and drop the range.
         if query.contains('#') {
             self.file_menu = None;
+            return;
+        }
+
+        // Nothing typed after the `@` yet: show the browser. It keeps the
+        // directory already open (a filter cleared with Backspace returns to
+        // it) and otherwise opens at the project root, which is the empty
+        // path.
+        if query.is_empty() {
+            let dir = self
+                .file_menu
+                .as_ref()
+                .and_then(|m| m.current_dir.clone())
+                .unwrap_or_default();
+            self.populate_directory_menu(&dir, None);
             return;
         }
 
@@ -5801,7 +5821,10 @@ impl App {
 
         if let Some(entry) = selected_entry {
             if entry.is_dir {
-                if entry.display == "<back to fuzzy>" {
+                if entry.display == crate::app::BACK_TO_FUZZY {
+                    // Leave the folder being browsed: drop the browser so the
+                    // next refresh searches the whole project again.
+                    self.file_menu = None;
                     self.update_file_menu();
                     return false;
                 }
@@ -5851,13 +5874,14 @@ impl App {
                 while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
                     i += 1;
                 }
-                if i > token_start {
-                    spans.push(MentionSpan {
-                        at_start,
-                        token_start,
-                        token_end: i,
-                    });
-                }
+                // A bare `@` is a mention whose token is empty: that is the
+                // state the file browser opens in, so the span is recorded
+                // with `token_start == token_end` rather than skipped.
+                spans.push(MentionSpan {
+                    at_start,
+                    token_start,
+                    token_end: i,
+                });
                 continue;
             }
             i += 1;
