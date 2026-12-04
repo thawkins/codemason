@@ -238,20 +238,32 @@ fn test_relative_path_resolves_from_included_file_dir() {
 /// agent loop swallowed, dropping every project instruction from the prompt.
 #[test]
 fn test_lone_quote_include_stays_literal() {
+    // Scratch under the workspace's git-ignored `target/temp` (AGENTS.md:
+    // no `/tmp`). The markers are unique so text an enclosing instruction
+    // file might contribute cannot satisfy the assertions.
+    let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/test_instruction_includes");
+    fs::create_dir_all(&scratch).unwrap();
     for line in ["@\"", "@'"] {
-        let dir = TempDir::new().unwrap();
+        let dir = TempDir::new_in(&scratch).unwrap();
         fs::write(
             dir.path().join("AGENTS.md"),
-            format!("before\n{line}\nafter\n"),
+            format!("lone-quote-marker-before\n{line}\nlone-quote-marker-after\n"),
         )
         .unwrap();
 
         let content = load(dir.path());
-        assert!(content.contains("before"), "{line}: {content}");
         assert!(
-            content.contains(line),
+            content.contains("lone-quote-marker-before"),
+            "{line}: {content}"
+        );
+        assert!(
+            content.contains(&format!("\n{line}\n")),
             "{line} is kept literally: {content}"
         );
-        assert!(content.contains("after"), "{line}: {content}");
+        assert!(
+            content.contains("lone-quote-marker-after"),
+            "{line}: {content}"
+        );
     }
 }
