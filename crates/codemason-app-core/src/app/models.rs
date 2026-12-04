@@ -14,8 +14,8 @@ use codemason_llm::providers::thinking::full_reasoning_levels;
 
 // State types from app/state.rs
 use crate::app::state::{
-    App, ConfiguredProvider, FileMenuEntry, FileMenuState, LogLevel, ModelPickerEntry,
-    PROVIDER_LIST, ProviderSetupStep, ProviderSource,
+    App, BACK_TO_FUZZY, ConfiguredProvider, FileMenuEntry, FileMenuState, LogLevel,
+    ModelPickerEntry, PROVIDER_LIST, ProviderSetupStep, ProviderSource,
 };
 
 // Helpers
@@ -2318,28 +2318,45 @@ impl App {
                         is_dir: true,
                     },
                 );
-            }
 
-            // Add explicit "back to fuzzy search" action.
-            entries.insert(
-                0,
-                FileMenuEntry {
-                    display: "<back to fuzzy>".to_string(),
-                    path: std::path::PathBuf::new(),
-                    is_dir: true,
-                },
-            );
+                // Add explicit "back to fuzzy search" action. It is only
+                // offered inside a folder: the browser's root is the project
+                // itself, and a query typed there already searches the whole
+                // tree, so there is nothing to go back to.
+                entries.insert(
+                    0,
+                    FileMenuEntry {
+                        display: BACK_TO_FUZZY.to_string(),
+                        path: std::path::PathBuf::new(),
+                        is_dir: true,
+                    },
+                );
+            }
         }
 
-        if entries.is_empty() {
+        if entries.is_empty() && !abs.is_dir() {
+            // The folder this browser was showing is gone: there is nothing
+            // left to browse, so the picker closes rather than offering rows
+            // for a path that no longer exists.
             self.file_menu = None;
         } else {
+            // An empty listing still opens the browser, so an empty project -
+            // or one holding only hidden entries - draws its empty state, and
+            // `Ctrl+\` (which only acts while the picker is open) can reveal
+            // the hidden files it is not showing. Closing here made a bare `@`
+            // open nothing at all in such a project, which read as the picker
+            // being broken rather than as the project having no files.
+            //
+            // The project root is the browser's root, not a folder inside it:
+            // `current_dir: None` is what lets a query typed there search the
+            // whole tree instead of filtering the top level.
+            let current_dir = (!dir_rel.as_os_str().is_empty()).then(|| dir_rel.to_path_buf());
             self.file_menu = Some(FileMenuState {
                 selected: 0,
                 matches: entries,
                 scroll_offset: 0,
                 query: filter.unwrap_or_default().to_string(),
-                current_dir: Some(dir_rel.to_path_buf()),
+                current_dir,
             });
         }
     }
@@ -2391,7 +2408,17 @@ impl App {
 }
 
 /// `path` joined with `/` on every OS, matching the other file-menu entries.
-fn slash_path(path: &std::path::Path) -> String {
+///
+/// The project index stores native separators (`deep\nested\buried.rs` on
+/// Windows) because the resolver joins it onto the working directory, while
+/// every `@` row - and the mention written back into the prompt - is spelled
+/// with `/`. Both the browser's own listing and a fuzzy match go through here
+/// so a row reads the same everywhere.
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub) because the module is private, so keep pub(crate) and
+// silence the opposing lint.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn slash_path(path: &std::path::Path) -> String {
     path.components()
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()

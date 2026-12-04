@@ -11,6 +11,8 @@
 //!
 //! [`dense_item_option`] draws the same row as one option of a list box: it
 //! is clickable and reports whether it is the selected one.
+//! [`dense_table_option`] draws such an option as a two-column table row, so a
+//! list of names and descriptions reads straight down both columns.
 //!
 //! [`avatar_list_item`] draws a taller, three-line row for browsing
 //! entries: a letter avatar, the headline with a muted subtitle, a one-line
@@ -30,6 +32,7 @@ use super::{
     content_colour, elided_galley, label_large, paint_state_layer, state_opacity, supporting_role,
     text_galley,
 };
+use crate::icons::Icon;
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 
@@ -48,14 +51,33 @@ const TRAILING_GAP: f32 = 16.0;
 /// Height of a [`dense_item`], in points.
 pub const DENSE_HEIGHT: f32 = 22.0;
 
+/// Height of a roomy [`dense_item_option_sized`] row, in points: twice
+/// [`DENSE_HEIGHT`], for a list the pointer drives - the prompt's completion
+/// popup - where each option should be a comfortable target rather than a
+/// legend row.
+pub const ROOMY_HEIGHT: f32 = 2.0 * DENSE_HEIGHT;
+
 /// Width of each trailing value column of a [`dense_item`], in points.
 pub const DENSE_COLUMN: f32 = 52.0;
+
+/// The font a dense row's text is drawn in: one point above
+/// [`text_size::SMALL`], so a legend of many rows stays readable.
+fn row_font() -> egui::FontId {
+    egui::FontId::proportional(text_size::SMALL + 1.0)
+}
 
 /// Width of the disclosure triangle's slot in a [`dense_item`], in points.
 const DISCLOSURE_SLOT: f32 = 14.0;
 
 /// Gap between a [`dense_item`]'s leading parts, in points.
 const DENSE_GAP: f32 = 6.0;
+
+/// Size of a dense row's leading icon, in points.
+const ROW_ICON_SIZE: f32 = 16.0;
+
+/// Space a dense row's leading icon takes before its headline: the icon and
+/// the gap after it, in points.
+const ICON_SLOT: f32 = ROW_ICON_SIZE + DENSE_GAP;
 
 /// Space before a [`dense_row`]'s headline, in points: the disclosure slot
 /// and the swatch, whether or not the row has either.
@@ -423,8 +445,10 @@ pub fn dense_item(
         indent,
         disclosure,
         swatch,
+        None,
         headline,
         trailing,
+        DENSE_HEIGHT,
         RowKind::Plain,
     )
 }
@@ -463,8 +487,10 @@ pub fn dense_link(
         indent,
         Disclosure::None,
         swatch,
+        None,
         headline,
         trailing,
+        DENSE_HEIGHT,
         RowKind::Link,
     )
 }
@@ -494,16 +520,215 @@ pub fn dense_item_option(
     headline: &str,
     selected: bool,
 ) -> Response {
+    dense_item_option_sized(ui, palette, indent, headline, selected, DENSE_HEIGHT)
+}
+
+/// Draw a [`dense_item_option`] `height` points tall.
+///
+/// A caller whose list is the window's main interaction - the prompt's
+/// completion popup - passes [`ROOMY_HEIGHT`] so each option is a comfortable
+/// pointer target, and leaves the legend rows of a breakdown at
+/// [`DENSE_HEIGHT`].
+///
+/// # Arguments
+///
+/// The arguments of [`dense_item_option`], and:
+///
+/// * `height` - the row's height, in points.
+///
+/// # Returns
+///
+/// The row's response; `clicked()` reports a click on it.
+pub fn dense_item_option_sized(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    indent: f32,
+    headline: &str,
+    selected: bool,
+    height: f32,
+) -> Response {
+    dense_icon_option(ui, palette, indent, None, headline, selected, height)
+}
+
+/// Draw a [`dense_item_option`] `height` points tall with a leading icon.
+///
+/// The icon is what tells one kind of row from another in a list that mixes
+/// them - the `@` picker's folders, files and parent-directory rows - and it
+/// is decorative: the row's accessible name is its headline, so a screen
+/// reader hears the path and not the picture.
+///
+/// # Arguments
+///
+/// The arguments of [`dense_item_option_sized`], and:
+///
+/// * `icon` - the row's leading icon, if any.
+///
+/// # Returns
+///
+/// The row's response; `clicked()` reports a click on it.
+pub fn dense_icon_option(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    indent: f32,
+    icon: Option<Icon>,
+    headline: &str,
+    selected: bool,
+    height: f32,
+) -> Response {
     dense_row(
         ui,
         palette,
         indent,
         Disclosure::None,
         None,
+        icon,
         headline,
         &[],
+        height,
         RowKind::Option(selected),
     )
+}
+
+/// Gap between the columns of a [`dense_table_option`], in points.
+const COLUMN_GAP: f32 = 12.0;
+
+/// Space a [`dense_table_option`] keeps at both ends of its row, in points.
+///
+/// A menu surface has no horizontal padding of its own (a menu item brings
+/// its own), so a table's first column starts and its last column stops by
+/// this much inside the surface's edge.
+pub const TABLE_INDENT: f32 = 12.0;
+
+/// One row of a two-column option table, as [`dense_table_option`] draws it.
+///
+/// The lead column is `lead_width` wide in every row of the table, so the
+/// column's values line up; take `lead_width` from [`table_lead_width`].
+#[derive(Clone, Copy, Debug)]
+pub struct TableOption<'a> {
+    /// The leading column's text.
+    pub lead: &'a str,
+    /// The text after the lead column.
+    pub detail: &'a str,
+    /// The lead column's text width, in points, shared by the whole table.
+    pub lead_width: f32,
+    /// Whether the row is the option the list box has selected.
+    pub selected: bool,
+    /// The row's height, in points.
+    pub height: f32,
+}
+
+/// The width the lead column of a [`dense_table_option`] table needs to show
+/// every one of `labels` whole, at most `max`, in points.
+///
+/// The labels are measured in the rows' own font, so the column is exactly as
+/// wide as the widest value it holds and no wider: a table of short values
+/// leaves the rest of its width to the second column.
+///
+/// # Arguments
+///
+/// * `ui` - the ui the table is drawn in, for its fonts.
+/// * `labels` - every value the lead column holds.
+/// * `max` - the widest the column may be, in points.
+///
+/// # Returns
+///
+/// The widest label's width, capped at `max`.
+#[must_use]
+pub fn table_lead_width(ui: &egui::Ui, labels: &[&str], max: f32) -> f32 {
+    let font = row_font();
+    labels
+        .iter()
+        .map(|label| {
+            // The colour does not change a galley's size, and measuring paints
+            // no pixel, so it must not be a theme literal either.
+            text_galley(ui, label, font.clone(), Color32::TRANSPARENT)
+                .size()
+                .x
+        })
+        .fold(0.0_f32, f32::max)
+        .min(max.max(0.0))
+}
+
+/// Draw one row of a two-column option table as an option of a list box:
+/// [`dense_item_option`]'s row, with a lead column of `option.lead_width`
+/// points and the detail text after it.
+///
+/// Both columns are cut with an ellipsis at their own edge, so a table of
+/// commands reads straight down both columns however long a value is;
+/// hovering a cut row shows it whole. The row reports
+/// [`Role::ListBoxOption`] with the lead and detail as its name, and whether
+/// it is the selected option, so a table reads as the options of the list box
+/// the caller labels.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the row fills its available width.
+/// * `palette` - the colours.
+/// * `indent` - space before the row's content, in points.
+/// * `option` - the row's two texts, its column width, height and state.
+///
+/// # Returns
+///
+/// The row's response; `clicked()` reports a click on it.
+pub fn dense_table_option(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    indent: f32,
+    option: &TableOption<'_>,
+) -> Response {
+    let m3 = &palette.m3;
+    let size = Vec2::new(ui.available_width(), option.height);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let name: String = [option.lead, option.detail]
+        .into_iter()
+        // An empty column adds nothing to the name, so the row does not
+        // report trailing whitespace to a screen reader.
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("  ");
+    response.widget_info(|| {
+        WidgetInfo::selected(Role::ListBoxOption, ui.is_enabled(), option.selected, &name)
+    });
+    // egui passes `selected` on for tabs and options only; a list-box option
+    // states it itself, so assistive technology hears it.
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_selected(option.selected);
+    });
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let content = content_colour(ui, palette, rgb(m3.on_surface));
+    let variant = content_colour(ui, palette, rgb(supporting_role(m3, option.selected)));
+    if option.selected {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(radius::XS),
+            rgb(m3.secondary_container),
+        );
+    }
+    paint_state_layer(ui, &response, CornerRadius::same(radius::XS), content);
+    let centre_y = rect.center().y;
+    let font = row_font();
+    let x = rect.left() + indent;
+    let lead = elided_galley(ui, option.lead, font.clone(), content, option.lead_width);
+    let mut cut = lead.elided;
+    let painter = ui.painter();
+    painter.galley(egui::pos2(x, centre_y - lead.size().y / 2.0), lead, content);
+    // The detail column takes what the lead column and the row's right
+    // padding leave.
+    let detail_x = x + option.lead_width + COLUMN_GAP;
+    let detail_width = (rect.right() - indent - detail_x).max(0.0);
+    let detail = elided_galley(ui, option.detail, font, variant, detail_width);
+    cut |= detail.elided;
+    painter.galley(
+        egui::pos2(detail_x, centre_y - detail.size().y / 2.0),
+        detail,
+        variant,
+    );
+    if cut {
+        return response.on_hover_text(name);
+    }
+    response
 }
 
 /// How [`dense_row`] reports and behaves: a static row, an option of a list
@@ -532,14 +757,27 @@ impl RowKind {
 
 /// Draw a dense row: [`dense_item`]'s layout, reported and behaving as
 /// `kind` says.
+///
+/// # Arguments
+///
+/// The arguments of [`dense_item`], plus:
+///
+/// * `height` - the row's height, in points.
+/// * `kind` - how the row reports and behaves.
+///
+/// # Returns
+///
+/// The row's response; `clicked()` reports a click when `kind` is clickable.
 fn dense_row(
     ui: &mut egui::Ui,
     palette: &Palette,
     indent: f32,
     disclosure: Disclosure,
     swatch: Option<Color32>,
+    icon: Option<Icon>,
     headline: &str,
     trailing: &[&str],
+    height: f32,
     kind: RowKind,
 ) -> Response {
     let m3 = &palette.m3;
@@ -549,7 +787,7 @@ fn dense_row(
         Sense::hover()
     };
     let (rect, mut response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), DENSE_HEIGHT), sense);
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), sense);
     let name: String = std::iter::once(headline)
         .chain(trailing.iter().copied())
         // An empty column (a blank value slot) adds nothing to the name, so
@@ -626,8 +864,17 @@ fn dense_row(
         painter.rect_filled(square, CornerRadius::same(SWATCH_RADIUS), colour);
         x += SWATCH_SIZE + DENSE_GAP;
     }
+    if let Some(icon) = icon {
+        let glyph = super::icon_galley(ui, icon, ROW_ICON_SIZE, variant);
+        painter.galley(
+            egui::pos2(x, centre_y - glyph.size().y / 2.0),
+            glyph,
+            variant,
+        );
+        x += ICON_SLOT;
+    }
     let columns_left = DENSE_COLUMN.mul_add(-(trailing.len() as f32), rect.right());
-    let font = egui::FontId::proportional(text_size::SMALL + 1.0);
+    let font = row_font();
     let clip = rect.with_max_x((columns_left - DENSE_GAP).max(x));
     // A long name is cut with an ellipsis, and hovering shows it whole.
     let head = elided_galley(ui, headline, font.clone(), content, clip.right() - x);

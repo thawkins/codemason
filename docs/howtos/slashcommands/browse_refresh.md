@@ -4,10 +4,15 @@
 ## Overview
 
 `/browse_refresh` rebuilds the in-memory project-file index that the `@`
-file picker uses for autocomplete suggestions. Use it when files have been
+file picker searches with when you type a query. Use it when files have been
 created, renamed, or deleted outside codemason and the picker is showing a stale
 list. The cache is also refreshed automatically in the background, so this
 command is only needed for an immediate refresh.
+
+The `@` picker itself lists the folder being browsed straight from disk, so a
+bare `@` shows the project root and a folder's own contents are always current.
+The index this command rebuilds is what a typed query searches, which is how a
+file several folders down is found without opening each folder.
 
 ## Syntax
 

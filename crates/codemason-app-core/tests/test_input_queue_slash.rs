@@ -133,6 +133,11 @@ async fn test_slash_command_enqueue_clears_slash_menu() {
     app.update_slash_menu();
     app.session.input = "/status".to_string();
     app.session.input_cursor = app.input_len_chars();
+    // Typing refreshes the menu on every keystroke, which moves the highlight
+    // onto the command being spelled out; Enter runs the highlighted command
+    // only when it is that one. Set the state up the way typing produces it,
+    // rather than leaving the highlight on an earlier filter's row.
+    app.update_slash_menu();
 
     app.handle_key_event(key(KeyCode::Enter)).await;
 

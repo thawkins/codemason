@@ -1616,6 +1616,13 @@ pub struct FileMenuEntry {
     pub is_dir: bool,
 }
 
+/// The `@` picker row that leaves the folder it is browsing and searches the
+/// whole project tree again.
+///
+/// It is offered only inside a folder: the browser's root is the project
+/// itself, where a typed query already searches every folder.
+pub const BACK_TO_FUZZY: &str = "<back to fuzzy>";
+
 /// State of the `@` file reference autocomplete menu.
 #[derive(Debug, Clone)]
 pub struct FileMenuState {
@@ -1628,7 +1635,9 @@ pub struct FileMenuState {
     /// The query text typed after `@` (e.g. `"main"` for `@main`).
     pub query: String,
     /// If set, the menu is currently showing the contents of this directory
-    /// (relative to the project root). `None` means fuzzy/global mode.
+    /// (relative to the project root). `None` means fuzzy/global mode, which
+    /// is also what the root of the browser is: a query typed there searches
+    /// the whole tree rather than filtering one folder.
     pub current_dir: Option<std::path::PathBuf>,
 }
 

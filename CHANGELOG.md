@@ -4,6 +4,44 @@
 
 ### Added
 
+- Added: typing `@` in the prompt now opens the file browser on that
+  keystroke, before the next character is typed - it used to wait for a letter
+  after the `@` and offer nothing until then. `App::mention_spans` records a
+  bare `@` as a mention with an empty token, so `App::update_file_menu`
+  populates the picker at once. The browser is rooted at the project
+  (`App::cwd_path`) and lists that one folder level, taken from disk: folders
+  (with a trailing `/`), files, and inside a folder its `../` and a
+  `<back to fuzzy>` row (`app::BACK_TO_FUZZY`, now a shared constant rather
+  than a literal in three places) that returns to searching the whole tree.
+  `Enter` or `Tab` opens the highlighted folder and shows its contents; a file
+  row is written into the prompt as `@path`. The browser's root is the project
+  rather than a folder inside it (`populate_directory_menu` stores
+  `current_dir: None` there), so a query typed at the top still fuzzy-matches
+  the project index and a file several folders down is still found, while a
+  query typed inside a folder filters that folder - and clearing a query back
+  to `@` with Backspace returns to the listing rather than closing the picker.
+  A `@` preceded by a letter stays an email address and opens nothing.
+  In the GUI the browser is a Material menu surface of roomy list options
+  (`material::list::dense_icon_option`, new, which draws the same row with a
+  leading icon), each row leading with a folder, file or search icon; the icon
+  is decorative, so the path stays the row's whole accessible name. It is now
+  at most half the prompt's width (`MENTION_WIDTH_FACTOR` is `0.5`, replacing
+  twice the width with a 280-point floor), so it never covers more than half
+  the field it belongs to, and it still scrolls to keep the highlighted row in
+  view.
+  An empty listing still opens the browser, so an empty project - or one
+  holding only hidden entries - draws the picker's empty state instead of
+  appearing not to open, and `Ctrl+\` (which only acts while the picker is
+  open) can reveal what it is not showing; only a folder that no longer exists
+  closes it. The rows are virtualised with `ScrollArea::show_rows`, so a folder
+  of thousands of entries lays out only the rows in view rather than a widget
+  and an accessibility node for each, and the highlighted row is brought into
+  view by an exact `vertical_scroll_offset` whenever the highlight moves **or
+  the listing under it changes** (a filter, an opened folder, a reopened
+  popup), tracked by `CompletionMarker` (a hash of the row identities plus the
+  index, cleared when the popup closes) - the old marker compared only the
+  index, so scrolling one listing with the wheel could leave the next one's
+  highlighted first row off screen.
 - Added: **Cleanup**, a new entry at the end of the GUI's **Agent** ribbon
   tab (its own **Maintenance** group, `MenuAction::Cleanup`). It opens a Material
   dialog listing what codemason has left on disk that no live work is using,
@@ -277,8 +315,31 @@
   `SPEC.md`, `docs/plans/SESSIONMENU.md` (FR-19), `QUICKSTART.md` and
   `GUI-QUICKSTART.md` say the same thing.
 
+### Fixed
+
+- Fixed: an `@` file-browser row found by fuzzy search is spelled with `/` on
+  every OS. The project index keeps native separators, because the resolver
+  joins its entries onto the working directory, so on Windows a root-level
+  query listed `deep\nested\buried.rs` while the browser's own folder rows read
+  `deep/nested/...` - and choosing the file wrote the backslashes into the
+  prompt, where `@deep\nested\buried.rs` is not a path the parser recognises as
+  one. The fuzzy branch of `App::update_file_menu` now formats its rows through
+  `app::models::slash_path`, the same helper the folder listing uses, so a row
+  and the mention it writes read identically everywhere. `test_mentions`'
+  `test_typing_after_a_bare_at_searches_the_whole_tree` also accepts the row and
+  asserts the mention written back, which is what catches this on Windows.
+
 ### Changed
 
+- Changed: `Enter` in the `/` command menu acts on the **highlighted** row, not
+  on the typed text. It completes that command into the prompt as
+  `/<trigger> ` and runs the typed text only when the highlight is the command
+  the text spells out. Typing `/clear` and moving the selection to `/memory`
+  (its description also contains "clear") now completes `/memory ` instead of
+  running `/clear` and wiping the session history; a half-typed `/he` still
+  never runs whatever happened to be highlighted. Both behaviours follow from
+  the one rule, and typing a space closes the menu, so an Enter after arguments
+  still submits them.
 - Changed: **documentation pass** (uncommitted, at `1.0.187`). No code, crate or
   public API changes: every one of the last ten commits
   (`abf12ed0`, `eea2f951`, `94bb471e`, `d199dfbd`, `adb6a9d6`, `d6db4c0b`,
