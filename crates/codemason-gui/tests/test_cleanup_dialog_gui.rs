@@ -28,6 +28,25 @@ fn rig() -> (tokio::runtime::Runtime, Harness<'static, Shell>) {
         let _enter = runtime.enter();
         support::make_app()
     };
+    // Pin the launch directory to an empty folder: it otherwise is the
+    // process cwd, from which the scan would list the real
+    // `.codemason/teams` of a developer's checkout.
+    let launch = scratch().join("launch");
+    // Its own (empty) `.codemason` ends the upward search for a project-local
+    // teams root here, instead of in whatever checkout encloses `target/`.
+    std::fs::create_dir_all(launch.join(".codemason")).expect("launch dir");
+    // Its own repository, so the session directory's project (resolved
+    // through git) is this folder, not the checkout `target/` sits in.
+    let init = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&launch)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .status()
+        .expect("run git");
+    assert!(init.success(), "git init failed");
+    app.cwd_path = launch.clone();
+    app.session.directory = launch;
     app.themes = ThemeCatalog::builtin();
     app.theme = ThemeSelection::Named("document-light".to_string());
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
