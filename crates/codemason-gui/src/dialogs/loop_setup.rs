@@ -277,7 +277,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                "Tab next field - Up/Down navigate - Enter start - Esc cancel",
+                "Tab next field  Up/Down navigate  Enter start  Esc cancel",
             );
         },
     );

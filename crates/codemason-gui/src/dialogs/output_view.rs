@@ -55,7 +55,7 @@ const FOOTER_HEIGHT: f32 =
 pub const NO_OUTPUT: &str = "No output yet for this target";
 
 /// The overlay's key legend.
-pub const FOOTER_HINT: &str = "PgUp/PgDn scroll * Ctrl+PgUp/PgDn jump * Esc close";
+pub const FOOTER_HINT: &str = "PgUp/PgDn scroll  Ctrl+PgUp/PgDn jump  Esc close";
 
 /// What the overlay keeps between frames.
 #[derive(Debug, Default)]

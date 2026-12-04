@@ -80,10 +80,6 @@ pub const SAVE: &str = "Save";
 /// The notice dialog's only button (Enter).
 pub const NOTICE_OK: &str = "OK";
 
-/// The `/db prune` dialog's No button, shared by every two-option
-/// confirmation whose default answer leaves everything unchanged.
-pub const NO: &str = "No";
-
 /// The `/db prune` dialog's confirming button: it deletes messages.
 pub const PRUNE_DELETE: &str = "Delete";
 
@@ -345,8 +341,8 @@ pub fn show_db_prune(ctx: &egui::Context, app: &mut App) -> bool {
                 ui,
                 &palette,
                 &format!(
-                    "Left/Right move * Enter on {PRUNE_DELETE} deletes * Enter on {NO} cancels \
-                     * Esc cancels"
+                    "Left/Right move  Enter on {PRUNE_DELETE} deletes  Enter on {CANCEL} changes nothing  \
+                     Esc cancels"
                 ),
             );
         },
@@ -431,8 +427,8 @@ pub fn show_quit(ctx: &egui::Context, app: &mut App) -> bool {
                 ui,
                 &palette,
                 &format!(
-                    "Left/Right move * Enter on {QUIT_ACTION} quits * Enter on {QUIT_CANCEL} \
-                     cancels * Esc cancels"
+                    "Left/Right move  Enter on {QUIT_ACTION} quits  Enter on {QUIT_CANCEL} \
+                     cancels  Esc cancels"
                 ),
             );
         },
@@ -477,8 +473,8 @@ pub fn show_compact_prune(ctx: &egui::Context, app: &mut App) -> bool {
                 ui,
                 &palette,
                 &format!(
-                    "Left/Right move * Enter on {COMPACT_DELETE} deletes * Enter on {NO} \
-                     cancels * Esc cancels"
+                    "Left/Right move  Enter on {COMPACT_DELETE} deletes  Enter on {CANCEL} \
+                     changes nothing  Esc cancels"
                 ),
             );
         },
@@ -514,7 +510,7 @@ pub fn row_action_title(app: &App) -> Option<String> {
 /// `confirm` is the confirming button's label: the action's own verb (`Delete`,
 /// `Clear memory`, `Kill`) rather than a generic `Yes`, because the dialog's
 /// most dangerous click is the one whose label should say what it does. The
-/// cancelling button is [`NO`]; [`two_option_actions`] takes the label for a
+/// cancelling button is [`CANCEL`]; [`two_option_actions`] takes the label for a
 /// dialog that names it something else. The hint names whichever option the
 /// App's cursor is on, so the reader always knows what Enter will do.
 ///
@@ -525,7 +521,7 @@ pub fn row_action_title(app: &App) -> Option<String> {
 /// * `confirm` - the confirming button's label.
 /// * `yes_selected` - whether the App's cursor is on the confirming option.
 fn yes_no_actions(ui: &mut egui::Ui, palette: &Palette, confirm: &str, yes_selected: bool) {
-    two_option_actions(ui, palette, confirm, NO, yes_selected);
+    two_option_actions(ui, palette, confirm, CANCEL, yes_selected);
 }
 
 /// [`yes_no_actions`] with the cancelling button's label chosen by the caller:
@@ -611,8 +607,8 @@ pub fn show_memory_clear(ctx: &egui::Context, app: &mut App) -> bool {
                 ui,
                 &palette,
                 &format!(
-                    "Left/Right move * Enter on {MEMORY_CLEAR_ACTION} clears * Enter on {NO} \
-                     cancels * Esc cancels"
+                    "Left/Right move  Enter on {MEMORY_CLEAR_ACTION} clears  Enter on {CANCEL} \
+                     changes nothing  Esc cancels"
                 ),
             );
         },
@@ -657,8 +653,8 @@ pub fn show_queue_clear(ctx: &egui::Context, app: &mut App) -> bool {
                 ui,
                 &palette,
                 &format!(
-                    "Left/Right move * Enter on {QUEUE_CLEAR_ACTION} clears * Enter on {NO} \
-                     cancels * Esc cancels"
+                    "Left/Right move  Enter on {QUEUE_CLEAR_ACTION} clears  Enter on {CANCEL} \
+                     changes nothing  Esc cancels"
                 ),
             );
         },

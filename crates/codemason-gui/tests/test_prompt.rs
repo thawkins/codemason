@@ -650,7 +650,7 @@ fn test_queue_menu_rows_are_material_items_with_the_cursor_selected() {
         "only the cursor's row is the menu's current row"
     );
     // The hint is Material small type rather than the plain weak line.
-    menu.get_by_label("^/v move * Enter select * Esc close");
+    menu.get_by_label("^/v move  Enter select  Esc close");
 
     // An empty queue leaves `Next` disabled, so a stray Enter cannot act on
     // it, and the row is disabled in the menu too.

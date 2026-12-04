@@ -97,10 +97,10 @@ pub const CANCEL: &str = "Cancel";
 pub const KIND_OPTIONS: [&str; 2] = ["Codex", "Claude"];
 
 /// The search field's tooltip.
-pub const SEARCH_TOOLTIP: &str = "Type to search - Esc clears, then closes";
+pub const SEARCH_TOOLTIP: &str = "Type to search  Esc clears, then closes";
 
 /// The panes' tooltip.
-pub const PANES_TOOLTIP: &str = "Tab switches pane - Up/Down move - Enter installs";
+pub const PANES_TOOLTIP: &str = "Tab switches pane  Up/Down move  Enter installs";
 
 /// What a click in the dialog asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

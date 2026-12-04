@@ -162,7 +162,7 @@ pub fn show_mcp_discover(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                "Up/Down navigate * Space enable/disable * Esc close",
+                "Up/Down navigate  Space enable/disable  Esc close",
             );
         },
     );
@@ -245,7 +245,7 @@ pub fn show_plugins_list(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                "Up/Down navigate * Space enable/disable * Esc close",
+                "Up/Down navigate  Space enable/disable  Esc close",
             );
         },
     );
@@ -331,7 +331,7 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
                 ],
             );
             ui.add_space(space::MD);
-            material_hint(ui, &palette, "Up/Down move * Enter switch * Esc close");
+            material_hint(ui, &palette, "Up/Down move  Enter switch  Esc close");
         },
     );
     if let Some((i, _)) = clicked

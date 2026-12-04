@@ -326,7 +326,8 @@ Total: about 12 to 16 working days. Phases 1 and 2 can run in parallel; 4 and
 - Consistency pass: confirmations fill the button `Enter` picks; dialog
   errors go through `material::dialog::dialog_error`; the key hint sits under
   the action row; the store rails use drawer section headers; session rows
-  use the drawer's `secondary_container` pill. Gaps still open: the theme
-  editor's hex field is a plain `TextEdit` (no dense outlined field in
-  `material`), and the status bar's busy spinner draws its own arc rather
-  than `material::feedback::circular_progress`.
+  use the drawer's `secondary_container` pill. Follow-up: one hint
+  separator (two spaces), `Cancel` as every confirmation's dismissing
+  button, `material::text_field::outlined_dense_field` for the theme
+  editor's hex fields, and `material::feedback::circular_progress_sized`
+  for the busy spinner.

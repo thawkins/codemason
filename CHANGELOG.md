@@ -53,6 +53,19 @@
   - The sessions sidebar's open or cursor row uses the navigation drawer's
     active indicator (a `secondary_container` pill) instead of a 6-point
     accent-mix rectangle off the radius scale.
+  - Key hints use one separator, two spaces (`Up/Down move  Enter select
+    Esc close`); twelve used ` * ` and three ` - `.
+  - The dismissing button of every two-option confirmation reads `Cancel`
+    (it read `No` in the prune, memory, queue and row-action dialogs), and
+    their hints say `Enter on Cancel changes nothing`.
+  - The theme editor's hex fields are a new compact Material field,
+    `material::text_field::outlined_dense_field` (20 points, monospace,
+    outlined in `error` while the text is not a colour), instead of a plain
+    `TextEdit`.
+  - The status bar's and transcript's busy spinner is
+    `material::feedback::circular_progress_sized` (the `primary` role, M3
+    stroke proportion) instead of its own arc in the accent colour; a spinner
+    smaller than 24 points keeps asking for a frame every 60 ms.
 
 ### Fixed
 

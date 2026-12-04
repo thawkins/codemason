@@ -109,7 +109,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                             .default_open(true)
                             .show(ui, |ui| {
                                 for (key, colour) in group {
-                                    if let Some(value) = colour_row(ui, key, *colour) {
+                                    if let Some(value) = colour_row(ui, &palette, key, *colour) {
                                         edits.push((key.clone(), value));
                                     }
                                 }
@@ -155,7 +155,8 @@ fn group_of(key: &str) -> &str {
 }
 
 /// Draw one colour row: the key, a swatch with egui's colour picker and a
-/// hex field.
+/// dense Material hex field, outlined in `error` while its text is not a
+/// colour.
 ///
 /// The hex field keeps what is being typed in egui's memory while it has the
 /// keyboard, so a half-typed value is not replaced by the theme's colour on
@@ -164,7 +165,12 @@ fn group_of(key: &str) -> &str {
 /// # Returns
 ///
 /// The new colour when the swatch or a valid hex value changed it.
-fn colour_row(ui: &mut egui::Ui, key: &str, colour: Rgb) -> Option<Rgb> {
+fn colour_row(
+    ui: &mut egui::Ui,
+    palette: &crate::palette::Palette,
+    key: &str,
+    colour: Rgb,
+) -> Option<Rgb> {
     let mut changed = None;
     ui.horizontal(|ui| {
         let mut srgb = [colour.0, colour.1, colour.2];
@@ -176,13 +182,16 @@ fn colour_row(ui: &mut egui::Ui, key: &str, colour: Rgb) -> Option<Rgb> {
             .data(|d| d.get_temp::<String>(buffer_id))
             .unwrap_or_else(|| colour.to_hex());
         let label = hex_label(key);
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut text)
-                .desired_width(HEX_WIDTH)
-                .font(egui::TextStyle::Monospace),
+        let invalid = Rgb::from_hex(text.trim()).is_none();
+        let response = crate::material::text_field::outlined_dense_field(
+            ui,
+            palette,
+            buffer_id.with("editor"),
+            &label,
+            &mut text,
+            HEX_WIDTH,
+            invalid,
         );
-        ui.ctx()
-            .accesskit_node_builder(response.id, |node| node.set_label(label.as_str()));
         if response.changed()
             && let Some(value) = Rgb::from_hex(text.trim())
         {

@@ -210,7 +210,7 @@ pub fn show_history(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                "Up/Down navigate * Enter select * c copy * Esc close",
+                "Up/Down navigate  Enter select  c copy  Esc close",
             );
         },
     );
@@ -291,7 +291,7 @@ pub fn show_theme(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                "Up/Down preview * Enter apply * e edit * Esc cancel",
+                "Up/Down preview  Enter apply  e edit  Esc cancel",
             );
         },
     );
@@ -405,7 +405,7 @@ pub fn show_config_saves(ctx: &egui::Context, app: &mut App) -> bool {
                 ],
             );
             ui.add_space(space::MD);
-            material_hint(ui, &palette, "Up/Down navigate * Enter restore * Esc close");
+            material_hint(ui, &palette, "Up/Down navigate  Enter restore  Esc close");
         },
     );
     if let Some((i, choose)) = clicked

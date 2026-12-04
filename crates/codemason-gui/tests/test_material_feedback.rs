@@ -10,7 +10,8 @@ use codemason_app_core::agent_rows::{RowTip, TipField, TipTone};
 use codemason_gui::material::elevation_shadow;
 use codemason_gui::material::feedback::{
     CIRCULAR_SIZE, STACKED_TRACK_HEIGHT, SWATCH_SIZE, TRACK_HEIGHT, card_tooltip,
-    circular_progress, linear_progress, slider, snackbar, stacked_progress, swatch,
+    circular_progress, circular_progress_sized, linear_progress, slider, snackbar,
+    stacked_progress, swatch,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -81,6 +82,23 @@ fn test_material_feedback_circular_progress_asks_for_the_next_frame_rather_than_
     harness.run();
     let delay = harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
     assert_eq!(delay, std::time::Duration::from_millis(33));
+}
+
+#[test]
+fn test_material_feedback_small_circular_progress_keeps_its_size_and_slower_frame() {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(120.0, 120.0))
+        .build_ui(move |ui| {
+            let response = circular_progress_sized(ui, &palette, 14.0, "Working");
+            assert!((response.rect.width() - 14.0).abs() < 0.5);
+            assert!((response.rect.height() - 14.0).abs() < 0.5);
+        });
+    harness.run();
+    harness.get_by_role_and_label(Role::ProgressIndicator, "Working");
+    // A text-height spinner wakes the window every 60 ms, not every 33 ms.
+    let delay = harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert_eq!(delay, std::time::Duration::from_millis(60));
 }
 
 #[test]

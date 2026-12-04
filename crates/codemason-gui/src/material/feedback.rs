@@ -84,6 +84,14 @@ const CIRCULAR_SEGMENTS: usize = 32;
 /// 60 ms).
 const CIRCULAR_FRAME: Duration = Duration::from_millis(33);
 
+/// How often an indicator smaller than [`CIRCULAR_SIZE`] (a text-height
+/// spinner, such as the status bar's) asks for its next frame: at that size
+/// 60 ms still reads as smooth, and it wakes an idle window half as often.
+const SMALL_CIRCULAR_FRAME: Duration = Duration::from_millis(60);
+
+/// Thinnest stroke a small circular indicator is drawn with, in points.
+const MIN_CIRCULAR_STROKE: f32 = 2.0;
+
 /// Height of a stacked progress indicator, in points: taller than
 /// [`TRACK_HEIGHT`] so narrow segments stay visible.
 pub const STACKED_TRACK_HEIGHT: f32 = 6.0;
@@ -268,12 +276,37 @@ pub fn linear_progress(ui: &mut egui::Ui, palette: &Palette, progress: Option<f3
 ///
 /// The indicator's response.
 pub fn circular_progress(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(CIRCULAR_SIZE), Sense::hover());
+    circular_progress_sized(ui, palette, CIRCULAR_SIZE, label)
+}
+
+/// [`circular_progress`] at `size` points across, for an indicator that sits
+/// in a line of text. The stroke keeps M3's proportion to the diameter (never
+/// thinner than 2 points), and an indicator smaller than [`CIRCULAR_SIZE`]
+/// asks for a frame every 60 ms instead of every 33 ms.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the indicator takes a `size` square.
+/// * `palette` - the colours.
+/// * `size` - the indicator's diameter, in points.
+/// * `label` - the accessible name, e.g. `Working`.
+///
+/// # Returns
+///
+/// The indicator's response.
+pub fn circular_progress_sized(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    size: f32,
+    label: &str,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, label));
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let radius = (CIRCULAR_SIZE - CIRCULAR_STROKE) / 2.0;
+    let stroke = (size / CIRCULAR_SIZE * CIRCULAR_STROKE).max(MIN_CIRCULAR_STROKE);
+    let radius = (size - stroke) / 2.0;
     let centre = rect.center();
     // Turning clockwise from twelve o'clock: the angle grows with time and
     // wraps once per period, so the arc's start is wherever it was a period
@@ -290,9 +323,14 @@ pub fn circular_progress(ui: &mut egui::Ui, palette: &Palette, label: &str) -> R
         .collect();
     ui.painter().add(egui::Shape::line(
         points,
-        egui::Stroke::new(CIRCULAR_STROKE, rgb(palette.m3.primary)),
+        egui::Stroke::new(stroke, rgb(palette.m3.primary)),
     ));
-    ui.ctx().request_repaint_after(CIRCULAR_FRAME);
+    let frame = if size < CIRCULAR_SIZE {
+        SMALL_CIRCULAR_FRAME
+    } else {
+        CIRCULAR_FRAME
+    };
+    ui.ctx().request_repaint_after(frame);
     response
 }
 

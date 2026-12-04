@@ -6,7 +6,8 @@
 mod support_material;
 
 use codemason_gui::material::text_field::{
-    HEIGHT, ValuePress, label_floats, outlined_editable_value, outlined_text_field, outlined_value,
+    DENSE_HEIGHT, HEIGHT, ValuePress, label_floats, outlined_dense_field, outlined_editable_value,
+    outlined_text_field, outlined_value,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -478,4 +479,69 @@ fn test_material_text_field_bound_editor_takes_the_bindings_caret_back() {
         "y",
         "the reopened selection replaced the title instead of appending to it"
     );
+}
+
+/// Whether a stroked rect in the `error` colour was drawn this frame.
+fn error_outline_drawn(
+    output: &egui::FullOutput,
+    palette: &codemason_gui::palette::Palette,
+) -> bool {
+    let error = codemason_gui::palette::rgb(palette.m3.error);
+    output.shapes.iter().any(
+        |clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == error),
+    )
+}
+
+#[test]
+fn test_material_text_field_dense_field_is_compact_and_edits() {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(300.0, 120.0))
+        .build_ui_state(
+            move |ui, text: &mut String| {
+                let top = ui.cursor().top();
+                outlined_dense_field(
+                    ui,
+                    &palette,
+                    egui::Id::unique("hex"),
+                    "Hex",
+                    text,
+                    80.0,
+                    false,
+                );
+                let height = ui.cursor().top() - top - ui.spacing().item_spacing.y;
+                assert!((height - DENSE_HEIGHT).abs() < 0.5, "height {height}");
+            },
+            String::new(),
+        );
+    harness.run();
+    harness.get_by_label("Hex").click();
+    harness.run();
+    harness.get_by_label("Hex").type_text("#112233");
+    harness.run();
+    assert_eq!(harness.state(), "#112233");
+    assert!(!error_outline_drawn(harness.output(), &palette));
+}
+
+#[test]
+fn test_material_text_field_dense_field_outlines_an_error_in_the_error_role() {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(300.0, 120.0))
+        .build_ui_state(
+            move |ui, text: &mut String| {
+                outlined_dense_field(
+                    ui,
+                    &palette,
+                    egui::Id::unique("hex"),
+                    "Hex",
+                    text,
+                    80.0,
+                    true,
+                );
+            },
+            "zz".to_string(),
+        );
+    harness.run();
+    assert!(error_outline_drawn(harness.output(), &palette));
 }
