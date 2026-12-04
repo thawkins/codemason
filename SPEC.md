@@ -861,12 +861,23 @@ replayed:
   list, so a block that exists only in the persisted record would arrive one turn
   too late.
 - **Omitting.** `echo_reasoning` is declared per family (`true` for Anthropic
-  Messages, `false` for the other five). The encoder writes
-  `{"type":"thinking","thinking":<text>}` plus `signature` - and writes no
-  `signature` key at all for a block recorded without one, rather than a `null` -
-  only where the profile declares it. Every other family omits the part, and that
-  omission is a declared term of the contract rather than the silent drop it was
-  before.
+  Messages and native Ollama, `false` for the other four). For Anthropic the
+  encoder writes `{"type":"thinking","thinking":<text>}` plus `signature` - and
+  writes no `signature` key at all for a block recorded without one, rather than
+  a `null`. Native Ollama has no signature slot: the reasoning text goes on the
+  assistant message's own `thinking` field. Without it a thinking model (seen
+  with `deepseek-v4.1-flash` on Ollama Cloud) read back a turn in which no step
+  had thought, drifted to acting without thinking, and then to ending turns on
+  a progress note. Every other family omits the part, and that omission is a
+  declared term of the contract rather than the silent drop it was before.
+- **One assistant turn per step.** A step's text and its tool calls are one
+  assistant turn on the wire: native Ollama writes `content` beside
+  `tool_calls` in one message, and OpenAI chat keeps the text as `content`
+  beside `tool_calls` instead of dropping it. Native Ollama used to write a
+  text-only assistant message followed by a call-only one, so every narrated
+  step in the history showed the model a turn ending on "Now the tests:", and
+  the model copied it: the root cause of the stalls `session::stall_guard`
+  nudges.
 
 Neither history converter consults `echo_reasoning`: the omission is a property
 of the wire contract, so deciding it anywhere but the encoder would re-implement

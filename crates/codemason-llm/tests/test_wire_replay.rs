@@ -999,15 +999,18 @@ async fn test_ollama_native_replay_round_trips_through_the_encoder() {
         ]),
     };
     let encoded = encode_message(OLLAMA_NATIVE, &call, &MessageContext::default());
+    // Both reach the wire in ONE assistant turn: split into a text-only turn
+    // and a call-only turn, the history taught the model to end its turn on a
+    // progress note (see `ollama_native_message`).
     assert_eq!(
         encoded.len(),
-        2,
-        "the text and the call each reach the wire: {encoded:?}"
+        1,
+        "the text and the call reach the wire as one turn: {encoded:?}"
     );
     assert_eq!(encoded[0]["content"], "Reading it now.");
-    assert_eq!(encoded[1]["tool_calls"][0]["function"]["name"], "Read");
+    assert_eq!(encoded[0]["tool_calls"][0]["function"]["name"], "Read");
     assert_eq!(
-        encoded[1]["tool_calls"][0]["function"]["arguments"],
+        encoded[0]["tool_calls"][0]["function"]["arguments"],
         json!({"path": "notes.txt"}),
         "this family carries the arguments as an object"
     );
