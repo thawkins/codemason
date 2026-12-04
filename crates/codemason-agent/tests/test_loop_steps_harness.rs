@@ -712,6 +712,88 @@ async fn test_repeated_stalls_without_work_stop_and_say_why() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn test_per_turn_ceiling_stops_alternating_work_and_stalls() -> Result<()> {
+    // The per-turn ceiling bounds the shape the streak bound cannot stop: a
+    // model that does one tool step and then stalls, over and over. Real work
+    // resets the streak every time, so only the whole-turn count can end it.
+    // Eight nudges are allowed; the ninth stall is refused, says why, and makes
+    // no further request - without the ceiling that stall would be nudged and
+    // the turn would carry on indefinitely.
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let mut rx = event_bus.subscribe();
+    let ceiling = codemason_agent::session::stall_guard::MAX_STALL_NUDGES_PER_TURN;
+    let mut replies = Vec::new();
+    for step in 0..=ceiling {
+        // A distinct argument per call, so the repeat guard stays out of this.
+        replies.push(ScriptedReply::ToolCall {
+            name: "think",
+            args: format!(r#"{{"thought": "step {step}"}}"#),
+        });
+        replies.push(ScriptedReply::TextOnly("Now the next check."));
+    }
+    let (processor, working_dir, captured, _dir) = make_processor(event_bus.clone(), replies)?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("run should end without an error");
+
+    let requests = captured.lock().expect("captured lock").clone();
+    assert_eq!(
+        requests.len(),
+        2 * ceiling as usize + 2,
+        "one request per tool step and per stall, through the refused stall"
+    );
+    // Every nudge stays in the history, so the last request (the refused
+    // stall's) carries one user message per nudge actually fed.
+    let nudge = codemason_agent::session::stall_guard::STALL_NUDGE;
+    let nudged = requests
+        .last()
+        .expect("at least one request")
+        .messages
+        .iter()
+        .filter(|m| {
+            m.role == "user"
+                && matches!(&m.content, codemason_agent::llm::ChatContent::Text(t) if t.starts_with(nudge))
+        })
+        .count();
+    assert_eq!(
+        nudged, ceiling as usize,
+        "the ceiling must allow exactly {ceiling} nudges in one turn"
+    );
+    let seen = collect_events(&mut rx);
+    let refusal = seen
+        .notices
+        .iter()
+        .find(|m| m.starts_with("Stall not auto-continued:"))
+        .unwrap_or_else(|| {
+            panic!(
+                "the stall past the ceiling must be refused with a notice: {:?}",
+                seen.notices
+            )
+        });
+    assert!(
+        refusal.contains(&format!("{ceiling} in this turn")),
+        "the refusal must name the per-turn count: {refusal}"
+    );
+    assert!(
+        refusal.contains("0 consecutive nudge(s)"),
+        "real work reset the streak, so the refusal is about the ceiling: {refusal}"
+    );
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // provider-error path
 // ---------------------------------------------------------------------------
