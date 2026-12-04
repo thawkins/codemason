@@ -2,6 +2,13 @@
 
 **Version:** 1.0.187
 
+> **Deep-refactor car B (unreleased).** No crate or public API is added or
+> removed. Two panics on non-ASCII input are fixed: an NBSP-indented
+> `old_string` in the edit cascade (`replace::indent_shift`) and a lone-quote
+> `@"` include line in an instruction file (`parse_include_directive`). One new
+> test file (`test_replace_non_ascii_indent.rs`) and one new test in
+> `test_instruction_includes.rs` lock them.
+
 > **The root cause of the Ollama Cloud stalls (unreleased).** No crate, file or
 > public API is added or removed. `2f623695` changes the wire encoders in
 > `codemason-llm` only: native Ollama sends a step's text and tool calls as one

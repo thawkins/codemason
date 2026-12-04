@@ -601,6 +601,15 @@ fn indent_shift(block: &[&str], needle: &str, new_lines: &[&str], new_str: &str)
         let n_ws = leading_ws(nl);
         let c_ws = leading_ws(cl.strip_suffix('\n').unwrap_or(cl));
         let common = n_ws.len().min(c_ws.len());
+        // `common` is a byte count taken from the shorter prefix, so a cut in
+        // the other one can land inside a multi-byte space (an NBSP against
+        // ASCII spaces). Such prefixes cannot share a suffix anyway, so that is
+        // not a uniform shift either (audit AG3-02).
+        if !n_ws.is_char_boundary(n_ws.len() - common)
+            || !c_ws.is_char_boundary(c_ws.len() - common)
+        {
+            return None;
+        }
         // The shared part of the indentation must be identical characters,
         // otherwise this is a tab/space mismatch, not a shift.
         if n_ws[n_ws.len() - common..] != c_ws[c_ws.len() - common..] {

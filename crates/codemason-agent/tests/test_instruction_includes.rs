@@ -231,3 +231,27 @@ fn test_relative_path_resolves_from_included_file_dir() {
         "relative include from sub-dir: {content}"
     );
 }
+
+/// A line that is `@` and a lone quote is an empty quoted path: it stays
+/// literal, like `@""`, and the rest of the file still loads (deep-refactor
+/// audit 2026-12-05, AG3-03). It used to slice `[1..0]` and panic, which the
+/// agent loop swallowed, dropping every project instruction from the prompt.
+#[test]
+fn test_lone_quote_include_stays_literal() {
+    for line in ["@\"", "@'"] {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("AGENTS.md"),
+            format!("before\n{line}\nafter\n"),
+        )
+        .unwrap();
+
+        let content = load(dir.path());
+        assert!(content.contains("before"), "{line}: {content}");
+        assert!(
+            content.contains(line),
+            "{line} is kept literally: {content}"
+        );
+        assert!(content.contains("after"), "{line}: {content}");
+    }
+}
