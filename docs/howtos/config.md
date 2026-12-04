@@ -1000,7 +1000,7 @@ Context-window compaction configuration (OpenCode-derived summarisation).
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
 | `auto` | `bool` | `true` | Whether automatic pre-send compaction is enabled. When `false`, only provider context-overflow errors trigger emergency compaction. |
-| `threshold` | `Option<f64>` | `Some(0.7)` | Fraction of context window at which to trigger compaction (0.0-1.0). `None` falls back to buffer-based trigger. Clamped to minimum 0.7 so routine prompts under 70% never trigger compaction. |
+| `threshold` | `Option<f64>` | `Some(0.7)` | Fraction of context window at which to trigger compaction (0.0-1.0). `None` falls back to buffer-based trigger. Used exactly as written, so `0.5` means 50 %; the 70 % floor applies only to the buffer-based fallback. |
 | `buffer` | `f64` | `0.10` | Token buffer as a fraction of context window. When `threshold` is `None`, triggers when tokens exceed `context_window - max(output_tokens, context_window * buffer)`. |
 | `keep` | `KeepConfig` | `{ tokens: Some(0.20) }` | Recent turns kept verbatim after compaction. |
 | `model` | `Option<CompactionModelRef>` | `None` | Optional fast/cheap model override (`provider_id` + `model_id`) for the `/compact` summarisation call. The session's primary model is used when unset, and the pre-send auto-compaction path always uses the session's primary model (an `AgentNotice` is published when an override is configured). |
@@ -1011,6 +1011,11 @@ Context-window compaction configuration (OpenCode-derived summarisation).
 of context window preserved as the verbatim tail.
 
 Runtime behaviour:
+- The trigger compares the provider-reported `input_tokens` of the last request
+  (the figure the status bar and Context panel show) plus any growth measured
+  since it. The local estimator - which charges every tool definition - is used
+  only before any provider count exists, so a session whose usage sits below the
+  threshold is never summarised.
 - The summarisation prompt is capped adaptively at
   `min(60,000 chars, context_window * 4 / 2)` so small local models get a
   proportionally smaller prompt.

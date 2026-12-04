@@ -94,6 +94,37 @@
 
 ### Fixed
 
+- Fixed: automatic context compaction ran at the start of a turn regardless of
+  how much of the window was actually in use, so a session summarised itself
+  while the usage the status bar showed was far below `compaction.threshold`.
+  Three defects fed the trigger. (1) **The local estimator replaced the
+  provider's count.** `anchored_request_tokens` returned
+  `max(reported, local_estimate)` whenever the turn had no anchor, and the
+  anchor was only ever set inside a turn - `TurnState` starts with `None` - so
+  the first pre-send check of every turn compared the estimate alone. That
+  estimate charges the whole tool catalog (measured: 39 436 tokens for the
+  default registry) plus the system prompt (7 496), so a window that was barely
+  used still crossed the line. The reported count is now authoritative: growth
+  since the anchored request is added to it, and the estimate decides only
+  before any provider count exists. The anchor is persisted beside the count
+  (`SessionState::set_reported_input_tokens`) so the next turn measures growth
+  against the request the count describes instead of starting from nothing, and
+  `build_turn_chat_messages` returns it. (2) **`threshold` was silently
+  overridden.** `compaction_threshold` raised an explicitly configured
+  percentage to the 70 % floor, so `"threshold": 0.5` behaved as 0.7. The floor
+  now applies only to the buffer-based fallback used when `threshold` is null;
+  an explicit value is honoured exactly. (3) **The GUI ignored
+  `compaction.auto`.** `App::should_auto_compact_before_send` never read the
+  flag, so `"auto": false` still deferred a send behind a compaction; it now
+  returns false when auto is off. Tests:
+  `test_reported_usage_below_threshold_never_compacts`,
+  `test_explicit_threshold_is_not_raised_to_the_floor`,
+  `test_anchored_request_tokens_without_anchor_prefers_reported` (estimator),
+  `test_pre_send_compaction_skipped_when_reported_usage_is_low` (agent loop -
+  fails without the fix, sending a summarisation request where only the
+  conversation request belongs), `test_session_state_persists_the_reported_anchor_estimate`
+  (session cache), and `auto_compact_not_triggered_below_the_threshold` /
+  `auto_compact_respects_the_auto_flag` (GUI).
 - Fixed: an Auto-fix wake-up that needed no action no longer leaves the session
   **watching the pull/merge request for changes**. The wake-up prompt ended with
   the guard rails only, so a session woken for a CI failure or a review comment

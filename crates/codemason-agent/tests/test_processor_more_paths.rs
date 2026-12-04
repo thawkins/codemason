@@ -971,6 +971,83 @@ async fn test_pre_send_compaction_with_model_override() -> Result<()> {
     Ok(())
 }
 
+/// Regression: a session whose provider-reported context usage is far below the
+/// configured threshold must send its next prompt without compacting.
+///
+/// The pre-send check used to compare its own local estimate against the
+/// threshold whenever the turn had no anchor - and that estimate charges every
+/// tool definition (~39k tokens for the default registry), so a window that was
+/// barely used still crossed the line and the session summarised itself on
+/// every turn.
+#[tokio::test]
+async fn test_pre_send_compaction_skipped_when_reported_usage_is_low() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, captured, _dir) = make_plain(
+        event_bus.clone(),
+        vec![ScriptedReply::Text("plain reply".to_string())],
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    // A long history, so the local estimate is large, plus a provider count of
+    // 20 % of a 200k window. The threshold is 70 % = 140k.
+    let pad = "x".repeat(4_000);
+    for i in 0..120 {
+        let role = if i % 2 == 0 {
+            Role::User
+        } else {
+            Role::Assistant
+        };
+        let msg = Message::new(
+            &session.id,
+            role,
+            vec![MessagePart::Text {
+                text: format!("m{i} {pad}"),
+            }],
+        );
+        processor
+            .session_manager
+            .storage()
+            .create_message(&msg)
+            .expect("seed message");
+    }
+    processor
+        .session_manager
+        .session_state_cache(&session.id)
+        .lock()
+        .expect("session state lock")
+        .set_reported_input_tokens(40_000, None);
+
+    let reply = processor
+        .process_message(
+            &session.id,
+            "continue",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("turn succeeds");
+    assert_eq!(reply.text_content(), "plain reply");
+    assert_eq!(
+        captured_count(&captured),
+        1,
+        "only the conversation request is sent - no summarisation call"
+    );
+
+    let stored = processor
+        .session_manager
+        .get_messages(&session.id)
+        .expect("messages");
+    assert!(
+        !stored.iter().any(|m| m.role == Role::Compaction),
+        "20% reported usage must not persist a compaction message"
+    );
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Text-format tool-call recovery
 // ---------------------------------------------------------------------------

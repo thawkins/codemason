@@ -36,3 +36,21 @@ fn test_session_state_persists_last_reported_input_tokens() {
     state.clear();
     assert_eq!(state.last_reported_input_tokens(), 0);
 }
+
+/// The reported count and the local estimate of the request it describes are
+/// stored as a pair, so the next turn measures growth since that request
+/// instead of re-using the raw estimate (which charges every tool definition).
+#[test]
+fn test_session_state_persists_the_reported_anchor_estimate() {
+    let mut state = SessionState::new("test-session");
+    assert_eq!(state.reported_anchor_estimate(), None);
+    state.set_reported_input_tokens(40_000, Some(55_000));
+    assert_eq!(state.last_reported_input_tokens(), 40_000);
+    assert_eq!(state.reported_anchor_estimate(), Some(55_000));
+    state.clear();
+    assert_eq!(state.reported_anchor_estimate(), None);
+
+    // The count-only setter clears the anchor: it describes no known request.
+    state.set_last_reported_input_tokens(40_000);
+    assert_eq!(state.reported_anchor_estimate(), None);
+}

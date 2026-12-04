@@ -943,6 +943,9 @@ live in the user-global config. Rejected keys are logged at `warn!`.
   },
   "compaction": {
     "auto": true,
+    // Trigger above this fraction of the model's context window. Used exactly
+    // as written, so 0.5 means 50%; the 70% floor applies only to the
+    // buffer fallback (when threshold is null).
     "threshold": 0.7,
     "buffer": 0.10,
     "keep": { "tokens": 0.20 },

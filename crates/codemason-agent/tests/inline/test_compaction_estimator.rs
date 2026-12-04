@@ -310,13 +310,20 @@ fn test_anchored_request_tokens_ignores_shrink() {
     );
 }
 
-/// No anchor (turn start, after compaction): take the larger of the two, so
-/// content the provider has not seen yet is never ignored.
+/// Regression: without an anchor the provider count still decides. The local
+/// estimate charges every tool definition, so preferring it summarised sessions
+/// whose reported usage sat far below the threshold.
 #[test]
-fn test_anchored_request_tokens_without_anchor_takes_max() {
-    assert_eq!(anchored_request_tokens(50_000, None, 60_000), 60_000);
+fn test_anchored_request_tokens_without_anchor_prefers_reported() {
+    assert_eq!(
+        anchored_request_tokens(50_000, None, 60_000),
+        50_000,
+        "the provider count is authoritative even when the estimate is larger"
+    );
     assert_eq!(anchored_request_tokens(50_000, None, 10_000), 50_000);
+    // Nothing reported yet: the estimate is all there is.
     assert_eq!(anchored_request_tokens(0, Some(10_000), 12_000), 12_000);
+    assert_eq!(anchored_request_tokens(0, None, 12_000), 12_000);
 }
 
 /// Regression: a provider count just under the threshold plus a large tool
@@ -337,4 +344,43 @@ fn test_anchored_request_tokens_trips_trigger_after_tool_growth() {
         decision.should_compact,
         "growth since the report crosses 70%"
     );
+}
+
+/// Regression: a large tool catalog makes the local estimate exceed the
+/// threshold long before the provider reports that much usage. A session whose
+/// reported context usage is 20 % of the window must not compact, whatever the
+/// estimate says.
+#[test]
+fn test_reported_usage_below_threshold_never_compacts() {
+    let config = CompactionConfig::default();
+    let context_window = 200_000usize;
+    // 140k threshold (70 %); the provider reports 40k of real usage while the
+    // local estimate - which charges the whole tool catalog - claims 150k.
+    let decision = evaluate_trigger(&config, 150_000, 40_000, context_window, 0);
+    assert!(
+        !decision.should_compact,
+        "reported usage of 40k of 200k is 20%, far under the 70% threshold"
+    );
+    assert_eq!(decision.threshold, 140_000);
+    assert_eq!(decision.effective_tokens, 40_000);
+}
+
+/// An explicitly configured threshold is the user's trigger point. It is used
+/// exactly as written - `0.5` means 50 %, not silently raised to 70 %.
+#[test]
+fn test_explicit_threshold_is_not_raised_to_the_floor() {
+    let config = CompactionConfig {
+        threshold: Some(0.5),
+        ..Default::default()
+    };
+    // 40 % of the window: below the configured 50 %, so no compaction.
+    let below = evaluate_trigger(&config, 80_000, 0, 200_000, 0);
+    assert!(!below.should_compact);
+    assert_eq!(below.threshold, 100_000);
+
+    // 60 %: above the configured 50 %, so it compacts - and it would NOT have
+    // under the old 70 % floor.
+    let above = evaluate_trigger(&config, 120_000, 0, 200_000, 0);
+    assert!(above.should_compact);
+    assert_eq!(above.threshold, 100_000);
 }

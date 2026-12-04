@@ -551,10 +551,20 @@ pub struct SessionState {
     cached_serialised: Option<Vec<u8>>,
     /// Provider-reported input token count from the most recent LLM request.
     ///
-    /// Persisted across turns so the start-of-turn pre-send compaction check
-    /// can use the same usage value shown in the TUI status bar instead of
-    /// falling back to the tool-heavy local estimate every turn.
+    /// Persisted across turns so the pre-send compaction check can use the same
+    /// usage value shown in the TUI status bar instead of falling back to the
+    /// tool-heavy local estimate every turn.
     last_reported_input_tokens: u64,
+    /// Local estimate of the request [`Self::last_reported_input_tokens`]
+    /// describes, or `None` when unknown.
+    ///
+    /// Stored as a pair with the reported count so a later turn can measure how
+    /// much the history has grown since that request
+    /// ([`crate::compaction::anchored_request_tokens`]). Without it a new turn
+    /// had no anchor and fell back to comparing the raw local estimate - which
+    /// charges every tool definition - against the threshold, so compaction
+    /// fired while the provider-reported usage was far below it.
+    reported_anchor_estimate: Option<usize>,
 }
 
 impl SessionState {
@@ -572,6 +582,7 @@ impl SessionState {
             last_history_version: 0,
             cached_serialised: None,
             last_reported_input_tokens: 0,
+            reported_anchor_estimate: None,
         }
     }
 
@@ -602,6 +613,7 @@ impl SessionState {
         self.last_history_version = 0;
         self.cached_serialised = None;
         self.last_reported_input_tokens = 0;
+        self.reported_anchor_estimate = None;
     }
 
     /// Return the provider-reported input token count from the most recent LLM request.
@@ -610,9 +622,35 @@ impl SessionState {
         self.last_reported_input_tokens
     }
 
-    /// Update the provider-reported input token count from the most recent LLM request.
-    pub fn set_last_reported_input_tokens(&mut self, tokens: u64) {
+    /// Record the provider-reported input token count and the local estimate of
+    /// the request it describes, so a later turn can measure growth since that
+    /// request instead of trusting the raw estimate.
+    ///
+    /// # Arguments
+    ///
+    /// * `tokens` - provider-reported `input_tokens` of the request (`0` when
+    ///   unavailable).
+    /// * `anchor_estimate` - local estimate of that same request, or `None`
+    ///   when it is unknown.
+    pub fn set_reported_input_tokens(&mut self, tokens: u64, anchor_estimate: Option<usize>) {
         self.last_reported_input_tokens = tokens;
+        self.reported_anchor_estimate = anchor_estimate;
+    }
+
+    /// Return the local estimate of the request the last reported count
+    /// describes, or `None` when unknown.
+    #[must_use]
+    pub fn reported_anchor_estimate(&self) -> Option<usize> {
+        self.reported_anchor_estimate
+    }
+
+    /// Update the provider-reported input token count from the most recent LLM request.
+    ///
+    /// Clears the matching local estimate, so the next decision treats the
+    /// reported count as authoritative rather than re-using an anchor that
+    /// describes a different request.
+    pub fn set_last_reported_input_tokens(&mut self, tokens: u64) {
+        self.set_reported_input_tokens(tokens, None);
     }
 
     /// Return the cached chat-message list when the supplied history
