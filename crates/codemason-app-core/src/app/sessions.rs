@@ -22,11 +22,20 @@ use codemason_agent::event::Event;
 use codemason_agent::message::{Message, Role};
 
 use super::helpers::short_session_id;
+use super::session_ops::recover_poisoned;
 use super::session_view::{Attention, SessionView};
 use super::state::App;
 
 /// Agent a leader whose task was never seen (after a restart) resumes as.
 const DEFAULT_LEADER_AGENT: &str = "team-leader";
+
+/// The refusal a reset gives a session with work still in flight. It names the
+/// work rather than saying only "running", because a reset can now be refused
+/// while nothing looks like it is running (a compaction or a dispatched turn
+/// that has not started yet), and the reader needs to know what to wait for.
+fn reset_busy_message() -> String {
+    "that session is still working; wait for it to finish, or stop it, before resetting".to_string()
+}
 
 /// The status line's own text while the agent is halted on the user.
 const HALTED_STATUS: &str = "halted - /resume to continue";
@@ -1745,6 +1754,31 @@ impl App {
             .any(|v| v.session_id.as_deref() == Some(id) && v.is_processing)
     }
 
+    /// Whether session `id` has work in flight that will write to its history
+    /// when it finishes: a turn being processed, a compaction (manual or auto)
+    /// or a `/compress` run, a turn that was dispatched but has not started
+    /// (`cancel_flag` is set before `is_processing` moves on `MessageStart`),
+    /// or a send parked behind a compaction.
+    ///
+    /// A reset reads this, not [`Self::session_is_running`]: every one of those
+    /// paths persists messages into the transcript when it completes, and a
+    /// compaction in particular writes its summarised history back through
+    /// `persist_compacted_history`, which would put the conversation the reset
+    /// had just deleted straight back into the session.
+    fn session_is_busy(&self, id: &str) -> bool {
+        std::iter::once(&self.session)
+            .chain(self.background.iter())
+            .filter(|v| v.session_id.as_deref() == Some(id))
+            .any(|v| {
+                v.is_processing
+                    || v.compact_in_progress
+                    || v.auto_compact_in_progress
+                    || v.compress_in_progress
+                    || v.cancel_flag.is_some()
+                    || v.pending_send_after_compact.is_some()
+            })
+    }
+
     /// Ids of the sessions that carry the unread mark: stored, or set on
     /// their open view. Unlike the sidebar's attention marker this is not
     /// masked by a waiting, running or failed state.
@@ -1810,17 +1844,17 @@ impl App {
 
     /// Opens the `Reset session?` confirmation for session `id`: answering
     /// `Reset` removes the session's whole transcript and leaves the session
-    /// itself in place, unused. A running session is refused before asking,
-    /// because the turn it is running would write a new message straight back
-    /// into the history the reset just emptied.
+    /// itself in place, unused. A busy session is refused before asking,
+    /// because the work it has in flight writes its result back into the
+    /// history the reset just emptied (see [`Self::session_is_busy`]).
     ///
     /// # Errors
     ///
-    /// Returns a message when the session is running, does not exist, or its
+    /// Returns a message when the session is busy, does not exist, or its
     /// stored history cannot be counted.
     pub(crate) fn request_reset_session(&mut self, id: &str) -> Result<(), String> {
-        if self.session_is_running(id) {
-            return Err("that session is running; stop it first".to_string());
+        if self.session_is_busy(id) {
+            return Err(reset_busy_message());
         }
         if self
             .storage
@@ -1854,13 +1888,23 @@ impl App {
     /// directory, title and place in the sidebar, so it stays open and is
     /// listed exactly as before. Callers ask the user before calling this.
     ///
+    /// Deleting the rows is not enough on its own: every other copy of the
+    /// conversation has to go with them, or the next turn sends the history
+    /// this reset was meant to empty. There are three: the processor's session
+    /// state (its converted chat messages, its history version and the
+    /// provider-reported input-token count with the estimate anchor that sizes
+    /// the next pre-send compaction check), the cached remote conversation
+    /// (`RemoteBackend::create_session` reuses the remote session registered
+    /// for this local id), and a plan still awaiting review in the view (which
+    /// carries the plan text and would restore it on approval).
+    ///
     /// # Errors
     ///
-    /// Returns a message when the session is running or storage fails; the
+    /// Returns a message when the session is busy or storage fails; the
     /// stored history is then left as it was.
     pub(crate) fn reset_session_by_id(&mut self, id: &str) -> Result<(), String> {
-        if self.session_is_running(id) {
-            return Err("that session is running; stop it first".to_string());
+        if self.session_is_busy(id) {
+            return Err(reset_busy_message());
         }
         let removed = self
             .storage
@@ -1869,6 +1913,21 @@ impl App {
         self.storage
             .set_session_unread(id, false)
             .map_err(|e| e.to_string())?;
+        // The processor's cached chat messages and token figures describe the
+        // history just deleted; a stale count would have the next turn compact
+        // from a conversation the session no longer holds. `clear` drops them
+        // and keeps the session's thinking configuration.
+        recover_poisoned(
+            self.session_processor
+                .session_manager
+                .session_state_cache(id)
+                .lock(),
+            "session_state",
+        )
+        .clear();
+        // The remote conversation is the other copy: the local session keeps
+        // its id, so a surviving mapping would keep continuing it remotely.
+        codemason_agent::backend::forget_remote_sessions_for_local(id);
         let focused = self.session.session_id.as_deref() == Some(id);
         if focused {
             self.reset_view_transcript();
@@ -1890,9 +1949,12 @@ impl App {
 
     /// Returns the focused session's view to its pre-first-prompt transcript:
     /// no messages, nothing queued behind the removed turn, no undo history,
-    /// no settled question or plan cards and no attention mark. The agent,
-    /// model, directory, backend and token totals are left as they are - they
-    /// describe how and where the session works, not what it has said.
+    /// no settled question or plan card, no plan still awaiting review and no
+    /// attention mark. The agent, model, directory, backend and cumulative
+    /// token totals are left as they are - they describe how and where the
+    /// session works, not what it has said. `last_input_tokens` is cleared
+    /// because it is not a total: it is the size of the last request, which
+    /// described the transcript that has just been deleted.
     fn reset_view_transcript(&mut self) {
         self.session.messages.clear();
         self.session.scroll_offset = 0;
@@ -1901,9 +1963,14 @@ impl App {
         self.session.undo_stack.clear();
         self.session.settled_questions.clear();
         self.session.settled_plans.clear();
+        // A plan whose review finished during an idle turn sits in this slot,
+        // not in `settled_plans`: left here it would still be drawn and would
+        // restore its text into the empty transcript on approval.
+        self.session.plan_approval_pending = None;
         self.session.input_queue.clear();
         self.session.queue_next_pending = false;
         self.session.pending_send_after_compact = None;
+        self.session.last_input_tokens = 0;
         self.session.unread = false;
         self.session.errored = false;
         self.reset_message_cache();
