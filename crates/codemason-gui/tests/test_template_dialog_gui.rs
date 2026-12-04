@@ -18,37 +18,31 @@ use egui_kittest::kittest::Queryable;
 #[path = "support/mod.rs"]
 mod support;
 
-/// A scratch directory under `target/temp` holding one project template.
+/// A scratch directory holding one project template.
 ///
-/// # Arguments
-///
-/// * `name` - a unique suffix, so two tests never share a directory.
+/// The directory and its removal on drop are [`support::Scratch`]'s; only the
+/// template layout is this test's own.
 struct Scratch {
-    dir: std::path::PathBuf,
+    dir: support::Scratch,
 }
 
 impl Scratch {
+    /// A project with one `greet` template.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - a label for the caller's readability. Each instance gets its
+    ///   own directory, so two tests never share one whatever it is called.
     fn new(name: &str) -> Self {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/temp")
-            .join(format!("template-dialog-{name}-{}", std::process::id()));
-        // A leftover from an interrupted run would otherwise leak into it.
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join(".codemason/templates")).expect("template dir");
+        let _ = name;
+        let dir = support::Scratch::new();
+        let templates = dir.dir().join(".codemason/templates");
+        std::fs::create_dir_all(&templates).expect("template dir");
         // A template's body is the file's whole content; `{{arguments}}` is
         // replaced by the dialog's arguments field.
-        std::fs::write(
-            dir.join(".codemason/templates/greet.md"),
-            "Hello {{arguments}}!\n",
-        )
-        .expect("template file");
+        std::fs::write(templates.join("greet.md"), "Hello {{arguments}}!\n")
+            .expect("template file");
         Self { dir }
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -82,7 +76,7 @@ fn opened(dir: &std::path::Path) -> (tokio::runtime::Runtime, Harness<'static, S
 #[test]
 fn test_template_dialog_opens_from_the_insert_tab() {
     let scratch = Scratch::new("opens");
-    let (_runtime, harness) = opened(&scratch.dir);
+    let (_runtime, harness) = opened(scratch.dir.dir());
     assert!(is_open(&harness.ctx));
     assert!(harness.query_all_by_label(TEMPLATE_TITLE).next().is_some());
     assert!(
@@ -94,7 +88,7 @@ fn test_template_dialog_opens_from_the_insert_tab() {
 #[test]
 fn test_template_dialog_apply_fills_the_prompt() {
     let scratch = Scratch::new("apply");
-    let (_runtime, mut harness) = opened(&scratch.dir);
+    let (_runtime, mut harness) = opened(scratch.dir.dir());
     harness.get_by_label(ARGUMENTS_LABEL).type_text("world");
     harness.run();
     harness.get_by_label("greet").click();
@@ -117,7 +111,7 @@ fn test_template_dialog_apply_fills_the_prompt() {
 #[test]
 fn test_template_dialog_cancel_changes_nothing() {
     let scratch = Scratch::new("cancel");
-    let (_runtime, mut harness) = opened(&scratch.dir);
+    let (_runtime, mut harness) = opened(scratch.dir.dir());
     harness.get_by_label("greet").click();
     harness.run();
     harness.get_by_label(CANCEL).click();
@@ -132,7 +126,7 @@ fn test_template_dialog_cancel_changes_nothing() {
 #[test]
 fn test_template_dialog_esc_closes_without_applying() {
     let scratch = Scratch::new("esc");
-    let (_runtime, mut harness) = opened(&scratch.dir);
+    let (_runtime, mut harness) = opened(scratch.dir.dir());
     harness.get_by_label("greet").click();
     harness.run();
     harness.key_press(egui::Key::Escape);

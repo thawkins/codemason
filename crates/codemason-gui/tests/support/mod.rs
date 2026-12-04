@@ -185,3 +185,31 @@ pub fn scratch_config_target() -> ScratchConfig {
         _lock: lock,
     }
 }
+
+/// A scratch project directory under `target/temp`, removed when it is dropped.
+///
+/// Two tests never share one: [`crate::scratch_tempdir`] gives every instance
+/// its own directory, and the `TempDir` it returns removes it on drop, so a run
+/// leaves the repository byte-identical. A test lays its project out through
+/// [`Scratch::dir`].
+#[allow(dead_code)]
+pub struct Scratch {
+    dir: tempfile::TempDir,
+}
+
+#[allow(dead_code)]
+impl Scratch {
+    /// An empty scratch directory.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            dir: crate::scratch_tempdir("scratch-"),
+        }
+    }
+
+    /// The directory a test builds its project in.
+    #[must_use]
+    pub fn dir(&self) -> &std::path::Path {
+        self.dir.path()
+    }
+}

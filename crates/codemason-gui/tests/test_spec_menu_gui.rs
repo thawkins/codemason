@@ -30,26 +30,27 @@ use craft_keymap::Platform;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
-/// A scratch project directory under `target/temp`, removed on drop.
+/// A scratch project directory with the specs a test writes.
 ///
-/// # Arguments
-///
-/// * `name` - a unique suffix, so two tests never share a directory.
+/// The directory and its removal on drop are [`support::Scratch`]'s; only the
+/// spec layout is this test's own.
 struct Scratch {
-    dir: std::path::PathBuf,
+    dir: support::Scratch,
 }
 
 impl Scratch {
     /// An empty project directory, with a `specs/` root only when a test
     /// writes one.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - a label for the caller's readability. Each instance gets its
+    ///   own directory, so two tests never share one whatever it is called.
     fn new(name: &str) -> Self {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/temp")
-            .join(format!("spec-menu-gui-{name}-{}", std::process::id()));
-        // A leftover from an interrupted run would otherwise leak into it.
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("scratch dir");
-        Self { dir }
+        let _ = name;
+        Self {
+            dir: support::Scratch::new(),
+        }
     }
 
     /// Write `specs/<id>/SPEC.md` with a title and a frontmatter status.
@@ -60,7 +61,7 @@ impl Scratch {
     /// * `title` - the spec's H1.
     /// * `status` - the `status:` frontmatter value.
     fn spec(&self, id: &str, title: &str, status: &str) -> &Self {
-        let spec_dir = self.dir.join("specs").join(id);
+        let spec_dir = self.dir.dir().join("specs").join(id);
         std::fs::create_dir_all(&spec_dir).expect("spec dir");
         std::fs::write(
             spec_dir.join("SPEC.md"),
@@ -78,7 +79,7 @@ impl Scratch {
     /// * `id` - the spec identifier.
     fn plan(&self, id: &str) -> &Self {
         std::fs::write(
-            self.dir.join("specs").join(id).join("PLAN.md"),
+            self.dir.dir().join("specs").join(id).join("PLAN.md"),
             "## Tasks\n\n\
              | ID | Title | Requirement | Effort | Priority | Status | Dependencies |\n\
              |---|---|---|---|---|---|---|\n\
@@ -86,12 +87,6 @@ impl Scratch {
         )
         .expect("PLAN.md");
         self
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -183,7 +178,7 @@ fn test_spec_tab_entries_are_the_spec_menus_own_actions() {
 #[test]
 fn test_spec_create_opens_with_name_then_requirement() {
     let scratch = Scratch::new("create-opens");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
     assert!(create_open(&harness.ctx));
     assert!(
@@ -205,7 +200,7 @@ fn test_spec_create_opens_with_name_then_requirement() {
 #[test]
 fn test_spec_create_ok_stays_disabled_until_the_name_is_a_spec_id() {
     let scratch = Scratch::new("create-ready");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
     // A blank dialog cannot create anything.
     assert!(
@@ -230,7 +225,7 @@ fn test_spec_create_ok_stays_disabled_until_the_name_is_a_spec_id() {
 #[test]
 fn test_spec_create_ok_stays_disabled_until_the_requirement_is_filled() {
     let scratch = Scratch::new("create-requirement");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
     harness.get_by_label(NAME_LABEL).type_text("websocket");
     harness.run();
@@ -246,7 +241,7 @@ fn test_spec_create_ok_stays_disabled_until_the_requirement_is_filled() {
 #[test]
 fn test_spec_create_ok_starts_the_generation_with_the_typed_values() {
     let scratch = Scratch::new("create-ok");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
     // Each field is clicked before it is typed into: typing goes to whichever
     // field holds the keyboard, which is the one last clicked.
@@ -283,7 +278,7 @@ fn test_spec_create_ok_starts_the_generation_with_the_typed_values() {
 #[test]
 fn test_spec_create_enter_in_a_field_creates_the_spec() {
     let scratch = Scratch::new("create-enter");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
     harness.get_by_label(NAME_LABEL).type_text("websocket");
     harness.run();
@@ -309,7 +304,7 @@ fn test_spec_create_enter_in_a_field_creates_the_spec() {
 #[test]
 fn test_spec_create_enter_with_an_unfinished_dialog_creates_nothing() {
     let scratch = Scratch::new("create-enter-blank");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
     harness.get_by_label(NAME_LABEL).type_text("websocket");
     harness.run();
@@ -324,7 +319,7 @@ fn test_spec_create_enter_with_an_unfinished_dialog_creates_nothing() {
 #[test]
 fn test_spec_create_cancel_closes_running_nothing() {
     let scratch = Scratch::new("create-cancel");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
     harness.get_by_label(NAME_LABEL).type_text("websocket");
     harness
@@ -345,7 +340,7 @@ fn test_spec_create_cancel_closes_running_nothing() {
 #[test]
 fn test_spec_create_esc_closes_running_nothing() {
     let scratch = Scratch::new("create-esc");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
     harness.key_press(egui::Key::Escape);
     harness.run();
@@ -357,7 +352,7 @@ fn test_spec_create_esc_closes_running_nothing() {
 fn test_spec_list_reports_the_projects_specs() {
     let scratch = Scratch::new("list");
     scratch.spec("websocket", "Real-time collaboration", "draft");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "List");
     let text = transcript_text(harness.state().app());
     assert!(text.contains("websocket"), "{text}");
@@ -368,8 +363,8 @@ fn test_spec_list_reports_the_projects_specs() {
 #[test]
 fn test_spec_list_with_no_specs_says_so() {
     let scratch = Scratch::new("list-empty");
-    std::fs::create_dir_all(scratch.dir.join("specs")).expect("specs root");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    std::fs::create_dir_all(scratch.dir.dir().join("specs")).expect("specs root");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "List");
     let text = transcript_text(harness.state().app());
     assert!(text.contains("No specs found"), "{text}");
@@ -383,7 +378,7 @@ fn test_spec_implement_lists_the_specs_and_implements_the_choice() {
         .plan("alpha")
         .spec("beta", "The beta spec", "draft")
         .plan("beta");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Implement");
     assert!(implement_open(&harness.ctx));
     assert!(
@@ -423,7 +418,7 @@ fn test_spec_implement_lists_the_specs_and_implements_the_choice() {
 fn test_spec_implement_does_not_offer_a_closed_spec() {
     let scratch = Scratch::new("implement-closed");
     scratch.spec("done", "Already done", "implemented");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Implement");
     // The spec is listed, so the picker is not empty ...
     assert!(harness.query_all_by_label("done").next().is_some());
@@ -439,7 +434,7 @@ fn test_spec_implement_does_not_offer_a_closed_spec() {
 #[test]
 fn test_spec_implement_with_no_specs_offers_nothing() {
     let scratch = Scratch::new("implement-empty");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Implement");
     assert!(implement_open(&harness.ctx));
     assert!(
@@ -454,7 +449,7 @@ fn test_spec_implement_with_no_specs_offers_nothing() {
 fn test_spec_implement_cancel_closes_running_nothing() {
     let scratch = Scratch::new("implement-cancel");
     scratch.spec("alpha", "The alpha spec", "approved");
-    let (_runtime, mut harness) = rig(&scratch.dir);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Implement");
     harness.get_by_label(CANCEL_IMPLEMENT).click();
     harness.run();

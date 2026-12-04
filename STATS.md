@@ -2,6 +2,38 @@
 
 **Version:** 1.0.185
 
+> **The ribbon dispatches each menu action once, and the test scratch fixture is
+> shared (unreleased).** No crate is added or removed. A review pass found two
+> leftovers from the review-fix commit. `Shell::run_ribbon_action` matched a
+> `MenuAction` twice: an early match opened the six dialogs that need no runtime
+> and returned, and a second, exhaustive match carried dialog arms that could
+> never be reached, because the first match had already returned for every one of
+> them - so the same six `dialogs::*::open` calls appeared twice. The duplication
+> could not be removed by deleting arms, because the second match would then stop
+> being exhaustive (E0004), which is what a reviewer's suggested one-arm deletion
+> ran into; it is now a single match, the dialogs opening from egui memory and
+> `Key` / `Command` / `SpecList` taking the runtime from `Shell::runtime()` and
+> reporting a missing one at `debug` as before. That the dialogs still open
+> *without* attached sources was the contract the restructure had to keep and had
+> no test - every rig in the tree attaches sources - so
+> `test_every_ribbon_dialog_entry_opens_without_sources` now clicks all six
+> entries (About, Swarm, Cleanup, Template, Spec Create, Spec Implement) on a
+> `Shell` built without `with_sources`; it fails, naming the entry, when one
+> dialog's dispatch is moved behind the runtime gate. The second leftover was the
+> GUI tests' scratch directory: the spec-menu and template-dialog files each built
+> a `target/temp` path from `CARGO_MANIFEST_DIR` with a `process::id()` suffix,
+> `remove_dir_all`'d it, `create_dir_all`'d it and removed it in `impl Drop` -
+> three copies of the same lifecycle, and hand-named so two tests sharing a name
+> would have shared a directory. `support::Scratch` owns it now on top of the
+> existing `crate::scratch_tempdir`, so each instance gets its own `tempfile`
+> directory and removal on drop, and each file keeps only its own layout (specs,
+> or the `.codemason/templates` project); `Scratch::new`'s `name` is a caller-site
+> label that no longer builds a path. `cargo nextest run -p codemason-gui` runs
+> **951** tests (1 new), all passing; `cargo nextest run` passes **17,138** across
+> the workspace. `cargo clippy --all-targets`, `cargo fmt --check`, `cargo audit`,
+> `cargo deny check`, the supplementary `check-*` guards and every doc test are
+> clean.
+
 > **Review fixes across the dialog fields, the Cleanup dialog and the team
 > teardown (unreleased).** No crate is added or removed. A `/simplify all` pass
 > over the bound-dialog-field work and the Cleanup feature turned up four real

@@ -247,6 +247,35 @@
   draws through `bound_text` directly rather than through a private `bound_field`
   wrapper that existed only to carry the three deleted callers' arguments.
 
+- Changed: `Shell::run_ribbon_action` matches a `MenuAction` once, so a ribbon
+  entry is dispatched in exactly one place. It matched twice: an early match that
+  opened the dialogs that need no runtime and returned, then an exhaustive match
+  in which the dialog arms could never be reached, because the first match had
+  already returned for every one of them. Two arms cannot simply be deleted to
+  remove the duplication - the second match would no longer be exhaustive
+  (E0004) - so the shape is now a single match: the six dialog entries open from
+  egui memory, and `Key`, `Command` and `SpecList` take the runtime from
+  `Shell::runtime()`, each reporting a missing runtime at `debug` as before. The
+  dialogs opening without attached sources is a contract the restructure had to
+  keep, so it is now covered: `test_ribbon`
+  `test_every_ribbon_dialog_entry_opens_without_sources` drives all six entries
+  (About, Swarm, Cleanup, Template, Spec Create, Spec Implement) on a Shell built
+  without `with_sources` and asserts each dialog opened. It fails if a dialog's
+  dispatch is moved behind the runtime gate. No existing rig covered it, because
+  every one attaches sources.
+
+- Changed: the GUI tests' scratch-directory fixture is shared. The spec-menu and
+  template-dialog GUI tests each hand-rolled the same lifecycle - build a
+  `target/temp` path from `CARGO_MANIFEST_DIR`, `remove_dir_all` whatever was
+  left, `create_dir_all`, and an `impl Drop` that removed it - which the
+  `target/temp` path itself, the removal and the per-`process::id()` naming were
+  three copies of. `support::Scratch` now owns that lifecycle on top of the
+  existing `crate::scratch_tempdir`, so each instance gets its own directory from
+  `tempfile` and removes it on drop, and each test file keeps only its own layout
+  (specs, or the `.codemason/templates` project). The two files' `Scratch::new`
+  keep their `name` argument, which is now a caller-site label that no longer
+  builds a path - two tests cannot collide whatever either one is called.
+
 - Changed: the Cleanup dialog's removal re-checks gather their evidence once per
   project rather than once per ticked row. `App::cleanup_recheck_worktree` took
   a `prunable_worktree_paths` query and a walk of every open view for each
