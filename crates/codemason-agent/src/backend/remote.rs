@@ -1041,6 +1041,32 @@ pub fn forget_remote_session(backend_id: &str, local_session_id: &str) {
     guard.remove(&session_cache_key(backend_id, local_session_id));
 }
 
+/// Forget every remote mapping of one local session, whatever backend holds it,
+/// and return how many were removed.
+///
+/// A mapping ties a local session to the remote conversation created for it, and
+/// [`RemoteBackend::create_session`] reuses that conversation on the next turn.
+/// When the local history is deliberately discarded (a session reset) the
+/// mapping has to go with it: the local session keeps its id, so a surviving
+/// mapping would keep sending the remote server's copy of the conversation the
+/// reset was meant to empty. Dropping it makes the next turn open a fresh
+/// remote conversation.
+///
+/// Every backend is cleared rather than only the one active now, because the
+/// active backend can be switched between turns and the stale mapping would
+/// otherwise resurface when it is switched back.
+pub fn forget_remote_sessions_for_local(local_session_id: &str) -> usize {
+    let suffix = format!("{KEY_SEP}{local_session_id}");
+    let cache = session_cache();
+    let mut guard = match cache.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let before = guard.len();
+    guard.retain(|key, _| !key.ends_with(&suffix));
+    before - guard.len()
+}
+
 /// Resolve the remote descriptor a config selects, if the active backend is
 /// `remote` (FR-001, FR-004, FR-009).
 ///

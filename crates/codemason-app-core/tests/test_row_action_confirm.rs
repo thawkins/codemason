@@ -209,6 +209,14 @@ fn every_row_action_confirms_with_its_own_verb() {
             },
             "Delete",
         ),
+        (
+            RowAction::ResetSession {
+                session_id: "session-1".to_string(),
+                title: "a session".to_string(),
+                messages: 12,
+            },
+            "Reset",
+        ),
     ];
     for (action, verb) in actions {
         assert_eq!(action.confirm_label(), verb, "{action:?}");

@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added: a **Reset** item on a session row's context menu (and
+  `/session reset [id-or-title]`), which empties one session and leaves it in
+  place, unused. It asks first with the row-action confirmation dialog, whose
+  default is `No` and whose confirming button reads `Reset`; the body names
+  the session and how many stored messages go. On `Reset`,
+  `Storage::delete_messages` removes every message and its search-index row in
+  one transaction, and the session row keeps its id, project, directory, title,
+  section and place in the sidebar - so it stays listed and can start a new
+  conversation. Every other copy of the conversation goes with it, or the next
+  turn would send the history the reset emptied: the open view (focused or
+  parked) loses its transcript, queued input, undo/redo stack, settled question
+  and plan cards, a plan still awaiting review, its unread/failed marks and its
+  `last_input_tokens` (the size of the last request, which describes the deleted
+  transcript); the processor's cached session state is cleared, so its converted
+  chat messages and the provider-reported input-token count with its estimate
+  anchor no longer size the next pre-send compaction check from a conversation
+  the session no longer holds; and the remote conversation is dropped, because
+  `RemoteBackend::create_session` reuses the remote session registered for this
+  local id and a reset does not change it. A session with work still in flight
+  is refused before the question, not only one visibly processing: a turn being
+  processed, a manual or automatic compaction, a `/compress` run, a turn
+  dispatched but not yet started, and a send parked behind a compaction all
+  persist into the transcript when they complete. The item is drawn as
+  destructive alongside `Delete`, and it sits in the same group.
+
 ## [1.0.188] - 2026-12-04
 
 The prompt's `@` file browser opens on the `@` keystroke itself, the **Agent**
