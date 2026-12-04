@@ -907,6 +907,15 @@ line, so it takes effect at once even while a turn is running.
 - Delete persisted team: `/team delete <name>`
 - Cleanup: `/team cleanup` or `team_cleanup`
 
+In the GUI, **Agent > Cleanup** (the **Maintenance** group at the end of the
+**Agent** tab) sweeps what no live work is using in one pass: the unused session
+worktrees of every listed project, and the swarm and team folders no live team
+manager drives. A worktree with uncommitted changes is refused, a team whose
+roster still has a live teammate is kept and named, and an entry that became
+busy after the list was drawn is re-checked and kept with its reason. Anything
+the scan could not read is drawn under a `SCAN_INCOMPLETE` heading, so an empty
+list is never mistaken for a clean tree.
+
 For full details and advanced workflows (plan approval, hooks, graceful shutdown), see:
 
 - [`docs/howtos/teams.md`](docs/howtos/teams.md)

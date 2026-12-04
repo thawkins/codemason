@@ -231,6 +231,36 @@
 
 ### Changed
 
+- Changed: **documentation pass** (uncommitted, at `1.0.187`). No code, crate or
+  public API changes: every one of the last ten commits
+  (`abf12ed0`, `eea2f951`, `94bb471e`, `d199dfbd`, `adb6a9d6`, `d6db4c0b`,
+  `1a937076`, `2edc12b3`, `ca870696`, `8d7e582a`) already had its entry in this
+  file, so this pass closes the prose gaps they left rather than restating them.
+  `README.md` now names **Agent > Cleanup** alongside the other ribbon commands
+  and says what it refuses; `GUI-QUICKSTART.md` lists the **Maintenance** group
+  in the **Agent** tab and carries a *Cleaning up unused folders* section with
+  the three headings, the checkbox selection, the `SCAN_INCOMPLETE` behaviour and
+  the guards that keep a busy folder; `QUICKSTART.md` points at the same sweep
+  from its team close-out list; `docs/howtos/teams.md` gains the GUI sweep beside
+  the `/team cleanup` actions. `SPEC.md` takes its version and date from the
+  workspace `Cargo.toml` (`1.0.187`, 2026-12-04) and records two contracts the
+  code reviews produced: a ribbon entry is dispatched in exactly one match (with
+  the six no-runtime dialogs opening on a Shell built without `with_sources`, and
+  why two matches cannot be repaired by deleting arms) and `support::Scratch` is
+  the single owner of a GUI test's scratch directory. `STATS.md` is re-measured
+  on this tree: 2,381 Rust files and 893,421 lines (2,356 / 884,063 under
+  `crates/`), 17,158 `#[test]` / `#[tokio::test]` attributes, 17,154 tests
+  listed by `cargo nextest list --workspace`, 1,349 `tests/test_*.rs` files
+  behind 20 `tests/all.rs` roots, 19 crates and 64 spec directories, with the
+  per-crate table, the crate size distribution, the test distribution and the
+  architecture ratios all re-derived - which also corrects a stale
+  `codemason-tui` row and a `1.0.181` version header that the TUI removal had
+  left behind. All 136 how-to PDFs are regenerated from their Markdown
+  (24 top-level, 89 `slashcommands/`, 23 `tools/`) with the documented pandoc
+  sequence. `cargo check --workspace --all-targets`, `cargo audit`,
+  `cargo fmt --check`, the doc-link check (461 files) and the silent-error,
+  security-unwrap, inline-test and test-env-isolation guards all pass.
+
 - Changed: the rule "a key press that follows typing in the same frame must wait
   for that text" is spelled once, in `keys::press_after_edit(events, settling)`.
   The prompt (`panels/prompt.rs::app_key_after_edit`) and a dialog's bound fields

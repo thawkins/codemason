@@ -1,9 +1,9 @@
 <div style="page-break-after: always; text-align: center; padding-top: 15em;">
 
 <h1 style="font-size: 3em; margin-bottom: 0.2em;">codemason</h1>
-<h2 style="font-size: 1.5em; font-weight: normal; color: #555; margin-top: 0;">Technical Specification</h2>        <p style="margin-top: 4em; font-size: 1.1em;">        <strong>Version:</strong> 1.0.181</p>
+<h2 style="font-size: 1.5em; font-weight: normal; color: #555; margin-top: 0;">Technical Specification</h2>        <p style="margin-top: 4em; font-size: 1.1em;">        <strong>Version:</strong> 1.0.187</p>
         <p style="font-size: 1.1em;">
-          <strong>Date:</strong> 2026-11-13
+          <strong>Date:</strong> 2026-12-04
       </p>
   <p style="font-size: 1.1em;">
     <strong>Author:</strong> Tim Hawkins &lt;tim.thawkins@gmail.com&gt;
@@ -2563,6 +2563,21 @@ await the runtime (removing an installed connector) queues a
 method (`App::connector_catalogue_uninstall`) rather than a command line.
 Typing a command still goes through the parser, because a typed command *is*
 text.
+
+**Each ribbon entry is dispatched in exactly one place.** `shell::run_ribbon_action`
+matches a `MenuAction` once. The six entries that need no runtime - **About**,
+**Swarm**, **Cleanup**, **Spec Create**, **Spec Implement** and **Template** -
+open their dialog from egui memory and return; `Key`, `Command` and `SpecList`
+take the runtime from `Shell::runtime()` and report a missing one at `debug`, so
+a shell built without attached sources still opens every dialog. The rule is
+covered rather than described: `test_ribbon`'s
+`test_every_ribbon_dialog_entry_opens_without_sources` drives all six entries on
+a Shell built without `with_sources` and asserts each dialog opened, so moving
+one dispatch behind the runtime gate fails the test by name. Two matches are not
+an option here: an early match that returned for the dialogs left the second,
+exhaustive match's dialog arms unreachable, and deleting them alone stops that
+match being exhaustive (`E0004`).
+
 Keyless actions (the palette, the pickers) do not run while a modal dialog has
 the keyboard, and Enter or an arrow typed in the same frame as query text runs
 after the query is updated (`dialogs::palette::prepare`). The GUI dialog (`dialogs::palette`) draws a focused search field that edits
@@ -6613,6 +6628,19 @@ Three consequences are part of the contract:
 
 The review, the measurement method and the per-crate rollout record live in
 `docs/reports/testconsolidation-review.md`.
+
+**One test scratch fixture.** `crates/codemason-gui/tests/support` exposes
+`Scratch`, the single owner of a GUI test's throwaway directory. It wraps the
+crate's `scratch_tempdir` (a `tempfile::TempDir` under `target/temp/`, never
+outside the repository), hands the test its path through `Scratch::dir`, and
+removes the directory on drop, so a test file keeps only its own layout and its
+own assertions. Every instance gets a directory of its own, so two tests cannot
+share one however either is named - the hazard the hand-rolled fixtures had,
+because they built the path from a caller-supplied label. A test that needs its
+own layout on top wraps the fixture rather than restating it: the spec-menu and
+template-dialog files each hold one `support::Scratch` and add their specs or
+`.codemason/templates` under it. The remaining `remove_dir_all` call sites in
+the GUI tests predate the fixture and are not converted.
 
 ---
 

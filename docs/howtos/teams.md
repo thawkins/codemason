@@ -188,6 +188,24 @@ In the Sessions pane, click a teammate's row to open its session. This shows all
 /team cleanup               # cleanup active team (conservative guardrails)
 ```
 
+### Sweeping what nothing is using (GUI)
+
+**Agent > Cleanup** (the **Maintenance** group at the end of the **Agent** ribbon
+tab) opens a dialog over every unused session worktree of your projects plus the
+swarm and team folders no live team manager drives and no open session is using.
+Each entry is a checkbox, and only the ticked ones are deleted.
+
+It applies the same guards `/team cleanup` and `/team delete` do, at the moment
+of removal rather than from a cached view: a team folder whose on-disk roster
+still has a live or shutting-down teammate is kept and named, a worktree with
+uncommitted changes is refused (never `--force`), and a folder that became busy
+after the list was drawn is re-checked and kept with its reason. The `Disbanded`
+write happens inside the team store's exclusive lock, which is also what stops a
+leader spawning a teammate into a folder that is about to go. Anything the scan
+could not read - the project list, one project's worktrees, a project's team
+root - is drawn under a `SCAN_INCOMPLETE` heading instead of `Nothing unused`, so
+an empty list is never mistaken for a clean tree.
+
 ---
 
 ## 5) Complete slash command reference

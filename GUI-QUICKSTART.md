@@ -83,7 +83,8 @@ for it):
   transcript, Stop and Resume.
 - A ribbon carries the commands. Its tabs are File (open a project, a new
   project folder, Quit), Home (sessions, undo and redo, copy, stop, compact),
-  Insert (attach images, templates), Agent (provider, model, agent, loop, swarm, resume), View (the Log,
+  Insert (attach images, templates), Agent (provider, model, agent, loop, swarm,
+  resume, and a Maintenance group holding Cleanup), View (the Log,
   Profile, Tasks and Memory panels, theme), Review (cost, stats, doctor), Spec
   (Create, List, Implement) and Help (About). Every button runs a command
   codemason already has
@@ -443,8 +444,39 @@ clicking its tab or by its shortcut.
 Ribbon, quick access, menu and status-bar buttons run the command's backend
 directly instead of typing a `/<command>` line, so a click takes effect at once
 even mid-turn. A button that needs more than a click asks for it: **Insert >
-Template** opens a picker over your templates with an arguments field, and
-**Agent > Swarm** asks for the goal.
+Template** opens a picker over your templates with an arguments field,
+**Agent > Swarm** asks for the goal, and **Agent > Cleanup** opens the cleanup
+dialog described below.
+
+### Cleaning up unused folders
+
+**Agent > Cleanup** (at the end of the **Agent** tab, in its own **Maintenance**
+group) opens a dialog listing what codemason has left on disk that no live work
+is using, under three headings:
+
+| Heading | What it lists |
+| --- | --- |
+| **Worktrees** | The unused session worktrees of every listed project - the ones only archived sessions use - less any directory an open session view is sitting in. |
+| **Swarm folders** | Team folders whose name starts `swarm-` that no live team manager drives and no open session is using. |
+| **Team folders** | The other team folders in the same state. |
+
+Each row is a checkbox: the label names the item (`project / branch` for a
+worktree, the team's name otherwise) and the second line is the folder.
+**Select all** / **Select none** tick or clear every row, and **Delete** stays
+disabled until something is ticked. **Delete** removes the ticked entries and
+reports the pass in the transcript as a `/cleanup` reply, naming every removed
+item and every item kept with the reason. **Cancel**, `Esc` or a click outside
+removes nothing.
+
+The rules are conservative because the action is destructive. A worktree with
+uncommitted changes is never removed (and never with `--force`). A team folder
+whose roster still has a live or shutting-down teammate is kept and named, by
+the same guard `/team cleanup` and `/team delete` use. Every entry is re-checked
+at the moment of removal, so a folder that became busy after the list was drawn
+is kept rather than deleted. If the scan itself could not read something - the
+project list, one project's worktrees, a project's team root - the dialog draws
+those reasons under a `SCAN_INCOMPLETE` heading instead of saying
+`Nothing unused`, so an empty list is never mistaken for a clean tree.
 
 ### Clipboard
 
