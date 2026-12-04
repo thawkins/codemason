@@ -44,6 +44,35 @@
   answering without thinking; the context meter now counts that reasoning.
 - Fixed: the OpenAI chat encoder dropped a step's text whenever the step also
   called a tool; the text now goes out as `content` beside `tool_calls`.
+- Fixed: Auto-merge no longer carries over when a session is rebound to a
+  different pull or merge request. The rebind reset Auto-fix's pause and head
+  commit but kept `session_requests.automerge`, so a request the agent opened
+  later in an armed session (`gh pr create`, `autofix_add`) was merged without
+  the user arming it. A rebind to the same request still keeps it
+  (deep-refactor audit 2026-12-05, AF-01).
+- Fixed: "ready to merge" and Auto-merge fire on a repository with an
+  installed GitHub App that never creates a check run. Such an app leaves a
+  `queued` check suite with no runs on every commit, which counted as CI in
+  flight for ever. A run-less suite unfinished for over ten minutes
+  (`autofix::IDLE_SUITE_GRACE`) is no longer waited on; a younger one, or one
+  with runs, still is, so "ready" can only wait, never fire early (AF-04).
+- Fixed: `/team close`, and a team pruned or replaced because it is no longer
+  live, now stop the team's watchdog, mailbox polls and teammate loops. They
+  held strong handles on their `TeamManager`, so its teardown in `Drop` never
+  ran and the teammates kept working with no owner; `TeamManagers` now calls
+  the new `TeamManager::stop_runtime` whenever it unbinds a manager (AG3-07).
+  `/team close` first stops its teammates through `shutdown_all`, so they are
+  `Stopped` on disk and Cleanup or an unforced `/team delete` can remove the
+  team; a stopped runtime refuses any later spawn (a queued reconciliation, a
+  late `team_spawn`); and a tool call's task is now aborted with the turn that
+  awaits it (`AbortTaskOnDrop`), where a dropped `JoinHandle` used to leave the
+  tool running.
+- Fixed: a `/swarm` whose session is parked in the background works in its
+  own project. The background housekeeping polls ran with the focused
+  session's `cwd_path`, so a parked swarm's team was created in the focused
+  project and its completion check finalised it as 0/0/0 without closing its
+  tasks; `poll_background_sessions` now runs them in the parked session's
+  directory (AC3-01, AC3-02).
 
 ## [1.0.188] - 2026-12-04
 

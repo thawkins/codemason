@@ -1030,6 +1030,8 @@ struct GithubPoll<'a> {
     threads: &'a [(&'a str, &'a str, bool)],
     /// The forge's `mergeable_state`.
     mergeable_state: &'a str,
+    /// `(status, latest_check_runs_count, created_at)` of each check suite.
+    suites: &'a [(&'a str, u64, &'a str)],
 }
 
 impl Default for GithubPoll<'_> {
@@ -1043,6 +1045,7 @@ impl Default for GithubPoll<'_> {
             conversation: &[],
             threads: &[],
             mergeable_state: "clean",
+            suites: &[],
         }
     }
 }
@@ -1059,6 +1062,7 @@ impl GithubPoll<'_> {
             conversation,
             threads,
             mergeable_state,
+            suites,
         } = *self;
         server.reset().await;
         get(
@@ -1090,10 +1094,21 @@ impl GithubPoll<'_> {
             json!({ "check_runs": runs }),
         )
         .await;
+        let suites: Vec<Value> = suites
+            .iter()
+            .enumerate()
+            .map(|(i, (status, runs, created_at))| {
+                json!({
+                    "id": 950 + i, "status": status, "conclusion": null,
+                    "latest_check_runs_count": runs, "created_at": created_at,
+                    "app": { "slug": "claude", "name": "Claude" }
+                })
+            })
+            .collect();
         get(
             server,
             &format!("/repos/acme/app/commits/{sha}/check-suites"),
-            json!({ "check_suites": [] }),
+            json!({ "check_suites": suites }),
         )
         .await;
         let statuses: Vec<Value> = statuses
@@ -1240,6 +1255,56 @@ async fn test_autofix_watcher_github_ready_waits_for_a_running_check() {
     .mount(&server)
     .await;
     assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_ready_ignores_an_idle_app_suite() {
+    // Audit AF-04: an installed GitHub App that never creates a check run
+    // leaves a `queued` suite with no runs on every commit. Counting it as
+    // CI in flight meant "ready" (and Auto-merge) never fired on that repo.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll {
+        suites: &[("queued", 0, "2020-01-01T00:00:00Z")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_ready_waits_for_a_new_suite_without_runs() {
+    // A CI app creates its suite `queued` a moment before its first run, so a
+    // fresh run-less suite is still CI that has not started, not an idle app.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    let now = chrono::Utc::now().to_rfc3339();
+
+    GithubPoll {
+        suites: &[("queued", 0, now.as_str())],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a run-less suite created just now is CI that has not started"
+    );
+
+    GithubPoll {
+        suites: &[("in_progress", 1, "2020-01-01T00:00:00Z")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a suite with runs is in flight whatever its age"
+    );
 }
 
 #[tokio::test]

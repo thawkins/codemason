@@ -1545,6 +1545,11 @@ row's menu: once the request is ready (checks green on the latest commit, no
 conflicts, every review thread resolved, and the forge says it can merge) it
 is merged with the repository's default method and its branch is deleted.
 The request's card in the Auto-fix panel then starts with `auto-merge on`.
+Auto-merge belongs to that one request: when the session is bound to a
+different request (a new pull request the agent opens, say), it is off again
+until you turn it on for the new one. A GitHub App that is installed on the
+repository but never runs a check does not hold the request back: a check
+suite with no runs that has waited over ten minutes is not counted as CI.
 GitHub Enterprise Server hosts and the Auto-fix
 settings go under `vcs` in your global `codemason.json` (a project's config
 cannot set them); the enterprise token comes from `GH_ENTERPRISE_TOKEN`:

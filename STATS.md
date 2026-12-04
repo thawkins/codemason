@@ -13,6 +13,21 @@
 > QUICKSTART.md are unchanged (no user-facing command or setting moved); SPEC.md
 > and CHANGELOG.md describe the change.
 
+> **Deep-refactor audit 2026-12-05 and car A (unreleased).** No crate is added
+> or removed. `docs/reports/deep-refactor-audit-2026-12-05.md` audits the 193
+> commits since the previous train and plans a 14-car cleanup train. Car A fixes
+> its four high defects: Auto-merge carried over to a newly bound request
+> (`session_requests.automerge` now resets with the binding), an idle GitHub
+> App's run-less check suite held "ready" back for ever
+> (`autofix::IDLE_SUITE_GRACE`), `/team close` left teammates running
+> (`TeamManager::stop_runtime`, called by `TeamManagers` on every unbind), and a
+> parked `/swarm` worked in the focused session's project
+> (`poll_background_sessions` runs in the parked session's directory). Two new
+> test files (`test_automerge_rebind.rs`, `test_swarm_parked_session.rs`) and
+> six new tests in existing files lock them. A separate commit pins the Cleanup
+> tests' launch directory, which read a developer checkout's real
+> `.codemason/teams`.
+
 > **Documentation pass over the last ten commits (unreleased).** No crate, file
 > or public API is added or removed; this is a documentation-only commit. The ten
 > commits since `1.0.187` were all already described in `CHANGELOG.md` -

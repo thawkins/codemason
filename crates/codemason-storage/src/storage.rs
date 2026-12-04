@@ -2390,9 +2390,11 @@ impl Storage {
         // serialises the two binds instead, so the loser waits and then sees
         // the winner's binding rather than failing.
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        // Is this a rebind to a *different* request? The dedup history and the
-        // attempt streak describe one binding, not one session, so they are
-        // dropped when the binding changes: without that, a session rebound
+        // Is this a rebind to a *different* request? The dedup history, the
+        // attempt streak and Auto-merge describe one binding, not one session,
+        // so they are dropped when the binding changes (Auto-merge carried over
+        // let a request the agent opened later merge without the user arming
+        // it, audit AF-01). Without that, a session rebound
         // between two GitLab instances that both have `note:501` suppressed the
         // second instance's note, because the first one's id was still recorded
         // against the session. `forge` and `host` are part of the identity for
@@ -2425,6 +2427,9 @@ impl Storage {
               head_sha = CASE WHEN number = excluded.number AND repo = excluded.repo \
                   AND forge = excluded.forge AND host = excluded.host \
                   THEN head_sha ELSE NULL END, \
+              automerge = CASE WHEN number = excluded.number AND repo = excluded.repo \
+                  AND forge = excluded.forge AND host = excluded.host \
+                  THEN automerge ELSE 0 END, \
               forge = excluded.forge, host = excluded.host, repo = excluded.repo, \
               number = excluded.number, title = excluded.title, web_url = excluded.web_url, \
               head_branch = excluded.head_branch, state = excluded.state, \
