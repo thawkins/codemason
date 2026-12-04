@@ -2,6 +2,19 @@
 
 **Version:** 1.0.187
 
+> **Material follow-ups (unreleased).** No crate is added or removed.
+> `b508f4d` adds two public functions in `codemason-gui`,
+> `material::text_field::outlined_dense_field` (with `DENSE_HEIGHT`) and
+> `material::feedback::circular_progress_sized`, and removes
+> `dialogs::confirm::NO` in favour of `CANCEL`: one key-hint separator,
+> `Cancel` on every confirmation, a Material hex field in the theme editor and
+> the Material spinner in the status bar. `366fc03` shortens the confirm hints
+> to one line. Three tests are added (the dense field's height, editing and
+> error outline; the sized spinner's size and 60 ms frame). `e468c10` fixes two
+> clippy 1.97 `duration_suboptimal_units` warnings in `codemason-app-core`
+> tests. `codemason-gui`: 968 tests pass. README.md is unchanged; SPEC.md,
+> QUICKSTART.md, GUI-QUICKSTART.md and CHANGELOG.md describe the change.
+
 > **Material consistency pass over the GUI dialogs (unreleased).** No crate is
 > added or removed. `1209cd8` adds one public function,
 > `material::dialog::dialog_error`, and changes eight dialogs, the store rail
