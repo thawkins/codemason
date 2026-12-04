@@ -27,8 +27,8 @@ use axum::{
 use codemason_agent::backend::{
     BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend, RemoteBackend,
     RemoteErrorKind, RemoteUpdate, cached_remote_session, forget_remote_session,
-    parse_remote_update, relay_turn, remote_backend_config, resolve_backend,
-    resolve_backend_for_config, split_sse_frames,
+    forget_remote_sessions_for_local, parse_remote_update, relay_turn, remember_remote_session,
+    remote_backend_config, resolve_backend, resolve_backend_for_config, split_sse_frames,
 };
 use codemason_agent::event::EventBus;
 use codemason_agent::tool::{Tool, ToolContext, ToolOutput};
@@ -260,6 +260,37 @@ fn remote_session_cache_remembers_and_forgets() {
     assert!(cached_remote_session(&backend.id, "local-b").is_none());
     forget_remote_session(&backend.id, "local-a");
     assert!(cached_remote_session(&backend.id, "local-a").is_none());
+}
+
+/// Dropping one local session's remote mappings takes all of them, on every
+/// backend, and leaves other sessions alone.
+///
+/// A reset deletes the local history but keeps the session id, so a surviving
+/// mapping would keep continuing the remote conversation the reset was meant
+/// to empty. Every backend is cleared because the active one can be switched
+/// between turns, and the stale mapping would otherwise resurface when it is
+/// switched back.
+#[test]
+fn remote_session_cache_forgets_every_backend_of_one_local_session() {
+    remember_remote_session("remote-a", "local-x", "ra-1");
+    remember_remote_session("remote-b", "local-x", "rb-1");
+    remember_remote_session("remote-a", "local-y", "ra-2");
+
+    assert_eq!(
+        forget_remote_sessions_for_local("local-x"),
+        2,
+        "both of local-x's mappings go"
+    );
+    assert!(cached_remote_session("remote-a", "local-x").is_none());
+    assert!(cached_remote_session("remote-b", "local-x").is_none());
+    assert_eq!(
+        cached_remote_session("remote-a", "local-y").as_deref(),
+        Some("ra-2"),
+        "another session's mapping is untouched"
+    );
+
+    // Nothing left to drop: idempotent, and it does not report removals.
+    assert_eq!(forget_remote_sessions_for_local("local-x"), 0);
 }
 
 #[test]

@@ -7775,6 +7775,19 @@ than assumed.
                 .retain(|(team, _), _| team != &team_name);
             self.session.team_task_counts.clear();
             self.session.team_task_counts_dirty = true;
+            // The team stays on disk, so its teammates stop through the normal
+            // shutdown path first: their status there then says `Stopped`, not
+            // the `Working` that would keep Cleanup and an unforced
+            // `/team delete` refusing a team nothing runs any more. Unbinding
+            // the manager (below) only cancels what is left.
+            if let Some(manager) = self.session_processor.team_managers.get(&team_name)
+                && let Err(e) = manager.shutdown_all().await
+            {
+                self.push_log_no_agent(
+                    LogLevel::Warn,
+                    format!("[team] Team '{team_name}': stopping its teammates failed: {e}"),
+                );
+            }
             self.drop_team_from_pane(&team_name);
             self.session.focused_teammate = None;
             if self

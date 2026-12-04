@@ -25,6 +25,27 @@ fn fixture_dir(name: &str) -> PathBuf {
     dir.canonicalize().expect("canonical")
 }
 
+/// `support::make_app()` with its launch directory (`cwd_path` and the launch
+/// session's `directory`) pinned to an empty repository under `base`. Both
+/// otherwise come from the process cwd, and the scan lists the teams found
+/// from each - so on a machine whose checkout has a git-ignored
+/// `.codemason/teams` (any developer who has run a swarm, or a worktree nested
+/// inside such a checkout), every inventory gained the real folders.
+fn isolated_app(base: &Path) -> App {
+    let mut app = support::make_app();
+    let launch = base.join("launch");
+    // Its own (empty) `.codemason` ends the upward search for a project-local
+    // teams root here, instead of in whatever checkout encloses `target/`.
+    std::fs::create_dir_all(launch.join(".codemason")).expect("launch dir");
+    // Its own repository: the scan also lists the teams of each session
+    // directory's project, resolved through git, and `target/` is inside this
+    // repository (whose worktree may be nested in a developer's main checkout).
+    git(&launch, &["init", "--quiet"]);
+    app.cwd_path = launch.clone();
+    app.session.directory = launch;
+    app
+}
+
 /// Runs git in `dir`, asserting success, and returns its trimmed stdout.
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -72,7 +93,7 @@ fn app_with_project(name: &str) -> (App, PathBuf) {
     std::fs::write(repo.join("README.md"), "fixture\n").expect("write");
     git(&repo, &["add", "README.md"]);
     git(&repo, &["commit", "--quiet", "-m", "initial"]);
-    let mut app = support::make_app();
+    let mut app = isolated_app(&base);
     // The fixture is outside the launch directory; permit it as a
     // `dirs.allowed_roots` entry would.
     support::allow_session_root(&app, &base);
@@ -195,7 +216,7 @@ async fn test_cleanup_lists_swarm_and_team_folders_by_name() {
     let _lock = crate::global_env_lock();
     let base = fixture_dir("teams");
     let _global = support::GlobalConfigGuard::install(&base, "{}");
-    let app = support::make_app();
+    let app = isolated_app(&base);
 
     write_team(
         &base.join(".config").join("codemason").join("teams"),
@@ -227,7 +248,7 @@ async fn test_cleanup_removes_a_quiet_team_folder_and_keeps_a_busy_one() {
     let _lock = crate::global_env_lock();
     let base = fixture_dir("team_removal");
     let _global = support::GlobalConfigGuard::install(&base, "{}");
-    let mut app = support::make_app();
+    let mut app = isolated_app(&base);
     let teams = base.join(".config").join("codemason").join("teams");
     write_team(&teams, "quiet-team", &[MemberStatus::Stopped]);
     write_team(&teams, "busy-team", &[MemberStatus::Working]);
@@ -290,7 +311,7 @@ async fn test_cleanup_reads_the_project_local_team_root() {
     let _lock = crate::global_env_lock();
     let base = fixture_dir("project_teams");
     let _global = support::GlobalConfigGuard::install(&base, "{}");
-    let mut app = support::make_app();
+    let mut app = isolated_app(&base);
     project_team(&base, &mut app, "local-team");
     // `find_project_teams_dir` needs the `.codemason/` beside the directory.
     let entries = app.cleanup_entries();
@@ -316,7 +337,7 @@ async fn test_cleanup_leaves_a_team_a_live_manager_drives() {
     let _lock = crate::global_env_lock();
     let base = fixture_dir("live_team");
     let _global = support::GlobalConfigGuard::install(&base, "{}");
-    let app = support::make_app();
+    let app = isolated_app(&base);
     let teams = base.join(".config").join("codemason").join("teams");
     write_team(&teams, "driven-team", &[MemberStatus::Stopped]);
     let team_dir = teams.join("driven-team");
@@ -450,7 +471,7 @@ async fn test_cleanup_keeps_a_team_an_open_view_acquired_after_the_scan() {
     let _lock = crate::global_env_lock();
     let base = fixture_dir("open_team_after_scan");
     let _global = support::GlobalConfigGuard::install(&base, "{}");
-    let mut app = support::make_app();
+    let mut app = isolated_app(&base);
     let teams = base.join(".config").join("codemason").join("teams");
     write_team(&teams, "adopted-team", &[MemberStatus::Stopped]);
 
@@ -480,7 +501,7 @@ async fn test_cleanup_keeps_a_team_whose_roster_went_live_after_the_scan() {
     let _lock = crate::global_env_lock();
     let base = fixture_dir("roster_after_scan");
     let _global = support::GlobalConfigGuard::install(&base, "{}");
-    let mut app = support::make_app();
+    let mut app = isolated_app(&base);
     let teams = base.join(".config").join("codemason").join("teams");
     write_team(&teams, "waking-team", &[MemberStatus::Stopped]);
 
@@ -595,7 +616,7 @@ async fn test_cleanup_scan_reports_an_unreadable_team_root() {
     let _lock = crate::global_env_lock();
     let base = fixture_dir("unreadable_team_root");
     let _global = support::GlobalConfigGuard::install(&base, "{}");
-    let mut app = support::make_app();
+    let mut app = isolated_app(&base);
     // A file where the project-local teams directory belongs: the root exists
     // and cannot be listed, so the scan must say so instead of drawing a clean
     // tree.

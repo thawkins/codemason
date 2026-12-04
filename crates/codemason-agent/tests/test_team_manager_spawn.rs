@@ -658,3 +658,25 @@ async fn team_spawn_tool_rejects_an_unknown_memory_scope() {
         .expect_err("an unknown scope is refused");
     assert!(err.to_string().contains("projcet"), "err: {err}");
 }
+
+#[tokio::test]
+async fn spawn_is_refused_once_the_runtime_is_stopped() {
+    // A queued reconciliation or a late `team_spawn` must not start a teammate
+    // after `stop_runtime` (what `TeamManagers` runs when it unbinds the
+    // manager) has swept the handles: it would run with no owner.
+    let (manager, _tmp, _proc) = live_team_manager("stopped-team", "lead-1");
+    let wd = std::env::current_dir().expect("cwd");
+    manager.stop_runtime();
+
+    let err = manager
+        .spawn_teammate_internal("bob", "general", "late work", None, None, &wd)
+        .await
+        .expect_err("a stopped runtime spawns nothing");
+    assert!(err.to_string().contains("runtime is stopped"), "{err}");
+    assert!(
+        load_config(&manager.team_dir)
+            .member_by_name("bob")
+            .is_none(),
+        "no member was recorded for the refused spawn"
+    );
+}

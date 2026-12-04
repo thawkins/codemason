@@ -105,3 +105,58 @@ async fn test_team_registry_remove_if_ignores_other_manager() {
     assert!(reg.remove_if(&bound));
     assert!(reg.get("alpha").is_none());
 }
+
+/// Whether every handle on `manager` but the test's own is released within
+/// two seconds, which is what a stopped watchdog task does when aborted.
+async fn released(manager: &Arc<TeamManager>) -> bool {
+    for _ in 0..200 {
+        if Arc::strong_count(manager) == 1 {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    false
+}
+
+/// A bound manager with its watchdog running, as the processor leaves it.
+fn running(reg: &TeamManagers, ws: &std::path::Path) -> Arc<TeamManager> {
+    let m = manager(ws, "alpha");
+    assert!(reg.bind(Arc::clone(&m)).is_ok());
+    Arc::clone(&m).start_watchdog();
+    assert!(Arc::strong_count(&m) > 2, "the watchdog holds a handle");
+    m
+}
+
+#[tokio::test]
+async fn test_team_registry_remove_if_stops_the_runtime() {
+    // Audit AG3-07: `/team close` unbinds the manager, but its watchdog and
+    // teammate loops held strong handles, so `Drop` never ran and they kept
+    // going with no owner.
+    let ws = workspace("remove_if_stops");
+    let reg = TeamManagers::default();
+    let m = running(&reg, &ws);
+    assert!(reg.remove_if(&m));
+    assert!(released(&m).await, "the watchdog still holds the manager");
+}
+
+#[tokio::test]
+async fn test_team_registry_prune_stale_stops_the_runtime() {
+    let ws = workspace("prune_stops");
+    let reg = TeamManagers::default();
+    let m = running(&reg, &ws);
+    std::fs::remove_file(m.team_dir.join("config.json")).expect("remove config");
+    let pruned = reg.prune_stale();
+    assert_eq!(pruned.len(), 1);
+    drop(pruned);
+    assert!(released(&m).await, "the watchdog still holds the manager");
+}
+
+#[tokio::test]
+async fn test_team_registry_replacing_a_stale_manager_stops_it() {
+    let ws = workspace("replace_stops");
+    let reg = TeamManagers::default();
+    let m = running(&reg, &ws);
+    std::fs::remove_file(m.team_dir.join("config.json")).expect("remove config");
+    assert!(reg.bind(manager_over(&m, &ws)).is_ok());
+    assert!(released(&m).await, "the watchdog still holds the manager");
+}

@@ -4,6 +4,88 @@
 
 ### Added
 
+- Added: a **Reset** item on a session row's context menu (and
+  `/session reset [id-or-title]`), which empties one session and leaves it in
+  place, unused. It asks first with the row-action confirmation dialog, whose
+  default is `No` and whose confirming button reads `Reset`; the body names
+  the session and how many stored messages go. On `Reset`,
+  `Storage::delete_messages` removes every message and its search-index row in
+  one transaction, and the session row keeps its id, project, directory, title,
+  section and place in the sidebar - so it stays listed and can start a new
+  conversation. Every other copy of the conversation goes with it, or the next
+  turn would send the history the reset emptied: the open view (focused or
+  parked) loses its transcript, queued input, undo/redo stack, settled question
+  and plan cards, a plan still awaiting review, its unread/failed marks and its
+  `last_input_tokens` (the size of the last request, which describes the deleted
+  transcript); the processor's cached session state is cleared, so its converted
+  chat messages and the provider-reported input-token count with its estimate
+  anchor no longer size the next pre-send compaction check from a conversation
+  the session no longer holds; and the remote conversation is dropped, because
+  `RemoteBackend::create_session` reuses the remote session registered for this
+  local id and a reset does not change it. A session with work still in flight
+  is refused before the question, not only one visibly processing: a turn being
+  processed, a manual or automatic compaction, a `/compress` run, a turn
+  dispatched but not yet started, and a send parked behind a compaction all
+  persist into the transcript when they complete. The item is drawn as
+  destructive alongside `Delete`, and it sits in the same group.
+
+### Fixed
+
+- Fixed: the root cause of the frequent mid-task stalls on Ollama Cloud
+  (`Stall detected. ... finish=stop output_tokens=24`). The native Ollama
+  encoder wrote each step that narrated before calling a tool as two assistant
+  messages - the note ("Now the tests:") as a finished reply, then the calls -
+  so the replayed history taught the model to end its turn on a progress note,
+  and it did so more often the longer the turn ran. A step's text and calls are
+  now one assistant message. The stall guard stays as a backstop.
+- Fixed: native Ollama now replays each step's reasoning as the message's
+  `thinking` field (`OLLAMA_NATIVE.echo_reasoning` is `true`). Without it a
+  thinking model read back a turn in which no step had thought and drifted to
+  answering without thinking; the context meter now counts that reasoning.
+- Fixed: the OpenAI chat encoder dropped a step's text whenever the step also
+  called a tool; the text now goes out as `content` beside `tool_calls`.
+- Fixed: Auto-merge no longer carries over when a session is rebound to a
+  different pull or merge request. The rebind reset Auto-fix's pause and head
+  commit but kept `session_requests.automerge`, so a request the agent opened
+  later in an armed session (`gh pr create`, `autofix_add`) was merged without
+  the user arming it. A rebind to the same request still keeps it
+  (deep-refactor audit 2026-12-05, AF-01).
+- Fixed: "ready to merge" and Auto-merge fire on a repository with an
+  installed GitHub App that never creates a check run. Such an app leaves a
+  `queued` check suite with no runs on every commit, which counted as CI in
+  flight for ever. A run-less suite unfinished for over ten minutes
+  (`autofix::IDLE_SUITE_GRACE`) is no longer waited on; a younger one, or one
+  with runs, still is, so "ready" can only wait, never fire early (AF-04).
+- Fixed: `/team close`, and a team pruned or replaced because it is no longer
+  live, now stop the team's watchdog, mailbox polls and teammate loops. They
+  held strong handles on their `TeamManager`, so its teardown in `Drop` never
+  ran and the teammates kept working with no owner; `TeamManagers` now calls
+  the new `TeamManager::stop_runtime` whenever it unbinds a manager (AG3-07).
+  `/team close` first stops its teammates through `shutdown_all`, so they are
+  `Stopped` on disk and Cleanup or an unforced `/team delete` can remove the
+  team; a stopped runtime refuses any later spawn (a queued reconciliation, a
+  late `team_spawn`); and a tool call's task is now aborted with the turn that
+  awaits it (`AbortTaskOnDrop`), where a dropped `JoinHandle` used to leave the
+  tool running.
+- Fixed: a `/swarm` whose session is parked in the background works in its
+  own project. The background housekeeping polls ran with the focused
+  session's `cwd_path`, so a parked swarm's team was created in the focused
+  project and its completion check finalised it as 0/0/0 without closing its
+  tasks; `poll_background_sessions` now runs them in the parked session's
+  directory (AC3-01, AC3-02).
+
+## [1.0.188] - 2026-12-04
+
+The prompt's `@` file browser opens on the `@` keystroke itself, the **Agent**
+ribbon tab gains **Cleanup** and the ribbon a **Spec** menu, and a plan
+awaiting review is drawn as an inline card in the transcript that produced it.
+Context compaction now triggers on the usage the provider reports rather than a
+local estimate, team teardown re-checks its evidence at the moment of removal,
+and dialog text fields got real selection, cut/copy/paste and click-to-caret
+editing.
+
+### Added
+
 - Added: typing `@` in the prompt now opens the file browser on that
   keystroke, before the next character is typed - it used to wait for a letter
   after the `@` and offer nothing until then. `App::mention_spans` records a

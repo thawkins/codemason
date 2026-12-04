@@ -629,6 +629,8 @@ mod test_svg_attachments;
 mod test_swarm_more;
 #[path = "test_swarm_offload.rs"]
 mod test_swarm_offload;
+#[path = "test_swarm_parked_session.rs"]
+mod test_swarm_parked_session;
 #[path = "test_swarm_result_handoff.rs"]
 mod test_swarm_result_handoff;
 #[path = "test_swarm_synthesis.rs"]

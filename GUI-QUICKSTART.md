@@ -1351,6 +1351,7 @@ press `Enter`. `Esc` closes it.
 | Fork | `F` | Copy the conversation into a new session and switch to it |
 | Move to section | | Put the session in one of your sections, a new one, or back under its project |
 | Archive | `A` | Hide it from the list (`/session unarchive` brings it back) |
+| Reset | | Empty the session's whole conversation, after a Yes/No question (default No). The session itself stays where it is, unused, ready for a fresh start |
 | Delete | `D` | Delete it for good, after a Yes/No question (default No) |
 
 Right-click a project heading (or press `m` on it) for the project menu:
@@ -1379,9 +1380,9 @@ rows show `*`), the menu on a selected session acts on all of them: Pin,
 Mark as unread, Move to section, Clear selection, Archive and Delete.
 
 The same actions as commands: `/session unread`, `/session fork`,
-`/session delete <id-or-title>`, `/session section <name>`,
-`/session section new <name>`, `/session section rename <name>`,
-`/session section delete [name]`.
+`/session reset`, `/session delete <id-or-title>`,
+`/session section <name>`, `/session section new <name>`,
+`/session section rename <name>`, `/session section delete [name]`.
 
 ### Auto-fix for a pull or merge request
 

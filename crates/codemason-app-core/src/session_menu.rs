@@ -72,6 +72,9 @@ pub enum MenuAction {
     Fork,
     /// Open the `Move to section` submenu.
     MoveTo,
+    /// Remove the session's whole transcript after a confirmation, leaving
+    /// the session itself in place and unused.
+    Reset,
     /// Archive the session (same as `a`).
     Archive,
     /// Delete the session after a confirmation (same as `D`).
@@ -125,7 +128,7 @@ impl MenuAction {
 
     /// Whether the item destroys data; drawn in red.
     fn is_danger(&self) -> bool {
-        matches!(self, Self::Delete)
+        matches!(self, Self::Delete | Self::Reset)
     }
 }
 
@@ -391,6 +394,7 @@ fn build_items(app: &App, session_id: &str) -> Vec<MenuItem> {
             },
             3,
         ),
+        item("Reset", None, MenuAction::Reset, 3),
         item("Archive", Some('a'), MenuAction::Archive, 3),
         item("Delete", Some('d'), MenuAction::Delete, 3),
     ]);
@@ -572,6 +576,7 @@ fn dispatch_agent(
         | MenuAction::Rename
         | MenuAction::Fork
         | MenuAction::MoveTo
+        | MenuAction::Reset
         | MenuAction::Archive
         | MenuAction::Launch(_)
         | MenuAction::MoveToSection(_)
@@ -850,6 +855,7 @@ fn dispatch_project(app: &mut App, project_id: &str, action: MenuAction) -> Resu
         | MenuAction::ToggleUnread
         | MenuAction::Rename
         | MenuAction::Fork
+        | MenuAction::Reset
         | MenuAction::MoveToSection(_)
         | MenuAction::NewSection
         | MenuAction::ClearSelection
@@ -909,6 +915,7 @@ fn dispatch_selection(app: &mut App, action: MenuAction) -> Result<(), String> {
         | MenuAction::ToggleAutomerge
         | MenuAction::Rename
         | MenuAction::Fork
+        | MenuAction::Reset
         | MenuAction::Launch(_)
         | MenuAction::NewSection
         | MenuAction::NewSession
@@ -944,6 +951,7 @@ fn dispatch_session(app: &mut App, session_id: &str, action: MenuAction) -> Resu
         MenuAction::ToggleUnread => app.toggle_session_unread(session_id),
         MenuAction::Rename => crate::rename_dialog::open(app, session_id),
         MenuAction::Fork => app.fork_session_by_id(session_id),
+        MenuAction::Reset => app.request_reset_session(session_id),
         MenuAction::Archive => app.archive_session_by_id(session_id),
         MenuAction::Delete => app.request_delete_session(session_id),
         MenuAction::Launch(target) => app.open_session_in(session_id, target),
