@@ -26,13 +26,19 @@
 //! threshold. Two trigger models are supported:
 //!
 //! * **Percentage (recommended)** - when `CompactionConfig::threshold` is set
-//!   (e.g. `0.8` for 80%), the threshold is `context_window * threshold`.
+//!   (e.g. `0.8` for 80%), the threshold is `context_window * threshold`, taken
+//!   literally.
 //! * **Buffer** - when `threshold` is `None`, the threshold is
-//!   `context_window - max(output_tokens, context_window * buffer_fraction)`.
+//!   `context_window - max(output_tokens, context_window * buffer_fraction)`,
+//!   raised to at least 70 % of the window.
 //!
 //! The effective count prefers the provider-reported `input_tokens` from the
 //! previous turn when available (FR-002), falling back to the local estimate on
-//! the first call in a turn or whenever the provider omits usage data.
+//! the first request of a session or whenever the provider omits usage data.
+//! Once a provider count exists, growth since that request is added to it; the
+//! local estimate is never substituted for it, because it charges every tool
+//! definition and would otherwise fire the trigger while the usage the user is
+//! shown sits well below the threshold.
 //!
 //! When the trigger fires the runner is expected to emit a compaction-started
 //! event (see [`publish_compaction_started`]) and invoke the summarisation
@@ -59,13 +65,14 @@ pub const CHARS_PER_TOKEN: usize = 4;
 /// materialising the full JSON string.
 pub const MESSAGE_OVERHEAD_TOKENS: usize = 10;
 
-/// Minimum fraction of the context window that must be filled before automatic
-/// pre-send compaction is allowed to fire.
+/// Minimum fraction of the context window that must be filled before the
+/// *buffer* trigger model is allowed to fire.
 ///
 /// This floor prevents compaction from running on every small prompt when the
-/// configured buffer or a user-supplied percentage threshold would otherwise
-/// trigger at a very low usage level. Emergency overflow compaction is not
-/// subject to this floor.
+/// derived buffer would otherwise trigger at a very low usage level. It applies
+/// only when `CompactionConfig::threshold` is `None`: an explicitly configured
+/// `threshold` is the user's trigger point and is honoured exactly. Emergency
+/// overflow compaction is not subject to this floor.
 pub const MIN_COMPACTION_THRESHOLD_FRACTION: f64 = 0.7;
 
 /// Rough token cost attributed to an image content part for vision models.
@@ -394,15 +401,18 @@ pub fn effective_request_tokens(estimated_tokens: usize, last_reported_input_tok
 /// * `reported_tokens` - provider-reported `input_tokens` of the last request
 ///   (`0` when unavailable).
 /// * `anchor_estimate` - local estimate of that same last request, or `None`
-///   when it is unknown (start of a turn, or right after compaction replaced
-///   the history).
+///   when it is unknown (right after compaction replaced the history).
 /// * `current_estimate` - local estimate of the request about to be sent.
 ///
 /// # Returns
 ///
 /// `reported_tokens + (current_estimate - anchor_estimate)` when the anchor is
-/// known; otherwise the larger of `reported_tokens` and `current_estimate`, so
-/// growth the provider has not seen yet is never ignored.
+/// known; otherwise `reported_tokens` alone, because the provider count is the
+/// authority on how full the window actually is - the local estimator adds its
+/// own per-tool and per-message overhead constants and charges the whole tool
+/// catalog, so preferring it would let a session summarise itself while the
+/// usage the user is shown sits well under the configured threshold. Only when
+/// nothing has been reported yet does the local estimate decide.
 #[must_use]
 pub fn anchored_request_tokens(
     reported_tokens: u64,
@@ -413,24 +423,26 @@ pub fn anchored_request_tokens(
         Some(anchor) if reported_tokens > 0 => {
             reported_tokens + current_estimate.saturating_sub(anchor) as u64
         }
-        Some(_) | None => reported_tokens.max(current_estimate as u64),
+        Some(_) | None if reported_tokens > 0 => reported_tokens,
+        Some(_) | None => current_estimate as u64,
     }
 }
 
-/// Compute the compaction threshold (FR-003) with a 70 % usage floor.
+/// Compute the compaction threshold (FR-003).
 ///
 /// When `config.threshold` is set (a fraction such as `0.8` for 80%), the
 /// threshold is `context_window * threshold` - the user-configured trigger
-/// point. Otherwise it falls back to the buffer-based model
+/// point, honoured exactly so `0.5` really means 50 %. Otherwise it falls back
+/// to the buffer-based model
 /// `context_window - max(output_tokens, context_window * buffer_fraction)`,
-/// saturating at zero so a tiny context window never produces an underflow.
+/// saturating at zero so a tiny context window never produces an underflow; in
+/// that case the result is raised to at least
+/// [`MIN_COMPACTION_THRESHOLD_FRACTION`] of the context window (70 %), so the
+/// derived buffer never summarises a conversation that has barely filled the
+/// window.
 ///
-/// In either case the result is raised to at least
-/// [`MIN_COMPACTION_THRESHOLD_FRACTION`] of the context window (70 %). This
-/// ensures that automatic pre-send compaction only runs once the conversation
-/// has reached 70 % of the model's context window, preventing premature
-/// summarisation after a routine prompt. Emergency overflow compaction bypasses
-/// this function, so it is not affected by the floor.
+/// Emergency overflow compaction bypasses this function, so it is not affected
+/// by the floor.
 #[must_use]
 pub fn compaction_threshold(
     context_window: usize,
@@ -438,16 +450,19 @@ pub fn compaction_threshold(
     buffer_fraction: f64,
     threshold: Option<f64>,
 ) -> usize {
-    let candidate = match threshold {
-        Some(frac) if (0.0..=1.0).contains(&frac) => ((context_window as f64) * frac) as usize,
+    match threshold {
+        // An explicit trigger point is the user's decision: honour it exactly.
+        Some(frac) if (0.0..=1.0).contains(&frac) => {
+            (((context_window as f64) * frac) as usize).min(context_window)
+        }
         _ => {
             let buffer_tokens =
                 ((context_window as f64) * buffer_fraction.clamp(0.0, 1.0)) as usize;
-            context_window.saturating_sub(output_tokens.max(buffer_tokens))
+            let candidate = context_window.saturating_sub(output_tokens.max(buffer_tokens));
+            let floor = ((context_window as f64) * MIN_COMPACTION_THRESHOLD_FRACTION) as usize;
+            candidate.max(floor).min(context_window)
         }
-    };
-    let floor = ((context_window as f64) * MIN_COMPACTION_THRESHOLD_FRACTION) as usize;
-    candidate.max(floor).min(context_window)
+    }
 }
 
 /// Evaluate whether compaction should fire for the upcoming LLM request.

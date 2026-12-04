@@ -953,6 +953,14 @@ impl App {
         self.context_partition_snapshot()
     }
 
+    /// Whether the prompt about to be sent should be deferred behind an
+    /// automatic compaction.
+    ///
+    /// Mirrors the agent loop's pre-send check: it fires only when
+    /// `compaction.auto` is enabled and the provider-reported context usage of
+    /// the last request exceeds the configured threshold. That count is what
+    /// the status bar and Context panel show as the window percentage, so the
+    /// decision matches the number the user is looking at.
     pub(crate) fn should_auto_compact_before_send(&self) -> bool {
         if self.session.auto_compact_in_progress
             || self.session.auto_compact_failed
@@ -966,19 +974,23 @@ impl App {
         {
             return false;
         }
+        let config = self.current_config();
+        if !config.compaction.auto {
+            return false;
+        }
         let Some(context_window) = self.selected_model_context_window() else {
             return false;
         };
 
-        // Use the shared estimator logic so the TUI pre-send check matches the
+        // Use the shared estimator logic so the GUI pre-send check matches the
         // agent/server path. The threshold is a fraction of the model's context
         // window (default 70%), which makes the trigger independent of the
         // model's absolute context size.
         let threshold = codemason_agent::compaction::compaction_threshold(
             context_window,
             0,
-            self.current_config().compaction.buffer,
-            self.current_config().compaction.threshold,
+            config.compaction.buffer,
+            config.compaction.threshold,
         ) as u64;
         self.session.last_input_tokens > threshold
     }

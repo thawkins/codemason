@@ -1416,16 +1416,36 @@ impl SessionProcessor {
         .await;
     }
 
-    /// Persist the provider-reported input-token figure into the session
-    /// state cache so the next turn starts with the same usage value shown
-    /// in the TUI. Shared by the compaction and post-LLM call sites.
-    fn persist_last_reported_input_tokens(&self, session_id: &str, tokens: u64) {
+    /// Persist the provider-reported input-token figure together with the local
+    /// estimate of the request it describes.
+    ///
+    /// The pair is what lets the next turn measure growth since that request
+    /// ([`crate::compaction::anchored_request_tokens`]) rather than comparing
+    /// the raw local estimate - which charges every tool definition - against
+    /// the compaction threshold.
+    ///
+    /// Passing `0` for `tokens` records "the provider has reported nothing that
+    /// describes the current history", which is what a compaction that replaced
+    /// the history leaves behind.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session the report belongs to.
+    /// * `tokens` - provider-reported `input_tokens`.
+    /// * `anchor_estimate` - local estimate of that same request, or `None`
+    ///   when unknown.
+    pub(crate) fn persist_reported_input_tokens(
+        &self,
+        session_id: &str,
+        tokens: u64,
+        anchor_estimate: Option<usize>,
+    ) {
         let session_state_lock = self
             .session_manager
             .as_ref()
             .session_state_cache(session_id);
         if let Ok(mut guard) = session_state_lock.lock() {
-            guard.set_last_reported_input_tokens(tokens);
+            guard.set_reported_input_tokens(tokens, anchor_estimate);
         } else {
             warn!(
                 session_id = %session_id,
@@ -2588,8 +2608,8 @@ impl SessionProcessor {
         // `context_window` so the orchestrator does not re-resolve it below.
         // PERF-032: the returned history is already an `Arc`, shared with the
         // session-state cache by refcount (no per-turn transcript clone).
-        let (chat_messages, last_reported_input_tokens, context_window) = self
-            .build_turn_chat_messages(
+        let (chat_messages, last_reported_input_tokens, context_window, reported_anchor_estimate) =
+            self.build_turn_chat_messages(
                 session_id,
                 agent,
                 &turn.model_ref,
@@ -2713,7 +2733,7 @@ impl SessionProcessor {
             // PERF-036: memoise the per-step request-token estimate so a step that
             // appends one message does not re-sum the whole history + tool schemas.
             token_tracker: crate::compaction::estimator::RequestTokenTracker::new(),
-            reported_anchor_estimate: None,
+            reported_anchor_estimate,
             rearm_below_threshold: None,
         };
         Ok((env, state))
@@ -3052,8 +3072,14 @@ impl SessionProcessor {
                     );
                     state.chat_messages = Arc::new(new_chat);
                     state.compressed_this_turn = true;
-                    // The history was replaced: no provider count
-                    // describes it yet, so drop the anchor.
+                    // The history was replaced: no provider count describes
+                    // it yet, so drop the anchor *and* the count. The
+                    // outcome's `compressed_tokens` is a local estimate of
+                    // the new history, not a provider report; storing it as
+                    // the reported count would pin the effective size at
+                    // that figure (with no anchor `anchored_request_tokens`
+                    // returns the count verbatim), so the history could grow
+                    // back to the threshold without ever compacting again.
                     state.reported_anchor_estimate = None;
                     // Re-arm candidate: the trigger stays disarmed until
                     // the provider's next report confirms the request is
@@ -3063,11 +3089,8 @@ impl SessionProcessor {
                     if outcome.compressed_tokens < outcome.original_tokens {
                         state.rearm_below_threshold = Some(decision.threshold);
                     }
-                    state.last_reported_input_tokens = outcome.compressed_tokens as u64;
-                    self.persist_last_reported_input_tokens(
-                        session_id,
-                        outcome.compressed_tokens as u64,
-                    );
+                    state.last_reported_input_tokens = 0;
+                    self.persist_reported_input_tokens(session_id, 0, None);
                     tracing::info!(
                         original_tokens = outcome.original_tokens,
                         compressed_tokens = outcome.compressed_tokens,
@@ -3154,9 +3177,31 @@ impl SessionProcessor {
 
         if llm_result.last_input_tokens > 0 {
             state.last_reported_input_tokens = llm_result.last_input_tokens;
-            // Persist the provider-reported input tokens into the session state cache
-            // so the next turn starts with the same usage value shown in the TUI.
-            self.persist_last_reported_input_tokens(session_id, llm_result.last_input_tokens);
+            // Anchor the provider count to the local estimate of the
+            // request it describes (`chat_messages` is still exactly what
+            // was sent; this step's reply is appended below), then persist
+            // the pair so the next turn measures growth against this
+            // request instead of comparing the raw estimate - which charges
+            // every tool definition - against the threshold.
+            //
+            // With `compaction.auto` off the anchor is not recomputed, and
+            // it must be dropped rather than carried over: the stored pair
+            // is a matched set, so keeping the previous request's anchor
+            // beside this request's larger count would make the next
+            // decision add growth this count already includes, once `auto`
+            // is turned back on.
+            let anchor = if turn.session_config.compaction.auto {
+                Some(state.token_tracker.estimate(
+                    Some(env.system_prompt.as_ref()),
+                    &state.chat_messages,
+                    &env.tool_definitions[..],
+                    self.get_cached_tool_definition_bytes(),
+                ))
+            } else {
+                None
+            };
+            state.reported_anchor_estimate = anchor;
+            self.persist_reported_input_tokens(session_id, llm_result.last_input_tokens, anchor);
             // First provider report after a reducing compaction: re-arm
             // auto-compaction only when it confirms usage recovered below
             // the threshold; otherwise stay disarmed for the turn.
@@ -3164,17 +3209,6 @@ impl SessionProcessor {
                 && llm_result.last_input_tokens <= threshold as u64
             {
                 state.compaction_attempted_this_turn = false;
-            }
-            // Anchor the provider count to the local estimate of the
-            // request it describes (`chat_messages` is still exactly what
-            // was sent; this step's reply is appended below).
-            if turn.session_config.compaction.auto {
-                state.reported_anchor_estimate = Some(state.token_tracker.estimate(
-                    Some(env.system_prompt.as_ref()),
-                    &state.chat_messages,
-                    &env.tool_definitions[..],
-                    self.get_cached_tool_definition_bytes(),
-                ));
             }
         }
         // T-008 (FR-014): tally this exchange's tokens into the loop

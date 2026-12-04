@@ -58,13 +58,14 @@ pub struct CompactionConfig {
     /// (0.0-1.0). Default: `0.7` (70 %).
     ///
     /// When set (e.g. `0.8` = 80%), compaction fires once the effective request
-    /// token count reaches `context_window * threshold`. When `None`, the
-    /// runner falls back to the buffer-based trigger described on [`buffer`].
+    /// token count exceeds `context_window * threshold`. The value is used
+    /// exactly as written, so `0.5` means 50 %. When `None`, the runner falls
+    /// back to the buffer-based trigger described on [`buffer`], which is raised
+    /// to at least 70 % of the context window.
     ///
-    /// The trigger threshold is raised to at least
-    /// [`MIN_COMPACTION_THRESHOLD_FRACTION`] of the context window (70 %), so
-    /// automatic pre-send compaction never runs on routine prompts that fill
-    /// less than 70 % of the available context.
+    /// The effective count is the provider-reported `input_tokens` of the last
+    /// request (the figure the status bar shows) plus any growth since it, so a
+    /// session whose usage sits below the threshold is never summarised.
     pub threshold: Option<f64>,
     /// Token buffer reserved for the model's response and safety margin.
     ///

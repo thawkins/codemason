@@ -326,6 +326,51 @@ async fn auto_compact_threshold_defers_the_send() {
     assert_eq!(app.status, "compacting before send...");
 }
 
+/// Usage below the configured threshold must not compact - whatever the local
+/// estimator says. The old turn-start check compared its own estimate (which
+/// charges the whole tool catalog) against the threshold, so a session that had
+/// barely filled the window summarised itself on every turn.
+#[tokio::test]
+async fn auto_compact_not_triggered_below_the_threshold() {
+    let (_g, _e, _t, mut app) = isolated_app();
+    configure_provider(&mut app, "ollama", "ollama/qwen3:latest");
+    app.session
+        .messages
+        .push(Message::user_text("slash-support", "earlier turn"));
+    // A 200k window with 40k reported usage: 20%, far under the 70% default.
+    app.session.selected_model_ctx_window = Some(200_000);
+    app.session.last_input_tokens = 40_000;
+
+    type_and_enter(&mut app, "next turn").await;
+
+    assert!(
+        app.session.pending_send_after_compact.is_none(),
+        "20% usage must be sent without compacting"
+    );
+}
+
+/// `compaction.auto: false` disables the automatic pre-send path entirely; the
+/// GUI check ignored the flag before this.
+#[tokio::test]
+async fn auto_compact_respects_the_auto_flag() {
+    let (_g, _e, _t, mut app) =
+        isolated(r#"{ "defaultAgent": "general", "compaction": { "auto": false } }"#);
+    configure_provider(&mut app, "ollama", "ollama/qwen3:latest");
+    app.session
+        .messages
+        .push(Message::user_text("slash-support", "earlier turn"));
+    // 10k of a 1k window is 1000% - far over any trigger.
+    app.session.selected_model_ctx_window = Some(1_000);
+    app.session.last_input_tokens = 10_000;
+
+    type_and_enter(&mut app, "next turn").await;
+
+    assert!(
+        app.session.pending_send_after_compact.is_none(),
+        "compaction.auto: false must disable the automatic pre-send path"
+    );
+}
+
 #[tokio::test]
 async fn resume_continuation_via_slash_command() {
     let (_g, _e, _t, mut app) = isolated_app();

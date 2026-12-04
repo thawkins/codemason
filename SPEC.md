@@ -997,7 +997,7 @@ graph LR
 | Phase | Responsibility |
 |-------|----------------|
 | Build Context | Assemble system prompt, memories, code index, conversation history |
-| Compact | Summarise conversation history when estimated request tokens exceed the configured percentage of the model's context window (`threshold`, default 70%) or, when `threshold` is null, `context_window - max(output_tokens, compaction.buffer)` (FR-003); emergency compaction on provider context-overflow errors (FR-004) |
+| Compact | Summarise conversation history when the provider-reported context usage (what the status bar shows, plus any growth since that request) exceeds the configured percentage of the model's context window (`threshold`, default 70%) or, when `threshold` is null, `context_window - max(output_tokens, compaction.buffer)` (FR-003); emergency compaction on provider context-overflow errors (FR-004) |
 | LLM Call | Send request to selected provider |
 | Stream | Emit assistant chunks and tool call events |
 | Execute Tools | Check permissions, run tools, record results |
@@ -1847,8 +1847,9 @@ and summary output-token values).
     // Fraction of the model's context window at which automatic pre-send
     // compaction triggers (0.0–1.0). Default: 0.7 (70 %). This is the
     // recommended, model-independent trigger: 70 % of a 32k window is 22.4k
-    // tokens, while 70 % of a 200k window is 140k tokens. The threshold is
-    // never below 70 %, even when a fraction-based fallback is used.
+    // tokens, while 70 % of a 200k window is 140k tokens. The value is used
+    // exactly as written - 0.5 means 50 %. The 70 % floor applies only to the
+    // buffer-based fallback used when `threshold` is null.
     "threshold": 0.7,
     // Response/safety buffer as a fraction of the model's context window.
     // Only used when `threshold` is null. Compaction then triggers when
@@ -1877,17 +1878,33 @@ and summary output-token values).
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `auto` | bool | `true` | Enable automatic pre-send compaction (FR-008) |
-| `threshold` | f64 | `0.7` | Fraction of context window that triggers compaction; model-independent |
+| `threshold` | f64 | `0.7` | Fraction of context window that triggers compaction; model-independent, and used exactly as written (so `0.5` means 50 %) |
 | `buffer` | f64 | `0.10` | Fallback response/safety buffer as a fraction of the context window when `threshold` is null (FR-011) |
 | `keep.tokens` | f64 | `0.20` | Fraction of context window reserved for recent turns preserved verbatim (FR-011) |
 | `model` | object | none | Optional fast/cheap model override for the summarisation call (`/compact` and `compact_session` only); the session's primary model is used when unset. The pre-send auto-compaction path always uses the session's primary model and publishes an `AgentNotice` when an override is configured |
 | `summary_tokens` | usize | `1500` | Maximum tokens requested for the compaction summary output (FR-011) |
 | `tool_output_max_chars` | usize | `2000` | Truncation limit for each tool output serialised into the summarisation prompt |
 
-The compaction trigger threshold is always raised to at least 70 % of the
-model's context window, so automatic pre-send compaction never fires on routine
-prompts that fill less than 70 % of the available context. Emergency overflow
-compaction is not subject to this floor.
+An explicit `threshold` is the trigger point and is honoured exactly. When
+`threshold` is null the derived buffer-based threshold is raised to at least
+70 % of the model's context window, so automatic pre-send compaction never fires
+on routine prompts that fill less than 70 % of the available context. Emergency
+overflow compaction is not subject to this floor.
+
+The usage figure compared against the threshold is the provider-reported
+`input_tokens` of the last request - the same number the status bar and Context
+panel show - plus any growth measured since it. The local estimator (which
+charges every tool definition) is only used before any provider count exists,
+so a session whose usage sits below the threshold is never summarised. The
+reported count and the local estimate of the request it describes are stored as
+a matched pair, and a pair is only ever written whole: the anchor is dropped
+whenever it is not recomputed (`compaction.auto` off), and a compaction clears
+both halves, because its `compressed_tokens` is an estimate of the new history
+rather than something a provider reported about a request it received - storing
+it as the reported count would freeze the effective size and never compact that
+history again. The count is persisted as soon as a provider reports it, not only
+after a successful exchange, so usage a failed stream already published to the
+frontend is not discarded.
 
 Pre-send compaction summarises the turn's in-memory request (which keeps
 request-only messages such as background reports and hook observations, and
