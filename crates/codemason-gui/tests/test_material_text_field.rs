@@ -401,3 +401,81 @@ fn test_material_text_field_editable_value_reports_the_clicked_character() {
         "a press with no pointer on the field moves no caret"
     );
 }
+
+/// A bound field's editor restores the *binding's* caret, not the one its last
+/// visit left behind.
+///
+/// A bound field's editor id is derived from its label, so it outlives the
+/// dialog that drew it. Seeding a fresh editor state on the first draw is
+/// therefore not enough: a dialog reopened with its text selected - `/rename`
+/// selects the whole title - would find the caret the previous visit left at the
+/// end of the text and read *that* back into the binding, so the reopened
+/// selection was lost and the first typed character appended instead of
+/// replacing. The stored caret is synchronised from the binding on every frame
+/// the editor does not hold the focus.
+#[test]
+fn test_material_text_field_bound_editor_takes_the_bindings_caret_back() {
+    use codemason_app_core::input_field::InputField;
+    use codemason_gui::material::text_field::{field_id, outlined_bound_field};
+
+    let label = "Session name";
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 160.0))
+        .build_ui_state(
+            move |ui, field: &mut InputField| {
+                outlined_bound_field(ui, &palette, label, field, None, false, 0);
+            },
+            InputField::with_text("Old title"),
+        );
+
+    // The first visit edits the field, leaving the editor's own caret at the end
+    // of the text it typed over.
+    harness.run();
+    let field = harness.get_by_label(label);
+    field.focus();
+    field.type_text("x");
+    harness.run();
+    assert_eq!(
+        harness.state().text(),
+        "Old titlex",
+        "the first visit typed into the field"
+    );
+
+    // The second visit opens with the whole title selected, as `/rename` does,
+    // and the reader clicks nothing: the editor still exists, with the caret the
+    // first visit left at its end.
+    harness
+        .ctx
+        .memory_mut(|m| m.surrender_focus(field_id(label)));
+    harness.state_mut().select_all();
+    harness.run();
+
+    assert_eq!(
+        harness.state().selection_anchor(),
+        Some(0),
+        "the reopened dialog still holds its whole-title selection"
+    );
+    let stored = egui::TextEdit::load_state(&harness.ctx, field_id(label))
+        .and_then(|state| state.cursor.char_range())
+        .map(|range| {
+            let r = range.as_sorted_char_range();
+            r.start.0..r.end.0
+        });
+    assert_eq!(
+        stored,
+        Some(0..10),
+        "the editor draws the binding's selection, not the caret the last visit \
+         left behind"
+    );
+
+    // And the selection the reopened dialog holds still replaces the title.
+    harness.get_by_label(label).focus();
+    harness.get_by_label(label).type_text("y");
+    harness.run();
+    assert_eq!(
+        harness.state().text(),
+        "y",
+        "the reopened selection replaced the title instead of appending to it"
+    );
+}

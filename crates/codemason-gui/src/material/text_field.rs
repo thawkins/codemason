@@ -526,23 +526,13 @@ fn bound_text(
     // The editor's stored caret is only the truth while the editor holds the
     // focus. Otherwise the binding owns it - the App's arrow keys, a `/loop`
     // field reset, a rename dialog reopened with its name selected all move it -
-    // so the stored caret is synchronised from the binding before drawing. A
-    // field's editor id is derived from its label and therefore outlives the
-    // dialog that drew it, so seeding a fresh state on the first draw is not
-    // enough: a later visit would restore the caret the last one left behind
-    // (and a click on the field's padding, which focuses it without placing a
-    // caret, would then read that stale selection back into the binding). The
-    // rest of the editor state - scroll, undoer - is kept.
-    let mut editor = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-    if ui.ctx().memory(|m| m.focused()) != Some(id) {
-        editor
-            .cursor
-            .set_char_range(Some(egui::text::CCursorRange::two(
-                egui::text::CCursor::new(state.anchor),
-                egui::text::CCursor::new(state.cursor),
-            )));
-        editor.store(ui.ctx(), id);
-    }
+    // so the stored caret is synchronised from the binding. A field's editor id
+    // is derived from its label and therefore outlives the dialog that drew it,
+    // so seeding a fresh state on the first draw is not enough: a later visit
+    // would restore the caret the last one left behind, and a click on the
+    // field's padding (which focuses it without placing a caret) would then read
+    // that stale selection back into the binding.
+    seed_editor_caret(ui.ctx(), id, state);
     let response = ui.place(input, edit);
     if area.clicked() {
         ui.memory_mut(|m| m.request_focus(response.id));
@@ -559,6 +549,14 @@ fn bound_text(
     {
         state.anchor = anchor;
         state.cursor = cursor;
+    }
+    // The editor stores its own caret at the end of its draw, even while it is
+    // not being edited, so the seeding above is undone by the very frame it is
+    // meant for. Seed it again afterwards for an unfocused field, so the state a
+    // later visit loads - and a padding click that focuses without placing a
+    // caret - is the binding's, never the caret left behind by the last visit.
+    if !response.has_focus() {
+        seed_editor_caret(ui.ctx(), response.id, state);
     }
     let look = Look {
         label,
@@ -621,6 +619,31 @@ fn record_bound_geometry(
         }
     }
     record_geometry(ui, label, rect, caret_xs);
+}
+
+/// Store `state` as editor `id`'s caret and selection, keeping the rest of its
+/// stored state (scroll, undoer).
+///
+/// This is only for an editor that does not hold the focus: while it does, the
+/// editor is the truth and the binding follows it.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, where the editor's state is kept.
+/// * `id` - the editor's id.
+/// * `state` - the caret and selection the field's binding holds.
+fn seed_editor_caret(ctx: &egui::Context, id: Id, state: &FieldSelection) {
+    if ctx.memory(|m| m.focused()) == Some(id) {
+        return;
+    }
+    let mut editor = TextEdit::load_state(ctx, id).unwrap_or_default();
+    editor
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(state.anchor),
+            egui::text::CCursor::new(state.cursor),
+        )));
+    editor.store(ctx, id);
 }
 
 /// The selection an editor with id `id` holds, as `(anchor, caret)`
