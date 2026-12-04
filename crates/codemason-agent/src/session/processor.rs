@@ -2715,6 +2715,7 @@ impl SessionProcessor {
             watchdog_timed_out: false,
             subagent_summary_nudged: false,
             stall_nudges: 0,
+            consecutive_stall_nudges: 0,
             last_interim_parts_count: None,
             turn_snapshot_taken: false,
             cumulative_model_wait_ms: 0,
@@ -2794,6 +2795,12 @@ impl SessionProcessor {
         // Tool dispatch phase
         self.run_tool_phase(env, state, step, &mut llm_result)
             .await?;
+
+        // Real work ends a stall streak: only a model that narrates
+        // repeatedly WITHOUT acting is bounded. Without this reset one
+        // per-turn budget was spent by the first two stalls of a long
+        // turn, so every later stall ended the turn silently.
+        state.consecutive_stall_nudges = 0;
 
         self.inject_background_and_save(env, state).await;
         std::ops::ControlFlow::Continue(())
@@ -3435,9 +3442,20 @@ impl SessionProcessor {
             }
         }
         // Feed back the "continue" the user would otherwise have to
-        // type, a bounded number of times.
-        if stalled && state.stall_nudges < crate::session::stall_guard::MAX_STALL_NUDGES {
+        // type. The budget is a streak, not one per-turn allowance: a
+        // long turn stalls more than twice, and spending the whole
+        // budget on its first two stalls left every later stall
+        // unanswered - the user then had to type "continue" themselves.
+        // A step whose tools ran resets the streak (see
+        // `run_tool_phase`), so the bounds only stop a model that
+        // narrates repeatedly without acting.
+        if stalled
+            && state.consecutive_stall_nudges
+                < crate::session::stall_guard::MAX_CONSECUTIVE_STALL_NUDGES
+            && state.stall_nudges < crate::session::stall_guard::MAX_STALL_NUDGES_PER_TURN
+        {
             state.stall_nudges += 1;
+            state.consecutive_stall_nudges += 1;
             self.inject_stall_nudge(
                 session_id,
                 step,
@@ -3445,6 +3463,19 @@ impl SessionProcessor {
                 &mut state.chat_messages,
             );
             return StepExit::Continue;
+        }
+        // The stall was detected but the budget refused the nudge. Say
+        // so, instead of ending the turn in silence after the notice
+        // above already promised the model would be asked to continue.
+        if stalled {
+            self.event_bus.publish(Event::AgentNotice {
+                session_id: session_id.to_string(),
+                message: format!(
+                    "Stall not auto-continued: {} consecutive nudge(s) with no \
+                     tool call, {} in this turn. Type \"continue\" to resume.",
+                    state.consecutive_stall_nudges, state.stall_nudges
+                ),
+            });
         }
         // T-005 (FR-007, FR-010): the verification gate. A
         // no-tool-call response from a loop with a verification
@@ -4957,6 +4988,11 @@ struct TurnState {
     /// Count of stall nudges fed to a primary agent this turn. See
     /// [`crate::session::stall_guard`].
     stall_nudges: u32,
+    /// Count of stall nudges fed since the last step whose tools ran. Reset by
+    /// real work, so a long turn gets a fresh streak instead of spending one
+    /// per-turn budget on its first two stalls. See
+    /// [`crate::session::stall_guard`].
+    consecutive_stall_nudges: u32,
     /// M-008 (amended): count of assistant parts at the last interim save.
     /// Parts are only ever pushed or popped (stream deltas, per-call
     /// tool-call appends, the sub-agent narration nudge) - never mutated in
