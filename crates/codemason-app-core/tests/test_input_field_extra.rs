@@ -588,3 +588,41 @@ fn is_global_quit_key_matches_ctrl_c_and_ctrl_d_only() {
     )));
     assert!(!is_global_quit_key(k(KeyCode::Enter)));
 }
+
+/// A shift-selection that runs into the start of the text leaves no anchor
+/// behind, so the character typed after it appends instead of eating itself.
+///
+/// [`set_selection`] drops a collapsed anchor, but the keyboard selection
+/// setters do not: `select_left` at the start of `x` leaves `anchor == cursor
+/// == 0`, and `insert_char` only clears an anchor when `selection_range()` is
+/// nonempty, so the next key read that pair as the one-character selection
+/// `0..1` and deleted the character just typed (`ax` then `b` gave `bx`).
+#[test]
+fn select_left_at_the_start_leaves_no_anchor_behind() {
+    let mut f = InputField::with_text("x");
+    f.move_left();
+    f.select_left();
+    assert_eq!(f.cursor(), 0);
+    f.insert_char('a');
+    assert!(
+        f.selection_anchor().is_none(),
+        "typing replaced the selection, so nothing is selected"
+    );
+    f.insert_char('b');
+    assert_eq!(f.text(), "abx", "each character goes in at the caret");
+    assert_eq!(f.cursor(), 2);
+}
+
+/// The same at the end of the text: a shift-selection that clamps to the caret
+/// leaves nothing selected.
+#[test]
+fn select_right_at_the_end_leaves_no_anchor_behind() {
+    let mut f = InputField::with_text("x");
+    f.move_end();
+    f.select_right();
+    assert_eq!(f.cursor(), 1);
+    f.insert_char('a');
+    assert!(f.selection_anchor().is_none());
+    f.insert_char('b');
+    assert_eq!(f.text(), "xab", "each character appends");
+}

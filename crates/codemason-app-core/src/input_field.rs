@@ -116,13 +116,26 @@ impl InputField {
     pub fn set_selection(&mut self, anchor: usize, cursor: usize) {
         let len = self.text.chars().count();
         self.cursor = cursor.min(len);
-        let anchor = anchor.min(len);
-        // A collapsed range selects nothing, so it must not leave an anchor
-        // behind: [`Self::selection_range`] tests `anchor != cursor` but
-        // [`Self::insert_char`] would then read a stale one on the next key and
-        // delete the character just typed (`set_selection(1, 1)` on `x`, then
-        // `y` and `z`, gave `xz`).
-        self.anchor = (anchor != self.cursor).then_some(anchor);
+        self.anchor = Some(anchor.min(len));
+        self.drop_collapsed_anchor();
+    }
+
+    /// Drop the anchor when it sits on the caret, so a collapsed selection
+    /// leaves nothing selected.
+    ///
+    /// [`Self::selection_range`] tests `anchor != cursor`, but
+    /// [`Self::insert_char`] only clears the anchor when that reports a range,
+    /// so an anchor left on the caret would be read as a one-character
+    /// selection on the next key and delete the character just typed
+    /// (`set_selection(1, 1)` on `x`, then `y` and `z`, gave `xz`). Every
+    /// setter that places an anchor collapses it here, so the two ends can
+    /// never be left equal: a shift-selection that runs into either end of the
+    /// text (`select_left` at the start) and a select-all of empty text both
+    /// end on the caret too.
+    fn drop_collapsed_anchor(&mut self) {
+        if self.anchor == Some(self.cursor) {
+            self.anchor = None;
+        }
     }
 
     /// Whether the field is empty.
@@ -290,6 +303,7 @@ impl InputField {
             self.anchor = Some(self.cursor);
         }
         self.cursor = self.cursor.saturating_sub(1);
+        self.drop_collapsed_anchor();
     }
 
     /// Start or extend a selection one character to the right.
@@ -298,12 +312,14 @@ impl InputField {
             self.anchor = Some(self.cursor);
         }
         self.cursor = (self.cursor + 1).min(self.len_chars());
+        self.drop_collapsed_anchor();
     }
 
     /// Select all text.
     pub fn select_all(&mut self) {
         self.anchor = Some(0);
         self.cursor = self.len_chars();
+        self.drop_collapsed_anchor();
     }
 
     /// Clear any active selection without moving the cursor.
@@ -434,6 +450,7 @@ impl InputField {
                     self.anchor = Some(self.cursor);
                 }
                 self.move_word_left();
+                self.drop_collapsed_anchor();
                 true
             }
             Right if key.mods == (Modifiers::CTRL | Modifiers::SHIFT) => {
@@ -441,6 +458,7 @@ impl InputField {
                     self.anchor = Some(self.cursor);
                 }
                 self.move_word_right();
+                self.drop_collapsed_anchor();
                 true
             }
             Left if key.mods == Modifiers::SHIFT => {
