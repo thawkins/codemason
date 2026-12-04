@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [1.0.188] - 2026-12-04
+
+The prompt's `@` file browser opens on the `@` keystroke itself, the **Agent**
+ribbon tab gains **Cleanup** and the ribbon a **Spec** menu, and a plan
+awaiting review is drawn as an inline card in the transcript that produced it.
+Context compaction now triggers on the usage the provider reports rather than a
+local estimate, team teardown re-checks its evidence at the moment of removal,
+and dialog text fields got real selection, cut/copy/paste and click-to-caret
+editing.
+
 ### Added
 
 - Added: typing `@` in the prompt now opens the file browser on that
