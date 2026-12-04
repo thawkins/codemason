@@ -2258,7 +2258,12 @@ modes (`cdmn run`, `serve`, ACP) are unchanged, and `--no-tui` keeps the plain
 stdin/stdout mode. The window opens maximized the first time and then restores
 its size, position and maximized state (`gui-window.json`); the dock layout is
 persisted in `gui-layout.json` and shortcut overrides in `gui-keys.json`, all in
-the codemason config directory. The font stack bundles Roboto Flex Regular and
+the codemason config directory. Dialogs follow one Material layout: headline,
+body, any error (`material::dialog::dialog_error`, Body Medium in the `error`
+role), the action row (confirming action rightmost), then the key hint. In a
+two-option confirmation the filled button is the one `Enter` picks, so the
+emphasis follows app-core's cursor rather than always marking the confirming
+answer. The font stack bundles Roboto Flex Regular and
 Medium (static wght 400 and 500 instances, the Material Design 3 typeface) for
 proportional text and its bold weight (SIL Open Font License 1.1,
 `crates/codemason-gui/assets/fonts/RobotoFlex-LICENSE.txt`), Inter Regular and

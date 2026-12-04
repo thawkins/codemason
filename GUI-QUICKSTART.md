@@ -109,6 +109,8 @@ for it):
   wider rows, and the status bar ends with a zoom slider (50% to 200%;
   Ctrl+Plus and Ctrl+Minus still work). In a narrow window the rest of the
   status bar wraps beside the slider instead of running under it.
+- In a confirmation dialog the filled button is the answer `Enter` picks
+  (`No` or `Cancel` when it opens); `Left`/`Right` move it.
 
 ### Title bar
 

@@ -2,6 +2,19 @@
 
 **Version:** 1.0.187
 
+> **Material consistency pass over the GUI dialogs (unreleased).** No crate is
+> added or removed. `1209cd8` adds one public function,
+> `material::dialog::dialog_error`, and changes eight dialogs, the store rail
+> headings, the confirm action row, the Output view footer and the sessions
+> row highlight in `codemason-gui`; three tests are added (the filled button
+> follows the selection, shared error text, the Output view's Close at its
+> foot), each shown to fail without its fix. `c162982` fixes the clippy 1.97
+> `float_cmp` and `duration_suboptimal_units` warnings in eight GUI test files,
+> the GUI test support and `codemason-server` without weakening any assertion.
+> `codemason-gui`: 965 tests pass. README.md and QUICKSTART.md are unchanged
+> (no command or setting moved); SPEC.md, GUI-QUICKSTART.md and CHANGELOG.md
+> describe the change.
+
 > **The root cause of the Ollama Cloud stalls (unreleased).** No crate, file or
 > public API is added or removed. `2f623695` changes the wire encoders in
 > `codemason-llm` only: native Ollama sends a step's text and tool calls as one
