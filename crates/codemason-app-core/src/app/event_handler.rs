@@ -1646,12 +1646,34 @@ impl App {
             LogLevel::Info,
             format!("agent restore requested ({} chars)", summary.len()),
         );
-        // Show plan approval dialog instead of immediately restoring.
-        // The user presses Approve/Reject (Enter/r) to proceed.
+        // The plan is drawn as a widget in the transcript of the session that
+        // produced it (spec `agentui`), not shown in a window modal: the modal
+        // hid the transcript the plan belongs to and swallowed every key while
+        // it was open.
+        //
+        // Anchor it where it was written - the last message of this session's
+        // transcript is the assistant message carrying the plan - so the widget
+        // is drawn directly after it. A background session plans against its
+        // own transcript, which is the list the frontend draws when that
+        // session is focused.
+        let anchor = match self
+            .background
+            .iter()
+            .find(|view| view.session_id == self.session.session_id)
+        {
+            Some(view) => view.messages.last().map(|m| m.id.clone()),
+            None => self.session.messages.last().map(|m| m.id.clone()),
+        };
         self.session.plan_approval_pending = Some(PlanApprovalState {
             plan_text: summary.to_string(),
-            cursor_approve: true,
+            anchor,
         });
+        // Close the planning message at the plan. The anchor above is only the
+        // point of the plan if the message ends there: a turn that carries on
+        // afterwards would otherwise append into that same message, growing it
+        // past the widget and drawing the settled record below continuation
+        // text said after the decision.
+        self.session.force_new_message = true;
     }
 
     /// Handle [`Event::TaskCompleted`] for the focused session.

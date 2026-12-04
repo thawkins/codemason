@@ -95,9 +95,19 @@ fn last_message(app: &App) -> String {
 
 /// Bounded wait for the off-loop install worker to deposit its result, then
 /// drain it through the poll.
+///
+/// The bound is wall clock, not a poll count: the worker copies a plugin source
+/// tree and writes it into the store, so its duration depends on the
+/// filesystem, and a fixed number of 10 ms polls expired under a full
+/// `cargo nextest` run (7572 tests in flight) even though the same test passed
+/// in isolation - a bare 5 s cap measured the machine's load, not the install.
+/// Sixty seconds is still bounded (nextest kills a test at 150 s) but is not a
+/// load assertion; a worker that really hangs still fails the test with this
+/// message instead of the run being killed.
 fn drain_install(app: &mut App) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     let mut delivered = false;
-    for _ in 0..500 {
+    while std::time::Instant::now() < deadline {
         if app
             .plugin_store_install_result
             .lock()

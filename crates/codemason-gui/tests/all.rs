@@ -96,6 +96,8 @@ mod test_autofix_panel_gui;
 mod test_autofix_row;
 #[path = "test_bridge.rs"]
 mod test_bridge;
+#[path = "test_cleanup_dialog_gui.rs"]
+mod test_cleanup_dialog_gui;
 #[path = "test_clipboard.rs"]
 mod test_clipboard;
 #[path = "test_command_palette.rs"]
@@ -142,6 +144,8 @@ mod test_material_badge;
 mod test_material_button;
 #[path = "test_material_card.rs"]
 mod test_material_card;
+#[path = "test_material_checkbox.rs"]
+mod test_material_checkbox;
 #[path = "test_material_chip.rs"]
 mod test_material_chip;
 #[path = "test_material_dialog.rs"]
@@ -180,6 +184,8 @@ mod test_overlays;
 mod test_palette;
 #[path = "test_panels.rs"]
 mod test_panels;
+#[path = "test_plan_widget.rs"]
+mod test_plan_widget;
 #[path = "test_prompt.rs"]
 mod test_prompt;
 #[path = "test_provider_dialog_masking_gui.rs"]

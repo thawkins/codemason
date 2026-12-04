@@ -4,7 +4,8 @@
 //! A dialog is drawn in [`dialog_frame`] (a `surface_container_high` fill
 //! with extra-large corners at elevation 3) as [`dialog_headline`], then
 //! [`dialog_body`], then [`dialog_actions`], which right-aligns its
-//! buttons.
+//! buttons. [`dialog_actions_wrapped`] is the same row for a surface narrower
+//! than its buttons: it wraps where `dialog_actions` would overflow.
 //!
 //! Dependencies: `egui`, and this crate's palette and metrics.
 
@@ -70,6 +71,37 @@ pub fn dialog_actions<R>(
     let size = egui::Vec2::new(ui.available_width(), super::button::HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = space::SM;
+        add(ui)
+    })
+}
+
+/// Draw an action row that **wraps** onto a second right-aligned row instead of
+/// running past the edge of the surface it is drawn in.
+///
+/// [`dialog_actions`] lays its buttons out on one non-wrapping row, which is
+/// right for a dialog because the dialog owns its width. A row drawn inside a
+/// pane the reader can narrow - an inline transcript card - cannot make that
+/// assumption: each Material button reserves its whole label width, so a row of
+/// wide labels puts the trailing buttons outside the pane, where not even
+/// vertical scrolling can reach them.
+///
+/// This variant keeps [`dialog_actions`]'s order and alignment - the first
+/// button added is still the rightmost, so the confirming action keeps the
+/// right edge - and starts a new right-aligned row whenever the next button
+/// does not fit.
+///
+/// # Returns
+///
+/// What `add` returned.
+pub fn dialog_actions_wrapped<R>(
+    ui: &mut egui::Ui,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> InnerResponse<R> {
+    let size = egui::Vec2::new(ui.available_width(), super::button::HEIGHT);
+    let layout = Layout::right_to_left(egui::Align::Center).with_main_wrap(true);
+    ui.allocate_ui_with_layout(size, layout, |ui| {
+        // One gap, both between two buttons on a row and between two rows.
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(space::SM);
         add(ui)
     })
 }

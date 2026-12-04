@@ -91,7 +91,9 @@ use std::time::{Duration, Instant};
 use codemason_agent::message::{Message, Role as MessageRole};
 use codemason_app_core::activity::{ActivityGroup, group_activity};
 use codemason_app_core::app::App;
-use codemason_app_core::app::{PendingQuestion, QuestionRequest, SettledQuestion};
+use codemason_app_core::app::{
+    PendingQuestion, PlanDecision, QuestionRequest, SettledPlan, SettledQuestion,
+};
 use codemason_app_core::markdown::{
     MarkdownPiece, autolink_bare_urls, has_table, split_standalone_images,
 };
@@ -110,6 +112,7 @@ use crate::metrics::{radius, space, text_size};
 use crate::palette::Palette;
 use crate::panels::code_block::{CodeAction, code_block_ui};
 use crate::panels::mermaid::{is_mermaid, mermaid_ui};
+use crate::panels::plan_widget;
 use crate::panels::question_widget::{self, QuestionAction, QuestionBlock, QuestionChoice};
 use crate::styled_text::{Bold, FONT_SIZE, styled_to_layout_job};
 
@@ -166,6 +169,8 @@ enum BlockAction {
         /// The question being dismissed.
         request_id: String,
     },
+    /// The reader decided the pending plan `decision` this frame.
+    Plan(PlanDecision),
 }
 
 /// The space between two blocks of one message: the added gap plus the
@@ -191,6 +196,24 @@ fn settled_question_entry_id(request_id: &str) -> String {
     format!("question-settled::{request_id}")
 }
 
+/// The cached `Entry` id of a pending plan's block.
+///
+/// One plan is pending per session at a time, so a constant id is enough: the
+/// widget keeps its measured height from frame to frame, and the settled record
+/// below takes a different id so the two are never confused.
+fn plan_entry_id() -> String {
+    "plan-pending".to_string()
+}
+
+/// The cached `Entry` id of a settled plan record's block, from its position in
+/// the session's settled list.
+///
+/// The index keeps two records in one session apart; the pending widget's id is
+/// different again, so a record is never mistaken for the widget it replaced.
+fn settled_plan_entry_id(index: usize) -> String {
+    format!("plan-settled::{index}")
+}
+
 /// Accessible label of the transcript.
 pub const MESSAGES_LABEL: &str = "Messages";
 
@@ -212,6 +235,13 @@ enum EntryKind {
     /// Neither is a message: each is drawn as its own card with no turn chip
     /// or accent rule, and neither is part of the model's context (FR-001).
     Question,
+    /// A plan awaiting the reader's decision, or the settled record that
+    /// replaced one.
+    ///
+    /// Like a question entry it is drawn as its own card with no turn framing,
+    /// and it is not part of the model's context: it is a snapshot of what the
+    /// agent proposed, drawn where it was proposed.
+    Plan,
 }
 
 /// One message's (or one pending question's) cached rendering.
@@ -315,6 +345,62 @@ impl Entry {
         entry
     }
 
+    /// The entry for a plan awaiting the reader's decision, from the core's
+    /// block for it.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - the plan text the plan agent wrote.
+    /// * `rows` - the row heights to estimate the entry's height from.
+    ///
+    /// # Returns
+    ///
+    /// A plan entry with a constant id, so the widget keeps its measured height
+    /// from frame to frame.
+    fn plan(text: &str, rows: RowHeights) -> Self {
+        let mut entry = Self {
+            id: plan_entry_id(),
+            edit_seq: 0,
+            kind: EntryKind::Plan,
+            blocks: vec![TranscriptBlock::plan(text)],
+            // A plan's buttons are not gated on an answer delay: a plan is not
+            // a question, and nothing replaces it that a stray click could
+            // decide by mistake.
+            answerable: true,
+            source: String::new(),
+            height: 0.0,
+        };
+        entry.height = entry.estimate(rows);
+        entry
+    }
+
+    /// The entry for one settled plan record, from the core's block for it.
+    ///
+    /// # Arguments
+    ///
+    /// * `record` - the settled record its session kept.
+    /// * `index` - the record's position in the session's settled list, which
+    ///   keeps two records in one session apart.
+    /// * `rows` - the row heights to estimate the entry's height from.
+    ///
+    /// # Returns
+    ///
+    /// A record entry whose id is distinct from the pending widget's, so the
+    /// record never reuses the widget's measured height.
+    fn settled_plan(record: &SettledPlan, index: usize, rows: RowHeights) -> Self {
+        let mut entry = Self {
+            id: settled_plan_entry_id(index),
+            edit_seq: 0,
+            kind: EntryKind::Plan,
+            blocks: vec![TranscriptBlock::plan_settled(record.decision)],
+            answerable: false,
+            source: String::new(),
+            height: 0.0,
+        };
+        entry.height = entry.estimate(rows);
+        entry
+    }
+
     /// The height this entry is drawn at before it is measured: each block's
     /// text rows, the gaps between blocks, a card's chip and margins, and the
     /// gap after the message. Exact for plain one-paragraph blocks, so a
@@ -341,6 +427,8 @@ impl Entry {
                         expire_at_ms,
                         ..
                     } => question_card_height(question, options, expire_at_ms.is_some(), rows),
+                    TranscriptBlock::Plan { text } => plan_card_height(text, rows),
+                    TranscriptBlock::PlanSettled { .. } => settled_plan_card_height(rows),
                     TranscriptBlock::Code { .. } => lines.mul_add(
                         rows.code,
                         rows.header + space::XS + CARD_PADDING + CARD_STROKE,
@@ -363,9 +451,9 @@ impl Entry {
                 rows.chip + space::XS + CARD_PADDING + CARD_STROKE
             }
             EntryKind::Message(MessageRole::Assistant) => 0.0,
-            // A question is drawn as its own card, whose padding its estimate
-            // already carries.
-            EntryKind::Question => 0.0,
+            // A question or a plan is drawn as its own card, whose padding its
+            // estimate already carries.
+            EntryKind::Question | EntryKind::Plan => 0.0,
         };
         text.max(rows.label) + gaps + card + space::MD
     }
@@ -429,6 +517,42 @@ fn settled_card_height(question: &str, rows: RowHeights) -> f32 {
         rows.label + space::XS + question_rows.mul_add(rows.label, space::XS) + rows.label,
     );
     CARD_STROKE.mul_add(2.0, head)
+}
+
+/// The estimated height of a pending plan's card, in points: the card's
+/// padding, the kicker line, the plan text and the action row.
+///
+/// The plan wraps, and an estimate cannot know where it breaks, so it counts
+/// one row per source line and accepts that the measured height replaces it
+/// once the card is laid out.
+///
+/// # Arguments
+///
+/// * `text` - the plan text.
+/// * `rows` - the row heights of the current style.
+///
+/// # Returns
+///
+/// The height the card is expected to take.
+fn plan_card_height(text: &str, rows: RowHeights) -> f32 {
+    let text_rows = text.lines().count().max(1) as f32;
+    let head = CARD_PADDING.mul_add(2.0, rows.label + space::SM);
+    let body = text_rows.mul_add(rows.label, space::MD + crate::material::button::HEIGHT);
+    CARD_STROKE.mul_add(2.0, head + body)
+}
+
+/// The estimated height of a settled plan record's card, in points: the card's
+/// padding and its one line naming the decision.
+///
+/// # Arguments
+///
+/// * `rows` - the row heights of the current style.
+///
+/// # Returns
+///
+/// The height the record is expected to take.
+fn settled_plan_card_height(rows: RowHeights) -> f32 {
+    CARD_STROKE.mul_add(2.0, CARD_PADDING.mul_add(2.0, rows.label))
 }
 
 /// The row heights a message estimate is built from.
@@ -508,6 +632,10 @@ pub struct MessagesView {
     /// A pending question the reader answered or dismissed this frame, for
     /// the caller to take with [`MessagesView::take_question_action`].
     pending_question: Option<crate::panels::question_widget::QuestionAction>,
+    /// A pending plan the reader decided this frame, for
+    /// [`MessagesView::apply_actions`] to publish through app-core's single
+    /// resolution path.
+    pending_plan: Option<PlanDecision>,
 }
 
 impl std::fmt::Debug for Entry {
@@ -548,6 +676,19 @@ pub struct MessageSource<'a> {
     /// drawn: the focused session's in the Messages pane, none in a read-only
     /// overlay.
     pub settled: &'a [SettledQuestion],
+    /// The plan awaiting the reader's decision, drawn as an inline widget after
+    /// the message it was proposed in; `None` when this session has no plan
+    /// pending.
+    ///
+    /// Like `questions`, the caller decides which transcript draws it: the
+    /// Messages pane passes the focused session's plan, a read-only overlay
+    /// none, so one plan is never decided from two surfaces at once.
+    pub plan: Option<&'a str>,
+    /// The plan's transcript anchor: the message the widget is drawn after.
+    pub plan_anchor: Option<&'a str>,
+    /// The settled plan records to draw after the messages and before the
+    /// pending widget, oldest first.
+    pub plans_settled: &'a [SettledPlan],
     /// One flag per entry of `questions`, in the same order: whether that
     /// question's answer delay has passed, so its widget may answer it
     /// (spec `userquestion` FR-018).
@@ -613,6 +754,7 @@ impl Default for MessagesView {
             verbosity: None,
             pending_diff: None,
             pending_question: None,
+            pending_plan: None,
         }
     }
 }
@@ -680,6 +822,21 @@ impl MessagesView {
             // Settled records are non-interactive, so the pane always draws
             // them alongside the pending widgets (FR-005, FR-030).
             settled: &app.session.settled_questions,
+            // The focused session's plan, drawn where it was proposed. The
+            // pending state is read here rather than passed in: unlike a
+            // question, a plan carries no per-frame answer delay, so there is
+            // nothing for the caller to compute first.
+            plan: app
+                .session
+                .plan_approval_pending
+                .as_ref()
+                .map(|state| state.plan_text.as_str()),
+            plan_anchor: app
+                .session
+                .plan_approval_pending
+                .as_ref()
+                .and_then(|state| state.anchor.as_deref()),
+            plans_settled: &app.session.settled_plans,
             answerable,
         };
         // The transcript's node is made before its contents, so egui can
@@ -852,6 +1009,16 @@ impl MessagesView {
             // known, so draw again now rather than at the next event.
             ctx.request_repaint();
         }
+        if let Some(decision) = self.pending_plan.take() {
+            // The plan is resolved through app-core's single path: it records
+            // the decision, restores the agent or dispatches the work, and
+            // drops the pending state, so the widget gives way to its record.
+            // A `false` answer means there was no plan left to resolve (it was
+            // decided elsewhere first), which is a no-op, not an error.
+            if app.resolve_plan_pending(decision) {
+                ctx.request_repaint();
+            }
+        }
     }
 
     /// Answer or dismiss the pending question the reader chose this frame,
@@ -962,6 +1129,47 @@ impl MessagesView {
         self.settled_question_request_ids().len()
     }
 
+    /// The entries drawn for the focused session's plans, in transcript order:
+    /// the settled records and the pending widget.
+    ///
+    /// # Returns
+    ///
+    /// The plan entries of [`Self::entries`], wherever their anchors place them
+    /// among the messages.
+    fn plan_entries(&self) -> impl Iterator<Item = &Entry> {
+        self.entries
+            .iter()
+            .filter(|entry| matches!(entry.kind, EntryKind::Plan))
+    }
+
+    /// How many plan widgets the last frame drew: `1` while a plan is pending,
+    /// `0` otherwise.
+    ///
+    /// Counts only the pending-widget entries (not the settled records beside
+    /// them), so a test can assert the widget gives way to its record without
+    /// reading the accessibility tree.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn plan_count(&self) -> usize {
+        self.plan_entries()
+            .filter(|entry| matches!(entry.blocks.first(), Some(TranscriptBlock::Plan { .. })))
+            .count()
+    }
+
+    /// How many settled plan records the last frame drew.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn settled_plan_count(&self) -> usize {
+        self.plan_entries()
+            .filter(|entry| {
+                matches!(
+                    entry.blocks.first(),
+                    Some(TranscriptBlock::PlanSettled { .. })
+                )
+            })
+            .count()
+    }
+
     /// The cached height of each pending question's widget, in transcript
     /// order.
     #[doc(hidden)]
@@ -1036,11 +1244,11 @@ impl MessagesView {
             self.offsets_dirty = true;
         }
         self.verbosity = Some(verbosity);
-        // The question entries are anchored among the messages and are placed
-        // again at the end of this call; take them out now so the
+        // The question and plan entries are anchored among the messages and are
+        // placed again at the end of this call; take them out now so the
         // message-eviction and reorder steps below see exactly the messages,
         // keeping the measured height each one had last frame.
-        let question_heights = self.take_question_entries();
+        let anchored_heights = self.take_anchored_entries();
         let evicted_height = self.drop_evicted_front(messages);
         self.reorder_by_id(messages);
 
@@ -1082,8 +1290,12 @@ impl MessagesView {
             source.settled,
             source.answerable,
             rows,
-            question_heights,
+            &anchored_heights,
         );
+        // The plan entries are placed the same way: the settled records first,
+        // then the pending widget, all anchored to the message the plan was
+        // proposed in.
+        self.sync_plans(source, rows, &anchored_heights);
         if rendered_edit {
             self.last_stream_render = Some(now);
         }
@@ -1104,23 +1316,24 @@ impl MessagesView {
         }
     }
 
-    /// Take the question entries off [`Self::entries`], leaving the message
+    /// Take the anchored entries off [`Self::entries`], leaving the message
     /// entries in transcript order.
     ///
-    /// A question entry is an entry whose id is not a message's, so the
+    /// An anchored entry is an entry whose id is not a message's, so the
     /// messages keep their order while the entries anchored among them are
-    /// lifted out for [`Self::sync_questions`] to place again this frame.
+    /// lifted out for [`Self::sync_questions`] and [`Self::sync_plans`] to
+    /// place again this frame.
     ///
     /// # Returns
     ///
-    /// Each question entry's id and last measured height, so
-    /// [`Self::sync_questions`] can give a question that is still pending its
-    /// height back instead of letting it jump.
-    fn take_question_entries(&mut self) -> HashMap<String, f32> {
+    /// Each anchored entry's id and last measured height, so the sync methods
+    /// can give an entry that is still pending its height back instead of
+    /// letting it jump.
+    fn take_anchored_entries(&mut self) -> HashMap<String, f32> {
         let mut heights = HashMap::new();
         let entries = std::mem::take(&mut self.entries);
         for entry in entries {
-            if matches!(entry.kind, EntryKind::Question) {
+            if matches!(entry.kind, EntryKind::Question | EntryKind::Plan) {
                 heights.insert(entry.id, entry.height);
             } else {
                 self.entries.push(entry);
@@ -1160,14 +1373,14 @@ impl MessagesView {
     ///   past the end of the slice is drawn with its controls disabled.
     /// * `rows` - the row heights to estimate each entry's height from.
     /// * `previous` - each question entry's last measured height, by entry id,
-    ///   from [`Self::take_question_entries`].
+    ///   from [`Self::take_anchored_entries`].
     fn sync_questions(
         &mut self,
         questions: &[PendingQuestion],
         settled: &[SettledQuestion],
         answerable: &[bool],
         rows: RowHeights,
-        previous: HashMap<String, f32>,
+        previous: &HashMap<String, f32>,
     ) {
         if questions.is_empty() && settled.is_empty() {
             return;
@@ -1193,8 +1406,75 @@ impl MessagesView {
                 (question.anchor.clone(), entry)
             }))
             .collect();
-        // Bucket each entry under its anchor, keeping settled-then-pending
-        // order within one anchor.
+        self.place_anchored(placed);
+    }
+
+    /// Place the plan entries among the message entries, each after the message
+    /// it was proposed in.
+    ///
+    /// The settled records of one anchor come first, in the order they settled,
+    /// then the pending widget, so a record that replaced the widget is drawn
+    /// where the widget was. Both are recomputed from their lists every frame,
+    /// for the same reason the questions are: each block is a snapshot, and
+    /// remaking them keeps the transcript in step with app-core when a plan is
+    /// proposed or decided elsewhere.
+    ///
+    /// # Arguments
+    ///
+    /// * `source` - the messages and plan state to draw.
+    /// * `rows` - the row heights to estimate each entry's height from.
+    /// * `previous` - each plan entry's last measured height, by entry id, from
+    ///   [`Self::take_anchored_entries`].
+    fn sync_plans(
+        &mut self,
+        source: MessageSource<'_>,
+        rows: RowHeights,
+        previous: &HashMap<String, f32>,
+    ) {
+        if source.plan.is_none() && source.plans_settled.is_empty() {
+            return;
+        }
+        let placed: Vec<(Option<String>, Entry)> = source
+            .plans_settled
+            .iter()
+            .enumerate()
+            .map(|(index, record)| {
+                let mut entry = Entry::settled_plan(record, index, rows);
+                if let Some(height) = previous.get(&entry.id) {
+                    entry.height = *height;
+                }
+                (record.anchor.clone(), entry)
+            })
+            .chain(source.plan.map(|text| {
+                let mut entry = Entry::plan(text, rows);
+                if let Some(height) = previous.get(&entry.id) {
+                    entry.height = *height;
+                }
+                (source.plan_anchor.map(str::to_string), entry)
+            }))
+            .collect();
+        self.place_anchored(placed);
+    }
+
+    /// Place `placed` entries among [`Self::entries`], each after the message
+    /// it is anchored to.
+    ///
+    /// Every anchored entry is rebuilt from its list each frame and placed
+    /// again, so one anchor's entries keep their list order.
+    ///
+    /// An entry whose anchor message is not in this transcript - it was built
+    /// before the transcript was emptied, or the message was evicted from the
+    /// front of a long session - goes to the top, where the reader still meets
+    /// it, rather than to the end, where it would look like it was added after
+    /// a reply it actually preceded.
+    ///
+    /// # Arguments
+    ///
+    /// * `placed` - each entry with the id of the message it follows, or `None`
+    ///   to place it at the top.
+    fn place_anchored(&mut self, placed: Vec<(Option<String>, Entry)>) {
+        // Bucket each entry under its anchor, keeping list order within one
+        // anchor.
         let mut by_anchor: HashMap<String, Vec<Entry>> = HashMap::new();
         let mut orphans: Vec<Entry> = Vec::new();
         for (anchor, entry) in placed {
@@ -1407,6 +1687,7 @@ impl MessagesView {
                             choice: QuestionChoice::Dismiss,
                         });
                     }
+                    BlockAction::Plan(decision) => self.pending_plan = Some(decision),
                 }
             }
             self.laid_out += 1;
@@ -1463,7 +1744,9 @@ fn draw_message(
     let palette = style.palette;
     let role = match &entry.kind {
         EntryKind::Message(role) => role,
-        EntryKind::Question => {
+        // A question or a plan is drawn as its own card, with no turn framing:
+        // neither is a message (spec `userquestion` FR-001).
+        EntryKind::Question | EntryKind::Plan => {
             ui.set_width(ui.available_width());
             draw_blocks(ui, entry, style, markdown, actions);
             return;
@@ -1545,7 +1828,9 @@ fn draw_blocks(
             | TranscriptBlock::Image { .. }
             | TranscriptBlock::Diff(_)
             | TranscriptBlock::Question { .. }
-            | TranscriptBlock::QuestionSettled { .. } => false,
+            | TranscriptBlock::QuestionSettled { .. }
+            | TranscriptBlock::Plan { .. }
+            | TranscriptBlock::PlanSettled { .. } => false,
         };
         if thinking == ThinkingDisplay::Hidden && hidden_thinking {
             continue;
@@ -1654,6 +1939,22 @@ fn draw_blocks(
                     secret: *secret,
                 };
                 question_widget::settled_ui(ui, palette, &block);
+            }
+            // A plan awaiting review is drawn as its own card, with the four
+            // decisions as its action row; the plan body goes through this
+            // transcript's own Markdown renderer, so it reads like a reply.
+            TranscriptBlock::Plan { text } => {
+                let plan = plan_widget::pending_ui(ui, palette, |ui| {
+                    markdown_ui(ui, markdown, text, root);
+                });
+                if let Some(action) = plan {
+                    actions.push(BlockAction::Plan(action.decision));
+                }
+            }
+            // A plan that is no longer pending is drawn as its settled record,
+            // never as a widget, so it can never be decided twice.
+            TranscriptBlock::PlanSettled { decision } => {
+                plan_widget::settled_ui(ui, palette, *decision);
             }
             TranscriptBlock::Tool {
                 lines,
@@ -2289,7 +2590,9 @@ fn activity_ui(
                     // Never folded into a group (`activity::folds`), so a
                     // group cannot hold one.
                     | TranscriptBlock::Question { .. }
-                    | TranscriptBlock::QuestionSettled { .. } => {}
+                    | TranscriptBlock::QuestionSettled { .. }
+                    | TranscriptBlock::Plan { .. }
+                    | TranscriptBlock::PlanSettled { .. } => {}
                     TranscriptBlock::Diff(diff) => {
                         diff_ui(ui, id.with(index), entry, diff, palette, actions);
                     }
@@ -2317,7 +2620,9 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
                     | TranscriptBlock::Image { .. }
                     | TranscriptBlock::Activity(_)
                     | TranscriptBlock::Question { .. }
-                    | TranscriptBlock::QuestionSettled { .. } => None,
+                    | TranscriptBlock::QuestionSettled { .. }
+                    | TranscriptBlock::Plan { .. }
+                    | TranscriptBlock::PlanSettled { .. } => None,
                 }));
             }
             TranscriptBlock::Markdown(_)
@@ -2329,7 +2634,9 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
             | TranscriptBlock::Thinking(_)
             | TranscriptBlock::Image { .. }
             | TranscriptBlock::Question { .. }
-            | TranscriptBlock::QuestionSettled { .. } => {}
+            | TranscriptBlock::QuestionSettled { .. }
+            | TranscriptBlock::Plan { .. }
+            | TranscriptBlock::PlanSettled { .. } => {}
         }
     }
     diffs
@@ -2382,7 +2689,9 @@ fn thinking_only(group: &ActivityGroup) -> Option<Vec<&[StyledLine]>> {
             | TranscriptBlock::Activity(_)
             | TranscriptBlock::Diff(_)
             | TranscriptBlock::Question { .. }
-            | TranscriptBlock::QuestionSettled { .. } => None,
+            | TranscriptBlock::QuestionSettled { .. }
+            | TranscriptBlock::Plan { .. }
+            | TranscriptBlock::PlanSettled { .. } => None,
         })
         .collect()
 }

@@ -24,8 +24,8 @@ use codemason_app_core::app::{
     App, BackendPanelRow, BackendPanelState, ConfigSavePickerState, HistoryPickerState,
     McpDiscoverState, MemoryViewState, ModelPickerEntry, OutputViewLineCache, OutputViewState,
     OutputViewTarget, PendingForceCleanup, PendingMemoryDelete, PendingRowAction,
-    PlanApprovalState, PluginStoreBrowser, PluginsListState, ProviderSetupStep, ProviderSource,
-    ROW_ACTION_CONFIRM_NO, RollbackOfferState, RowAction,
+    PluginStoreBrowser, PluginsListState, ProviderSetupStep, ProviderSource, ROW_ACTION_CONFIRM_NO,
+    RollbackOfferState, RowAction,
 };
 use codemason_app_core::geometry::Area;
 use codemason_app_core::log_channel::tui_log_channel;
@@ -39,7 +39,7 @@ use codemason_gui::Shell;
 use codemason_gui::dialogs::ActiveDialog;
 use codemason_gui::dialogs::active;
 use codemason_gui::dialogs::confirm::{
-    COMPACT_PRUNE_TITLE, FORCE_CLEANUP_TITLE, MEMORY_CLEAR_TITLE, MEMORY_DELETE_TITLE, PLAN_TITLE,
+    COMPACT_PRUNE_TITLE, FORCE_CLEANUP_TITLE, MEMORY_CLEAR_TITLE, MEMORY_DELETE_TITLE,
     QUEUE_CLEAR_TITLE, QUIT_CONFIRM_TITLE, ROLLBACK_TITLE, ROUTER_SAVE_TITLE, db_prune_title,
     memory_view_title, row_action_title,
 };
@@ -129,7 +129,6 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::CompactPrune => row(Surface::Dialog, open_compact_prune),
         ActiveDialog::ForceCleanup => row(Surface::Dialog, open_force_cleanup),
         ActiveDialog::Rollback => row(Surface::Dialog, open_rollback),
-        ActiveDialog::PlanApproval => row(Surface::Dialog, open_plan_approval),
         ActiveDialog::OutputView => row(Surface::Dialog, open_output_view),
         ActiveDialog::Properties => row(Surface::Dialog, open_properties),
         ActiveDialog::SessionMenu => row(Surface::Menu, open_session_menu),
@@ -173,7 +172,6 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::CompactPrune,
     ActiveDialog::ForceCleanup,
     ActiveDialog::Rollback,
-    ActiveDialog::PlanApproval,
     ActiveDialog::OutputView,
     ActiveDialog::Properties,
     ActiveDialog::SessionMenu,
@@ -508,16 +506,6 @@ fn open_rollback(app: &mut App) -> String {
         files: vec!["src/lib.rs".to_string()],
     });
     ROLLBACK_TITLE.to_string()
-}
-
-/// The plan approval.
-fn open_plan_approval(app: &mut App) -> String {
-    app.session.session_id = None;
-    app.session.plan_approval_pending = Some(PlanApprovalState {
-        plan_text: "1. Read the code".to_string(),
-        cursor_approve: false,
-    });
-    PLAN_TITLE.to_string()
 }
 
 /// The tool-output overlay.

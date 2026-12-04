@@ -33,7 +33,8 @@ use codemason_agent::team::{SwarmState, TeamConfig, TeamMember};
 use super::state::{
     ContextPartitionSnapshot, InputRenderCache, LlmRequestStat, MessageLineGroup,
     PendingForceCleanup, PendingQuestion, PlanApprovalState, QueuedInput, RoleMode,
-    RollbackOfferState, SETTLED_QUESTIONS_MAX, SettledQuestion, SpecImplState,
+    RollbackOfferState, SETTLED_PLANS_MAX, SETTLED_QUESTIONS_MAX, SettledPlan, SettledQuestion,
+    SpecImplState,
 };
 
 /// State owned by one open session.
@@ -252,6 +253,13 @@ pub struct SessionView {
     /// is dropped once the cap is reached. A request that is no longer pending
     /// is drawn from here instead of as a widget (FR-030).
     pub settled_questions: Vec<SettledQuestion>,
+    /// Plans whose review has finished, oldest first, so each one's settled
+    /// record stays readable in this session's transcript.
+    ///
+    /// Capped at [`SETTLED_PLANS_MAX`] by [`SessionView::settle_plan`]. A
+    /// pending plan is drawn as a widget; once it settles the widget is
+    /// replaced by the record kept here.
+    pub settled_plans: Vec<SettledPlan>,
     // ---- S5: usage, context snapshot and TODO cache ----
     /// Cumulative (input, output) token counts.
     pub token_usage: (u64, u64),
@@ -466,6 +474,7 @@ impl SessionView {
             permission_front: None,
             questions: Vec::new(),
             settled_questions: Vec::new(),
+            settled_plans: Vec::new(),
             token_usage: (0, 0),
             llm_request_stats: Vec::new(),
             last_input_tokens: 0,
@@ -509,13 +518,19 @@ impl SessionView {
     ///
     /// # Returns
     ///
-    /// [`Attention::Waiting`] while a permission request or question is
-    /// pending, otherwise [`Attention::Running`] while a turn runs, otherwise
-    /// [`Attention::Error`] when a background run failed unseen, otherwise
-    /// [`Attention::Unread`] when a background run finished unseen, otherwise
-    /// [`Attention::Idle`].
+    /// [`Attention::Waiting`] while a permission request, a question or a plan
+    /// awaiting review is pending, otherwise [`Attention::Running`] while a
+    /// turn runs, otherwise [`Attention::Error`] when a background run failed
+    /// unseen, otherwise [`Attention::Unread`] when a background run finished
+    /// unseen, otherwise [`Attention::Idle`].
     pub fn attention(&self) -> Attention {
-        if !self.permission_queue.is_empty() || !self.questions.is_empty() {
+        if !self.permission_queue.is_empty()
+            || !self.questions.is_empty()
+            // A plan awaiting review blocks the run exactly as a question does:
+            // nothing proceeds until the reader decides, so the session needs
+            // the user and must not read as merely running or idle.
+            || self.plan_approval_pending.is_some()
+        {
             Attention::Waiting
         } else if self.is_processing {
             Attention::Running
@@ -573,6 +588,23 @@ impl SessionView {
             .iter()
             .find(|r| r.request_id == request_id)
     }
+
+    /// Record that a plan's review has finished, replacing its transcript
+    /// widget with a settled record.
+    ///
+    /// The record is appended after any earlier ones and the list is trimmed to
+    /// its newest [`SETTLED_PLANS_MAX`] entries, dropping the oldest first.
+    ///
+    /// # Arguments
+    ///
+    /// * `record` - the settled record to keep.
+    pub fn settle_plan(&mut self, record: SettledPlan) {
+        self.settled_plans.push(record);
+        if self.settled_plans.len() > SETTLED_PLANS_MAX {
+            let excess = self.settled_plans.len() - SETTLED_PLANS_MAX;
+            self.settled_plans.drain(..excess);
+        }
+    }
 }
 
 impl std::fmt::Debug for SessionView {
@@ -598,6 +630,7 @@ impl std::fmt::Debug for SessionView {
             .field("permission_queue", &self.permission_queue.len())
             .field("questions", &self.questions.len())
             .field("settled_questions", &self.settled_questions.len())
+            .field("settled_plans", &self.settled_plans.len())
             .field("token_usage", &self.token_usage)
             .field("last_input_tokens", &self.last_input_tokens)
             .field("selected_model", &self.selected_model)

@@ -4,6 +4,47 @@
 
 ### Added
 
+- Added: **Cleanup**, a new entry at the end of the GUI's **Agent** ribbon
+  tab (its own **Maintenance** group, `MenuAction::Cleanup`). It opens a Material
+  dialog listing what codemason has left on disk that no live work is using,
+  under three headings: **Worktrees** (the unused session worktrees of every
+  listed project - `Storage::prunable_session_worktrees`, less any directory an
+  open session view is sitting in), **Swarm folders** and **Team folders** (the
+  folders `TeamStore::list_teams` finds that no live team manager drives and no
+  open session has as its active team; a swarm is an ordinary team whose name
+  starts `swarm-`). Each row is a checkbox - label plus folder as its second
+  line - so the items to remove are selected, not removed wholesale, and
+  **Select all** / **Select none** make a full sweep one click. **Delete** is
+  disabled until something is ticked; it removes the ticked entries and reports
+  the pass in the transcript as a `/cleanup` reply naming every removed item and
+  every item kept with its reason. A worktree is refused while it has
+  uncommitted changes (never removed with `--force`), and a team folder whose
+  roster still has a live or shutting-down teammate is kept and named by the
+  same `blocking_members` guard `/team cleanup` and `/team delete` use; a
+  swarm's auto-complete jobs are stopped before its folder goes, the removal
+  publishes `Event::TeamCleanedUp` and drops the team from the open sessions.
+  Every entry is re-checked at removal, so a folder that became busy after the
+  list was drawn is kept rather than deleted: a worktree re-reads
+  `prunable_session_worktrees` and the open-view directories (including
+  descendants, via the new component-aware `cleanup::path_is_within`), and a
+  team folder repeats the live-manager and open-view guards and runs
+  `blocking_members` under `TeamStore::update`'s exclusive lock, aborting the
+  removal when that write fails instead of deleting a directory whose config
+  was not the one just checked. The `Disbanded` write is also what stops new
+  work: `TeamManager::spawn_teammate_internal` refuses a team that is not
+  `Active` under the same lock, so a leader cannot spawn a teammate into a
+  folder that is about to be removed, and `ensure_team_manager` will not bind
+  a manager for one. **Cancel**, `Esc` or a click outside removes nothing. The
+  dialog also adds
+  `material::checkbox` (`checkbox` and `checkbox_row`) to the Material component
+  module, and `Icon::Delete` to the icon set - the bundled Material Symbols
+  subset is rebuilt with the `delete` code point (U+E872), and the rebuild
+  command in `assets/fonts/MaterialSymbols-LICENSE.txt` is updated to match.
+  A checkbox row measures its label and supporting line *before* it allocates
+  space, so a long name or folder path wraps and grows the row instead of
+  drawing past the entry below it; `HEIGHT` and `TWO_LINE_HEIGHT` are the
+  one-line minimums and a wrapped row reports its real height from
+  `Response::rect`.
 - Added: a **Spec** menu, placed before **Help**, with three entries that run
   the `/spec` actions a window could previously only type. **Create** opens a
   Material dialog holding the `/spec create` options in the command's own order
@@ -86,7 +127,14 @@
   over the box the field recorded when it was drawn last frame), so a click and
   the keystroke beside it in one frame land together in the field the pointer
   chose, at the caret it chose.
-
+- Changed: `AGENTS.md` forbids polling a pull request. Its **GitHub Access**
+  section now says not to monitor a GitHub pull request with `gh pr` or any
+  equivalent polling loop, and to enable **Auto-fix** on the request instead
+  (`autofix_add`, or the session menu's Auto-fix entry), because Auto-fix
+  watches the request itself and wakes the session when CI fails, the branch
+  conflicts or a reviewer comments. A polling loop burns turns re-reading a
+  state that nothing is waiting on, and it can miss the change it is looking
+  for between two polls.
 - Changed: an **Auto-fix wake-up** arrives in the transcript as one collapsed
   row instead of a whole paragraph of prompt text. A user text starting
   `Auto-fix: ` whose first line is a single line and which has a non-empty
@@ -145,6 +193,24 @@
   content out, and `material::badge` gains `badge_at`/`badge_size` for the same
   reason. A card whose title or facts did not fit shows both whole when the
   pointer rests on it, so nothing is lost to the cut.
+
+- Changed: a plan awaiting review is drawn as an **inline card in the
+  transcript** of the session that produced it, not as a window modal. The
+  modal covered the transcript the plan belongs to and took every key while it
+  was open, so a reader could neither re-read the code above the plan nor type
+  while deciding. The card is anchored directly after the message that carried
+  the plan, draws the plan through the transcript's own Markdown renderer, and
+  offers one button per decision: `Implement` (filled, rightmost), `Implement
+  with a swarm` (tonal), `Approve` (outlined) and `Reject` (text). Once decided
+  it is replaced in place by a one-line record naming the decision, so the
+  transcript keeps a trace without repeating the plan text. The card adds no
+  window-wide chord: `Tab` walks its buttons and `Enter` activates the focused
+  one, and the prompt keeps those presses in egui's input while a button holds
+  the focus rather than also cycling agents or sending its draft. A background
+  session's plan never blocks the window, and never appears on another
+  session's transcript. The decision travels through one app-core path
+  (`App::resolve_plan_pending`), which records the settled plan before the
+  pending slot is cleared.
 
 ### Fixed
 

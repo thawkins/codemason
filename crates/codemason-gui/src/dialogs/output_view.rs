@@ -168,10 +168,14 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
                         messages: &content.messages,
                         processing: content.focused && app.session.is_processing,
                         // A stored session's transcript carries neither
-                        // pending questions nor settled records: this is a
-                        // message log, not a live view.
+                        // pending questions nor settled records, and no plan is
+                        // decided from a read-only log: this is a message log,
+                        // not a live view.
                         questions: &[],
                         settled: &[],
+                        plan: None,
+                        plan_anchor: None,
+                        plans_settled: &[],
                         answerable: &[],
                     };
                     // The node is made before the transcript, so its messages

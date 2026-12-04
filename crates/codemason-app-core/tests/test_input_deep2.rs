@@ -192,11 +192,13 @@ async fn rollback_modal_all_keys() {
 }
 
 #[tokio::test]
-async fn plan_approval_swallowed_key() {
+async fn plan_pending_takes_no_key_at_window_scope() {
+    // The plan is an inline transcript widget, so a pending plan no longer
+    // swallows window-scope keys: the prompt keeps them.
     let mut app = support::make_app();
     app.session.plan_approval_pending = Some(PlanApprovalState {
         plan_text: "p".to_string(),
-        cursor_approve: true,
+        anchor: None,
     });
     assert!(
         handle_key(&mut app, key(KeyCode::Char('z')))

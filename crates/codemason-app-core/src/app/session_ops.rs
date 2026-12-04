@@ -28,10 +28,10 @@ use codemason_tools_core::{Tool, ToolContext};
 use crate::app::state::{
     App, ConnectorCatalogueInstallResult, ContextAction, ContextItem, ContextItems,
     ContextMenuState, ContextPartitionSnapshot, FileMenuEntry, FileMenuState, LlmRequestStat,
-    LlmStatsSummary, LogEntry, LogLevel, MessageOrigin, PendingQuestion, PluginStoreBrowser,
-    PluginStoreInstallResult, ProviderSetupStep, QuestionOutcome, QueuedInput, SelectionPane,
-    SettledQuestion, StorePane, atomic_config_update, image_mime_type, is_image_path,
-    percent_decode_path, save_clipboard_image_to_temp,
+    LlmStatsSummary, LogEntry, LogLevel, MessageOrigin, PendingQuestion, PlanDecision,
+    PluginStoreBrowser, PluginStoreInstallResult, ProviderSetupStep, QuestionOutcome, QueuedInput,
+    SelectionPane, SettledQuestion, StorePane, atomic_config_update, image_mime_type,
+    is_image_path, percent_decode_path, save_clipboard_image_to_temp,
 };
 
 use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
@@ -1671,7 +1671,8 @@ impl App {
     ///
     /// A pending question is deliberately **not** a lock (spec `userquestion`
     /// NFR-003, FR-016): it is drawn in the transcript as a widget, so it must
-    /// never take the keyboard from the prompt or report it locked.
+    /// never take the keyboard from the prompt or report it locked. A plan
+    /// awaiting review is not a lock for the same reason.
     #[doc(hidden)]
     pub fn is_input_locked(&self) -> bool {
         !self.session.permission_queue.is_empty()
@@ -1689,7 +1690,6 @@ impl App {
             || self.sidebar.rename.is_some()
             || self.session.pending_forcecleanup.is_some()
             || self.session.pending_rollback.is_some()
-            || self.session.plan_approval_pending.is_some()
             || self.pending_memory_delete.is_some()
             || self.pending_router_save.is_some()
             // The destructive row-action confirmation dialog (spec `agentui`
@@ -6412,12 +6412,6 @@ impl App {
             // can see it in context.
             let plan_text = format!("[notice] **Plan summary:**\n{}", summary);
             self.append_assistant_text(&plan_text);
-
-            // Offer /swarm as an execution option after plan completion
-            self.append_assistant_text(
-                "\n[idea] **Tip:** You can execute this plan in parallel with `/swarm <goal>`, \
-                 or implement it step-by-step.\n",
-            );
             self.session.force_new_message = true;
         } else {
             self.push_log_no_agent(
@@ -6425,6 +6419,157 @@ impl App {
                 "ExitPlanMode called but agent stack is empty".to_string(),
             );
         }
+    }
+
+    /// The turn `Implement` and `Implement with a swarm` dispatch once the plan
+    /// is accepted.
+    ///
+    /// One constant, so the two decisions cannot drift into different asks.
+    pub(crate) const PLAN_IMPLEMENT_PROMPT: &'static str = "Implement the plan above.";
+
+    /// How a swarm started from an accepted plan is given the plan itself.
+    ///
+    /// The swarm's decomposition is one one-shot LLM call
+    /// ([`CodemasonCompleter`](crate::research_adapter::CodemasonCompleter)),
+    /// which sends its own system/user pair and never sees the session
+    /// transcript. A goal that says "the plan above" therefore names content
+    /// the model is never sent, and the swarm cannot decompose the plan the
+    /// reader just reviewed - so the plan text travels with the goal.
+    pub(crate) const PLAN_SWARM_GOAL_PREFIX: &'static str =
+        "Implement the following reviewed and approved plan:\n\n";
+
+    /// Resolve the plan awaiting review with `decision`.
+    ///
+    /// This is the single resolution path: the transcript widget's four
+    /// actions, `/plan approve`-style commands and the tests all come through
+    /// it, so a decision always ends the same way, and the settled record is
+    /// always written before the plan leaves the pending slot.
+    ///
+    /// # The busy gate
+    ///
+    /// Resolving does what a submission does - it restores the agent and
+    /// dispatches a turn - so it obeys the same gate the other submission paths
+    /// do, and it obeys it **before** the plan is consumed. `Reject` and both
+    /// implement decisions start or re-delegate a turn: resolving mid-turn would
+    /// start a second one over the first, and a `Reject` racing a running turn
+    /// would overwrite that turn's `cancel_flag`, so a `/stop` would cancel the
+    /// wrong work. The gate reads [`Self::is_input_blocked`] *and*
+    /// `cancel_flag`:
+    ///
+    /// - `is_input_blocked` covers a turn already being processed, either
+    ///   compaction running, and a send parked behind a compaction;
+    /// - `cancel_flag` alone catches a turn that was **dispatched but has not
+    ///   started**: `dispatch_message` sets the flag at once, while
+    ///   `is_processing` only moves on `MessageStart`, and `MessageEnd` /
+    ///   `AgentError` clear both. Reading only `is_input_blocked` left exactly
+    ///   that window open, and it is the window a follow-up submitted while the
+    ///   card was pending occupies.
+    ///
+    /// Nothing is lost by waiting: the plan stays in the pending slot and its
+    /// card stays drawn, so the decision can be repeated once the session is
+    /// free.
+    ///
+    /// # Arguments
+    ///
+    /// * `decision` - what the reader decided.
+    ///
+    /// # Returns
+    ///
+    /// `true` when a pending plan was resolved, `false` when none was pending
+    /// (so a stale click on a widget whose plan already settled does nothing)
+    /// or the session is still busy with another turn.
+    #[must_use]
+    pub fn resolve_plan_pending(&mut self, decision: PlanDecision) -> bool {
+        // The gate comes first, and it reads the pending slot without taking
+        // it: `false` here means the plan is still the reader's to decide.
+        if self.session.plan_approval_pending.is_some()
+            && (self.is_input_blocked() || self.session.cancel_flag.is_some())
+        {
+            self.status = "[wait] finishing the current turn before settling the plan".to_string();
+            return false;
+        }
+        let Some(state) = self.session.plan_approval_pending.take() else {
+            return false;
+        };
+        let Some(session_id) = self.session.session_id.clone() else {
+            // Nothing to restore into. Put the plan back so the widget stays
+            // and the reader can retry once a session exists.
+            self.session.plan_approval_pending = Some(state);
+            self.status = "[warn] no active session for this plan".to_string();
+            return false;
+        };
+        // Record the decision first, so the settled record is drawn even if the
+        // restore below cannot run (an empty agent stack, for instance).
+        self.session.settle_plan(crate::app::SettledPlan {
+            decision,
+            anchor: state.anchor.clone(),
+        });
+        match decision {
+            PlanDecision::Reject => {
+                self.push_log_no_agent(LogLevel::Info, "plan rejected - re-delegating".to_string());
+                self.append_assistant_text(
+                    "From: /plan\n[refresh] **Plan rejected** - re-delegating to plan agent for revision.\n",
+                );
+                self.execute_plan_delegation(
+                    &session_id,
+                    "Revise the plan based on this feedback: please provide an improved plan"
+                        .to_string(),
+                    state.plan_text,
+                );
+            }
+            PlanDecision::Approve => {
+                // Accept and return to the ordinary agent with the plan in its
+                // context: the reader asked for the plan, not for the work.
+                self.push_log_no_agent(LogLevel::Info, "plan approved".to_string());
+                self.execute_plan_restore(&session_id, &state.plan_text);
+                self.status = format!("plan {}", decision.label().to_lowercase());
+            }
+            PlanDecision::Implement => {
+                self.push_log_no_agent(LogLevel::Info, "plan approved - implementing".to_string());
+                self.execute_plan_restore(&session_id, &state.plan_text);
+                self.status = "plan accepted - implementing".to_string();
+                // Dispatched, not awaited: the turn runs on the agent loop like
+                // any other, so the UI thread is never blocked here.
+                self.dispatch_message(
+                    Self::PLAN_IMPLEMENT_PROMPT.to_string(),
+                    Vec::new(),
+                    MessageOrigin::Plan,
+                );
+            }
+            PlanDecision::ImplementWithSwarm => {
+                self.push_log_no_agent(
+                    LogLevel::Info,
+                    "plan approved - implementing with a swarm".to_string(),
+                );
+                self.execute_plan_restore(&session_id, &state.plan_text);
+                self.status = "plan accepted - starting a swarm".to_string();
+                // The swarm is given the plan itself, not "the plan above": its
+                // decomposition is a one-shot call that sends its own
+                // system/user pair and never reads this session's transcript,
+                // so a goal that pointed at the transcript would name content
+                // the model is never sent and the reviewed plan could not be
+                // decomposed (`PLAN_SWARM_GOAL_PREFIX`).
+                let swarm_goal = format!("{}{}", Self::PLAN_SWARM_GOAL_PREFIX, state.plan_text);
+                if !self.start_swarm(&swarm_goal, None) {
+                    // `start_swarm` explains itself in the status line; fall
+                    // back to the ordinary implementation turn so accepting the
+                    // plan still does something rather than silently nothing.
+                    // This path runs in-session, where `execute_plan_restore`
+                    // has already put the plan in the transcript, so the
+                    // in-session wording does refer to something the model sees.
+                    self.append_assistant_text(
+                        "From: /swarm\n[warn] Could not start a swarm (see the status line) - \
+                         implementing the plan directly instead.\n",
+                    );
+                    self.dispatch_message(
+                        Self::PLAN_IMPLEMENT_PROMPT.to_string(),
+                        Vec::new(),
+                        MessageOrigin::Plan,
+                    );
+                }
+            }
+        }
+        true
     }
 
     /// Push a log entry at the given level, tagging it with an optional agent

@@ -41,7 +41,7 @@ use crate::team::store::TeamStore;
 use crate::team::task::{
     Task, TaskCancellation, TaskClaim, TaskList, TaskStatus, TaskTransition, transition_task,
 };
-use crate::team::{DEFAULT_AGENT_TYPE, TeamMember};
+use crate::team::{DEFAULT_AGENT_TYPE, TeamMember, TeamStatus};
 use crate::tool::TeamManagerInterface;
 
 /// How often the watchdog re-examines each member, derived from `timeout` (FR-013).
@@ -2213,6 +2213,21 @@ impl TeamManager {
             // insert are one `TeamStore::update`, so a concurrent status write
             // cannot be lost to this save (and vice versa).
             TeamStore::update(&self.team_dir, |config| {
+                // A team being torn down must not gain work. `/team cleanup`,
+                // `team_cleanup` and the Cleanup dialog all write `Disbanded`
+                // under this same exclusive lock before removing the directory,
+                // so a spawn that reaches the lock first makes the teardown's
+                // own roster check see a live member and abort; a spawn that
+                // reaches it afterwards sees `Disbanded` and stops here instead
+                // of creating a teammate whose directory is about to vanish.
+                if config.status != TeamStatus::Active {
+                    anyhow::bail!(
+                        "cannot spawn teammate '{teammate_name}' in team '{}': the team is {} \
+                         and is being torn down",
+                        self.team_name,
+                        config.status.as_str()
+                    );
+                }
                 // SEC-codemason-team-004 (SECTASKS T-052): `max_teammates` was
                 // declared in `TeamSettings` but never consulted, so a blueprint or
                 // an LLM loop could spawn an unbounded number of concurrent

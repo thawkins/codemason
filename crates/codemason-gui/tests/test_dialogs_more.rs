@@ -16,7 +16,7 @@ mod support;
 use codemason_agent::event::Event;
 use codemason_app_core::app::{
     App, ConfigSavePickerState, ContextAction, HistoryPickerState, LoopSetupField,
-    PendingForceCleanup, PlanApprovalState, ProviderSetupStep, QUESTION_ANSWER_DELAY,
+    PendingForceCleanup, PlanApprovalState, PlanDecision, ProviderSetupStep, QUESTION_ANSWER_DELAY,
     RollbackOfferState, SelectionPane,
 };
 use codemason_app_core::geometry::Area;
@@ -26,8 +26,8 @@ use codemason_app_core::session_menu::{MenuAction, MenuItem, MenuTarget, Session
 use codemason_gui::Shell;
 use codemason_gui::dialogs::banner::{BANNER_LABEL, DISMISS_BANNER};
 use codemason_gui::dialogs::confirm::{
-    APPROVE, COMPACT_DELETE, COMPACT_PRUNE_TITLE, FORCE_CLEANUP_TITLE, KEEP_CHANGES, NO, NOTICE_OK,
-    PLAN_TITLE, PRUNE_DELETE, ROLLBACK_TITLE, ROUTER_SAVE_TITLE, db_prune_title,
+    COMPACT_DELETE, COMPACT_PRUNE_TITLE, FORCE_CLEANUP_TITLE, KEEP_CHANGES, NO, NOTICE_OK,
+    PRUNE_DELETE, ROLLBACK_TITLE, ROUTER_SAVE_TITLE, db_prune_title,
 };
 use codemason_gui::dialogs::context_menu::{CONTEXT_MENU_LABEL, item_label};
 use codemason_gui::dialogs::loop_setup::{AGENTS_LABEL, CHECKPOINTS_LABEL, LOOP_TITLE, START};
@@ -47,6 +47,7 @@ use codemason_gui::dialogs::rename::{
 use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::dialogs::{ActiveDialog, active};
 use codemason_gui::keys::default_keymap;
+use codemason_gui::panels::plan_widget::{PLAN_WAITING_LABEL, REJECT};
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::question_widget::{
     AGENT_WAITING_LABEL, ANSWER_LABEL, DEFAULT_MARK, DISMISS, OPTIONS_LABEL, SELECT_OPTION, SUBMIT,
@@ -523,38 +524,42 @@ fn test_rollback_dialog_keep_changes_declines() {
 }
 
 #[test]
-fn test_plan_approval_dialog_keys_and_approve_button() {
+fn test_a_pending_plan_is_an_inline_widget_not_a_modal() {
+    // The plan is drawn where it was proposed, in the transcript of the
+    // session that produced it, so the window stays non-modal while it waits
+    // and a click on one of its four buttons is how it is decided.
     let (_rt, _events, mut harness) = rig(|app| {
-        app.session.session_id = None;
         app.session.plan_approval_pending = Some(PlanApprovalState {
-            plan_text: "1. Read the code".to_string(),
-            cursor_approve: false,
+            plan_text: "Read the code".to_string(),
+            anchor: None,
         });
     });
     harness.run();
-    assert!(dialog_shown(&harness, PLAN_TITLE));
-    assert!(harness.query_by_label("1. Read the code").is_some());
 
-    // Left/Right move the TUI's cursor between Approve and Reject.
-    type_key(&mut harness, egui::Key::ArrowRight, None);
-    let cursor = harness
-        .state()
-        .app()
-        .session
-        .plan_approval_pending
-        .as_ref()
-        .map(|p| p.cursor_approve);
-    assert_eq!(cursor, Some(true));
-
-    harness.get_by_label(APPROVE).click();
-    harness.run();
+    // The widget is in the transcript, with its body and its four actions.
+    assert!(harness.query_by_label(PLAN_WAITING_LABEL).is_some());
     assert!(
-        harness
-            .state()
-            .app()
-            .session
-            .plan_approval_pending
-            .is_none()
+        harness.query_by_label_contains("Read the code").is_some(),
+        "the plan body is drawn in the card"
+    );
+    for (label, _, _) in codemason_gui::panels::plan_widget::BUTTONS {
+        assert!(
+            harness.query_by_label(label).is_some(),
+            "the {label} button is drawn"
+        );
+    }
+    // It is not a modal: no dialog owns the window while it waits.
+    assert_eq!(active(harness.state().app()), None);
+
+    // A click on Reject settles the plan: its widget gives way to its record,
+    // and the decision is recorded.
+    harness.get_by_label(REJECT).click();
+    harness.run();
+    let app = harness.state().app();
+    assert!(app.session.plan_approval_pending.is_none());
+    assert_eq!(
+        app.session.settled_plans.last().map(|p| p.decision),
+        Some(PlanDecision::Reject)
     );
 }
 
@@ -1392,17 +1397,16 @@ fn test_timed_question_behind_another_modal_auto_answers_its_default() {
     );
 
     // The question's 6000 s timeout passes on the test clock; nothing sleeps.
-    //
-    // The deadline is stamped from the real clock when the question arrives,
-    // while the test clock was frozen a moment earlier (in `rig`), so a bare
-    // 6001 s advance leaves only that moment's worth of slack - less than a
-    // second - and a loaded parallel run lands short of the deadline. The
-    // margin below is far beyond any such gap, and the "still pending" check
-    // above already proves the question had not settled earlier.
+    // The clock is advanced well past the deadline rather than just past it:
+    // the frozen instant is anchored to `Instant::now()` when the test starts,
+    // and `App::timer_now_ms` measures the freeze as an offset from the real
+    // clock read at each sweep, so every second of real time the test spends
+    // between freezing and sweeping eats into a bare-second margin. Four
+    // timeouts leave three hours of slack, which no test run consumes.
     harness
         .state_mut()
         .app_mut()
-        .advance_permission_clock_for_tests(std::time::Duration::from_secs(6001 + 600));
+        .advance_permission_clock_for_tests(std::time::Duration::from_secs(24_002));
     harness.run();
 
     assert_eq!(

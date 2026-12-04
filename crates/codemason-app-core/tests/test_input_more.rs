@@ -19,9 +19,9 @@ use codemason_agent::permission::PermissionRequest;
 use codemason_app_core::app::{
     App, BackendPanelRow, BackendPanelState, ContextAction, ContextMenuState, FileMenuEntry,
     FileMenuState, MemoryViewState, OutputViewLineCache, OutputViewState, OutputViewTarget,
-    PendingForceCleanup, PendingMemoryDelete, PendingQuestion, PlanApprovalState, QuestionRequest,
-    QueuedInput, ResearchViewState, RollbackOfferState, SelectionPane, SlashMenuEntry,
-    SlashMenuState,
+    PendingForceCleanup, PendingMemoryDelete, PendingQuestion, PlanApprovalState, PlanDecision,
+    QuestionRequest, QueuedInput, ResearchViewState, RollbackOfferState, SelectionPane,
+    SlashMenuEntry, SlashMenuState,
 };
 use codemason_app_core::input::InputAction;
 
@@ -185,31 +185,43 @@ async fn memory_clear_confirm_modal() {
 }
 
 // ===========================================================================
-// Plan approval
+// A pending plan takes no window-scope key
 // ===========================================================================
 
+/// A pending plan is an inline transcript widget, not a window modal, so it
+/// takes no key at window scope: the prompt keeps its editing keys and the
+/// decision travels only through `App::resolve_plan_pending`.
 #[tokio::test]
-async fn plan_approval_cursor_and_actions() {
+async fn plan_pending_leaves_the_prompt_editable() {
     let mut app = support::make_app();
+    app.session.session_id = Some("s1".to_string());
     app.session.plan_approval_pending = Some(PlanApprovalState {
         plan_text: "the plan".to_string(),
-        cursor_approve: true,
+        anchor: None,
     });
-    let action = handle_key(&mut app, key(KeyCode::Right)).await;
-    assert!(matches!(action, Some(InputAction::TogglePlanCursor)));
-    let action = handle_key(&mut app, key(KeyCode::Enter)).await;
-    assert!(matches!(action, Some(InputAction::ApprovePlan)));
 
-    app.session.plan_approval_pending = Some(PlanApprovalState {
-        plan_text: "the plan".to_string(),
-        cursor_approve: false,
-    });
-    let action = handle_key(&mut app, key(KeyCode::Enter)).await;
-    assert!(matches!(action, Some(InputAction::RejectPlan)));
-    let action = handle_key(&mut app, key(KeyCode::Char('r'))).await;
-    assert!(matches!(action, Some(InputAction::RejectPlan)));
-    let action = handle_key(&mut app, key(KeyCode::Esc)).await;
-    assert!(matches!(action, Some(InputAction::RejectPlan)));
+    // Arrows, `r` and Esc go to the prompt path, never the plan: none of them
+    // decides it, whatever action the prompt path itself returns.
+    handle_key(&mut app, key(KeyCode::Right)).await;
+    assert!(
+        app.session.plan_approval_pending.is_some(),
+        "Right decides nothing"
+    );
+    handle_key(&mut app, key(KeyCode::Char('r'))).await;
+    assert!(
+        app.session.plan_approval_pending.is_some(),
+        "`r` decides nothing"
+    );
+    handle_key(&mut app, key(KeyCode::Esc)).await;
+    assert!(
+        app.session.plan_approval_pending.is_some(),
+        "Esc decides nothing"
+    );
+
+    // The one decision path settles it.
+    app.session.agent_stack.push(app.session.agent_info.clone());
+    assert!(app.resolve_plan_pending(PlanDecision::Approve));
+    assert!(app.session.plan_approval_pending.is_none());
 }
 
 // ===========================================================================

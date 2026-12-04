@@ -153,6 +153,8 @@ mod test_blueprints;
 mod test_busy_send_guard;
 #[path = "test_cancel_slash.rs"]
 mod test_cancel_slash;
+#[path = "test_cleanup_command.rs"]
+mod test_cleanup_command;
 #[path = "test_clipboard.rs"]
 mod test_clipboard;
 #[path = "test_clipboard_routing.rs"]

@@ -436,6 +436,7 @@ impl Shell {
         let modal = dialogs::locks_prompt(&self.app)
             || dialogs::about::is_open(ctx)
             || dialogs::swarm::is_open(ctx)
+            || dialogs::cleanup::is_open(ctx)
             || dialogs::spec_create::is_open(ctx)
             || dialogs::spec_implement::is_open(ctx)
             || dialogs::diff_view::is_open(ctx);
@@ -467,6 +468,7 @@ impl Shell {
                 }
                 Some(MenuAction::About) => dialogs::about::open(ctx),
                 Some(MenuAction::Swarm) => dialogs::swarm::open(ctx),
+                Some(MenuAction::Cleanup) => dialogs::cleanup::open(ctx, &self.app),
                 Some(MenuAction::SpecCreate) => dialogs::spec_create::open(ctx),
                 Some(MenuAction::SpecList) => {
                     sources.runtime.block_on(self.app.spec_list_from_menu());
@@ -598,6 +600,9 @@ impl Shell {
             dialogs::about::show(ui.ctx(), &palette);
             if let Some(goal) = dialogs::swarm::show(ui.ctx(), &palette) {
                 self.app.start_swarm(&goal, None);
+            }
+            if let Some(choice) = dialogs::cleanup::show(ui.ctx(), &palette) {
+                self.run_cleanup(choice);
             }
             if let Some(spec) = dialogs::spec_create::show(ui.ctx(), &palette)
                 && let Some(sources) = self.sources.as_ref()
@@ -818,6 +823,10 @@ impl Shell {
                 dialogs::swarm::open(ctx);
                 return;
             }
+            RibbonAction::Menu(MenuAction::Cleanup) => {
+                dialogs::cleanup::open(ctx, &self.app);
+                return;
+            }
             RibbonAction::Menu(MenuAction::SpecCreate) => {
                 dialogs::spec_create::open(ctx);
                 return;
@@ -850,6 +859,7 @@ impl Shell {
             // Opened above, before the runtime is needed.
             MenuAction::About => dialogs::about::open(ctx),
             MenuAction::Swarm => dialogs::swarm::open(ctx),
+            MenuAction::Cleanup => dialogs::cleanup::open(ctx, &self.app),
             MenuAction::SpecCreate => dialogs::spec_create::open(ctx),
             MenuAction::SpecImplement => {
                 let specs_root = self.app.cwd_path.join("specs");
@@ -865,6 +875,23 @@ impl Shell {
     /// Run a status-bar service chip's toggle as the ribbon runs its commands.
     fn run_service_command(&mut self, ctx: &egui::Context, command: UiCommand) {
         self.run_ribbon_action(ctx, RibbonAction::Menu(MenuAction::Command(command)));
+    }
+
+    /// Remove the cleanup entries the person ticked, and report what happened.
+    ///
+    /// The entries travel as values from the dialog, so nothing is parsed from
+    /// command text and nothing is queued behind a running turn. Without
+    /// attached sources there is no runtime to await the removal on, so the
+    /// selection is dropped rather than half-run.
+    fn run_cleanup(&mut self, choice: dialogs::cleanup::CleanupChoice) {
+        let Some(sources) = self.sources.as_ref() else {
+            tracing::debug!("cleanup: no runtime, the selection is dropped");
+            return;
+        };
+        let report = sources
+            .runtime
+            .block_on(self.app.cleanup_selected(&choice.entries));
+        self.app.report_cleanup(&report);
     }
 
     fn show_dock(&mut self, ui: &mut egui::Ui, palette: &Palette) -> Option<egui::Rect> {
@@ -1192,6 +1219,7 @@ impl Shell {
         let overlay_holds_keys = !self.app.quit_confirm_open
             && (dialogs::about::is_open(ui.ctx())
                 || dialogs::swarm::is_open(ui.ctx())
+                || dialogs::cleanup::is_open(ui.ctx())
                 || dialogs::spec_create::is_open(ui.ctx())
                 || dialogs::spec_implement::is_open(ui.ctx())
                 || dialogs::diff_view::is_open(ui.ctx()));

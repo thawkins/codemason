@@ -64,6 +64,8 @@ pub enum MenuAction {
     About,
     /// Open the Swarm prompt dialog ([`crate::dialogs::swarm`]).
     Swarm,
+    /// Open the Cleanup dialog ([`crate::dialogs::cleanup`]).
+    Cleanup,
     /// Open the Spec menu's Create dialog ([`crate::dialogs::spec_create`]).
     SpecCreate,
     /// List the specs in the message window, as `/spec list` does.

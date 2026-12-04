@@ -29,8 +29,8 @@ use codemason_agent::team::{MemberStatus, TeamConfig, TeamMember};
 use codemason_app_core::app::App;
 use codemason_app_core::app::{
     ConfiguredProvider, FileMenuEntry, FileMenuState, HOUSEKEEPING_INTERVAL, LogEntry, LogLevel,
-    LogLineGroup, PendingQuestion, PlanApprovalState, PluginStoreBrowser, ProviderSetupStep,
-    ProviderSource, QuestionRequest,
+    LogLineGroup, PendingQuestion, PlanApprovalState, PlanDecision, PluginStoreBrowser,
+    ProviderSetupStep, ProviderSource, QuestionRequest,
 };
 use codemason_app_core::input_field::InputField;
 use codemason_codeindex::CodeIndex;
@@ -958,16 +958,23 @@ async fn plan_approval_restores_the_previous_agent() {
     app.session.agent_stack.push(previous);
     app.session.plan_approval_pending = Some(PlanApprovalState {
         plan_text: "1. do the thing".to_string(),
-        cursor_approve: true,
+        anchor: None,
     });
 
-    app.handle_key_event(key(KeyCode::Enter)).await;
+    // The decision travels through app-core's single resolution path, which is
+    // what the inline transcript widget calls.
+    assert!(app.resolve_plan_pending(PlanDecision::Approve));
 
     assert!(app.session.plan_approval_pending.is_none());
     let all = slash_support::all_messages(&app);
     assert!(all.contains("Plan summary"), "messages: {all}");
     assert!(all.contains("1. do the thing"), "messages: {all}");
     assert!(app.session.force_new_message);
+    assert_eq!(
+        app.session.settled_plans.last().map(|p| p.decision),
+        Some(PlanDecision::Approve),
+        "the decision is recorded"
+    );
 }
 
 #[tokio::test]
@@ -975,10 +982,10 @@ async fn plan_approval_with_empty_stack_logs_an_error() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.session.plan_approval_pending = Some(PlanApprovalState {
         plan_text: "1. orphan plan".to_string(),
-        cursor_approve: true,
+        anchor: None,
     });
 
-    app.handle_key_event(key(KeyCode::Enter)).await;
+    assert!(app.resolve_plan_pending(PlanDecision::Approve));
 
     // Only the prose half ("agent stack is empty") is asserted here. The tool
     // name half of the same log line was migrated to `ExitPlanMode` by the
@@ -988,6 +995,137 @@ async fn plan_approval_with_empty_stack_logs_an_error() {
             .iter()
             .any(|e| e.message.contains("agent stack is empty")),
         "the empty stack is logged"
+    );
+}
+
+// ===========================================================================
+// Resolving a plan obeys the session's busy gate
+// ===========================================================================
+
+/// A follow-up submitted while the card was pending leaves a turn running, and
+/// resolving then starts a second turn over the first. The plan stays pending,
+/// so the decision is still the reader's to repeat once the session is free.
+#[tokio::test]
+async fn plan_resolution_is_refused_while_a_turn_is_processing() {
+    let (_g, _e, _t, mut app) = isolated_app();
+    app.session.session_id = Some("s1".to_string());
+    app.session.agent_stack.push(app.session.agent_info.clone());
+    app.session.plan_approval_pending = Some(PlanApprovalState {
+        plan_text: "1. do the thing".to_string(),
+        anchor: None,
+    });
+    // A turn is executing.
+    app.session.is_processing = true;
+
+    for decision in [
+        PlanDecision::Implement,
+        PlanDecision::ImplementWithSwarm,
+        PlanDecision::Approve,
+        PlanDecision::Reject,
+    ] {
+        assert!(
+            !app.resolve_plan_pending(decision),
+            "{decision:?} must not resolve while a turn is processing"
+        );
+        assert!(
+            app.session.plan_approval_pending.is_some(),
+            "{decision:?} must leave the plan pending, not consume it"
+        );
+        assert!(
+            app.session.settled_plans.is_empty(),
+            "{decision:?} must record nothing while it is refused"
+        );
+    }
+
+    // The turn ends, and the same decision now resolves.
+    app.session.is_processing = false;
+    assert!(app.resolve_plan_pending(PlanDecision::Approve));
+    assert!(app.session.plan_approval_pending.is_none());
+}
+
+/// `dispatch_message` sets `cancel_flag` at once, while `is_processing` only
+/// moves on `MessageStart`. Between the two, `is_input_blocked` is false and
+/// the session is still busy: resolving then would overwrite the running
+/// turn's cancellation flag, so a later stop would cancel the wrong work.
+#[tokio::test]
+async fn plan_resolution_is_refused_while_a_dispatched_turn_has_a_cancel_flag() {
+    let (_g, _e, _t, mut app) = isolated_app();
+    app.session.session_id = Some("s1".to_string());
+    app.session.agent_stack.push(app.session.agent_info.clone());
+    app.session.plan_approval_pending = Some(PlanApprovalState {
+        plan_text: "1. do the thing".to_string(),
+        anchor: None,
+    });
+    // Dispatched but not yet started: the flag is set, `is_processing` is not,
+    // so the busy gate's other inputs are all quiet. That is exactly the window
+    // reading only `is_input_blocked` left open.
+    assert!(
+        !app.session.is_processing,
+        "precondition: not processing yet"
+    );
+    assert!(
+        !app.session.compact_in_progress
+            && !app.session.auto_compact_in_progress
+            && app.session.pending_send_after_compact.is_none(),
+        "precondition: nothing else has the session busy"
+    );
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    app.session.cancel_flag = Some(Arc::clone(&flag));
+
+    assert!(
+        !app.resolve_plan_pending(PlanDecision::Reject),
+        "a plan must not resolve over a dispatched turn's cancel flag"
+    );
+    assert!(
+        app.session.plan_approval_pending.is_some(),
+        "the plan stays pending"
+    );
+    assert!(
+        !flag.load(std::sync::atomic::Ordering::Acquire),
+        "the running turn's cancel flag is untouched"
+    );
+
+    // The turn settles (as `MessageEnd` clears it) and the decision resolves.
+    app.session.cancel_flag = None;
+    assert!(app.resolve_plan_pending(PlanDecision::Reject));
+}
+
+/// A swarm's decomposition is one one-shot call that never sees the session
+/// transcript, so "the plan above" would name content the model is not sent.
+/// The goal carries the plan text itself.
+#[tokio::test]
+async fn plan_swarm_is_given_the_plan_text_itself() {
+    let (_g, _e, _t, mut app) = isolated_app();
+    app.session.session_id = Some("s1".to_string());
+    app.session.agent_stack.push(app.session.agent_info.clone());
+    // `start_swarm` needs a model, or it refuses before recording the goal.
+    configure_provider(&mut app, "test", "test/model");
+    app.session.plan_approval_pending = Some(PlanApprovalState {
+        plan_text: "1. Add a parser\n2. Add tests".to_string(),
+        anchor: None,
+    });
+
+    // The registry has no such provider, so the decomposition call fails later;
+    // the goal is recorded before that, which is what this asserts.
+    let _ = app.resolve_plan_pending(PlanDecision::ImplementWithSwarm);
+
+    let goal = app
+        .session
+        .swarm_state
+        .as_ref()
+        .map(|s| s.prompt.clone())
+        .expect("the swarm recorded its goal");
+    assert!(
+        goal.contains("1. Add a parser"),
+        "the goal must carry the plan's own text, got: {goal}"
+    );
+    assert!(
+        goal.contains("2. Add tests"),
+        "the goal must carry all of the plan, got: {goal}"
+    );
+    assert!(
+        !goal.contains("the plan above"),
+        "the goal must not point at a transcript the swarm cannot read, got: {goal}"
     );
 }
 
