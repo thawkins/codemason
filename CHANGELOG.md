@@ -56,8 +56,9 @@
   - Key hints use one separator, two spaces (`Up/Down move  Enter select
     Esc close`); twelve used ` * ` and three ` - `.
   - The dismissing button of every two-option confirmation reads `Cancel`
-    (it read `No` in the prune, memory, queue and row-action dialogs), and
-    their hints say `Enter on Cancel changes nothing`.
+    (it read `No` in the prune, memory, queue and row-action dialogs). The
+    GUI confirm hints drop their `Enter on No cancels` clause, since the
+    filled button already shows what `Enter` does, and fit on one line.
   - The theme editor's hex fields are a new compact Material field,
     `material::text_field::outlined_dense_field` (20 points, monospace,
     outlined in `error` while the text is not a colour), instead of a plain

@@ -340,10 +340,7 @@ pub fn show_db_prune(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                &format!(
-                    "Left/Right move  Enter on {PRUNE_DELETE} deletes  Enter on {CANCEL} changes nothing  \
-                     Esc cancels"
-                ),
+                &format!("Left/Right move  Enter on {PRUNE_DELETE} deletes  Esc cancels"),
             );
         },
     );
@@ -426,10 +423,7 @@ pub fn show_quit(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                &format!(
-                    "Left/Right move  Enter on {QUIT_ACTION} quits  Enter on {QUIT_CANCEL} \
-                     cancels  Esc cancels"
-                ),
+                &format!("Left/Right move  Enter on {QUIT_ACTION} quits  Esc cancels"),
             );
         },
     );
@@ -472,10 +466,7 @@ pub fn show_compact_prune(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                &format!(
-                    "Left/Right move  Enter on {COMPACT_DELETE} deletes  Enter on {CANCEL} \
-                     changes nothing  Esc cancels"
-                ),
+                &format!("Left/Right move  Enter on {COMPACT_DELETE} deletes  Esc cancels"),
             );
         },
     );
@@ -606,10 +597,7 @@ pub fn show_memory_clear(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                &format!(
-                    "Left/Right move  Enter on {MEMORY_CLEAR_ACTION} clears  Enter on {CANCEL} \
-                     changes nothing  Esc cancels"
-                ),
+                &format!("Left/Right move  Enter on {MEMORY_CLEAR_ACTION} clears  Esc cancels"),
             );
         },
     );
@@ -652,10 +640,7 @@ pub fn show_queue_clear(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                &format!(
-                    "Left/Right move  Enter on {QUEUE_CLEAR_ACTION} clears  Enter on {CANCEL} \
-                     changes nothing  Esc cancels"
-                ),
+                &format!("Left/Right move  Enter on {QUEUE_CLEAR_ACTION} clears  Esc cancels"),
             );
         },
     );
