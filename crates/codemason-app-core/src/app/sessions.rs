@@ -476,9 +476,10 @@ impl App {
             kind,
             summary,
             prompt,
+            request,
         } = &event
         {
-            self.handle_autofix_trigger(session_id, kind, summary, prompt);
+            self.handle_autofix_trigger(session_id, kind, summary, prompt, request);
             return;
         }
         // Team and sub-agent lifecycle changes the Sessions pane's team rows.
@@ -1599,7 +1600,7 @@ impl App {
     /// not a web URL.
     pub(crate) fn open_session_request(&mut self, id: &str) -> Result<(), String> {
         let request = self
-            .session_request_of(id)
+            .session_request_of(id)?
             .ok_or("this session is not bound to a pull or merge request")?;
         self.open_url(&request.web_url)
     }

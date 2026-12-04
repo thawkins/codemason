@@ -76,23 +76,83 @@ impl std::fmt::Debug for RequestSource {
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
     /// The API refused the call because its rate limit is exhausted.
-    #[error("rate limited: {0}")]
-    RateLimited(String),
+    #[error("rate limited: {detail}")]
+    RateLimited {
+        /// The client's wording.
+        detail: String,
+        /// How long the forge asked the caller to wait, when it said. The
+        /// watcher waits this long rather than polling back into the same
+        /// refusal; `None` means the forge sent no instruction and the caller
+        /// falls back to its own backoff.
+        retry_after: Option<Duration>,
+    },
+    /// The API answered successfully with a body this poll cannot read: a
+    /// missing or wrong-typed key on a 200. It is never treated as an empty
+    /// list, because "no items" is the answer that reads as *nothing is
+    /// wrong* - a malformed CI list would otherwise turn a red repository
+    /// green.
+    #[error("malformed response from {path}")]
+    Malformed {
+        /// The endpoint whose body did not have the expected shape.
+        path: String,
+    },
     /// Any other failure (network, authentication, unexpected response).
     #[error("{0}")]
     Other(String),
 }
 
 impl FetchError {
-    fn from_api(error: &anyhow::Error) -> Self {
+    /// Classifies an API client's error.
+    ///
+    /// The forge's own back-off hint is read from the **typed** error the
+    /// clients return, not from the message: the message is for a human, and
+    /// the wait it used to spell out (`Resets at epoch 1700000000`) could not
+    /// be turned into a sleep without parsing prose. A rate limit reported some
+    /// other way (a tool, a test double) still classifies as one, with no hint.
+    pub(crate) fn from_api(error: &anyhow::Error) -> Self {
+        if let Some(limited) = error.downcast_ref::<codemason_tools_vcs::vcs_error::RateLimited>() {
+            return Self::RateLimited {
+                detail: format!("{error:#}"),
+                retry_after: limited.retry_after(),
+            };
+        }
         let text = format!("{error:#}");
         let lower = text.to_ascii_lowercase();
         if lower.contains("rate limit") || lower.contains(" 429") {
-            Self::RateLimited(text)
+            Self::RateLimited {
+                detail: text,
+                retry_after: None,
+            }
         } else {
             Self::Other(text)
         }
     }
+}
+
+/// The array `body` holds under `key` (`None` for a bare array), or
+/// [`FetchError::Malformed`] when it is absent or not an array.
+///
+/// Every list this crate reads is a page of items, and an empty page is a
+/// meaningful answer ("nothing failed", "no more pages"). A body that does not
+/// carry the array is not that answer - it is a shape change, a proxy rewrite
+/// or a partial response - so it must fail the read rather than masquerade as
+/// an empty list.
+///
+/// # Errors
+///
+/// Returns [`FetchError::Malformed`] naming `path`.
+pub(crate) fn expect_array(
+    body: &Value,
+    key: Option<&str>,
+    path: &str,
+) -> std::result::Result<Vec<Value>, FetchError> {
+    let found = match key {
+        Some(key) => body.get(key).and_then(Value::as_array),
+        None => body.as_array(),
+    };
+    found.cloned().ok_or_else(|| FetchError::Malformed {
+        path: path.to_string(),
+    })
 }
 
 /// Counts the pull/merge requests of the repository at `remote`, by source
@@ -125,8 +185,8 @@ pub async fn fetch_request_counts(
                     .get(&path)
                     .await
                     .map_err(|e| FetchError::from_api(&e))?;
-                let items = body.as_array().map_or(&[][..], Vec::as_slice);
-                for item in items {
+                let items = expect_array(&body, None, &path)?;
+                for item in &items {
                     // Same predicate the branch lookup uses: comparing the
                     // name alone drops every count once the repository is
                     // renamed, because `origin` still names the old
@@ -154,7 +214,7 @@ pub async fn fetch_request_counts(
                     .get_paged(&path)
                     .await
                     .map_err(|e| FetchError::from_api(&e))?;
-                for item in body.as_array().map_or(&[][..], Vec::as_slice) {
+                for item in expect_array(&body, None, &path)? {
                     let same_project = match (
                         item.get("source_project_id").filter(|v| !v.is_null()),
                         item.get("target_project_id").filter(|v| !v.is_null()),
@@ -351,7 +411,7 @@ async fn github_ci_failed(
     repo: &str,
     head_sha: &str,
 ) -> std::result::Result<bool, FetchError> {
-    let runs = github_get(
+    let runs = github_list(
         client,
         &format!("/repos/{repo}/commits/{head_sha}/check-runs?filter=latest"),
         Some("check_runs"),
@@ -364,7 +424,7 @@ async fn github_ci_failed(
     if failed_run {
         return Ok(true);
     }
-    let suites = github_get(
+    let suites = github_list(
         client,
         &format!("/repos/{repo}/commits/{head_sha}/check-suites?"),
         Some("check_suites"),
@@ -376,7 +436,7 @@ async fn github_ci_failed(
     {
         return Ok(true);
     }
-    let statuses = github_get(
+    let statuses = github_list(
         client,
         &format!("/repos/{repo}/commits/{head_sha}/statuses?"),
         None,
@@ -397,28 +457,61 @@ async fn github_ci_failed(
 /// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages. `path`
 /// already has a query string; `key` names the array inside an object
 /// response (`check_runs`), `None` for a bare array.
-async fn github_get(
+///
+/// This is the one paginated-list helper both `autofix` and this module use, so
+/// the `?`/`&` separator and the malformed-body rule are written once. A
+/// caller may pass a path that already carries `?filter=latest` or that ends in
+/// `?`; the separator is chosen here, so a caller cannot build
+/// `.../check-suites?&per_page=100`.
+///
+/// # Errors
+///
+/// Returns [`FetchError::RateLimited`] for a rate-limited call,
+/// [`FetchError::Malformed`] when a page does not carry the expected array, and
+/// [`FetchError::Other`] for any other failure.
+pub(crate) async fn github_list(
     client: &GitHubClient,
     path: &str,
     key: Option<&str>,
 ) -> std::result::Result<Vec<Value>, FetchError> {
+    Ok(github_list_complete(client, path, key).await?.0)
+}
+
+/// [`github_list`], also reporting whether the list was read to its end.
+///
+/// The second element is `false` when the list was still returning full pages
+/// at [`MAX_PAGES`], so there is at least one item this call never saw. A
+/// caller that decides something from the list *as a whole* - "no reviewer is
+/// still asking for changes" - must fail closed on that, because a truncated
+/// list is not a complete answer: the review that blocks the merge can be the
+/// one on the page nobody read.
+///
+/// # Errors
+///
+/// Returns [`FetchError::RateLimited`] for a rate-limited call,
+/// [`FetchError::Malformed`] when a page does not carry the expected array, and
+/// [`FetchError::Other`] for any other failure.
+pub(crate) async fn github_list_complete(
+    client: &GitHubClient,
+    path: &str,
+    key: Option<&str>,
+) -> std::result::Result<(Vec<Value>, bool), FetchError> {
+    let separator = if path.contains('?') { '&' } else { '?' };
     let mut all = Vec::new();
     for page in 1..=MAX_PAGES {
+        let url = format!("{path}{separator}per_page={PER_PAGE}&page={page}");
         let body = client
-            .get(&format!("{path}&per_page={PER_PAGE}&page={page}"))
+            .get(&url)
             .await
             .map_err(|e| FetchError::from_api(&e))?;
-        let items = match key {
-            Some(key) => body[key].as_array().cloned().unwrap_or_default(),
-            None => body.as_array().cloned().unwrap_or_default(),
-        };
+        let items = expect_array(&body, key, &url)?;
         let last = items.len() < PER_PAGE;
         all.extend(items);
         if last {
-            break;
+            return Ok((all, true));
         }
     }
-    Ok(all)
+    Ok((all, false))
 }
 
 /// The open pull/merge requests of the repository at `remote` whose source
@@ -534,8 +627,11 @@ pub async fn get_request(
     {
         match github_ci_failed(client, &remote.path, &head_sha).await {
             Ok(failed) => info.problem.ci_failed = failed,
-            Err(e @ FetchError::RateLimited(_)) => return Err(e),
-            Err(FetchError::Other(e)) => {
+            Err(e @ FetchError::RateLimited { .. }) => return Err(e),
+            // A malformed CI list leaves the CI state unknown, exactly as an
+            // unreadable one does: this read is advisory for the history row,
+            // and the Auto-fix watcher's own poll fails closed on it.
+            Err(e @ (FetchError::Malformed { .. } | FetchError::Other(_))) => {
                 tracing::debug!(error = %e, number, "request CI state unreadable");
             }
         }
@@ -947,7 +1043,7 @@ impl PullRequestCounts {
                 }
             }
             Err(e) => {
-                let rate_limited = matches!(e, FetchError::RateLimited(_));
+                let rate_limited = matches!(e, FetchError::RateLimited { .. });
                 tracing::debug!(project = %project.name, error = %e, "request counts not refreshed");
                 self.reschedule(&project.id, rate_limited);
                 RefreshOutcome::Failed { rate_limited }
@@ -1038,7 +1134,7 @@ impl PullRequestCounts {
             };
             let info = match get_request(&source, &remote, row.number).await {
                 Ok(info) => info,
-                Err(FetchError::RateLimited(_)) => {
+                Err(FetchError::RateLimited { .. }) => {
                     rate_limited = true;
                     break;
                 }

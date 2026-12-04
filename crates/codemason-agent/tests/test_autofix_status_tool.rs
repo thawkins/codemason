@@ -152,6 +152,21 @@ async fn test_autofix_status_tool_reports_watcher_heartbeat() {
     assert_eq!(beat.poll_secs, 60);
     assert!(beat.is_live(chrono::Utc::now()));
 
+    // The next tick is due one period after the last one started, and that
+    // tick may then run for a whole budget before it stores a new heartbeat -
+    // so a watcher polling through a slow forge still reads as running. The
+    // budget at the default 60 s period is 3 x 60 = 180 s.
+    let grace = 60 + 180;
+    let at = |secs: i64| chrono::Utc::now() + chrono::Duration::seconds(secs);
+    assert!(
+        beat.is_live(at(grace)),
+        "still live until the due tick's whole budget is spent"
+    );
+    assert!(
+        !beat.is_live(at(grace + 5)),
+        "past the budget it is stopped"
+    );
+
     let (text, meta) = run(&storage, json!({})).await;
     assert_eq!(meta["watcher"]["state"], "running");
     assert_eq!(meta["watcher"]["pid"], std::process::id());

@@ -42,6 +42,7 @@ fn retention_rejects_a_zero_day_window() {
     let cfg = RetentionConfig {
         enabled: true,
         message_days: 0,
+        ..RetentionConfig::default()
     };
     let problems = cfg.validate();
     assert_eq!(problems.len(), 1);
@@ -54,6 +55,7 @@ fn retention_accepts_a_positive_window() {
     let cfg = RetentionConfig {
         enabled: true,
         message_days: 1,
+        ..RetentionConfig::default()
     };
     assert_eq!(cfg.validate(), Vec::<String>::new());
 }

@@ -331,7 +331,7 @@ fn build_items(app: &App, session_id: &str) -> Vec<MenuItem> {
         "Mark as unread"
     };
     let mut items = Vec::new();
-    if let Some(request) = app.session_request_of(session_id) {
+    if let Some(request) = app.session_request_logged(session_id) {
         let short = codemason_agent::project::RemoteKind::parse(&request.forge)
             .map_or("request", |kind| kind.noun().short);
         items.push(item(

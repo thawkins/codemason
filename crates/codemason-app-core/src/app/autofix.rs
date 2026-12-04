@@ -17,6 +17,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use codemason_agent::event::RequestIdentity;
 use codemason_agent::project::requests::{BindOutcome, BindTarget, RequestInfo, bind_session};
 use codemason_agent::project::{ProjectRemote, RemoteKind};
 use codemason_storage::SessionRequest;
@@ -82,8 +83,16 @@ pub fn parse_request_ref(arg: &str, remote: &ProjectRemote) -> Result<u64, Strin
         let (before, after) = lower
             .split_once(marker)
             .ok_or_else(|| format!("`{arg}` is not a {} URL", noun.long))?;
+        // The repository is the whole path between the host and the marker, not
+        // a suffix of it: `https://github.com/x/acme/app/pull/12` ends with
+        // `/acme/app` but names another repository (and a different number 12).
         let repo = remote.path.to_ascii_lowercase();
-        if !before.ends_with(&format!("/{repo}")) {
+        let named = before
+            .split_once("://")
+            .and_then(|(_, rest)| rest.split_once('/'))
+            .map(|(_, path)| path.trim_end_matches('/'))
+            .unwrap_or_default();
+        if named != repo {
             return Err(format!("`{arg}` is not a {} of {}", noun.long, remote.path));
         }
         let digits = after.split(['/', '?', '#']).next().unwrap_or_default();
@@ -130,16 +139,34 @@ fn label_for(kind: RemoteKind, info: &RequestInfo) -> String {
 }
 
 /// The notice text for a finished `/autofix bind`.
-fn bind_message(kind: RemoteKind, branch: Option<&str>, outcome: &BindOutcome) -> String {
+///
+/// Public so its wording can be tested without a live forge: a request that is
+/// already merged or closed is bound but never polled (the watcher's watch
+/// list wants an `open` one), and the notice says so rather than reporting a
+/// plain success for a binding that can never fire.
+pub fn bind_message(kind: RemoteKind, branch: Option<&str>, outcome: &BindOutcome) -> String {
     let noun = kind.noun();
     match outcome {
-        BindOutcome::Bound(info) => format!(
-            "Bound to {} \"{}\" ({}) {}",
-            label_for(kind, info),
-            info.title,
-            info.state.as_str(),
-            info.web_url
-        ),
+        BindOutcome::Bound(info) => {
+            // A request that is already merged or closed is bound but never
+            // polled (`is_watched` wants `open`), so a plain success would
+            // describe a binding that can never fire.
+            let note = if info.state.as_str() == "open" {
+                String::new()
+            } else {
+                format!(
+                    " It is {}, so there is nothing to watch.",
+                    info.state.as_str()
+                )
+            };
+            format!(
+                "Bound to {} \"{}\" ({}) {}{note}",
+                label_for(kind, info),
+                info.title,
+                info.state.as_str(),
+                info.web_url
+            )
+        }
         BindOutcome::NoneOpen => format!(
             "No open {} has `{}` as its source branch.",
             noun.long,
@@ -161,13 +188,37 @@ fn bind_message(kind: RemoteKind, branch: Option<&str>, outcome: &BindOutcome) -
 }
 
 impl App {
-    /// The request the top-level session of `id` is bound to, if any.
-    pub(crate) fn session_request_of(&self, id: &str) -> Option<SessionRequest> {
-        let found = self
+    /// The request the top-level session of `id` is bound to.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(Some(request))` when it is bound, `Ok(None)` when it is not, and
+    /// `Err` when the binding could not be read. The three answers are kept
+    /// apart on purpose: an unreadable query reported as "not bound" lets a
+    /// broken database read as a session with nothing to remove, and every
+    /// surface that says so is wrong in the same way.
+    ///
+    /// # Errors
+    ///
+    /// Returns the storage error text when the binding could not be read.
+    pub(crate) fn session_request_of(&self, id: &str) -> Result<Option<SessionRequest>, String> {
+        let root = self
             .storage
             .root_session_id(id)
-            .and_then(|root| self.storage.session_request(&root));
-        match found {
+            .map_err(|e| format!("the session binding could not be read: {e}"))?;
+        self.storage
+            .session_request(&root)
+            .map_err(|e| format!("the session binding could not be read: {e}"))
+    }
+
+    /// The request the top-level session of `id` is bound to, logging a failed
+    /// read instead of reporting it.
+    ///
+    /// Only for a surface that has nowhere to put an error and whose worst case
+    /// is a missing menu row; anything that reports to the reader calls
+    /// [`App::session_request_of`] and says what went wrong.
+    pub(crate) fn session_request_logged(&self, id: &str) -> Option<SessionRequest> {
+        match self.session_request_of(id) {
             Ok(request) => request,
             Err(e) => {
                 tracing::warn!(error = %e, session_id = id, "could not read session binding");
@@ -358,7 +409,7 @@ impl App {
             .storage
             .root_session_id(session_id)
             .map_err(|e| e.to_string())?;
-        let Some(request) = self.session_request_of(session_id) else {
+        let Some(request) = self.session_request_of(session_id)? else {
             return Ok(None);
         };
         let removed = self
@@ -392,9 +443,16 @@ impl App {
     /// * `session_id` - the bound session whose request the menu was opened
     ///   on; the panel's cards carry root session ids already.
     pub fn open_autofix_remove(&mut self, session_id: &str) {
-        let Some(request) = self.session_request_of(session_id) else {
-            self.status = "autofix: nothing to remove (not bound)".to_string();
-            return;
+        let request = match self.session_request_of(session_id) {
+            Ok(Some(request)) => request,
+            Ok(None) => {
+                self.status = "autofix: nothing to remove (not bound)".to_string();
+                return;
+            }
+            Err(e) => {
+                self.status = format!("autofix: {e}");
+                return;
+            }
         };
         self.open_row_action(super::RowAction::RemoveAutofix {
             session_id: session_id.to_string(),
@@ -418,12 +476,20 @@ impl App {
     /// `/autofix status`.
     fn autofix_status(&self) -> Result<String, String> {
         let id = self.autofix_session_id()?;
-        if let Some(request) = self.session_request_of(&id) {
+        if let Some(request) = self.session_request_of(&id)? {
             let state = self
                 .storage
                 .session_autofix(&request.session_id)
                 .map_err(|e| e.to_string())?
                 .unwrap_or_default();
+            // The watcher skips an archived session's binding, so a report that
+            // leaves this out says "Auto-fix: on" for a request nothing polls -
+            // the one answer the panel and `autofix_status` both already give.
+            let archived = self
+                .storage
+                .get_session(&request.session_id)
+                .map_err(|e| format!("the session's archive state could not be read: {e}"))?
+                .is_some_and(|row| row.archived_at.is_some());
             return Ok(format!(
                 "Bound to {} \"{}\" ({} on {}, last seen {})\n\n{}\n\n{}",
                 label_of(&request),
@@ -432,7 +498,7 @@ impl App {
                 request.forge,
                 request.state,
                 request.web_url,
-                autofix_lines(&self.storage, &request, &state)
+                autofix_lines(&self.storage, &request, &state, archived)
             ));
         }
         // Not bound: offer the branch's open request, if there is one.
@@ -443,7 +509,12 @@ impl App {
             Ok(()) => Ok(format!(
                 "Not bound. Looking for an open request on `{branch}`..."
             )),
-            Err(reason) => Ok(format!("Not bound ({reason}).")),
+            // The session is genuinely not bound, and the lookup that would
+            // offer one failed. Reporting only the reassuring half is how "no
+            // credentials" came to read as "nothing to bind".
+            Err(reason) => Err(format!(
+                "Not bound, and looking for an open request on `{branch}` failed: {reason}"
+            )),
         }
     }
 
@@ -493,24 +564,117 @@ impl App {
         let result = match sub {
             "" | "status" => self.autofix_status(),
             "bind" => self.autofix_bind(rest),
-            "unbind" => self.autofix_unbind(),
-            "on" | "off" => self
-                .autofix_session_id()
-                .and_then(|id| self.set_session_autofix(&id, sub == "on")),
+            "unbind" => no_autofix_argument(sub, rest).and_then(|()| self.autofix_unbind()),
+            "on" | "off" => no_autofix_argument(sub, rest).and_then(|()| {
+                self.autofix_session_id()
+                    .and_then(|id| self.set_session_autofix(&id, sub == "on"))
+            }),
+            // Its own argument is not part of the command: `/autofix help me`
+            // asks for help with `me`, and gets the help text.
+            "help" => Ok(AUTOFIX_HELP.to_string()),
             other => Err(format!(
                 "unknown subcommand `{other}` (/autofix help lists them)"
             )),
         };
         let shown = if sub.is_empty() { "status" } else { sub };
-        match result {
-            Ok(text) => {
-                self.append_assistant_text(&from_cmd(&format!("autofix {shown}"), &text));
-                self.status = format!("autofix: {shown}");
-            }
-            Err(message) => self.status = format!("autofix: {message}"),
-        }
+        // Every arm reports its failure in the transcript, not only in the
+        // status line: a status line is replaced by the next one, so
+        // `/autofix bind nonsense` said nothing that could still be read a
+        // moment later.
+        let body = match result {
+            Ok(text) => text,
+            Err(message) => format!("[err] {message}"),
+        };
+        self.append_assistant_text(&from_cmd(&format!("autofix {shown}"), &body));
+        self.status = format!("autofix: {shown}");
         self.sidebar.dirty = true;
     }
+}
+
+/// Refuses a trailing argument `rest` for subcommand `sub`, which takes none.
+///
+/// `/autofix unbind now` used to unbind, dropping the word it did not read. A
+/// subcommand that takes no argument says so instead of acting on a guess.
+///
+/// # Arguments
+///
+/// * `sub` - the subcommand, for the message.
+/// * `rest` - everything after it.
+///
+/// # Errors
+///
+/// Returns a message naming the argument it will not ignore.
+fn no_autofix_argument(sub: &str, rest: &str) -> Result<(), String> {
+    if rest.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "`/autofix {sub}` takes no argument (got `{rest}`); /autofix help lists the subcommands"
+    ))
+}
+
+/// Starts Auto-fix polling for a process that has no [`App`] in front of it.
+///
+/// Auto-fix is a per-process background task, not a window feature: a bound
+/// request is watched wherever a session runs. The GUI reaches the watcher
+/// through [`App::start_autofix_watcher`], but `cdmn serve` and `cdmn run`
+/// build no `App`, and leaving them out meant Auto-fix never polled at all
+/// headless - in a product whose documentation says a bound request is
+/// watched.
+///
+/// Returns the handles a caller needs to wake the watcher or read whether it
+/// is scanning now; the task itself runs for the life of the process.
+///
+/// # Arguments
+///
+/// * `storage` - bindings and trigger records.
+/// * `event_bus` - where triggers are published.
+/// * `config` - the loaded configuration; `vcs.autofix` sets the cadence and
+///   the attempt cap, `vcs.github.hosts` the enterprise endpoints.
+///
+/// # Returns
+///
+/// `None` when there is no async runtime to spawn the watcher on (the caller
+/// is not in a position to poll, and nothing was started); otherwise the wake
+/// and polling handles.
+#[must_use]
+pub fn start_headless_autofix(
+    storage: Arc<codemason_storage::Storage>,
+    event_bus: Arc<codemason_agent::event::EventBus>,
+    config: &codemason_config::Config,
+) -> Option<HeadlessAutofix> {
+    if tokio::runtime::Handle::try_current().is_err() {
+        return None;
+    }
+    let counts = Arc::new(
+        codemason_agent::project::requests::PullRequestCounts::new(
+            Arc::clone(&storage),
+            Arc::clone(&event_bus),
+        )
+        .with_github_hosts(config.vcs.github.hosts.clone()),
+    );
+    let watcher = codemason_agent::autofix::AutofixWatcher::new(
+        storage,
+        event_bus,
+        Arc::new(move |remote| counts.source_for(remote)),
+        &config.vcs.autofix,
+    );
+    let handles = HeadlessAutofix {
+        wake: watcher.wake_handle(),
+        polling: watcher.polling_handle(),
+    };
+    // Runs for the life of the process, exactly as the GUI's does.
+    drop(watcher.spawn());
+    Some(handles)
+}
+
+/// The handles [`start_headless_autofix`] returns for a running watcher.
+#[derive(Clone)]
+pub struct HeadlessAutofix {
+    /// Ask the watcher to poll now instead of waiting for its next tick.
+    pub wake: Arc<tokio::sync::Notify>,
+    /// Whether a poll is running right now.
+    pub polling: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl App {
@@ -589,7 +753,7 @@ impl App {
     /// Returns a message when the session is not bound or the write fails.
     pub(crate) fn set_session_autofix(&mut self, id: &str, on: bool) -> Result<String, String> {
         let request = self
-            .session_request_of(id)
+            .session_request_of(id)?
             .ok_or("this session is not bound to a pull or merge request (/autofix bind)")?;
         self.storage
             .set_session_autofix(&request.session_id, on)
@@ -641,7 +805,7 @@ impl App {
     /// Returns a message when the session is not bound or a write fails.
     pub(crate) fn toggle_session_automerge(&mut self, id: &str) -> Result<String, String> {
         let request = self
-            .session_request_of(id)
+            .session_request_of(id)?
             .ok_or("this session is not bound to a pull or merge request (/autofix bind)")?;
         let on = !self
             .storage
@@ -686,12 +850,17 @@ impl App {
     /// * `kind` - `ci`, `conflict`, `review`, `paused`, `closed` or `ready`.
     /// * `summary` - the status line.
     /// * `prompt` - the message to send; empty for the notice-only kinds.
+    /// * `request` - the request the watcher computed this for. The session's
+    ///   binding can have changed since (a background bind, `/autofix bind`,
+    ///   an unbind): a wake-up whose identity is no longer the binding is
+    ///   dropped rather than delivered into a turn about another request.
     pub fn handle_autofix_trigger(
         &mut self,
         session_id: &str,
         kind: &str,
         summary: &str,
         prompt: &str,
+        request: &RequestIdentity,
     ) {
         // A wake-up the watcher published before `/autofix off`, a pause or an
         // unbind landed is stale: the user has just said not to act on it.
@@ -700,6 +869,17 @@ impl App {
                 session_id,
                 kind,
                 "autofix: trigger dropped; Auto-fix is off"
+            );
+            return;
+        }
+        // The binding itself can have been replaced between publish and
+        // handle. Delivering then would put the previous request's CI failure,
+        // reviewer text and branch into a turn about the new one.
+        if !prompt.is_empty() && !self.autofix_binding_is(session_id, request) {
+            tracing::info!(
+                session_id,
+                kind,
+                "autofix: trigger dropped; the session is bound to another request"
             );
             return;
         }
@@ -788,6 +968,30 @@ impl App {
         }
     }
 
+    /// Whether session `session_id` is bound to `request` right now.
+    ///
+    /// The watcher computes a wake-up against a binding it read a moment ago,
+    /// and a background bind, `/autofix bind` or an unbind can replace that
+    /// binding before the handler runs. Delivering then would put the previous
+    /// request's CI failure, reviewer text and branch into a turn about
+    /// another request. An unreadable binding counts as "not this one", for
+    /// the same reason [`App::autofix_still_on`] does.
+    pub(crate) fn autofix_binding_is(&self, session_id: &str, request: &RequestIdentity) -> bool {
+        match self.session_request_of(session_id) {
+            Ok(Some(bound)) => {
+                bound.forge == request.forge
+                    && bound.host == request.host
+                    && bound.repo == request.repo
+                    && bound.number == request.number
+            }
+            Ok(None) => false,
+            Err(e) => {
+                tracing::warn!(error = %e, session_id, "autofix: binding unreadable");
+                false
+            }
+        }
+    }
+
     /// Opens stored session `session_id` in the background, leaving the
     /// focused session focused.
     fn open_in_background(&mut self, session_id: &str) -> Result<(), String> {
@@ -802,10 +1006,20 @@ impl App {
 
 /// The Auto-fix part of `/autofix status`: on/off, paused, last poll, last
 /// trigger, and attempts per kind at the last-seen head commit.
+///
+/// # Arguments
+///
+/// * `storage` - bindings, state and attempt counts.
+/// * `request` - the session's binding.
+/// * `state` - its Auto-fix state.
+/// * `archived` - whether the bound session is archived. The watcher skips an
+///   archived session's binding, so "Auto-fix: on" alone would describe a
+///   request nothing polls.
 fn autofix_lines(
     storage: &codemason_storage::Storage,
     request: &SessionRequest,
     state: &codemason_storage::AutofixState,
+    archived: bool,
 ) -> String {
     let mode = match (state.enabled, state.paused) {
         (false, _) => "off (/autofix on to turn it on)",
@@ -813,6 +1027,12 @@ fn autofix_lines(
         (true, false) => "on",
     };
     let mut lines = vec![format!("Auto-fix: {mode}")];
+    if archived {
+        lines.push(
+            "Session archived: nothing is watched until it is restored (/session unarchive)"
+                .to_string(),
+        );
+    }
     if let Some(at) = &state.last_polled_at {
         lines.push(format!("Last poll: {at}"));
     }

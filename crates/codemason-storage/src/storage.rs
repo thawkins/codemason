@@ -3497,6 +3497,85 @@ impl Storage {
         Ok(true)
     }
 
+    /// Records a one-per-commit lifecycle notice (`kind`, `item`) for
+    /// `binding`'s session at `head_sha`, and remembers `summary` as the
+    /// binding's last trigger.
+    ///
+    /// This is [`Storage::record_autofix_ready_notice`] without its "the
+    /// session was woken about this commit" refusal, and the difference is
+    /// the point: that refusal keeps the poll from telling the user to land a
+    /// commit the agent is in the middle of changing, which says nothing about
+    /// a request that has *merged*. A session woken about a red commit that the
+    /// user then merged by hand must still be told the request is closed,
+    /// because that is when Auto-fix stops watching it.
+    ///
+    /// The insert is what makes the notice idempotent: two processes polling one
+    /// database both see the merged state, and only the one whose row is
+    /// inserted announces it.
+    ///
+    /// # Arguments
+    ///
+    /// * `binding` - the polled binding.
+    /// * `head_sha` - the request's head commit at this poll.
+    /// * `kind` - the notice's stored kind.
+    /// * `item` - the notice's item id, which is what dedups it.
+    /// * `summary` - its summary, kept as the binding's last trigger.
+    ///
+    /// # Returns
+    ///
+    /// Whether the notice was recorded. `false` means another process recorded
+    /// it first or the binding changed (or was paused), so the caller must not
+    /// publish it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a write fails; then nothing is recorded.
+    pub fn record_autofix_lifecycle_notice(
+        &self,
+        binding: &SessionRequest,
+        head_sha: &str,
+        kind: &str,
+        item: &str,
+        summary: &str,
+    ) -> Result<bool> {
+        let session_id = binding.session_id.as_str();
+        let mut conn = lock_conn!(self)?;
+        // IMMEDIATE: the binding read and the insert must not be separated by
+        // another process's rebind.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: bool = tx
+            .prepare_cached(
+                "SELECT 1 FROM session_requests WHERE session_id = ?1 AND repo = ?2 \
+                 AND number = ?3 AND forge = ?4 AND host = ?5 AND autofix = 1 \
+                 AND autofix_paused = 0",
+            )?
+            .exists(params![
+                session_id,
+                binding.repo,
+                i64::try_from(binding.number).unwrap_or(i64::MAX),
+                binding.forge,
+                binding.host
+            ])?;
+        if !current {
+            return Ok(false);
+        }
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO autofix_events \
+             (session_id, head_sha, kind, item_id, fired_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![session_id, head_sha, kind, item, Utc::now().to_rfc3339()],
+        )?;
+        if inserted == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE session_requests SET last_trigger = ?2 WHERE session_id = ?1",
+            params![session_id, summary],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Claims this poll's one Auto-merge attempt at `head_sha` and returns the
     /// claim, or `None` when it may not merge.
     ///
@@ -3626,6 +3705,81 @@ impl Storage {
                 claim.token
             ],
         )?;
+        Ok(removed > 0)
+    }
+
+    /// Withdraws a merge claim left standing by a process that died between
+    /// [`Storage::claim_autofix_merge`] and its own withdrawal.
+    ///
+    /// A claim is withdrawn explicitly when the merge is cancelled or the
+    /// forge refused it, but a process killed mid-merge never gets to do
+    /// either. Without this sweep its claim is permanent, and the head commit
+    /// can never be merged again: the next poll finds the claim, reports
+    /// nothing, and the request reads "ready to merge" for ever.
+    ///
+    /// A claim is stale when it is older than `older_than`, it is the `item`
+    /// row of `kind` for `binding`, and nothing was recorded at that commit
+    /// after it: a newer row means this poll is looking at a commit that has
+    /// already been acted on, so the claim is not a crash survivor but a
+    /// record of a merge that did happen (or of a wake-up that superseded it).
+    /// Only a claim at `head_sha` qualifies - a claim at an older commit is
+    /// history and is left alone.
+    ///
+    /// `kind` and `item` are named by the caller rather than fixed here: the
+    /// autofix vocabulary belongs to `codemason_agent::autofix`, and this
+    /// crate only knows the shape of an event row.
+    ///
+    /// # Returns
+    ///
+    /// Whether a claim was withdrawn. `false` means there was nothing stale,
+    /// so the caller's own [`Storage::claim_autofix_merge`] has already had
+    /// its say.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the delete fails.
+    pub fn reclaim_stale_autofix_claim(
+        &self,
+        binding: &SessionRequest,
+        head_sha: &str,
+        kind: &str,
+        item: &str,
+        older_than: chrono::Duration,
+    ) -> Result<bool> {
+        let session_id = binding.session_id.as_str();
+        let cutoff = (Utc::now() - older_than).to_rfc3339();
+        let mut conn = lock_conn!(self)?;
+        // IMMEDIATE so the "nothing newer at this commit" read cannot go stale
+        // between it and the delete.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: bool = tx
+            .prepare_cached(
+                "SELECT 1 FROM session_requests WHERE session_id = ?1 AND repo = ?2 \
+                 AND number = ?3 AND forge = ?4 AND host = ?5 AND autofix = 1 \
+                 AND autofix_paused = 0",
+            )?
+            .exists(params![
+                session_id,
+                binding.repo,
+                i64::try_from(binding.number).unwrap_or(i64::MAX),
+                binding.forge,
+                binding.host
+            ])?;
+        if !current {
+            return Ok(false);
+        }
+        let removed = tx.execute(
+            "DELETE FROM autofix_events \
+             WHERE session_id = ?1 AND head_sha = ?2 AND kind = ?3 AND item_id = ?4 \
+               AND claim_token IS NOT NULL AND fired_at < ?5 \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM autofix_events e \
+                   WHERE e.session_id = autofix_events.session_id \
+                     AND e.head_sha = autofix_events.head_sha \
+                     AND e.fired_at > autofix_events.fired_at)",
+            params![session_id, head_sha, kind, item, cutoff],
+        )?;
+        tx.commit()?;
         Ok(removed > 0)
     }
 
@@ -4439,6 +4593,115 @@ impl Storage {
             |row| row.get(0),
         )?;
         usize::try_from(n).context("message count out of range")
+    }
+
+    /// Prunes Auto-fix bookkeeping: old `autofix_events` rows and the
+    /// `session_request_history` rows of requests nothing watches.
+    ///
+    /// Two tables grow without bound as Auto-fix runs, and neither is part of a
+    /// transcript anybody reads, so they are expired on the same pass that
+    /// prunes messages.
+    ///
+    /// **`autofix_events`** loses a row when it is older than `event_days`
+    /// *and* belongs to neither of two protected sets:
+    ///
+    /// - the binding's **current** commit, whatever its age. Dropping that row
+    ///   would make an item the session was already woken about look new again,
+    ///   and the same comment would wake it a second time.
+    /// - one of the newest `keep_commits` commits of its session. The age window
+    ///   alone would empty a quiet binding's history; the commit window alone
+    ///   would let a busy branch grow without bound.
+    ///
+    /// **`session_request_history`** loses a row only when the request it
+    /// records is no longer referenced by `session_requests` *and* the forge
+    /// last reported it merged or closed. An open request is kept even if
+    /// nothing currently references it: a session can be rebound to it, and the
+    /// sidebar's count would otherwise forget a request that is still landing.
+    ///
+    /// Neither `session_requests` nor `sessions` is touched, so a live binding
+    /// always survives its own prune.
+    ///
+    /// # Arguments
+    ///
+    /// * `event_days` - age window for event rows.
+    /// * `keep_commits` - commits per session whose rows are kept by age.
+    ///
+    /// # Returns
+    ///
+    /// `(events, history)` - how many rows each table lost.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a delete fails; nothing is deleted in that case.
+    pub fn prune_autofix_history(
+        &self,
+        event_days: chrono::Duration,
+        keep_commits: usize,
+    ) -> Result<(usize, usize)> {
+        let cutoff = (Utc::now() - event_days).to_rfc3339();
+        let keep = i64::try_from(keep_commits).unwrap_or(i64::MAX);
+        let mut conn = lock_conn!(self)?;
+        // IMMEDIATE: the protection reads and the delete must see one snapshot.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // The protected commits are collected first, per session, because the
+        // "newest K of this session" set cannot be expressed as a correlated
+        // subquery: SQLite refuses a correlated reference inside a subquery
+        // that carries a `LIMIT`.
+        tx.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS autofix_protected ( \
+                 session_id TEXT NOT NULL, \
+                 head_sha TEXT NOT NULL, \
+                 PRIMARY KEY (session_id, head_sha) \
+             ); \
+             DELETE FROM autofix_protected;",
+        )?;
+        // The newest `keep` commits of each session, by the last time anything
+        // was recorded at that commit.
+        tx.execute(
+            "INSERT OR IGNORE INTO autofix_protected (session_id, head_sha) \
+             SELECT session_id, head_sha FROM ( \
+                 SELECT session_id, head_sha, \
+                        ROW_NUMBER() OVER ( \
+                            PARTITION BY session_id ORDER BY newest DESC \
+                        ) AS rn \
+                 FROM ( \
+                     SELECT session_id, head_sha, MAX(fired_at) AS newest \
+                     FROM autofix_events GROUP BY session_id, head_sha \
+                 ) \
+             ) WHERE rn <= ?1",
+            params![keep],
+        )?;
+        // Plus every binding's current commit, whatever its age.
+        tx.execute(
+            "INSERT OR IGNORE INTO autofix_protected (session_id, head_sha) \
+             SELECT session_id, head_sha FROM session_requests WHERE head_sha <> ''",
+            [],
+        )?;
+        let events = tx.execute(
+            "DELETE FROM autofix_events \
+             WHERE fired_at < ?1 \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM autofix_protected p \
+                   WHERE p.session_id = autofix_events.session_id \
+                     AND p.head_sha = autofix_events.head_sha \
+               )",
+            params![cutoff],
+        )?;
+        tx.execute_batch("DROP TABLE IF EXISTS autofix_protected;")?;
+        let history = tx.execute(
+            "DELETE FROM session_request_history \
+             WHERE state <> 'open' \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM session_requests r \
+                   WHERE r.session_id = session_request_history.session_id \
+                     AND r.host = session_request_history.host \
+                     AND r.repo = session_request_history.repo \
+                     AND r.number = session_request_history.number \
+               )",
+            [],
+        )?;
+        tx.commit()?;
+        Ok((events, history))
     }
 
     /// The ids of the compaction summaries of `session_id` that a prune with

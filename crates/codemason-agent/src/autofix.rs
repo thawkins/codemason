@@ -67,15 +67,16 @@
 //! request helpers in [`crate::project::requests`].
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use codemason_storage::{DedupScope, SessionRequest, Storage};
+use futures::FutureExt as _;
 use serde_json::Value;
 use tokio::sync::Notify;
 
-use crate::event::{Event, EventBus};
+use crate::event::{Event, EventBus, RequestIdentity};
 use crate::project::requests::{FetchError, RequestInfo, RequestSource, RequestState};
 use crate::project::{ProjectRemote, RemoteKind};
 
@@ -87,9 +88,45 @@ const LOG_LIMIT_BYTES: usize = 4 * 1024 * 1024;
 const PER_PAGE: usize = 100;
 /// Pages read per list endpoint per poll.
 const MAX_PAGES: u32 = 10;
+/// Requests one poll may spend walking a pull request's review threads.
+///
+/// The thread list and each thread's comment list are separate connections, so
+/// the page caps alone allow `MAX_PAGES` requests for the threads plus up to
+/// `MAX_PAGES` for every thread's comments - a pull request with a hundred
+/// threads would cost over a thousand requests in one poll, which is how a
+/// single busy request starves every other binding.
+///
+/// A walk that runs out of budget is reported as **unread**, never as
+/// complete: the thread that still holds someone else's comment can be the one
+/// the walk never reached.
+const REVIEW_REQUEST_BUDGET: u32 = 16;
 /// Stored spelling of the informational "nothing is outstanding" notice. It is
 /// not a [`TriggerKind`]: it carries no prompt and wakes nothing.
 pub const READY_KIND: &str = "ready";
+/// Stored spelling of the lifecycle notice that a request merged or closed and
+/// Auto-fix stopped watching it. One row per head commit, so two processes
+/// publish it once.
+pub const CLOSED_KIND: &str = "closed";
+
+/// The longest a binding is backed off after failing polls.
+///
+/// A forge that is down, or that has refused the poll for rate limiting, is
+/// not made better by asking again every period. The retry doubles per
+/// consecutive failure up to this ceiling and resets the moment a poll
+/// succeeds. A forge that named its own wait (`Retry-After`,
+/// `x-ratelimit-reset`) is obeyed instead, up to the same ceiling - so a
+/// `Retry-After: 120` is honoured, not clamped to a token delay.
+const MAX_BACKOFF: Duration = Duration::from_hours(1);
+
+/// Per-binding poll health: how many polls in a row have failed, and when the
+/// next one may run.
+#[derive(Debug, Clone, Copy)]
+struct PollBackoff {
+    /// Consecutive failed polls since the last success.
+    failures: u32,
+    /// When the next poll may run.
+    retry_at: tokio::time::Instant,
+}
 
 /// What woke a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +236,16 @@ pub struct Snapshot {
     /// Whether the request's source branch lives in the repository it
     /// targets (not a fork), so auto-merge may delete it after merging.
     pub same_repo: bool,
+    /// Why this poll could not report the request ready, in words worth showing
+    /// a person, when it could not for a reason the forge made structural
+    /// rather than incidental.
+    ///
+    /// This is what makes an unmergeable-by-design project explain itself: a
+    /// GitLab project whose CI is optional still never reports "checks are
+    /// green" for a commit with no pipeline, and without this the request would
+    /// simply never be announced with no visible reason. Reported once per
+    /// binding in the watcher's problems, not once per poll.
+    pub not_ready_reason: Option<String>,
 }
 
 /// Reads request `number` of the repository at `remote`: state, head
@@ -268,14 +315,27 @@ pub async fn fetch_job_log(
     }
 }
 
-fn api_error(error: &anyhow::Error) -> FetchError {
-    let text = format!("{error:#}");
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("rate limit") || lower.contains(" 429") {
-        FetchError::RateLimited(text)
-    } else {
-        FetchError::Other(text)
+/// A binding's request as a person reads it, e.g. `PR #7` (`#7` when the forge
+/// is one this build does not know).
+fn request_label(binding: &SessionRequest) -> String {
+    match RemoteKind::parse(&binding.forge) {
+        Some(kind) => {
+            let noun = kind.noun();
+            format!("{} {}{}", noun.short, noun.sigil, binding.number)
+        }
+        None => format!("#{}", binding.number),
     }
+}
+
+/// The key a binding's poll health is held under.
+///
+/// The request itself, not the session: a session rebound to another request
+/// must not inherit the old one's failures.
+fn backoff_key(binding: &SessionRequest) -> String {
+    format!(
+        "{}|{}|{}|{}|{}",
+        binding.session_id, binding.forge, binding.host, binding.repo, binding.number
+    )
 }
 
 /// The last [`LOG_TAIL_LINES`] lines of `log`.
@@ -302,36 +362,38 @@ fn push_kind(
 }
 
 /// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages.
-/// `path` may already carry a query (`?filter=latest`); the separator is
-/// chosen here, so a caller cannot build `.../check-suites?&per_page=100`.
-/// `key` names the array inside an object response (`check_runs`,
-/// `statuses`), `None` for a bare array.
+///
+/// The one paginated-list helper lives in
+/// [`crate::project::requests::github_list`] so this module and the
+/// request-count read share its separator rule and its malformed-body rule
+/// (a missing array fails the poll closed rather than reading as "no items").
 async fn github_list(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     path: &str,
     key: Option<&str>,
 ) -> Result<Vec<Value>, FetchError> {
-    let separator = if path.contains('?') { '&' } else { '?' };
-    let mut all = Vec::new();
-    for page in 1..=MAX_PAGES {
-        let body = client
-            .get(&format!("{path}{separator}per_page={PER_PAGE}&page={page}"))
-            .await
-            .map_err(|e| api_error(&e))?;
-        let items = match key {
-            Some(key) => body[key].as_array().cloned().unwrap_or_default(),
-            None => body.as_array().cloned().unwrap_or_default(),
-        };
-        let last = items.len() < PER_PAGE;
-        all.extend(items);
-        if last {
-            break;
-        }
-    }
-    Ok(all)
+    crate::project::requests::github_list(client, path, key).await
+}
+
+/// [`github_list`], also reporting whether the list was read to its end.
+///
+/// See [`crate::project::requests::github_list_complete`]: a list still full at
+/// the page cap has items this poll never saw, and a readiness verdict cannot
+/// be drawn from it.
+async fn github_list_complete(
+    client: &codemason_tools_vcs::github::client::GitHubClient,
+    path: &str,
+    key: Option<&str>,
+) -> Result<(Vec<Value>, bool), FetchError> {
+    crate::project::requests::github_list_complete(client, path, key).await
 }
 
 /// The GraphQL node id of a REST review comment.
+///
+/// A comment whose `node_id` is missing is not an error: it simply cannot be in
+/// a *resolved* thread the GraphQL walk named, so it is treated as outstanding
+/// and can wake the session. That is the cautious direction - dropping the
+/// comment instead would let an unseen review comment read as settled.
 fn github_comment_node_id(comment: &Value) -> String {
     comment["node_id"].as_str().unwrap_or_default().to_string()
 }
@@ -372,6 +434,10 @@ fn page_info(connection: &Value) -> Option<(bool, Option<String>)> {
 /// Every comment node of one review thread, following the connection's
 /// `hasNextPage`.
 ///
+/// `budget` is the poll's remaining request allowance, spent one request per
+/// page read; running it out is reported the same way as any other unread
+/// page.
+///
 /// # Returns
 ///
 /// The thread's comments, or `None` when the list could not be read to its
@@ -387,6 +453,7 @@ fn page_info(connection: &Value) -> Option<(bool, Option<String>)> {
 async fn github_thread_comments(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     thread: &Value,
+    budget: &mut u32,
 ) -> Result<Option<Vec<Value>>, FetchError> {
     const QUERY: &str = "query($thread: ID!, $after: String) { \
         node(id: $thread) { ... on PullRequestReviewThread { \
@@ -407,6 +474,13 @@ async fn github_thread_comments(
         if !has_next {
             return Ok(Some(comments));
         }
+        if *budget == 0 {
+            tracing::debug!(
+                "autofix: the review-thread request budget ran out reading one thread's comments"
+            );
+            return Ok(None);
+        }
+        *budget -= 1;
         let Some(thread_id) = thread["id"].as_str() else {
             return Ok(None);
         };
@@ -417,8 +491,9 @@ async fn github_thread_comments(
         let body = match client.graphql(QUERY, &variables).await {
             Ok(body) => body,
             Err(e) => {
-                if let FetchError::RateLimited(text) = api_error(&e) {
-                    return Err(FetchError::RateLimited(text));
+                let classified = FetchError::from_api(&e);
+                if matches!(classified, FetchError::RateLimited { .. }) {
+                    return Err(classified);
                 }
                 tracing::debug!(
                     error = %e,
@@ -455,7 +530,8 @@ async fn github_thread_comments(
 /// reported ready), and a thread whose later page went unread could pass as the
 /// token user's own (a request reported ready with someone else's comment still
 /// open). Traversal that does not reach the end within [`MAX_PAGES`] requests
-/// therefore reports the list as unread, never as empty.
+/// per connection, or within the poll's [`REVIEW_REQUEST_BUDGET`] requests in
+/// all, therefore reports the list as unread, never as empty.
 async fn github_review_threads(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     repo: &str,
@@ -487,7 +563,16 @@ async fn github_review_threads(
     };
     let mut after: Option<String> = None;
     let mut pages = 0u32;
+    let mut budget = REVIEW_REQUEST_BUDGET;
     loop {
+        if budget == 0 {
+            tracing::debug!(
+                "autofix: the review-thread request budget ran out; \
+                 the thread list is not known to be complete"
+            );
+            return Ok(ReviewThreads::default());
+        }
+        budget -= 1;
         pages += 1;
         let variables = serde_json::json!({
             "owner": owner,
@@ -499,9 +584,10 @@ async fn github_review_threads(
             Ok(body) => body,
             Err(e) => {
                 // A rate limit is a poll-wide condition: surface it so the
-                // heartbeat records it.
-                if let FetchError::RateLimited(text) = api_error(&e) {
-                    return Err(FetchError::RateLimited(text));
+                // heartbeat records it and the binding backs off.
+                let classified = FetchError::from_api(&e);
+                if matches!(classified, FetchError::RateLimited { .. }) {
+                    return Err(classified);
                 }
                 tracing::debug!(
                     error = %e,
@@ -516,7 +602,7 @@ async fn github_review_threads(
             return Ok(ReviewThreads::default());
         };
         for thread in threads {
-            let Some(comments) = github_thread_comments(client, thread).await? else {
+            let Some(comments) = github_thread_comments(client, thread, &mut budget).await? else {
                 tracing::debug!(
                     "autofix: GitHub review-thread comments unread to their end; \
                      the thread list is not complete"
@@ -576,11 +662,12 @@ async fn gitlab_list(
     let mut all = Vec::new();
     let mut page = 1;
     for _ in 0..MAX_PAGES {
+        let url = format!("{path}&per_page={PER_PAGE}&page={page}");
         let (body, next) = client
-            .get_paged(&format!("{path}&per_page={PER_PAGE}&page={page}"))
+            .get_paged(&url)
             .await
-            .map_err(|e| api_error(&e))?;
-        all.extend(body.as_array().cloned().unwrap_or_default());
+            .map_err(|e| FetchError::from_api(&e))?;
+        all.extend(crate::project::requests::expect_array(&body, None, &url)?);
         match next {
             Some(next) => page = next,
             None => break,
@@ -594,8 +681,15 @@ async fn gitlab_list(
 fn identity(result: anyhow::Result<Value>, field: &str) -> Result<Option<String>, FetchError> {
     match result {
         Ok(user) => Ok(user[field].as_str().map(str::to_string)),
-        Err(e) => match api_error(&e) {
-            FetchError::RateLimited(text) => Err(FetchError::RateLimited(text)),
+        Err(e) => match FetchError::from_api(&e) {
+            // A rate limit and a malformed answer are both poll-wide
+            // conditions: the reviews cannot be read at all, so the poll says
+            // so rather than reading them as "the token user has no comments".
+            // A malformed answer is *not* a rate limit - classifying it as one
+            // would back the binding off over a shape change.
+            FetchError::RateLimited { .. } | FetchError::Malformed { .. } => {
+                Err(FetchError::from_api(&e))
+            }
             FetchError::Other(text) => {
                 tracing::debug!(error = %text, "autofix: token user unknown; reviews skipped");
                 Ok(None)
@@ -625,7 +719,7 @@ async fn github_snapshot(
     let pull = client
         .get(&format!("/repos/{repo}/pulls/{number}"))
         .await
-        .map_err(|e| api_error(&e))?;
+        .map_err(|e| FetchError::from_api(&e))?;
     let info = RequestInfo::from_github(&pull)
         .ok_or_else(|| FetchError::Other(format!("unexpected response: {pull}")))?;
     let head_sha = pull["head"]["sha"].as_str().unwrap_or_default().to_string();
@@ -772,7 +866,7 @@ async fn github_snapshot(
     // and it never resolves, so counting it would mean no request that anyone
     // has ever commented on could be reported ready.
     let mut review_outstanding = 0usize;
-    let inline = github_list(
+    let (inline, inline_complete) = github_list_complete(
         client,
         &format!("/repos/{repo}/pulls/{number}/comments?sort=created"),
         None,
@@ -803,7 +897,7 @@ async fn github_snapshot(
     // An open review thread also blocks the merge on its own, whatever the
     // page of inline comments the poll read: GitHub counts the thread, not the
     // comments in it. `threads.unresolved` is read separately below.
-    let reviews = github_list(
+    let (reviews, reviews_complete) = github_list_complete(
         client,
         &format!("/repos/{repo}/pulls/{number}/reviews"),
         None,
@@ -816,6 +910,9 @@ async fn github_snapshot(
     let mut blocking: HashMap<&str, bool> = HashMap::new();
     for r in &reviews {
         let author = r["user"]["login"].as_str().unwrap_or_default();
+        // Every state GitHub documents is named: a state added later falls in
+        // the `_` arm, where it neither blocks nor clears a block, rather than
+        // being silently read as an approval.
         match r["state"].as_str().unwrap_or_default() {
             "CHANGES_REQUESTED" => {
                 blocking.insert(author, true);
@@ -823,6 +920,7 @@ async fn github_snapshot(
             "APPROVED" | "DISMISSED" => {
                 blocking.insert(author, false);
             }
+            "COMMENTED" | "PENDING" => {}
             _ => {}
         }
         let body = r["body"].as_str().unwrap_or_default().trim();
@@ -880,6 +978,19 @@ async fn github_snapshot(
     // Nothing outstanding, by this poll and by the forge's own verdict. A
     // conversation comment is deliberately absent from `review_outstanding`;
     // see its declaration.
+    //
+    // The two review lists must also have been read to their end. A truncated
+    // list is not the answer "nothing is outstanding" but the absence of one:
+    // the review that still asks for changes, or the inline comment nobody has
+    // answered, can be on the page the walk never reached. Both are therefore
+    // part of the readiness gate rather than only of the wake-up decision.
+    let reviews_read = reviews_complete && inline_complete;
+    if !reviews_read {
+        tracing::debug!(
+            "autofix: the review list runs past the page cap; readiness is not \
+             reported for this poll"
+        );
+    }
     let ready = forge_mergeable
         && !conflicted
         && !ci_failed
@@ -887,9 +998,32 @@ async fn github_snapshot(
         && threads.known
         && threads.unresolved == 0
         && review_outstanding == 0
-        && changes_requested == 0;
+        && changes_requested == 0
+        && reviews_read;
     let mut snap = snapshot(info, head_sha, items, ready);
     snap.same_repo = github_same_repo(&pull);
+    // A request that is otherwise landable but can never be reported ready
+    // says why, rather than sitting silent for ever: an unreadable
+    // review-thread walk, a review list longer than one poll reads, or a thread
+    // nobody has resolved.
+    if !ready
+        && forge_mergeable
+        && !conflicted
+        && !ci_failed
+        && ci_in_flight == 0
+        && review_outstanding == 0
+        && changes_requested == 0
+    {
+        snap.not_ready_reason = Some(if !threads.known {
+            "the review-thread state could not be read in full".to_string()
+        } else if !reviews_complete {
+            "the review list is longer than one poll reads".to_string()
+        } else if !inline_complete {
+            "the inline comment list is longer than one poll reads".to_string()
+        } else {
+            "an open review thread is unresolved".to_string()
+        });
+    }
     Ok(snap)
 }
 
@@ -914,7 +1048,7 @@ async fn gitlab_snapshot(
     let mr = client
         .get(&format!("/projects/{project}/merge_requests/{number}"))
         .await
-        .map_err(|e| api_error(&e))?;
+        .map_err(|e| FetchError::from_api(&e))?;
     let info = RequestInfo::from_gitlab(&mr)
         .ok_or_else(|| FetchError::Other(format!("unexpected response: {mr}")))?;
     let head_sha = mr["sha"].as_str().unwrap_or_default().to_string();
@@ -1048,6 +1182,22 @@ async fn gitlab_snapshot(
     let mut snap = snapshot(info, head_sha, items, ready);
     snap.same_repo = mr["source_project_id"].as_u64().is_some()
         && mr["source_project_id"] == mr["target_project_id"];
+    // A merge request that is otherwise landable but whose commit has no
+    // pipeline keeps `ready` false for ever, and GitLab offers no way to tell
+    // "no pipeline yet" from "no pipeline ever" - a project can configure CI as
+    // optional, in which case no pipeline is created for some branches and this
+    // merge request can never be announced ready. That is worth saying once,
+    // rather than leaving the user with a request that is silently never
+    // reported.
+    if !ready && forge_mergeable && !conflicted && unresolved_resolvable == 0 {
+        snap.not_ready_reason = Some(if pipeline_for_head {
+            format!("the head pipeline is {pipeline_status}, not success")
+        } else if pipeline["id"].is_null() || pipeline_status.is_empty() {
+            "no pipeline exists for the head commit (is CI optional for this project?)".to_string()
+        } else {
+            "the head pipeline is for a different commit".to_string()
+        });
+    }
     Ok(snap)
 }
 
@@ -1065,6 +1215,7 @@ fn snapshot(
         items,
         ready,
         same_repo: false,
+        not_ready_reason: None,
     }
 }
 
@@ -1132,10 +1283,20 @@ pub async fn merge_request(
             if !still_armed() {
                 return Ok(MergeOutcome::Cancelled);
             }
-            client
+            let answer = client
                 .put(&format!("/repos/{repo}/pulls/{number}/merge"), &body)
                 .await
                 .map_err(|e| redact(&e))?;
+            // A 200 is not a merge. GitHub answers `{"merged": false,
+            // "message": "Merge conflict"}` with that status, so the body is
+            // the verdict and a non-true `merged` must never reach the branch
+            // delete below.
+            if answer["merged"] != Value::Bool(true) {
+                return Ok(MergeOutcome::Failed(match answer["message"].as_str() {
+                    Some(message) => redact(&anyhow::anyhow!("{message}")),
+                    None => "the forge did not report the pull request as merged".to_string(),
+                }));
+            }
             if !snap.same_repo {
                 return Ok(MergeOutcome::Merged(None));
             }
@@ -1159,7 +1320,7 @@ pub async fn merge_request(
             if !still_armed() {
                 return Ok(MergeOutcome::Cancelled);
             }
-            client
+            let answer = client
                 .put(
                     &format!("/projects/{project}/merge_requests/{number}/merge"),
                     &serde_json::json!({
@@ -1169,7 +1330,18 @@ pub async fn merge_request(
                 )
                 .await
                 .map_err(|e| redact(&e))?;
-            Ok(MergeOutcome::Merged(None))
+            // As on GitHub: a 200 carrying the merge request still `opened`
+            // is not a merge, and GitLab does that when the source branch
+            // cannot be removed or a check raced the call.
+            match answer["state"].as_str() {
+                Some("merged") => Ok(MergeOutcome::Merged(None)),
+                Some(state) => Ok(MergeOutcome::Failed(format!(
+                    "the merge request is {state}, not merged"
+                ))),
+                None => Ok(MergeOutcome::Failed(
+                    "the forge did not report the merge request as merged".to_string(),
+                )),
+            }
         }
     }
 }
@@ -1181,6 +1353,10 @@ pub enum MergeOutcome {
     Merged(Option<String>),
     /// Not merged: the binding stopped asking for it before the merge call.
     Cancelled,
+    /// Not merged, and the forge said why: the request was refused, or it
+    /// answered successfully without merging. The claim is withdrawn so a
+    /// later poll can try again once the cause is fixed.
+    Failed(String),
 }
 
 /// The item id of the auto-merge claim, recorded under [`READY_KIND`] beside
@@ -1191,6 +1367,52 @@ pub enum MergeOutcome {
 /// token on the row so a cancelled attempt withdraws *its own* claim rather than
 /// whatever claim is standing at that commit when the cancel is handled.
 const MERGE_ITEM: &str = "merge";
+
+/// The item id under [`READY_KIND`] of the `automerge_failed` notice: one per
+/// head commit, so a request whose merge keeps failing is reported once while
+/// the attempt itself is retried on the next poll.
+const FAILED_ITEM: &str = "merge-failed";
+
+/// Clears the "a tick is running" flag when it goes out of scope, including
+/// while a panic unwinds.
+struct Scanning<'a>(&'a AtomicBool);
+
+impl Drop for Scanning<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The message of a panic payload, for a log line and the heartbeat.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    let text = payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "non-string panic payload".to_string());
+    text.chars().take(200).collect()
+}
+
+/// How long to wait after a tick that began at `started` so the next one is
+/// `period` after this one *began*.
+///
+/// Scheduling from the start rather than the end is what keeps the poll period
+/// honest: a tick that takes five seconds of a thirty-second period is
+/// followed by twenty-five seconds, not thirty. A tick that overran the period
+/// yields zero - poll again at once rather than sleeping a negative time.
+#[must_use]
+pub fn delay_until_due(started: std::time::Instant, period: Duration) -> Duration {
+    (started + period).saturating_duration_since(std::time::Instant::now())
+}
+
+/// How long one tick may run before the bindings it has not reached are
+/// deferred to the next one: three poll periods, and never less than 30 s, so a
+/// healthy tick is not cut short and a stuck one is bounded to something a user
+/// would wait for.
+#[must_use]
+fn default_tick_budget(poll_secs: u64) -> Duration {
+    Duration::from_secs(poll_secs.saturating_mul(3).max(30))
+}
 
 /// Settings key of the watcher heartbeat ([`WatcherHeartbeat`]).
 pub const HEARTBEAT_KEY: &str = "autofix.watcher";
@@ -1243,14 +1465,21 @@ impl WatcherHeartbeat {
         }
     }
 
-    /// Whether the watcher looks alive at `now`: its last poll finished
-    /// within two intervals plus a minute (a poll can take a while).
+    /// Whether the watcher looks alive at `now`: the next tick is due one
+    /// period after the last one started, and that tick may then run for a
+    /// whole budget before it stores a new heartbeat - so the grace is one
+    /// period plus one budget. A watcher polling through a slow forge is not
+    /// reported as stopped for doing exactly that.
     #[must_use]
     pub fn is_live(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
         let Ok(last) = chrono::DateTime::parse_from_rfc3339(&self.last_tick_at) else {
             return false;
         };
-        let grace = i64::try_from(self.poll_secs.saturating_mul(2) + 60).unwrap_or(i64::MAX);
+        let grace = i64::try_from(
+            self.poll_secs
+                .saturating_add(default_tick_budget(self.poll_secs).as_secs()),
+        )
+        .unwrap_or(i64::MAX);
         now.signed_duration_since(last.with_timezone(&chrono::Utc))
             .num_seconds()
             <= grace
@@ -1269,6 +1498,11 @@ pub struct AutofixWatcher {
     sources: SourceResolver,
     max_attempts: u32,
     poll: Duration,
+    /// How long one tick may run before its unreached bindings are deferred.
+    tick_budget: Duration,
+    /// Consecutive failed polls per binding, so a forge that is down or
+    /// refusing the poll is not asked again every period.
+    backoff: Mutex<HashMap<String, PollBackoff>>,
     wake: Arc<Notify>,
     polling: Arc<AtomicBool>,
     started_at: String,
@@ -1305,10 +1539,36 @@ impl AutofixWatcher {
             sources,
             max_attempts: config.max_attempts(),
             poll: Duration::from_secs(config.poll_secs()),
+            tick_budget: default_tick_budget(config.poll_secs()),
+            backoff: Mutex::new(HashMap::new()),
             wake: Arc::new(Notify::new()),
             polling: Arc::new(AtomicBool::new(false)),
             started_at: chrono::Utc::now().to_rfc3339(),
         }
+    }
+
+    /// Sets how long one tick may run before the bindings it has not reached
+    /// are deferred to the next one (see [`AutofixWatcher::tick_budget`]).
+    ///
+    /// The default is three poll periods (at least 30 s). Callers that need a
+    /// tighter bound - a test, or an embedder with its own responsiveness
+    /// target - say so explicitly.
+    #[must_use]
+    pub fn with_tick_budget(mut self, budget: Duration) -> Self {
+        self.tick_budget = budget;
+        self
+    }
+
+    /// Sets the interval the loop waits between ticks, and the base the poll
+    /// backoff doubles from.
+    ///
+    /// The default is the configured `vcs.autofix.poll_secs`, which is never
+    /// below 30 s. An embedder with its own schedule, or a test that needs a
+    /// backoff window short enough to observe, says so explicitly.
+    #[must_use]
+    pub fn with_poll_interval(mut self, poll: Duration) -> Self {
+        self.poll = poll;
+        self
     }
 
     /// A handle that makes the running watcher poll now, e.g. after
@@ -1332,13 +1592,21 @@ impl AutofixWatcher {
 
     /// Starts polling every interval, and whenever the wake handle is
     /// notified, until the returned task is aborted.
+    ///
+    /// The schedule is measured from the *start* of each tick, not from its
+    /// end: a tick that takes five seconds of a thirty-second period is
+    /// followed by a twenty-five-second wait, so a slow forge does not stretch
+    /// every other binding's interval. A tick that overruns the period starts
+    /// the next one at once.
     #[must_use]
     pub fn spawn(self) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             loop {
+                let started = std::time::Instant::now();
                 self.tick().await;
+                let wait = delay_until_due(started, self.poll);
                 tokio::select! {
-                    () = tokio::time::sleep(self.poll) => {}
+                    () = tokio::time::sleep(wait) => {}
                     () = self.wake.notified() => {}
                 }
             }
@@ -1347,14 +1615,45 @@ impl AutofixWatcher {
 
     /// Polls every watched binding once and publishes what is new.
     ///
+    /// A panic inside the tick is caught and logged: the watcher is a detached
+    /// task nobody awaits, so a panic escaping here would kill it permanently
+    /// and leave only a stale heartbeat behind, with **Check now** silently
+    /// doing nothing from then on.
+    ///
+    /// The catch wraps the future's *polling*, not its construction: an `async`
+    /// body runs no code until it is awaited, so a `catch_unwind` around the
+    /// call would guard a closure that cannot panic and let the real one
+    /// escape.
+    ///
     /// # Returns
     ///
     /// The events published, in order (for tests and logging).
     pub async fn tick(&self) -> Vec<Event> {
+        let _scanning = self.scanning();
+        let polled = std::panic::AssertUnwindSafe(self.poll_all())
+            .catch_unwind()
+            .await;
+        match polled {
+            Ok(published) => published,
+            Err(panic) => {
+                let reason = panic_message(&*panic);
+                tracing::error!(reason = %reason, "autofix: a poll panicked; the watcher continues");
+                self.beat(0, 0, vec![format!("the last poll panicked: {reason}")]);
+                Vec::new()
+            }
+        }
+    }
+
+    /// Marks a tick as running for as long as the guard lives, including when
+    /// the tick unwinds.
+    ///
+    /// The flag is what **Check now** reads to avoid asking for a scan that is
+    /// already happening; a flag left set by an unwind would make the button
+    /// do nothing for the rest of the process's life, so it is cleared by
+    /// `Drop` rather than by the last statement of the tick.
+    fn scanning(&self) -> Scanning<'_> {
         self.polling.store(true, Ordering::SeqCst);
-        let published = self.poll_all().await;
-        self.polling.store(false, Ordering::SeqCst);
-        published
+        Scanning(&self.polling)
     }
 
     /// The body of [`AutofixWatcher::tick`].
@@ -1368,15 +1667,59 @@ impl AutofixWatcher {
         };
         let mut published = Vec::new();
         let mut problems = Vec::new();
+        // One tick is bounded: a forge that answers slowly cannot make a tick
+        // run for ever, which would leave every other binding unpolled and
+        // **Check now** doing nothing. What is left over is named in the
+        // heartbeat rather than dropped in silence.
+        let deadline = tokio::time::Instant::now() + self.tick_budget();
+        let mut skipped = 0usize;
+        let mut backed_off = 0usize;
         for binding in &bindings {
-            for event in self.check(binding, &mut problems).await {
+            if tokio::time::Instant::now() >= deadline {
+                skipped += 1;
+                continue;
+            }
+            // A binding that recently failed is left alone until its backoff
+            // expires. It is counted rather than silently skipped: an operator
+            // looking at a stalled request has to be able to see that the
+            // watcher is waiting, and why.
+            if let Some(wait) = self.backoff_remaining(binding) {
+                backed_off += 1;
+                problems.push(format!(
+                    "{} ({}): not polled for another {}s after a failed poll",
+                    request_label(binding),
+                    binding.repo,
+                    wait.as_secs().max(1)
+                ));
+                continue;
+            }
+            let failed = self.check(binding, &mut problems).await;
+            for event in failed {
                 self.event_bus.publish(event.clone());
                 published.push(event);
             }
         }
+        if skipped > 0 {
+            problems.push(format!(
+                "{skipped} binding(s) not polled: the tick's budget of {}s ran out",
+                self.tick_budget().as_secs()
+            ));
+        }
+        if backed_off > 0 {
+            tracing::debug!(
+                backed_off,
+                "autofix: bindings deferred by their poll backoff"
+            );
+        }
         problems.truncate(MAX_PROBLEMS);
         self.beat(bindings.len(), published.len(), problems);
         published
+    }
+
+    /// How long one tick may run before the bindings it has not reached are
+    /// deferred to the next one.
+    fn tick_budget(&self) -> Duration {
+        self.tick_budget
     }
 
     /// Stores the heartbeat for this tick.
@@ -1399,7 +1742,56 @@ impl AutofixWatcher {
         }
     }
 
+    /// How much longer `binding` is backed off for, or `None` when it may be
+    /// polled now.
+    fn backoff_remaining(&self, binding: &SessionRequest) -> Option<Duration> {
+        let key = backoff_key(binding);
+        let backoff = self.backoff.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = backoff.get(&key)?;
+        let now = tokio::time::Instant::now();
+        (entry.retry_at > now).then(|| entry.retry_at - now)
+    }
+
+    /// Clears `binding`'s backoff after a poll that reached the forge.
+    fn clear_backoff(&self, binding: &SessionRequest) {
+        let key = backoff_key(binding);
+        let mut backoff = self.backoff.lock().unwrap_or_else(PoisonError::into_inner);
+        backoff.remove(&key);
+    }
+
+    /// Records a failed poll of `binding`, doubling its backoff.
+    ///
+    /// `hint` is the wait the forge named, when it named one: it is obeyed in
+    /// preference to the doubling (up to [`MAX_BACKOFF`]), because a forge that
+    /// says "come back in two minutes" knows better than a fixed schedule.
+    fn record_backoff(&self, binding: &SessionRequest, hint: Option<Duration>) -> Duration {
+        let key = backoff_key(binding);
+        let mut backoff = self.backoff.lock().unwrap_or_else(PoisonError::into_inner);
+        let failures = backoff.get(&key).map_or(1, |entry| entry.failures + 1);
+        // Doubling from one poll period, capped. The shift is bounded so a long
+        // outage cannot overflow it.
+        let doubled = self
+            .poll
+            .checked_mul(1u32 << failures.min(16))
+            .unwrap_or(MAX_BACKOFF);
+        let wait = hint
+            .map_or(doubled, |hint| hint.max(self.poll))
+            .min(MAX_BACKOFF);
+        backoff.insert(
+            key,
+            PollBackoff {
+                failures,
+                retry_at: tokio::time::Instant::now() + wait,
+            },
+        );
+        wait
+    }
+
     /// The events one binding's poll produces; records what it acts on.
+    ///
+    /// A poll that could not read the forge records a backoff, so the next
+    /// ticks leave the binding alone; a poll that read the request - whether or
+    /// not it found anything new - clears it.
     async fn check(&self, binding: &SessionRequest, problems: &mut Vec<String>) -> Vec<Event> {
         let Some(kind) = RemoteKind::parse(&binding.forge) else {
             return Vec::new();
@@ -1426,12 +1818,37 @@ impl AutofixWatcher {
             Ok(snap) => snap,
             Err(e) => {
                 tracing::warn!(error = %e, session_id = %binding.session_id, "autofix: poll failed");
+                // A forge that refused the call or answered with a failure is
+                // not helped by being asked again next period. The wait is the
+                // forge's own when it named one, else a doubling backoff.
+                let hint = match &e {
+                    FetchError::RateLimited { retry_after, .. } => *retry_after,
+                    _ => None,
+                };
+                let wait = self.record_backoff(binding, hint);
                 let text = codemason_types::sanitize::redact_secrets(&e.to_string());
                 let short: String = text.chars().take(200).collect();
-                problems.push(format!("{request} ({}): {short}", binding.repo));
+                problems.push(format!(
+                    "{request} ({}): {short} (next poll in {}s)",
+                    binding.repo,
+                    wait.as_secs().max(1)
+                ));
                 return Vec::new();
             }
         };
+        // The poll reached the forge and read the request: whatever it found,
+        // earlier failures are history.
+        self.clear_backoff(binding);
+        // A request that can never be announced ready says why. Recorded per
+        // binding rather than per poll: the heartbeat holds the last tick's
+        // problems, so one line per binding per tick is what a reader sees, and
+        // the same line is not repeated for each item.
+        if let Some(reason) = &snap.not_ready_reason {
+            problems.push(format!(
+                "{request} ({}): cannot report ready - {reason}",
+                binding.repo
+            ));
+        }
         let session_id = binding.session_id.as_str();
         match self.storage.record_autofix_poll(
             binding,
@@ -1451,11 +1868,35 @@ impl AutofixWatcher {
             }
         }
         if snap.state != RequestState::Open {
+            let summary = format!("{request} {}; auto-fix stopped", snap.state.as_str());
+            // Recorded before it is published so two processes polling one
+            // database announce the merge once: the row insert is the gate.
+            let recorded = match self.storage.record_autofix_lifecycle_notice(
+                binding,
+                &snap.head_sha,
+                CLOSED_KIND,
+                &snap.head_sha,
+                &summary,
+            ) {
+                Ok(recorded) => recorded,
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        session_id,
+                        "autofix: could not record the closed notice"
+                    );
+                    return Vec::new();
+                }
+            };
+            if !recorded {
+                return Vec::new();
+            }
             return vec![Event::AutofixTrigger {
                 session_id: session_id.to_string(),
-                kind: "closed".to_string(),
-                summary: format!("{request} {}; auto-fix stopped", snap.state.as_str()),
+                kind: CLOSED_KIND.to_string(),
+                summary,
                 prompt: String::new(),
+                request: request_identity(binding),
             }];
         }
         let mut events = Vec::new();
@@ -1535,6 +1976,20 @@ impl AutofixWatcher {
         if !armed() {
             return None;
         }
+        // A claim left behind by a process that died between the claim and its
+        // withdrawal would retire this commit for ever. Withdraw it before
+        // claiming, so the poll gets a fair attempt at the head commit.
+        match self.storage.reclaim_stale_autofix_claim(
+            binding,
+            &snap.head_sha,
+            READY_KIND,
+            MERGE_ITEM,
+            chrono::Duration::from_std(self.poll).unwrap_or_else(|_| chrono::Duration::minutes(5)),
+        ) {
+            Ok(true) => tracing::info!(session_id, "autofix: withdrew a stale merge claim"),
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e, session_id, "autofix: stale claim sweep failed"),
+        }
         let claim = self.storage.claim_autofix_merge(
             binding,
             &snap.head_sha,
@@ -1551,40 +2006,20 @@ impl AutofixWatcher {
             }
         };
         let outcome = merge_request(source, remote, binding.number, snap, &armed).await;
+        // Every outcome that did not merge withdraws the claim, so a later poll
+        // can try again: a transient 5xx, a timeout, a kill between claim and
+        // merge, or a 200 that did not merge. Keeping it would retire this
+        // commit for ever while the request keeps reading "ready to merge".
+        // Withdrawal is matched on the claim's own token, never on the item id:
+        // a rebind clears the history, so by now another watcher can hold a
+        // claim for the same commit under the same ids, and removing that one
+        // would let a third poll merge while the second is still in flight.
+        let merged = matches!(outcome, Ok(MergeOutcome::Merged(_)));
+        if !merged {
+            self.withdraw_claim(&claim, session_id);
+        }
         let (kind, summary) = match outcome {
             Ok(MergeOutcome::Cancelled) => {
-                // The claim bought an attempt the forge never saw. Keeping it
-                // would retire this commit for good: a later poll re-arming
-                // Auto-merge (or simply the next tick after the user turns it
-                // back on) claims nothing and never merges, so the request
-                // reports "ready to merge" for ever. Withdraw it instead - and
-                // withdraw *this* claim, matched on its token: a rebind clears
-                // the history, so by now another watcher can hold a claim for
-                // the same commit under the same ids, and removing that one
-                // would let a third poll merge while the second is in flight.
-                match self.storage.release_autofix_claim(&claim) {
-                    Ok(true) => {
-                        tracing::info!(
-                            session_id,
-                            "autofix: withdrew the claim of a cancelled auto-merge"
-                        );
-                    }
-                    Ok(false) => {
-                        // Replaced by a rebind's fresh claim, or already gone:
-                        // the claim this poll took is no longer standing, so
-                        // there is nothing to withdraw and nothing to warn
-                        // about.
-                        tracing::debug!(
-                            session_id,
-                            "autofix: the cancelled merge's claim had already been superseded"
-                        );
-                    }
-                    Err(e) => tracing::warn!(
-                        error = %e,
-                        session_id,
-                        "autofix: could not withdraw the cancelled merge claim"
-                    ),
-                }
                 tracing::info!(session_id, "autofix: auto-merge cancelled before merging");
                 return None;
             }
@@ -1592,10 +2027,14 @@ impl AutofixWatcher {
             Ok(MergeOutcome::Merged(Some(note))) => {
                 ("merged", format!("{request} merged by auto-merge; {note}"))
             }
-            Err(reason) => (
-                "automerge_failed",
-                format!("{request} auto-merge failed: {reason}"),
-            ),
+            Ok(MergeOutcome::Failed(reason)) | Err(reason) => {
+                // The claim is gone, so the next poll tries the forge again;
+                // the *notice* is recorded once per commit, through the same
+                // dedup the ready notice uses, so a request that keeps failing
+                // says so once instead of on every interval.
+                let summary = format!("{request} auto-merge failed: {reason}");
+                return self.failure_notice(binding, &snap.head_sha, &summary);
+            }
         };
         tracing::info!(session_id, kind, "autofix: auto-merge");
         Some(Event::AutofixTrigger {
@@ -1603,7 +2042,65 @@ impl AutofixWatcher {
             kind: kind.to_string(),
             summary,
             prompt: String::new(),
+            request: request_identity(binding),
         })
+    }
+
+    /// The one `automerge_failed` notice per head commit, or `None` when it was
+    /// already published for this commit.
+    ///
+    /// Recorded under [`READY_KIND`] with its own item id, so it neither blocks
+    /// nor is blocked by the merge claim ([`MERGE_ITEM`]) or the ready notice
+    /// (`ready`): the attempt is retried while the failure is reported once.
+    fn failure_notice(
+        &self,
+        binding: &SessionRequest,
+        head_sha: &str,
+        summary: &str,
+    ) -> Option<Event> {
+        match self.storage.record_autofix_ready_notice(
+            binding,
+            head_sha,
+            READY_KIND,
+            FAILED_ITEM,
+            summary,
+        ) {
+            Ok(true) => Some(Event::AutofixTrigger {
+                session_id: binding.session_id.clone(),
+                kind: "automerge_failed".to_string(),
+                summary: summary.to_string(),
+                prompt: String::new(),
+                request: request_identity(binding),
+            }),
+            Ok(false) => None,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    session_id = %binding.session_id,
+                    "autofix: could not record the auto-merge failure"
+                );
+                None
+            }
+        }
+    }
+
+    /// Withdraws `claim` so the head commit can be attempted again.
+    ///
+    /// `false` from [`Storage::release_autofix_claim`] is not an error: the
+    /// claim was already superseded by a rebind's fresh one, or withdrawn.
+    fn withdraw_claim(&self, claim: &codemason_storage::AutofixClaim, session_id: &str) {
+        match self.storage.release_autofix_claim(claim) {
+            Ok(true) => tracing::info!(session_id, "autofix: withdrew the merge claim"),
+            Ok(false) => tracing::debug!(
+                session_id,
+                "autofix: the merge claim had already been superseded"
+            ),
+            Err(e) => tracing::warn!(
+                error = %e,
+                session_id,
+                "autofix: could not withdraw the merge claim"
+            ),
+        }
     }
 
     /// The informational "nothing is outstanding, this request can be merged"
@@ -1674,6 +2171,7 @@ impl AutofixWatcher {
             kind: READY_KIND.to_string(),
             summary,
             prompt: String::new(),
+            request: request_identity(binding),
         })
     }
 
@@ -1706,15 +2204,40 @@ impl AutofixWatcher {
             .storage
             .autofix_attempts(session_id, &snap.head_sha, kind.as_str())?;
         if attempts >= self.max_attempts {
+            // Record what tripped the cap *before* pausing. A cap that left the
+            // items "fresh" made `/autofix on` resume straight back onto the
+            // identical unchanged commit: `set_session_autofix` clears
+            // `autofix_resumed_at`, the attempts drop to zero, and the next tick
+            // wakes on the same work again - an endless pause/resume loop, each
+            // resume burning a full attempt budget on work already done. The
+            // record is what makes the commit's items "already seen", so a
+            // resume only re-wakes on genuinely new work.
+            let summary = format!(
+                "{request} auto-fix paused: {} after {attempts} attempts; needs you",
+                kind.label()
+            );
+            match self.storage.record_autofix_wakeup(
+                binding,
+                &snap.head_sha,
+                kind.as_str(),
+                &fresh,
+                &summary,
+                kind.dedup_scope(),
+            ) {
+                Ok(_) => {}
+                Err(e) => tracing::warn!(
+                    error = %e,
+                    session_id,
+                    "autofix: could not record the items that tripped the attempt cap"
+                ),
+            }
             self.storage.set_autofix_paused(session_id, true)?;
             return Ok(Some(Event::AutofixTrigger {
                 session_id: session_id.to_string(),
                 kind: "paused".to_string(),
-                summary: format!(
-                    "{request} auto-fix paused: {} after {attempts} attempts; needs you",
-                    kind.label()
-                ),
+                summary,
                 prompt: String::new(),
+                request: request_identity(binding),
             }));
         }
         let attempt = attempts + 1;
@@ -1756,8 +2279,63 @@ impl AutofixWatcher {
             kind: kind.as_str().to_string(),
             summary,
             prompt: prompt(request, snap, kind, &details),
+            request: request_identity(binding),
         }))
     }
+}
+
+/// Which request `binding` names, for the trigger it publishes.
+///
+/// Carried on every wake-up so the handler can refuse one whose request is no
+/// longer the session's binding (a rebind between publish and handle).
+fn request_identity(binding: &SessionRequest) -> RequestIdentity {
+    RequestIdentity {
+        forge: binding.forge.clone(),
+        host: binding.host.clone(),
+        repo: binding.repo.clone(),
+        number: binding.number,
+    }
+}
+
+/// The text of one forge-derived line, safe to put on a line of the prompt.
+///
+/// A forge title or branch name is attacker-controlled: anyone who can open a
+/// request against the bound repository chooses it. A title carrying a line
+/// break would otherwise put text on a line of its own *above* the guard-rail
+/// instruction ("Never merge the ..."), and the model reads the last word as
+/// the instruction. Folding every control character and every run of
+/// whitespace into one space keeps the value on the line it is quoted on, so
+/// nothing it contains can read as a line of its own.
+fn inline(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut spaced = false;
+    for ch in value.chars() {
+        if ch.is_whitespace() || ch.is_control() {
+            spaced = true;
+            continue;
+        }
+        if spaced && !out.is_empty() {
+            out.push(' ');
+        }
+        spaced = false;
+        out.push(ch);
+    }
+    out
+}
+
+/// Backtick-quotes `value` so it cannot close the code span it is drawn in: a
+/// branch named `` `x` `` would otherwise end the span and let what follows read
+/// as prose. A run of backticks is replaced by the same run in single quotes.
+fn quoted_branch(branch: &str) -> String {
+    let folded = inline(branch);
+    let mut out = String::with_capacity(folded.len());
+    for ch in folded.chars() {
+        match ch {
+            '`' => out.push('\''),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// The user-role message that wakes the session.
@@ -1776,16 +2354,20 @@ fn prompt(request: &str, snap: &Snapshot, kind: TriggerKind, details: &[String])
              and push. Reply to a comment only if asked.",
         ),
     };
+    // Both values are forge-derived and therefore attacker-controlled, so
+    // neither may reach the prompt as more than one line: a title with a blank
+    // line in it would otherwise write text above the instruction that follows,
+    // and a branch with a backtick would close its code span.
+    let title = inline(&snap.title);
+    let branch = quoted_branch(&snap.source_branch);
     format!(
-        "Auto-fix: {what} on {request} \"{}\" (branch `{}`, commit {short_sha}).\n\n{}\n\n{ask} \
-         Never merge the {request} and never force-push; always resolve review threads \
-         once you have addressed them.\n\nWhen the work is done - or there is nothing to act \
-         on - end the turn. Auto-fix polls this {request} and wakes this session again when \
-         CI fails, the branch conflicts or someone comments, so never wait for CI yourself: \
-         no `gh run watch`, no `gh pr checks --watch`, no sleep or polling loop. Nothing new \
-         to do means stop, not watch.",
-        snap.title,
-        snap.source_branch,
+        "Auto-fix: {what} on {request} \"{title}\" (branch `{branch}`, commit {short_sha}).\n\n\
+         {}\n\n{ask} Never merge the {request} and never force-push; always resolve review \
+         threads once you have addressed them.\n\nWhen the work is done - or there is nothing \
+         to act on - end the turn. Auto-fix polls this {request} and wakes this session again \
+         when CI fails, the branch conflicts or someone comments, so never wait for CI \
+         yourself: no `gh run watch`, no `gh pr checks --watch`, no sleep or polling loop. \
+         Nothing new to do means stop, not watch.",
         details.join("\n")
     )
 }

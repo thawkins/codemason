@@ -1726,10 +1726,17 @@ provider entry (`thinking`, `env`, `models`) still merges.
   // an expired transcript stays listed and resumable but reads back empty.
   // `message_days` must be >= 1: a zero-day window would empty the store on
   // every start and is rejected by `validate()`.
+  //
+  // `autofix_days` / `autofix_commits` prune Auto-fix's own bookkeeping
+  // (`autofix_events`, `session_request_history`) on every start, whether or
+  // not message retention is enabled: it is machine-written dedup, never a
+  // transcript.
   "storage": {
     "retention": {
       "enabled": false,
-      "message_days": 14
+      "message_days": 14,
+      "autofix_days": 30,
+      "autofix_commits": 50
     }
   },
   // Tool-name alias resolution (spec `uniformtools` FR-015). `aliases: true`
@@ -1989,6 +1996,8 @@ age-based expiry. The `storage` section makes that opt-in explicit:
 |-------|------|---------|-------------|
 | `retention.enabled` | `bool` | `false` | Run age-based expiry at startup and permit `/db prune` / `cdmn db prune`. |
 | `retention.message_days` | `u32` | `14` | Window, in days, a message survives. Must be `>= 1`. |
+| `retention.autofix_days` | `u32` | `30` | Window, in days, an `autofix_events` row survives. The current binding's own commit is never expired, whatever its age. |
+| `retention.autofix_commits` | `u32` | `50` | Newest commits per session whose Auto-fix rows are kept whatever their age. |
 
 Rules:
 
@@ -2009,6 +2018,16 @@ Rules:
   uses the same cutoff computation and the same predicate and deletes nothing.
 - **The file does not shrink.** `DELETE` returns pages to SQLite's freelist;
   `codemason.db` keeps its size until a `VACUUM`, which requires exclusive access.
+- **Auto-fix bookkeeping is pruned whether or not retention is on.**
+  `Storage::prune_autofix_history` expires `autofix_events` rows older than
+  `autofix_days` and `session_request_history` rows for requests the forge last
+  reported merged or closed that no binding references. Two protections keep it
+  from making the watcher re-wake or forget: a binding's **current** commit is
+  never expired whatever its age (dropping it would make an item the session was
+  already woken about look new again), and the `autofix_commits` newest commits
+  per session are kept so a quiet binding does not lose its short history.
+  `session_requests` and `sessions` are never touched, so a live binding always
+  survives its own prune.
 
 Surfaces: the startup pass (on `spawn_blocking`, so it never stalls startup),
 `cdmn db prune [--days N] [--dry-run]`, and `/db prune [--days N] [--dry-run]`
@@ -3046,7 +3065,18 @@ and neither ever resolves, so counting them would make ready unreachable for
 any request anyone had commented on. The state is fail-closed: no token user
 (so no way to tell a reviewer's comment from the agent's own) and an
 unreadable review-thread list both yield `ready: false`, because an unknown
-state is never announced as mergeable. The notice is deduped per head commit
+state is never announced as mergeable. A **list read only part way** is one
+of those unknown states, not a shorter answer: a review page, an inline
+comment page or a review-thread walk that is still full at its page cap means
+the review that asks for changes can be in the part nobody read, so readiness
+requires the review and inline-comment lists to have been read to their end,
+and a review-thread walk to have finished within the poll's request budget
+(its thread pages plus each thread's comment pages, so one busy request cannot
+starve every other binding). A request that is otherwise landable but cannot
+be reported ready for one of those reasons says so in the watcher's reported
+problems (`cannot report ready - ...`) rather than sitting silent, and a
+GitLab project whose CI is optional says why the same way when its commit has
+no pipeline. The notice is deduped per head commit
 on the item id `ready` under the `ready` kind - a new commit is a new verdict
 - and is suppressed entirely for a commit the session was already woken
 about, so the commit that carries the fix is the one whose merge decision is
@@ -3135,7 +3165,22 @@ itself (`gh run watch`, `gh pr checks --watch`, a sleep or a polling loop).
 After `vcs.autofix.max_attempts` (default 3) wake-ups of one kind at one
 head commit, the next one pauses Auto-fix instead (amber dot on the sidebar row) until
 `/autofix on`, which restarts the attempt count; items already acted on
-are still not reported again. A merged or closed request is reported once and no longer
+are still not reported again. The cap is counted per kind, but the pause it
+triggers stops the **whole binding**: every kind stops being polled for a
+wake-up, not only the one that tripped it, because a request whose CI has
+already exhausted its attempts is not one whose review comments should keep
+spending them. The pause notice names the kind that tripped it
+(`PR #12 auto-fix paused: CI failed after 3 attempts; needs you`). The items that
+tripped the cap are recorded before the pause, so resuming with `/autofix on`
+does not re-wake the session about the unchanged commit - only genuinely new
+work at that commit, or a new commit, does.
+A poll that cannot read the forge (a 5xx, a rate limit) backs the binding off
+instead of asking again next period: the wait doubles per consecutive failure
+up to an hour, or is the forge's own `Retry-After`/`x-ratelimit-reset` when it
+sent one, and it is cleared by the first poll that reads the request. The
+deferral is named in the watcher's reported problems.
+A merged or closed request is reported once - the notice is an `autofix_events`
+row, so two processes polling one database announce it once - and no longer
 polled; the binding stays so `Open PR/MR` still works. A state the parse does
 not recognise is **closed**, on both forges (`from_github` and `from_gitlab`
 read only the states each forge sends: `open`; `opened`/`locked`, `merged`,

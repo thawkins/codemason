@@ -328,6 +328,10 @@ pub enum Event {
         /// The user-role message to send to the session; empty for `paused`,
         /// `closed` and `ready`, which only inform the user.
         prompt: String,
+        /// The request this wake-up was computed for. The session's binding can
+        /// change between the poll and the handler, so a wake-up whose identity
+        /// no longer matches the binding is refused rather than delivered.
+        request: RequestIdentity,
     },
     /// An unrecoverable error occurred in the agentic loop.
     AgentError {
@@ -1197,6 +1201,26 @@ pub enum Event {
         /// Why this was extracted.
         reason: String,
     },
+}
+
+/// Which pull/merge request an [`Event::AutofixTrigger`] was published for.
+///
+/// A wake-up travels from the watcher to the session that acts on it, and the
+/// session's binding can change on the way: a background bind, `/autofix bind`
+/// or an unbind landing between the poll and the handler would otherwise
+/// deliver the *previous* request's prompt into the session. The trigger
+/// therefore carries the identity it was computed against, and the handler
+/// refuses one that no longer matches the binding.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RequestIdentity {
+    /// `github` or `gitlab`.
+    pub forge: String,
+    /// Host name from the git remote, e.g. `github.com`.
+    pub host: String,
+    /// Repository path: `owner/name`, or `group/sub/project`.
+    pub repo: String,
+    /// PR number or MR iid.
+    pub number: u64,
 }
 
 /// Hand-written `Debug` for [`Event`] (SECTASKS MS-05 T-069).

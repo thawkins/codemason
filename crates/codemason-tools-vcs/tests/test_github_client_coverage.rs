@@ -68,15 +68,25 @@ async fn test_check_status_rate_limited_429() {
         .respond_with(
             ResponseTemplate::new(429)
                 .insert_header("x-ratelimit-remaining", "0")
-                .insert_header("x-ratelimit-reset", "1700000000"),
+                .insert_header("retry-after", "120"),
         )
         .mount(&server)
         .await;
 
     let c = client(&server);
-    let err = c.get("/rate").await.unwrap_err().to_string();
-    assert!(err.contains("rate limit"), "got: {err}");
-    assert!(err.contains("1700000000"), "reset time missing: {err}");
+    let error = c.get("/rate").await.unwrap_err();
+    assert!(error.to_string().contains("rate limit"), "got: {error}");
+    // The wait travels as data rather than as prose inside the message, so a
+    // caller can sleep exactly as long as the forge asked instead of polling
+    // back into the same refusal.
+    let limited = error
+        .downcast_ref::<codemason_tools_vcs::vcs_error::RateLimited>()
+        .expect("a rate-limited call reports its own error type");
+    assert_eq!(
+        limited.retry_after(),
+        Some(std::time::Duration::from_secs(120)),
+        "Retry-After is carried as a duration"
+    );
 }
 
 #[tokio::test]

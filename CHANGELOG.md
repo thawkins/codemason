@@ -132,7 +132,53 @@
 
 ### Fixed
 
-- Fixed: four ways a teardown could destroy or mis-report something it had not
+- Fixed: seven ways Auto-fix could stall, spam or double-report a request.
+  A watcher now runs in every front end rather than only the GUI: `serve`,
+  `cdmn run` (headless and plain interactive) and `cdmn run <prompt>` each start
+  `autofix::start_headless_autofix` next to their event subscription, so
+  `autofix_status` reports `running` and the heartbeat is fresh there instead of
+  `never_started`. A front end with no async runtime gets `None` and says so
+  rather than pretending a watcher exists.
+  One tick is wrapped in `catch_unwind`, and the "scanning" flag is cleared by
+  an RAII guard that runs on unwind, so a panic is logged, the loop continues
+  and **Check now** still works; the tick is scheduled against an `Instant`
+  deadline (`last_start + poll`), so a slow forge no longer stretches every
+  other binding's interval, and a tick that overruns its budget names the
+  bindings it did not reach in the heartbeat's problems.
+  A binding whose poll fails is backed off rather than asked again next period
+  (doubling per consecutive failure to an hour), and a rate-limited response
+  waits exactly as long as the forge asked: `Retry-After` and
+  `x-ratelimit-reset` are now carried out of the GitHub/GitLab clients as a
+  typed `vcs_error::RateLimited { retry_after }` instead of a phrase to parse
+  out of the message, and `FetchError::RateLimited` carries the wait so the
+  watcher can honour it. The first poll that reads the request clears the
+  backoff.
+  An attempt cap still pauses the whole binding, but the items that tripped it
+  are now recorded before the pause, so `/autofix on` no longer re-wakes the
+  session about the identical unchanged commit for ever - only genuinely new
+  work, or a new commit, does. The pause notice names the kind that tripped it.
+  A merged or closed request is announced once even with two processes polling
+  one database: the notice is an `autofix_events` row
+  (`Storage::record_autofix_lifecycle_notice`), so the second writer publishes
+  nothing.
+  Readiness is fail-closed against lists the poll could not finish.
+  `requests::github_list_complete` reports whether a list was read to its end,
+  and a review or inline-comment list still full at the page cap is treated as
+  *unread* rather than as "nothing is outstanding" - 1001 reviews whose last
+  asks for changes no longer reads as green. The review-thread walk now shares a
+  per-poll request budget across its thread pages and each thread's comment
+  pages, so one busy request cannot spend a thousand requests and starve the
+  others. A request that is otherwise landable but can never be reported ready
+  says why in the watcher's problems (`cannot report ready - ...`), including a
+  GitLab project whose CI is optional and whose commit therefore has no
+  pipeline.
+  Auto-fix's own tables are pruned on the startup pass that already prunes
+  messages: `Storage::prune_autofix_history` expires `autofix_events` rows older
+  than `storage.retention.autofix_days` (30) and `session_request_history` rows
+  for requests the forge last reported merged or closed that no binding
+  references, keeping the newest `storage.retention.autofix_commits` (50)
+  commits per session and always the commit a binding is on now.
+
   actually checked.
   `App::cleanup_selected` cached each project's unused-worktree inventory for
   the whole pass, so a pass over two worktrees of one project answered the
