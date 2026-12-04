@@ -336,3 +336,37 @@ fn test_an_open_overlay_does_not_take_the_dialogs_keys() {
     assert!(!shown(&harness), "Esc cancelled the quit confirmation");
     assert!(harness.state().app().is_running, "the app keeps running");
 }
+
+// ---------------------------------------------------------------------------
+// The emphasised button follows the selection
+// ---------------------------------------------------------------------------
+
+/// Whether the button labelled `label` sits on a filled `primary` container,
+/// i.e. is drawn as the Material filled (emphasised) button.
+fn drawn_filled(harness: &Harness<'static, Shell>, label: &str) -> bool {
+    let centre = harness.get_by_label(label).rect().center();
+    let palette = codemason_gui::palette::palette_for(harness.state().app(), &harness.ctx);
+    let primary = codemason_gui::palette::rgb(palette.m3.primary);
+    harness.output().shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Rect(rect)
+            if rect.fill == primary && rect.rect.contains(centre))
+    })
+}
+
+#[test]
+fn test_the_filled_button_is_the_one_enter_picks() {
+    let (_runtime, mut harness) = rig(|app| app.request_quit());
+    harness.run();
+    assert!(
+        drawn_filled(&harness, QUIT_CANCEL),
+        "Cancel is selected on open"
+    );
+    assert!(!drawn_filled(&harness, QUIT_ACTION));
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run();
+    assert!(
+        drawn_filled(&harness, QUIT_ACTION),
+        "Right moves the emphasis"
+    );
+    assert!(!drawn_filled(&harness, QUIT_CANCEL));
+}

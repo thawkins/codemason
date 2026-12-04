@@ -23,7 +23,6 @@ use super::material_modal;
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::dialog_actions;
 use crate::metrics::space;
-use crate::palette::rgb;
 
 /// The editor's button that saves the edit.
 pub const SAVE_THEME: &str = "Save";
@@ -92,10 +91,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         WIDTH,
         |ui| {
             for warning in &warnings {
-                ui.colored_label(rgb(palette.m3.error), warning);
-            }
-            if !warnings.is_empty() {
-                ui.add_space(space::SM);
+                crate::material::dialog::dialog_error(ui, &palette, warning);
             }
             // The colours scroll on their own, so the buttons stay in view.
             egui::ScrollArea::vertical()

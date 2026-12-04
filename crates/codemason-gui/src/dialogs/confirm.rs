@@ -258,9 +258,9 @@ pub fn show_router_save(ctx: &egui::Context, app: &mut App) -> bool {
                     if total == 1 { "entry" } else { "entries" }
                 ),
             );
-            super::material_hint(ui, &palette, "Enter save  Esc cancel");
-            ui.add_space(crate::metrics::space::LG);
             super::material_actions(ui, &palette, &[(SAVE, ENTER), (CANCEL, ESC)], true);
+            ui.add_space(crate::metrics::space::LG);
+            super::material_hint(ui, &palette, "Enter save  Esc cancel");
         },
     );
     true
@@ -533,7 +533,7 @@ fn yes_no_actions(ui: &mut egui::Ui, palette: &Palette, confirm: &str, yes_selec
 /// than as `No` names it.
 ///
 /// Both buttons move the App's two-option cursor to themselves (Right toggles
-/// it) before sending Enter, and the hint says which one Enter will pick.
+/// it) before sending Enter, and the one Enter will pick is drawn filled.
 ///
 /// # Arguments
 ///
@@ -561,18 +561,21 @@ fn two_option_actions(
     } else {
         &[enter]
     };
-    material_hint(
-        ui,
-        palette,
-        &format!("Selected: {}", if yes_selected { confirm } else { cancel }),
-    );
-    ui.add_space(space::MD);
+    // The filled button is the one Enter picks: the emphasis follows the
+    // App's cursor, so the dialog never shows one answer as the default
+    // while Enter gives the other.
+    let (yes_kind, no_kind) = if yes_selected {
+        (ButtonKind::Filled, ButtonKind::Text)
+    } else {
+        (ButtonKind::Text, ButtonKind::Filled)
+    };
+    ui.add_space(space::SM);
     action_row(
         ui,
         palette,
         &[
-            (confirm, ButtonKind::Filled, yes_keys, true),
-            (cancel, ButtonKind::Text, no_keys, true),
+            (confirm, yes_kind, yes_keys, true),
+            (cancel, no_kind, no_keys, true),
         ],
     );
 }

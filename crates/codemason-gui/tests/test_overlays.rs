@@ -568,6 +568,36 @@ fn test_output_view_footer_names_the_keys() {
 }
 
 #[test]
+fn test_output_view_keeps_its_close_at_the_foot_when_empty() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        app.output_view = Some(OutputViewState {
+            target: OutputViewTarget::TeamMember {
+                team_name: "alpha".to_string(),
+                agent_id: "tm-001".to_string(),
+                teammate_name: "build".to_string(),
+                session_id: Some(SESSION.to_string()),
+            },
+            scroll_offset: 0,
+            max_scroll: 0,
+            line_cache: OutputViewLineCache::default(),
+        });
+    });
+    harness.run();
+    // An empty target's one-line note must not pull the actions up into the
+    // middle of the dialog: they stay at its foot, over the key legend.
+    let dialog = harness
+        .get_by_role_and_label(Role::Dialog, "Output: build [tm-001]")
+        .rect();
+    let close = harness
+        .get_by_role_and_label(Role::Button, VIEW_CLOSE)
+        .rect();
+    assert!(
+        dialog.bottom() - close.bottom() < 80.0,
+        "Close sits at the foot: {close:?} in {dialog:?}"
+    );
+}
+
+#[test]
 fn test_context_menu_on_the_transcript_has_nothing_enabled_and_esc_closes() {
     let _clipboard = ClipboardTestOverrideGuard::new("clipboard text");
     let (_rt, _events, mut harness) = rig(|app| {

@@ -29,6 +29,31 @@
   persist into the transcript when they complete. The item is drawn as
   destructive alongside `Delete`, and it sits in the same group.
 
+### Changed
+
+- Changed: a Material consistency pass over the GUI dialogs, checked by
+  rendering all 34 of them in `document-light` and `document-dark`.
+  - Two-option confirmations (`/quit`, the database and compaction prunes,
+    memory and queue clear, the row actions) draw the button `Enter` picks as
+    the filled one. Before, the confirming button was always filled while the
+    cursor sat on `No`/`Cancel`, so the emphasised answer was not the default;
+    the `Selected: ...` status line that compensated is gone.
+  - Dialog error messages share one component,
+    `material::dialog::dialog_error` (Body Medium in the `error` role,
+    wrapped). Eight dialogs had four different looks: egui's default size,
+    Body, Label Small, and an `error:` prefix.
+  - The keyboard hint sits under the action row in every dialog; the model
+    picker, provider, properties, Model Router and router-save dialogs had it
+    above.
+  - The store browsers' rail headings ("Categories", "Marketplaces") are
+    Material drawer section headers instead of a reversed `on_surface` band,
+    which drew a near-black bar in light themes.
+  - The Output view keeps its Close at the foot of the dialog when the target
+    has no output yet, instead of under the one-line note.
+  - The sessions sidebar's open or cursor row uses the navigation drawer's
+    active indicator (a `secondary_container` pill) instead of a 6-point
+    accent-mix rectangle off the radius scale.
+
 ### Fixed
 
 - Fixed: the root cause of the frequent mid-task stalls on Ollama Cloud
