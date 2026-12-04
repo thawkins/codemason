@@ -557,7 +557,7 @@ fn two_option_actions(
         (ButtonKind::Text, ButtonKind::Filled)
     };
     ui.add_space(space::SM);
-    action_row(
+    let responses = action_row(
         ui,
         palette,
         &[
@@ -565,6 +565,12 @@ fn two_option_actions(
             (cancel, no_kind, no_keys, true),
         ],
     );
+    // The fill tells a sighted reader which answer Enter picks; assistive
+    // technology reads the same fact as the button's selected state.
+    for (response, selected) in responses.iter().zip([yes_selected, !yes_selected]) {
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_selected(selected));
+    }
 }
 
 /// Draw the `/memory clear` confirmation (`App::memory_clear_confirm_open`).

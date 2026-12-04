@@ -23,7 +23,7 @@ use codemason_gui::dialogs::confirm::{
 };
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 /// The session the tests' work belongs to.
 const SESSION: &str = "session-quit";
@@ -369,4 +369,37 @@ fn test_the_filled_button_is_the_one_enter_picks() {
         "Right moves the emphasis"
     );
     assert!(!drawn_filled(&harness, QUIT_CANCEL));
+}
+
+/// Whether the button labelled `label` is marked selected for assistive
+/// technology.
+fn selected_for_screen_readers(harness: &Harness<'static, Shell>, label: &str) -> Option<bool> {
+    harness
+        .get_by_role_and_label(Role::Button, label)
+        .accesskit_node()
+        .is_selected()
+}
+
+#[test]
+fn test_the_enter_target_is_selected_for_screen_readers() {
+    let (_runtime, mut harness) = rig(|app| app.request_quit());
+    harness.run();
+    assert_eq!(
+        selected_for_screen_readers(&harness, QUIT_CANCEL),
+        Some(true)
+    );
+    assert_eq!(
+        selected_for_screen_readers(&harness, QUIT_ACTION),
+        Some(false)
+    );
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run();
+    assert_eq!(
+        selected_for_screen_readers(&harness, QUIT_ACTION),
+        Some(true)
+    );
+    assert_eq!(
+        selected_for_screen_readers(&harness, QUIT_CANCEL),
+        Some(false)
+    );
 }

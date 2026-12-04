@@ -37,7 +37,9 @@
     memory and queue clear, the row actions) draw the button `Enter` picks as
     the filled one. Before, the confirming button was always filled while the
     cursor sat on `No`/`Cancel`, so the emphasised answer was not the default;
-    the `Selected: ...` status line that compensated is gone.
+    the `Selected: ...` status line that compensated is gone, and the
+    button `Enter` picks carries the selected state in the accessibility
+    tree, so a screen reader still hears which answer is the default.
   - Dialog error messages share one component,
     `material::dialog::dialog_error` (Body Medium in the `error` role,
     wrapped). Eight dialogs had four different looks: egui's default size,
