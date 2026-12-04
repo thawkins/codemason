@@ -29,6 +29,22 @@
   persist into the transcript when they complete. The item is drawn as
   destructive alongside `Delete`, and it sits in the same group.
 
+### Fixed
+
+- Fixed: the root cause of the frequent mid-task stalls on Ollama Cloud
+  (`Stall detected. ... finish=stop output_tokens=24`). The native Ollama
+  encoder wrote each step that narrated before calling a tool as two assistant
+  messages - the note ("Now the tests:") as a finished reply, then the calls -
+  so the replayed history taught the model to end its turn on a progress note,
+  and it did so more often the longer the turn ran. A step's text and calls are
+  now one assistant message. The stall guard stays as a backstop.
+- Fixed: native Ollama now replays each step's reasoning as the message's
+  `thinking` field (`OLLAMA_NATIVE.echo_reasoning` is `true`). Without it a
+  thinking model read back a turn in which no step had thought and drifted to
+  answering without thinking; the context meter now counts that reasoning.
+- Fixed: the OpenAI chat encoder dropped a step's text whenever the step also
+  called a tool; the text now goes out as `content` beside `tool_calls`.
+
 ## [1.0.188] - 2026-12-04
 
 The prompt's `@` file browser opens on the `@` keystroke itself, the **Agent**

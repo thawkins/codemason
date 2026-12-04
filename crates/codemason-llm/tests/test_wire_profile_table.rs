@@ -319,14 +319,15 @@ fn test_wire_profile_table_families_differ_where_the_tree_diverges() {
         );
     }
 
-    // FR-011: signed reasoning is replayed by one family only.
+    // FR-011: reasoning is replayed by Anthropic (signed blocks) and native
+    // Ollama (the message's `thinking` field).
     for (family, expected) in [
         (ANTHROPIC_MESSAGES, true),
         (OPENAI_CHAT, false),
         (GEMINI, false),
         (BEDROCK_CONVERSE, false),
         (OPENAI_RESPONSES, false),
-        (OLLAMA_NATIVE, false),
+        (OLLAMA_NATIVE, true),
     ] {
         assert_eq!(
             family.echo_reasoning, expected,

@@ -509,8 +509,9 @@ impl MessageFamily {
 /// part for a profile that declares `echo_reasoning == false`. FR-018's
 /// `WireLoss` refusal is what this form returns for the first of them (and for a
 /// message role the Responses input list has no item for); a reasoning block is
-/// replayed by the one family whose profile declares `echo_reasoning` (FR-011)
-/// and omitted everywhere else, which is a declared omission rather than a loss.
+/// replayed by the families whose profile declares `echo_reasoning` (FR-011) -
+/// a signed block for Anthropic, the `thinking` field for native Ollama - and
+/// omitted everywhere else, which is a declared omission rather than a loss.
 ///
 /// # Examples
 ///
@@ -725,10 +726,17 @@ fn openai_chat_message(
         })
         .collect();
     if !tool_calls.is_empty() {
-        return vec![serde_json::json!({
+        // The text the step wrote before its calls belongs to the same turn;
+        // dropping it rewrote the history the model reads back.
+        let mut entry = serde_json::json!({
             "role": "assistant",
             "tool_calls": tool_calls
-        })];
+        });
+        let text = joined_text(parts);
+        if text != "" {
+            entry["content"] = text;
+        }
+        return vec![entry];
     }
     let results: Vec<&ContentPart> = parts
         .iter()
@@ -860,6 +868,7 @@ fn ollama_native_message(
         return vec![serde_json::json!({ "role": msg.role, "content": content })];
     };
     let has_text = parts.iter().any(|p| matches!(p, ContentPart::Text { .. }));
+    let thinking = native_thinking(profile, msg, parts);
     let tool_calls: Vec<serde_json::Value> = parts
         .iter()
         .filter_map(|part| match part {
@@ -908,23 +917,68 @@ fn ollama_native_message(
         if !images.is_empty() {
             entry["images"] = serde_json::json!(images);
         }
+        if let Some(thinking) = thinking {
+            entry["thinking"] = thinking;
+        }
         return vec![entry];
     }
 
-    // Otherwise the constructs travel as their own entries (FR-018).
+    // Otherwise the constructs travel as their own entries (FR-018). The one
+    // exception is an assistant step's text and its calls: they are one turn and
+    // go out as one entry, `content` beside `tool_calls`, which is the shape
+    // `/api/chat` itself returns. Written as a text-only turn followed by a
+    // call-only turn, every narrated step in the history showed the model a turn
+    // ending on its progress note ("Now the tests:"), and the model learned to
+    // end its own turns there - the stall the agent loop then had to nudge.
+    let merge_text = has_text && msg.role == "assistant" && !tool_calls.is_empty();
     let mut entries = Vec::with_capacity(1 + tool_calls.len() + results.len());
-    if has_text {
+    if has_text && !merge_text {
         entries.push(serde_json::json!({ "role": msg.role, "content": content }));
     }
     if !tool_calls.is_empty() {
-        entries.push(serde_json::json!({
+        let call_text = if merge_text {
+            content
+        } else {
+            serde_json::json!("")
+        };
+        let mut entry = serde_json::json!({
             "role": "assistant",
-            "content": "",
+            "content": call_text,
             "tool_calls": tool_calls
-        }));
+        });
+        if let Some(thinking) = thinking {
+            entry["thinking"] = thinking;
+        }
+        entries.push(entry);
     }
     entries.extend(results);
     entries
+}
+
+/// The `thinking` field of a native Ollama assistant turn: the turn's reasoning
+/// text, or `None` when the profile does not replay reasoning, the turn is not
+/// the assistant's, or it holds none.
+///
+/// A thinking model reads back the reasoning that decided each call of the turn.
+/// Without it the replayed history shows every step acting without thought, and
+/// the model drifts to answering without thinking as the turn grows. The native
+/// shape has no signature slot, so only the text travels.
+fn native_thinking(
+    profile: ToolWireProfile,
+    msg: &ChatMessage,
+    parts: &[ContentPart],
+) -> Option<serde_json::Value> {
+    if !profile.echo_reasoning || msg.role != "assistant" {
+        return None;
+    }
+    let text: Vec<&str> = parts
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::Reasoning { text, .. } if !text.is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    (!text.is_empty()).then(|| serde_json::json!(text.join("\n")))
 }
 
 /// Anthropic Messages content blocks: `thinking` on an assistant turn (only for

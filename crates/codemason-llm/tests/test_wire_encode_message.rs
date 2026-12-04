@@ -688,6 +688,96 @@ fn test_native_ollama_writes_object_arguments_and_a_name_keyed_result() {
 }
 
 #[test]
+fn test_native_ollama_keeps_step_text_and_its_calls_in_one_assistant_turn() {
+    // A step that said "Now X:" and then called a tool is ONE assistant turn.
+    // Written as two (a text-only turn, then a call-only turn), every such step
+    // in the replayed history shows the model a turn that ends right after its
+    // progress note. The model copies that and ends its own turn there: the
+    // stall the agent loop then has to nudge.
+    let request = conversation();
+    let names = tool_names_by_id(&request);
+    let ctx = MessageContext {
+        tool_names: Some(&names),
+        ..MessageContext::default()
+    };
+    let step = message(
+        "assistant",
+        vec![
+            ContentPart::Text {
+                text: "Now the notes:".to_string(),
+            },
+            tool_use("call_ab12", "Read"),
+        ],
+    );
+
+    let encoded = encode_message(OLLAMA_NATIVE, &step, &ctx);
+
+    assert_eq!(encoded.len(), 1, "one assistant turn: {encoded:?}");
+    assert_eq!(encoded[0]["role"], "assistant");
+    assert_eq!(encoded[0]["content"], "Now the notes:");
+    assert_eq!(encoded[0]["tool_calls"][0]["function"]["name"], "Read");
+}
+
+#[test]
+fn test_native_ollama_replays_step_reasoning_as_thinking() {
+    // A thinking model reads back the reasoning that decided each call of the
+    // turn. Without it the history shows every step acting without thought,
+    // and the model drifts to answering without thinking as the turn grows.
+    let request = conversation();
+    let names = tool_names_by_id(&request);
+    let ctx = MessageContext {
+        tool_names: Some(&names),
+        ..MessageContext::default()
+    };
+    let step = message(
+        "assistant",
+        vec![
+            ContentPart::Reasoning {
+                text: "The notes hold the plan.".to_string(),
+                signature: None,
+            },
+            ContentPart::Text {
+                text: "Now the notes:".to_string(),
+            },
+            tool_use("call_ab12", "Read"),
+        ],
+    );
+
+    let encoded = encode_message(OLLAMA_NATIVE, &step, &ctx);
+
+    assert_eq!(encoded.len(), 1, "one assistant turn: {encoded:?}");
+    assert_eq!(encoded[0]["thinking"], "The notes hold the plan.");
+    assert_eq!(encoded[0]["content"], "Now the notes:");
+    assert!(
+        !serde_json::to_string(&encoded)
+            .expect("encodes")
+            .contains("signature"),
+        "the native shape has no signature slot: {encoded:?}"
+    );
+}
+
+#[test]
+fn test_openai_chat_keeps_step_text_beside_its_tool_calls() {
+    // The text a step wrote before calling a tool is part of that assistant
+    // turn; dropping it rewrites the history the model reads back.
+    let step = message(
+        "assistant",
+        vec![
+            ContentPart::Text {
+                text: "Now the notes:".to_string(),
+            },
+            tool_use("call_ab12", "Read"),
+        ],
+    );
+
+    let encoded = encode_message(OPENAI_CHAT, &step, &MessageContext::default());
+
+    assert_eq!(encoded.len(), 1, "one assistant turn: {encoded:?}");
+    assert_eq!(encoded[0]["content"], "Now the notes:");
+    assert_eq!(encoded[0]["tool_calls"][0]["id"], "call_ab12");
+}
+
+#[test]
 fn test_native_ollama_strips_the_data_uri_and_keeps_images_to_the_turn_allowed() {
     let image = |url: &str| {
         message(

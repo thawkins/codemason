@@ -180,7 +180,10 @@ pub const OLLAMA_NATIVE: ToolWireProfile = ToolWireProfile {
     stream_keying: StreamKeying::ByCallId,
     supports_parallel: true,
     supports_is_error: false,
-    echo_reasoning: false,
+    // The step's reasoning goes back as the message's `thinking` field (no
+    // signature): a thinking model that never reads its own reasoning drifts
+    // to acting without it, and then to ending turns on a progress note.
+    echo_reasoning: true,
     synthetic_ids: true,
 };
 
