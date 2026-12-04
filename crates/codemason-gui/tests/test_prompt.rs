@@ -8,6 +8,10 @@
 //! runtime that it does not enter while the harness runs, because the shell
 //! drives `App::handle_key` with `Handle::block_on`.
 
+// Layout values are compared exactly on purpose: the drawing is
+// deterministic, and a tolerance would hide an off-by-a-fraction drift.
+#![allow(clippy::float_cmp)]
+
 #[path = "support/mod.rs"]
 mod support;
 
