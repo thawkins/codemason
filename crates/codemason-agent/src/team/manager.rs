@@ -711,6 +711,10 @@ pub struct TeamManager {
     /// Idle-CPU fix: handle to the watchdog task so `Drop` can abort it
     /// instead of waiting for the next 30 s tick to observe the flag.
     watchdog_handle: parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Set once by [`Self::stop_runtime`] and never cleared: a stopped runtime
+    /// spawns no further teammate, so a queued reconciliation or a late
+    /// `team_spawn` cannot start one the teardown's sweep has already missed.
+    stopped: AtomicBool,
     /// PERF-027: short-TTL in-memory cache of per-agent `is_plan_pending`
     /// results so the session processor's per-tool-call plan-pending gate
     /// does not hit disk on every invocation. The cache is invalidated by
@@ -790,6 +794,12 @@ impl TeamManager {
     /// unbinds a manager (audit AG3-07): before that, `/team close` and a
     /// pruned stale team left their teammates running with no owner.
     pub fn stop_runtime(&self) {
+        // Published before the sweep below, with a fence matching the one in
+        // `spawn_teammate_internal` after it registers a handle: either the
+        // sweep sees that handle, or the spawn sees this flag and cancels
+        // itself (the store-buffering case two SeqCst fences rule out).
+        self.stopped.store(true, Ordering::SeqCst);
+        std::sync::atomic::fence(Ordering::SeqCst);
         self.watchdog_cancel.store(true, Ordering::Relaxed);
         for entry in self.handles.iter() {
             entry.cancel.store(true, Ordering::Relaxed);
@@ -1036,6 +1046,7 @@ impl TeamManager {
             watchdog_timeout,
             watchdog_cancel: Arc::new(AtomicBool::new(false)),
             watchdog_handle: parking_lot::Mutex::new(None),
+            stopped: AtomicBool::new(false),
             // PERF-027: cache `is_plan_pending` results for 2 seconds so the
             // per-tool-call plan-pending gate doesn't hit disk on every
             // teammate tool invocation. The cache is explicitly invalidated
@@ -2194,6 +2205,12 @@ impl TeamManager {
         lead_model: Option<&crate::agent::ModelRef>,
         working_dir: &Path,
     ) -> Result<String> {
+        if self.stopped.load(Ordering::SeqCst) {
+            anyhow::bail!(
+                "team '{}' runtime is stopped; teammate '{teammate_name}' was not spawned",
+                self.team_name
+            );
+        }
         // Validate the requested agent type against available agents. If it cannot
         // be resolved, warn and fall back to the default agent type. This runs
         // outside the spawn_lock (validation is read-only and never touches the
@@ -2462,6 +2479,18 @@ impl TeamManager {
                 poll_handle: None,
             },
         );
+        // A `stop_runtime` that ran after the entry check above, but whose sweep
+        // missed this handle, is seen here (see the fence there).
+        std::sync::atomic::fence(Ordering::SeqCst);
+        if self.stopped.load(Ordering::SeqCst) {
+            cancel.store(true, Ordering::Relaxed);
+            poll_cancel.store(true, Ordering::Relaxed);
+            self.handles.remove(&agent_id);
+            anyhow::bail!(
+                "team '{}' runtime stopped while teammate '{teammate_name}' was spawning",
+                self.team_name
+            );
+        }
         // Start agent loop in background. Capture agent_id and team_dir for error persistence.
         let proc = self.processor.upgrade().ok_or_else(|| {
             anyhow::anyhow!("session processor unavailable (dropped); cannot start agent loop")

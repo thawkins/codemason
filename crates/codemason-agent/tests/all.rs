@@ -574,6 +574,8 @@ mod test_rollback_capture;
 mod test_formatter;
 #[path = "test_run_cost.rs"]
 mod test_run_cost;
+#[path = "test_tool_task_abort.rs"]
+mod test_tool_task_abort;
 #[path = "test_turn_snapshot.rs"]
 mod test_turn_snapshot;
 #[path = "test_user_command.rs"]

@@ -219,6 +219,34 @@ async fn test_teams_multi_close_leaves_other_team_listed() {
     assert!(app.show_teams, "the pane stays while beta runs");
 }
 
+#[tokio::test]
+async fn test_teams_multi_close_stops_the_teammates_on_disk() {
+    // `/team close` stops the runtime; the team stays on disk, so its members
+    // must say so there too. Left `Working`, Cleanup and an unforced
+    // `/team delete` would refuse a team nothing runs any more.
+    let ws = workspace("close_stops_on_disk");
+    let mut app = app_with_teams(&ws, 1, 1).app;
+    let alpha = app
+        .session_processor
+        .team_managers
+        .get("alpha")
+        .expect("alpha bound");
+    alpha.register_handle_for_test("tm-1");
+    let team_dir = alpha.team_dir.clone();
+    drop(alpha);
+
+    app.execute_slash_command("/team close").await;
+
+    let member = TeamStore::load(&team_dir)
+        .expect("alpha stays on disk")
+        .config
+        .members
+        .into_iter()
+        .find(|m| m.agent_id == "tm-1")
+        .expect("tm-1");
+    assert_eq!(member.status, MemberStatus::Stopped);
+}
+
 /// The primary's member mirror for alpha's `tm-1`.
 fn alpha_tm1(app: &App) -> &TeamMember {
     app.session

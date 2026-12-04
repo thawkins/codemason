@@ -31,7 +31,12 @@ fn rig() -> (tokio::runtime::Runtime, Harness<'static, Shell>) {
     // Pin the launch directory to an empty folder: it otherwise is the
     // process cwd, from which the scan would list the real
     // `.codemason/teams` of a developer's checkout.
-    let launch = scratch().join("launch");
+    // One per rig: nextest runs these tests as concurrent processes, and two
+    // `git init`s in one folder contend on its lock files.
+    static RIG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let rig = RIG.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let launch = scratch().join(format!("launch-{}-{rig}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&launch); // INTENTIONAL: may not exist yet
     // Its own (empty) `.codemason` ends the upward search for a project-local
     // teams root here, instead of in whatever checkout encloses `target/`.
     std::fs::create_dir_all(launch.join(".codemason")).expect("launch dir");

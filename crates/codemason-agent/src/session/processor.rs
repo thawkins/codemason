@@ -5720,6 +5720,12 @@ mod tool_phase {
                         )
                         .await
                     });
+                    // Dropping a JoinHandle detaches its task, so a turn that is
+                    // itself aborted (a teammate's loop when its team is closed)
+                    // would leave the tool running on with no owner. The guard
+                    // goes wherever the handle is awaited and aborts the task
+                    // when that is dropped; after the call finishes it is a no-op.
+                    let tool_task_guard = crate::session::AbortTaskOnDrop(fut.abort_handle());
                     if parallel_tool_calls {
                         // Capture the real call identity for the watchdog and
                         // panic paths BEFORE `tc` is borrowed/moved. C2 used
@@ -5759,6 +5765,7 @@ mod tool_phase {
                             };
                         let abort_handle = fut.abort_handle();
                         futures.push(Ok(Box::pin(async move {
+                            let _tool_task_guard = tool_task_guard;
                             // A tuple rather than a bare `None`, so the arm's
                             // shape is inferable from this line alone.
                             let no_stall: Option<(String, String)> = None;
@@ -5801,6 +5808,7 @@ mod tool_phase {
                     } else {
                         let watchdog_identity: WatchdogIdentity = (tc.id.clone(), tc.name.clone());
                         let abort_handle = fut.abort_handle();
+                        let _tool_task_guard = tool_task_guard;
                         let result = match tokio::time::timeout(TOOL_WATCHDOG_TIMEOUT, fut).await {
                             Ok(result) => result.map_err(ToolTaskError::Join),
                             Err(_) => {

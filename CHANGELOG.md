@@ -61,6 +61,12 @@
   held strong handles on their `TeamManager`, so its teardown in `Drop` never
   ran and the teammates kept working with no owner; `TeamManagers` now calls
   the new `TeamManager::stop_runtime` whenever it unbinds a manager (AG3-07).
+  `/team close` first stops its teammates through `shutdown_all`, so they are
+  `Stopped` on disk and Cleanup or an unforced `/team delete` can remove the
+  team; a stopped runtime refuses any later spawn (a queued reconciliation, a
+  late `team_spawn`); and a tool call's task is now aborted with the turn that
+  awaits it (`AbortTaskOnDrop`), where a dropped `JoinHandle` used to leave the
+  tool running.
 - Fixed: a `/swarm` whose session is parked in the background works in its
   own project. The background housekeeping polls ran with the focused
   session's `cwd_path`, so a parked swarm's team was created in the focused

@@ -89,6 +89,17 @@ impl Drop for AbortOnDrop {
     }
 }
 
+/// Aborts a spawned task when dropped, for a task whose `JoinHandle` is
+/// awaited elsewhere (a dispatched tool call). Unlike [`AbortOnDrop`] it holds
+/// only the task's [`tokio::task::AbortHandle`], so the `JoinHandle` stays free
+/// to be awaited for its result. Aborting a finished task does nothing.
+pub(crate) struct AbortTaskOnDrop(pub tokio::task::AbortHandle);
+impl Drop for AbortTaskOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// A conversation session between a user and an agent.
 ///
 /// Each session is tied to a project directory and tracks metadata such as
