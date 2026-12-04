@@ -1895,7 +1895,16 @@ The usage figure compared against the threshold is the provider-reported
 `input_tokens` of the last request - the same number the status bar and Context
 panel show - plus any growth measured since it. The local estimator (which
 charges every tool definition) is only used before any provider count exists,
-so a session whose usage sits below the threshold is never summarised.
+so a session whose usage sits below the threshold is never summarised. The
+reported count and the local estimate of the request it describes are stored as
+a matched pair, and a pair is only ever written whole: the anchor is dropped
+whenever it is not recomputed (`compaction.auto` off), and a compaction clears
+both halves, because its `compressed_tokens` is an estimate of the new history
+rather than something a provider reported about a request it received - storing
+it as the reported count would freeze the effective size and never compact that
+history again. The count is persisted as soon as a provider reports it, not only
+after a successful exchange, so usage a failed stream already published to the
+frontend is not discarded.
 
 Pre-send compaction summarises the turn's in-memory request (which keeps
 request-only messages such as background reports and hook observations, and

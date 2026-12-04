@@ -125,6 +125,32 @@
   conversation request belongs), `test_session_state_persists_the_reported_anchor_estimate`
   (session cache), and `auto_compact_not_triggered_below_the_threshold` /
   `auto_compact_respects_the_auto_flag` (GUI).
+- Fixed: the reported-count/anchor pair is now always a *matched set*, which
+  three follow-on defects had broken. (1) **A compaction froze the effective
+  size.** Both compaction paths (pre-send and emergency overflow) stored
+  `CompactionOutcome::compressed_tokens` - a local estimate of the new history,
+  not something a provider reported about a request it received - as the
+  reported count, with no anchor. `anchored_request_tokens` returns a count
+  that has no anchor verbatim, so the decision was pinned at that figure and
+  the history could grow back past the threshold without ever compacting
+  again. Both paths now clear the pair (`SessionState::clear_reported_input_tokens`),
+  leaving the local estimate to decide until the provider reports a real count
+  for the compacted history. (2) **A failed stream discarded usage it had
+  already published.** Anthropic and Bedrock report `input_tokens` before the
+  reply finishes, and the count was only written after a successful exchange,
+  so a stream that reported usage and then failed lost it - leaving the next
+  turn on a stale figure (or the tool-heavy estimate) and compacting
+  prematurely. The count is now persisted at the point the `Usage` event
+  arrives, anchored to the estimate of that very attempt's request. (3) **A
+  stale anchor survived `compaction.auto` being turned off.** The anchor was
+  only recomputed when `auto` was on, so turning it off left the previous
+  request's anchor beside each new count; re-enabling it then added growth the
+  count already included. The anchor is now dropped when it is not recomputed.
+  Tests: `test_pre_send_compaction_clears_the_reported_count`,
+  `test_streamed_usage_survives_a_failing_exchange`,
+  `test_auto_compaction_off_clears_a_stale_anchor` (agent loop, each failing
+  without its fix) and `test_session_state_clears_the_reported_pair_after_compaction`
+  (session cache).
 - Fixed: an Auto-fix wake-up that needed no action no longer leaves the session
   **watching the pull/merge request for changes**. The wake-up prompt ended with
   the guard rails only, so a session woken for a CI failure or a review comment

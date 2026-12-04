@@ -2,6 +2,7 @@
 //!
 //! Relocated from the inline `#[cfg(test)]` module.
 
+use codemason_agent::compaction::anchored_request_tokens;
 use codemason_agent::session::cache::*;
 use codemason_types::ThinkingConfig;
 
@@ -53,4 +54,38 @@ fn test_session_state_persists_the_reported_anchor_estimate() {
     // The count-only setter clears the anchor: it describes no known request.
     state.set_last_reported_input_tokens(40_000);
     assert_eq!(state.reported_anchor_estimate(), None);
+}
+
+/// A compaction replaces the history, so the count a provider reported for the
+/// *old* history stops describing anything. Clearing both halves of the pair is
+/// what leaves the local estimate to decide until the provider reports a real
+/// count for the compacted history.
+///
+/// Keeping the count alone (with no anchor) would freeze the effective size at
+/// that figure - `anchored_request_tokens` returns an unreported-anchor count
+/// verbatim - so the history could grow back to the threshold without ever
+/// triggering compaction again.
+#[test]
+fn test_session_state_clears_the_reported_pair_after_compaction() {
+    let mut state = SessionState::new("test-session");
+    state.set_reported_input_tokens(120_000, Some(130_000));
+    assert_eq!(state.last_reported_input_tokens(), 120_000);
+
+    state.clear_reported_input_tokens();
+
+    assert_eq!(
+        state.last_reported_input_tokens(),
+        0,
+        "the count described the pre-compaction history and must be dropped"
+    );
+    assert_eq!(state.reported_anchor_estimate(), None);
+    assert_eq!(
+        anchored_request_tokens(
+            state.last_reported_input_tokens(),
+            state.reported_anchor_estimate(),
+            55_000,
+        ),
+        55_000,
+        "with nothing reported the local estimate decides again"
+    );
 }

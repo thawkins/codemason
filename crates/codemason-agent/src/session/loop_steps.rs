@@ -1000,6 +1000,12 @@ impl SessionProcessor {
                 }
                 _ => attempt_messages,
             };
+            // Keep this attempt's request messages for the anchor estimate
+            // below. A stream can report usage at any point, so the estimate is
+            // computed lazily when it does rather than eagerly on every attempt;
+            // `attempt_request` moves the original Arc into `chat()`, so take a
+            // refcount bump now.
+            let usage_anchor_messages = Arc::clone(&attempt_messages);
             let attempt_request = ChatRequest {
                 model: turn.model_ref.model_id.clone(),
                 messages: attempt_messages,
@@ -1196,14 +1202,34 @@ impl SessionProcessor {
                             // the real count from `message_start`.
                             if input_tokens > 0 {
                                 last_input_tokens = input_tokens;
-                                // The session-state cache is written once the
-                                // step completes, together with the local
-                                // estimate of this very request, so a later turn
-                                // can measure growth since it. Writing the count
-                                // alone here would clear that anchor and leave
-                                // the next decision comparing the raw local
-                                // estimate - which charges every tool
-                                // definition - against the compaction threshold.
+                                // Persist the count now, while the request it
+                                // describes is still known - a stream can report
+                                // usage and then fail, and `call_llm_step` then
+                                // returns through the error path without the
+                                // caller ever reaching its own write. The count
+                                // is already published to the frontend, so
+                                // discarding it left the next turn with a stale
+                                // figure (or the tool-heavy local estimate) and
+                                // compacted prematurely.
+                                //
+                                // The anchor is dropped when `auto` is off, for
+                                // the same reason the post-exchange write drops
+                                // it: a pair whose halves describe different
+                                // requests would double-count growth once `auto`
+                                // is turned back on.
+                                let anchor = turn.session_config.compaction.auto.then(|| {
+                                    crate::compaction::estimate_request_tokens(
+                                        Some(system_prompt.as_ref()),
+                                        &usage_anchor_messages,
+                                        tool_definitions,
+                                    )
+                                });
+                                loop_state.last_reported_input_tokens = input_tokens;
+                                self.persist_reported_input_tokens(
+                                    session_id,
+                                    input_tokens,
+                                    anchor,
+                                );
                             }
                             llm_recorder.record_usage(
                                 &turn.model_ref.model_id,
@@ -1687,14 +1713,23 @@ impl SessionProcessor {
         match compact_result {
             Ok(outcome) => {
                 loop_state.compressed_this_turn = true;
-                loop_state.last_reported_input_tokens = outcome.compressed_tokens as u64;
+                // The history was replaced: no provider count describes it
+                // yet. `compressed_tokens` is a local estimate of the new
+                // history, not a report about a request the provider
+                // received, so storing it as the reported count would pin
+                // the effective size there - `anchored_request_tokens`
+                // returns a count with no anchor verbatim - and the history
+                // could grow back past the threshold without compacting
+                // again. Clear both so the local estimate decides until the
+                // provider reports a real count for the compacted history.
+                loop_state.last_reported_input_tokens = 0;
                 {
                     let session_state_lock = self
                         .session_manager
                         .as_ref()
                         .session_state_cache(session_id);
                     if let Ok(mut guard) = session_state_lock.lock() {
-                        guard.set_last_reported_input_tokens(outcome.compressed_tokens as u64);
+                        guard.clear_reported_input_tokens();
                     }
                 }
                 if from_stream {

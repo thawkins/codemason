@@ -644,6 +644,21 @@ impl SessionState {
         self.reported_anchor_estimate
     }
 
+    /// Drop the provider-reported count and its anchor because a compaction
+    /// replaced the history.
+    ///
+    /// A compaction's `compressed_tokens` is a *local estimate* of the new
+    /// history, not something a provider reported about a request it received.
+    /// Storing it as a reported count would freeze the effective size at that
+    /// figure - with no anchor, [`crate::compaction::anchored_request_tokens`]
+    /// returns the count unchanged - so the history could grow back to the
+    /// threshold without ever triggering compaction again. Clearing both leaves
+    /// the local estimate to decide until the provider reports a real count for
+    /// a request that carries the compacted history.
+    pub fn clear_reported_input_tokens(&mut self) {
+        self.set_reported_input_tokens(0, None);
+    }
+
     /// Update the provider-reported input token count from the most recent LLM request.
     ///
     /// Clears the matching local estimate, so the next decision treats the

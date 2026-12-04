@@ -1048,6 +1048,234 @@ async fn test_pre_send_compaction_skipped_when_reported_usage_is_low() -> Result
     Ok(())
 }
 
+/// A stream that reports usage and then fails must not discard the count: it
+/// was already published to the frontend, so the next turn has to keep
+/// measuring from it rather than falling back to the tool-heavy local estimate.
+///
+/// `call_llm_step` returns through its error path on a fatal stream error, so
+/// the caller's own write - which runs after a successful exchange - never
+/// happens. The count therefore has to be persisted at the point the `Usage`
+/// event arrives.
+#[tokio::test]
+async fn test_streamed_usage_survives_a_failing_exchange() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, _captured, _dir) = make_plain(
+        event_bus.clone(),
+        vec![ScriptedReply::Events(vec![
+            StreamEvent::Usage {
+                input_tokens: 12_345,
+                output_tokens: 5,
+            },
+            // A permanent error: no retry budget, so the step bails out.
+            StreamEvent::Error {
+                message: "invalid_request_error: bad payload".to_string(),
+            },
+        ])],
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    let result = processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await;
+    assert!(result.is_err(), "the failing exchange ends the turn");
+
+    let state_cache = processor.session_manager.session_state_cache(&session.id);
+    let state = state_cache.lock().expect("session state lock");
+    assert_eq!(
+        state.last_reported_input_tokens(),
+        12_345,
+        "usage published before the stream failed must not be discarded"
+    );
+    assert!(
+        state.reported_anchor_estimate().is_some(),
+        "the count is anchored to the request it describes"
+    );
+    Ok(())
+}
+
+/// A pre-send compaction must leave *no* provider-reported count behind.
+///
+/// `CompactionOutcome::compressed_tokens` is a local estimate of the new
+/// history, not something a provider reported about a request it received. With
+/// no anchor, `anchored_request_tokens` returns a reported count verbatim, so
+/// storing that figure freezes the effective size: the history can grow back
+/// past the threshold and compaction never fires again.
+#[tokio::test]
+async fn test_pre_send_compaction_clears_the_reported_count() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let config: CodemasonConfig = serde_json::from_str(
+        r#"{"compaction":{"auto":true,"model":{"provider_id":"ollama","model_id":"qwen3:latest"}}}"#,
+    )
+    .expect("config");
+    let (processor, working_dir, captured, _dir) = make_processor(
+        event_bus.clone(),
+        vec![
+            ScriptedReply::Text("summary of earlier work".to_string()),
+            // The main reply reports no usage, so nothing overwrites whatever
+            // the compaction left in the session state.
+            ScriptedReply::Events(vec![
+                StreamEvent::TextDelta {
+                    text: "main reply".to_string(),
+                },
+                StreamEvent::Usage {
+                    input_tokens: 0,
+                    output_tokens: 5,
+                },
+                StreamEvent::Finish {
+                    reason: FinishReason::Stop,
+                },
+            ]),
+        ],
+        Vec::new(),
+        false,
+        StreamConfig {
+            max_retries: 0,
+            retry_backoff_secs: 0,
+            ..Default::default()
+        },
+        128_000,
+        config,
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    // Seed enough volume to exceed the compaction threshold.
+    let pad = "x".repeat(4_000);
+    for i in 0..120 {
+        let role = if i % 2 == 0 {
+            Role::User
+        } else {
+            Role::Assistant
+        };
+        let msg = Message::new(
+            &session.id,
+            role,
+            vec![MessagePart::Text {
+                text: format!("m{i} {pad}"),
+            }],
+        );
+        processor
+            .session_manager
+            .storage()
+            .create_message(&msg)
+            .expect("seed message");
+    }
+
+    processor
+        .process_message(
+            &session.id,
+            "continue",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("compacted turn succeeds");
+    assert_eq!(
+        captured_count(&captured),
+        2,
+        "one summary request then the main request"
+    );
+
+    let state_cache = processor.session_manager.session_state_cache(&session.id);
+    let state = state_cache.lock().expect("session state lock");
+    assert_eq!(
+        state.last_reported_input_tokens(),
+        0,
+        "the compaction's local estimate must not be stored as a provider report"
+    );
+    assert_eq!(
+        state.reported_anchor_estimate(),
+        None,
+        "nothing describes the compacted history yet"
+    );
+    Ok(())
+}
+
+/// With `compaction.auto` off the anchor is not recomputed, and the previous
+/// request's anchor must be dropped rather than carried over.
+///
+/// The stored pair is a matched set. Keeping an old anchor beside a newer,
+/// larger count would make the next decision add growth that count already
+/// includes once `auto` is turned back on - compacting prematurely.
+#[tokio::test]
+async fn test_auto_compaction_off_clears_a_stale_anchor() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let config: CodemasonConfig =
+        serde_json::from_str(r#"{"compaction":{"auto":false}}"#).expect("config");
+    let (processor, working_dir, _captured, _dir) = make_processor(
+        event_bus.clone(),
+        vec![ScriptedReply::Events(vec![
+            StreamEvent::TextDelta {
+                text: "reply".to_string(),
+            },
+            StreamEvent::Usage {
+                input_tokens: 50_000,
+                output_tokens: 5,
+            },
+            StreamEvent::Finish {
+                reason: FinishReason::Stop,
+            },
+        ])],
+        Vec::new(),
+        false,
+        StreamConfig {
+            max_retries: 0,
+            retry_backoff_secs: 0,
+            ..Default::default()
+        },
+        128_000,
+        config,
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    // A pair left by an earlier turn, describing the earlier request.
+    {
+        let state_cache = processor.session_manager.session_state_cache(&session.id);
+        let mut state = state_cache.lock().expect("session state lock");
+        state.set_reported_input_tokens(40_000, Some(41_000));
+    }
+
+    processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("turn succeeds");
+
+    let state_cache = processor.session_manager.session_state_cache(&session.id);
+    let state = state_cache.lock().expect("session state lock");
+    assert_eq!(
+        state.last_reported_input_tokens(),
+        50_000,
+        "the provider's count is still authoritative for the usage display"
+    );
+    assert_eq!(
+        state.reported_anchor_estimate(),
+        None,
+        "the stale anchor must not survive beside a newer count"
+    );
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Text-format tool-call recovery
 // ---------------------------------------------------------------------------

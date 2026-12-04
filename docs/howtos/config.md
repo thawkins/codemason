@@ -1016,6 +1016,12 @@ Runtime behaviour:
   since it. The local estimator - which charges every tool definition - is used
   only before any provider count exists, so a session whose usage sits below the
   threshold is never summarised.
+- The reported count is stored together with the local estimate of the request
+  it describes, and the pair is only ever written whole: the anchor is dropped
+  when it is not recomputed (`auto` off), and a compaction clears both halves,
+  since its summary size is an estimate of the new history rather than something
+  a provider reported. The count is persisted as soon as a provider reports it,
+  so usage a stream published before failing is not lost.
 - The summarisation prompt is capped adaptively at
   `min(60,000 chars, context_window * 4 / 2)` so small local models get a
   proportionally smaller prompt.
