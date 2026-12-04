@@ -87,6 +87,10 @@ impl App {
                 let result = self.delete_sessions_by_id(&session_ids);
                 crate::sessions_sidebar_state::report(self, result);
             }
+            RowAction::ResetSession { session_id, .. } => {
+                let result = self.reset_session_by_id(&session_id);
+                crate::sessions_sidebar_state::report(self, result);
+            }
             RowAction::Agent { verb, target, .. } => {
                 crate::agent_rows::perform(self, verb, &target);
                 self.sidebar.dirty = true;

@@ -45,8 +45,9 @@ pub use registry::{
 };
 pub use remote::{
     RemoteBackend, RemoteError, RemoteErrorKind, RemoteTurnOutcome, RemoteUpdate,
-    cached_remote_session, forget_remote_session, parse_remote_update, relay_turn,
-    remember_remote_session, remote_backend_config, split_sse_frames, validate_remote_backend,
+    cached_remote_session, forget_remote_session, forget_remote_sessions_for_local,
+    parse_remote_update, relay_turn, remember_remote_session, remote_backend_config,
+    split_sse_frames, validate_remote_backend,
 };
 pub use secrets::{
     MapSecretResolver, ResolvedSecret, SecretResolver, StorageSecretResolver, container_env_args,
