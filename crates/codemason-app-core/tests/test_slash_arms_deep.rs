@@ -407,6 +407,99 @@ async fn team_cleanup_removes_on_disk_team() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn team_cleanup_reports_a_persisted_member_the_cached_roster_lacks() {
+    let (_g, _e, temp, mut app) = team_app();
+    active_team_on_disk(&mut app, "persisted-only").await;
+    // The guard reads the on-disk roster, which names a live teammate. The
+    // cached session roster is empty, so a refusal rebuilt from it would list no
+    // teammates and claim `0 teammate(s) still active`.
+    let mut store = TeamStore::load_by_name("persisted-only", temp.path()).expect("load team");
+    let mut alice = TeamMember::new("alice", "tm-001", "general");
+    alice.status = MemberStatus::Working;
+    store.add_member(alice).expect("add member");
+    assert!(
+        app.session.team_members.is_empty(),
+        "the cached roster must stay empty for this test to mean anything"
+    );
+
+    app.execute_slash_command("/team cleanup").await;
+
+    let text = all_messages(&app);
+    assert!(
+        text.contains("alice"),
+        "the transcript must name the persisted teammate: {text}"
+    );
+    assert!(
+        app.status.contains("1 teammate(s)"),
+        "the status must count the persisted teammate, not the empty cache: {}",
+        app.status
+    );
+    assert_eq!(
+        app.session.active_team.as_ref().map(|t| t.name.as_str()),
+        Some("persisted-only"),
+        "the refused cleanup must leave the team active"
+    );
+    assert!(
+        temp.path().join(".codemason/teams/persisted-only").is_dir(),
+        "the team folder was not removed"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn team_cleanup_keeps_session_state_when_the_config_write_fails() {
+    let (_g, _e, temp, mut app) = team_app();
+    active_team_on_disk(&mut app, "unwritable").await;
+    let dir = temp.path().join(".codemason/teams/unwritable");
+    assert!(dir.is_dir());
+
+    // Make the atomic rewrite impossible without disturbing the roster read that
+    // runs first: `TeamStore::update` reads `config.json` and then writes a synced
+    // temp file beside it, so a read-only team directory fails the write while
+    // the earlier load still succeeds.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
+            .expect("make the team dir read-only");
+    }
+
+    app.execute_slash_command("/team cleanup").await;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let text = all_messages(&app);
+        assert!(
+            text.contains("was not cleaned up"),
+            "the failure must reach the transcript: {text}"
+        );
+        assert!(
+            text.contains("config could not be rewritten"),
+            "the cause must be named: {text}"
+        );
+        assert!(
+            app.status.starts_with("team cleanup failed:"),
+            "the status must report the failure: {}",
+            app.status
+        );
+        assert_eq!(
+            app.session.active_team.as_ref().map(|t| t.name.as_str()),
+            Some("unwritable"),
+            "a failed cleanup must not clear the active team"
+        );
+        assert!(
+            dir.is_dir(),
+            "a folder whose config could not be rewritten must be kept"
+        );
+
+        // Leave the fixture removable for the tempdir's own cleanup.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
+            .expect("restore permissions");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn team_forcecleanup_deactivates_persisted_members() {
     let (_g, _e, temp, mut app) = team_app();
     active_team_on_disk(&mut app, "force-members").await;

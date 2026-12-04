@@ -320,11 +320,11 @@ impl App {
 
     /// Every team directory reachable from this session.
     ///
-    /// [`TeamStore::list_teams`] visits the project-local root and the global
-    /// one, deduplicating by name (project-local wins). A session running in a
-    /// separate worktree has no `.codemason/` above it, so the owning project's
-    /// main checkout is listed as well: its teams are the same project's teams,
-    /// and leaving them out would hide every one of them.
+    /// [`TeamStore::list_teams_checked`] visits the project-local root and the
+    /// global one, deduplicating by name (project-local wins). A session running
+    /// in a separate worktree has no `.codemason/` above it, so the owning
+    /// project's main checkout is listed as well: its teams are the same
+    /// project's teams, and leaving them out would hide every one of them.
     ///
     /// `cwd_path` cannot stand in for the main checkout. Once a session has
     /// switched to a branch worktree, `apply_session_directory` sets `cwd_path`
@@ -333,6 +333,10 @@ impl App {
     /// false exactly when the extra root is needed. The checkout is therefore
     /// resolved from storage through the session's own directory, which is the
     /// same route `ProjectManager::resolve_for_dir` takes.
+    ///
+    /// A root that exists but cannot be listed is reported in `problems` and the
+    /// other roots still contribute their teams, so an unreadable team root is
+    /// never drawn as "nothing unused".
     fn visible_team_dirs(&self, problems: &mut Vec<String>) -> Vec<(String, PathBuf, bool)> {
         let mut roots: Vec<PathBuf> = vec![self.cwd_path.clone()];
         for root in self.team_discovery_roots(problems) {
@@ -343,7 +347,18 @@ impl App {
         let mut teams: Vec<(String, PathBuf, bool)> = Vec::new();
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         for root in &roots {
-            for (name, dir, project_local) in TeamStore::list_teams(root) {
+            let found = match TeamStore::list_teams_checked(root) {
+                Ok(found) => found,
+                Err(e) => {
+                    tracing::warn!(root = %root.display(), error = %e, "cleanup: team root unreadable");
+                    problems.push(format!(
+                        "the teams under '{}' could not be read: {e}",
+                        root.display()
+                    ));
+                    continue;
+                }
+            };
+            for (name, dir, project_local) in found {
                 if seen.insert(name.clone()) {
                     teams.push((name, dir, project_local));
                 }
@@ -405,12 +420,10 @@ impl App {
         let mut report = CleanupReport::default();
         let mut projects: std::collections::HashMap<String, Project> =
             std::collections::HashMap::new();
-        // The "is it still unused" and "is anyone working in it" answers are the
-        // same for every entry of one project, and both cost a storage query
-        // plus a stat per archived session and a walk of every open view, so
-        // they are gathered once per project rather than once per ticked row.
-        let mut prunable: std::collections::HashMap<String, Vec<PathBuf>> =
-            std::collections::HashMap::new();
+        // The directories every open view works in are read once: no removal here
+        // moves a view, so the set cannot change under this loop while this
+        // process holds it. The unused-worktree set is deliberately *not* cached
+        // that way - see `cleanup_recheck_worktree`.
         let directories_in_use = self.directories_in_use();
         for entry in entries {
             match entry.kind {
@@ -422,12 +435,9 @@ impl App {
                             continue;
                         }
                     };
-                    if let Err(reason) = self.cleanup_recheck_worktree(
-                        &project,
-                        &entry.path,
-                        &mut prunable,
-                        &directories_in_use,
-                    ) {
+                    if let Err(reason) =
+                        self.cleanup_recheck_worktree(&project, &entry.path, &directories_in_use)
+                    {
                         report.skipped.push(format!("{}: {reason}", entry.label));
                         continue;
                     }
@@ -454,12 +464,18 @@ impl App {
     /// ([`Storage::forget_removed_worktree`]), so both questions are asked
     /// again here rather than trusted from the scan.
     ///
+    /// The storage query is re-run per entry rather than once per project. An
+    /// earlier removal in the same pass calls
+    /// [`Storage::forget_removed_worktree`], and another codemason window can
+    /// unarchive a session at any point, so an inventory gathered before the
+    /// first removal would still authorise deleting a checkout that a later
+    /// entry's owner has taken back. Only the project metadata is cached, and
+    /// that is a name and a worktree root rather than an ownership answer.
+    ///
     /// # Arguments
     ///
     /// * `project` - the project the worktree belongs to.
     /// * `path` - the worktree directory.
-    /// * `prunable` - per-project unused-worktree lists, filled on first use so
-    ///   the storage query runs once per project, not once per entry.
     /// * `directories_in_use` - the directories every open view works in, read
     ///   once by the caller.
     ///
@@ -470,16 +486,12 @@ impl App {
         &self,
         project: &Project,
         path: &Path,
-        prunable: &mut std::collections::HashMap<String, Vec<PathBuf>>,
         directories_in_use: &[PathBuf],
     ) -> Result<(), String> {
-        if !prunable.contains_key(&project.id) {
-            let candidates = self.prunable_worktree_paths(&project.id)?;
-            prunable.insert(project.id.clone(), candidates);
-        }
-        let unused = prunable
-            .get(&project.id)
-            .is_some_and(|candidates| candidates.iter().any(|candidate| candidate == path));
+        let unused = self
+            .prunable_worktree_paths(&project.id)?
+            .iter()
+            .any(|candidate| candidate == path);
         if !unused {
             return Err("no longer unused: a live session uses it again".to_string());
         }

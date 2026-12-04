@@ -795,6 +795,26 @@ immediate-shutdown path (agent loops and poll joins aborted, the member marked
 can recreate the directory mid-teardown. Use with caution — any in-progress
 work will be lost.
 
+### "Team 'x' was not cleaned up: its config could not be rewritten"
+
+Cause: `/team cleanup` could not write `Disbanded` to the team's `config.json`,
+so it stopped instead of removing a directory whose config it could not confirm.
+A read-only team directory, a full disk or a lock held by another process all
+produce this.
+
+Fix:
+
+- Check the team folder is writable and that `config.json` is intact
+- Retry `/team cleanup` once the cause is fixed
+- If the folder cannot be written at all, remove it by hand under
+  `.codemason/teams/` or `~/.codemason/teams/`, then `/team cleanup` again to
+  clear the session state
+
+The team stays active when this happens - the active team, roster and swarm
+state are deliberately left alone, so the leftovers stay visible to a retry
+rather than being reported as cleared. `its folder could not be removed` is the
+same report after the config write succeeded.
+
 ### "parse tasks.json: EOF while parsing"
 
 Cause: `tasks.json` exists but is empty (0 bytes). This can happen if a concurrent operation created the file but didn't write content.

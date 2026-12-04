@@ -67,6 +67,44 @@ fn list_teams_includes_project_teams_sorted() {
 }
 
 #[test]
+fn list_teams_checked_reports_an_unreadable_project_root() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let workspace = tmp.path().join("ws");
+    // A *file* where the teams directory belongs: `read_dir` fails with
+    // `NotADirectory` rather than the absent-root `NotFound`, so the failure is
+    // reported instead of being read as "this project has no teams".
+    std::fs::create_dir_all(workspace.join(".codemason")).expect(".codemason");
+    std::fs::write(
+        workspace.join(".codemason").join("teams"),
+        "not a directory",
+    )
+    .expect("blocking file");
+
+    let err = TeamStore::list_teams_checked(&workspace)
+        .expect_err("an unreadable teams root must be reported");
+    let text = err.to_string();
+    assert!(
+        text.contains("teams"),
+        "the error must name the root it could not read: {text}"
+    );
+
+    // The infallible wrapper keeps its best-effort contract.
+    let best_effort = TeamStore::list_teams(&workspace);
+    assert_eq!(best_effort, Vec::new());
+}
+
+#[test]
+fn list_teams_checked_treats_a_missing_root_as_empty() {
+    // No `.codemason/` at all: neither root exists, which is not a failure.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let workspace = tmp.path().join("bare");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+
+    let teams = TeamStore::list_teams_checked(&workspace).expect("a missing root is not an error");
+    assert!(teams.is_empty(), "{teams:?}");
+}
+
+#[test]
 fn load_and_save_round_trip_and_missing_dir_errors() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let workspace = tmp.path().join("ws");

@@ -529,3 +529,97 @@ async fn test_cleanup_finds_teams_in_the_main_checkout_of_a_branch_worktree() {
         "the main checkout's teams are discovered from a branch worktree"
     );
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_keeps_the_revived_owner_of_one_of_two_worktrees() {
+    let _lock = crate::global_env_lock();
+    let (mut app, _base) = app_with_project("two_worktrees");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project two_worktrees --branch first-tree")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let first = app.session.directory.clone();
+    // Archive each branch session before creating the next, so both worktrees are
+    // left on disk with only archived owners and one project owns two entries.
+    app.execute_slash_command("/session archive").await;
+
+    let second_before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project two_worktrees --branch second-tree")
+        .await;
+    settle(&mut app, |app| app.session.session_id != second_before).await;
+    let second_session = app.session.session_id.clone();
+    let second = app.session.directory.clone();
+    app.execute_slash_command("/session archive").await;
+
+    // Both worktrees of one project are offered, so the pass reaches the second
+    // entry with the project already resolved.
+    let entries = app.cleanup_entries();
+    assert_eq!(
+        labels_of(&entries, CleanupKind::Worktree).len(),
+        2,
+        "{entries:?}"
+    );
+
+    // One owner comes back while the dialog is still open. Its checkout must be
+    // kept with the reason and the other one removed, with the pass reaching the
+    // second entry of the same project after the first has gone.
+    //
+    // This covers the two-entry ordering, not the per-entry refresh on its own: a
+    // cached inventory gathered after this unarchive would give the same answer,
+    // so distinguishing the two would need a change injected part-way through the
+    // loop, which the removal gives no hook for.
+    app.execute_slash_command("/session list").await;
+    let id = second_session.expect("the second branch session has an id");
+    app.execute_slash_command(&format!("/session unarchive {id}"))
+        .await;
+
+    let report = app.cleanup_selected(&entries).await;
+    assert_eq!(report.removed.len(), 1, "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
+    assert!(
+        report.skipped[0].contains("no longer unused"),
+        "the revived owner's worktree must be kept: {report:?}"
+    );
+    assert!(!first.is_dir(), "the first worktree was removed");
+    assert!(
+        second.is_dir(),
+        "the worktree whose owner came back must survive"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_scan_reports_an_unreadable_team_root() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("unreadable_team_root");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let mut app = support::make_app();
+    // A file where the project-local teams directory belongs: the root exists
+    // and cannot be listed, so the scan must say so instead of drawing a clean
+    // tree.
+    app.cwd_path = base.clone();
+    std::fs::create_dir_all(base.join(".codemason")).expect(".codemason");
+    std::fs::write(base.join(".codemason").join("teams"), "not a directory")
+        .expect("blocking file");
+
+    let (entries, problems) = app.cleanup_scan();
+    assert!(
+        entries.is_empty(),
+        "nothing can be offered from an unreadable root: {entries:?}"
+    );
+    assert_eq!(
+        problems.len(),
+        1,
+        "the failure must be reported: {problems:?}"
+    );
+    assert!(
+        problems[0].contains("could not be read"),
+        "the problem names what failed: {problems:?}"
+    );
+    assert!(
+        problems[0].contains("teams"),
+        "the problem names the root: {problems:?}"
+    );
+}

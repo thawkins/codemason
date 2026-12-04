@@ -94,6 +94,54 @@
 
 ### Fixed
 
+- Fixed: four ways a teardown could destroy or mis-report something it had not
+  actually checked.
+  `App::cleanup_selected` cached each project's unused-worktree inventory for
+  the whole pass, so a pass over two worktrees of one project answered the
+  second entry's "is it still unused" from a list gathered before the first
+  removal - and `remove_unused_worktree` calls `forget_removed_worktree`, which
+  relocates the session rows naming that path. Another codemason window
+  unarchiving a later entry's owner mid-pass therefore had its live checkout
+  deleted. `cleanup_recheck_worktree` now re-runs `prunable_worktree_paths` per
+  entry; only the project metadata stays cached, which is a name and a worktree
+  root rather than an ownership answer.
+  `TeamStore::list_teams` ignored a failed `read_dir` and flattened entry
+  errors, so an unreadable team root yielded no teams and no problem and the
+  Cleanup dialog still drew `Nothing unused`. The new
+  `TeamStore::list_teams_checked` reports a root that exists but cannot be
+  listed (a missing one stays an empty list), `list_teams` keeps its best-effort
+  contract by delegating to it, and `App::visible_team_dirs` pushes each failure
+  into `problems` so it reaches the `SCAN_INCOMPLETE` heading.
+  `/team cleanup` hid `TeamStore::update`'s error behind `.is_ok()` and cleared
+  the active team, the roster and the swarm state regardless, printing
+  `team cleaned up` and setting that status while the folder was still on disk.
+  A failed config write and a failed `remove_dir_all` are now reported through
+  `App::report_team_cleanup_failure`, which returns *before* any state is
+  cleared and names the cause, so the leftovers stay visible to a retry.
+  The same command rebuilt its refusal from the cached
+  `session.team_members` while the guard decided from the on-disk roster, so a
+  roster the cache did not have produced an empty list and
+  `0 teammate(s) still active` beside a refusal that named a live teammate.
+  The roster is now materialised once and both the refusal and the status line
+  come from it, and the transcript renders the shared `cleanup_refusal` text
+  that `/team delete` and the `team_cleanup` tool already use.
+  Most of these have a test that fails without the fix:
+  `test_cleanup_scan_reports_an_unreadable_team_root`,
+  `test_team_cleanup_keeps_session_state_when_the_config_write_fails` (which
+  fails with `Team 'unwritable' state cleared`),
+  `test_team_cleanup_reports_a_persisted_member_the_cached_roster_lacks` (which
+  fails with `0 teammate(s) still active`),
+  `list_teams_checked_reports_an_unreadable_project_root` and
+  `list_teams_checked_treats_a_missing_root_as_empty` for the discovery split.
+  The per-entry worktree refresh is the exception:
+  `test_cleanup_keeps_the_revived_owner_of_one_of_two_worktrees` covers the
+  two-entry ordering within one project and passes against the cached
+  implementation too, because the revival it arranges happens before the pass
+  begins, when a cache gathered per project would give the same answer. Making
+  the two differ needs a change injected part-way through the loop, and the
+  removal offers no hook for one, so the refresh is correct by construction
+  rather than pinned by a test.
+
 - Fixed: the **Cleanup** dialog called an unreadable tree a clean one. Every
   failure in its scan was logged at `debug!` and then dropped, so a storage or
   filesystem error produced the same empty inventory as a tidy project and the

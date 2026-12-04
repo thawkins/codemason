@@ -8132,52 +8132,45 @@ than assumed.
             // preferred because a destructive action must not be decided by the
             // cached view; the cached one is the fallback when the store cannot
             // be read.
-            let refusal = match TeamStore::load_by_name(&team_name, &working_dir) {
-                Ok(store) => codemason_agent::team::cleanup_refusal(
-                    &team_name,
-                    store
+            //
+            // The roster is materialised once and both the refusal and the
+            // status line are derived from it. Rebuilding the explanation from
+            // `session.team_members` instead would let the two disagree: the
+            // guard can refuse on a persisted roster the cached view does not
+            // have, and the transcript would then list no teammates and claim
+            // `0 teammate(s)`.
+            let roster: Vec<(String, MemberStatus)> =
+                match TeamStore::load_by_name(&team_name, &working_dir) {
+                    Ok(store) => store
                         .config
                         .members
                         .iter()
-                        .map(|m| (m.name.as_str(), m.status)),
-                ),
-                Err(_) => codemason_agent::team::cleanup_refusal(
-                    &team_name,
-                    self.session
+                        .map(|m| (m.name.clone(), m.status))
+                        .collect(),
+                    Err(_) => self
+                        .session
                         .team_members
                         .iter()
-                        .map(|m| (m.name.as_str(), m.status)),
-                ),
-            };
+                        .map(|m| (m.name.clone(), m.status))
+                        .collect(),
+                };
+            let refusal = codemason_agent::team::cleanup_refusal(
+                &team_name,
+                roster.iter().map(|(name, status)| (name.as_str(), *status)),
+            );
             if let Some(refusal) = refusal {
-                let active_names: Vec<String> = self
-                    .session
-                    .team_members
-                    .iter()
-                    .filter(|m| m.status != MemberStatus::Stopped)
-                    .map(|m| format!("{} ({})", m.name, m.agent_id))
-                    .collect();
-
-                // Log a warning with the list of active teammates
-                self.push_log_no_agent(
-                    LogLevel::Warn,
-                    format!("Cannot clean up team '{}': {refusal}", team.name),
+                let blocking: Vec<String> = codemason_agent::team::blocking_members(
+                    roster.iter().map(|(name, status)| (name.as_str(), *status)),
                 );
 
-                // Also show a message in the chat window listing active teammates
-                let mut msg = format!(
-                    "From: /team cleanup\nCannot clean up team '{}' because the following teammate(s) are still active:\n\n",
-                    team.name
-                );
-                for name in &active_names {
-                    msg.push_str(&format!("  - {}\n", name));
-                }
-                msg.push_str("\nYou can shut them down individually with team_shutdown_teammate, or run `/team forcecleanup` to deactivate and remove them.");
-                self.append_assistant_text(&msg);
+                // Log a warning and render the shared refusal, so the transcript,
+                // the log and `/team delete` say the same thing.
+                self.push_log_no_agent(LogLevel::Warn, refusal.clone());
+                self.append_assistant_text(&format!("From: /team cleanup\n{refusal}"));
 
                 self.status = format!(
                     "{} teammate(s) still active - shut them down first",
-                    active_names.len()
+                    blocking.len()
                 );
                 return std::ops::ControlFlow::Break(());
             }
@@ -8192,9 +8185,15 @@ than assumed.
             // a spawn that loses the race from re-creating `config.json` inside
             // the tree being deleted. The roster is re-checked here for the same
             // reason: the cached view above can be stale.
-            let removed = match TeamStore::load_by_name(&team_name, &working_dir) {
-                Ok(store) => {
-                    let marked = TeamStore::update(&store.dir, |config| {
+            //
+            // A roster that went live again, or a config that cannot be
+            // rewritten, leaves the directory in place. Both are reported and
+            // return *before* any session state is cleared: clearing it would
+            // report `team cleaned up` about a folder that is still there and
+            // still able to drive work.
+            let removed = match codemason_agent::team::find_team_dir(&working_dir, &team_name) {
+                Some(dir) => {
+                    if let Err(e) = TeamStore::update(&dir, |config| {
                         let blocking: Vec<String> = codemason_agent::team::blocking_members(
                             config.members.iter().map(|m| (m.name.as_str(), m.status)),
                         );
@@ -8206,11 +8205,26 @@ than assumed.
                         }
                         config.status = TeamStatus::Disbanded;
                         Ok(())
-                    })
-                    .is_ok();
-                    marked && std::fs::remove_dir_all(&store.dir).is_ok()
+                    }) {
+                        return self.report_team_cleanup_failure(
+                            &team_name,
+                            &format!("its config could not be rewritten: {e}"),
+                            false,
+                        );
+                    }
+                    if let Err(e) = std::fs::remove_dir_all(&dir) {
+                        return self.report_team_cleanup_failure(
+                            &team_name,
+                            &format!("its folder could not be removed: {e}"),
+                            true,
+                        );
+                    }
+                    true
                 }
-                Err(_) => false,
+                // No folder on disk is not a failure: a team created only in
+                // memory still has session state worth clearing, which is what
+                // `/team cleanup` has always done.
+                None => false,
             };
             self.session.active_team = None;
             self.session.team_members.clear();
@@ -8251,6 +8265,49 @@ than assumed.
             self.status = "No active team to clean up".to_string();
         }
         std::ops::ControlFlow::Continue(())
+    }
+
+    /// Report `/team cleanup` stopping with the team folder still in place.
+    ///
+    /// The session's team state is deliberately left alone: clearing it here
+    /// would print `team cleaned up` and drop the active team, the roster and the
+    /// swarm state for a folder that is still on disk and still able to drive
+    /// work, so the next `/team cleanup` would find no active team and the
+    /// leftovers would be invisible.
+    ///
+    /// # Arguments
+    ///
+    /// * `team_name` - the team the command was operating on.
+    /// * `reason` - what failed, phrased to follow the team's name.
+    /// * `dir_kept` - whether the folder itself survived, which the transcript
+    ///   makes explicit so a partially-torn-down team is not mistaken for an
+    ///   untouched one.
+    ///
+    /// # Returns
+    ///
+    /// `Break`, matching every other early return from the command.
+    fn report_team_cleanup_failure(
+        &mut self,
+        team_name: &str,
+        reason: &str,
+        dir_kept: bool,
+    ) -> std::ops::ControlFlow<()> {
+        let kept = if dir_kept {
+            " The team folder is still in place."
+        } else {
+            ""
+        };
+        self.push_log_no_agent(
+            LogLevel::Error,
+            format!("Team '{team_name}' was not cleaned up: {reason}"),
+        );
+        self.append_assistant_text(&format!(
+            "From: /team cleanup\nTeam '{team_name}' was not cleaned up: {reason}.{kept}\n\n\
+             The team is still active, so nothing was cleared. Retry once the cause is fixed, \
+             or run `/team forcecleanup` to deactivate and remove it regardless."
+        ));
+        self.status = format!("team cleanup failed: {reason}");
+        std::ops::ControlFlow::Break(())
     }
 
     /// Run the `/team forcecleanup`, `/team force-cleanup` sub-command.
