@@ -88,6 +88,11 @@ fn test_idle_shell_requests_no_repaint() {
         app.sidebar.visible = false;
     });
     harness.run();
+    // The Auto-fix panel's first read is made on a worker thread and applied by
+    // a later pass, so the shell settles once that pass has run: it is the last
+    // work an idle window has.
+    support::read_autofix_panel(harness.state_mut().app_mut());
+    harness.run();
 
     assert!(
         !harness.state().app().has_pending_work(),
