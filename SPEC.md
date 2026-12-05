@@ -2888,7 +2888,7 @@ and milestones: `docs/plans/SESSIONMENU.md`.
 |------|-----|-------|--------|
 | Open PR / Open MR | `G` | session bound to a request | Opens the request's web URL in the default browser (`xdg-open`, `open`, `explorer`); only `http(s)://` URLs are opened |
 | Auto-fix: on/off | `X` | session bound to a request | Turns Auto-fix on or off (same as `/autofix on\|off`); reads `paused (resume)` on a paused request and resumes it |
-| Auto-merge: on/off | `E` | session bound to a request | Merges the request once Auto-fix finds it ready (green CI, no conflicts, no unresolved review threads), with the repository's default method, and deletes its branch; turning it on also turns Auto-fix on |
+| Auto-merge: on/off | `E` | session bound to a request | Merges the request once Auto-fix finds it ready (green CI, no conflicts, no unresolved review threads), with the first method the repository allows (merge, then squash, then rebase; GitLab uses the project's setting), and deletes its branch; turning it on also turns Auto-fix on |
 | PR/MRs (N) | | the session has had a request | Submenu: every pull/merge request the session has had, newest first (`PR #12 [open] title`); choosing or clicking one opens its URL in the default browser |
 | Open in | | an opener exists | Submenu: Editor (`$VISUAL`/`$EDITOR`; a terminal editor runs in a new terminal window), File manager, Terminal (`$TERMINAL`, else the first common terminal on `PATH`) |
 | Pin / Unpin | `P` | always | Same as `p` |

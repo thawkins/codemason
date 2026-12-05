@@ -90,7 +90,8 @@ fn state_id() -> Id {
     Id::unique("codemason_template_dialog")
 }
 
-/// The egui memory slot set by [`open`] until [`show`] focuses the list.
+/// The egui memory slot set by [`open`] until [`show`] focuses the arguments
+/// field.
 fn focus_id() -> Id {
     Id::unique("codemason_template_dialog_focus")
 }

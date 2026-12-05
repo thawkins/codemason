@@ -163,6 +163,18 @@
 
 ### Fixed
 
+- Fixed: comments, docs and messages that no longer matched the code
+  (deep-refactor audit 2026-12-05, car J). The `/autofix` help, QUICKSTART and
+  the SESSIONMENU plan said Auto-fix never merges, though Auto-merge does; the
+  `autofix_status` tool said the watcher runs only in the TUI; the merge doc
+  named a "default merge method" GitHub does not have. The error `memory_forget`
+  gives the model named only the operator switch as the way to delete in
+  another project; the call must also pass `cross_project: true`. The
+  permissions how-to's hardwired auto-approve list now includes the memory
+  tools, `codemason_info`, `tool_info`, `commands_info` and `autofix_status`,
+  and says a global `deny` does not stop them. Smaller fixes: the storage,
+  stall, approval, schema-alias, default-option, rename-dialog, spec-menu,
+  cleanup, sessions-card, template-dialog and text-field comments.
 - Fixed: four performance defects (deep-refactor audit 2026-12-05, car I).
   The Template dialog re-read every template file on every frame while open;
   it now reads them once when it opens (GU-03). The transcript lifted out and

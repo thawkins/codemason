@@ -68,10 +68,9 @@ pub fn open(app: &mut App, session_id: &str) -> Result<(), String> {
         .ok_or_else(|| "that session no longer exists".to_string())?
         .title;
     let mut name = InputField::with_text(current.clone());
-    // Select the title so typing replaces it. A blank field is left alone:
-    // `select_all` on empty text leaves an anchor at 0 that the field does not
-    // clear until a character follows a selection, which would make the second
-    // character typed overwrite the first.
+    // Select the title so typing replaces it. The blank-field guard predates
+    // `InputField::select_all` dropping the collapsed anchor it used to leave
+    // on empty text; it is now redundant (deep-refactor audit AC-08).
     if !name.is_empty() {
         name.select_all();
     }
@@ -128,12 +127,10 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
         Key::Enter => confirm(app),
         _ => {
             dialog.name.handle_key(key);
-            // `Ctrl+A` reaches `select_all`, which anchors on empty text; the
-            // field only clears that anchor once a character follows it, so a
-            // name cleared then filled would lose its first character (`ab`
-            // inserted over the anchor leaves `b`). Drop the anchor here, in
-            // the dialog, rather than changing `InputField` for its other
-            // users.
+            // Redundant since `InputField::select_all` drops the collapsed
+            // anchor it used to leave on empty text, which made a cleared
+            // name lose its first typed character (deep-refactor audit
+            // AC-08).
             if dialog.name.is_empty() {
                 dialog.name.clear_selection();
             }

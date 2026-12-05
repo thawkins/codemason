@@ -1,7 +1,7 @@
 //! The Cleanup dialog's inventory: unused session worktrees, swarm folders and
 //! team folders, and the removal of the ones a person selects.
 //!
-//! The Agent menu's **Cleanup** entry ([`App::cleanup_entries`]) scans the
+//! The Agent menu's **Cleanup** entry ([`App::cleanup_scan`](crate::app::App::cleanup_scan)) scans the
 //! three places codemason leaves behind and offers each entry with a checkbox,
 //! so a stale worktree, an old swarm folder and a finished team can be cleared
 //! in one pass instead of one `/project prune` or `/team delete` each.

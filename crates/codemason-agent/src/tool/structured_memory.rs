@@ -436,7 +436,8 @@ impl Tool for MemoryForgetTool {
             // model gets a cause it can act on instead of retrying the same id.
             anyhow::bail!(
                 "Memory {id} not found in this project ({}); deletion is scoped to \
-                 the current project unless memory.cross_project.enabled is set",
+                 the current project unless memory.cross_project.enabled is set and \
+                 the call passes cross_project: true",
                 ctx.working_dir.display()
             );
         }

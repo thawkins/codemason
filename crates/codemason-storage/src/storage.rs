@@ -6539,9 +6539,10 @@ impl Storage {
     /// The agent-facing `memory_recall` tool does **not** use this: it calls
     /// [`Self::search_memories_for_project`], because an unscoped search let a
     /// session read another checkout's notes. This remains the across-everything
-    /// query - used by cross-project recall, by the HTTP `/memory/search` route
-    /// (which carries no project notion) and by the extraction engine's
-    /// duplicate check, where cross-project dedup is desirable.
+    /// query - used by cross-project recall and by the HTTP `/memory/search`
+    /// route (which carries no project notion). The extraction engine's
+    /// duplicate check does not use it: it searches within the project
+    /// ([`Self::search_memories_for_project`]).
     ///
     /// # Errors
     ///
@@ -6887,8 +6888,9 @@ impl Storage {
     ///
     /// [`Self::delete_memory`] has no project predicate, so a session in one
     /// checkout could delete a memory recorded in an unrelated one. The
-    /// agent-facing `memory_forget` tool calls this instead whenever
-    /// `memory.cross_project.enabled` is `false` (its default), so deletion is
+    /// agent-facing `memory_forget` tool calls this instead unless the operator
+    /// has set `memory.cross_project.enabled` *and* the call passes
+    /// `cross_project: true`, so deletion is
     /// confined to the same rows [`Self::search_memories_for_project`] would
     /// have shown the session - including the pre-fix rows that carry an empty
     /// `project` key, which a session can recall and must therefore be able to
@@ -8523,10 +8525,12 @@ impl AutofixBinding {
     /// Whether the watcher polls this binding: Auto-fix on, not paused, the
     /// request open when last seen, and the session not archived.
     ///
-    /// This is the single definition of "watched" for every surface that
-    /// reports it - the Auto-fix panel and the `autofix_status` tool both ask
-    /// here, so the panel's list and the tool's answer cannot drift apart and
-    /// leave a request shown in one and missing from the other.
+    /// The Auto-fix panel and the `autofix_status` tool both ask here, so the
+    /// panel's list and the tool's answer cannot drift apart and leave a
+    /// request shown in one and missing from the other. The dock tab's count
+    /// is not one of them: it counts the distinct requests of
+    /// [`Storage::autofix_watch_list`], so a request two sessions are bound to
+    /// counts once there and twice in the panel.
     #[must_use]
     pub fn is_watched(&self) -> bool {
         self.state.enabled && !self.state.paused && self.request.state == "open" && !self.archived

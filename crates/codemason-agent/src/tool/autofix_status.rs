@@ -111,7 +111,7 @@ pub fn render(report: &Value) -> String {
     let mut out = String::from("## Auto-fix status\n\n");
     match watcher["state"].as_str().unwrap_or_default() {
         "never_started" => {
-            out.push_str("Watcher: never started (it runs inside the codemason TUI).\n")
+            out.push_str("Watcher: never started (it runs inside the codemason app).\n")
         }
         state => {
             out.push_str(&format!(

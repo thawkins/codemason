@@ -1417,8 +1417,10 @@ fn snapshot(
     }
 }
 
-/// Merges request `number` at exactly `snap.head_sha` (Auto-merge), with the
-/// repository's default merge method, and deletes its source branch.
+/// Merges request `number` at exactly `snap.head_sha` (Auto-merge) and
+/// deletes its source branch. On GitHub the method is the first one the
+/// repository allows (merge, then squash, then rebase); GitLab merges with
+/// the project's own setting.
 ///
 /// The head commit is passed to the forge, which refuses the merge if the
 /// branch moved since the poll judged it ready, so a commit nobody checked is

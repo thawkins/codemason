@@ -61,7 +61,7 @@ pub(crate) const AUTOFIX_HELP: &str = "## /autofix - Pull/merge request binding\
 | `/autofix help` | Show this help |\n\n\
 A PR or MR the agent opens with `github_create_pr` / `gitlab_create_mr`, or with \
 `gh pr create` / `glab mr create` in a shell, is bound automatically. \
-Auto-fix never merges and never force-pushes; its wake-up tells the agent to resolve \
+Auto-fix never force-pushes, and merges only when Auto-merge is on; its wake-up tells the agent to resolve \
 the review threads it has addressed, and to end the turn once the work is done (or \
 there was nothing to act on) rather than wait for CI itself: the watcher wakes the \
 session again. After \
