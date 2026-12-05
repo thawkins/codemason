@@ -88,7 +88,7 @@ pub fn team_manager(
     project_local: bool,
 ) -> (Arc<TeamManager>, TempDir, Arc<EventBus>) {
     let bus = Arc::new(EventBus::new(256));
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
 
@@ -132,7 +132,7 @@ pub fn team_manager(
 #[allow(dead_code)]
 pub fn team_manager_for(team_dir: &std::path::Path) -> (Arc<TeamManager>, TempDir, Arc<EventBus>) {
     let bus = Arc::new(EventBus::new(256));
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let processor = stub_processor(bus.clone());
     let name = codemason_agent::team::TeamStore::load(team_dir)
         .map(|store| store.config.name.clone())

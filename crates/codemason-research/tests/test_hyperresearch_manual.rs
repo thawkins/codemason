@@ -267,7 +267,7 @@ impl WebFetchTool for PanicFetch {
 
 #[tokio::test]
 async fn manual_case_5_sufficient_vault_sources_skip_new_fetches() {
-    let tmp = tempfile::TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let vault_root = tmp.path().join("vault");
     let vault = SourceVault::open_with_root(&vault_root, "run-sufficient").unwrap();
 

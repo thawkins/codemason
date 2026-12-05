@@ -23,7 +23,7 @@ use tempfile::TempDir;
 #[allow(dead_code)]
 #[must_use]
 pub fn setup_workspace() -> (TempDir, PathBuf) {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let teams_dir = dir.path().join(".codemason").join("teams");
     std::fs::create_dir_all(&teams_dir).unwrap();
     (dir, teams_dir)

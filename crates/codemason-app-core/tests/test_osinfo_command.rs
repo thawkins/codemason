@@ -76,7 +76,7 @@ impl CwdPin {
     fn acquire() -> Self {
         let lock = crate::global_env_lock();
         let prev = std::env::current_dir().expect("current dir");
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp = crate::test_temp_dir().expect("tempdir");
         std::env::set_current_dir(temp.path()).expect("set cwd");
         Self {
             _lock: lock,

@@ -84,7 +84,7 @@ async fn test_rollback_loop_file_is_restored_when_the_call_returns() -> Result<(
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let processor = make_processor(storage);
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let target = dir.path().join("existing.txt");
     std::fs::write(&target, "original").expect("write original");
     let snapshot = take_snapshot("sess-rollback", "msg-1", std::slice::from_ref(&target))?;
@@ -117,7 +117,7 @@ async fn test_rollback_loop_failure_keeps_the_capture() -> Result<()> {
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let processor = make_processor(storage);
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let target = dir.path().join("existing.txt");
     std::fs::write(&target, "original").expect("write original");
     let snapshot = take_snapshot("sess-rollback", "msg-1", std::slice::from_ref(&target))?;

@@ -223,7 +223,7 @@ fn make_processor(
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     };
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let path = tmp.path().to_path_buf();
     Ok((processor, path, captured, tmp))
 }
@@ -551,7 +551,7 @@ async fn test_verification_failures_accumulate_until_budget_stops() -> Result<()
 async fn test_verification_gate_non_utf8_output_is_kept() {
     // One invalid byte used to empty the whole captured output (AG-06).
     use codemason_agent::session::verification::{VerificationOutcome, run_verification_command};
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let outcome = run_verification_command(r"printf '\377ok'; exit 1", dir.path())
         .await
         .expect("ran");

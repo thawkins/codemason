@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// each other. A shared fixed name previously caused spurious failures when
 /// one process's `remove_dir_all` deleted a tree another process was walking.
 fn unique_tmp(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
+    crate::test_temp_root().join(format!(
         "codemason_test_fuzzy_{tag}_{}",
         uuid::Uuid::new_v4()
     ))

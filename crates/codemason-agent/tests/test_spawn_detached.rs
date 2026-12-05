@@ -141,7 +141,7 @@ fn completed_entry(parent_sid: &str, task_id: &str, detached: bool, result: &str
 
 #[test]
 fn test_persist_task_output_writes_full_report_file() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = persist_task_output(
         dir.path(),
         "general-abc12345",
@@ -175,7 +175,7 @@ fn test_persist_task_output_failure_returns_none_not_panic() {
     // A path that cannot be created (child of an existing *file*) must yield
     // `None`, not an unwrap/panic - the caller then leaves `output_file`
     // unset rather than crashing the completion path.
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let blocker = dir.path().join("not-a-dir");
     std::fs::write(&blocker, b"file").unwrap();
     let bad_root = blocker.join("child"); // create_dir_all under a file fails

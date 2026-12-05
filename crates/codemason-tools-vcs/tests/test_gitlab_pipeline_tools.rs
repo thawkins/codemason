@@ -114,7 +114,7 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 /// must keep the guard alive for the whole test and hold
 /// `crate::global_env_lock()`.
 fn context_for(server: &MockServer, project_path: &str) -> (ToolContext, EnvRestore, TempDir) {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     git(dir.path(), &["init", "-q"]);
     git(
         dir.path(),

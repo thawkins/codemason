@@ -431,8 +431,8 @@ async fn isolated_dry_run() -> (
     tempfile::TempDir,
 ) {
     let lock = crate::global_env_lock();
-    let config_home = tempfile::tempdir().expect("config-home tempdir");
-    let project = tempfile::tempdir().expect("project tempdir");
+    let config_home = crate::test_temp_dir().expect("config-home tempdir");
+    let project = crate::test_temp_dir().expect("project tempdir");
     let env = EnvGuard::isolating(config_home.path());
 
     let config_path = project.path().join("codemason.json");
@@ -946,7 +946,7 @@ fn make_processor(
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     };
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     (processor, tmp, captured)
 }
 

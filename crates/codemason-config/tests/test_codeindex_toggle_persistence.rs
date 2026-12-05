@@ -75,7 +75,7 @@ impl Drop for EnvGuard {
 #[serial]
 fn test_codeindex_on_persists_when_global_has_it_disabled() {
     let _guard = EnvGuard::new();
-    let tmp = tempfile::tempdir().expect("temp dir");
+    let tmp = crate::test_temp_dir().expect("temp dir");
     let project = tmp.path().join("project");
     std::fs::create_dir_all(&project).expect("create project dir");
 
@@ -120,7 +120,7 @@ fn test_codeindex_on_persists_when_global_has_it_disabled() {
 #[serial]
 fn test_codeindex_off_persists_when_original_config_omitted_enabled() {
     let _guard = EnvGuard::new();
-    let tmp = tempfile::tempdir().expect("temp dir");
+    let tmp = crate::test_temp_dir().expect("temp dir");
     let project = tmp.path().join("project");
     std::fs::create_dir_all(&project).expect("create project dir");
 

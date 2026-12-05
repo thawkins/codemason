@@ -64,7 +64,7 @@ fn storage_ctx(dir: &std::path::Path) -> ToolContext {
 
 #[tokio::test]
 async fn multiedit_alias_emits_deprecation_warning_metadata() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = dir.path().join("a.txt");
     std::fs::write(&path, "hello world\n").expect("write");
 
@@ -98,7 +98,7 @@ async fn multiedit_alias_emits_deprecation_warning_metadata() {
 
 #[tokio::test]
 async fn multiedit_alias_passes_through_non_array_edits() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let alias = registry.get("multiedit").expect("multiedit alias");
     let ctx = ctx_in(dir.path());
@@ -114,7 +114,7 @@ async fn multiedit_alias_passes_through_non_array_edits() {
 
 #[tokio::test]
 async fn multiedit_alias_passes_through_non_object_edit_members() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let alias = registry.get("multiedit").expect("multiedit alias");
     let ctx = ctx_in(dir.path());
@@ -132,7 +132,7 @@ async fn multiedit_alias_passes_through_non_object_edit_members() {
 
 #[tokio::test]
 async fn task_update_missing_task_id_names_the_parameter() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = storage_ctx(dir.path());
 
@@ -150,7 +150,7 @@ async fn task_update_missing_task_id_names_the_parameter() {
 
 #[tokio::test]
 async fn task_get_unknown_id_reports_not_found() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = storage_ctx(dir.path());
 
@@ -168,7 +168,7 @@ async fn task_get_unknown_id_reports_not_found() {
 
 #[tokio::test]
 async fn task_list_rejects_an_invalid_status_filter() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = storage_ctx(dir.path());
 
@@ -186,7 +186,7 @@ async fn task_list_rejects_an_invalid_status_filter() {
 
 #[tokio::test]
 async fn task_create_rejects_a_non_object_metadata_value() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = storage_ctx(dir.path());
 
@@ -207,7 +207,7 @@ async fn task_create_rejects_a_non_object_metadata_value() {
 
 #[tokio::test]
 async fn task_create_missing_subject_names_the_parameter() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = storage_ctx(dir.path());
 
@@ -227,7 +227,7 @@ async fn task_create_missing_subject_names_the_parameter() {
 
 #[tokio::test]
 async fn extended_tools_reject_missing_required_parameters() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = ctx_in(dir.path());
 
@@ -251,7 +251,7 @@ async fn extended_tools_reject_missing_required_parameters() {
 
 #[tokio::test]
 async fn websearch_rejects_an_empty_query() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = ctx_in(dir.path());
 
@@ -269,7 +269,7 @@ async fn websearch_rejects_an_empty_query() {
 
 #[tokio::test]
 async fn webfetch_rejects_a_non_http_scheme() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = ctx_in(dir.path());
 
@@ -306,7 +306,7 @@ async fn webfetch_rejects_a_non_http_scheme() {
 
 #[tokio::test]
 async fn vcs_adapter_without_storage_is_refused() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = ctx_in(dir.path());
 
@@ -321,7 +321,7 @@ async fn vcs_adapter_without_storage_is_refused() {
 
 #[tokio::test]
 async fn vcs_adapter_with_empty_credential_store_is_refused() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     // Storage present but containing neither a GitLab config nor a token, so
     // the bridge's `get_setting` and `get_provider_auth` both return `None`.

@@ -370,7 +370,7 @@ fn test_verification_failure_observation_embeds_command_and_output() {
 
 #[tokio::test]
 async fn test_run_verification_command_success_and_failure() {
-    let dir = std::env::temp_dir();
+    let dir = crate::test_temp_root();
 
     let ok = run_verification_command("echo hello", &dir).await.unwrap();
     assert!(ok.passed());

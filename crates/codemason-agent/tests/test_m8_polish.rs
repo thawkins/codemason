@@ -203,7 +203,7 @@ fn test_team_create_failed_spawns_metadata_schema() {
 async fn test_current_task_id_set_and_cleared_via_store() {
     use codemason_agent::team::{Task, TaskStore, TeamMember, TeamStore};
 
-    let dir = tempfile::tempdir().expect("create temp dir");
+    let dir = crate::test_temp_dir().expect("create temp dir");
     // Use the temp dir as the working dir and `project_local = true` so the
     // team is created under `<temp>/.codemason/teams/` and isolated from the
     // developer's real `~/.codemason/teams/` directory.

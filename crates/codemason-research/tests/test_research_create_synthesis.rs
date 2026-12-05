@@ -25,7 +25,6 @@ use codemason_research::{
     SessionObserver, SourceBody, SynthesisEvent, SynthesizeOutcome, WebConfig, WebFetchTool,
     WebFetchedPage, WebGatherer, WebSearchHit, WebSearchTool,
 };
-use tempfile::TempDir;
 
 // -- Mock analysis engines ------------------------------------------------
 
@@ -251,7 +250,7 @@ fn session_with_engine(
 
 #[tokio::test]
 async fn malformed_llm_response_surfaces_fallback_empty_and_writes_findings() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -330,7 +329,7 @@ async fn malformed_llm_response_surfaces_fallback_empty_and_writes_findings() {
 }
 #[tokio::test]
 async fn well_formed_llm_response_surfaces_llm_and_writes_llm_findings() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -386,7 +385,7 @@ async fn well_formed_llm_response_surfaces_llm_and_writes_llm_findings() {
 }
 #[tokio::test]
 async fn executive_summary_format_writes_shorter_summary_instruction() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -440,7 +439,7 @@ async fn executive_summary_format_writes_shorter_summary_instruction() {
 
 #[tokio::test]
 async fn no_llm_engine_surfaces_no_llm_outcome_and_writes_mechanical_findings() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -487,7 +486,7 @@ async fn no_llm_engine_surfaces_no_llm_outcome_and_writes_mechanical_findings() 
 }
 #[tokio::test]
 async fn imrad_format_writes_imrad_section_order_and_preserves_content() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -689,7 +688,7 @@ fn recording_factory(calls: FactoryCalls) -> codemason_research::AnalysisEngineF
 /// synthesis request went to the engine built for `fr-provider:fr-model`.
 #[tokio::test]
 async fn final_report_model_routes_synthesis_to_its_engine() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -725,7 +724,7 @@ async fn final_report_model_routes_synthesis_to_its_engine() {
 /// session's own engine performs the synthesis.
 #[tokio::test]
 async fn unset_phase_models_keep_the_default_engine() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -760,7 +759,7 @@ async fn unset_phase_models_keep_the_default_engine() {
 /// `Llm`, not `NoLlm`, and `RESEARCH.md` records the override's model.
 #[tokio::test]
 async fn final_report_model_over_noop_engine_reports_llm_and_its_model() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 

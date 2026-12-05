@@ -9,6 +9,8 @@ use codemason_agent::tool::{Tool, ToolContext, create_default_registry};
 use serde_json::json;
 
 fn workspace() -> tempfile::TempDir {
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::create_dir_all(dir.path().join(".codemason")).expect("create .codemason");
     dir

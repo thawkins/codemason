@@ -6,6 +6,12 @@
 //! `AGENTS.md` ("Test Layout") and
 //! `docs/reports/testconsolidation-review.md`.
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[path = "target_temp.rs"]
+mod target_temp;
+#[allow(unused_imports)]
+pub use target_temp::{test_temp_dir, test_temp_root};
+
 #[path = "test_activity_branch.rs"]
 mod test_activity_branch;
 #[path = "test_activity_checkpoint.rs"]

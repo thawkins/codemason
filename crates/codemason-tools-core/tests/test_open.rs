@@ -21,7 +21,7 @@ fn test_ctx(working_dir: PathBuf) -> ToolContext {
 
 #[tokio::test]
 async fn test_open_rejects_disallowed_url_scheme() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let tool = OpenTool;
     let err = tool
         .execute(
@@ -35,7 +35,7 @@ async fn test_open_rejects_disallowed_url_scheme() {
 
 #[tokio::test]
 async fn test_open_accepts_https_url() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let _tool = OpenTool;
     // We do not actually launch a browser in CI; just ensure validation passes
     // by checking the command builder.
@@ -53,7 +53,7 @@ async fn test_open_accepts_https_url() {
 
 #[tokio::test]
 async fn test_open_reveals_parent_directory() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let file = root.join("src").join("main.rs");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -74,7 +74,7 @@ async fn test_open_reveals_parent_directory() {
 
 #[tokio::test]
 async fn test_open_resolves_relative_path() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let file = root.join("readme.md");
     std::fs::write(&file, "# readme\n").unwrap();

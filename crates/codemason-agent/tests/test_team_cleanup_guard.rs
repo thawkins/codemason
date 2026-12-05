@@ -272,7 +272,7 @@ mod tool {
         team: &str,
         members: &[(&str, &str, MemberStatus)],
     ) -> (TempDir, ToolContext) {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = crate::test_temp_dir().expect("tempdir");
         let workspace = tmp.path().join("ws");
         std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
         let mut store = TeamStore::create(team, "lead-1", &workspace, true).expect("create team");

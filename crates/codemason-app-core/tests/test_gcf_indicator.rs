@@ -47,7 +47,7 @@ fn cwd_lock() -> MutexGuard<'static, ()> {
 fn enter_isolated_config_project() -> (CwdGuard, tempfile::TempDir) {
     let lock = cwd_lock();
     let prev = std::env::current_dir().expect("current dir");
-    let temp = tempfile::TempDir::new().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     std::env::set_current_dir(temp.path()).expect("set cwd");
     let codemason_dir = temp.path().join(".codemason");
     std::fs::create_dir_all(&codemason_dir).expect("create .codemason");

@@ -2,6 +2,10 @@
 //! re-scan, and verify stale detection correctly identifies changes.
 #![allow(missing_docs)]
 
+// These tests use the system temp dir on purpose: indexing honours the
+// workspace .gitignore, which ignores target/, so a project under
+// target/temp would index nothing.
+
 use codemason_codeindex::scanner::scan_directory;
 use codemason_codeindex::store::IndexStore;
 use codemason_codeindex::types::ScanConfig;

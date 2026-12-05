@@ -155,7 +155,7 @@ fn hook_matcher_filters_by_tool_name_and_bash_guard() {
 
 #[tokio::test]
 async fn post_tool_use_hook_additional_context_is_collected() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let script = dir.path().join("guidance.sh");
     std::fs::write(
         &script,
@@ -192,7 +192,7 @@ async fn post_tool_use_hook_additional_context_is_collected() {
 
 #[tokio::test]
 async fn stop_hook_blocking_collects_stdout_and_stderr_findings() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let script = dir.path().join("stop.sh");
     std::fs::write(
         &script,
@@ -212,7 +212,7 @@ async fn stop_hook_blocking_collects_stdout_and_stderr_findings() {
 
 #[tokio::test]
 async fn stop_hook_without_findings_does_not_continue() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let script = dir.path().join("quiet.sh");
     std::fs::write(&script, "#!/bin/sh\ncat >/dev/null\nexit 0\n").expect("write");
     let configs = vec![HookConfig {
@@ -228,7 +228,7 @@ async fn stop_hook_without_findings_does_not_continue() {
 
 #[tokio::test]
 async fn stop_hook_additional_context_is_collected() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let script = dir.path().join("ctx.sh");
     std::fs::write(
         &script,

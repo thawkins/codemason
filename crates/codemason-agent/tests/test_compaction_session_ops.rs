@@ -209,7 +209,7 @@ async fn test_compact_session_single_llm_call_and_history_replacement() {
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let processor = make_processor(provider_registry, storage.clone(), event_bus);
 
-    let working_dir = tempfile::tempdir().expect("tempdir");
+    let working_dir = crate::test_temp_dir().expect("tempdir");
     let session = processor
         .session_manager
         .create_session(working_dir.path().to_path_buf())
@@ -270,7 +270,7 @@ async fn test_compact_session_cancelled_before_any_llm_call() {
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let processor = make_processor(provider_registry, storage, event_bus);
 
-    let working_dir = tempfile::tempdir().expect("tempdir");
+    let working_dir = crate::test_temp_dir().expect("tempdir");
     let session = processor
         .session_manager
         .create_session(working_dir.path().to_path_buf())
@@ -303,7 +303,7 @@ async fn test_compact_session_unknown_provider_errors() {
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let processor = make_processor(provider_registry, storage, event_bus);
 
-    let working_dir = tempfile::tempdir().expect("tempdir");
+    let working_dir = crate::test_temp_dir().expect("tempdir");
     let session = processor
         .session_manager
         .create_session(working_dir.path().to_path_buf())
@@ -346,7 +346,7 @@ async fn test_compact_session_cancel_flag_raced_mid_run() {
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let processor = make_processor(provider_registry, storage, event_bus);
 
-    let working_dir = tempfile::tempdir().expect("tempdir");
+    let working_dir = crate::test_temp_dir().expect("tempdir");
     let session = processor
         .session_manager
         .create_session(working_dir.path().to_path_buf())

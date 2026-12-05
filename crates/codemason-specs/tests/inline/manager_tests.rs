@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 #[test]
@@ -113,7 +118,7 @@ fn test_extract_snippets_multibyte_boundary() {
 async fn test_manager_search_snippet_when_lowercase_changes_length() {
     // RS-02: U+0130 lowercases to 3 bytes (i + U+0307), so an offset taken
     // from the lowercased text lands past the match in the original.
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
     let id = SpecId::new("lower-len").unwrap();
     let spec_md = format!("{} needle {}\n", "\u{130}".repeat(300), "x".repeat(1000));
@@ -135,7 +140,7 @@ async fn test_manager_search_snippet_when_lowercase_changes_length() {
 async fn test_manager_search_snippet_with_a_word_final_sigma() {
     // Review of RS-02: the query lowers a word-final capital sigma to U+03C2,
     // so the spec text must be lowered the same way (not char by char).
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
     let id = SpecId::new("sigma").unwrap();
     let spec_md = "intro \u{39F}\u{3A3} outro \u{130}\n".to_string();
@@ -186,7 +191,7 @@ fn test_manager_new() {
 
 #[tokio::test]
 async fn test_manager_discover_and_list() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
 
     // Create two specs
@@ -218,7 +223,7 @@ async fn test_manager_discover_and_list() {
 
 #[tokio::test]
 async fn test_manager_search() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
 
     let id = SpecId::new("search-test").unwrap();
@@ -241,7 +246,7 @@ async fn test_manager_search() {
 
 #[tokio::test]
 async fn test_manager_transition() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
 
     let id = SpecId::new("transition-test").unwrap();
@@ -269,7 +274,7 @@ async fn test_manager_transition() {
 
 #[tokio::test]
 async fn test_manager_invalid_transition() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
 
     let id = SpecId::new("invalid-trans").unwrap();
@@ -287,7 +292,7 @@ async fn test_manager_invalid_transition() {
 
 #[tokio::test]
 async fn test_transition_approved_blocked_by_clarifications() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
 
     let id = SpecId::new("clar-block").unwrap();
@@ -315,7 +320,7 @@ async fn test_transition_approved_blocked_by_clarifications() {
 
 #[tokio::test]
 async fn test_transition_approved_allowed_without_clarifications() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
 
     let id = SpecId::new("clar-ok").unwrap();
@@ -336,7 +341,7 @@ async fn test_transition_approved_allowed_without_clarifications() {
 
 #[tokio::test]
 async fn test_transition_non_approved_ignores_clarifications() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
 
     let id = SpecId::new("clar-non-approved").unwrap();
@@ -357,7 +362,7 @@ async fn test_transition_non_approved_ignores_clarifications() {
 
 #[tokio::test]
 async fn test_manager_list_sorting() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
 
     let id1 = SpecId::new("zeta").unwrap();
@@ -387,7 +392,7 @@ async fn test_manager_list_sorting() {
 
 #[tokio::test]
 async fn test_manager_list_exclude_archived() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
 
     let id1 = SpecId::new("active").unwrap();
@@ -420,7 +425,7 @@ async fn test_manager_list_exclude_archived() {
 
 #[tokio::test]
 async fn test_transition_with_flags_disabled_allows_clarifications() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
 
     let id = SpecId::new("clar-flag-off").unwrap();
@@ -445,7 +450,7 @@ async fn test_transition_with_flags_disabled_allows_clarifications() {
 
 #[tokio::test]
 async fn test_transition_with_flags_enabled_blocks_clarifications() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
 
     let id = SpecId::new("clar-flag-on").unwrap();
@@ -478,7 +483,7 @@ async fn test_transition_with_flags_enabled_blocks_clarifications() {
 #[tokio::test]
 async fn test_transition_backward_compat_blocks_clarifications() {
     // The legacy transition() should still block (all_enabled flags).
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
 
     let id = SpecId::new("clar-compat").unwrap();
@@ -569,7 +574,7 @@ const GATES_SECTION_MISSING: &str = "\
 
 #[tokio::test]
 async fn test_transition_in_progress_blocked_when_gates_unchecked() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
     make_gate_spec(root, "gate-unchecked", GATES_ONE_UNCHECKED).await;
 
@@ -597,7 +602,7 @@ async fn test_transition_in_progress_blocked_when_gates_unchecked() {
 
 #[tokio::test]
 async fn test_transition_in_progress_blocked_when_all_gates_unchecked() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
     make_gate_spec(root, "gate-all-unchecked", GATES_ALL_UNCHECKED).await;
 
@@ -625,7 +630,7 @@ async fn test_transition_in_progress_blocked_when_all_gates_unchecked() {
 
 #[tokio::test]
 async fn test_transition_in_progress_blocked_when_gate_section_missing() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
     make_gate_spec(root, "gate-missing", GATES_SECTION_MISSING).await;
 
@@ -653,7 +658,7 @@ async fn test_transition_in_progress_blocked_when_gate_section_missing() {
 
 #[tokio::test]
 async fn test_transition_in_progress_allowed_when_gates_checked() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
     make_gate_spec(root, "gate-checked", GATES_ALL_CHECKED).await;
 
@@ -676,7 +681,7 @@ async fn test_transition_in_progress_allowed_when_gates_checked() {
 
 #[tokio::test]
 async fn test_transition_in_progress_allowed_when_gate_flag_disabled() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
     make_gate_spec(root, "gate-flag-off", GATES_ALL_UNCHECKED).await;
 
@@ -699,7 +704,7 @@ async fn test_transition_in_progress_allowed_when_gate_flag_disabled() {
 #[tokio::test]
 async fn test_transition_backward_compat_blocks_unchecked_gates() {
     // The legacy transition() uses all_enabled flags, so it should block.
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
     make_gate_spec(root, "gate-compat", GATES_ONE_UNCHECKED).await;
 
@@ -720,7 +725,7 @@ async fn test_transition_backward_compat_blocks_unchecked_gates() {
 async fn test_transition_non_in_progress_not_blocked_by_gates() {
     // Transitions to statuses other than in_progress should not be
     // affected by Phase -1 gate checks.
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let root = tmp.path();
     make_gate_spec(root, "gate-other", GATES_ALL_UNCHECKED).await;
 

@@ -80,7 +80,7 @@ async fn cancel_agent_sets_the_flag_for_a_live_background_task() {
     // `spawn_background` has not been polled yet when we return: its cancel flag
     // is still registered and `cancel_agent` takes the success branch.
     let mgr = manager(4);
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let entry = mgr
         .spawn_background("p", "explore", "do it", None, dir.path(), None)
         .await
@@ -94,7 +94,7 @@ async fn cancel_agent_sets_the_flag_for_a_live_background_task() {
 #[tokio::test]
 async fn cancel_all_sets_flags_for_running_background_tasks() {
     let mgr = manager(4);
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let _entry = mgr
         .spawn_background("p", "explore", "do it", None, dir.path(), None)
         .await
@@ -108,7 +108,7 @@ async fn cancel_all_sets_flags_for_running_background_tasks() {
 #[tokio::test]
 async fn spawn_detached_marks_the_entry_and_arms_the_pending_flag() {
     let mgr = manager(4);
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let entry = mgr
         .spawn_detached("p", "explore", "fire and forget", None, dir.path(), None)
         .await
@@ -149,7 +149,7 @@ fn alias_tool_identity_surface() {
 
 #[tokio::test]
 async fn update_file_alias_writes_through_the_core_tool() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let bus = Arc::new(EventBus::new(32));
     let ctx = ctx_in(dir.path(), bus);
 
@@ -169,7 +169,7 @@ async fn update_file_alias_writes_through_the_core_tool() {
 
 #[tokio::test]
 async fn run_code_alias_accepts_command_code_and_cmd_array() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let bus = Arc::new(EventBus::new(32));
 
     // `command` (canonical) passes straight through.
@@ -203,7 +203,7 @@ async fn run_code_alias_accepts_command_code_and_cmd_array() {
 
 #[tokio::test]
 async fn run_code_alias_rejects_a_missing_command() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let bus = Arc::new(EventBus::new(32));
     let ctx = ctx_in(dir.path(), bus);
     let err = RunCodeTool
@@ -223,7 +223,7 @@ async fn run_code_alias_rejects_a_missing_command() {
 /// A working directory that owns a project-local `.codemason/` tree so
 /// `TeamStore::create(project_local=true)` succeeds.
 fn workspace() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     std::fs::create_dir_all(dir.path().join(".codemason")).expect("create .codemason");
     dir
 }
@@ -828,7 +828,7 @@ async fn manager_complete_task_rejects_another_agents_task() {
 
 #[test]
 fn adopt_orphaned_tasks_errors_on_a_missing_team_dir() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let missing = dir.path().join("does-not-exist");
     let err = codemason_agent::team::manager::TeamManager::adopt_orphaned_tasks(&missing, "lead")
         .expect_err("a missing team dir has no task store");
@@ -843,7 +843,7 @@ async fn adopt_orphaned_tasks_resets_every_in_progress_task_regardless_of_owner(
     // deliberately *not* consulted - only the status is. This pins that rule
     // (the source docblock on `adopt_orphaned_tasks` states it, and F-21 in the
     // spec records the asymmetric behaviour it replaced).
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     std::fs::create_dir_all(dir.path().join(".codemason")).expect("create .codemason");
     let store = codemason_agent::team::TeamStore::create("adopt-guard", "lead", dir.path(), true)
         .expect("create team");

@@ -131,6 +131,8 @@ fn make_ctx(dir: &Path) -> ToolContext {
 #[allow(clippy::await_holding_lock)]
 async fn test_run_git_or_error_spawns_once() {
     let _lock = shim_lock();
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let tmp = tempfile::tempdir().unwrap();
     let shim_dir = tmp.path().join("shim");
     let log_file = tmp.path().join("spawns.log");
@@ -158,6 +160,8 @@ async fn test_run_git_or_error_spawns_once() {
 #[allow(clippy::await_holding_lock)]
 async fn test_each_git_tool_spawns_once() {
     let _lock = shim_lock();
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let tmp = tempfile::tempdir().unwrap();
     let shim_dir = tmp.path().join("shim");
     let log_file = tmp.path().join("spawns.log");

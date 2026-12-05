@@ -36,7 +36,7 @@ async fn test_remote_backend_body_cap_create_session_error() {
         .mount(&server)
         .await;
     let backend = RemoteBackend::from_descriptor(&descriptor(&server.uri(), "body-cap-create"));
-    let dir = std::env::temp_dir();
+    let dir = crate::test_temp_root();
     let err = backend
         .create_session("body-cap-local-1", &dir)
         .await
@@ -85,7 +85,7 @@ async fn test_remote_backend_body_cap_oversized_session_body_refused() {
         .mount(&server)
         .await;
     let backend = RemoteBackend::from_descriptor(&descriptor(&server.uri(), "body-cap-ok"));
-    let dir = std::env::temp_dir();
+    let dir = crate::test_temp_root();
     let err = backend
         .create_session("body-cap-local-2", &dir)
         .await

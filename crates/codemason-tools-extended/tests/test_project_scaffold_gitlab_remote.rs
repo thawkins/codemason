@@ -22,7 +22,7 @@ const TOKEN: &str = "test-token";
 fn temp_root(name: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix(name)
-        .tempdir()
+        .tempdir_in(crate::test_temp_root())
         .expect("tempdir")
 }
 

@@ -198,7 +198,7 @@ async fn refresh_skips_disconnected_and_errors_for_unknown() {
 #[serial_test::serial]
 #[tokio::test]
 async fn discover_hits_path_row_for_fake_executable() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let exe = tmp.path().join("mcp-server-filesystem");
     std::fs::write(&exe, b"#!/bin/sh\nexit 0\n").expect("write fake exe");
     #[cfg(unix)]

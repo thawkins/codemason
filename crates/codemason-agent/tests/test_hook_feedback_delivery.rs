@@ -15,7 +15,7 @@
 //! and both must leave the task completed, because `Completed` is terminal (D3).
 //!
 //! `#[cfg(unix)]` guards the script fixtures; every fixture lives in its own
-//! `tempfile::tempdir()`, so nothing is written into the repository.
+//! `crate::test_temp_dir()`, so nothing is written into the repository.
 
 use std::path::Path;
 
@@ -54,7 +54,7 @@ const FEEDBACK: &str = "static analysis reported 3 issues";
 /// tool performs from its `working_dir`, resolves.
 #[cfg(unix)]
 fn harness(name: &str) -> (TempDir, PathBuf, PathBuf) {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().to_path_buf();
     std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
     let store = TeamStore::create(name, "lead-sess", &workspace, true).expect("create team");

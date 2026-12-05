@@ -1,6 +1,11 @@
 //! Tests for mod.rs (M8/T8.4).
 //! Compiled as a submodule via #[path], super::* resolves to the source module.
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 #[test]
@@ -171,7 +176,7 @@ fn test_registry_empty() {
 
 #[test]
 fn test_registry_load_empty_dir() {
-    let tmp = std::env::temp_dir().join("codemason_test_load_empty");
+    let tmp = target_temp::test_temp_root().join("codemason_test_load_empty");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).expect("create temp dir");
 
@@ -191,7 +196,7 @@ fn test_registry_load_empty_dir() {
 
 #[test]
 fn test_registry_load_project_skills() {
-    let tmp = std::env::temp_dir().join("codemason_test_load_project");
+    let tmp = target_temp::test_temp_root().join("codemason_test_load_project");
     let _ = std::fs::remove_dir_all(&tmp);
 
     let skills_dir = tmp.join(".codemason").join("skills");
@@ -227,7 +232,7 @@ fn test_registry_load_project_skills() {
 
 #[test]
 fn test_registry_load_skips_dirs_without_skill_md() {
-    let tmp = std::env::temp_dir().join("codemason_test_load_no_md");
+    let tmp = target_temp::test_temp_root().join("codemason_test_load_no_md");
     let _ = std::fs::remove_dir_all(&tmp);
 
     let skills_dir = tmp.join(".codemason").join("skills");
@@ -247,7 +252,7 @@ fn test_registry_load_skips_dirs_without_skill_md() {
 
 #[test]
 fn test_registry_load_skips_malformed_skills() {
-    let tmp = std::env::temp_dir().join("codemason_test_load_malformed");
+    let tmp = target_temp::test_temp_root().join("codemason_test_load_malformed");
     let _ = std::fs::remove_dir_all(&tmp);
 
     let skills_dir = tmp.join(".codemason").join("skills");
@@ -275,7 +280,7 @@ fn test_registry_load_skips_malformed_skills() {
 
 #[test]
 fn test_registry_load_monorepo_nested() {
-    let tmp = std::env::temp_dir().join("codemason_test_load_monorepo");
+    let tmp = target_temp::test_temp_root().join("codemason_test_load_monorepo");
     let _ = std::fs::remove_dir_all(&tmp);
 
     // Root-level skill
@@ -332,7 +337,7 @@ fn test_registry_load_monorepo_nested() {
 
 #[tokio::test]
 async fn test_registry_load_project_overrides_bundled() {
-    let tmp = std::env::temp_dir().join("codemason_test_load_override_bundled");
+    let tmp = target_temp::test_temp_root().join("codemason_test_load_override_bundled");
     let _ = std::fs::remove_dir_all(&tmp);
 
     // Create a project skill named "simplify" that overrides the bundled one
@@ -366,7 +371,7 @@ async fn test_registry_load_project_overrides_bundled() {
 
 #[tokio::test]
 async fn test_registry_load_with_extra_dirs() {
-    let tmp = std::env::temp_dir().join("codemason_test_load_extra_dirs");
+    let tmp = target_temp::test_temp_root().join("codemason_test_load_extra_dirs");
     let _ = std::fs::remove_dir_all(&tmp);
 
     let extra_dir = tmp.join("shared_skills");

@@ -28,7 +28,7 @@ fn open_vault(temp: &TempDir, run_tag: &str) -> SourceVault {
 
 #[test]
 fn vault_creates_directory_tree_and_database() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "glp1-20250101-120000");
 
     assert!(vault.run_dir().exists());
@@ -38,7 +38,7 @@ fn vault_creates_directory_tree_and_database() {
 
 #[test]
 fn vault_stores_source_and_writes_raw_file() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "run-a");
     let source = sample_source(
         "https://example.com/article",
@@ -62,7 +62,7 @@ fn vault_stores_source_and_writes_raw_file() {
 
 #[test]
 fn vault_deduplicates_by_url_within_run() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "run-b");
     let source = sample_source("https://example.com/dedup", "First", "original body");
 
@@ -81,7 +81,7 @@ fn vault_deduplicates_by_url_within_run() {
 
 #[test]
 fn vault_lists_newest_first() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "run-c");
 
     let one = sample_source("https://example.com/one", "One", "one body");
@@ -97,7 +97,7 @@ fn vault_lists_newest_first() {
 
 #[test]
 fn vault_searches_by_body_text() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "run-d");
 
     let relevant = sample_source(
@@ -120,7 +120,7 @@ fn vault_searches_by_body_text() {
 
 #[test]
 fn vault_search_handles_punctuation_without_errors() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "run-e");
     let source = sample_source(
         "https://example.com/punct",
@@ -137,7 +137,7 @@ fn vault_search_handles_punctuation_without_errors() {
 
 #[test]
 fn vault_find_by_url_exact_match() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "run-f");
     let source = sample_source("https://example.com/findme", "Find Me", "body");
     vault.store(&source).unwrap();
@@ -156,7 +156,7 @@ fn vault_find_by_url_exact_match() {
 
 #[test]
 fn vault_read_content_rejects_unknown_source() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "run-g");
 
     let err = vault
@@ -167,7 +167,7 @@ fn vault_read_content_rejects_unknown_source() {
 
 #[test]
 fn vault_rejects_invalid_run_tag() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let err = SourceVault::open_with_root(temp.path(), "../escape")
         .expect_err("expected invalid run tag");
     assert!(matches!(err, SourceVaultError::InvalidRunTag(_)));
@@ -175,7 +175,7 @@ fn vault_rejects_invalid_run_tag() {
 
 #[test]
 fn vault_content_path_uses_pdf_extension_for_pdf_media() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "run-h");
     let path: PathBuf = vault.content_path("abc-123", "pdf");
     assert_eq!(path.extension().and_then(|s| s.to_str()), Some("pdf"));
@@ -183,7 +183,7 @@ fn vault_content_path_uses_pdf_extension_for_pdf_media() {
 
 #[test]
 fn vault_content_path_defaults_to_markdown_for_page_media() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "run-i");
     let path: PathBuf = vault.content_path("abc-123", "page");
     assert_eq!(path.extension().and_then(|s| s.to_str()), Some("md"));
@@ -196,7 +196,7 @@ fn vault_content_path_defaults_to_markdown_for_page_media() {
 /// ran blocking SQLite + filesystem I/O directly on tokio workers.
 #[tokio::test]
 async fn concurrent_vault_calls_complete_from_async_tasks() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "run-func017");
 
     // Seed a handful of sources through the async store path.
@@ -226,7 +226,7 @@ async fn concurrent_vault_calls_complete_from_async_tasks() {
 /// pool and return the same data the synchronous API does.
 #[tokio::test]
 async fn async_wrappers_round_trip() {
-    let temp = TempDir::new().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "run-func017b");
 
     let source = sample_source(

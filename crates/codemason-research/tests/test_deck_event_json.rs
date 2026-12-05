@@ -35,7 +35,7 @@ const NEWER: &str = "# Deck Fixture\n\n## Executive Summary\n\nRetrieval reduces
 
 /// A manager over a temp root holding `edgedeck` with the two fixture reports.
 fn fixture() -> (TempDir, ResearchManager) {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = dir.path().join("research");
     write_report(&research_root, "edgedeck", "2025-01-10", OLDER);
     write_report(&research_root, "edgedeck", "2025-02-14", NEWER);
@@ -93,7 +93,7 @@ async fn test_deck_event_line_carries_the_written_decks_counts() {
 
 #[tokio::test]
 async fn test_deck_event_line_reports_the_no_change_case() {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = dir.path().join("research");
     let body = "# Stable Item\n\n## Executive Summary\n\nNothing changes here.\n\n## Findings\n\n### **Finding 1** - Unchanged headline\n\nUnchanged body.\n";
     write_report(&research_root, "stable", "2025-01-10", body);

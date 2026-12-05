@@ -62,7 +62,7 @@ fn wait_for_workers(workers: Vec<std::process::Child>, filter: &str) -> Result<(
 /// messages.
 #[test]
 fn parent_mailbox_concurrent_push() {
-    let dir = tempfile::tempdir().expect("create temp dir");
+    let dir = crate::test_temp_dir().expect("create temp dir");
     let mailbox_dir = dir.path().to_path_buf();
 
     let mut workers = Vec::with_capacity(MAILBOX_WORKERS);
@@ -245,7 +245,7 @@ async fn worker_task_claimer() {
 /// does prove the locking path itself does not panic or corrupt the JSON file.
 #[test]
 fn test_mailbox_threaded_push_does_not_corrupt() {
-    let dir = tempfile::tempdir().expect("create temp dir");
+    let dir = crate::test_temp_dir().expect("create temp dir");
     let mailbox = Mailbox::open(dir.path(), "tm-001").expect("open mailbox");
     let mailbox = std::sync::Arc::new(mailbox);
 
@@ -284,7 +284,7 @@ fn test_mailbox_threaded_push_does_not_corrupt() {
 /// under thread contention and never duplicates task IDs.
 #[tokio::test]
 async fn test_task_store_threaded_add_does_not_duplicate() {
-    let dir = tempfile::tempdir().expect("create temp dir");
+    let dir = crate::test_temp_dir().expect("create temp dir");
     let store = TaskStore::open(dir.path()).expect("open store");
     let store = std::sync::Arc::new(store);
 

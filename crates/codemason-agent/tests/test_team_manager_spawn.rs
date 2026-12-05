@@ -55,7 +55,7 @@ fn live_team_manager(
     lead_session: &str,
 ) -> (Arc<TeamManager>, TempDir, Arc<SessionProcessor>) {
     let bus = Arc::new(EventBus::new(256));
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
 
@@ -314,7 +314,7 @@ fn team_settings_defaults() {
 
 #[test]
 fn mailbox_push_read_peek_drain_and_mark() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
 
     // Empty mailbox reads are empty.
@@ -420,7 +420,7 @@ fn mailbox_message_validation_and_sender_session() {
     );
 
     // A forged lead message is refused at the push boundary.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let mbox = Mailbox::open(tmp.path(), "tm-001").expect("open");
     assert!(
         mbox.push(MailboxMessage::new(
@@ -440,7 +440,7 @@ fn mailbox_message_validation_and_sender_session() {
 
 #[test]
 fn mailbox_rejects_oversized_message() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let mbox = Mailbox::open(tmp.path(), "tm-001").expect("open");
     let oversized = "x".repeat(MAX_MESSAGE_BYTES + 1);
     let err = mbox
@@ -494,7 +494,7 @@ async fn team_spawn_tool_refuses_without_manager() {
     let bus = Arc::new(EventBus::new(64));
     // The caller must be the lead of an existing team before the missing
     // manager is reported.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     std::fs::create_dir_all(tmp.path().join(".codemason")).expect("create .codemason");
     TeamStore::create("t", "no-manager", tmp.path(), true).expect("create team");
     let ctx = ToolContext {

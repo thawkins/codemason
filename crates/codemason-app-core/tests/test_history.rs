@@ -4,8 +4,6 @@
 //! non-blocking `flush_history_if_due` debounce mechanism introduced in
 //! Milestone 2 of the TUI compliance plan.
 
-use tempfile::TempDir;
-
 #[path = "support/mod.rs"]
 mod support;
 
@@ -33,7 +31,7 @@ fn test_set_history_file_stores_path() {
 
 #[test]
 fn test_save_history_writes_entries() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
 
     let mut app = support::make_app();
@@ -48,7 +46,7 @@ fn test_save_history_writes_entries() {
 
 #[test]
 fn test_save_history_creates_parent_directories() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let nested = dir.path().join("a").join("b").join("c").join("history.txt");
 
     let mut app = support::make_app();
@@ -70,7 +68,7 @@ fn test_save_history_no_path_is_noop() {
 
 #[test]
 fn test_save_history_empty_entries() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
 
     let mut app = support::make_app();
@@ -85,7 +83,7 @@ fn test_save_history_empty_entries() {
 
 #[test]
 fn test_save_history_overwrites_previous() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
 
     let mut app = support::make_app();
@@ -113,7 +111,7 @@ fn test_save_history_permission_denied() {
     }
     use std::os::unix::fs::PermissionsExt;
 
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let readonly_dir = dir.path().join("readonly");
     std::fs::create_dir(&readonly_dir).unwrap();
     std::fs::set_permissions(&readonly_dir, std::fs::Permissions::from_mode(0o444)).unwrap();
@@ -137,7 +135,7 @@ fn test_save_history_permission_denied() {
 
 #[test]
 fn test_load_history_reads_entries() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
     std::fs::write(&file, "alpha\nbeta\ngamma").unwrap();
 
@@ -151,7 +149,7 @@ fn test_load_history_reads_entries() {
 
 #[test]
 fn test_load_history_filters_empty_lines() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
     std::fs::write(&file, "one\n\n\ntwo\n\nthree\n").unwrap();
 
@@ -165,7 +163,7 @@ fn test_load_history_filters_empty_lines() {
 
 #[test]
 fn test_load_history_trims_to_100() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
 
     let entries: Vec<String> = (0..150).map(|i| format!("entry_{i}")).collect();
@@ -184,7 +182,7 @@ fn test_load_history_trims_to_100() {
 
 #[test]
 fn test_load_history_missing_file_is_ok() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("nonexistent.txt");
 
     let mut app = support::make_app();
@@ -204,7 +202,7 @@ fn test_load_history_no_path_is_noop() {
 
 #[test]
 fn test_load_history_clears_previous_entries() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
     std::fs::write(&file, "fresh").unwrap();
 
@@ -230,7 +228,7 @@ fn test_load_history_permission_denied() {
     }
     use std::os::unix::fs::PermissionsExt;
 
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
     std::fs::write(&file, "secret").unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
@@ -251,7 +249,7 @@ fn test_load_history_permission_denied() {
 
 #[test]
 fn test_history_round_trip() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
 
     let mut app = support::make_app();
@@ -287,7 +285,7 @@ fn test_dirty_flag_starts_false() {
 
 #[test]
 fn test_flush_history_if_due_noop_when_clean() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
 
     let mut app = support::make_app();
@@ -302,7 +300,7 @@ fn test_flush_history_if_due_noop_when_clean() {
 
 #[tokio::test]
 async fn test_flush_history_if_due_saves_after_deadline() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
 
     let mut app = support::make_app();
@@ -332,7 +330,7 @@ async fn test_flush_history_if_due_saves_after_deadline() {
 
 #[tokio::test]
 async fn test_flush_history_if_due_skips_before_deadline() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
 
     let mut app = support::make_app();
@@ -381,7 +379,7 @@ async fn test_flush_history_if_due_no_path_set() {
 
 #[test]
 fn test_history_round_trip_unicode() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file = dir.path().join("history.txt");
 
     let mut app = support::make_app();

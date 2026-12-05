@@ -22,7 +22,7 @@ use codemason_tools_extended::archdoc::{
 
 /// Build a fresh fixture directory under the system temp dir, unique per test.
 fn fixture_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("govdoc-t007-{}-{}", name, std::process::id()));
+    let dir = crate::test_temp_root().join(format!("govdoc-t007-{}-{}", name, std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("fixture dir should be created");
     dir

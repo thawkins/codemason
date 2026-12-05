@@ -93,7 +93,7 @@ async fn core_adapter_converts_session_input_events_during_bash() {
     // subscribed. Publishing session-bus events in that window drives the
     // `convert_core_event` arms (UserInput / QuestionAnswered) plus its
     // session-id filter and `_ => None` fallthrough.
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let bash = registry.get("Bash").expect("Bash tool registered");
     let ctx = ctx_in(dir.path());
@@ -147,7 +147,7 @@ async fn core_adapter_converts_session_input_events_during_bash() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn core_adapter_forwards_shell_cwd_changed_from_bash() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let bash = registry.get("Bash").expect("Bash tool registered");
     let ctx = ctx_in(dir.path());
@@ -187,7 +187,7 @@ async fn core_adapter_forwards_shell_cwd_changed_from_bash() {
 async fn core_adapter_forwards_reasoning_delta_from_think() {
     // `think` publishes `Event::ReasoningDelta` on the tool bus from inside its
     // synchronous `execute`; the forwarder converts it to the session bus.
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let think = registry.get("think").expect("think tool registered");
     let ctx = ctx_in(dir.path());
@@ -213,7 +213,7 @@ async fn core_adapter_forwards_reasoning_delta_from_think() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn core_adapter_forwards_task_completed_from_agent_complete() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let done = registry
         .get("agent_complete")
@@ -253,7 +253,7 @@ fn storage_ctx(dir: &std::path::Path) -> ToolContext {
 
 #[tokio::test]
 async fn extended_task_create_then_get_roundtrips_through_storage_adapter() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = storage_ctx(dir.path());
 
@@ -298,7 +298,7 @@ async fn extended_task_create_then_get_roundtrips_through_storage_adapter() {
 
 #[tokio::test]
 async fn extended_task_update_mutates_through_storage_adapter() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = storage_ctx(dir.path());
 
@@ -329,7 +329,7 @@ async fn extended_task_update_mutates_through_storage_adapter() {
 
 #[tokio::test]
 async fn extended_task_create_rejects_unknown_blocked_by() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = storage_ctx(dir.path());
 
@@ -356,7 +356,7 @@ async fn extended_task_create_rejects_unknown_blocked_by() {
 
 #[tokio::test]
 async fn extended_task_update_rejects_blocked_status() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = storage_ctx(dir.path());
 
@@ -382,7 +382,7 @@ async fn extended_task_update_rejects_blocked_status() {
 
 #[tokio::test]
 async fn extended_task_tools_error_cleanly_without_storage() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = ctx_in(dir.path());
 
@@ -411,7 +411,7 @@ async fn extended_adapter_converts_session_input_events_during_pdf_write() {
     // `pdf_write` renders on a blocking thread, so the main task yields while
     // the extended adapter's forwarders are subscribed; session-bus events
     // published in that window drive `convert_core_event_to_extended`.
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let pdf_write = registry.get("pdf_write").expect("pdf_write registered");
     let ctx = ctx_in(dir.path());
@@ -460,7 +460,7 @@ async fn extended_adapter_converts_session_input_events_during_pdf_write() {
 
 #[tokio::test]
 async fn vcs_adapter_reads_credentials_from_storage() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let mut ctx = ctx_in(dir.path());
 
@@ -493,7 +493,7 @@ async fn vcs_adapter_reads_credentials_from_storage() {
 
 #[tokio::test]
 async fn vcs_adapter_errors_without_storage() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = ctx_in(dir.path());
 

@@ -164,7 +164,7 @@ fn test_legacy_spec_legacy_validate_function_works() {
 
 #[tokio::test]
 async fn test_legacy_spec_discover() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     create_legacy_spec(root, "legacy-discover").await;
 
@@ -177,7 +177,7 @@ async fn test_legacy_spec_discover() {
 
 #[tokio::test]
 async fn test_legacy_spec_list() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     create_legacy_spec(root, "legacy-list").await;
 
@@ -192,7 +192,7 @@ async fn test_legacy_spec_list() {
 
 #[tokio::test]
 async fn test_legacy_spec_read() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     create_legacy_spec(root, "legacy-read").await;
 
@@ -210,7 +210,7 @@ async fn test_legacy_spec_read() {
 
 #[tokio::test]
 async fn test_legacy_spec_search() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     create_legacy_spec(root, "legacy-search").await;
 
@@ -226,7 +226,7 @@ async fn test_legacy_spec_search() {
 async fn test_legacy_spec_transition_to_in_progress_not_blocked() {
     // A legacy spec without Phase -1 gates should be able to transition
     // to InProgress when the phase_minus_one_gates flag is disabled.
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     create_legacy_spec(root, "legacy-transition").await;
 
@@ -259,7 +259,7 @@ async fn test_legacy_spec_transition_to_in_progress_not_blocked() {
 async fn test_legacy_spec_transition_to_approved_not_blocked() {
     // A legacy spec without clarification markers should be able to
     // transition to Approved even with clarification_markers enabled.
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     create_legacy_spec(root, "legacy-approve").await;
 

@@ -31,7 +31,7 @@ fn seeded_storage() -> (Arc<Storage>, String) {
 #[tokio::test]
 async fn export_then_import_round_trips_messages() {
     let (storage, session_id) = seeded_storage();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let archive_path = dir.path().join("session.tar.gz");
 
     let written = export_session_archive(
@@ -69,7 +69,7 @@ async fn export_then_import_round_trips_messages() {
 #[tokio::test]
 async fn export_config_flags_omit_optional_files() {
     let (storage, session_id) = seeded_storage();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let archive_path = dir.path().join("minimal.tar.gz");
 
     let config = ArchiveConfig {
@@ -99,7 +99,7 @@ async fn export_config_flags_omit_optional_files() {
 #[test]
 fn export_unknown_session_errors() {
     let (storage, _session_id) = seeded_storage();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let archive_path = dir.path().join("missing.tar.gz");
 
     let err = export_session_archive(
@@ -116,7 +116,7 @@ fn export_unknown_session_errors() {
 #[tokio::test]
 async fn import_rejects_a_truncated_archive() {
     let (storage, session_id) = seeded_storage();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let archive_path = dir.path().join("bad.tar.gz");
     export_session_archive(
         &storage,
@@ -148,7 +148,7 @@ async fn import_rejects_a_truncated_archive() {
 #[tokio::test]
 async fn import_missing_archive_file_errors() {
     let (storage, _session_id) = seeded_storage();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let missing = dir.path().join("nope.tar.gz");
     let err = import_session_archive(&storage, None, &missing, &ImportConfig::default())
         .await

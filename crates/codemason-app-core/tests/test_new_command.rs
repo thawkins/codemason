@@ -77,7 +77,7 @@ where
     T: Send,
 {
     let _lock = cwd_lock();
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let prev = std::env::current_dir().expect("cwd");
     std::env::set_current_dir(temp.path()).expect("set cwd");
     let _guard = CwdGuard { prev };

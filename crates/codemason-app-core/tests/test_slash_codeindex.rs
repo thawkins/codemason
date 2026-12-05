@@ -26,7 +26,7 @@ fn app() -> App {
 /// Attach a fresh in-memory code index (empty: no symbols, no graph) to the
 /// app, mirroring how `/codeindex on` attaches a live index.
 fn attach_empty_index(app: &mut App) -> Arc<CodeIndex> {
-    let dir = tempfile::TempDir::new().expect("temp dir");
+    let dir = crate::test_temp_dir().expect("temp dir");
     let config = CodeIndexConfig {
         enabled: true,
         project_root: dir.path().to_path_buf(),

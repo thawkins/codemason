@@ -18,7 +18,7 @@ impl Drop for CwdGuard {
 
 fn enter_temp_project_dir() -> (tempfile::TempDir, CwdGuard) {
     let original = std::env::current_dir().expect("cwd");
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     std::env::set_current_dir(temp.path()).expect("set cwd");
     std::fs::create_dir_all(temp.path().join(".codemason")).expect("create .codemason");
     (temp, CwdGuard(original))

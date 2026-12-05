@@ -675,7 +675,7 @@ fn write_spec(root: &std::path::Path, status: &str, plan: &str) -> std::path::Pa
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn advance_spec_impl_auto_completes_and_dispatches_the_next_task() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let specs_root = write_spec(temp.path(), "in_progress", PLAN_MD);
     let runner = codemason_specs::SpecImplRunner::new(
         "sample",
@@ -722,7 +722,7 @@ async fn advance_spec_impl_auto_completes_and_dispatches_the_next_task() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn advance_spec_impl_finishes_the_run_and_transitions_the_spec() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let specs_root = write_spec(temp.path(), "in_progress", PLAN_MD);
     let runner = codemason_specs::SpecImplRunner::new(
         "sample",
@@ -758,7 +758,7 @@ async fn advance_spec_impl_finishes_the_run_and_transitions_the_spec() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn advance_spec_impl_reports_a_failed_implemented_write() {
     use std::os::unix::fs::PermissionsExt;
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let specs_root = write_spec(temp.path(), "in_progress", PLAN_MD);
     let runner = codemason_specs::SpecImplRunner::new(
         "sample",
@@ -817,7 +817,7 @@ async fn advance_spec_impl_reports_a_failed_implemented_write() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn advance_spec_impl_with_an_invalid_spec_id_stops_the_run() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let specs_root = write_spec(temp.path(), "in_progress", PLAN_MD);
     let runner = codemason_specs::SpecImplRunner::new(
         "sample",
@@ -850,7 +850,7 @@ async fn advance_spec_impl_with_an_invalid_spec_id_stops_the_run() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn advance_spec_impl_with_a_blocked_task_stops_the_run() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let specs_root = write_spec(temp.path(), "in_progress", PLAN_MD_BLOCKED);
     let runner = codemason_specs::SpecImplRunner::new(
         "sample",

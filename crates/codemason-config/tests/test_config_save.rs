@@ -60,7 +60,7 @@ fn parse_backup_name(name: &str) -> Option<BackupComponents> {
 #[serial_test::serial]
 fn test_backup_creates_saves_directory_and_timestamped_file() {
     // FR-003: backup lands in `saves/` with a `codemason.json.<date>.<time>` name.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
 
     write_global_config(dir, r#"{"defaultAgent":"coder"}"#);
@@ -103,7 +103,7 @@ fn test_backup_creates_saves_directory_and_timestamped_file() {
 #[serial_test::serial]
 fn test_backup_preserves_content_byte_for_byte() {
     // FR-003: the backup is a faithful copy of the source.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     let original = r#"{"defaultAgent":"coder","yolo":true}"#;
     write_global_config(dir, original);
@@ -117,7 +117,7 @@ fn test_backup_preserves_content_byte_for_byte() {
 #[serial_test::serial]
 fn test_backup_does_not_overwrite_existing_backups() {
     // FR-011: two saves produce two distinct files.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     write_global_config(dir, r#"{"defaultAgent":"coder"}"#);
 
@@ -161,7 +161,7 @@ fn test_backup_does_not_overwrite_existing_backups() {
 #[serial_test::serial]
 fn test_backup_errors_when_no_global_config_exists() {
     // FR-003: backing up a non-existent config is an error, not an empty file.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     // No codemason.json written.
     let result = Config::backup_global_config(Some(dir));
@@ -196,7 +196,7 @@ fn test_global_config_path_helpers_resolve_consistently() {
 fn test_backup_name_strictly_matches_pattern() {
     // FR-003: the backup name must be exactly codemason.json.YYYY-MM-DD.HH-MM-SS
     // with every component a zero-padded integer.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     write_global_config(dir, r#"{"defaultAgent":"coder"}"#);
 
@@ -226,7 +226,7 @@ fn test_backup_name_strictly_matches_pattern() {
 fn test_backup_name_uses_hyphens_in_time_not_colons() {
     // FR-003: the time portion uses hyphens (HH-MM-SS) so the file name is
     // legal on Windows NTFS where colons are forbidden in file names.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     write_global_config(dir, r#"{"defaultAgent":"coder"}"#);
 
@@ -264,7 +264,7 @@ fn test_backup_name_uses_hyphens_in_time_not_colons() {
 #[serial_test::serial]
 fn test_backup_creates_saves_dir_when_absent() {
     // FR-003: the `saves/` subdirectory is created when it does not exist.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     write_global_config(dir, r#"{"defaultAgent":"coder"}"#);
 
@@ -292,7 +292,7 @@ fn test_backup_creates_saves_dir_when_absent() {
 fn test_backup_reuses_existing_saves_dir_without_clearing() {
     // FR-003: when `saves/` already exists with prior content, a new backup is
     // added alongside the existing files - the directory is never wiped.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     write_global_config(dir, r#"{"defaultAgent":"coder"}"#);
 
@@ -324,7 +324,7 @@ fn test_backup_reuses_existing_saves_dir_without_clearing() {
 fn test_backup_always_lands_in_saves_subfolder() {
     // FR-003: the backup never lands directly in the config dir - it is always
     // nested inside `saves/`, even on the very first save.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     write_global_config(dir, r#"{"defaultAgent":"coder"}"#);
 
@@ -360,7 +360,7 @@ fn test_backup_always_lands_in_saves_subfolder() {
 fn test_restore_global_config_rejects_missing_backup() {
     // FR-012 / restore: restoring a non-existent backup is an error, never a
     // silent write.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     fs::write(dir.join("codemason.json"), r#"{"defaultAgent":"coder"}"#).expect("write");
 
@@ -380,7 +380,7 @@ fn test_restore_global_config_rejects_missing_backup() {
 #[serial_test::serial]
 fn test_restore_global_config_rejects_invalid_json_backup() {
     // FR-012 / restore: refuse to restore a backup that is not valid JSON.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     fs::write(dir.join("codemason.json"), r#"{"defaultAgent":"coder"}"#).expect("write");
     let saves = dir.join("saves");
@@ -404,7 +404,7 @@ fn test_restore_global_config_rejects_invalid_json_backup() {
 #[serial_test::serial]
 fn test_restore_global_config_by_bare_file_name() {
     // restore should accept a bare backup file name and resolve it under saves/.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     fs::write(dir.join("codemason.json"), r#"{"defaultAgent":"coder"}"#).expect("write");
     let backup = Config::backup_global_config(Some(dir)).expect("backup");
@@ -431,7 +431,7 @@ fn test_restore_global_config_by_bare_file_name() {
 fn test_restore_global_config_does_not_overwrite_non_global_target() {
     // FR-012: even if an absolute path is passed, the destination is always the
     // global codemason.json inside the supplied config directory.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     fs::write(dir.join("codemason.json"), r#"{"defaultAgent":"coder"}"#).expect("write");
     let backup = Config::backup_global_config(Some(dir)).expect("backup");
@@ -450,7 +450,7 @@ fn test_backup_restore_round_trip_preserves_config() {
     // T-010: a complete save -> list -> restore lifecycle. Back up an original
     // config, overwrite the global file, then restore the backup and verify the
     // original content is back.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     let original = r#"{"defaultAgent":"coder","memory":{"enabled":true}}"#;
     fs::write(dir.join("codemason.json"), original).expect("write original");

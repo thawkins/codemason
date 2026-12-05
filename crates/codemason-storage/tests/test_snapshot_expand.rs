@@ -20,7 +20,7 @@ fn write_files(dir: &std::path::Path, files: &[(&str, &str)]) -> Vec<PathBuf> {
 
 #[test]
 fn to_full_moves_added_and_applies_diff() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let base_files = write_files(dir.path(), &[("a.txt", "one\ntwo\n")]);
     let base = take_snapshot("s1", "m1", &base_files).expect("snapshot");
 
@@ -49,7 +49,7 @@ fn to_full_moves_added_and_applies_diff() {
 
 #[test]
 fn to_full_removes_deleted_files() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let base_files = write_files(dir.path(), &[("a.txt", "a"), ("b.txt", "b")]);
     let base = take_snapshot("s1", "m1", &base_files).expect("snapshot");
 
@@ -67,7 +67,7 @@ fn to_full_removes_deleted_files() {
 
 #[test]
 fn to_full_round_trips_through_restore() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let base_files = write_files(dir.path(), &[("keep.txt", "kept\n")]);
     let base = take_snapshot("s1", "m1", &base_files).expect("snapshot");
 

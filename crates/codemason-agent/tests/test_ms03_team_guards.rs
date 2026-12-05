@@ -22,7 +22,7 @@ fn temp_team_dir(name: &str) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!(
+    let dir = crate::test_temp_root().join(format!(
         "codemason-ms03-{name}-{}-{nanos}",
         std::process::id()
     ));

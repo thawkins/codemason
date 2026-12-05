@@ -162,7 +162,7 @@ async fn test_process_message_forwards_agent_thinking_to_chat_request() {
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     };
-    let working_dir = tempfile::tempdir().expect("tempdir");
+    let working_dir = crate::test_temp_dir().expect("tempdir");
     let session = session_manager
         .create_session(working_dir.path().to_path_buf())
         .expect("session should be created");

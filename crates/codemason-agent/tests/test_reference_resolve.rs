@@ -19,7 +19,7 @@ fn write(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
 
 #[tokio::test]
 async fn resolve_file_numbers_lines() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = write(dir.path(), "src/a.rs", "line one\nline two\n");
     let parsed = parse_refs(&format!("@{}", path.display()));
     assert_eq!(parsed.len(), 1);
@@ -34,7 +34,7 @@ async fn resolve_file_numbers_lines() {
 
 #[tokio::test]
 async fn resolve_missing_file_errors() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let missing = dir.path().join("nope.txt");
     let parsed = parse_refs(&format!("@{}", missing.display()));
     let err = resolve_ref(&parsed[0], dir.path())
@@ -45,7 +45,7 @@ async fn resolve_missing_file_errors() {
 
 #[tokio::test]
 async fn resolve_directory_lists_recursively() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     write(dir.path(), "tree/one.txt", "a");
     write(dir.path(), "tree/sub/two.txt", "b");
 
@@ -62,7 +62,7 @@ async fn resolve_directory_lists_recursively() {
 
 #[tokio::test]
 async fn resolve_directory_without_slash_is_a_file_error() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     std::fs::create_dir_all(dir.path().join("somedir")).expect("mkdir");
     // No trailing slash means File(path) classification, whose read fails on a dir.
     let parsed = parse_refs(&format!("@{}/somedir", dir.path().display()));
@@ -74,7 +74,7 @@ async fn resolve_directory_without_slash_is_a_file_error() {
 
 #[tokio::test]
 async fn resolve_fuzzy_matches_project_file() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     write(dir.path(), "src/unique_widget.rs", "content\n");
 
     // A bare name (no slash/dot) is fuzzy-classified.
@@ -90,7 +90,7 @@ async fn resolve_fuzzy_matches_project_file() {
 
 #[tokio::test]
 async fn truncate_content_marks_oversized_files() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     // > 50 KiB of text.
     let big = "x".repeat(60 * 1024);
     let path = write(dir.path(), "big.txt", &big);
@@ -106,7 +106,7 @@ async fn truncate_content_marks_oversized_files() {
 
 #[tokio::test]
 async fn resolve_all_refs_with_no_references_is_a_passthrough() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let (out, refs) = resolve_all_refs("no references here", dir.path())
         .await
         .expect("resolve_all");
@@ -116,7 +116,7 @@ async fn resolve_all_refs_with_no_references_is_a_passthrough() {
 
 #[tokio::test]
 async fn resolve_all_refs_appends_a_referenced_files_block() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = write(dir.path(), "note.md", "hello world\n");
     let input = format!("see @{} for details", path.display());
 
@@ -131,7 +131,7 @@ async fn resolve_all_refs_appends_a_referenced_files_block() {
 
 #[tokio::test]
 async fn resolve_all_refs_collects_errors_without_failing_when_one_succeeds() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let good = write(dir.path(), "good.txt", "ok\n");
     let missing = dir.path().join("missing.txt");
     let input = format!("@{}\n@{}", good.display(), missing.display());
@@ -148,7 +148,7 @@ async fn resolve_all_refs_collects_errors_without_failing_when_one_succeeds() {
 
 #[tokio::test]
 async fn resolve_all_refs_fails_when_all_references_error() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let a = dir.path().join("a.txt");
     let b = dir.path().join("b.txt");
     let input = format!("@{}\n@{}", a.display(), b.display());

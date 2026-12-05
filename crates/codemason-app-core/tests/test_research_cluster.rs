@@ -40,7 +40,7 @@ fn cwd_lock() -> MutexGuard<'static, ()> {
 fn enter_with_cwd() -> CwdGuard {
     let lock = cwd_lock();
     let prev = std::env::current_dir().expect("current dir");
-    let temp = tempfile::TempDir::new().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     std::env::set_current_dir(temp.path()).expect("set_current_dir");
     CwdGuard {
         prev,

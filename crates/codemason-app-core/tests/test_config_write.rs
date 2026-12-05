@@ -5,7 +5,6 @@
 
 use codemason_app_core::app::atomic_config_update;
 use std::path::PathBuf;
-use tempfile::TempDir;
 
 // =========================================================================
 // Basic correctness
@@ -13,7 +12,7 @@ use tempfile::TempDir;
 
 #[test]
 fn test_atomic_update_creates_new_file() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let config = dir.path().join("codemason.json");
 
     atomic_config_update(&config, |json| {
@@ -33,7 +32,7 @@ fn test_atomic_update_creates_new_file() {
 
 #[test]
 fn test_atomic_update_merges_existing() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let config = dir.path().join("codemason.json");
 
     // Write initial config.
@@ -65,7 +64,7 @@ fn test_atomic_update_merges_existing() {
 
 #[test]
 fn test_atomic_update_updater_error_leaves_file_unchanged() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let config = dir.path().join("codemason.json");
 
     std::fs::write(&config, r#"{"key":"original"}"#).unwrap();
@@ -80,7 +79,7 @@ fn test_atomic_update_updater_error_leaves_file_unchanged() {
 
 #[test]
 fn test_atomic_update_no_tmp_file_left() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let config = dir.path().join("codemason.json");
 
     atomic_config_update(&config, |json| {
@@ -105,7 +104,7 @@ fn test_atomic_update_no_tmp_file_left() {
 
 #[test]
 fn test_atomic_update_pretty_printed() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let config = dir.path().join("codemason.json");
 
     atomic_config_update(&config, |json| {
@@ -124,7 +123,7 @@ fn test_atomic_update_pretty_printed() {
 
 #[test]
 fn test_concurrent_writers_no_corruption() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let config = dir.path().join("codemason.json");
 
     // Seed an empty JSON object.
@@ -169,7 +168,7 @@ fn test_concurrent_writers_no_corruption() {
 
 #[test]
 fn test_concurrent_writers_different_sections() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let config = dir.path().join("codemason.json");
     std::fs::write(&config, "{}").unwrap();
 
@@ -222,7 +221,7 @@ fn test_concurrent_writers_different_sections() {
 
 #[test]
 fn test_atomic_update_empty_file() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let config = dir.path().join("codemason.json");
 
     // Create an empty file (0 bytes).
@@ -241,7 +240,7 @@ fn test_atomic_update_empty_file() {
 
 #[test]
 fn test_atomic_update_invalid_json_returns_error() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let config = dir.path().join("codemason.json");
 
     // Write invalid JSON.
@@ -262,7 +261,7 @@ fn test_atomic_update_permission_denied() {
     }
     use std::os::unix::fs::PermissionsExt;
 
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let readonly = dir.path().join("readonly");
     std::fs::create_dir(&readonly).unwrap();
 
@@ -283,7 +282,7 @@ fn test_atomic_update_permission_denied() {
 
 #[test]
 fn test_atomic_update_multiple_sequential() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let config = dir.path().join("codemason.json");
 
     for i in 0..20 {

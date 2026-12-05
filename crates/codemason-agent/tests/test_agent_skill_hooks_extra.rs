@@ -237,7 +237,7 @@ fn resolve_default_model_scans_registry_and_empty_registry_is_none() {
 
 #[test]
 fn resolve_agent_with_customs_falls_through_to_builtin() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let config = codemason_agent::Config::default();
     // No custom agents on disk -> builtin is returned.
     let agent = resolve_agent_with_customs("general", &config, tmp.path()).expect("builtin");
@@ -246,7 +246,7 @@ fn resolve_agent_with_customs_falls_through_to_builtin() {
 
 #[test]
 fn resolve_agent_with_customs_finds_project_local_agent() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     write_project_agent(
         tmp.path(),
         "my-agent.json",
@@ -266,7 +266,7 @@ fn resolve_agent_with_customs_finds_project_local_agent() {
 
 #[test]
 fn resolve_agent_with_customs_and_model_assigns_registry_model() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let config = codemason_agent::Config::default();
     let registry = stub_registry();
     let agent = resolve_agent_with_customs_and_model("general", &config, tmp.path(), &registry)
@@ -279,7 +279,7 @@ fn resolve_agent_with_customs_and_model_assigns_registry_model() {
 
 #[test]
 fn load_all_agents_includes_builtins_without_diagnostics() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let (agents, warnings) = load_all_agents(tmp.path());
     assert!(
         agents.iter().any(|a| a.name == "general"),
@@ -293,7 +293,7 @@ fn load_all_agents_includes_builtins_without_diagnostics() {
 
 #[test]
 fn load_all_agents_renames_custom_agent_that_collides_with_builtin() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     write_project_agent(
         tmp.path(),
         "general.json",
@@ -336,7 +336,7 @@ fn default_thinking_config_for_levels_is_always_off() {
 
 #[test]
 fn find_project_agents_dir_walks_up_to_nearest_codemason_dir() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let nested = tmp.path().join("a").join("b");
     std::fs::create_dir_all(&nested).expect("nested dirs");
     let agents_dir = tmp.path().join(".codemason").join("agents");
@@ -346,13 +346,13 @@ fn find_project_agents_dir_walks_up_to_nearest_codemason_dir() {
     assert_eq!(found, agents_dir);
 
     // A directory tree with no `.codemason/` yields None.
-    let bare = tempfile::TempDir::new().expect("tempdir");
+    let bare = crate::test_temp_dir().expect("tempdir");
     assert!(find_project_agents_dir(bare.path()).is_none());
 }
 
 #[test]
 fn load_custom_agents_parses_json_record_and_markdown_profile() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     write_project_agent(
         tmp.path(),
         "json-agent.json",
@@ -388,7 +388,7 @@ fn load_custom_agents_parses_json_record_and_markdown_profile() {
 
 #[test]
 fn load_custom_agents_accepts_yaml_frontmatter_profile() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     write_project_agent(
         tmp.path(),
         "yaml-agent.md",
@@ -404,7 +404,7 @@ fn load_custom_agents_accepts_yaml_frontmatter_profile() {
 
 #[test]
 fn load_custom_agents_reports_malformed_files_as_diagnostics() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     write_project_agent(tmp.path(), "broken.json", "{ not valid json");
     write_project_agent(
         tmp.path(),
@@ -527,7 +527,7 @@ fn record_to_agent_info_rejects_oversized_prompt() {
 
 #[test]
 fn skill_registry_loads_pack_and_exposes_counts() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     write_skill_pack(
         &tmp.path().join(".agents").join("skills"),
         "tiny",
@@ -580,7 +580,7 @@ fn skill_register_prefers_higher_scope_on_name_clash() {
 
 #[tokio::test]
 async fn skill_body_or_load_reads_from_disk_then_errors_without_source() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let pack = tmp.path().join(".agents").join("skills").join("disk");
     std::fs::create_dir_all(&pack).expect("pack dir");
     let skill_md = pack.join("SKILL.md");
@@ -605,7 +605,7 @@ async fn skill_body_or_load_reads_from_disk_then_errors_without_source() {
 
 #[tokio::test]
 async fn skill_invoke_substitutes_arguments_end_to_end() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let pack = tmp.path().join(".agents").join("skills").join("greet");
     std::fs::create_dir_all(&pack).expect("pack dir");
     std::fs::write(
@@ -880,7 +880,7 @@ fn plugin_hook_configs_and_merge_drop_pre_tool_use() {
 
 #[tokio::test]
 async fn fire_hooks_and_turn_helpers_are_fire_and_forget() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     // A marker file lets the async hook prove it actually ran.
     let marker = tmp.path().join("turn-start.marker");
 
@@ -919,7 +919,7 @@ async fn fire_hooks_and_turn_helpers_are_fire_and_forget() {
 
 #[tokio::test]
 async fn run_stop_hooks_collects_top_level_block_reason() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let script = dir.path().join("block.sh");
     std::fs::write(
         &script,
@@ -936,7 +936,7 @@ async fn run_stop_hooks_collects_top_level_block_reason() {
 
 #[tokio::test]
 async fn run_stop_hooks_uses_stderr_when_blocking_without_reason() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let script = dir.path().join("block-stderr.sh");
     std::fs::write(
         &script,
@@ -953,7 +953,7 @@ async fn run_stop_hooks_uses_stderr_when_blocking_without_reason() {
 
 #[tokio::test]
 async fn run_stop_hooks_ignores_non_session_end_and_quiet_hooks() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let configs = vec![
         hook(
             HookTrigger::OnTurnStart,

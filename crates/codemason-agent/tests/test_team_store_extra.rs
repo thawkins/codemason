@@ -25,6 +25,8 @@ fn slugify_team_name_normalises_arbitrary_input() {
 
 #[test]
 fn find_project_teams_dir_walks_up_to_the_codemason_root() {
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path().join("project");
     let nested = root.join("a").join("b").join("c");
@@ -42,7 +44,7 @@ fn find_project_teams_dir_walks_up_to_the_codemason_root() {
 
 #[test]
 fn list_teams_includes_project_teams_sorted() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join(".codemason")).expect(".codemason");
 
@@ -68,7 +70,7 @@ fn list_teams_includes_project_teams_sorted() {
 
 #[test]
 fn list_teams_checked_reports_an_unreadable_project_root() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     // A *file* where the teams directory belongs: `read_dir` fails with
     // `NotADirectory` rather than the absent-root `NotFound`, so the failure is
@@ -96,7 +98,7 @@ fn list_teams_checked_reports_an_unreadable_project_root() {
 #[test]
 fn list_teams_checked_treats_a_missing_root_as_empty() {
     // No `.codemason/` at all: neither root exists, which is not a failure.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("bare");
     std::fs::create_dir_all(&workspace).expect("workspace");
 
@@ -106,7 +108,7 @@ fn list_teams_checked_treats_a_missing_root_as_empty() {
 
 #[test]
 fn load_and_save_round_trip_and_missing_dir_errors() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join(".codemason")).expect(".codemason");
 
@@ -130,7 +132,7 @@ fn load_and_save_round_trip_and_missing_dir_errors() {
 
 #[test]
 fn load_by_name_resolves_a_project_team() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join(".codemason")).expect(".codemason");
     TeamStore::create("named-team", "lead", &workspace, true).expect("create");
@@ -146,7 +148,7 @@ fn load_by_name_resolves_a_project_team() {
 
 #[test]
 fn initialize_existing_without_config_recovers_a_partially_created_team() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     let teams_dir = workspace.join(".codemason").join("teams");
     std::fs::create_dir_all(teams_dir.join("partial-team")).expect("partial dir");
@@ -165,7 +167,7 @@ fn initialize_existing_without_config_recovers_a_partially_created_team() {
 
 #[test]
 fn next_agent_id_increments_from_existing_members() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join(".codemason")).expect(".codemason");
     let mut store = TeamStore::create("id-team", "lead", &workspace, true).expect("create");
@@ -189,7 +191,7 @@ fn global_teams_dir_is_under_the_config_home() {
 
 #[tokio::test]
 async fn blocking_store_wrappers_round_trip() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join(".codemason")).expect(".codemason");
     let store = TeamStore::create("blocking-team", "lead", &workspace, true).expect("create");
@@ -210,7 +212,7 @@ async fn blocking_store_wrappers_round_trip() {
 fn find_project_teams_dir_stops_below_the_home_folder() {
     // `~/.codemason` is the legacy global dir, never a project marker.
     let _env = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let home = tmp.path().join("home");
     let project = home.join("project").join("src");
     std::fs::create_dir_all(&project).expect("project");

@@ -95,7 +95,7 @@ fn body() -> String {
 /// from storage and config. Constructing these engines makes no network call.
 #[tokio::test]
 async fn provider_model_wiring_uses_storage_and_config_base_url() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let registry = Arc::new(codemason_agent::tool::create_default_registry());
 
     // Storage supplies the `generic_openai` base URL and an API key.
@@ -148,7 +148,7 @@ async fn provider_model_wiring_uses_storage_and_config_base_url() {
 /// storage setting (the `match` arms in `resolve_base_url`).
 #[tokio::test]
 async fn provider_wiring_resolves_copilot_and_azure_base_urls() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let registry = Arc::new(codemason_agent::tool::create_default_registry());
     let provider_registry = Arc::new(create_default_registry());
 
@@ -186,7 +186,7 @@ async fn provider_wiring_resolves_copilot_and_azure_base_urls() {
 /// `GatherLog::new` branch: the `log/research` directory is created eagerly.
 #[tokio::test]
 async fn research_name_creates_the_gather_log_directory() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let registry = Arc::new(codemason_agent::tool::create_default_registry());
     let _session = build_research_session(
         &registry,
@@ -215,7 +215,7 @@ async fn research_name_creates_the_gather_log_directory() {
 /// page type, detected language, and author are all read from the envelope.
 #[tokio::test]
 async fn web_gather_parses_mf_fetch_json_envelope() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let envelope = json!({
         "content": body(),
         "content_type": "text/html",
@@ -267,7 +267,7 @@ async fn web_gather_parses_mf_fetch_json_envelope() {
 /// fallback.
 #[tokio::test]
 async fn search_metadata_results_feed_the_gatherer() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let registry = registry_of(vec![
         Arc::new(StubTool {
             name: "mf_search",
@@ -308,7 +308,7 @@ async fn search_metadata_results_feed_the_gatherer() {
 /// so the page is suppressed with the real reason.
 #[tokio::test]
 async fn web_gather_rejects_paywalled_fetch() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let registry = registry_of(vec![
         Arc::new(StubTool {
             name: "mf_search",

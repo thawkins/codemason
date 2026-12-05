@@ -113,7 +113,7 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 
 #[test]
 fn test_make_client_requires_storage() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let ctx = ctx_with(dir.path().to_path_buf(), None);
     let err = err_string(make_client(&ctx));
     assert!(err.contains("Storage not available"), "got: {err}");
@@ -122,7 +122,7 @@ fn test_make_client_requires_storage() {
 #[test]
 fn test_make_client_unconfigured_reports_not_configured() {
     let _lock = crate::global_env_lock();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let _env = EnvRestore::apply(&[
         ("GITLAB_TOKEN", None),
         ("GITLAB_URL", None),
@@ -147,7 +147,7 @@ fn test_make_client_unconfigured_reports_not_configured() {
 #[test]
 fn test_make_client_succeeds_with_env_configuration() {
     let _lock = crate::global_env_lock();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let _env = EnvRestore::apply(&[
         ("GITLAB_TOKEN", Some("glpat-helper".to_string())),
         ("GITLAB_URL", Some("https://gitlab.example.com".to_string())),
@@ -165,7 +165,7 @@ fn test_detect_project_parses_gitlab_remote() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     git(dir.path(), &["init", "-q"]);
     git(
         dir.path(),
@@ -187,7 +187,7 @@ fn test_detect_project_without_remote_errors() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     git(dir.path(), &["init", "-q"]);
     let ctx = ctx_with(dir.path().to_path_buf(), None);
     let err = err_string(detect_project(&ctx));
@@ -200,7 +200,7 @@ fn test_detect_project_without_remote_errors() {
 #[test]
 fn test_detect_combines_client_and_project() {
     let _lock = crate::global_env_lock();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     git(dir.path(), &["init", "-q"]);
     git(
         dir.path(),
@@ -226,7 +226,7 @@ fn test_detect_combines_client_and_project() {
 fn test_detect_propagates_client_error_first() {
     // No storage, no env config: `detect` fails on the client step.
     let _lock = crate::global_env_lock();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let _env = EnvRestore::apply(&[("GITLAB_TOKEN", None), ("GITLAB_URL", None)]);
     let ctx = ctx_with(dir.path().to_path_buf(), None);
     let err = err_string(detect(&ctx));

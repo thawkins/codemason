@@ -13,7 +13,7 @@ fn mem_storage() -> Arc<Storage> {
 
 /// Helper: write a valid `azureresources.json` to a temp directory and return the path.
 fn temp_azureresources_json(content: &str) -> (std::path::PathBuf, tempfile::TempDir) {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = dir.path().join("azureresources.json");
     std::fs::write(&path, content).expect("write");
     (path, dir)

@@ -22,7 +22,7 @@
 //! 3. the feed stops when the turn does, so a finished teammate is not kept
 //!    alive by a listener that outlives its loop.
 //!
-//! Every test uses its own `tempfile::tempdir()`; nothing is written into the
+//! Every test uses its own `crate::test_temp_dir()`; nothing is written into the
 //! repository.
 
 use std::sync::Arc;
@@ -54,7 +54,7 @@ struct Fixture {
 
 async fn fixture(team_name: &str, timeout: Duration) -> Fixture {
     let bus = Arc::new(EventBus::new(1024));
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
     let store = TeamStore::create(team_name, "lead-1", &workspace, true).expect("create team");

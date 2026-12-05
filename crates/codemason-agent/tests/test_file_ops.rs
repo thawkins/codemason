@@ -21,7 +21,7 @@ fn write(dir: &std::path::Path, name: &str, body: &str) -> PathBuf {
 
 #[tokio::test]
 async fn concurrent_read_paths_preserves_order_and_reports_lines() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let a = write(dir.path(), "a.txt", "one\ntwo\nthree\n");
     let b = write(dir.path(), "b.txt", "single\n");
 
@@ -42,7 +42,7 @@ async fn concurrent_read_paths_preserves_order_and_reports_lines() {
 
 #[tokio::test]
 async fn concurrent_read_paths_records_missing_file_error() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let missing = dir.path().join("does-not-exist.txt");
 
     let reader = ConcurrentFileReader::new();
@@ -62,7 +62,7 @@ async fn concurrent_read_paths_records_missing_file_error() {
 
 #[tokio::test]
 async fn staging_dry_run_reports_applied_without_writing() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = write(dir.path(), "conf.txt", "original\n");
 
     let mut staging = EditStaging::new(true);
@@ -82,7 +82,7 @@ async fn staging_dry_run_reports_applied_without_writing() {
 
 #[tokio::test]
 async fn commit_all_writes_staged_content() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = write(dir.path(), "live.txt", "before\n");
 
     let mut staging = EditStaging::new(false);
@@ -100,7 +100,7 @@ async fn commit_all_writes_staged_content() {
 
 #[tokio::test]
 async fn commit_all_detects_checksum_mismatch_conflict() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = write(dir.path(), "race.txt", "v1\n");
 
     let mut staging = EditStaging::new(false);
@@ -121,7 +121,7 @@ async fn commit_all_detects_checksum_mismatch_conflict() {
 
 #[tokio::test]
 async fn apply_batch_edits_round_trips_multiple_files() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let a = write(dir.path(), "x.txt", "old-x\n");
     let b = write(dir.path(), "y.txt", "old-y\n");
 
@@ -143,7 +143,7 @@ async fn apply_batch_edits_round_trips_multiple_files() {
 
 #[tokio::test]
 async fn apply_batch_edits_dry_run_keeps_disk_unchanged() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let a = write(dir.path(), "z.txt", "keep\n");
 
     let result = apply_batch_edits(vec![(a.clone(), "change\n".to_string())], 1, true)

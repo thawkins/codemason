@@ -43,7 +43,7 @@ impl Drop for EnvGuard {
 #[serial]
 fn test_load_cache_sees_a_global_config_created_after_the_first_load() {
     let _env = EnvGuard::new();
-    let tmp = tempfile::tempdir().expect("temp dir");
+    let tmp = crate::test_temp_dir().expect("temp dir");
     let xdg = tmp.path().join(".config");
     let project = tmp.path().join("project");
     std::fs::create_dir_all(project.join(".codemason")).expect("project dir");

@@ -439,7 +439,7 @@ async fn fire_task_hook_maps_each_transition_to_its_event() {
 /// verdict (T-025).
 #[tokio::test]
 async fn fire_task_hook_reports_a_missing_team_store() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let missing = tmp.path().join("no-such-team");
     let task = Task::new("task-001", "work");
 

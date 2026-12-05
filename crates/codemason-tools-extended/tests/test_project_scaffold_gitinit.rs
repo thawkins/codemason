@@ -14,7 +14,7 @@ use codemason_tools_extended::project_scaffold::{
 fn temp_root(name: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix(name)
-        .tempdir()
+        .tempdir_in(crate::test_temp_root())
         .expect("tempdir")
 }
 
@@ -156,7 +156,14 @@ fn test_git_init_clean_tree_reports_committed_false() {
 fn test_git_init_commit_works_without_global_identity() {
     // The scaffold-local identity fallback must make the commit succeed even
     // when no user.name/user.email resolves (sandboxed environments).
-    let root = temp_root("git-init-noidentity");
+    // System temp dir on purpose: the `git config --unset` calls below run
+    // before this directory is a repository, so git searches parent folders
+    // for one. Under target/temp it would find this checkout and strip the
+    // identity from the workspace's own .git/config.
+    let root = tempfile::Builder::new()
+        .prefix("git-init-noidentity")
+        .tempdir()
+        .expect("tempdir");
     fs::write(root.path().join("x.txt"), b"x\n").expect("write");
     // Best-effort: strip any inherited identity for this repo only.
     git(root.path(), &["config", "--unset", "user.name"]);
