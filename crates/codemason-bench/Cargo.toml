@@ -47,10 +47,5 @@ calamine = { workspace = true }
 name = "agent_loop"
 harness = false
 
-# Machine-speed reference for `scripts/check-perf-regression.sh` (PERF-078).
-[[bench]]
-name = "calibration"
-harness = false
-
 [lints]
 workspace = true

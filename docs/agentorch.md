@@ -555,7 +555,7 @@ test in the crate's `tests/` directory (or a bench) behind them.
 | PERF-075 | M6 | Data layer | `codemason-codeindex/src/search.rs` | shipped |
 | PERF-076 | M6 | Data layer | `codemason-agent/src/mcp/mod.rs` | shipped |
 | PERF-077 | M6 | Data layer | `codemason-research/src/web_gatherer.rs` | shipped |
-| PERF-078 | M7 | Guardrails | `scripts/check-perf-regression.sh`, `scripts/check_perf_regression.py`, `bench-baselines/perf-baseline.json`, `crates/codemason-bench/benches/calibration.rs` | shipped |
+| PERF-078 | M7 | Guardrails | `scripts/check-perf-regression.sh` (not created) | open |
 | PERF-079 | M7 | Guardrails | `crates/*/benches/` | shipped |
 | PERF-080 | M7 | Guardrails | hasher policy (Appendix C sites) | shipped |
 | PERF-081 | M7 | Guardrails | `docs/agentorch.md` (this table) | shipped |
@@ -573,14 +573,8 @@ Notes:
   viewers are all described in §5.1 and §5.3 above.
 - **PERF-078/079** are the guardrail pair. PERF-079 shipped: the benches
   under `crates/codemason-agent/benches/` cover the M1 turn-loop targets
-  (`turn_loop`, `hot_paths`, `m3_hot_paths`, `agent_loop`). PERF-078 shipped as
-  `scripts/check-perf-regression.sh`: each tracked bench's median is divided by
-  the fixed-work reference bench `calibration_fnv_64k`
-  (`crates/codemason-bench/benches/calibration.rs`) measured at the same moment,
-  and the quotient is compared with the checked-in
-  `bench-baselines/perf-baseline.json`, failing past 10%. Normalising is what
-  lets the baseline be checked in at all, since a raw time only describes the
-  machine that recorded it. The guard has a `--self-test`, runs in
-  `pre-flight.sh` outside `--quick` mode, and gates in CI's `perf-regression`
-  job; `scripts/check-bench-regression.sh` (the `agent_loop` bench against a
-  locally saved criterion baseline) still runs beside it.
+  (`turn_loop`, `hot_paths`, `m3_hot_paths`, `agent_loop`). PERF-078 is open:
+  `scripts/check-perf-regression.sh` was never added; the only regression
+  script is `scripts/check-bench-regression.sh`, which covers `agent_loop`
+  alone; it runs in `pre-flight.sh` outside `--quick` mode, but no CI job
+  gates on it.
