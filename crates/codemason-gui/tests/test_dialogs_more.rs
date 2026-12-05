@@ -26,8 +26,8 @@ use codemason_app_core::session_menu::{MenuAction, MenuItem, MenuTarget, Session
 use codemason_gui::Shell;
 use codemason_gui::dialogs::banner::{BANNER_LABEL, DISMISS_BANNER};
 use codemason_gui::dialogs::confirm::{
-    COMPACT_DELETE, COMPACT_PRUNE_TITLE, FORCE_CLEANUP_TITLE, KEEP_CHANGES, NO, NOTICE_OK,
-    PRUNE_DELETE, ROLLBACK_TITLE, ROUTER_SAVE_TITLE, db_prune_title,
+    CANCEL as CONFIRM_CANCEL, COMPACT_DELETE, COMPACT_PRUNE_TITLE, FORCE_CLEANUP_TITLE,
+    KEEP_CHANGES, NOTICE_OK, PRUNE_DELETE, ROLLBACK_TITLE, ROUTER_SAVE_TITLE, db_prune_title,
 };
 use codemason_gui::dialogs::context_menu::{CONTEXT_MENU_LABEL, item_label};
 use codemason_gui::dialogs::loop_setup::{AGENTS_LABEL, CHECKPOINTS_LABEL, LOOP_TITLE, START};
@@ -627,7 +627,7 @@ fn test_db_prune_dialog_no_cancels_and_keys_move_the_choice() {
     type_key(&mut harness, egui::Key::ArrowLeft, None);
     assert!(harness.state().app().db_prune_confirm_is_yes());
 
-    harness.get_by_label(NO).click();
+    harness.get_by_label(CONFIRM_CANCEL).click();
     harness.run();
     let app = harness.state().app();
     assert!(!app.db_prune_confirm_open, "No cancels");
@@ -644,7 +644,9 @@ fn test_db_prune_dialog_is_a_material_row_with_the_confirming_button_rightmost()
     let confirm = harness
         .get_by_role_and_label(Role::Button, PRUNE_DELETE)
         .rect();
-    let no = harness.get_by_role_and_label(Role::Button, NO).rect();
+    let no = harness
+        .get_by_role_and_label(Role::Button, CONFIRM_CANCEL)
+        .rect();
     assert!(
         confirm.left() > no.right(),
         "Delete {confirm:?} should be right of No {no:?}"
@@ -666,7 +668,7 @@ fn test_compact_prune_dialog_no_cancels_and_yes_deletes() {
     harness.run();
     assert!(dialog_shown(&harness, COMPACT_PRUNE_TITLE));
 
-    harness.get_by_label(NO).click();
+    harness.get_by_label(CONFIRM_CANCEL).click();
     harness.run();
     assert!(
         !harness.state().app().compact_prune_confirm_open,

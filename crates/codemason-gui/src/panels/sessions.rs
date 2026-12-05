@@ -2204,14 +2204,16 @@ impl SessionsView {
                 let highlighted = (focused && index == cursor) || open;
                 // Left-aligned like every other list: `add_sized` would
                 // centre the label in the full-width row.
-                // The open or cursor row sits on a rounded selection fill;
-                // the others draw a frame only while hovered.
+                // The open or cursor row sits on the navigation drawer's
+                // active indicator (a `secondary_container` pill, as
+                // `material::sheet::drawer_item` draws it); the others draw
+                // the same pill only while hovered.
                 let mut button =
                     egui::Button::selectable(highlighted, row_text(ui, app, row, palette))
                         .frame_when_inactive(highlighted)
-                        .corner_radius(6.0);
+                        .corner_radius(row_height / 2.0);
                 if highlighted {
-                    button = button.fill(palette.selection);
+                    button = button.fill(crate::palette::rgb(palette.m3.secondary_container));
                 }
                 let response = button
                     .min_size(egui::vec2(ui.available_width(), row_height))

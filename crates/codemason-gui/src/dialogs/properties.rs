@@ -39,8 +39,8 @@ use crate::material::list::list_item;
 use crate::material::text_field::{
     BoundStyle, focus_led_by, outlined_bound_text_field, outlined_value,
 };
-use crate::metrics::{space, text_size};
-use crate::palette::{palette_for, rgb};
+use crate::metrics::space;
+use crate::palette::palette_for;
 
 /// The button that saves the settings (Enter).
 pub const SAVE: &str = "Save";
@@ -228,21 +228,17 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 ui.add_space(space::SM);
             }
             if let Some(error) = dialog.error.as_deref() {
-                ui.label(
-                    egui::RichText::new(error)
-                        .size(text_size::BODY)
-                        .color(rgb(palette.m3.error)),
-                );
-                ui.add_space(space::SM);
+                crate::material::dialog::dialog_error(ui, &palette, error);
             }
-            material_hint(ui, &palette, HINT);
-            ui.add_space(space::LG);
+            ui.add_space(space::SM);
             material_actions(
                 ui,
                 &palette,
                 &[(SAVE, plain(Key::Enter)), (CANCEL, plain(Key::Esc))],
                 true,
             );
+            ui.add_space(space::LG);
+            material_hint(ui, &palette, HINT);
         },
     );
     if let Some(i) = picked

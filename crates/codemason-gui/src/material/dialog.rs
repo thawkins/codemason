@@ -3,7 +3,8 @@
 //!
 //! A dialog is drawn in [`dialog_frame`] (a `surface_container_high` fill
 //! with extra-large corners at elevation 3) as [`dialog_headline`], then
-//! [`dialog_body`], then [`dialog_actions`], which right-aligns its
+//! [`dialog_body`] (and any [`dialog_error`]), then [`dialog_actions`],
+//! which right-aligns its
 //! buttons. [`dialog_actions_wrapped`] is the same row for a surface narrower
 //! than its buttons: it wraps where `dialog_actions` would overflow.
 //!
@@ -55,6 +56,30 @@ pub fn dialog_body(ui: &mut egui::Ui, palette: &Palette, text: &str) {
             .color(rgb(palette.m3.on_surface_variant)),
     );
     ui.add_space(space::XL);
+}
+
+/// Draw a dialog's error message: Body Medium in the `error` role, wrapped,
+/// followed by the gap before the next block.
+///
+/// Every dialog that reports a refusal or a failed check draws it here, so
+/// the message has one size and colour across dialogs. An error that belongs
+/// to one text field goes in that field's supporting text instead (M3 text
+/// field error state); this is for errors about the form as a whole.
+///
+/// # Returns
+///
+/// The label's response.
+pub fn dialog_error(ui: &mut egui::Ui, palette: &Palette, text: &str) -> egui::Response {
+    let response = ui.add(
+        egui::Label::new(
+            egui::RichText::new(text)
+                .size(text_size::BODY)
+                .color(rgb(palette.m3.error)),
+        )
+        .wrap(),
+    );
+    ui.add_space(space::SM);
+    response
 }
 
 /// Draw a dialog's action row, one button high and as wide as the dialog:

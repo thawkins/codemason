@@ -22,8 +22,8 @@ use codemason_app_core::input_event::Key;
 
 use super::{material_actions, material_hint, material_modal, plain};
 use crate::material::text_field::outlined_bound_field;
-use crate::metrics::{space, text_size};
-use crate::palette::{palette_for, rgb};
+use crate::metrics::space;
+use crate::palette::palette_for;
 
 /// The button that saves the name (Enter).
 pub const SAVE: &str = "Save";
@@ -106,11 +106,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             );
             if let Some(error) = error.as_deref() {
                 ui.add_space(space::SM);
-                ui.label(
-                    egui::RichText::new(error)
-                        .size(text_size::BODY)
-                        .color(rgb(palette.m3.error)),
-                );
+                crate::material::dialog::dialog_error(ui, &palette, error);
             }
             ui.add_space(space::LG);
             material_actions(

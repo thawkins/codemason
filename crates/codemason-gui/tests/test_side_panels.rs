@@ -15,7 +15,7 @@ mod support;
 use codemason_app_core::app::App;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::confirm::{
-    MEMORY_CLEAR_ACTION, MEMORY_CLEAR_TITLE, MEMORY_DELETE_TITLE, NO, memory_view_title,
+    CANCEL, MEMORY_CLEAR_ACTION, MEMORY_CLEAR_TITLE, MEMORY_DELETE_TITLE, memory_view_title,
 };
 use codemason_gui::dialogs::output_view::CLOSE as VIEW_CLOSE;
 use codemason_gui::keys::default_keymap;
@@ -205,7 +205,7 @@ fn test_memory_panel_clear_requires_confirm() {
     rig.slash("/memory clear");
     assert!(shown(&rig, Role::Dialog, MEMORY_CLEAR_TITLE));
     assert_eq!(memory_count(&rig), 2);
-    rig.harness.get_by_label(NO).click();
+    rig.harness.get_by_label(CANCEL).click();
     rig.harness.run();
     rig.harness.run();
     assert!(!shown(&rig, Role::Dialog, MEMORY_CLEAR_TITLE));

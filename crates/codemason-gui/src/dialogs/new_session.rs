@@ -138,11 +138,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             }
             if let Some(error) = error.as_deref() {
                 ui.add_space(space::SM);
-                ui.label(
-                    egui::RichText::new(error)
-                        .size(text_size::BODY)
-                        .color(rgb(palette.m3.error)),
-                );
+                crate::material::dialog::dialog_error(ui, &palette, error);
             }
             ui.add_space(space::LG);
             material_actions(

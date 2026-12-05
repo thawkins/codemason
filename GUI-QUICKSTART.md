@@ -109,6 +109,9 @@ for it):
   wider rows, and the status bar ends with a zoom slider (50% to 200%;
   Ctrl+Plus and Ctrl+Minus still work). In a narrow window the rest of the
   status bar wraps beside the slider instead of running under it.
+- In a confirmation dialog the filled button is the answer `Enter` picks
+  (`Cancel` when it opens); `Left`/`Right` move it. The dismissing button
+  reads `Cancel` in every dialog.
 
 ### Title bar
 
@@ -553,7 +556,7 @@ and **`Enter`** to activate the highlighted row:
 | ------------- | --------- |
 | `Next`        | Stops the running turn and immediately dispatches the **oldest** queued entry, then closes the menu. FIFO order is preserved. `Next` is shown as non-selectable when the queue is empty (the highlight skips it). |
 | `Stop` / `Resume` | While a turn is executing the row reads **`Stop`**: it halts the agent exactly as pressing `Escape` would and does **not** advance the queue. When the agent is already stopped the same row reads **`Resume`**: it restarts the interrupted work. |
-| `Clear`       | Opens a `Clear the input queue?` confirmation dialog with `Yes` / `No`. **`No` is the default**, so pressing `Enter` without changing the selection changes nothing; only `Yes` empties the queue. Selecting `No` or pressing `Esc` closes the dialog and leaves the queue, the input buffer, and the staged attachments untouched. |
+| `Clear`       | Opens a `Clear the input queue?` confirmation dialog with `Clear queue` / `Cancel`. **`Cancel` is the default**, so pressing `Enter` without changing the selection changes nothing; only `Clear queue` empties the queue. Selecting `Cancel` or pressing `Esc` closes the dialog and leaves the queue, the input buffer, and the staged attachments untouched. |
 | `Show`        | Opens a scrollable **queue panel** listing every queued entry oldest-first with a block cursor (see below). |
 
 `Esc` dismisses the menu taking no action — the input buffer, staged
@@ -1105,8 +1108,9 @@ report `stored: true`, and the Memory pane reflects the update.
 
 ### Clearing this project's memories
 
-`/memory clear` opens a `Clear this project's memory?` dialog with `Yes` / `No`
-(`No` is selected by default, so a stray `Enter` cannot clear memory). Only
+`/memory clear` opens a `Clear this project's memory?` dialog with
+`Clear memory` / `Cancel` (`Cancel` is selected by default, so a stray `Enter`
+cannot clear memory). Only
 memories scoped to the current project directory are deleted; other projects'
 entries are never touched.
 

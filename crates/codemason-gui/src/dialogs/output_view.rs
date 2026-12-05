@@ -55,7 +55,7 @@ const FOOTER_HEIGHT: f32 =
 pub const NO_OUTPUT: &str = "No output yet for this target";
 
 /// The overlay's key legend.
-pub const FOOTER_HINT: &str = "PgUp/PgDn scroll * Ctrl+PgUp/PgDn jump * Esc close";
+pub const FOOTER_HINT: &str = "PgUp/PgDn scroll  Ctrl+PgUp/PgDn jump  Esc close";
 
 /// What the overlay keeps between frames.
 #[derive(Debug, Default)]
@@ -146,6 +146,9 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
             let body = (ui.available_height() - FOOTER_HEIGHT).max(0.0);
             if content.messages.is_empty() {
                 ui.allocate_ui(egui::vec2(width, body), |ui| {
+                    // Hold the body's full height, so the actions stay at
+                    // the dialog's foot rather than under the one-line note.
+                    ui.set_min_size(egui::vec2(width, body));
                     material_hint(ui, &palette, NO_OUTPUT);
                 });
             } else {

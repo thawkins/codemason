@@ -105,7 +105,7 @@ fn last_message(app: &App) -> String {
 /// load assertion; a worker that really hangs still fails the test with this
 /// message instead of the run being killed.
 fn drain_install(app: &mut App) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + Duration::from_mins(1);
     let mut delivered = false;
     while std::time::Instant::now() < deadline {
         if app

@@ -29,6 +29,47 @@
   persist into the transcript when they complete. The item is drawn as
   destructive alongside `Delete`, and it sits in the same group.
 
+### Changed
+
+- Changed: a Material consistency pass over the GUI dialogs, checked by
+  rendering all 34 of them in `document-light` and `document-dark`.
+  - Two-option confirmations (`/quit`, the database and compaction prunes,
+    memory and queue clear, the row actions) draw the button `Enter` picks as
+    the filled one. Before, the confirming button was always filled while the
+    cursor sat on `No`/`Cancel`, so the emphasised answer was not the default;
+    the `Selected: ...` status line that compensated is gone, and the
+    button `Enter` picks carries the selected state in the accessibility
+    tree, so a screen reader still hears which answer is the default.
+  - Dialog error messages share one component,
+    `material::dialog::dialog_error` (Body Medium in the `error` role,
+    wrapped). Eight dialogs had four different looks: egui's default size,
+    Body, Label Small, and an `error:` prefix.
+  - The keyboard hint sits under the action row in every dialog; the model
+    picker, provider, properties, Model Router and router-save dialogs had it
+    above.
+  - The store browsers' rail headings ("Categories", "Marketplaces") are
+    Material drawer section headers instead of a reversed `on_surface` band,
+    which drew a near-black bar in light themes.
+  - The Output view keeps its Close at the foot of the dialog when the target
+    has no output yet, instead of under the one-line note.
+  - The sessions sidebar's open or cursor row uses the navigation drawer's
+    active indicator (a `secondary_container` pill) instead of a 6-point
+    accent-mix rectangle off the radius scale.
+  - Key hints use one separator, two spaces (`Up/Down move  Enter select
+    Esc close`); twelve used ` * ` and three ` - `.
+  - The dismissing button of every two-option confirmation reads `Cancel`
+    (it read `No` in the prune, memory, queue and row-action dialogs). The
+    GUI confirm hints drop their `Enter on No cancels` clause, since the
+    filled button already shows what `Enter` does, and fit on one line.
+  - The theme editor's hex fields are a new compact Material field,
+    `material::text_field::outlined_dense_field` (20 points, monospace,
+    outlined in `error` while the text is not a colour), instead of a plain
+    `TextEdit`.
+  - The status bar's and transcript's busy spinner is
+    `material::feedback::circular_progress_sized` (the `primary` role, M3
+    stroke proportion) instead of its own arc in the accent colour; a spinner
+    smaller than 24 points keeps asking for a frame every 60 ms.
+
 ### Fixed
 
 - Fixed: an edit whose `old_string` is indented with a non-ASCII space (an

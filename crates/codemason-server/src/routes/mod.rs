@@ -74,7 +74,7 @@ const RATE_LIMIT_PER_MINUTE: u32 = 60;
 
 /// Length of one rate-limit window (RS-06). Kept separate from
 /// [`RATE_LIMIT_PER_MINUTE`]: that constant is a request count, not seconds.
-const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+const RATE_LIMIT_WINDOW: Duration = Duration::from_mins(1);
 
 /// Origins permitted to make cross-origin requests to the API (F-M8).
 ///
