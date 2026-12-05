@@ -36,7 +36,10 @@ fn app_with_session(session: &str) -> codemason_app_core::app::App {
 fn temp_swarm_dir(tag: &str) -> std::path::PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = crate::test_temp_root().join(format!(
+    // System temp dir on purpose: `TeamStore::create` searches parent folders
+    // for the project root, so under target/temp it would write the team into
+    // the workspace's own `.codemason/teams/`.
+    let dir = std::env::temp_dir().join(format!(
         "codemason-tui-widgets-events-{}-{}-{}",
         std::process::id(),
         tag,
