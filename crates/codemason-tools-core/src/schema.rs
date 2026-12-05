@@ -96,8 +96,12 @@ pub fn validate_required_args(schema: &Value, input: &Value) -> Result<(), Strin
     Ok(())
 }
 
-/// Returns the schema-declared deprecated alias of `field_name` that the call
-/// supplied, if any.
+/// Returns the first non-empty deprecated alias the schema declares for
+/// `field_name`, if any.
+///
+/// It does not look at the call: with two aliases declared, a call using the
+/// second is not matched. Every schema declares at most one today
+/// (`read`'s `file_path`).
 ///
 /// A tool declares the compatibility spelling in its schema rather than as a
 /// second property, so the model-facing property list keeps exactly one name

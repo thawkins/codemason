@@ -118,6 +118,11 @@ pub(crate) struct LoopState {
     /// Finish signal observed most recently this turn (the loop re-checks it
     /// on every step since a single step can contain several retry attempts).
     pub last_finish_reason: Option<FinishReason>,
+    /// The turn's memoised request-token tally, lent for the step so the
+    /// stream's usage write estimates its anchor incrementally instead of
+    /// re-summing the whole history (AG3-13). Returned to the turn after the
+    /// step.
+    pub token_tracker: crate::compaction::estimator::RequestTokenTracker,
 }
 
 /// Result of [`SessionProcessor::call_llm_step`].
@@ -1225,10 +1230,11 @@ impl SessionProcessor {
                                 // requests would double-count growth once
                                 // `auto` is turned back on.
                                 let anchor = turn.session_config.compaction.auto.then(|| {
-                                    crate::compaction::estimate_request_tokens(
+                                    loop_state.token_tracker.estimate(
                                         Some(system_prompt.as_ref()),
                                         &usage_anchor_messages,
                                         tool_definitions,
+                                        self.get_cached_tool_definition_bytes(),
                                     )
                                 });
                                 loop_state.last_reported_input_tokens = input_tokens;

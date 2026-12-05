@@ -943,7 +943,7 @@ pub async fn check_permission_with_prompt(
             if security_approved && !checkpoint_forced {
                 tracing::info!(
                     tool = %tool_name,
-                    "security analyzer approval satisfied the permission prompt"
+                    "a hook or security analyzer approval satisfied the permission prompt"
                 );
                 return Ok(PermissionAction::Allow);
             }

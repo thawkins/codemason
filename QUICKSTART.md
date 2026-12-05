@@ -1549,7 +1549,8 @@ default branch - create a branch for the change first. The sidebar row's
 pull-request count turns green when bound (its
 request list marks the watched request with the `autorenew` icon) and amber
 when Auto-fix has paused after 3 tries on one commit (`/autofix on` resumes). It
-stops when the request is merged or closed, and never merges or force-pushes;
+stops when the request is merged or closed, never force-pushes, and merges only
+when Auto-merge is on;
 its wake-up asks the agent to resolve the review threads it has addressed, and
 to end the turn when the work is done or there was nothing to act on - it does
 not wait for CI itself, because Auto-fix wakes the session again on its next

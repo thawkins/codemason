@@ -180,3 +180,40 @@ fn test_template_dialog_counts_as_an_overlay() {
         assert!(codemason_gui::dialogs::overlay_open(&ctx));
     }
 }
+
+#[test]
+fn test_template_dialog_reads_the_templates_once_on_open() {
+    // GU-03: the dialog re-read every template file on every frame. It now
+    // reads them when it opens, so a frame after the file is gone still shows
+    // and applies what it read; reopening reads again. The template's name is
+    // this test's own, so a personal template (`~/.codemason/templates`) of
+    // the same name cannot stand in for it.
+    const NAME: &str = "gu03-read-once-probe";
+    let scratch = Scratch::new("read-once");
+    let file = scratch
+        .dir
+        .dir()
+        .join(".codemason/templates")
+        .join(format!("{NAME}.md"));
+    std::fs::write(&file, "Read once {{arguments}}\n").expect("template file");
+    let (_runtime, mut harness) = opened(scratch.dir.dir());
+    std::fs::remove_file(&file).expect("remove the template");
+    harness.run();
+    harness.get_by_label(NAME).click();
+    harness.run();
+    harness.get_by_label(APPLY).click();
+    harness.run();
+    assert_eq!(
+        harness.state().app().session.input,
+        "Read once \n",
+        "the template read on open is applied"
+    );
+
+    harness.get_by_label("Template").click();
+    harness.run();
+    assert!(is_open(&harness.ctx), "the dialog reopens");
+    assert!(
+        harness.query_by_label(NAME).is_none(),
+        "reopening reads the templates again"
+    );
+}

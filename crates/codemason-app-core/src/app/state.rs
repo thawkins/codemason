@@ -2027,7 +2027,8 @@ pub fn plugins_list_state(
     }
 }
 
-/// Core TUI application state.
+/// A question waiting for the user's answer: its prompt, options and the
+/// default option.
 ///
 #[derive(Debug, Clone)]
 pub struct QuestionRequest {
@@ -2421,7 +2422,8 @@ pub const SETTLED_PLANS_MAX: usize = 8;
 
 /// Resolve a default option index against `option_count` alone.
 ///
-/// `default_index` when in range, otherwise `0`; `0` when there are no options.
+/// `default_index` when in range, otherwise the last option; `0` when there
+/// is no default or no options.
 /// For a caller that holds the options themselves, use
 /// [`QuestionRequest::resolved_default_index`] instead: this form cannot see an
 /// option's text, so it cannot apply the `recommended` rule (spec `userquestion`
@@ -5742,9 +5744,9 @@ impl App {
 
     /// Register the shared event-lag counter used by the TUI bridge task.
     ///
-    /// Called once from `run_tui` after `App::new`; the bridge task holds a
-    /// clone of the same `Arc` and increments it with the number of dropped
-    /// broadcast events on every `Lagged` observation.
+    /// The bridge task holds a clone of the same `Arc` and increments it with
+    /// the number of dropped broadcast events on every `Lagged` observation.
+    /// The GUI clones `App::tui_event_lag` directly, so only tests call this.
     pub fn set_tui_event_lag_counter(&mut self, counter: Arc<std::sync::atomic::AtomicU64>) {
         self.tui_event_lag = counter;
     }

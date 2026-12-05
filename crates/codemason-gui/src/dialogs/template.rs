@@ -20,7 +20,10 @@
 //! Dependencies: `egui`, `codemason-app-core` (the App and the template
 //! discovery), and this crate's Material components, list and palette.
 
-use codemason_agent::template::discover_templates;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use codemason_agent::template::{TemplateInfo, discover_templates};
 use codemason_app_core::app::App;
 use egui::Id;
 
@@ -70,6 +73,10 @@ pub struct TemplatePick {
 /// What the dialog holds while it is open.
 #[derive(Debug, Clone, Default)]
 struct State {
+    /// The templates found when the dialog opened, by name. Read once on
+    /// open, not per frame (AC GU-03): reopening the dialog picks up a file
+    /// added since. Shared, so the per-frame copy out of egui memory is cheap.
+    found: Arc<HashMap<String, TemplateInfo>>,
     /// The template names, sorted.
     names: Vec<String>,
     /// The highlight into `names`.
@@ -83,7 +90,8 @@ fn state_id() -> Id {
     Id::unique("codemason_template_dialog")
 }
 
-/// The egui memory slot set by [`open`] until [`show`] focuses the list.
+/// The egui memory slot set by [`open`] until [`show`] focuses the arguments
+/// field.
 fn focus_id() -> Id {
     Id::unique("codemason_template_dialog_focus")
 }
@@ -102,6 +110,7 @@ pub fn open(ctx: &egui::Context, app: &App) {
         d.insert_temp(
             state_id(),
             State {
+                found: Arc::new(found),
                 names,
                 selected: 0,
                 arguments: String::new(),
@@ -127,24 +136,15 @@ pub fn is_open(ctx: &egui::Context) -> bool {
 ///
 /// * `ctx` - the frame's context.
 /// * `palette` - the colours.
-/// * `app` - the App whose directory the templates are read from.
 ///
 /// # Returns
 ///
 /// The chosen template rendered with the typed arguments when Apply was chosen
 /// this frame (the dialog is then closed), else `None`.
 #[must_use = "the pick must be applied"]
-pub fn show(ctx: &egui::Context, palette: &Palette, app: &App) -> Option<TemplatePick> {
+pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<TemplatePick> {
     let mut state = ctx.data(|d| d.get_temp::<State>(state_id()))?;
-    // Re-scan each frame: a template file may have been added since opening,
-    // and the scan is a directory read of two known folders.
-    let found = discover_templates(&app.cwd_path);
-    let mut names: Vec<String> = found.keys().cloned().collect();
-    names.sort();
-    if names != state.names {
-        state.names = names;
-        state.selected = state.selected.min(state.names.len().saturating_sub(1));
-    }
+    let found = Arc::clone(&state.found);
 
     let mut apply = false;
     let mut cancel = false;

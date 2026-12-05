@@ -347,9 +347,10 @@ pub(crate) async fn dispatch_tool_with_permissions(
     // so a hook can satisfy an `Ask` but never override an explicit `Deny`.
     hook_approved: bool,
     // T-015 (FR-006, FR-017): `true` when the LLM security analyzer returned an
-    // `allow` verdict for this call. Applied after the hook approval so it can
-    // satisfy a bare `Ask` but never override an explicit policy `Deny` or a
-    // forced destructive-action checkpoint.
+    // `allow` verdict for this call. Merged with the hook approval into
+    // `prompt_approved` below and applied with it: it can satisfy a bare `Ask`
+    // but never override an explicit policy `Deny` or a forced
+    // destructive-action checkpoint.
     security_approved: bool,
     // `true` when this call is a write-capable tool in an unattended sub-agent
     // run: the automatic sub-agent YOLO scope
@@ -3204,13 +3205,14 @@ impl SessionProcessor {
             compaction_attempted_this_turn: state.compaction_attempted_this_turn,
             last_reported_input_tokens: state.last_reported_input_tokens,
             last_finish_reason: state.last_finish_reason.clone(),
+            token_tracker: std::mem::take(&mut state.token_tracker),
         };
         // T-007 (FR-011): an exhausted LLM-stage failure (transport error
         // after the internal retry budget, permanent API error, context
         // overflow that no compaction path could recover) is unrecoverable
         // - terminate an active loop with status `error`, surface the
         // reason, and stop without another request.
-        let llm_result = match self
+        let step = self
             .call_llm_step(
                 session_id,
                 env.agent,
@@ -3222,8 +3224,9 @@ impl SessionProcessor {
                 llm_request_start,
                 env.profiler,
             )
-            .await
-        {
+            .await;
+        state.token_tracker = std::mem::take(&mut loop_state.token_tracker);
+        let llm_result = match step {
             Ok(result) => result,
             Err(e) => {
                 self.terminate_loop_on_fatal_error(
@@ -3529,8 +3532,8 @@ impl SessionProcessor {
             return StepExit::Continue;
         }
         // The stall was detected but the budget refused the nudge. Say
-        // so, instead of ending the turn in silence after the notice
-        // above already promised the model would be asked to continue.
+        // so, instead of ending the turn in silence right after the
+        // "Stall detected" notice above.
         if stalled {
             self.event_bus.publish(Event::AgentNotice {
                 session_id: session_id.to_string(),

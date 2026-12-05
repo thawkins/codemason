@@ -225,6 +225,29 @@
 
 ### Fixed
 
+- Fixed: comments, docs and messages that no longer matched the code
+  (deep-refactor audit 2026-12-05, car J). The `/autofix` help, QUICKSTART and
+  the SESSIONMENU plan said Auto-fix never merges, though Auto-merge does; the
+  `autofix_status` tool said the watcher runs only in the TUI; the merge doc
+  named a "default merge method" GitHub does not have. The error `memory_forget`
+  gives the model named only the operator switch as the way to delete in
+  another project; the call must also pass `cross_project: true`. The
+  permissions how-to's hardwired auto-approve list now includes the memory
+  tools, `codemason_info`, `tool_info`, `commands_info` and `autofix_status`,
+  and says a global `deny` does not stop them. Smaller fixes: the storage,
+  stall, approval, schema-alias, default-option, rename-dialog, spec-menu,
+  cleanup, sessions-card, template-dialog and text-field comments.
+- Fixed: four performance defects (deep-refactor audit 2026-12-05, car I).
+  The Template dialog re-read every template file on every frame while open;
+  it now reads them once when it opens (GU-03). The transcript lifted out and
+  re-placed its question and plan entries every frame, rebuilding the entry
+  offsets of an idle transcript; that work is now skipped while no question or
+  plan is placed (GU-04). An agent step estimated its usage anchor twice, once
+  by re-summing the whole history; the stream's write now uses the turn's
+  memoised tally (AG3-13). The Auto-fix watcher asked `GET /user` once per
+  bound request, and a rate limit got no backoff; the token's user is now read
+  once per host per poll, and a host that reports a rate limit is not asked
+  again until the next poll (AF-06).
 - Fixed: a wake-up prompt led with the request's title and put Auto-fix's guard
   rail after it, so a title carrying a blank line could write an instruction
   above ours and a model reading top-down met the request author's before the

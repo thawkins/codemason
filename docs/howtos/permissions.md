@@ -937,25 +937,34 @@ and the project root `SPEC.md` Section 7 for the full HTTP API reference.
 ## 10. Hardwired Auto-Approve Rules
 
 Some tools are **always auto-approved** and never trigger an interactive
-prompt, regardless of the configured ruleset. This is because they are
-read-only helpers that pose no risk to the system.
+prompt, regardless of the configured ruleset. Most are read-only helpers or
+coordinate codemason's own agents and tasks. The three memory tools are not
+read-only - `memory_store` and `memory_forget` write - but they touch only
+codemason's own SQLite store, never the working tree, and a prompt on each
+call would interrupt the user or, on its timeout, discard the memory.
+`memory_forget` stays within the session's project unless the operator has
+set `memory.cross_project.enabled` and the call itself passes
+`cross_project: true`. A global `deny` rule does not stop these tools: the
+hardwired check runs before the ruleset.
 
 Defined in `crates/codemason-agent/src/session/permissions.rs`:
 
 ```rust
-pub(crate) fn is_hardwired_auto_approved_tool(tool_name: &str) -> bool {
+pub fn is_hardwired_auto_approved_tool(tool_name: &str) -> bool {
     is_hardwired_codeindex_tool(tool_name)
         || tool_name.starts_with("team_")
         || AUTO_APPROVED_AGENT_TOOLS.contains(&tool_name)
         || TASK_TOOLS.contains(&tool_name)
+        || MEMORY_TOOLS.contains(&tool_name)
         || tool_name == "AskUserQuestion"
         || tool_name == "model_info"
         || tool_name == "codemason_info"
+        || tool_name == "autofix_status"
         || tool_name == "tool_info"
         || tool_name == "commands_info"
 }
 
-pub(crate) fn is_hardwired_codeindex_tool(tool_name: &str) -> bool {
+pub fn is_hardwired_codeindex_tool(tool_name: &str) -> bool {
     const AUTO_APPROVED_CODEINDEX_TOOLS: &[&str] = &[
         "codeindex_search",
         "codeindex_symbols",
@@ -968,6 +977,8 @@ pub(crate) fn is_hardwired_codeindex_tool(tool_name: &str) -> bool {
 }
 
 const TASK_TOOLS: &[&str] = &["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"];
+
+const MEMORY_TOOLS: &[&str] = &["memory_store", "memory_recall", "memory_forget"];
 
 const AUTO_APPROVED_AGENT_TOOLS: &[&str] = &[
     "new_agent",
@@ -988,8 +999,9 @@ named a spelling the rename retired.
 | Sub-agent management    | `new_agent`, `cancel_agent`, `list_agents`, `wait_agents`, `agent_complete` |
 | Team tools              | All tools starting with `team_`                           |
 | Task management         | `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`          |
+| Structured memory       | `memory_store`, `memory_recall`, `memory_forget`          |
 | Interactive question    | `AskUserQuestion`                                                |
-| Model introspection     | `model_info`                                              |
+| Introspection           | `model_info`, `codemason_info`, `tool_info`, `commands_info`, `autofix_status` |
 
 > **Note:** the graph tools (`codeindex_explain`, `codeindex_path`,
 > `codeindex_communities`, `codeindex_godnodes`) are **not** in the

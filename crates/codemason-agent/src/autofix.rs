@@ -387,9 +387,61 @@ pub async fn fetch_snapshot(
     remote: &ProjectRemote,
     number: u64,
 ) -> Result<Snapshot, FetchError> {
+    fetch_snapshot_with(source, remote, number, &mut TokenUsers::new()).await
+}
+
+/// The token user of each forge host, as read once per watcher poll (AF-06).
+///
+/// Every binding on one host is polled with that host's credentials, so the
+/// token's user is the same for all of them: `GET /user` was asked once per
+/// binding. Keyed by forge and host; `None` records a token whose user cannot
+/// be read, so that is not asked again either.
+type TokenUsers = HashMap<(RemoteKind, String), Option<String>>;
+
+/// What one watcher poll learns about each forge host and shares across its
+/// bindings (AF-06).
+#[derive(Debug, Default)]
+struct PollScope {
+    /// The token user of each host, read once.
+    users: TokenUsers,
+    /// The hosts that refused a call for rate limiting; their remaining
+    /// bindings wait for the next poll.
+    rate_limited: HashSet<(RemoteKind, String)>,
+}
+
+/// One host's place in [`TokenUsers`].
+type UserSlot<'a> = std::collections::hash_map::Entry<'a, (RemoteKind, String), Option<String>>;
+
+/// [`fetch_snapshot`], reading the token's user through `users`.
+async fn fetch_snapshot_with(
+    source: &RequestSource,
+    remote: &ProjectRemote,
+    number: u64,
+    users: &mut TokenUsers,
+) -> Result<Snapshot, FetchError> {
+    let key = (remote.kind, remote.host.clone());
     match source {
-        RequestSource::GitHub(client) => github_snapshot(client, remote, number).await,
-        RequestSource::GitLab(client) => gitlab_snapshot(client, remote, number).await,
+        RequestSource::GitHub(client) => {
+            github_snapshot(client, remote, number, users.entry(key)).await
+        }
+        RequestSource::GitLab(client) => {
+            gitlab_snapshot(client, remote, number, users.entry(key)).await
+        }
+    }
+}
+
+/// The token's user from `slot`, reading it with `read` the first time.
+async fn token_user(
+    slot: UserSlot<'_>,
+    read: impl std::future::Future<Output = anyhow::Result<Value>>,
+    field: &str,
+) -> Result<Option<String>, FetchError> {
+    match slot {
+        UserSlot::Occupied(known) => Ok(known.get().clone()),
+        UserSlot::Vacant(empty) => {
+            let user = identity(read.await, field)?;
+            Ok(empty.insert(user).clone())
+        }
     }
 }
 
@@ -400,6 +452,22 @@ pub async fn fetch_job_log(
     remote: &ProjectRemote,
     log: &JobLog,
 ) -> Option<String> {
+    // INTENTIONAL: a rate-limited read is logged inside; a caller without a poll scope has no use for it.
+    job_log(source, remote, log).await.ok().flatten()
+}
+
+/// [`fetch_job_log`], telling a rate limit apart from a log that is simply
+/// unavailable, so the watcher's poll can stop asking that host (AF-06).
+///
+/// # Errors
+///
+/// Returns [`FetchError::RateLimited`] when the forge refused the read for
+/// rate limiting; any other failure is `Ok(None)`.
+async fn job_log(
+    source: &RequestSource,
+    remote: &ProjectRemote,
+    log: &JobLog,
+) -> Result<Option<String>, FetchError> {
     let fetched = match (source, log) {
         (RequestSource::GitHub(client), JobLog::GitHubJob(id)) => client
             .get_bytes_tail(
@@ -419,7 +487,7 @@ pub async fn fetch_job_log(
                 )
                 .await
         }
-        _ => return None,
+        _ => return Ok(None),
     };
     match fetched {
         Ok(text) => {
@@ -427,11 +495,14 @@ pub async fn fetch_job_log(
             // CI logs are where secrets get echoed (`set -x`, a failed
             // `curl -H "Authorization: ..."`); this text goes to the model
             // and the session store.
-            (!tail.trim().is_empty()).then(|| codemason_types::sanitize::redact_secrets(&tail))
+            Ok((!tail.trim().is_empty()).then(|| codemason_types::sanitize::redact_secrets(&tail)))
         }
         Err(e) => {
             tracing::debug!(error = %e, ?log, "autofix: job log unavailable");
-            None
+            match FetchError::from_api(&e) {
+                limited @ FetchError::RateLimited { .. } => Err(limited),
+                _ => Ok(None),
+            }
         }
     }
 }
@@ -846,6 +917,7 @@ async fn github_snapshot(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     remote: &ProjectRemote,
     number: u64,
+    user: UserSlot<'_>,
 ) -> Result<Snapshot, FetchError> {
     let repo = &remote.path;
     let pull = client
@@ -990,7 +1062,7 @@ async fn github_snapshot(
     }
 
     // Review comments by anyone but the token's own user.
-    let Some(me) = identity(client.current_user().await, "login")? else {
+    let Some(me) = token_user(user, client.current_user(), "login").await? else {
         return Ok(snapshot(info, head_sha, items, false));
     };
     let mut comments = Vec::new();
@@ -1166,6 +1238,7 @@ async fn gitlab_snapshot(
     client: &codemason_tools_vcs::gitlab::GitLabClient,
     remote: &ProjectRemote,
     number: u64,
+    user: UserSlot<'_>,
 ) -> Result<Snapshot, FetchError> {
     let project = codemason_tools_vcs::percent::encode_project_path(&remote.path);
     let mr = client
@@ -1256,7 +1329,7 @@ async fn gitlab_snapshot(
     // stops counting once it is resolved; a note that is not resolvable (a
     // plain MR comment) has no resolved state and always counts, which is
     // where "please also handle X" lands.
-    let Some(me) = identity(client.get("/user").await, "username")? else {
+    let Some(me) = token_user(user, client.get("/user"), "username").await? else {
         return Ok(snapshot(info, head_sha, items, false));
     };
     let discussions = gitlab_list(
@@ -1344,8 +1417,10 @@ fn snapshot(
     }
 }
 
-/// Merges request `number` at exactly `snap.head_sha` (Auto-merge), with the
-/// repository's default merge method, and deletes its source branch.
+/// Merges request `number` at exactly `snap.head_sha` (Auto-merge) and
+/// deletes its source branch. On GitHub the method is the first one the
+/// repository allows (merge, then squash, then rebase); GitLab merges with
+/// the project's own setting.
 ///
 /// The head commit is passed to the forge, which refuses the merge if the
 /// branch moved since the poll judged it ready, so a commit nobody checked is
@@ -1854,6 +1929,7 @@ impl AutofixWatcher {
         // **Check now** doing nothing. What is left over is named in the
         // heartbeat rather than dropped in silence.
         let deadline = tokio::time::Instant::now() + self.tick_budget();
+        let mut scope = PollScope::default();
         let mut skipped = 0usize;
         let mut backed_off = 0usize;
         for binding in &bindings {
@@ -1875,7 +1951,7 @@ impl AutofixWatcher {
                 ));
                 continue;
             }
-            let failed = self.check(binding, &mut problems).await;
+            let failed = self.check(binding, &mut problems, &mut scope).await;
             for event in failed {
                 self.event_bus.publish(event.clone());
                 published.push(event);
@@ -1974,7 +2050,12 @@ impl AutofixWatcher {
     /// A poll that could not read the forge records a backoff, so the next
     /// ticks leave the binding alone; a poll that read the request - whether or
     /// not it found anything new - clears it.
-    async fn check(&self, binding: &SessionRequest, problems: &mut Vec<String>) -> Vec<Event> {
+    async fn check(
+        &self,
+        binding: &SessionRequest,
+        problems: &mut Vec<String>,
+        scope: &mut PollScope,
+    ) -> Vec<Event> {
         let Some(kind) = RemoteKind::parse(&binding.forge) else {
             return Vec::new();
         };
@@ -1988,6 +2069,17 @@ impl AutofixWatcher {
         };
         let noun = kind.noun();
         let request = format!("{} {}{}", noun.short, noun.sigil, binding.number);
+        let host = (kind, binding.host.clone());
+        if scope.rate_limited.contains(&host) {
+            // The host refused an earlier binding this poll: asking again
+            // only spends more of the exhausted budget (AF-06). The next poll
+            // tries again.
+            problems.push(format!(
+                "{request} ({}): skipped, {} is rate limited",
+                binding.repo, binding.host
+            ));
+            return Vec::new();
+        }
         let Some(source) = (self.sources)(&remote) else {
             tracing::debug!(session_id = %binding.session_id, "autofix: no credentials");
             problems.push(format!(
@@ -1996,9 +2088,14 @@ impl AutofixWatcher {
             ));
             return Vec::new();
         };
-        let snap = match fetch_snapshot(&source, &remote, binding.number).await {
+        let snap = match fetch_snapshot_with(&source, &remote, binding.number, &mut scope.users)
+            .await
+        {
             Ok(snap) => snap,
             Err(e) => {
+                if matches!(e, FetchError::RateLimited { .. }) {
+                    scope.rate_limited.insert(host);
+                }
                 tracing::warn!(error = %e, session_id = %binding.session_id, "autofix: poll failed");
                 // A forge that refused the call or answered with a failure is
                 // not helped by being asked again next period. The wait is the
@@ -2084,7 +2181,9 @@ impl AutofixWatcher {
         let mut events = Vec::new();
         for (trigger, items) in &snap.items {
             let woken = self
-                .wake_for(binding, &source, &remote, &request, &snap, *trigger, items)
+                .wake_for(
+                    binding, &source, &remote, &request, &snap, *trigger, items, scope,
+                )
                 .await;
             match woken {
                 Ok(Some(event)) => {
@@ -2113,7 +2212,9 @@ impl AutofixWatcher {
             // Auto-merge acts on the same verdict but keeps its own claim, so
             // turning it on after the notice was published still merges this
             // commit on the next poll.
-            if quiet {
+            // A host that refused a call this poll is not asked to merge: the
+            // next poll tries again (AF-06).
+            if quiet && !scope.rate_limited.contains(&host) {
                 if let Some(event) = self
                     .auto_merge(binding, &source, &remote, &request, &snap)
                     .await
@@ -2380,6 +2481,7 @@ impl AutofixWatcher {
         snap: &Snapshot,
         kind: TriggerKind,
         items: &[TriggerItem],
+        scope: &mut PollScope,
     ) -> anyhow::Result<Option<Event>> {
         let session_id = binding.session_id.as_str();
         let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
@@ -2463,9 +2565,20 @@ impl AutofixWatcher {
         );
         let mut details = Vec::new();
         for item in items.iter().filter(|i| fresh.contains(&i.id)) {
+            // A rate-limited host is not asked for more logs this poll; the
+            // wake-up still goes out, without the log tail (AF-06).
+            let host = (remote.kind, remote.host.clone());
             let log = match &item.log {
-                Some(log) => fetch_job_log(source, remote, log).await,
-                None => None,
+                Some(log) if !scope.rate_limited.contains(&host) => {
+                    match job_log(source, remote, log).await {
+                        Ok(log) => log,
+                        Err(_) => {
+                            scope.rate_limited.insert(host);
+                            None
+                        }
+                    }
+                }
+                Some(_) | None => None,
             };
             details.push(match log {
                 Some(log) => format!("{}, log tail:\n```\n{log}\n```", item.text),
