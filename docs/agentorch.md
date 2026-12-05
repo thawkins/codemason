@@ -555,7 +555,7 @@ test in the crate's `tests/` directory (or a bench) behind them.
 | PERF-075 | M6 | Data layer | `codemason-codeindex/src/search.rs` | shipped |
 | PERF-076 | M6 | Data layer | `codemason-agent/src/mcp/mod.rs` | shipped |
 | PERF-077 | M6 | Data layer | `codemason-research/src/web_gatherer.rs` | shipped |
-| PERF-078 | M7 | Guardrails | `scripts/check-perf-regression.sh` (not created) | open |
+| PERF-078 | M7 | Guardrails | none (dropped: bench noise 94% median against a 10% threshold) | dropped |
 | PERF-079 | M7 | Guardrails | `crates/*/benches/` | shipped |
 | PERF-080 | M7 | Guardrails | hasher policy (Appendix C sites) | shipped |
 | PERF-081 | M7 | Guardrails | `docs/agentorch.md` (this table) | shipped |
@@ -573,8 +573,12 @@ Notes:
   viewers are all described in §5.1 and §5.3 above.
 - **PERF-078/079** are the guardrail pair. PERF-079 shipped: the benches
   under `crates/codemason-agent/benches/` cover the M1 turn-loop targets
-  (`turn_loop`, `hot_paths`, `m3_hot_paths`, `agent_loop`). PERF-078 is open:
-  `scripts/check-perf-regression.sh` was never added; the only regression
-  script is `scripts/check-bench-regression.sh`, which covers `agent_loop`
-  alone; it runs in `pre-flight.sh` outside `--quick` mode, but no CI job
-  gates on it.
+  (`turn_loop`, `hot_paths`, `m3_hot_paths`, `agent_loop`). PERF-078 was
+  **dropped** rather than deferred. It planned `scripts/check-perf-regression.sh`
+  over checked-in baselines, but criterion medians on the dev hosts are not
+  stable enough to carry a 10% threshold: two back-to-back runs of the same
+  binary differed by 94% median (199% worst case) under sibling build load, and
+  normalising against a fixed-work reference bench still left the reference
+  spread 39%. The only regression script is `scripts/check-bench-regression.sh`,
+  which covers `agent_loop` alone; it runs in `pre-flight.sh` outside `--quick`
+  mode, no CI job gates on it, and that is the intended state.
