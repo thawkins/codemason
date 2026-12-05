@@ -57,8 +57,15 @@ pub use crate::session::permissions::check_permission_with_prompt;
 pub use crate::session::prompt_builders::build_detailed_tool_reference_section;
 
 /// Maximum wall-clock time a single tool call may run before the watchdog
-/// aborts it and terminates the agent run (5000 seconds).
-const TOOL_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(5000); // ~= 83m 20s
+/// aborts it and terminates the agent run: the user-answer deadline
+/// ([`codemason_types::question::ANSWER_TIMEOUT`], 6000 s) plus five minutes,
+/// 6300 s in all. A call waiting on the user (`AskUserQuestion`, a sudo
+/// prompt) has no deadline of its own, so the watchdog must outlast the
+/// card's: it was 5000 s and killed the run 17 minutes before an unanswered
+/// question settled with its default (audit AG3-01).
+#[doc(hidden)]
+pub const TOOL_WATCHDOG_TIMEOUT: Duration =
+    Duration::from_secs(codemason_types::question::ANSWER_TIMEOUT.as_secs() + 300);
 
 /// Nudge injected when a sub-agent's loop terminates with a short text-only
 /// response after prior tool-use steps. The model often produces narration

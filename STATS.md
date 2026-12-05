@@ -2,6 +2,14 @@
 
 **Version:** 1.0.187
 
+> **Deep-refactor car C (unreleased).** No crate is added or removed. One
+> shared user-answer deadline (`codemason_types::question::ANSWER_TIMEOUT`) now
+> sets the question card, the askpass broker and the tool watchdog (5000 s ->
+> 6300 s); a team hook's stdin write runs inside its timeout; and the sync and
+> async git-context builders share one command list and formatter. Two new test
+> files (`test_answer_deadline.rs`, `test_git_context_sync.rs`) and one new test
+> in `test_hook_failure_ledger.rs` lock them.
+
 > **Deep-refactor car B (unreleased).** No crate or public API is added or
 > removed. Two panics on non-ASCII input are fixed: an NBSP-indented
 > `old_string` in the edit cascade (`replace::indent_shift`) and a lone-quote

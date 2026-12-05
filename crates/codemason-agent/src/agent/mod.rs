@@ -158,13 +158,16 @@ async fn run_command_with_timeout(
     args: &[&str],
 ) -> Option<String> {
     use tokio::process::Command;
-    use tokio::time::{Duration, timeout};
+    use tokio::time::timeout;
 
     let output = timeout(
-        Duration::from_secs(1),
+        GIT_CONTEXT_TIMEOUT,
         Command::new(program)
             .args(args)
             .current_dir(working_dir)
+            // The timeout drops this future; without this the git process
+            // it was waiting on kept running (audit AG3-04).
+            .kill_on_drop(true)
             .output(),
     )
     .await
@@ -179,28 +182,36 @@ async fn run_command_with_timeout(
     if text.is_empty() { None } else { Some(text) }
 }
 
+/// The git commands the project context runs, in the order
+/// [`format_git_context`] takes their output: branch, origin HEAD, status,
+/// recent commits, top authors. One list, so the agent loop's asynchronous
+/// collector and the synchronous [`read_git_status`] cannot drift apart again
+/// (audit AG3-04).
+const GIT_CONTEXT_COMMANDS: [&[&str]; 5] = [
+    &["branch", "--show-current"],
+    &["symbolic-ref", "refs/remotes/origin/HEAD"],
+    &["status", "--short"],
+    &["log", "--oneline", "-n5"],
+    &["shortlog", "-sn", "--all", "--no-merges"],
+];
+
+/// How long one git command of the project context may run.
+const GIT_CONTEXT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+
 async fn collect_git_context(working_dir: &Path) -> String {
     if NO_GIT_CONTEXT.load(Ordering::Relaxed) {
         return String::new();
     }
+    let [branch, origin_head, status, recent, authors] =
+        GIT_CONTEXT_COMMANDS.map(|args| run_command_with_timeout(working_dir, "git", args));
+    format_git_context(tokio::join!(branch, origin_head, status, recent, authors).into())
+}
 
-    let branch = run_command_with_timeout(working_dir, "git", &["branch", "--show-current"]);
-    let origin_head = run_command_with_timeout(
-        working_dir,
-        "git",
-        &["symbolic-ref", "refs/remotes/origin/HEAD"],
-    );
-    let status = run_command_with_timeout(working_dir, "git", &["status", "--short"]);
-    let recent = run_command_with_timeout(working_dir, "git", &["log", "--oneline", "-n5"]);
-    let authors = run_command_with_timeout(
-        working_dir,
-        "git",
-        &["shortlog", "-sn", "--all", "--no-merges"],
-    );
-
-    let (branch, origin_head, status, recent, authors) =
-        tokio::join!(branch, origin_head, status, recent, authors);
-
+/// The project context's git section from the trimmed, non-empty output of
+/// each of [`GIT_CONTEXT_COMMANDS`] (`None` for a command that failed, timed
+/// out or printed nothing).
+fn format_git_context(outputs: [Option<String>; 5]) -> String {
+    let [branch, origin_head, status, recent, authors] = outputs;
     let mut output = String::new();
     if let Some(branch) = branch {
         let _ = writeln!(output, "**Branch:** {branch}");
@@ -212,22 +223,15 @@ async fn collect_git_context(working_dir: &Path) -> String {
             .unwrap_or(origin_head.trim());
         let _ = writeln!(output, "**Origin HEAD:** {cleaned}");
     }
-    if let Some(status) = status {
-        output.push_str("**Status:**\n```\n");
-        output.push_str(&status);
-        output.push_str("\n```\n");
+    for (title, body) in [
+        ("Status", status),
+        ("Recent Commits", recent),
+        ("Top Authors", authors),
+    ] {
+        if let Some(body) = body {
+            let _ = write!(output, "**{title}:**\n```\n{body}\n```\n");
+        }
     }
-    if let Some(recent) = recent {
-        output.push_str("**Recent Commits:**\n```\n");
-        output.push_str(&recent);
-        output.push_str("\n```\n");
-    }
-    if let Some(authors) = authors {
-        output.push_str("**Top Authors:**\n```\n");
-        output.push_str(&authors);
-        output.push_str("\n```\n");
-    }
-
     truncate_lines(&output, 200)
 }
 
@@ -1503,59 +1507,30 @@ pub fn load_all_agents(working_dir: &Path) -> (Vec<Arc<AgentInfo>>, Vec<String>)
 /// ```
 
 /// Read git status from the working directory.
-/// Returns a formatted string with branch, status, and recent commits, or empty string on error.
+///
+/// The synchronous twin of [`collect_git_context`], for a prompt built without
+/// a cached git section (the `/context` view's first frame): the same
+/// commands, each bounded by [`GIT_CONTEXT_TIMEOUT`] and killed past it, the
+/// same formatting, and the same `NO_GIT_CONTEXT` switch, so the section it
+/// counts is the one the model receives. Returns an empty string when git
+/// context is off or nothing could be read.
 fn read_git_status(working_dir: &Path) -> String {
-    use std::process::Command;
-
-    let mut output = String::new();
-
-    // Get current branch
-    if let Ok(result) = Command::new("git")
-        .args(["branch", "--show-current"])
-        .current_dir(working_dir)
-        .output()
-        && result.status.success()
-        && let Ok(branch) = String::from_utf8(result.stdout)
-    {
-        let branch = branch.trim();
-        if !branch.is_empty() {
-            let _ = writeln!(output, "**Branch:** {branch}");
-        }
+    if NO_GIT_CONTEXT.load(Ordering::Relaxed) {
+        return String::new();
     }
-
-    // Get git status (short format)
-    if let Ok(result) = Command::new("git")
-        .args(["status", "--short"])
-        .current_dir(working_dir)
-        .output()
-        && result.status.success()
-        && let Ok(status) = String::from_utf8(result.stdout)
-    {
-        let status = status.trim();
-        if !status.is_empty() {
-            output.push_str("**Status:**\n```\n");
-            output.push_str(status);
-            output.push_str("\n```\n");
+    format_git_context(GIT_CONTEXT_COMMANDS.map(|args| {
+        let mut cmd = std::process::Command::new("git");
+        cmd.args(args).current_dir(working_dir);
+        let output = crate::child_process::run_with_deadline(&mut cmd, None, GIT_CONTEXT_TIMEOUT)
+            .ok()?
+            .into_output(GIT_CONTEXT_TIMEOUT)
+            .ok()?;
+        if !output.status.success() {
+            return None;
         }
-    }
-
-    // Get recent commits (5 most recent, one line each)
-    if let Ok(result) = Command::new("git")
-        .args(["log", "--oneline", "-n", "5"])
-        .current_dir(working_dir)
-        .output()
-        && result.status.success()
-        && let Ok(commits) = String::from_utf8(result.stdout)
-    {
-        let commits = commits.trim();
-        if !commits.is_empty() {
-            output.push_str("**Recent Commits:**\n```\n");
-            output.push_str(commits);
-            output.push_str("\n```\n");
-        }
-    }
-
-    output
+        let text = String::from_utf8(output.stdout).ok()?.trim().to_string();
+        (!text.is_empty()).then_some(text)
+    }))
 }
 
 /// Read README.md from the working directory.

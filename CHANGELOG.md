@@ -31,6 +31,22 @@
 
 ### Fixed
 
+- Fixed: an unanswered `AskUserQuestion` (or sudo password prompt) no longer
+  kills the agent run. The tool watchdog fired at 5000 s while the question card
+  waits 6000 s before answering with its default; the deadline is now one
+  constant, `codemason_types::question::ANSWER_TIMEOUT`, shared by the card and
+  the askpass broker, and `TOOL_WATCHDOG_TIMEOUT` is derived from it plus five
+  minutes (6300 s) (deep-refactor audit 2026-12-05, AG3-01).
+- Fixed: a team quality-gate hook given more stdin than the pipe holds, which
+  never reads it, now times out after 30 s. The stdin write finished before the
+  timer started, so it blocked for ever; it now runs alongside the timed wait
+  (AG3-05).
+- Fixed: the synchronous git context (a prompt built without a cached git
+  section, such as the `/context` view's first frame) matches what the agent
+  loop sends: the same five commands (origin HEAD and top authors were missing),
+  one formatter, a one-second deadline per command with the process killed past
+  it, and the `NO_GIT_CONTEXT` switch honoured. The asynchronous collector now
+  kills a git process that times out instead of leaving it running (AG3-04).
 - Fixed: an edit whose `old_string` is indented with a non-ASCII space (an
   NBSP pasted from a web page) no longer panics the match cascade.
   `indent_shift` cut both indentation prefixes at a byte count taken from the
