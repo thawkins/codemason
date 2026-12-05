@@ -28,6 +28,14 @@ pub const ATTEMPT_KINDS: [&str; 3] = ["ci", "conflict", "review"];
 /// The section a request whose session has no project is listed under.
 pub const NO_PROJECT_LABEL: &str = "No project";
 
+/// What the pane (and the view's plain text) says when the bindings could not
+/// be read.
+///
+/// It names what could not be read rather than that something went wrong: the
+/// rows are missing because the read failed, not because nothing is watched,
+/// and the reader needs to know which of the two they are looking at.
+pub const READ_ERROR_TEXT: &str = "Could not read the Auto-fix bindings";
+
 /// How Auto-fix treats a bound request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AutofixMode {
@@ -349,9 +357,42 @@ pub struct AutofixPanelView {
     pub watched_count: usize,
     /// How many of `rows` are paused, waiting on the user.
     pub paused_count: usize,
+    /// Why the bindings could not be read, when the last read failed.
+    ///
+    /// A failed read leaves no rows: the ones from the read before it can no
+    /// longer be shown as current, and a pane that drew them anyway would say
+    /// the watcher is watching requests it may no longer be watching. The pane
+    /// states what it could not read instead, and this is where the reason it
+    /// has to state comes from.
+    pub read_error: Option<String>,
 }
 
 impl AutofixPanelView {
+    /// The view of a pane whose bindings could not be read.
+    ///
+    /// The watcher's own state is kept: it comes from the heartbeat, which is a
+    /// different read that may well have succeeded, so the pane can still say
+    /// whether the watcher is running while it says it cannot see the list.
+    ///
+    /// # Arguments
+    ///
+    /// * `watcher` - the watcher's state, as last read.
+    /// * `error` - why the bindings could not be read.
+    ///
+    /// # Returns
+    ///
+    /// A view with no rows, so nothing is claimed about the requests.
+    #[must_use]
+    pub fn unreadable(watcher: AutofixWatcherView, error: String) -> Self {
+        Self {
+            watcher,
+            rows: Vec::new(),
+            watched_count: 0,
+            paused_count: 0,
+            read_error: Some(error),
+        }
+    }
+
     /// The count line under the panel's heading.
     ///
     /// # Returns
@@ -412,12 +453,20 @@ impl AutofixPanelView {
 
     /// The plain text of the view, for a copy or a test.
     ///
+    /// An unreadable view says so where the count line would be: "Nothing
+    /// watched" would be a claim about the requests, and a failed read is not
+    /// the same fact as no request being watched.
+    ///
     /// # Returns
     ///
     /// The header lines, then one line per section heading and per row.
     #[must_use]
     pub fn text_lines(&self) -> Vec<String> {
-        let mut lines = vec![self.watcher.summary(), self.counts()];
+        let mut lines = vec![self.watcher.summary()];
+        match &self.read_error {
+            Some(error) => lines.push(format!("{}: {error}", READ_ERROR_TEXT)),
+            None => lines.push(self.counts()),
+        }
         for problem in &self.watcher.problems {
             lines.push(format!("problem: {problem}"));
         }
@@ -569,5 +618,6 @@ pub fn autofix_view(
         rows,
         watched_count,
         paused_count,
+        read_error: None,
     }
 }

@@ -9,7 +9,8 @@ use codemason_agent::autofix::WatcherHeartbeat;
 use codemason_agent::project::RemoteKind;
 use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{
-    AutofixMode, AutofixWatcherView, NO_PROJECT_LABEL, autofix_view, is_watched, request_label,
+    AutofixMode, AutofixPanelView, AutofixWatcherView, NO_PROJECT_LABEL, READ_ERROR_TEXT,
+    autofix_view, is_watched, request_label,
 };
 use codemason_storage::{AutofixBinding, AutofixState, SessionRequest};
 
@@ -515,6 +516,111 @@ async fn test_autofix_panel_view_refreshes_whether_or_not_the_panel_is_shown() {
     assert!(app.show_autofix_panel);
     app.set_autofix_panel_shown(false);
     assert!(!app.show_autofix_panel);
+}
+
+#[test]
+fn test_autofix_panel_states_a_read_it_could_not_make() {
+    // E-09: a bindings read that failed was a `debug!` line and nothing else, so
+    // the pane went on drawing the read before it - or, once those rows had
+    // gone, "Nothing watched" - both of which are claims it cannot check.
+    let watcher = AutofixWatcherView::read(Some(&heartbeat(now())), now());
+    let view = AutofixPanelView::unreadable(watcher.clone(), "database is locked".to_string());
+    assert!(
+        view.rows.is_empty(),
+        "no row outlives the read that produced it"
+    );
+    assert_eq!(view.watched_count, 0);
+    assert_eq!(view.paused_count, 0);
+    assert_eq!(
+        view.session_summary("session-1"),
+        None,
+        "the status bar claims nothing for a session it could not read"
+    );
+    assert_eq!(
+        view.watcher, watcher,
+        "the watcher's heartbeat is a different read, and it stands"
+    );
+    let lines = view.text_lines();
+    assert_eq!(lines[0], watcher.summary());
+    assert_eq!(
+        lines[1],
+        format!("{READ_ERROR_TEXT}: database is locked"),
+        "the view says what could not be read and why"
+    );
+    assert!(
+        !lines.iter().any(|line| line == "Nothing watched"),
+        "an unreadable pane never reports an empty one: {lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_status_summary_is_dropped_when_the_binding_stops_being_true() {
+    // E-09: a summary describes the moment a wake-up fired (`CI failed: 3
+    // attempts`). It was cleared in exactly three places - bind, unbind and
+    // Auto-fix on/off - so a request merged by someone else, or a session
+    // archived, left the bar reporting it until the binding was replaced.
+    let mut app = support::make_app();
+    app.execute_slash_command("/session list").await;
+    let focused = app.session.session_id.clone().expect("session");
+    let directory = app.session.directory.display().to_string();
+    let second = "session-summary-merge".to_string();
+    app.storage
+        .create_session(&second, &directory)
+        .expect("second session");
+    for session in [&focused, &second] {
+        app.storage
+            .set_session_request(&SessionRequest {
+                session_id: session.clone(),
+                forge: "github".to_string(),
+                host: "github.com".to_string(),
+                repo: "owner/repo".to_string(),
+                number: 7,
+                title: "Fix the thing".to_string(),
+                web_url: "https://github.com/owner/repo/pull/7".to_string(),
+                head_branch: "fix".to_string(),
+                state: "open".to_string(),
+            })
+            .expect("bind");
+        app.storage.set_session_autofix(session, true).expect("on");
+        app.autofix_status
+            .insert(session.clone(), "CI failed: 3 attempts".to_string());
+    }
+    app.refresh_autofix_panel();
+    assert_eq!(
+        app.autofix_status_line().as_deref(),
+        Some("CI failed: 3 attempts"),
+        "the summary stands while the request is open"
+    );
+
+    // The session is archived and the other request is merged, neither of which
+    // anyone here pressed a key for.
+    app.storage.archive_session(&focused).expect("archive");
+    app.storage
+        .set_session_request(&SessionRequest {
+            session_id: second.clone(),
+            forge: "github".to_string(),
+            host: "github.com".to_string(),
+            repo: "owner/repo".to_string(),
+            number: 7,
+            title: "Fix the thing".to_string(),
+            web_url: "https://github.com/owner/repo/pull/7".to_string(),
+            head_branch: "fix".to_string(),
+            state: "merged".to_string(),
+        })
+        .expect("merge");
+    app.autofix_panel_read_at = None;
+    app.refresh_autofix_panel();
+
+    assert!(
+        app.autofix_status.is_empty(),
+        "every spent summary is dropped: {:?}",
+        app.autofix_status
+    );
+    assert_ne!(
+        app.autofix_status_line().as_deref(),
+        Some("CI failed: 3 attempts"),
+        "the bar no longer reports a wake-up that has been resolved"
+    );
 }
 
 #[test]

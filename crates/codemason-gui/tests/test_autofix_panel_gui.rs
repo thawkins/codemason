@@ -7,6 +7,7 @@
 mod support;
 
 use codemason_app_core::app::App;
+use codemason_app_core::autofix_panel::{AutofixPanelView, AutofixWatcherView, READ_ERROR_TEXT};
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::{
@@ -1327,6 +1328,40 @@ fn test_autofix_panel_lays_out_only_the_cards_on_screen() {
     assert!(
         after <= 40,
         "{after} cards were laid out after scrolling to the last one"
+    );
+}
+
+#[test]
+fn test_autofix_panel_states_a_read_it_could_not_make() {
+    // E-09: a bindings read that failed was a `debug!` line, so the pane went on
+    // drawing the read before it - or, with no rows to draw, the empty state,
+    // which claims nothing is watched. It states what it could not read instead.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    rig.harness.get_by_label_contains(EMPTY_TEXT);
+
+    // The next read fails. The housekeeping pass would re-read and succeed, so
+    // the read is pinned as just done: the pane is drawing an unreadable view,
+    // which is what this test is about.
+    let app = rig.harness.state_mut().app_mut();
+    app.autofix_panel = AutofixPanelView::unreadable(
+        AutofixWatcherView::default(),
+        "database is locked".to_string(),
+    );
+    app.autofix_panel_read_at = Some(std::time::Instant::now());
+    rig.harness.run_steps(2);
+
+    rig.harness.get_by_label_contains(READ_ERROR_TEXT);
+    rig.harness.get_by_label_contains("database is locked");
+    assert!(
+        rig.harness.query_by_label_contains(EMPTY_TEXT).is_none(),
+        "an unreadable pane is not an empty one"
     );
 }
 

@@ -322,6 +322,7 @@ fn test_status_bar_shows_a_watched_request_with_nothing_pending() {
             attempts: ATTEMPT_KINDS.map(|kind| (kind, 0)),
         }],
         watcher: Default::default(),
+        read_error: None,
     };
     assert!(app.autofix_status.is_empty(), "no wake-up to report");
     let mut harness = bar_harness(app);

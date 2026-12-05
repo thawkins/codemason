@@ -35,7 +35,11 @@
 //!   which stops Auto-fix watching the request behind a confirmation
 //!   (`App::open_autofix_remove`);
 //! - the watcher's poll problems, when its last poll had any, under a count
-//!   line that names them once instead of repeating a prefix on every row.
+//!   line that names them once instead of repeating a prefix on every row;
+//! - what the pane could not read, when the bindings read failed: the rows of
+//!   the read before it are no longer current, so it states that it could not
+//!   read them ([`READ_ERROR_TEXT`]) rather than drawing them, or drawing an
+//!   empty pane that would say nothing is watched.
 //!
 //! With nothing watched it says what will fill the panel ([`EMPTY_TEXT`],
 //! [`EMPTY_HINT`]) and offers the one action that gets a request there: a
@@ -47,7 +51,7 @@
 
 use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{
-    AutofixMode, AutofixRow, AutofixSection, AutofixWatcherView,
+    AutofixMode, AutofixRow, AutofixSection, AutofixWatcherView, READ_ERROR_TEXT,
 };
 use egui::{
     Align, Color32, CursorIcon, FontId, Label, Layout, Rect, Response, RichText, Role, Sense, Vec2,
@@ -1085,6 +1089,36 @@ impl<'a> PaneLayout<'a> {
     }
 }
 
+/// Draw the pane's unreadable state: what could not be read, and why.
+///
+/// The pane's rows come from one read, and a read that failed leaves none of
+/// them current. Drawing the previous read's cards, or the empty state's "no
+/// request is watched", would both state a fact the pane cannot check, so it
+/// says what happened instead: the row names the read that failed and the next
+/// line carries the error the read returned.
+///
+/// # Arguments
+///
+/// * `ui` - the pane's body.
+/// * `error` - why the bindings could not be read.
+/// * `palette` - the colours to draw with.
+fn read_failure(ui: &mut egui::Ui, error: &str, palette: &Palette) {
+    ui.label(
+        RichText::new(READ_ERROR_TEXT)
+            .size(text_size::BODY)
+            .color(palette.error),
+    );
+    dense_item(
+        ui,
+        palette,
+        0.0,
+        Disclosure::None,
+        Some(palette.error),
+        error,
+        &[],
+    );
+}
+
 /// Draw the pane's empty state: what will fill it, and the one action that gets
 /// a request there.
 ///
@@ -1155,6 +1189,12 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
             header(ui, app, palette);
             ui.add_space(space::SM);
             problems(ui, app, palette);
+            // A read that failed leaves no rows current, so the pane states
+            // that instead of an empty list or the cards of the read before it.
+            if let Some(error) = app.autofix_panel.read_error.clone() {
+                read_failure(ui, &error, palette);
+                return;
+            }
             if app.autofix_panel.rows.is_empty() {
                 empty_state(ui, app, palette);
                 return;

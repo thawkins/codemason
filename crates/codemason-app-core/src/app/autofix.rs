@@ -1136,10 +1136,21 @@ impl App {
         let bindings = match self.storage.autofix_bindings() {
             Ok(bindings) => bindings,
             Err(e) => {
-                tracing::debug!(error = %e, "autofix panel: bindings not read");
+                tracing::warn!(error = %e, "autofix panel: bindings not read");
+                // The rows from the read before this one are no longer current,
+                // so they go rather than standing in for what could not be read.
+                // The watcher's state stays: the heartbeat is a different read,
+                // and it is what the pane's header is about.
+                let watcher = std::mem::take(&mut self.autofix_panel.watcher);
+                self.autofix_panel =
+                    crate::autofix_panel::AutofixPanelView::unreadable(watcher, e.to_string());
                 return;
             }
         };
+        // A summary describes the moment a wake-up fired, so it is dropped once
+        // the fact behind it is no longer true; this is the one place that sees
+        // every binding, so it is where that is noticed.
+        self.forget_spent_autofix_summaries(&bindings);
         let beat = codemason_agent::autofix::WatcherHeartbeat::load(&self.storage);
         let storage = Arc::clone(&self.storage);
         self.autofix_panel = crate::autofix_panel::autofix_view(
@@ -1158,6 +1169,39 @@ impl App {
                     })
             },
         );
+    }
+
+    /// Drop the status bar's Auto-fix summaries whose fact has stopped being
+    /// true.
+    ///
+    /// A summary is written when a wake-up fires and describes that moment:
+    /// `CI failed: 3 attempts`, `PR #67 ready to merge`. Turning Auto-fix off,
+    /// binding and unbinding clear it themselves, because each of those is a
+    /// key the reader presses; a request that is merged or closed, or a session
+    /// that is archived, happens without anyone pressing anything here, and the
+    /// bar used to go on reporting it until the session was rebound. The
+    /// bindings the panel has just read are exactly the fact to test a summary
+    /// against, so this runs on that read and not on a poll of its own.
+    ///
+    /// A paused binding keeps its summary: pausing happens *because* of the
+    /// wake-up, so that summary is the newest true thing about the request.
+    ///
+    /// # Arguments
+    ///
+    /// * `bindings` - every binding, as the panel just read them.
+    fn forget_spent_autofix_summaries(&mut self, bindings: &[codemason_storage::AutofixBinding]) {
+        if self.autofix_status.is_empty() {
+            return;
+        }
+        let live: std::collections::HashSet<&str> = bindings
+            .iter()
+            .filter(|binding| {
+                binding.state.enabled && binding.request.state == "open" && !binding.archived
+            })
+            .map(|binding| binding.request.session_id.as_str())
+            .collect();
+        self.autofix_status
+            .retain(|session_id, _| live.contains(session_id.as_str()));
     }
 
     /// The Auto-fix line the status bar shows for the focused session.
