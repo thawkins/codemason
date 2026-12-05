@@ -7,6 +7,8 @@
 //! works in any process that shares the database. The settings come from
 //! the session's `vcs.autofix` config.
 
+use std::sync::Arc;
+
 use anyhow::{Context, Result};
 use codemason_storage::{AutofixBinding, Storage};
 use serde_json::{Value, json};
@@ -257,40 +259,73 @@ impl Tool for AutofixStatusTool {
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
         super::param_schema::validate_tool_input(&self.parameters_schema(), &input)?;
-        let storage = ctx
-            .storage
-            .as_ref()
-            .context("Storage is not available in this session.")?;
+        let storage = Arc::clone(
+            ctx.storage
+                .as_ref()
+                .context("Storage is not available in this session.")?,
+        );
         let all = input["all"].as_bool().unwrap_or(false);
-        let bindings = storage
-            .autofix_bindings()
-            .context("Could not read Auto-fix bindings")?;
-        let requests: Vec<Value> = bindings
-            .iter()
-            .filter(|b| all || is_watched(b))
-            .map(|b| request_json(storage, b))
-            .collect();
         let settings = ctx
             .config
             .as_ref()
             .map(|c| c.vcs.autofix.clone())
             .unwrap_or_default();
-        let beat = WatcherHeartbeat::load(storage);
-        let report = json!({
-            "all": all,
-            "watcher": watcher_json(beat.as_ref()),
-            "config": {
-                "poll_secs": settings.poll_secs(),
-                "max_attempts": settings.max_attempts(),
-                "default_on": settings.default_on(),
-            },
-            "watched_count": bindings.iter().filter(|b| is_watched(b)).count(),
-            "bound_count": bindings.len(),
-            "requests": requests,
-        });
+        // The report is the bindings query, the heartbeat and one query per
+        // attempt kind per request - 3N+2 of them, all on the connection a
+        // watcher poll writes through, where a contended write waits out the
+        // storage busy timeout (30 s). They run on a blocking thread: an
+        // `async fn` that runs them itself parks a runtime worker for exactly
+        // as long, and a current-thread runtime for that long does nothing at
+        // all.
+        let report = tokio::task::spawn_blocking(move || report(&storage, &settings, all))
+            .await
+            .context("the Auto-fix report could not be read")??;
         Ok(ToolOutput {
             content: render(&report),
             metadata: Some(report),
         })
     }
+}
+
+/// Read everything `autofix_status` reports.
+///
+/// Runs on the blocking thread [`AutofixStatusTool::execute`] hands it to, so
+/// it may block; see there.
+///
+/// # Arguments
+///
+/// * `storage` - the database to read.
+/// * `settings` - the session's `vcs.autofix` configuration.
+/// * `all` - whether to list every bound request rather than only the watched
+///   ones.
+///
+/// # Errors
+///
+/// Returns an error when the bindings cannot be read.
+fn report(
+    storage: &Storage,
+    settings: &codemason_config::VcsAutofixConfig,
+    all: bool,
+) -> Result<Value> {
+    let bindings = storage
+        .autofix_bindings()
+        .context("Could not read Auto-fix bindings")?;
+    let requests: Vec<Value> = bindings
+        .iter()
+        .filter(|b| all || is_watched(b))
+        .map(|b| request_json(storage, b))
+        .collect();
+    let beat = WatcherHeartbeat::load(storage);
+    Ok(json!({
+        "all": all,
+        "watcher": watcher_json(beat.as_ref()),
+        "config": {
+            "poll_secs": settings.poll_secs(),
+            "max_attempts": settings.max_attempts(),
+            "default_on": settings.default_on(),
+        },
+        "watched_count": bindings.iter().filter(|b| is_watched(b)).count(),
+        "bound_count": bindings.len(),
+        "requests": requests,
+    }))
 }
