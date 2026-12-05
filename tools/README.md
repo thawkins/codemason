@@ -169,7 +169,7 @@ second checkout.
 
 ## Cross-check
 
-`scripts/count_functions.py` is the older, multi-language counter and agrees on
+`scripts/count_definitions.py` is the older, multi-language counter and agrees on
 production totals: on `crates/codemason-config/src` both report 371, and on
 `crates/codemason-gui/src` both report 763. This tool differs deliberately in two
 places: it always includes body-less trait/impl declarations (the script gates
