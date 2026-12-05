@@ -1125,20 +1125,26 @@ impl App {
                 target.clear_selection();
                 *active_field = field;
             }
+            // A click drops the selection, as the sibling arms do: a stale
+            // range would be replaced by the next keystroke (audit AC-01).
             ProviderSetupStep::GitLabSetup {
                 url_input,
                 url_cursor,
+                url_selection,
                 token_input,
                 token_cursor,
+                token_selection,
                 active_field,
                 ..
             } => match field {
                 0 => {
                     *url_cursor = index.min(url_input.chars().count());
+                    *url_selection = None;
                     *active_field = 0;
                 }
                 1 => {
                     *token_cursor = index.min(token_input.chars().count());
+                    *token_selection = None;
                     *active_field = 1;
                 }
                 _ => {}

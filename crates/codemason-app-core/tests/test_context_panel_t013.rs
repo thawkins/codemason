@@ -109,7 +109,26 @@ fn test_effective_snapshot_prefers_cache() {
     // FR-015: renders read the cached snapshot rather than recomputing
     // disk-backed values per frame. The first frame before any refresh
     // completes falls back to the synchronous computation.
+    //
+    // Both computations read the project's git status, so the project is
+    // pinned to an empty repository of the test's own: the process cwd is the
+    // checkout, which other test processes write into while this one runs, and
+    // two reads of it could differ (a CI run counted 20 more system-prompt
+    // tokens on the second).
+    let project = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/test_context_panel_t013")
+        .join(format!("prefers-cache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(&project).expect("project dir");
+    let status = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&project)
+        .status()
+        .expect("git");
+    assert!(status.success(), "git init");
     let mut app = support::make_app();
+    app.cwd_path = project.clone();
+    app.session.directory = project;
     let fallback = app.context_effective_snapshot();
     let direct = app.context_partition_snapshot();
     assert_eq!(fallback, direct, "first-frame fallback must be accurate");

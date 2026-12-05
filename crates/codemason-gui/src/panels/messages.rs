@@ -784,6 +784,9 @@ impl MessagesView {
         // messages, one widget each (FR-013), so every one of them is stamped
         // as drawn and gated on its own answer delay (FR-018).
         let answerable = app.note_questions_shown();
+        // Before drawing, and whatever is on screen: a question that settled
+        // off-screen leaves no draft behind (audit GU-02).
+        question_widget::reconcile(ui.ctx(), app);
         self.show_with_questions(ui, app, palette, &app.session.questions, &answerable)
     }
 

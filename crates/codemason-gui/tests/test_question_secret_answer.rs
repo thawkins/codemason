@@ -348,3 +348,74 @@ async fn test_enter_on_an_empty_draft_answers_nothing() {
     );
     assert_eq!(harness.state().app.session.questions.len(), 1);
 }
+
+/// What the askpass question still holds in egui memory: its draft, and
+/// whether its answer editor's state is stored.
+fn held(harness: &Harness<'static, State>) -> (Option<String>, bool) {
+    codemason_gui::panels::question_widget::held_state_for_test(&harness.ctx, SESSION, "askpass-1")
+}
+
+#[tokio::test]
+async fn test_an_answered_secret_question_leaves_no_draft_in_memory() {
+    // Deep-refactor audit 2026-12-05, GU-02: the typed credential and the
+    // editor's undo snapshots stayed in egui memory for the process's life.
+    let mut app = app();
+    app.session.questions.push(askpass("askpass-1"));
+    let mut harness = harness(app);
+    wait_answerable(&mut harness);
+    let field = harness.get_by_label(ANSWER_LABEL);
+    field.focus();
+    field.type_text(PASSWORD);
+    harness.run();
+    assert_eq!(held(&harness).0.as_deref(), Some(PASSWORD), "typed");
+
+    harness.get_by_label(SUBMIT).click();
+    harness.run();
+
+    assert_eq!(held(&harness), (None, false), "nothing of it is kept");
+}
+
+#[tokio::test]
+async fn test_a_secret_question_settled_elsewhere_leaves_no_draft_in_memory() {
+    let mut app = app();
+    app.session.questions.push(askpass("askpass-1"));
+    let mut harness = harness(app);
+    harness.run();
+    let field = harness.get_by_label(ANSWER_LABEL);
+    field.focus();
+    field.type_text(PASSWORD);
+    harness.run();
+    assert!(held(&harness).1, "the editor holds its state while typing");
+
+    // Another surface answers it; the transcript draws its settled record.
+    assert!(
+        harness
+            .state_mut()
+            .app
+            .settle_externally_answered_question("askpass-1", "")
+    );
+    harness.run();
+
+    assert_eq!(held(&harness), (None, false), "nothing of it is kept");
+}
+
+#[tokio::test]
+async fn test_a_secret_question_that_ends_undrawn_leaves_no_draft_in_memory() {
+    // The #180 review: cleanup tied to drawing the settled card missed a
+    // question that ends while its card is off-screen or its session parked.
+    // Here it leaves the pending list and nothing is drawn in its place.
+    let mut app = app();
+    app.session.questions.push(askpass("askpass-1"));
+    let mut harness = harness(app);
+    harness.run();
+    let field = harness.get_by_label(ANSWER_LABEL);
+    field.focus();
+    field.type_text(PASSWORD);
+    harness.run();
+    assert_eq!(held(&harness).0.as_deref(), Some(PASSWORD), "typed");
+
+    harness.state_mut().app.session.questions.clear();
+    harness.run();
+
+    assert_eq!(held(&harness), (None, false), "nothing of it is kept");
+}
