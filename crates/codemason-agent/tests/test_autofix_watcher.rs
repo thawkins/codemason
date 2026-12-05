@@ -2156,3 +2156,82 @@ async fn test_autofix_watcher_automerge_gitlab_keeps_a_fork_branch() {
         .await;
     assert_eq!(kinds(&watcher.tick().await), ["ready", "merged"]);
 }
+
+/// Binds a second session, `s2`, to the same request as `s`, on the same host.
+fn bind_second_session(storage: &Storage) {
+    storage
+        .create_session("s2", "/nonexistent/autofix2")
+        .expect("s2");
+    storage
+        .set_session_request(&SessionRequest {
+            session_id: "s2".to_string(),
+            forge: "github".to_string(),
+            host: "example.invalid".to_string(),
+            repo: "acme/app".to_string(),
+            number: 7,
+            title: "Fix".to_string(),
+            web_url: "https://example.invalid/7".to_string(),
+            head_branch: "fix".to_string(),
+            state: "open".to_string(),
+        })
+        .expect("bind s2");
+    assert!(storage.set_session_autofix("s2", true).expect("on"));
+}
+
+/// How many requests `server` received for `at`.
+async fn hits(server: &MockServer, at: &str) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.url.path() == at)
+        .count()
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_reads_the_token_user_once_per_poll() {
+    // AF-06: `GET /user` was asked for every binding, though every binding on
+    // one host uses that host's token.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    bind_second_session(&storage);
+    let watcher = github_watcher(&storage, &server);
+    github_pull(&server, SHA_A, &[], false, json!([])).await;
+
+    watcher.tick().await;
+
+    assert_eq!(
+        hits(&server, "/repos/acme/app/pulls/7").await,
+        2,
+        "both bindings were polled"
+    );
+    assert_eq!(hits(&server, "/user").await, 1, "one token, one lookup");
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_stops_asking_a_rate_limited_host() {
+    // AF-06: a rate limit got no backoff; every remaining binding on the host
+    // spent another call on it.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    bind_second_session(&storage);
+    let watcher = github_watcher(&storage, &server);
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .insert_header("x-ratelimit-remaining", "0")
+                .set_body_string("API rate limit exceeded"),
+        )
+        .mount(&server)
+        .await;
+
+    assert_eq!(watcher.tick().await, Vec::new());
+
+    assert_eq!(
+        hits(&server, "/repos/acme/app/pulls/7").await,
+        1,
+        "the second binding waits for the next poll"
+    );
+}

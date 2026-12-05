@@ -3204,13 +3204,14 @@ impl SessionProcessor {
             compaction_attempted_this_turn: state.compaction_attempted_this_turn,
             last_reported_input_tokens: state.last_reported_input_tokens,
             last_finish_reason: state.last_finish_reason.clone(),
+            token_tracker: std::mem::take(&mut state.token_tracker),
         };
         // T-007 (FR-011): an exhausted LLM-stage failure (transport error
         // after the internal retry budget, permanent API error, context
         // overflow that no compaction path could recover) is unrecoverable
         // - terminate an active loop with status `error`, surface the
         // reason, and stop without another request.
-        let llm_result = match self
+        let step = self
             .call_llm_step(
                 session_id,
                 env.agent,
@@ -3222,8 +3223,9 @@ impl SessionProcessor {
                 llm_request_start,
                 env.profiler,
             )
-            .await
-        {
+            .await;
+        state.token_tracker = std::mem::take(&mut loop_state.token_tracker);
+        let llm_result = match step {
             Ok(result) => result,
             Err(e) => {
                 self.terminate_loop_on_fatal_error(

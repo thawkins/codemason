@@ -226,9 +226,61 @@ pub async fn fetch_snapshot(
     remote: &ProjectRemote,
     number: u64,
 ) -> Result<Snapshot, FetchError> {
+    fetch_snapshot_with(source, remote, number, &mut TokenUsers::new()).await
+}
+
+/// The token user of each forge host, as read once per watcher poll (AF-06).
+///
+/// Every binding on one host is polled with that host's credentials, so the
+/// token's user is the same for all of them: `GET /user` was asked once per
+/// binding. Keyed by forge and host; `None` records a token whose user cannot
+/// be read, so that is not asked again either.
+type TokenUsers = HashMap<(RemoteKind, String), Option<String>>;
+
+/// What one watcher poll learns about each forge host and shares across its
+/// bindings (AF-06).
+#[derive(Debug, Default)]
+struct PollScope {
+    /// The token user of each host, read once.
+    users: TokenUsers,
+    /// The hosts that refused a call for rate limiting; their remaining
+    /// bindings wait for the next poll.
+    rate_limited: HashSet<(RemoteKind, String)>,
+}
+
+/// One host's place in [`TokenUsers`].
+type UserSlot<'a> = std::collections::hash_map::Entry<'a, (RemoteKind, String), Option<String>>;
+
+/// [`fetch_snapshot`], reading the token's user through `users`.
+async fn fetch_snapshot_with(
+    source: &RequestSource,
+    remote: &ProjectRemote,
+    number: u64,
+    users: &mut TokenUsers,
+) -> Result<Snapshot, FetchError> {
+    let key = (remote.kind, remote.host.clone());
     match source {
-        RequestSource::GitHub(client) => github_snapshot(client, remote, number).await,
-        RequestSource::GitLab(client) => gitlab_snapshot(client, remote, number).await,
+        RequestSource::GitHub(client) => {
+            github_snapshot(client, remote, number, users.entry(key)).await
+        }
+        RequestSource::GitLab(client) => {
+            gitlab_snapshot(client, remote, number, users.entry(key)).await
+        }
+    }
+}
+
+/// The token's user from `slot`, reading it with `read` the first time.
+async fn token_user(
+    slot: UserSlot<'_>,
+    read: impl std::future::Future<Output = anyhow::Result<Value>>,
+    field: &str,
+) -> Result<Option<String>, FetchError> {
+    match slot {
+        UserSlot::Occupied(known) => Ok(known.get().clone()),
+        UserSlot::Vacant(empty) => {
+            let user = identity(read.await, field)?;
+            Ok(empty.insert(user).clone())
+        }
     }
 }
 
@@ -607,6 +659,7 @@ async fn github_snapshot(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     remote: &ProjectRemote,
     number: u64,
+    user: UserSlot<'_>,
 ) -> Result<Snapshot, FetchError> {
     let repo = &remote.path;
     let pull = client
@@ -750,7 +803,7 @@ async fn github_snapshot(
     }
 
     // Review comments by anyone but the token's own user.
-    let Some(me) = identity(client.current_user().await, "login")? else {
+    let Some(me) = token_user(user, client.current_user(), "login").await? else {
         return Ok(snapshot(info, head_sha, items, false));
     };
     let mut comments = Vec::new();
@@ -898,6 +951,7 @@ async fn gitlab_snapshot(
     client: &codemason_tools_vcs::gitlab::GitLabClient,
     remote: &ProjectRemote,
     number: u64,
+    user: UserSlot<'_>,
 ) -> Result<Snapshot, FetchError> {
     let project = codemason_tools_vcs::percent::encode_project_path(&remote.path);
     let mr = client
@@ -986,7 +1040,7 @@ async fn gitlab_snapshot(
     // stops counting once it is resolved; a note that is not resolvable (a
     // plain MR comment) has no resolved state and always counts, which is
     // where "please also handle X" lands.
-    let Some(me) = identity(client.get("/user").await, "username")? else {
+    let Some(me) = token_user(user, client.get("/user"), "username").await? else {
         return Ok(snapshot(info, head_sha, items, false));
     };
     let discussions = gitlab_list(
@@ -1362,8 +1416,9 @@ impl AutofixWatcher {
         };
         let mut published = Vec::new();
         let mut problems = Vec::new();
+        let mut scope = PollScope::default();
         for binding in &bindings {
-            for event in self.check(binding, &mut problems).await {
+            for event in self.check(binding, &mut problems, &mut scope).await {
                 self.event_bus.publish(event.clone());
                 published.push(event);
             }
@@ -1394,7 +1449,12 @@ impl AutofixWatcher {
     }
 
     /// The events one binding's poll produces; records what it acts on.
-    async fn check(&self, binding: &SessionRequest, problems: &mut Vec<String>) -> Vec<Event> {
+    async fn check(
+        &self,
+        binding: &SessionRequest,
+        problems: &mut Vec<String>,
+        scope: &mut PollScope,
+    ) -> Vec<Event> {
         let Some(kind) = RemoteKind::parse(&binding.forge) else {
             return Vec::new();
         };
@@ -1408,6 +1468,17 @@ impl AutofixWatcher {
         };
         let noun = kind.noun();
         let request = format!("{} {}{}", noun.short, noun.sigil, binding.number);
+        let host = (kind, binding.host.clone());
+        if scope.rate_limited.contains(&host) {
+            // The host refused an earlier binding this poll: asking again
+            // only spends more of the exhausted budget (AF-06). The next poll
+            // tries again.
+            problems.push(format!(
+                "{request} ({}): skipped, {} is rate limited",
+                binding.repo, binding.host
+            ));
+            return Vec::new();
+        }
         let Some(source) = (self.sources)(&remote) else {
             tracing::debug!(session_id = %binding.session_id, "autofix: no credentials");
             problems.push(format!(
@@ -1416,9 +1487,14 @@ impl AutofixWatcher {
             ));
             return Vec::new();
         };
-        let snap = match fetch_snapshot(&source, &remote, binding.number).await {
+        let snap = match fetch_snapshot_with(&source, &remote, binding.number, &mut scope.users)
+            .await
+        {
             Ok(snap) => snap,
             Err(e) => {
+                if matches!(e, FetchError::RateLimited(_)) {
+                    scope.rate_limited.insert(host);
+                }
                 tracing::warn!(error = %e, session_id = %binding.session_id, "autofix: poll failed");
                 let text = codemason_types::sanitize::redact_secrets(&e.to_string());
                 let short: String = text.chars().take(200).collect();

@@ -600,6 +600,14 @@ pub struct MessagesView {
     offsets: Vec<f32>,
     /// Whether a height changed since `offsets` was built.
     offsets_dirty: bool,
+    /// How many times `offsets` was rebuilt since the view was created.
+    offset_rebuilds: usize,
+    /// Whether [`Self::entries`] may hold anchored (question or plan) entries:
+    /// set when [`Self::place_anchored`] places some, cleared when
+    /// [`Self::take_anchored_entries`] lifts them out. While it is clear the
+    /// per-frame lift-and-replace has nothing to move and is skipped, so an
+    /// idle transcript with no questions or plans costs no rebuild (GU-04).
+    has_anchored: bool,
     /// Messages laid out in the last frame.
     laid_out: usize,
     /// Messages rendered through the core since the view was created.
@@ -740,6 +748,8 @@ impl Default for MessagesView {
             entries: Vec::new(),
             offsets: Vec::new(),
             offsets_dirty: false,
+            offset_rebuilds: 0,
+            has_anchored: false,
             laid_out: 0,
             rendered: 0,
             first_visible: None,
@@ -1094,6 +1104,14 @@ impl MessagesView {
         self.laid_out
     }
 
+    /// How many times the entry offsets were rebuilt since the view was
+    /// created (cumulative).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn offset_rebuild_count(&self) -> usize {
+        self.offset_rebuilds
+    }
+
     /// How many messages have been rendered through the core since the
     /// view was created (cumulative).
     #[doc(hidden)]
@@ -1334,6 +1352,11 @@ impl MessagesView {
     /// letting it jump.
     fn take_anchored_entries(&mut self) -> HashMap<String, f32> {
         let mut heights = HashMap::new();
+        if !std::mem::take(&mut self.has_anchored) {
+            // Nothing is anchored: the entries are already the messages in
+            // order, and the offsets still describe them.
+            return heights;
+        }
         let entries = std::mem::take(&mut self.entries);
         for entry in entries {
             if matches!(entry.kind, EntryKind::Question | EntryKind::Plan) {
@@ -1502,6 +1525,7 @@ impl MessagesView {
         orphans.extend(by_anchor.into_values().flatten());
         orphans.append(&mut out);
         self.entries = orphans;
+        self.has_anchored = true;
         self.offsets_dirty = true;
     }
 
@@ -1601,6 +1625,7 @@ impl MessagesView {
             self.offsets.push(top);
         }
         self.offsets_dirty = false;
+        self.offset_rebuilds += 1;
     }
 
     /// Lay out and draw the messages intersecting `viewport`.
