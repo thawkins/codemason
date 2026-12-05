@@ -160,18 +160,18 @@ Checked and safe:
 
 ## 4. Infra / hygiene
 
-- IN-01, IN-02 and IN-03 (section 2c).
+- IN-01, IN-03, IN-06 and IN-07 are **done**; IN-02 is **dropped** (section 2c, car L).
 - **IN-04 (owner OK needed):** stray files with no references, all from the initial commit:
   - `slice_panic.rs` (already marked for deletion at `docs/reports/code-audit.md:195`);
   - `spec.json`, `skills-lock.json`, `CleanAllProjects.sh`;
   - `scripts/fedora-dnf-grafana-repair.sh`, `scripts/install-artcraft-*.sh`, `scripts/research_baseline.sh`, `scripts/count_modules.py`.
 - **IN-05 (owner OK needed):** two overlapping, stale crate inventories (`CRATE_INVENTORY.*`, `crates-inventory.*`) and `function-counts.*`. They hold absolute local paths, and their `.md` files are root files that the AGENTS.md list does not allow.
-- **IN-06:** two different `count_functions.py` (in `tools/` and `scripts/`), each with its own doc.
-- **IN-07:** normal dependencies are still declared with literal versions where a workspace entry would keep them in step:
-  - flate2/tar (4 crates);
-  - tree-sitter plus 8 grammars (app-core and codeindex, which must move together);
+- **IN-06 (done):** two different `count_functions.py` (in `tools/` and `scripts/`), each with its own doc. The older one is now `scripts/count_definitions.py`; both are kept because neither is a superset, and `tools/README.md` already framed them as a canonical counter plus an independent cross-check.
+- **IN-07 (done):** normal dependencies were still declared with literal versions where a workspace entry would keep them in step:
+  - flate2/tar (3 crates);
+  - tree-sitter plus 16 grammars (app-core and codeindex, which must move together);
   - resvg and which;
-  - `libc` in types, which ignores the workspace entry.
+  - `libc` in types, which ignored the workspace entry.
 
 - **IN-10 (found in the #174 review):** test scratch goes to the system temp directory, which AGENTS.md ("Temporary Files": no `/tmp`; use `target/temp`) rules out. Counts are at `3be1258b`, with `P='TempDir::new\(\)|tempdir\(\)|std::env::temp_dir\(\)'`:
   - **1,247 calls:** `grep -rhoE "$P" crates/*/tests tests | wc -l`.
@@ -274,7 +274,7 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 | I. Perf | GU-03, GU-04, AF-06, AG3-13 | Same results | Read-count and forge-call counters in tests | Proposed |
 | J. Docs and lying comments | section 5 "Lying comments" | Text only (plus the model-facing error at `structured_memory.rs:437`) | `cargo doc` with no unresolved links; re-grep the tests per string | Proposed |
 | K. Small duplicates and dead code | AF-08 (part), AF-09 (agent), AF-12, AF-13, AC-09, AC2-06/07/08/11, GU-05, GU-07, GU-08, GU-09 (part), GU-12/13/14 | The suites pass unchanged; no test edits | each touched crate's suite | Proposed |
-| L. Infra | IN-01, IN-02, IN-03, IN-06, IN-07 (IN-04 and IN-05 after D-05) | Same build | `cargo build --locked`; `cargo bench --no-run`; a non-vacuity run of the bench guard | Proposed |
+| L. Infra | IN-01, IN-03, IN-06, IN-07 (IN-02 dropped; IN-04 and IN-05 after D-05) | Same build | `cargo metadata --locked` (graph and `Cargo.lock` unchanged); `cargo check --locked` on the touched crates; `scripts/count_definitions.py --self-test` | **Done** for IN-01, IN-03, IN-06 and IN-07. IN-02 is **dropped with PERF-078**: it is a bench whose `[[bench]]` target was never registered, and with no perf gate there is nothing for that bench to feed. The bench half of the old validation (`cargo bench --no-run`, a non-vacuity run of the bench guard) went with it |
 | M. Monsters | section 5 monster rows, one function per commit | Same behaviour | each crate's suite, unchanged | Proposed |
 | T. Test scratch out of `/tmp` | IN-10 | Same assertions; only where fixtures live changes | Re-derive the count at the branch point; per crate, the suite passes unchanged and its count goes to 0; a guard script (`check-test-scratch.sh`) fails on a reintroduced call; non-vacuity: seed one call and show the guard fails | Proposed |
 | Z. Structural | section 6 (GU-09 rest, GU-10, AC-07, AF-08/09 app-core, the `slash.rs` move) | Every sanctioned test edit listed in advance, then approved; guard rewrites get a non-vacuity proof | full workspace suite | Blocked: needs approval of the test-edit list |
