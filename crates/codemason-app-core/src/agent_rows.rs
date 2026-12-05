@@ -813,10 +813,12 @@ fn delete_leader(app: &mut App, session_id: &str, team_name: &str) {
             Ok(dir) => team_dir = Some(dir),
             Err(e) => dir_error = Some(e),
         }
-        // The manager is left to the check below (a same-named team in
-        // another project keeps its own), so only the views are reset here.
-        for view in std::iter::once(&mut app.session).chain(app.background.iter_mut()) {
-            view.forget_team(team_name);
+        // Only views of this leader's own team folder are reset, and the
+        // manager is left to the check below: a same-named team in another
+        // project keeps both. Without a folder nothing is deleted on disk,
+        // so nothing is forgotten either.
+        if let Some(dir) = team_dir.as_deref() {
+            app.forget_team_in_views(team_name, Some(dir));
         }
     }
     // Only this leader's own manager is shut down and dropped: a manager of

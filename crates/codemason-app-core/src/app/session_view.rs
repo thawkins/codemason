@@ -520,9 +520,9 @@ impl SessionView {
     }
 
     /// Drop everything this view holds for `team_name` once that team is
-    /// closed or removed: the open team with its member list, its focused
-    /// teammate and task counts when it is the view's team, its message
-    /// counters, and a swarm state that names it.
+    /// closed or removed: the open team with its member list and task counts
+    /// when it is the view's team, a focused teammate of that team, its
+    /// message counters, and a swarm state that names it.
     ///
     /// The one copy of this reset (audit AC-02): six hand-written copies had
     /// drifted, so deleting a leader left `swarm_state` set (a stale
@@ -539,11 +539,19 @@ impl SessionView {
         {
             self.active_team = None;
             self.team_members.clear();
-            self.focused_teammate = None;
             // A removed team's tasks are gone with it, so the cached counts
             // are cleared rather than only marked stale.
             self.team_task_counts.clear();
             self.team_task_counts_dirty = true;
+        }
+        // The focus is keyed by its own team, which need not be the active
+        // one: another tracked team's teammate can be focused.
+        if self
+            .focused_teammate
+            .as_ref()
+            .is_some_and(|(team, _)| team == team_name)
+        {
+            self.focused_teammate = None;
         }
         self.team_message_counts
             .retain(|(team, _), _| team != team_name);
