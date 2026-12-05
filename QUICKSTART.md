@@ -1667,7 +1667,7 @@ cdmn db prune --days 30
 
 `--days` accepts both `--days N` and `--days=N`; the value must be a positive day
 count (a zero-day window would empty the store, so it is refused). The
-confirmation dialog opens on `No`, so a stray `Enter` deletes nothing.
+confirmation dialog opens on `Cancel`, so a stray `Enter` deletes nothing.
 
 To run the same prune automatically at every start, enable retention in
 `codemason.json`:

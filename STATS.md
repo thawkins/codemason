@@ -30,6 +30,39 @@
 > **343**; `cargo clippy --workspace --all-targets`, `cargo fmt --check` and the
 > `scripts/check-*` guards are clean.
 
+> **Deep-refactor car B (unreleased).** No crate or public API is added or
+> removed. Two panics on non-ASCII input are fixed: an NBSP-indented
+> `old_string` in the edit cascade (`replace::indent_shift`) and a lone-quote
+> `@"` include line in an instruction file (`parse_include_directive`). One new
+> test file (`test_replace_non_ascii_indent.rs`) and one new test in
+> `test_instruction_includes.rs` lock them.
+
+> **Material follow-ups (unreleased).** No crate is added or removed.
+> `b508f4d` adds two public functions in `codemason-gui`,
+> `material::text_field::outlined_dense_field` (with `DENSE_HEIGHT`) and
+> `material::feedback::circular_progress_sized`, and removes
+> `dialogs::confirm::NO` in favour of `CANCEL`: one key-hint separator,
+> `Cancel` on every confirmation, a Material hex field in the theme editor and
+> the Material spinner in the status bar. `366fc03` shortens the confirm hints
+> to one line. Three tests are added (the dense field's height, editing and
+> error outline; the sized spinner's size and 60 ms frame). `e468c10` fixes two
+> clippy 1.97 `duration_suboptimal_units` warnings in `codemason-app-core`
+> tests. `codemason-gui`: 968 tests pass. README.md is unchanged; SPEC.md,
+> QUICKSTART.md, GUI-QUICKSTART.md and CHANGELOG.md describe the change.
+
+> **Material consistency pass over the GUI dialogs (unreleased).** No crate is
+> added or removed. `1209cd8` adds one public function,
+> `material::dialog::dialog_error`, and changes eight dialogs, the store rail
+> headings, the confirm action row, the Output view footer and the sessions
+> row highlight in `codemason-gui`; three tests are added (the filled button
+> follows the selection, shared error text, the Output view's Close at its
+> foot), each shown to fail without its fix. `c162982` fixes the clippy 1.97
+> `float_cmp` and `duration_suboptimal_units` warnings in eight GUI test files,
+> the GUI test support and `codemason-server` without weakening any assertion.
+> `codemason-gui`: 965 tests pass. README.md and QUICKSTART.md are unchanged
+> (no command or setting moved); SPEC.md, GUI-QUICKSTART.md and CHANGELOG.md
+> describe the change.
+
 > **The root cause of the Ollama Cloud stalls (unreleased).** No crate, file or
 > public API is added or removed. `2f623695` changes the wire encoders in
 > `codemason-llm` only: native Ollama sends a step's text and tool calls as one

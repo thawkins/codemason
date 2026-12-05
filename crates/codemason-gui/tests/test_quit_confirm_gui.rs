@@ -23,7 +23,7 @@ use codemason_gui::dialogs::confirm::{
 };
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 /// The session the tests' work belongs to.
 const SESSION: &str = "session-quit";
@@ -335,4 +335,71 @@ fn test_an_open_overlay_does_not_take_the_dialogs_keys() {
 
     assert!(!shown(&harness), "Esc cancelled the quit confirmation");
     assert!(harness.state().app().is_running, "the app keeps running");
+}
+
+// ---------------------------------------------------------------------------
+// The emphasised button follows the selection
+// ---------------------------------------------------------------------------
+
+/// Whether the button labelled `label` sits on a filled `primary` container,
+/// i.e. is drawn as the Material filled (emphasised) button.
+fn drawn_filled(harness: &Harness<'static, Shell>, label: &str) -> bool {
+    let centre = harness.get_by_label(label).rect().center();
+    let palette = codemason_gui::palette::palette_for(harness.state().app(), &harness.ctx);
+    let primary = codemason_gui::palette::rgb(palette.m3.primary);
+    harness.output().shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Rect(rect)
+            if rect.fill == primary && rect.rect.contains(centre))
+    })
+}
+
+#[test]
+fn test_the_filled_button_is_the_one_enter_picks() {
+    let (_runtime, mut harness) = rig(|app| app.request_quit());
+    harness.run();
+    assert!(
+        drawn_filled(&harness, QUIT_CANCEL),
+        "Cancel is selected on open"
+    );
+    assert!(!drawn_filled(&harness, QUIT_ACTION));
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run();
+    assert!(
+        drawn_filled(&harness, QUIT_ACTION),
+        "Right moves the emphasis"
+    );
+    assert!(!drawn_filled(&harness, QUIT_CANCEL));
+}
+
+/// Whether the button labelled `label` is marked selected for assistive
+/// technology.
+fn selected_for_screen_readers(harness: &Harness<'static, Shell>, label: &str) -> Option<bool> {
+    harness
+        .get_by_role_and_label(Role::Button, label)
+        .accesskit_node()
+        .is_selected()
+}
+
+#[test]
+fn test_the_enter_target_is_selected_for_screen_readers() {
+    let (_runtime, mut harness) = rig(|app| app.request_quit());
+    harness.run();
+    assert_eq!(
+        selected_for_screen_readers(&harness, QUIT_CANCEL),
+        Some(true)
+    );
+    assert_eq!(
+        selected_for_screen_readers(&harness, QUIT_ACTION),
+        Some(false)
+    );
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run();
+    assert_eq!(
+        selected_for_screen_readers(&harness, QUIT_ACTION),
+        Some(true)
+    );
+    assert_eq!(
+        selected_for_screen_readers(&harness, QUIT_CANCEL),
+        Some(false)
+    );
 }

@@ -1,6 +1,10 @@
 //! Tests for `codemason_gui::material::list`: an item's height for one and
 //! two lines, its accessible name and selected state, and its clicks.
 
+// Layout values are compared exactly on purpose: the drawing is
+// deterministic, and a tolerance would hide an off-by-a-fraction drift.
+#![allow(clippy::float_cmp)]
+
 #[path = "support_material.rs"]
 mod support_material;
 

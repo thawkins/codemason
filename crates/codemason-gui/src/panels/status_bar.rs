@@ -64,34 +64,12 @@ pub const STATUS_LINE_LABEL: &str = "Status";
 /// Accessible label of the spinner shown while a turn is running.
 pub const BUSY_LABEL: &str = "Working";
 
-/// How often the busy spinner asks for a new frame.
-const SPINNER_FRAME: std::time::Duration = std::time::Duration::from_millis(60);
-
-/// A progress spinner: a three-quarter arc that turns once a second,
-/// labelled `label` for assistive technology.
-///
-/// It asks for its next frame after [`SPINNER_FRAME`] instead of at once, so
-/// an idle window still sleeps between frames.
+/// A progress spinner one line of body text high: Material's circular
+/// progress indicator at that size, labelled `label` for assistive
+/// technology.
 pub(crate) fn busy_spinner(ui: &mut egui::Ui, palette: &Palette, label: &str) {
     let size = ui.text_style_height(&egui::TextStyle::Body);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    if ui.is_rect_visible(rect) {
-        let radius = size.mul_add(0.5, -2.0);
-        let start = (ui.input(|i| i.time) * std::f64::consts::TAU) as f32;
-        let points: Vec<egui::Pos2> = (0..=24)
-            .map(|step| {
-                let sweep = step as f32 / 24.0 * std::f32::consts::TAU;
-                let angle = sweep.mul_add(0.75, start);
-                rect.center() + radius * egui::vec2(angle.cos(), angle.sin())
-            })
-            .collect();
-        ui.painter().add(egui::Shape::line(
-            points,
-            egui::Stroke::new(2.0, palette.accent),
-        ));
-    }
-    ui.ctx().request_repaint_after(SPINNER_FRAME);
-    response.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, label));
+    crate::material::feedback::circular_progress_sized(ui, palette, size, label);
 }
 
 /// Characters of the last prompt shown in its tag, as in the TUI.

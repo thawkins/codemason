@@ -742,8 +742,8 @@ fn test_autofix_panel_card_menu_remove_no_leaves_the_card() {
     rig.harness.run();
     assert!(rig.harness.state().app().row_action_confirm_open());
 
-    // `No` is the dialog's cancelling button, beside the verb.
-    rig.harness.get_by_label("No").click();
+    // `Cancel` is the dialog's cancelling button, beside the verb.
+    rig.harness.get_by_label("Cancel").click();
     rig.harness.run_steps(3);
 
     let app = rig.harness.state().app();
