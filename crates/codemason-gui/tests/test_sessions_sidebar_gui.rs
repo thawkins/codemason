@@ -11,6 +11,10 @@
 //! `crate::frame::publish`, which draws the GUI panels the App shows;
 //! assertions that read the drawn terminal frame were dropped with it.
 
+// Layout values are compared exactly on purpose: the drawing is
+// deterministic, and a tolerance would hide an off-by-a-fraction drift.
+#![allow(clippy::float_cmp)]
+
 use crate::term_events::CrosstermAppExt;
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_agent::event::Event;

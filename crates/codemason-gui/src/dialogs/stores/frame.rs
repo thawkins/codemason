@@ -48,8 +48,8 @@ pub const SIZE_FRACTION: f32 = 0.85;
 /// Width of the filter rail, in points.
 pub const RAIL_WIDTH: f32 = 216.0;
 
-/// Text size of a rail section's heading (Label Small, 20% larger).
-pub const RAIL_HEADING_SIZE: f32 = text_size::SMALL * 1.2;
+/// Height of a rail section's heading text, in points (M3 Title Small).
+pub const RAIL_HEADING_SIZE: f32 = text_size::BODY;
 
 /// Share of the rail's height the marketplace section takes.
 pub const MARKETPLACE_SHARE: f32 = 0.5;
@@ -434,29 +434,23 @@ fn filter_section(
     inner.inner
 }
 
-/// A rail section's heading: `label` in reversed colours (the surface
-/// colour on an on-surface band) at [`RAIL_HEADING_SIZE`], full width.
+/// A rail section's heading: `label` as a Material navigation drawer
+/// section header (Title Small in `on_surface_variant` on the rail's own
+/// surface) at [`RAIL_HEADING_SIZE`], full width.
+///
+/// The heading used to be a reversed `on_surface` band; on a light theme
+/// that drew a near-black bar in a light dialog, the one surface in the
+/// window that was not built from a Material role pair.
 fn section_heading(ui: &mut egui::Ui, palette: &Palette, label: &str) {
-    let m3 = &palette.m3;
     let height = space::SM.mul_add(2.0, RAIL_HEADING_SIZE);
     let (band, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    ui.painter().rect_filled(
-        band,
-        CornerRadius {
-            nw: radius::MD,
-            ne: radius::MD,
-            sw: 0,
-            se: 0,
-        },
-        rgb(m3.on_surface),
-    );
     ui.painter().text(
         egui::pos2(band.min.x + space::LG, band.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(RAIL_HEADING_SIZE),
-        rgb(m3.surface),
+        crate::material::label_large(ui.ctx()),
+        rgb(palette.m3.on_surface_variant),
     );
     plain_tooltip(response, palette, PANES_TOOLTIP);
 }
@@ -529,7 +523,7 @@ fn failed(ui: &mut egui::Ui, palette: &Palette, cause: &str) -> bool {
         ui.add_space(space::LG);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = GAP;
-            ui.add(Label::new(RichText::new(cause).color(rgb(palette.m3.error))).wrap());
+            crate::material::dialog::dialog_error(ui, palette, cause);
             pressed = button(ui, palette, ButtonKind::Tonal, None, RETRY).clicked();
         });
     });

@@ -323,14 +323,14 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             list.inner
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::List, true, MODELS_LABEL));
             ui.add_space(space::LG);
-            material_hint(ui, &palette, HINT);
-            ui.add_space(space::LG);
             material_actions(
                 ui,
                 &palette,
                 &[(SELECT, plain(Key::Enter)), (CANCEL, plain(Key::Esc))],
                 !shown.is_empty(),
             );
+            ui.add_space(space::LG);
+            material_hint(ui, &palette, HINT);
         },
     );
     ctx.data_mut(|d| d.insert_temp(filter_id(), text));

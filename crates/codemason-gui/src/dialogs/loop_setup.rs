@@ -36,8 +36,8 @@ use super::{
 use crate::material::chip::{ChipKind, chip};
 use crate::material::list::list_item;
 use crate::material::text_field::{focus_led_by, outlined_bound_field};
-use crate::metrics::{space, text_size};
-use crate::palette::{palette_for, rgb};
+use crate::metrics::space;
+use crate::palette::palette_for;
 
 /// Title and accessible label of the dialog (the TUI's border title).
 pub const LOOP_TITLE: &str = "/loop setup";
@@ -264,11 +264,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             }
             if let Some(error) = state.error.as_deref() {
                 ui.add_space(space::SM);
-                ui.label(
-                    egui::RichText::new(format!("error: {error}"))
-                        .size(text_size::BODY)
-                        .color(rgb(palette.m3.error)),
-                );
+                crate::material::dialog::dialog_error(ui, &palette, error);
             }
             ui.add_space(space::LG);
             material_actions(
@@ -281,7 +277,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                "Tab next field - Up/Down navigate - Enter start - Esc cancel",
+                "Tab next field  Up/Down navigate  Enter start  Esc cancel",
             );
         },
     );

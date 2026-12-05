@@ -1019,25 +1019,34 @@ pub(crate) fn material_actions(
 /// * `ui` - the dialog's ui.
 /// * `palette` - the colours.
 /// * `buttons` - `(label, kind, keys, enabled)`, rightmost first.
+///
+/// # Returns
+///
+/// Each button's response, in the order given, for a caller that adds to a
+/// button's accessibility node (e.g. which one is selected).
 pub(crate) fn action_row(
     ui: &mut egui::Ui,
     palette: &crate::palette::Palette,
     buttons: &[(&str, crate::material::button::ButtonKind, &[KeyInput], bool)],
-) {
+) -> Vec<egui::Response> {
     use crate::material::button::button;
     crate::material::dialog::dialog_actions(ui, |ui| {
-        for (label, kind, keys, enabled) in buttons {
-            let pressed = ui
-                .add_enabled_ui(*enabled, |ui| button(ui, palette, *kind, None, label))
-                .inner
-                .clicked();
-            if pressed {
-                for key in *keys {
-                    send_key(ui.ctx(), *key);
+        buttons
+            .iter()
+            .map(|(label, kind, keys, enabled)| {
+                let response = ui
+                    .add_enabled_ui(*enabled, |ui| button(ui, palette, *kind, None, label))
+                    .inner;
+                if response.clicked() {
+                    for key in *keys {
+                        send_key(ui.ctx(), *key);
+                    }
                 }
-            }
-        }
-    });
+                response
+            })
+            .collect()
+    })
+    .inner
 }
 
 /// A dialog's keyboard hint in the Material small type and

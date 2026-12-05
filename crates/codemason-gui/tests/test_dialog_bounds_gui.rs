@@ -2,6 +2,10 @@
 //! inside it: a tall dialog scrolls instead of running past the window's
 //! edges, and a long menu scrolls instead of leaving items off-screen.
 
+// Layout values are compared exactly on purpose: the drawing is
+// deterministic, and a tolerance would hide an off-by-a-fraction drift.
+#![allow(clippy::float_cmp)]
+
 #[path = "support/mod.rs"]
 mod support;
 

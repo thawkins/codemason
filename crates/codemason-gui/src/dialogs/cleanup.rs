@@ -270,12 +270,8 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<CleanupChoice> {
                     text.push_str("\n- ");
                     text.push_str(problem);
                 }
-                ui.label(
-                    egui::RichText::new(text)
-                        .size(crate::metrics::text_size::SMALL)
-                        .color(crate::palette::rgb(palette.m3.error)),
-                );
-                ui.add_space(space::MD);
+                crate::material::dialog::dialog_error(ui, &palette, &text);
+                ui.add_space(space::XS);
             }
             crate::dialogs::material_hint(
                 ui,

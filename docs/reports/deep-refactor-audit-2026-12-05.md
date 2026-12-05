@@ -173,6 +173,16 @@ Checked and safe:
   - resvg and which;
   - `libc` in types, which ignores the workspace entry.
 
+- **IN-10 (found in the #174 review):** test scratch goes to the system temp directory, which AGENTS.md ("Temporary Files": no `/tmp`; use `target/temp`) rules out. Counts are at `3be1258b`, with `P='TempDir::new\(\)|tempdir\(\)|std::env::temp_dir\(\)'`:
+  - **1,247 calls:** `grep -rhoE "$P" crates/*/tests tests | wc -l`.
+  - **319 files:** `grep -rlE "$P" crates/*/tests tests | wc -l`.
+  - **Per crate:** `grep -rhoE "$P" crates/<crate>/tests | wc -l`. The largest are agent (456), app-core (149), research (136), tools-core (105), tools-extended (72) and tools-vcs (68).
+  - **Against a commit rather than the working tree,** the same counts come from `git grep -hoE "$P" <commit> -- ':(glob)crates/*/tests/**' ':(glob)tests/**'`. A plain `crates/*/tests` pathspec does not recurse in `git grep`.
+
+  136 of the calls are `std::env::temp_dir()` joins (`grep -rhoE 'std::env::temp_dir\(\)' crates/*/tests tests | wc -l`). These often use fixed names, so they can collide across concurrent nextest processes.
+
+  The canonical owner is one helper per crate in its `tests/all.rs` over `tempfile::Builder::new().prefix(..).tempdir_in(<target/temp>)`. app-core and gui already have it: `scratch_tempdir` at `crates/codemason-app-core/tests/all.rs:718` and `crates/codemason-gui/tests/all.rs:273`, rooted at `codemason_app_core::app::workspace_scratch_dir()`. Effort: L, as one mechanical commit per crate.
+
 ---
 
 ## 5. Safe backlog (behaviour-preserving, frozen tests)
@@ -254,7 +264,7 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 | Car | IDs | Preserved behaviour | Validation | Status |
 |-----|-----|---------------------|-----------|--------|
 | A. High defects | AF-01, AF-04, AG3-07, AC3-01 (+AC3-02, same swap site) | A same-request rebind keeps Auto-merge; a suite with runs, or a young run-less one, still holds "ready"; `cwd_path` still follows focus outside the background polls | Locking tests, each shown to fail with its fix reverted: `test_automerge_rebind` (2 of 3), `test_autofix_watcher_github_ready_ignores_an_idle_app_suite`, `test_team_registry_*_stops_*` (3), `test_swarm_parked_session`; storage, agent, app-core and gui suites; clippy; gates | **Done** (PR #172, merged as `f97fd8e1`). The review added three fixes to AG3-07: `/team close` runs `shutdown_all` so members end `Stopped` on disk; a terminal `stopped` flag refuses late spawns; dispatched tool tasks abort with their turn (`AbortTaskOnDrop`) |
-| B. Panics | AG3-02, AG3-03 | ASCII inputs unchanged; `@""` and quoted paths unchanged | `test_replace_non_ascii_indent` (the NBSP case fails without the fix; the ASCII shift case passes before and after), `test_lone_quote_include_stays_literal` (fails without); tools-core, agent and app-core suites; clippy; gates | In progress (car-B branch). Also logs a failed instruction load at `agent/mod.rs` instead of swallowing it, since that is what hid AG3-03 |
+| B. Panics | AG3-02, AG3-03 | ASCII inputs unchanged; `@""` and quoted paths unchanged | `test_replace_non_ascii_indent` (the NBSP case fails without the fix; the ASCII shift case passes before and after), `test_lone_quote_include_stays_literal` (fails without); tools-core, agent and app-core suites; clippy; gates | **Done** (PR #174, merged as `17729d14`). The review moved the new test's scratch under `target/temp`, which raised IN-10. Also logs a failed instruction load at `agent/mod.rs` instead of swallowing it, since that is what hid AG3-03 |
 | C. Deadlines and child processes | AG3-01, AG3-05, AG3-04 | In-limit hooks and questions unchanged | One shared question deadline below the watchdog; a team-hook test with a large payload that never reads; git context `kill_on_drop` | Proposed |
 | D. Auto-fix correctness | AF-02 (with the AF-07 helper), AF-03, AF-05, AG3-12 (with AG3-12b) | Watcher events unchanged for a stable binding | A pause-after-rebind test; a GitLab `cannot_be_merged` agreement test; `test_autofix_watcher`, `test_autofix_panel` | Proposed |
 | E. Per-session state | AC3-01 (high, first), AC3-02..06, AC2-01, AC2-02, AC2-03 | Focused-session behaviour unchanged; `cwd_path` still follows focus | A two-view test per field: a parked swarm's leader directory; the parked team strip; parked slash queue; status expiry across a swap | Proposed |
@@ -266,6 +276,7 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 | K. Small duplicates and dead code | AF-08 (part), AF-09 (agent), AF-12, AF-13, AC-09, AC2-06/07/08/11, GU-05, GU-07, GU-08, GU-09 (part), GU-12/13/14 | The suites pass unchanged; no test edits | each touched crate's suite | Proposed |
 | L. Infra | IN-01, IN-02, IN-03, IN-06, IN-07 (IN-04 and IN-05 after D-05) | Same build | `cargo build --locked`; `cargo bench --no-run`; a non-vacuity run of the bench guard | Proposed |
 | M. Monsters | section 5 monster rows, one function per commit | Same behaviour | each crate's suite, unchanged | Proposed |
+| T. Test scratch out of `/tmp` | IN-10 | Same assertions; only where fixtures live changes | Re-derive the count at the branch point; per crate, the suite passes unchanged and its count goes to 0; a guard script (`check-test-scratch.sh`) fails on a reintroduced call; non-vacuity: seed one call and show the guard fails | Proposed |
 | Z. Structural | section 6 (GU-09 rest, GU-10, AC-07, AF-08/09 app-core, the `slash.rs` move) | Every sanctioned test edit listed in advance, then approved; guard rewrites get a non-vacuity proof | full workspace suite | Blocked: needs approval of the test-edit list |
 | - | Section 7 | - | - | Owner decisions |
 | - | Section 8 | - | - | Deliberate |
@@ -278,6 +289,7 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 - **Car D:** Ownership recorded: one forge-predicate module, so the badge and the wake-up cannot drift.
 - **Car E:** Ownership recorded: the per-session fields move onto the session (or into one scoped swap helper).
 - **Car F:** Guard added: one overlay predicate tested over every dialog's `is_open`.
+- **Car T:** Guard added: a `scripts/check-*` grep over `crates/*/tests` and `tests/` for the system-temp calls. A source grep is justified here, because the rule is textual and nothing else enforces it.
 - **Cars G to M:** No guard justified unless the car finds one; the crate suites prove the results are unchanged.
 
 ---

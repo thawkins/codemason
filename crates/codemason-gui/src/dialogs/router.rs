@@ -506,17 +506,16 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             }
             ui.add_space(space::LG);
             if let Some(error) = view.error {
-                ui.colored_label(rgb(palette.m3.error), error);
-                ui.add_space(space::SM);
+                crate::material::dialog::dialog_error(ui, &palette, error);
             }
-            material_hint(ui, &palette, HINT);
-            ui.add_space(space::LG);
             material_actions(
                 ui,
                 &palette,
                 &[(SAVE, ctrl(Key::Char('s'))), (CANCEL, plain(Key::Esc))],
                 true,
             );
+            ui.add_space(space::LG);
+            material_hint(ui, &palette, HINT);
             action
         },
     );

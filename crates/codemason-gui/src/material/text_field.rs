@@ -12,7 +12,10 @@
 //! [`outlined_value`] draws the same field read-only, for a value another
 //! component edits and nothing types into; [`outlined_editable_value`] draws
 //! it so a click reports which character it landed on, for a caller that moves
-//! that field's caret.
+//! that field's caret. [`outlined_dense_field`] is the compact variant for a
+//! short value in a dense row (a hex colour beside its swatch): one line of
+//! monospace text in a [`DENSE_HEIGHT`] outline, its label carried only as the
+//! accessible name.
 //!
 //! Dependencies: `egui`, `codemason-app-core` (the bound field's buffer), and
 //! this crate's palette and metrics.
@@ -29,6 +32,14 @@ use crate::palette::{Palette, rgb};
 
 /// Height of the field, in points.
 pub const HEIGHT: f32 = 56.0;
+
+/// Height of the dense field ([`outlined_dense_field`]), in points: as tall
+/// as egui's own single-line field (a monospace line and 2 points above and
+/// below), so a list of such rows keeps the pitch it had with plain fields.
+pub const DENSE_HEIGHT: f32 = 20.0;
+
+/// Horizontal padding inside the dense field, in points.
+const DENSE_PADDING: f32 = 8.0;
 
 /// Horizontal padding inside the field, in points.
 const PADDING: f32 = 16.0;
@@ -456,6 +467,86 @@ fn bound_text(
     };
     decorate(ui, palette, rect, border_slot, &look);
     record_bound_geometry(ui, label, rect, text, on_surface, password);
+    response
+}
+
+/// Draw a dense outlined field over `text`: [`DENSE_HEIGHT`] points high and
+/// `width` wide, one line of monospace text, with the outline of the full
+/// field (`outline`, 2 points of `primary` while focused, `error` in the
+/// error state) and no visible label.
+///
+/// For a short value in a row that already names it, where the 56-point
+/// field's floating label would only repeat the row's own text.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `id` - the editor's widget id; it keeps the editor's state across
+///   frames.
+/// * `label` - the field's accessible name.
+/// * `text` - the text being edited.
+/// * `width` - the field's width, in points.
+/// * `error` - whether the field is in the error state.
+///
+/// # Returns
+///
+/// The editor's response: `changed()` when this frame's edit changed the
+/// text, `has_focus()` while it is being edited.
+pub fn outlined_dense_field(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    width: f32,
+    error: bool,
+) -> Response {
+    let m3 = &palette.m3;
+    let (rect, area) = ui.allocate_exact_size(Vec2::new(width, DENSE_HEIGHT), Sense::CLICK);
+    let border_slot = ui.painter().add(Shape::Noop);
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let input = Rect::from_center_size(
+        rect.center(),
+        Vec2::new(
+            DENSE_PADDING.mul_add(-2.0, rect.width()).max(0.0),
+            (font.size + 4.0).min(DENSE_HEIGHT),
+        ),
+    );
+    let on_surface = content_colour(ui, palette, rgb(m3.on_surface));
+    let edit = TextEdit::singleline(text)
+        .id(id)
+        .frame(Frame::NONE)
+        .font(font)
+        .text_color(on_surface)
+        .desired_width(input.width());
+    let response = ui.place(input, edit);
+    if area.clicked() {
+        ui.memory_mut(|m| m.request_focus(response.id));
+    }
+    area.on_hover_cursor(egui::CursorIcon::Text);
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_label(label));
+    let focused = response.has_focus();
+    let accent = if error {
+        rgb(m3.error)
+    } else if focused {
+        rgb(m3.primary)
+    } else {
+        rgb(m3.outline)
+    };
+    ui.painter().set(
+        border_slot,
+        Shape::rect_stroke(
+            rect,
+            CornerRadius::same(radius::XS),
+            Stroke::new(
+                if focused { 2.0 } else { 1.0 },
+                content_colour(ui, palette, accent),
+            ),
+            StrokeKind::Inside,
+        ),
+    );
     response
 }
 
