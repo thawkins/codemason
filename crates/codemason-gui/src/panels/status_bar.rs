@@ -131,6 +131,9 @@ fn slotted_item(ui: &mut egui::Ui, text: impl Into<String>, width: f32, color: C
     let font = egui::TextStyle::Body.resolve(ui.style());
     let text = drawable(ui.ctx(), &font, &text.into());
     let rich = RichText::new(text).color(color);
+    // A box of this exact width: a `Label` asked to truncate alone elides to
+    // `available_width`, which in a wrapped row is the whole row, so the line
+    // still did not fit the room left and wrapped anyway.
     ui.add_sized(
         egui::vec2(width, ui.text_style_height(&egui::TextStyle::Body)),
         egui::Label::new(rich).truncate(),

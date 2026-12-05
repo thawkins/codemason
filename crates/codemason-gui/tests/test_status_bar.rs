@@ -250,8 +250,12 @@ fn bar_height_with_autofix(width: f32, line: Option<&str>) -> f32 {
             .insert("session-a".to_string(), line.to_string());
     }
     let mut harness = bar_harness(app);
-    harness.set_size(egui::vec2(width, 400.0));
+    // A frame at the harness's own size first, then the one that is measured:
+    // egui settles its fonts and the bar's item sizes over the first frames,
+    // so a height read from a cold frame is not the bar's settled height.
     harness.run();
+    harness.set_size(egui::vec2(width, 400.0));
+    harness.run_steps(3);
     harness
         .get_by_label(codemason_gui::panels::status_bar::STATUS_BAR_LABEL)
         .rect()
@@ -262,8 +266,12 @@ fn bar_height_with_autofix(width: f32, line: Option<&str>) -> f32 {
 fn test_status_bar_autofix_line_never_grows_the_bar() {
     // A wake-up summary quotes a forge's own words, which can be any length.
     // The bar is laid out wrapped, so a longer line would take room from the
-    // items after it and push them onto a second row; the line has a fixed
-    // slot, so what it says cannot change the bar's rows.
+    // items after it and push them onto a row of their own; the line has a
+    // fixed slot, so what it says cannot cost the bar a row.
+    //
+    // Rows, not points: the same rows can be a few points taller or shorter
+    // depending on which item is the tallest on them, so half a row is the
+    // tolerance and a whole one is the failure.
     let long = "CI failed on the review-thread check of pull request 12345 after three \
                 attempts, and the branch also conflicts with its target";
     let short = "Auto-fix: 1 watched";
@@ -271,7 +279,7 @@ fn test_status_bar_autofix_line_never_grows_the_bar() {
         let brief = bar_height_with_autofix(width, Some(short));
         let quoted = bar_height_with_autofix(width, Some(long));
         assert!(
-            (quoted - brief).abs() < 0.5,
+            (quoted - brief).abs() < DETAILS_MAX_ROW_HEIGHT / 2.0,
             "at {width} pt a long Auto-fix line made the bar {quoted} pt \
              against {brief} pt for a short one"
         );
