@@ -206,6 +206,7 @@ fn every_row_action_confirms_with_its_own_verb() {
                 session_id: "session-1".to_string(),
                 title: "a session".to_string(),
                 children: 0,
+                worktree: None,
             },
             "Delete",
         ),

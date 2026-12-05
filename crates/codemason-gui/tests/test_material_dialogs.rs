@@ -21,9 +21,9 @@ mod support;
 use std::time::Duration;
 
 use codemason_app_core::app::{
-    App, BackendPanelRow, BackendPanelState, ConfigSavePickerState, HistoryPickerState,
-    McpDiscoverState, MemoryViewState, ModelPickerEntry, OutputViewLineCache, OutputViewState,
-    OutputViewTarget, PendingForceCleanup, PendingMemoryDelete, PendingRowAction,
+    App, BackendPanelRow, BackendPanelState, ConfigSavePickerState, DeleteWorktree,
+    HistoryPickerState, McpDiscoverState, MemoryViewState, ModelPickerEntry, OutputViewLineCache,
+    OutputViewState, OutputViewTarget, PendingForceCleanup, PendingMemoryDelete, PendingRowAction,
     PluginStoreBrowser, PluginsListState, ProviderSetupStep, ProviderSource, ROW_ACTION_CONFIRM_NO,
     RollbackOfferState, RowAction,
 };
@@ -39,9 +39,9 @@ use codemason_gui::Shell;
 use codemason_gui::dialogs::ActiveDialog;
 use codemason_gui::dialogs::active;
 use codemason_gui::dialogs::confirm::{
-    COMPACT_PRUNE_TITLE, FORCE_CLEANUP_TITLE, MEMORY_CLEAR_TITLE, MEMORY_DELETE_TITLE,
-    QUEUE_CLEAR_TITLE, QUIT_CONFIRM_TITLE, ROLLBACK_TITLE, ROUTER_SAVE_TITLE, db_prune_title,
-    memory_view_title, row_action_title,
+    COMPACT_PRUNE_TITLE, DELETE_WORKTREE, FORCE_CLEANUP_TITLE, MEMORY_CLEAR_TITLE,
+    MEMORY_DELETE_TITLE, QUEUE_CLEAR_TITLE, QUIT_CONFIRM_TITLE, ROLLBACK_TITLE, ROUTER_SAVE_TITLE,
+    db_prune_title, memory_view_title, row_action_title,
 };
 use codemason_gui::dialogs::context_menu::CONTEXT_MENU_LABEL;
 use codemason_gui::dialogs::lists::{MCP_DISCOVER_TITLE, PLUGINS_LIST_TITLE, backend_title};
@@ -63,7 +63,7 @@ use codemason_plugins::{PluginListRow, PluginListView, StoreKind};
 use craft_keymap::Platform;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 /// The session every case's state belongs to.
 const SESSION: &str = "session-material-dialogs";
@@ -621,6 +621,7 @@ fn open_row_action(app: &mut App) -> String {
             members: 0,
         },
         selected: ROW_ACTION_CONFIRM_NO,
+        also_worktree: false,
     });
     row_action_title(app).unwrap_or_default()
 }
@@ -676,4 +677,67 @@ fn open_memory_view(app: &mut App) -> String {
         line_cache: OutputViewLineCache::default(),
     });
     memory_view_title(7, "fact")
+}
+
+/// The row-action confirmation for a session delete whose session works in its
+/// own checkout, so the dialog has a worktree choice to draw.
+fn open_row_action_with_worktree(app: &mut App) -> String {
+    app.row_action_confirm = Some(PendingRowAction {
+        action: RowAction::DeleteSession {
+            session_id: SESSION.to_string(),
+            title: "a session".to_string(),
+            children: 0,
+            worktree: Some(DeleteWorktree {
+                path: std::path::PathBuf::from("/trees/app-feature"),
+                branch: Some("feature".to_string()),
+            }),
+        },
+        selected: ROW_ACTION_CONFIRM_NO,
+        also_worktree: false,
+    });
+    row_action_title(app).unwrap_or_default()
+}
+
+#[test]
+fn test_row_action_dialog_offers_to_delete_the_sessions_worktree_and_branch() {
+    // A session delete has to ask about the checkout it would otherwise leave
+    // behind, and name the branch that would linger with it.
+    let (_runtime, mut harness, _label) = rig(open_row_action_with_worktree);
+    harness.run();
+    let node = harness.get_by_label(DELETE_WORKTREE).accesskit_node();
+    assert_eq!(
+        node.toggled(),
+        Some(egui::accesskit::Toggled::False),
+        "the choice starts unticked, so the delete keeps the checkout by default"
+    );
+    let description = node.description().unwrap_or_default();
+    assert!(
+        description.contains("feature"),
+        "the second line names the branch: {description}"
+    );
+    assert!(
+        description.contains("app-feature"),
+        "the second line names the checkout: {description}"
+    );
+
+    // The checkbox and the `W` key flip the same state.
+    harness.get_by_label(DELETE_WORKTREE).click();
+    harness.run();
+    assert!(harness.state().app().row_action_confirm_worktree());
+    harness.get_by_label(DELETE_WORKTREE).click();
+    harness.run();
+    assert!(!harness.state().app().row_action_confirm_worktree());
+}
+
+#[test]
+fn test_row_action_dialog_without_a_worktree_offers_no_such_choice() {
+    // A session that works in the project's own checkout has nothing to offer,
+    // and the sweep's `open_row_action` case is exactly that dialog.
+    let (_runtime, harness, _label) = rig(open_row_action);
+    let mut harness = harness;
+    harness.run();
+    assert!(
+        harness.query_by_label(DELETE_WORKTREE).is_none(),
+        "no checkout, no choice"
+    );
 }

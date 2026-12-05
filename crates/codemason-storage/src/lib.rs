@@ -16,7 +16,8 @@ pub mod storage;
 // Re-export commonly used types
 pub use activity_log::{ActivityLog, AppendError};
 pub use project::{
-    ProjectRemoteRow, ProjectRow, SessionCheckout, default_project_name, project_root,
+    ProjectRemoteRow, ProjectRow, SessionCheckout, SessionWorktree, default_project_name,
+    project_root,
 };
 pub use snapshot::{IncrementalSnapshot, Snapshot};
 pub use storage::{

@@ -10,7 +10,9 @@ use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{SessionKind, SessionRow, Storage, session_row_v5};
-use crate::project::{ProjectRemoteRow, ProjectRow, SessionCheckout, default_project_name};
+use crate::project::{
+    ProjectRemoteRow, ProjectRow, SessionCheckout, SessionWorktree, default_project_name,
+};
 
 /// Column list matching [`project_row`].
 const PROJECT_COLUMNS: &str = "id, name, worktree, provider_id, model_id, remote_kind, \
@@ -577,6 +579,81 @@ impl Storage {
             .query_map(params![project_id], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<_, _>>()?;
         Ok(rows)
+    }
+
+    /// Every session worktree on record, for any project, each with the project
+    /// it belongs to and whether a live session uses it.
+    ///
+    /// This is the set the Cleanup dialog compares git's own worktree list
+    /// against: a checkout git reports that is absent here is on disk with no
+    /// session on record ([`codemason_agent::project::worktree::list_worktrees`]
+    /// supplies the other side). [`Self::session_worktrees`] is the same rows for
+    /// one project.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn session_worktrees_all(&self) -> Result<Vec<SessionWorktree>> {
+        let conn = lock_conn_read!(self)?;
+        // `substr` rather than `LIKE`: a path may contain `%` or `_`. A
+        // subdirectory is matched after either separator, so a Windows
+        // `worktree\src` session also marks the worktree live.
+        let mut stmt = conn.prepare_cached(
+            "SELECT DISTINCT s.project_id, s.worktree, EXISTS (SELECT 1 FROM sessions live \
+                 WHERE live.archived_at IS NULL \
+                 AND (live.worktree = s.worktree \
+                      OR live.directory = s.worktree \
+                      OR substr(live.directory, 1, length(s.worktree) + 1) \
+                         IN (s.worktree || '/', s.worktree || '\\'))) AS live \
+             FROM sessions s \
+             WHERE s.worktree IS NOT NULL \
+             ORDER BY s.project_id, s.worktree",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(SessionWorktree {
+                    project_id: r.get(0)?,
+                    path: r.get(1)?,
+                    live: r.get::<_, i64>(2)? != 0,
+                })
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// The session worktrees of one project, each with whether a live session
+    /// uses it.
+    ///
+    /// The Cleanup dialog lists these so a worktree can be cleared whether or
+    /// not an archived session owns it; [`Self::prunable_session_worktrees`] is
+    /// the same set with the ones a live session uses removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn session_worktrees(&self, project_id: &str) -> Result<Vec<SessionWorktree>> {
+        Ok(self
+            .session_worktrees_all()?
+            .into_iter()
+            .filter(|row| row.project_id == project_id)
+            .collect())
+    }
+
+    /// The project session `id` belongs to, `None` when the session has no
+    /// project on record.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn session_project_id(&self, id: &str) -> Result<Option<String>> {
+        let conn = lock_conn_read!(self)?;
+        Ok(conn
+            .query_row(
+                "SELECT project_id FROM sessions WHERE id = ?1 AND project_id != ''",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     /// Records that the session worktree at `worktree` was removed from

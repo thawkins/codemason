@@ -1,43 +1,76 @@
-//! The Cleanup dialog's inventory: unused session worktrees, swarm folders and
-//! team folders, and the removal of the ones a person selects.
+//! The Cleanup dialog's inventory: session worktrees, swarm folders and team
+//! folders, and the removal of the ones a person selects.
 //!
-//! The Agent menu's **Cleanup** entry ([`App::cleanup_entries`]) scans the
-//! three places codemason leaves behind and offers each entry with a checkbox,
-//! so a stale worktree, an old swarm folder and a finished team can be cleared
-//! in one pass instead of one `/project prune` or `/team delete` each.
+//! The Agent menu's **Cleanup** entry scans the three places codemason leaves
+//! behind. Two inventories are built from that scan:
+//!
+//! - [`App::cleanup_entries`] is the conservative one: only what nothing is
+//!   using, so a caller may remove every entry without asking (this is what the
+//!   prune paths use).
+//! - [`App::cleanup_inventory`] is what the dialog lists: **every** session
+//!   worktree of every listed project, each carrying the reason it is protected
+//!   from removal in [`CleanupEntry::protection`], plus the unused swarm and
+//!   team folders. A protected row is removed only when the person ticks the
+//!   dialog's Force checkbox ([`App::cleanup_selected_with`]).
 //!
 //! # What counts as unused
 //!
 //! - **Worktrees** are the ones [`Storage::prunable_session_worktrees`] names
 //!   for a listed project: worktrees only archived sessions use. A live
 //!   session that owns the worktree, works in it, or works in a subdirectory of
-//!   it keeps it out of the list, and the scan also keeps out a worktree any
-//!   open session view of this process is sitting in right now - at the
+//!   it keeps it out of the unused list, and the scan also keeps out a worktree
+//!   any open session view of this process is sitting in right now - at the
 //!   worktree or anywhere below it ([`path_is_within`]), because a view whose
 //!   row still names the worktree can have changed directory to a subdirectory
-//!   of it.
+//!   of it. [`App::cleanup_inventory`] lists those too, with the reason.
 //! - **Swarm folders** and **team folders** are the directories
 //!   [`TeamStore::list_teams`] finds that no live team manager drives and no
 //!   open session view has as its active team. A swarm is an ordinary team
 //!   whose name starts `swarm-` ([`SWARM_PREFIX`]), so the two are told apart
 //!   by name and removed the same way.
 //!
+//! # Worktrees git lists and sessions do not
+//!
+//! The dialog's worktree tab is built from git rather than from storage: for
+//! every listed project it reads
+//! [`codemason_agent::project::worktree::list_worktrees`] and compares that with
+//! [`Storage::session_worktrees_all`]. A checkout git reports that no session on
+//! record owns is a worktree nothing will ever clean up on its own - its session
+//! row is gone (deleted, or a database that never saw it) - and it carries
+//! [`WorktreeLink::Orphan`], which the dialog draws as the safe row to clear. A
+//! checkout a session does own carries [`WorktreeLink::Session`] and is drawn as
+//! a warning, because removing it takes a session's working directory with it.
+//! Such a row is removed only when the person ticks the dialog's Force checkbox
+//! (for the live-session and uncommitted-changes guards) - an orphan needs no
+//! force unless it has uncommitted changes.
+//!
 //! The scan decides and the removal re-checks: a folder that became busy
 //! between the scan and the Delete is kept with the reason, never removed. The
 //! worktree re-check re-reads the storage query (an unarchived owner takes the
-//! worktree back out of the unused set) and the open-view directories; the team
-//! re-check repeats the open-team and manager guards and runs
+//! worktree back out of the unused set) and the open-view directories; an orphan
+//! is re-checked as still unowned by any session and still registered with git.
+//! The team re-check repeats the open-team and manager guards and runs
 //! [`blocking_members`] under [`TeamStore::update`]'s exclusive lock.
+//!
+//! # Force
+//!
+//! A forced pass ([`App::cleanup_selected_with`] with `force`) drops the two
+//! worktree guards - a live session using it, and uncommitted changes - and
+//! runs `git worktree remove --force`, so the checkout and the work in it are
+//! lost. It still refuses a path that is no longer a session worktree of its
+//! project, so the checkbox cannot be turned into arbitrary directory deletion.
+//! Force does not apply to team or swarm folders: a roster with a live teammate
+//! is never disbanded, and a folder a manager drives is never removed.
 //!
 //! # Dependencies
 //!
 //! `codemason-agent` (the worktree and team stores), `codemason-storage` (the
-//! unused-worktree query) and `codemason-types` (the event bus).
+//! worktree queries) and `codemason-types` (the event bus).
 
 use std::path::{Path, PathBuf};
 
 use codemason_agent::project::Project;
-use codemason_agent::project::worktree::remove_unused_worktree;
+use codemason_agent::project::worktree::{list_worktrees, remove_worktree, worktree_is_dirty};
 use codemason_agent::team::{TeamStatus, TeamStore, blocking_members};
 use codemason_types::event::Event;
 
@@ -57,6 +90,15 @@ pub const SWARM_PREFIX: &str = "swarm-";
 pub fn path_is_within(dir: &Path, root: &Path) -> bool {
     let mut dir_parts = dir.components();
     root.components().all(|part| dir_parts.next() == Some(part))
+}
+
+/// The last path component of an existing worktree, for a row whose git listing
+/// named no branch (a detached checkout).
+fn worktree_branch_label(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 /// What kind of leftover an inventory entry is.
@@ -82,6 +124,20 @@ impl CleanupKind {
     }
 }
 
+/// What a session worktree's row is attached to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorktreeLink {
+    /// A session on record owns the checkout (archived or not), so removing it
+    /// takes that session's working directory with it. The dialog draws these
+    /// rows as a warning.
+    Session,
+    /// Git lists the checkout but no session on record owns it: the worktree
+    /// outlived its session row, or never had one. Nothing but the files on
+    /// disk is attached to it, so the dialog draws these rows as the safe ones
+    /// to clear.
+    Orphan,
+}
+
 /// One leftover the Cleanup dialog can remove.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleanupEntry {
@@ -94,6 +150,14 @@ pub struct CleanupEntry {
     pub path: PathBuf,
     /// The project a worktree belongs to; `None` for a team folder.
     pub project_id: Option<String>,
+    /// Why the entry is protected from removal, `None` when it is not: a live
+    /// session uses the worktree, or it has uncommitted changes. Only the
+    /// dialog's Force checkbox removes a protected entry; the scan behind
+    /// [`App::cleanup_entries`] never produces one.
+    pub protection: Option<String>,
+    /// What a worktree is attached to ([`WorktreeLink`]); `None` for a team or
+    /// swarm folder, which has no such link.
+    pub link: Option<WorktreeLink>,
 }
 
 /// What a cleanup pass did.
@@ -106,6 +170,21 @@ pub struct CleanupReport {
 }
 
 impl CleanupReport {
+    /// The counts line: how many of the ticked entries were removed, of how
+    /// many there were.
+    ///
+    /// # Returns
+    ///
+    /// `Removed <n> of <total> item(s).`
+    #[must_use]
+    pub fn summary(&self) -> String {
+        format!(
+            "Removed {} of {} item(s).",
+            self.removed.len(),
+            self.removed.len() + self.skipped.len()
+        )
+    }
+
     /// The report as the transcript renders it.
     ///
     /// # Returns
@@ -113,11 +192,7 @@ impl CleanupReport {
     /// The counts first, then one line per removed and per kept entry.
     #[must_use]
     pub fn render(&self) -> String {
-        let mut text = format!(
-            "Removed {} of {} item(s).",
-            self.removed.len(),
-            self.removed.len() + self.skipped.len()
-        );
+        let mut text = self.summary();
         for label in &self.removed {
             text.push_str(&format!("\n- removed `{label}`"));
         }
@@ -125,6 +200,63 @@ impl CleanupReport {
             text.push_str(&format!("\n- kept `{skipped}`"));
         }
         text
+    }
+}
+
+/// A cleanup pass in progress: the entries still to look at, what has been
+/// removed so far, and the decisions the pass takes once at its start.
+///
+/// [`App::cleanup_run`] makes one and [`App::cleanup_run_step`] removes one
+/// entry per call, so a frontend that must keep drawing (the GUI's progress
+/// modal) can show what is being removed between entries.
+#[derive(Debug, Clone)]
+pub struct CleanupRun {
+    /// The entries the person ticked, in the order they are looked at.
+    entries: Vec<CleanupEntry>,
+    /// How many of them have been looked at.
+    next: usize,
+    /// Whether a protected worktree is removed anyway.
+    force: bool,
+    /// What the pass has done so far.
+    report: CleanupReport,
+    /// The directories every open view works in, read when the pass started.
+    directories_in_use: Vec<PathBuf>,
+    /// The project records the pass has read, by id.
+    projects: std::collections::HashMap<String, Project>,
+}
+
+impl CleanupRun {
+    /// How many entries the pass was given.
+    #[must_use]
+    pub fn total(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// How many entries the pass has looked at.
+    #[must_use]
+    pub fn done(&self) -> usize {
+        self.next
+    }
+
+    /// Whether every entry has been looked at.
+    #[must_use]
+    pub fn is_finished(&self) -> bool {
+        self.next >= self.entries.len()
+    }
+
+    /// The label of the entry the next step will look at, `None` once the pass
+    /// is finished.
+    #[must_use]
+    pub fn next_label(&self) -> Option<&str> {
+        self.entries
+            .get(self.next)
+            .map(|entry| entry.label.as_str())
+    }
+
+    /// The finished pass's report.
+    #[must_use]
+    pub fn into_report(self) -> CleanupReport {
+        self.report
     }
 }
 
@@ -153,17 +285,57 @@ impl App {
     #[must_use]
     pub fn cleanup_scan(&self) -> (Vec<CleanupEntry>, Vec<String>) {
         let mut problems = Vec::new();
-        let mut entries = self.unused_worktrees(&mut problems);
+        let mut entries = self.worktree_entries(false, &mut problems);
         entries.extend(self.unused_team_folders(&mut problems));
         (entries, problems)
     }
 
-    /// The unused session worktrees of every listed project.
+    /// What the Cleanup dialog lists: every session worktree of every listed
+    /// project - each with the reason it is protected, when it is - and the
+    /// swarm and team folders nothing drives.
+    ///
+    /// This is [`Self::cleanup_entries`] widened to the worktrees a person may
+    /// still want to clear: one a live session owns as well as an archived
+    /// session's leftover, and one with uncommitted changes. Those carry a
+    /// [`CleanupEntry::protection`], so a row says why it would be kept and
+    /// only a forced pass removes it.
+    ///
+    /// # Returns
+    ///
+    /// The entries, worktrees first and each group sorted by label, and one line
+    /// per group the scan could not read.
+    #[must_use]
+    pub fn cleanup_inventory(&self) -> (Vec<CleanupEntry>, Vec<String>) {
+        let mut problems = Vec::new();
+        let mut entries = self.worktree_entries(true, &mut problems);
+        entries.extend(self.unused_team_folders(&mut problems));
+        (entries, problems)
+    }
+
+    /// The session worktrees of every listed project.
+    ///
+    /// # Arguments
+    ///
+    /// * `all` - `false` lists only the unused ones (what an automatic pass may
+    ///   remove), `true` lists every worktree git reports, each with what it is
+    ///   attached to and the reason it is protected.
+    /// * `problems` - collects one line per project whose worktrees could not be
+    ///   read.
     ///
     /// A worktree is kept when an open view works anywhere inside it, not only
     /// at its root: the storage query only knows what each live session's row
     /// says, so a view sitting at `<worktree>/src` whose row still names the
     /// worktree itself is exactly the case this extra check exists for.
+    fn worktree_entries(&self, all: bool, problems: &mut Vec<String>) -> Vec<CleanupEntry> {
+        if all {
+            self.inventory_worktrees(problems)
+        } else {
+            self.unused_worktrees(problems)
+        }
+    }
+
+    /// The worktrees only archived sessions use: what an automatic pass may
+    /// remove without asking.
     fn unused_worktrees(&self, problems: &mut Vec<String>) -> Vec<CleanupEntry> {
         let mut entries = Vec::new();
         let projects = match self.project_manager().list() {
@@ -190,20 +362,100 @@ impl App {
                 if self.worktree_in_use(&path) {
                     continue;
                 }
-                let branch = path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                );
+                let branch = worktree_branch_label(&path);
                 entries.push(CleanupEntry {
                     kind: CleanupKind::Worktree,
                     label: format!("{} / {branch}", project.name),
                     path,
                     project_id: Some(project.id.clone()),
+                    protection: None,
+                    link: Some(WorktreeLink::Session),
                 });
             }
         }
         entries.sort_by(|a, b| a.label.cmp(&b.label));
         entries
+    }
+
+    /// Every worktree git reports for every listed project, each with what it is
+    /// attached to: a session on record, or nothing at all.
+    ///
+    /// The list comes from git, not from storage, so a checkout that outlived
+    /// its session row is still listed - that is the case a dialog built from
+    /// session rows alone can never show, and the one worth clearing.
+    fn inventory_worktrees(&self, problems: &mut Vec<String>) -> Vec<CleanupEntry> {
+        let mut entries = Vec::new();
+        // Fails closed: without the recorded set every checkout would read as an
+        // orphan, which is the opposite of the truth, so nothing is offered.
+        let recorded = match self.storage.session_worktrees_all() {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!(error = %e, "cleanup: worktree records unreadable");
+                problems.push(format!("the recorded worktrees could not be read: {e}"));
+                return entries;
+            }
+        };
+        let projects = match self.project_manager().list() {
+            Ok(projects) => projects,
+            Err(e) => {
+                tracing::warn!(error = %e, "cleanup: project list failed");
+                problems.push(format!("the project list could not be read: {e}"));
+                return entries;
+            }
+        };
+        for project in projects {
+            let listings = match list_worktrees(&project) {
+                Ok(listings) => listings,
+                Err(e) => {
+                    tracing::warn!(project = %project.id, error = %e, "cleanup: worktree listing failed");
+                    problems.push(format!(
+                        "the worktrees of project '{}' could not be read: {e}",
+                        project.name
+                    ));
+                    continue;
+                }
+            };
+            for listing in listings {
+                let owned = recorded
+                    .iter()
+                    .any(|row| Path::new(&row.path) == listing.path.as_path());
+                let link = if owned {
+                    WorktreeLink::Session
+                } else {
+                    WorktreeLink::Orphan
+                };
+                let in_use = owned && self.worktree_in_use(&listing.path);
+                let protection = self.worktree_protection(&listing.path, in_use);
+                let branch = listing
+                    .branch
+                    .unwrap_or_else(|| worktree_branch_label(&listing.path));
+                entries.push(CleanupEntry {
+                    kind: CleanupKind::Worktree,
+                    label: format!("{} / {branch}", project.name),
+                    path: listing.path,
+                    project_id: Some(project.id.clone()),
+                    protection,
+                    link: Some(link),
+                });
+            }
+        }
+        entries.sort_by(|a, b| a.label.cmp(&b.label));
+        entries
+    }
+
+    /// Why `path` would be kept, when it would: a live session uses it, or it has
+    /// changes a commit would pick up.
+    ///
+    /// A worktree git cannot be asked about is treated as dirty: the guard must
+    /// fail closed, or a forced removal would discard work the scan never checked.
+    fn worktree_protection(&self, path: &Path, in_use: bool) -> Option<String> {
+        if in_use {
+            return Some("a live session is using it".to_string());
+        }
+        if worktree_is_dirty(path).unwrap_or(true) {
+            return Some("has uncommitted changes".to_string());
+        }
+        None
     }
 
     /// The distinct worktree paths storage reports as prunable for one project.
@@ -284,6 +536,12 @@ impl App {
                 label: name,
                 path: dir,
                 project_id: None,
+                // Force does not reach a team folder: a roster with a live
+                // teammate is never disbanded, and that refusal is the removal's
+                // own, not a flag the dialog can turn off. A team is likewise not
+                // a worktree, so it has no link.
+                protection: None,
+                link: None,
             });
         }
         entries.sort_by(|a, b| a.label.cmp(&b.label));
@@ -403,9 +661,14 @@ impl App {
     ///
     /// Each entry is re-checked before it is touched, so a folder that became
     /// busy after the dialog listed it is kept with the reason. A worktree goes
-    /// through [`remove_unused_worktree`], which refuses one with uncommitted
+    /// through [`codemason_agent::project::worktree::remove_unused_worktree`],
+    /// which refuses one with uncommitted
     /// changes; a team folder goes through the guard `/team cleanup` uses
     /// ([`blocking_members`]) and then `remove_dir_all`.
+    ///
+    /// This is [`Self::cleanup_selected_with`] without force: every guard the
+    /// scan applied is applied again, and nothing a live session uses is
+    /// touched.
     ///
     /// # Arguments
     ///
@@ -417,41 +680,201 @@ impl App {
     /// Nothing is written to the transcript here; [`App::report_cleanup`] does
     /// that.
     pub async fn cleanup_selected(&mut self, entries: &[CleanupEntry]) -> CleanupReport {
-        let mut report = CleanupReport::default();
-        let mut projects: std::collections::HashMap<String, Project> =
-            std::collections::HashMap::new();
-        // The directories every open view works in are read once: no removal here
-        // moves a view, so the set cannot change under this loop while this
-        // process holds it. The unused-worktree set is deliberately *not* cached
-        // that way - see `cleanup_recheck_worktree`.
-        let directories_in_use = self.directories_in_use();
-        for entry in entries {
-            match entry.kind {
-                CleanupKind::Worktree => {
-                    let project = match self.cleanup_project(&entry.project_id, &mut projects) {
-                        Ok(project) => project,
-                        Err(reason) => {
-                            report.skipped.push(format!("{}: {reason}", entry.label));
-                            continue;
+        self.cleanup_selected_with(entries, false).await
+    }
+
+    /// [`Self::cleanup_selected`], with `force` dropping the worktree guards.
+    ///
+    /// With `force` a worktree a live session is using, or one with uncommitted
+    /// changes, is removed anyway ([`remove_worktree`] with `--force`), which
+    /// loses the checkout and the work in it. The one question force still asks
+    /// is that the path is a session worktree of its project - the checkbox must
+    /// not become a way to delete an arbitrary directory - and the sessions that
+    /// worked in it are moved to the project worktree afterwards
+    /// ([`Storage::forget_removed_worktree`]), so an open session left in the
+    /// removed checkout keeps a directory that exists.
+    ///
+    /// Force does not reach team or swarm folders: a roster with a live teammate
+    /// is never disbanded, and a folder a live manager drives is never removed,
+    /// because the running process holds state for it rather than only bytes on
+    /// disk.
+    ///
+    /// # Arguments
+    ///
+    /// * `entries` - the entries the person ticked.
+    /// * `force` - remove protected worktrees anyway.
+    ///
+    /// # Returns
+    ///
+    /// What was removed and what was kept, with the reason for each keep.
+    pub async fn cleanup_selected_with(
+        &mut self,
+        entries: &[CleanupEntry],
+        force: bool,
+    ) -> CleanupReport {
+        let mut run = self.cleanup_run(entries, force);
+        while !run.is_finished() {
+            self.cleanup_run_step(&mut run).await;
+        }
+        run.into_report()
+    }
+
+    /// Start a cleanup pass over `entries` without removing anything yet.
+    ///
+    /// The pass holds the decisions it takes once - the directories every open
+    /// view works in, and the project records it has read - so
+    /// [`Self::cleanup_run_step`] can remove one entry per call with the same
+    /// guards [`Self::cleanup_selected_with`] applies. A caller that must keep
+    /// drawing while folders are removed (the GUI) steps the pass; one that can
+    /// wait calls `cleanup_selected_with`, which is this run driven to the end.
+    ///
+    /// # Arguments
+    ///
+    /// * `entries` - the entries the person ticked.
+    /// * `force` - remove protected worktrees anyway.
+    ///
+    /// # Returns
+    ///
+    /// The pass, holding every entry and nothing done yet.
+    #[must_use]
+    pub fn cleanup_run(&self, entries: &[CleanupEntry], force: bool) -> CleanupRun {
+        CleanupRun {
+            entries: entries.to_vec(),
+            next: 0,
+            force,
+            report: CleanupReport::default(),
+            // The directories every open view works in are read once: no removal
+            // moves a view, so the set cannot change under the pass while this
+            // process holds it. The unused-worktree set is deliberately *not*
+            // cached that way - see `cleanup_recheck_worktree`.
+            directories_in_use: self.directories_in_use(),
+            projects: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Remove the next entry of `run`, re-checking the guards for it, and record
+    /// what became of it.
+    ///
+    /// A finished pass is left alone, so a caller may step once per frame
+    /// without asking whether there is work left.
+    ///
+    /// # Arguments
+    ///
+    /// * `run` - the pass to step.
+    pub async fn cleanup_run_step(&mut self, run: &mut CleanupRun) {
+        let Some(entry) = run.entries.get(run.next).cloned() else {
+            return;
+        };
+        match entry.kind {
+            CleanupKind::Worktree => {
+                match self.cleanup_project(&entry.project_id, &mut run.projects) {
+                    // An entry whose project is gone is kept, not guessed at.
+                    Err(reason) => run
+                        .report
+                        .skipped
+                        .push(format!("{}: {reason}", entry.label)),
+                    Ok(project) => {
+                        // An orphan is nobody's checkout, so force does not widen
+                        // what may be deleted: the same question is asked with and
+                        // without it. A session's worktree keeps the ownership
+                        // check under force and the full unused + open-view
+                        // re-check otherwise.
+                        let recheck = match entry.link {
+                            Some(WorktreeLink::Orphan) => {
+                                self.cleanup_recheck_orphan(&project, &entry.path)
+                            }
+                            _ if run.force => {
+                                self.cleanup_recheck_worktree_of_project(&project, &entry.path)
+                            }
+                            _ => self.cleanup_recheck_worktree(
+                                &project,
+                                &entry.path,
+                                &run.directories_in_use,
+                            ),
+                        };
+                        match recheck {
+                            Err(reason) => run
+                                .report
+                                .skipped
+                                .push(format!("{}: {reason}", entry.label)),
+                            Ok(()) => {
+                                match remove_worktree(
+                                    &self.storage,
+                                    &project,
+                                    &entry.path,
+                                    run.force,
+                                ) {
+                                    Ok(_) => run.report.removed.push(entry.label.clone()),
+                                    Err(reason) => run
+                                        .report
+                                        .skipped
+                                        .push(format!("{}: {reason}", entry.label)),
+                                }
+                            }
                         }
-                    };
-                    if let Err(reason) =
-                        self.cleanup_recheck_worktree(&project, &entry.path, &directories_in_use)
-                    {
-                        report.skipped.push(format!("{}: {reason}", entry.label));
-                        continue;
                     }
-                    match remove_unused_worktree(&self.storage, &project, &entry.path) {
-                        Ok(_) => report.removed.push(entry.label.clone()),
-                        Err(reason) => report.skipped.push(format!("{}: {reason}", entry.label)),
-                    }
-                }
-                CleanupKind::Swarm | CleanupKind::Team => {
-                    self.remove_team_folder(entry, &mut report).await;
                 }
             }
+            CleanupKind::Swarm | CleanupKind::Team => {
+                self.remove_team_folder(&entry, &mut run.report).await;
+            }
         }
-        report
+        run.next += 1;
+    }
+
+    /// Re-check that `path` is still an orphan of `project`: git still lists it
+    /// as a worktree of that repository, and no session on record owns it.
+    ///
+    /// A forced pass asks this too. Force drops the live-session and
+    /// uncommitted-changes guards; it does not turn the dialog into a way to
+    /// delete a checkout a session took back between the scan and the Delete,
+    /// which is why the ownership question is asked again here rather than
+    /// trusted from the row's [`WorktreeLink`].
+    fn cleanup_recheck_orphan(&self, project: &Project, path: &Path) -> Result<(), String> {
+        let owned = self
+            .storage
+            .session_worktrees_all()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .any(|row| Path::new(&row.path) == path);
+        if owned {
+            return Err("a session on record owns it again; it is not an orphan".to_string());
+        }
+        let registered = list_worktrees(project)
+            .map_err(|e| e.to_string())?
+            .iter()
+            .any(|listing| listing.path == path);
+        if !registered {
+            return Err("git no longer lists it as a worktree of this project".to_string());
+        }
+        Ok(())
+    }
+
+    /// Re-check that `path` is still one of `project`'s session worktrees,
+    /// whatever its archive state.
+    ///
+    /// This is the check a forced removal keeps: force drops the "unused" and
+    /// "clean" guards, but never the fact that the row named a checkout of this
+    /// project. The query is re-read here for the same reason
+    /// [`Self::cleanup_recheck_worktree`] re-reads it: a worktree can be
+    /// forgotten ([`Storage::forget_removed_worktree`]) between the scan and the
+    /// Delete, and a path that no session owns any more is not this dialog's to
+    /// delete.
+    fn cleanup_recheck_worktree_of_project(
+        &self,
+        project: &Project,
+        path: &Path,
+    ) -> Result<(), String> {
+        let owned = self
+            .storage
+            .session_worktrees(&project.id)
+            .map_err(|e| e.to_string())?
+            .iter()
+            .any(|row| Path::new(&row.path) == path);
+        if !owned {
+            return Err("no longer a session worktree of this project".to_string());
+        }
+        Ok(())
     }
 
     /// Re-check that `path` is still an unused worktree of `project`.

@@ -4,6 +4,68 @@
 
 ### Added
 
+- Added: the Cleanup pass now says what it is doing. Choosing Delete starts a
+  pass (`App::cleanup_run` / `App::cleanup_run_step`) that removes one entry per
+  frame instead of blocking the frame it was started in, so the window keeps
+  drawing and a **Cleaning up** modal shows a progress bar, `2 of 5` and the entry
+  being removed; it takes no input, so Esc and a backdrop click leave it up while
+  the removals run. When the last entry has been looked at, a **Cleanup complete**
+  modal reports the pass - `Removed 3 of 5 item(s).`, one `Removed <entry>` line
+  per entry taken off disk and one `Kept <entry: reason>` line per entry kept, with
+  a single OK (Esc or a click outside dismisses it too); the same report still goes
+  to the transcript (`App::report_cleanup`). `App::cleanup_selected_with` is now
+  that pass driven to the end, so the CLI and the prune paths are unchanged, and
+  `CleanupReport::summary()` gives the counts line on its own. Both modals hold the
+  keyboard through `dialogs::overlay_open`.
+- Added: the Cleanup dialog's **Worktrees** tab is built from git, not from the
+  session table, so it lists the worktrees nothing owns - a checkout left on disk
+  after its session row went, which no other surface could show. Each row carries
+  what it is attached to: a worktree a session owns (`WorktreeLink::Session`) is
+  drawn in the theme's error colour, because removing it takes that session's
+  working directory with it, and a checkout no session mentions
+  (`WorktreeLink::Orphan`) in its success colour, because nothing but the files is
+  attached to it, with `no session on record` in its second line. The scan is
+  `codemason_agent::project::worktree::list_worktrees` (git's `worktree list
+  --porcelain`, the project's own checkout excluded) compared with the new
+  `Storage::session_worktrees_all`; a clean orphan removes without Force, a dirty
+  one is kept and named as before, and a forced pass still refuses an "orphan" a
+  session has taken back between the scan and the Delete
+  (`cleanup_recheck_orphan`). `codemason_gui::material::checkbox` gains `Tone` and
+  `checkbox_row_toned` for the two colours.
+- Added: deleting a session that works in its own checkout now asks about the
+  checkout. The delete confirmation carries a `Delete its worktree and branch
+  too` checkbox (`W` toggles it, a click too), unticked when it opens so the
+  answer the dialog already asked keeps the old behaviour: unticked the session
+  goes and its checkout and branch stay on disk, ticked all three go, the branch
+  only after the worktree that had it checked out is gone
+  (`codemason_agent::project::worktree::delete_branch`). The confirmation body
+  says the checkout and branch are kept unless chosen, and the row is armed with
+  the path and branch (`RowAction::DeleteSession` carries a
+  `DeleteWorktree`). A checkout with uncommitted changes is kept and named in the
+  status line rather than discarded, so the delete still happens and the work is
+  not lost silently. App-side entry points are `App::delete_session_by_id_with`
+  and `App::request_delete_session` (now public). Multi-select Delete is
+  unchanged: it deletes sessions only, and their worktrees stay listed in
+  Cleanup.
+- Added: the **Cleanup** dialog is tabbed - **Worktrees**, **Swarm folders** and
+  **Team folders**, each tab labelled with how many items it holds - and its
+  **Worktrees** tab lists every session worktree of every listed project, not
+  only the archived sessions' leftovers. A row says in its second line why it is
+  protected (`a live session is using it`, `has uncommitted changes`), and such a
+  row is kept and reported unless the tab's new **Force** checkbox is ticked. On
+  the app side the dialog's inventory is `App::cleanup_inventory`, built from the
+  new `Storage::session_worktrees` query (every worktree of a project with a
+  `live` flag) beside the existing unused-set scan, and the forced pass is
+  `App::cleanup_selected_with(entries, force)`, which routes through the new
+  `remove_worktree(.., force)` and `git worktree remove --force` - discarding the
+  checkout and the work in it - while still refusing a path that is no longer a
+  session worktree of its project, so the checkbox cannot be turned into
+  arbitrary directory deletion. Force does not reach a team or swarm folder: a
+  roster with a live teammate is never disbanded and a folder a live manager
+  drives is never removed, because the running process holds state for it and not
+  only bytes on disk. `App::cleanup_selected` keeps its signature and its
+  unforced behaviour, so `/project prune` and the other automatic paths are
+  unchanged.
 - Added: a **Reset** item on a session row's context menu (and
   `/session reset [id-or-title]`), which empties one session and leaves it in
   place, unused. It asks first with the row-action confirmation dialog, whose

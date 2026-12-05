@@ -4,7 +4,10 @@
 //! chosen branch, created with `git worktree add` under a root directory
 //! outside the project. The worktree is never removed implicitly: archiving
 //! a session leaves it on disk, and [`prune_worktrees`] removes only clean
-//! worktrees of archived sessions, never with `--force`.
+//! worktrees of archived sessions, never with `--force`. A forced removal
+//! ([`remove_worktree`] with `force`) drops both of those guards and is
+//! reachable only from the Cleanup dialog's Force checkbox, where a person
+//! ticked it for the row.
 //!
 //! Every git call goes through the timeout-bounded runner in
 //! `codemason-tools-vcs`.
@@ -224,6 +227,95 @@ pub fn remove_session_worktree(project: &Project, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// One worktree git reports for a project's repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeListing {
+    /// The checkout's directory, as git prints it.
+    pub path: PathBuf,
+    /// The branch it has checked out; `None` when it is detached.
+    pub branch: Option<String>,
+}
+
+/// Every worktree git lists for `project`'s repository, the project's own
+/// checkout excluded.
+///
+/// This is the "on disk" side of the Cleanup dialog's inventory: compared with
+/// [`Storage::session_worktrees_all`], a checkout git reports that no session on
+/// record owns is a worktree left behind, and one that a session does own is
+/// attached to that session.
+///
+/// # Arguments
+///
+/// * `project` - the owning project; git runs in its checkout.
+///
+/// # Returns
+///
+/// The worktrees in git's own order, each with the branch it has checked out.
+/// A bare or main entry is left out, and so is a worktree whose directory is
+/// already gone (git calls those prunable).
+///
+/// # Errors
+///
+/// Returns git's error text when it cannot be asked at all - a project whose
+/// checkout is no longer a repository, for instance.
+pub fn list_worktrees(project: &Project) -> Result<Vec<WorktreeListing>> {
+    let listing = git(&["worktree", "list", "--porcelain"], &project.worktree)?;
+    let mut listings: Vec<WorktreeListing> = Vec::new();
+    let mut path: Option<PathBuf> = None;
+    let mut branch: Option<String> = None;
+    let mut bare = false;
+    // `--porcelain` writes one attribute per line and a blank line after each
+    // worktree; the trailing blank line is what flushes the last one.
+    for line in listing.lines().chain(std::iter::once("")) {
+        if line.is_empty() {
+            if let Some(dir) = path.take()
+                && !bare
+                && dir != project.worktree
+                && dir.is_dir()
+            {
+                listings.push(WorktreeListing {
+                    path: dir,
+                    branch: branch.take(),
+                });
+            }
+            branch = None;
+            bare = false;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("worktree ") {
+            path = Some(PathBuf::from(rest));
+        } else if let Some(rest) = line.strip_prefix("branch ") {
+            branch = Some(rest.strip_prefix("refs/heads/").unwrap_or(rest).to_string());
+        } else if line == "bare" {
+            bare = true;
+        }
+    }
+    Ok(listings)
+}
+
+/// Deletes branch `branch` of `project`'s repository, after its worktree has
+/// been removed.
+///
+/// This is the branch half of deleting a session's checkout: git refuses to
+/// delete a branch that is checked out anywhere, so the worktree must be gone
+/// first, and the project's own checkout must not be on that branch.
+///
+/// # Arguments
+///
+/// * `project` - the owning project; `git branch -D` runs in its checkout.
+/// * `branch` - the branch to delete.
+///
+/// # Errors
+///
+/// Returns an error when the branch is not a plain branch name (an option-like
+/// value is refused before git sees it), or when git refuses.
+pub fn delete_branch(project: &Project, branch: &str) -> Result<(), String> {
+    reject_option_like(branch, "branch").map_err(|e| e.to_string())?;
+    git(&["branch", "-D", branch], &project.worktree)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// Why a worktree was left in place by [`prune_worktrees`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedWorktree {
@@ -278,7 +370,8 @@ pub fn prune_worktrees(storage: &Storage, project: &Project) -> Result<PruneRepo
 ///
 /// The worktree must already be unused ([`Storage::prunable_session_worktrees`]):
 /// this function checks only that it is clean, so a caller that offers the
-/// candidates to a person re-reads that list first.
+/// candidates to a person re-reads that list first. It is
+/// [`remove_worktree`] without `force`.
 ///
 /// # Arguments
 ///
@@ -302,13 +395,58 @@ pub fn remove_unused_worktree(
     project: &Project,
     path: &Path,
 ) -> Result<bool, String> {
+    remove_worktree(storage, project, path, false)
+}
+
+/// Removes one session worktree of `project`, discarding uncommitted changes
+/// when `force` is set.
+///
+/// Without `force` a worktree with staged, unstaged or untracked changes is
+/// refused, which is what [`remove_unused_worktree`] and [`prune_worktrees`]
+/// rely on. With `force` that refusal is dropped and `git worktree remove
+/// --force` runs, so the work in the directory is lost: only a person who has
+/// ticked a Force checkbox reaches this, never an automatic prune. Neither form
+/// asks who owns the worktree - that question belongs to the caller, which
+/// re-reads [`Storage::prunable_session_worktrees`] or
+/// [`Storage::session_worktrees`].
+///
+/// # Arguments
+///
+/// * `storage` - the store that forgets the removed worktree.
+/// * `project` - the owning project; `git worktree remove` runs against it.
+/// * `path` - the worktree directory.
+/// * `force` - discard uncommitted changes and pass `--force` to git.
+///
+/// # Returns
+///
+/// `Ok(true)` when a directory was removed, `Ok(false)` when it was already gone
+/// (only git's stale record was dropped). Either way every session whose
+/// directory was the worktree or inside it is relocated to the project
+/// worktree, so an open session left in a forced-away checkout still has a
+/// working directory that exists.
+///
+/// # Errors
+///
+/// Returns the reason it was kept - uncommitted changes (without `force`), or a
+/// git failure - so a caller can report every skip rather than only the first.
+pub fn remove_worktree(
+    storage: &Storage,
+    project: &Project,
+    path: &Path,
+    force: bool,
+) -> Result<bool, String> {
     let worktree = path.display().to_string();
     let fallback = project.worktree.display().to_string();
     let removed = if path.exists() {
-        if worktree_is_dirty(path)? {
+        if !force && worktree_is_dirty(path)? {
             return Err("has uncommitted changes".to_string());
         }
-        if let Err(e) = git(&["worktree", "remove", &worktree], &project.worktree) {
+        let args: &[&str] = if force {
+            &["worktree", "remove", "--force", &worktree]
+        } else {
+            &["worktree", "remove", &worktree]
+        };
+        if let Err(e) = git(args, &project.worktree) {
             return Err(e.to_string());
         }
         true
@@ -337,11 +475,14 @@ pub fn remove_unused_worktree(
 /// clean check would not fire, and the caller would report git's raw refusal
 /// instead of the uniform reason every other skip carries.
 ///
+/// The Cleanup dialog asks this of every worktree it lists, so a row can say
+/// which ones a forced removal would discard work from.
+///
 /// # Errors
 ///
 /// Returns git's error text when it cannot be asked at all, so a caller reports
 /// that as the skip reason rather than treating the worktree as clean.
-fn worktree_is_dirty(path: &Path) -> Result<bool, String> {
+pub fn worktree_is_dirty(path: &Path) -> Result<bool, String> {
     match git(&["status", "--porcelain", "--untracked-files=normal"], path) {
         Ok(status) => Ok(!status.is_empty()),
         Err(e) => Err(e.to_string()),

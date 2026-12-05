@@ -549,6 +549,10 @@ impl App {
                 }
             }
             Key::Esc => self.row_action_confirm_cancel(),
+            // The worktree choice is a checkbox beside the two options, not a
+            // third one, so it keeps a key of its own and Left/Right still only
+            // move between Yes and No.
+            Key::Char('w') | Key::Char('W') => self.row_action_confirm_toggle_worktree(),
             _ => {}
         }
     }
