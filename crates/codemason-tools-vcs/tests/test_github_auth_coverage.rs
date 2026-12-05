@@ -62,7 +62,7 @@ struct TempHome {
 impl TempHome {
     fn new() -> Self {
         Self {
-            dir: tempfile::tempdir().expect("tempdir"),
+            dir: crate::test_temp_dir().expect("tempdir"),
         }
     }
 

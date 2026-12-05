@@ -353,7 +353,7 @@ static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 
 fn temp_config_path() -> std::path::PathBuf {
     let n = TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("codemason-routeui-{}-{n}", std::process::id()));
+    let dir = crate::test_temp_root().join(format!("codemason-routeui-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp config dir");
     let path = dir.join("codemason.json");
     std::fs::write(&path, "{}").expect("write empty config");

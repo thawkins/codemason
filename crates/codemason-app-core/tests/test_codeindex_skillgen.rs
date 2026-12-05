@@ -32,7 +32,7 @@ const EXPECTED_REFS: &[&str] = &[
 
 #[test]
 fn test_skillgen_writes_skill_files() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let skills_dir = temp.path().join(".codemason").join("skills");
 
     let result = codemason_app_core::app::skillgen::generate_graphify_skill_in(&skills_dir)
@@ -73,7 +73,7 @@ fn test_skillgen_writes_skill_files() {
 
 #[test]
 fn test_skillgen_overwrites_existing() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let skills_dir = temp.path().join(".codemason").join("skills");
 
     // Run once.

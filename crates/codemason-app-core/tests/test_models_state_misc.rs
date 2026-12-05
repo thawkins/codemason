@@ -437,7 +437,7 @@ fn state_atomic_config_update_reads_parses_and_reports_errors() {
     // `XDG_CONFIG_HOME`, `PATH` and the token env vars, all process-global
     // under one-binary-per-crate (AGENTS.md "Test Layout").
     let _cwd_guard = crate::global_env_lock();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = dir.path().join("codemason.json");
     std::fs::write(&path, r#"{"a":1}"#).expect("seed");
 
@@ -758,7 +758,7 @@ fn state_plugins_list_state_builder() {
     // `XDG_CONFIG_HOME`, `PATH` and the token env vars, all process-global
     // under one-binary-per-crate (AGENTS.md "Test Layout").
     let _cwd_guard = crate::global_env_lock();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let state = codemason_app_core::app::plugins_list_state(dir.path(), false, &BTreeMap::new());
     assert!(!state.verbose);
     assert_eq!(state.selected, 0);
@@ -773,7 +773,7 @@ fn state_plugin_commands_for_surface_is_listable() {
     // `XDG_CONFIG_HOME`, `PATH` and the token env vars, all process-global
     // under one-binary-per-crate (AGENTS.md "Test Layout").
     let _cwd_guard = crate::global_env_lock();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let cmds = codemason_app_core::app::plugin_commands_for_surface(dir.path());
     // With no plugins present this is an empty list, but the call must return.
     assert!(cmds.len() < 1000);
@@ -1106,7 +1106,7 @@ async fn state_history_load_save_and_flush() {
     // `XDG_CONFIG_HOME`, `PATH` and the token env vars, all process-global
     // under one-binary-per-crate (AGENTS.md "Test Layout").
     let _cwd_guard = crate::global_env_lock();
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = dir.path().join("history.txt");
     let mut app = support::make_app();
     app.set_history_file(path.clone());
@@ -1154,7 +1154,7 @@ async fn cron_scheduler_start_stop_and_drop() {
     // under one-binary-per-crate (AGENTS.md "Test Layout").
     let _cwd_guard = crate::global_env_lock();
     let app = support::make_app();
-    let workdir = tempfile::tempdir().expect("tempdir");
+    let workdir = crate::test_temp_dir().expect("tempdir");
     let handle = codemason_app_core::app::cron::start_cron_scheduler(
         app.storage.clone(),
         app.session_processor.clone(),

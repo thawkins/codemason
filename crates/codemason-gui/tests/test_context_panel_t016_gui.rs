@@ -276,6 +276,16 @@ async fn tc006_panel_content_never_enters_llm_history() {
 #[tokio::test]
 async fn tc007_refresh_after_model_switch() {
     let mut app = support::make_app();
+    // Pin the working directory to a private, empty directory outside any
+    // git repository (so the system temp dir, not target/temp). The measured
+    // system prompt includes `git status` of the working directory, and
+    // `make_app` takes it from the process cwd - this checkout - where other
+    // tests running in parallel create and remove files. A file appearing
+    // between the two snapshots below changed the measured partitions and
+    // failed the "only the capacity changed" assertion.
+    let workspace = tempfile::tempdir().expect("tempdir");
+    app.cwd_path = workspace.path().to_path_buf();
+    app.cwd = workspace.path().display().to_string();
     let models = registry_models(&app);
     let (p1, m1, w1) = models[0].clone();
     let (p2, m2, w2) = models

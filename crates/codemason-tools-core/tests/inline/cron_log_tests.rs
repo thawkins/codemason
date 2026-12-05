@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 #[test]
@@ -34,7 +39,7 @@ fn test_cron_outcome_serde_roundtrip() {
 
 #[test]
 fn test_log_cron_execution_writes_jsonl() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let wd = tmp.path();
 
     log_cron_execution(
@@ -65,7 +70,7 @@ fn test_log_cron_execution_writes_jsonl() {
 
 #[test]
 fn test_log_cron_execution_error_with_message() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let wd = tmp.path();
 
     log_cron_execution(
@@ -94,7 +99,7 @@ fn test_log_cron_execution_error_with_message() {
 
 #[test]
 fn test_log_cron_execution_skipped() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let wd = tmp.path();
 
     log_cron_execution(
@@ -117,7 +122,7 @@ fn test_log_cron_execution_skipped() {
 
 #[test]
 fn test_read_cron_log_filters_by_event_id() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let wd = tmp.path();
 
     log_cron_execution(
@@ -167,7 +172,7 @@ fn test_read_cron_log_filters_by_event_id() {
 
 #[test]
 fn test_read_cron_log_multiple_entries_chronological() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let wd = tmp.path();
 
     for i in 0..5 {
@@ -196,7 +201,7 @@ fn test_read_cron_log_multiple_entries_chronological() {
 
 #[test]
 fn test_read_cron_log_empty_when_no_files() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let wd = tmp.path();
     let entries = read_cron_log(wd, None);
     assert!(entries.is_empty());
@@ -204,7 +209,7 @@ fn test_read_cron_log_empty_when_no_files() {
 
 #[test]
 fn test_read_cron_log_skips_non_cron_files() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let wd = tmp.path();
     let log_dir = wd.join("log");
     std::fs::create_dir_all(&log_dir).unwrap();
@@ -227,7 +232,7 @@ fn test_read_cron_log_skips_non_cron_files() {
 
 #[test]
 fn test_clear_cron_logs_removes_files() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let wd = tmp.path();
 
     log_cron_execution(

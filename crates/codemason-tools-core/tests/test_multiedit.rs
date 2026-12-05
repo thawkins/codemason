@@ -9,7 +9,6 @@ use std::sync::Arc;
 use codemason_tools_core::multiedit::MultiEditTool;
 use codemason_tools_core::{Tool, ToolContext};
 use serde_json::json;
-use tempfile::TempDir;
 
 /// Build a `ToolContext` rooted at the given working directory.
 fn ctx(working_dir: &std::path::Path) -> ToolContext {
@@ -37,7 +36,7 @@ fn write_file(dir: &std::path::Path, name: &str, content: &str) -> std::path::Pa
 
 #[tokio::test]
 async fn test_two_edits_one_file() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(
         tmp.path(),
         "a.rs",
@@ -65,7 +64,7 @@ async fn test_two_edits_one_file() {
 
 #[tokio::test]
 async fn test_edits_across_two_files() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let p1 = write_file(tmp.path(), "a.rs", "alpha\n");
     let p2 = write_file(tmp.path(), "b.rs", "beta\n");
 
@@ -89,7 +88,7 @@ async fn test_edits_across_two_files() {
 
 #[tokio::test]
 async fn test_overlap_detection_rejects() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "fn foo() { let x = 1; let y = 2; }\n");
 
     // Edit A replaces "let x = 1;" (inside the line). Edit B replaces the whole
@@ -122,7 +121,7 @@ async fn test_overlap_detection_rejects() {
 
 #[tokio::test]
 async fn test_json_order_independence() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "line1\nline2\nline3\n");
 
     // Supply edits in reverse order (highest-offset first). The tool should
@@ -171,7 +170,7 @@ async fn test_json_order_independence() {
 /// whitespace-flexible lane (previously rejected by strict exact matching).
 #[tokio::test]
 async fn test_batch_cascade_accepts_trailing_space_mismatch() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn a() {  \n    bar  \n}\n");
 
     let input = json!({
@@ -194,7 +193,7 @@ async fn test_batch_cascade_accepts_trailing_space_mismatch() {
 
 #[tokio::test]
 async fn test_batch_dry_run_previews_without_writing() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "alpha\n");
     let p2 = write_file(tmp.path(), "b.rs", "beta\n");
 
@@ -222,7 +221,7 @@ async fn test_batch_dry_run_previews_without_writing() {
 
 #[tokio::test]
 async fn test_batch_indentation_mismatch_rescued_by_cascade() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     // File uses 4-space indentation; needle omits indentation for the inner line.
     // P2.4: the fallback cascade resolves the unique whitespace-different match
     // instead of rejecting it (strict exact-only matching is superseded).
@@ -250,7 +249,7 @@ async fn test_batch_indentation_mismatch_rescued_by_cascade() {
 /// trailing spaces and CRLF) must succeed under the strict matcher.
 #[tokio::test]
 async fn test_strict_match_accepts_exact_batch_edit() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn a() {  \r\n    bar  \n}\n");
 
     let input = json!({
@@ -275,7 +274,7 @@ async fn test_strict_match_accepts_exact_batch_edit() {
 
 #[tokio::test]
 async fn test_adjacent_touching_edits_allowed() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "AABB\n");
 
     // Edit 0 replaces "AA" (bytes 0..2). Edit 1 replaces "BB" (bytes 2..4).
@@ -299,7 +298,7 @@ async fn test_adjacent_touching_edits_allowed() {
 
 #[tokio::test]
 async fn test_not_found_error_names_edit_and_path() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "fn a() { 1 }\n");
 
     let input = json!({
@@ -329,7 +328,7 @@ async fn test_not_found_error_names_edit_and_path() {
 /// the batch and report the match count (editrenewal FR-004).
 #[tokio::test]
 async fn test_multiple_matches_error_reports_count() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "dup\nmid\ndup\n");
 
     let input = json!({
@@ -371,7 +370,7 @@ async fn test_multi_edit_canonical_name() {
 /// must be accepted by the `multi_edit` tool.
 #[tokio::test]
 async fn test_multi_edit_canonical_param_names() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn a() { 1 }\n");
 
     let input = json!({
@@ -392,7 +391,7 @@ async fn test_multi_edit_canonical_param_names() {
 /// accepted for backward compatibility during the deprecation window.
 #[tokio::test]
 async fn test_multi_edit_legacy_param_names_accepted() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn a() { 1 }\n");
 
     let input = json!({
@@ -413,7 +412,7 @@ async fn test_multi_edit_legacy_param_names_accepted() {
 /// batch must work.
 #[tokio::test]
 async fn test_multi_edit_mixed_param_names_across_edits() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let p1 = write_file(tmp.path(), "a.rs", "alpha\n");
     let p2 = write_file(tmp.path(), "b.rs", "beta\n");
 
@@ -459,7 +458,7 @@ fn test_multi_edit_schema_declares_canonical_params() {
 /// edit would have succeeded on its own.
 #[tokio::test]
 async fn test_atomic_rollback_on_validation_failure() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let p1 = write_file(tmp.path(), "a.rs", "alpha\n");
     let p2 = write_file(tmp.path(), "b.rs", "beta\n");
     let original_a = std::fs::read_to_string(&p1).unwrap();
@@ -500,7 +499,7 @@ async fn test_atomic_rollback_on_validation_failure() {
 /// file must remain unchanged (FR-009).
 #[tokio::test]
 async fn test_overlap_rejection_leaves_file_unchanged() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn foo() { let x = 1; let y = 2; }\n");
     let original = std::fs::read_to_string(&path).unwrap();
 
@@ -535,7 +534,7 @@ async fn test_overlap_rejection_leaves_file_unchanged() {
 /// (FR-009 happy path).
 #[tokio::test]
 async fn test_cross_file_batch_all_succeed() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let p1 = write_file(tmp.path(), "a.rs", "alpha\n");
     let p2 = write_file(tmp.path(), "b.rs", "beta\n");
     let p3 = write_file(tmp.path(), "c.rs", "gamma\n");
@@ -564,7 +563,7 @@ async fn test_cross_file_batch_all_succeed() {
 /// (editrenewal FR-003 / FR-009).
 #[tokio::test]
 async fn test_batch_stale_file_rejected() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let p1 = write_file(tmp.path(), "a.rs", "alpha\n");
     let p2 = write_file(tmp.path(), "b.rs", "beta gamma\n");
     let original_a = std::fs::read_to_string(&p1).unwrap();
@@ -611,7 +610,7 @@ async fn test_batch_stale_file_rejected() {
 /// the external change is kept.
 #[tokio::test]
 async fn test_batch_stale_file_accepted_when_all_edits_match_exactly() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let p1 = write_file(tmp.path(), "a.rs", "alpha\nexternal\nbeta\n");
     let c = ctx(tmp.path());
     {
@@ -671,8 +670,8 @@ fn wait_for_edit_log_file(log_dir: &std::path::Path) -> Option<std::path::PathBu
 #[allow(clippy::await_holding_lock)]
 async fn test_multiedit_log_success_writes_jsonl() {
     let _guard = crate::global_env_lock();
-    clear_edit_logs(std::env::temp_dir().as_path());
-    let tmp = TempDir::new().unwrap();
+    clear_edit_logs(crate::test_temp_root().as_path());
+    let tmp = crate::test_temp_dir().unwrap();
     let log_dir = tmp.path().join("log").join("editlog");
     set_edit_log_enabled(true);
 
@@ -716,8 +715,8 @@ async fn test_multiedit_log_success_writes_jsonl() {
 #[allow(clippy::await_holding_lock)]
 async fn test_multiedit_log_failure_writes_jsonl() {
     let _guard = crate::global_env_lock();
-    clear_edit_logs(std::env::temp_dir().as_path());
-    let tmp = TempDir::new().unwrap();
+    clear_edit_logs(crate::test_temp_root().as_path());
+    let tmp = crate::test_temp_dir().unwrap();
     let log_dir = tmp.path().join("log").join("editlog");
     set_edit_log_enabled(true);
 
@@ -752,7 +751,7 @@ async fn test_multiedit_log_failure_writes_jsonl() {
 
 #[tokio::test]
 async fn test_multiedit_collapse_whitespace_per_edit() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     // a.rs needs flexible matching (4-space needle vs 8-space content);
     // b.rs uses strict matching.
     write_file(tmp.path(), "a.rs", "fn a() {\n        bar\n}\n");
@@ -785,7 +784,7 @@ async fn test_multiedit_collapse_whitespace_per_edit() {
 
 #[tokio::test]
 async fn test_multiedit_collapse_whitespace_failure_is_atomic() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "alpha\n");
     write_file(tmp.path(), "b.rs", "beta\n");
     let input = json!({
@@ -822,7 +821,7 @@ async fn test_multiedit_collapse_whitespace_failure_is_atomic() {
 /// Both forms must now be refused before any read or write.
 #[tokio::test]
 async fn test_multiedit_rejects_paths_outside_the_workspace() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let outside = tmp.path().parent().unwrap().join("ragsectask-outside.txt");
     std::fs::write(&outside, "do not touch\n").unwrap();
 
@@ -857,7 +856,7 @@ async fn test_multiedit_rejects_paths_outside_the_workspace() {
 /// rejected atomically: the legal file is left untouched.
 #[tokio::test]
 async fn test_multiedit_out_of_workspace_edit_aborts_the_batch() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "alpha\n");
 
     let input = json!({
@@ -884,7 +883,7 @@ async fn test_multiedit_out_of_workspace_edit_aborts_the_batch() {
 /// atomic edits, and the old per-file write left earlier files edited.
 #[tokio::test]
 async fn test_failed_write_leaves_every_file_unmodified() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     // Several writable files, so whatever order the writes run in, at least
     // one would have been written before the read-only one under the old code.
     let writable: Vec<_> = ["a.rs", "b.rs", "c.rs", "d.rs"]

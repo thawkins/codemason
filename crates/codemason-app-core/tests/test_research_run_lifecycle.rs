@@ -116,7 +116,7 @@ fn test_failed_deck_renders_failure_not_complete() {
 
 #[tokio::test]
 async fn test_continue_runs_and_reports_a_missing_item() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = crate::test_temp_dir().expect("temp dir");
     let mut app = app_with_session();
     app.cwd_path = dir.path().to_path_buf();
     let mut rx = app.event_bus.subscribe();
@@ -197,7 +197,7 @@ async fn test_second_run_for_a_live_name_is_refused() {
 
 #[tokio::test]
 async fn test_finished_run_frees_its_name() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = crate::test_temp_dir().expect("temp dir");
     let mut app = app_with_session();
     app.cwd_path = dir.path().to_path_buf();
 

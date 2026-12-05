@@ -31,6 +31,20 @@
 
 ### Changed
 
+- Changed: tests create their scratch directories and files under the
+  workspace's git-ignored `target/temp/` instead of the system temp directory
+  (`/tmp`). Each crate with such tests has a `tests/target_temp.rs` helper:
+  `test_temp_dir()` is a drop-in for `tempfile::TempDir::new()` /
+  `tempfile::tempdir()` (deleted on drop), and `test_temp_root()` replaces
+  `std::env::temp_dir()` and roots `NamedTempFile::new_in` and
+  `Builder::tempdir_in`. Tests that need a directory outside any repository or
+  project keep the system temp directory, each with a comment saying why: "not
+  a repo" git tests (one created a real `spec/test-spec` branch in the
+  workspace when pointed at `target/temp`), code-index scans (the workspace
+  `.gitignore` ignores `target/`), lookups that search parent folders for
+  `.codemason/`, `AGENTS.md`, blueprints, memories and MCP config, and paths
+  that must lie outside a sandboxed root.
+
 - Changed: a Material consistency pass over the GUI dialogs, checked by
   rendering all 34 of them in `document-light` and `document-dark`.
   - Two-option confirmations (`/quit`, the database and compaction prunes,

@@ -52,7 +52,7 @@ fn diag_raw_fts_search() {
     }
 
     // Work on a snapshot so a concurrently-running codemason process cannot lock the live index.
-    let temp = tempfile::tempdir().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let snapshot_fts = temp.path().join("fts");
     copy_dir_all(&fts_path, &snapshot_fts).expect("copy fts snapshot");
 
@@ -90,7 +90,7 @@ fn diag_codeindex_search() {
     }
 
     // Work on a snapshot so a concurrently-running codemason process cannot lock the live index.
-    let temp = tempfile::tempdir().unwrap();
+    let temp = crate::test_temp_dir().unwrap();
     let index_dir = temp.path().join("codeindex");
     copy_dir_all(&live_index_dir, &index_dir).expect("copy codeindex snapshot");
 

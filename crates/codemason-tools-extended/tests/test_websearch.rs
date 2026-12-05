@@ -14,7 +14,7 @@ use serde_json::json;
 fn ctx() -> ToolContext {
     ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,
@@ -33,7 +33,7 @@ fn ctx_with_tavily_key(key: &str) -> ToolContext {
     config.tavily_api_key = Some(key.to_string());
     ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,

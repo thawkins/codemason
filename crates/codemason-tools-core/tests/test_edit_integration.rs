@@ -14,7 +14,6 @@ use codemason_tools_core::edit::EditTool;
 use codemason_tools_core::read::ReadTool;
 use codemason_tools_core::{Tool, ToolContext};
 use serde_json::json;
-use tempfile::TempDir;
 
 fn ctx(working_dir: &std::path::Path) -> ToolContext {
     ToolContext {
@@ -64,7 +63,7 @@ async fn assert_edit(
 
 #[tokio::test]
 async fn test_edit_exact_match_baseline() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     assert_edit(
         tmp.path(),
         "a.rs",
@@ -91,7 +90,7 @@ async fn test_edit_cascade_accepts_crlf_mismatch_via_flexible_lane() {
     // converts the caller's LF new_string to the file's CRLF style so the
     // edited region keeps its original line endings instead of silently
     // becoming LF-only.
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn foo() {\r\n    bar\r\n}\r\n");
     let input = json!({
         "file_path": "a.rs",
@@ -118,7 +117,7 @@ async fn test_edit_cascade_accepts_crlf_mismatch_via_flexible_lane() {
 async fn test_edit_cascade_accepts_trailing_space_mismatch() {
     // Trailing-whitespace mismatch was previously rejected by strict exact
     // matching; the flexible fallback lane now rescues a unique match.
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn foo() {\n    bar  \n}\n");
     let input = json!({
         "file_path": "a.rs",
@@ -142,7 +141,7 @@ async fn test_edit_cascade_accepts_tab_vs_space_indentation() {
     // the fallback cascade (whitespace runs in the needle match the file's
     // deeper indentation), and the caller's `new_string` is inserted
     // verbatim.
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn foo() {\n    bar\n}\n");
     let input = json!({
         "file_path": "a.rs",
@@ -167,7 +166,7 @@ async fn test_edit_cascade_accepts_tab_vs_space_indentation() {
 
 #[tokio::test]
 async fn test_edit_dry_run_previews_without_writing() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn foo() {\n    bar\n}\n");
     let input = json!({
         "file_path": "a.rs",
@@ -197,7 +196,7 @@ async fn test_edit_dry_run_previews_without_writing() {
 
 #[tokio::test]
 async fn test_edit_not_found_includes_pass_hint() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "fn foo() { 1 }\n");
     let input = json!({
         "file_path": "a.rs",
@@ -219,7 +218,7 @@ async fn test_edit_not_found_includes_pass_hint() {
 
 #[tokio::test]
 async fn test_edit_multiple_matches_errors() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "dup\nmid\ndup\n");
     let input = json!({
         "file_path": "a.rs",
@@ -250,7 +249,7 @@ async fn test_edit_collapse_whitespace_multiple_matches_uses_decoded_needle() {
     // Regression: when collapse_whitespace is enabled and old_string contains
     // backslash escape sequences, the disambiguation offsets must be computed
     // from the decoded needle, not the raw backslash characters.
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "alpha\nbeta\ngamma\nalpha\nbeta\n");
     let input = json!({
         "file_path": "a.rs",
@@ -277,7 +276,7 @@ async fn test_edit_collapse_whitespace_multiple_matches_uses_decoded_needle() {
 
 #[tokio::test]
 async fn test_edit_not_found_errors() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "fn foo() { 1 }\n");
     let input = json!({
         "file_path": "a.rs",
@@ -299,7 +298,7 @@ async fn test_edit_not_found_errors() {
 
 #[tokio::test]
 async fn test_edit_create_new_file() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = tmp.path().join("new.rs");
     assert!(!path.exists());
 
@@ -319,7 +318,7 @@ async fn test_edit_create_new_file() {
 
 #[tokio::test]
 async fn test_edit_create_rejects_existing_file() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "existing\n");
     let input = json!({
         "file_path": "a.rs",
@@ -346,7 +345,7 @@ async fn test_edit_create_rejects_existing_file() {
 
 #[tokio::test]
 async fn test_edit_delete_matched_text() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     assert_edit(
         tmp.path(),
         "a.rs",
@@ -362,7 +361,7 @@ async fn test_edit_delete_matched_text() {
 
 #[tokio::test]
 async fn test_edit_no_change_rejected() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "fn foo() { 1 }\n");
     let input = json!({
         "file_path": "a.rs",
@@ -384,7 +383,7 @@ async fn test_edit_no_change_rejected() {
 
 #[tokio::test]
 async fn test_edit_stale_file_rejected() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn foo() { 1 }\n");
     let c = ctx(tmp.path());
 
@@ -430,7 +429,7 @@ async fn test_edit_stale_file_accepted_when_old_string_matches_exactly_once() {
     // byte-for-byte and then succeeded. An exact, unique old_string proves
     // the target region is current, and the splice is computed from the live
     // file, so the external change elsewhere is kept.
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "// external\nfn foo() { 1 }\n");
     let c = ctx(tmp.path());
     {
@@ -464,7 +463,7 @@ async fn test_edit_stale_file_accepted_when_old_string_matches_exactly_once() {
 
 #[tokio::test]
 async fn test_edit_fresh_file_accepted() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn foo() { 1 }\n");
     let c = ctx(tmp.path());
 
@@ -496,7 +495,7 @@ async fn test_edit_fresh_file_accepted() {
 
 #[tokio::test]
 async fn test_edit_returns_snippet_with_line_numbers() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let mut initial = String::new();
     for i in 1..=12 {
         initial.push_str(&format!("line {i}\n"));
@@ -536,7 +535,7 @@ async fn test_edit_returns_snippet_with_line_numbers() {
 
 #[tokio::test]
 async fn test_edit_canonical_param_names() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     assert_edit(
         tmp.path(),
         "a.rs",
@@ -550,7 +549,7 @@ async fn test_edit_canonical_param_names() {
 
 #[tokio::test]
 async fn test_edit_legacy_param_names_accepted() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn foo() { 1 }\n");
     let input = json!({
         "path": "a.rs",
@@ -572,7 +571,7 @@ async fn test_edit_legacy_param_names_accepted() {
 
 #[tokio::test]
 async fn test_edit_canonical_params_no_deprecation_warning() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "fn foo() { 1 }\n");
     let input = json!({
         "file_path": "a.rs",
@@ -591,7 +590,7 @@ async fn test_edit_canonical_params_no_deprecation_warning() {
 
 #[tokio::test]
 async fn test_read_then_edit_no_stale_error() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn foo() { 1 }\n");
     let c = ctx(tmp.path());
 
@@ -620,7 +619,7 @@ use codemason_tools_core::edit_log::{clear_edit_logs, is_edit_log_enabled, set_e
 #[allow(clippy::await_holding_lock)]
 async fn test_edit_log_success_writes_jsonl() {
     let _guard = crate::global_env_lock();
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let log_dir = tmp.path().join("log").join("editlog");
     set_edit_log_enabled(true);
     assert!(is_edit_log_enabled());
@@ -678,7 +677,7 @@ async fn test_edit_log_success_writes_jsonl() {
 #[allow(clippy::await_holding_lock)]
 async fn test_edit_log_dry_run_writes_jsonl() {
     let _guard = crate::global_env_lock();
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let log_dir = tmp.path().join("log").join("editlog");
     set_edit_log_enabled(true);
 
@@ -732,7 +731,7 @@ async fn test_edit_log_dry_run_writes_jsonl() {
 #[allow(clippy::await_holding_lock)]
 async fn test_edit_log_failure_writes_jsonl() {
     let _guard = crate::global_env_lock();
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let log_dir = tmp.path().join("log").join("editlog");
     set_edit_log_enabled(true);
 
@@ -787,7 +786,7 @@ async fn test_edit_log_disabled_does_not_write() {
     set_edit_log_enabled(false);
     assert!(!is_edit_log_enabled());
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let log_dir = tmp.path().join("log").join("editlog");
 
     assert_edit(
@@ -810,7 +809,7 @@ async fn test_edit_log_disabled_does_not_write() {
 
 #[tokio::test]
 async fn test_edit_collapse_whitespace_matches_runs() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn foo() {\n        bar\n}\n");
     let input = json!({
         "file_path": "a.rs",
@@ -830,7 +829,7 @@ async fn test_edit_collapse_whitespace_matches_runs() {
 
 #[tokio::test]
 async fn test_edit_collapse_whitespace_decodes_escapes() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "let a = 1;\n\tlet b = 2;\n");
     let input = json!({
         "file_path": "a.rs",
@@ -852,7 +851,7 @@ async fn test_edit_collapse_whitespace_default_runs_flexible_fallback() {
     // P2.4: even without `collapse_whitespace`, the fallback cascade now
     // retries with whitespace-flexible matching. A unique (but
     // whitespace-different) match succeeds and records the `flexible` lane.
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "alpha   beta\n");
     let input = json!({
         "file_path": "a.rs",
@@ -873,7 +872,7 @@ async fn test_edit_collapse_whitespace_default_runs_flexible_fallback() {
 
 #[tokio::test]
 async fn test_edit_collapse_whitespace_preserves_uniqueness_check() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "dup  and  dup\n");
     let input = json!({
         "file_path": "a.rs",
@@ -897,7 +896,7 @@ async fn test_edit_collapse_whitespace_preserves_uniqueness_check() {
 async fn test_edit_not_found_line_similarity_hint_shows_closest_block() {
     // P2.6: when ≥ 75 % of needle lines exist but no unique match was found,
     // the error should name the closest block and show its current contents.
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(
         tmp.path(),
         "a.rs",
@@ -933,7 +932,7 @@ async fn test_edit_not_found_line_similarity_hint_shows_closest_block() {
 async fn test_edit_multi_match_error_lists_offsets_and_lines() {
     // P2.7: multiple-match errors should now carry byte offsets and line
     // numbers so the model can extend the needle precisely.
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "dup\nmid\ndup\n");
     let input = json!({
         "file_path": "a.rs",
@@ -964,7 +963,7 @@ async fn test_edit_log_captures_match_lane_for_flexible_fallback() {
     // Guard held across await on purpose: edit-log tests run serialised to
     // avoid one test clearing logs another just wrote.
     let _guard = crate::global_env_lock();
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     set_edit_log_enabled(true);
 
     write_file(tmp.path(), "a.rs", "alpha   beta\n");
@@ -1006,7 +1005,7 @@ async fn test_edit_log_captures_match_lane_for_flexible_fallback() {
 async fn test_edit_metadata_records_buffer_stale_note() {
     // P1.2: the success metadata should warn the model that the on-disk file
     // now differs from any copy in its context.
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     write_file(tmp.path(), "a.rs", "let x = 1;\n");
     let input = json!({
         "file_path": "a.rs",
@@ -1032,7 +1031,7 @@ async fn test_edit_metadata_records_buffer_stale_note() {
 async fn test_edit_stale_retry_succeeds_after_timestamp_refresh() {
     // P1.3: after a stale rejection, retrying the same edit should succeed
     // because the read timestamp was refreshed during the first rejection.
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "a.rs", "fn foo() { 1 }\n");
     let c = ctx(tmp.path());
 

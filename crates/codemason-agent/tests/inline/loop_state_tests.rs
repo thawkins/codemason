@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 #[test]
@@ -141,7 +146,7 @@ fn test_strip_tags_no_tags() {
 
 #[test]
 fn test_loop_state_save_load() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = target_temp::test_temp_root().join(format!(
         "codemason-loop-state-test-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4()
@@ -161,7 +166,7 @@ fn test_loop_state_save_load() {
 
 #[test]
 fn test_loop_state_load_missing() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = target_temp::test_temp_root().join(format!(
         "codemason-loop-state-test-missing-{}",
         uuid::Uuid::new_v4()
     ));
@@ -171,7 +176,7 @@ fn test_loop_state_load_missing() {
 
 #[test]
 fn test_loop_state_truncated_on_load() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = target_temp::test_temp_root().join(format!(
         "codemason-loop-state-test-trunc-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4()
@@ -191,7 +196,7 @@ fn test_loop_state_truncated_on_load() {
 
 #[test]
 fn test_inbox_write_read() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = target_temp::test_temp_root().join(format!(
         "codemason-inbox-test-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4()
@@ -216,7 +221,7 @@ fn test_inbox_write_read() {
 
 #[test]
 fn test_inbox_read_missing() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = target_temp::test_temp_root().join(format!(
         "codemason-inbox-test-missing-{}",
         uuid::Uuid::new_v4()
     ));
@@ -234,7 +239,7 @@ fn test_inbox_entry_truncation() {
 
 #[test]
 fn test_write_inbox_empty_no_file() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = target_temp::test_temp_root().join(format!(
         "codemason-inbox-test-empty-{}",
         uuid::Uuid::new_v4()
     ));
@@ -263,7 +268,7 @@ fn test_truncate_chars_truncated() {
 
 #[test]
 fn test_update_inbox_entry_status_found() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = target_temp::test_temp_root().join(format!(
         "codemason-inbox-update-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4()
@@ -286,7 +291,7 @@ fn test_update_inbox_entry_status_found() {
 
 #[test]
 fn test_update_inbox_entry_status_not_found() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = target_temp::test_temp_root().join(format!(
         "codemason-inbox-update-nf-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4()
@@ -309,7 +314,7 @@ fn test_update_inbox_entry_status_not_found() {
 
 #[test]
 fn test_update_inbox_entry_status_no_file() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = target_temp::test_temp_root().join(format!(
         "codemason-inbox-update-nofile-{}",
         uuid::Uuid::new_v4()
     ));
@@ -319,7 +324,7 @@ fn test_update_inbox_entry_status_no_file() {
 
 #[test]
 fn test_clear_inbox_with_entries() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = target_temp::test_temp_root().join(format!(
         "codemason-inbox-clear-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4()
@@ -344,7 +349,7 @@ fn test_clear_inbox_with_entries() {
 
 #[test]
 fn test_clear_inbox_empty() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = target_temp::test_temp_root().join(format!(
         "codemason-inbox-clear-empty-{}",
         uuid::Uuid::new_v4()
     ));
@@ -354,7 +359,7 @@ fn test_clear_inbox_empty() {
 
 #[test]
 fn test_update_inbox_preserves_other_entries() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = target_temp::test_temp_root().join(format!(
         "codemason-inbox-preserve-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4()

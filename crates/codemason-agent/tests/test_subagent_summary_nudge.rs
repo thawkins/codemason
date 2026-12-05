@@ -224,7 +224,7 @@ fn make_processor(
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     };
 
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     (
         processor,
         tmp.path().to_path_buf(),

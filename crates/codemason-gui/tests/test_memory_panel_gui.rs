@@ -27,9 +27,9 @@
 mod support;
 
 use crate::term_events::CrosstermAppExt;
+use tempfile::TempDir;
 
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
-use tempfile::TempDir;
 
 use codemason_agent::storage::Storage;
 use codemason_app_core::{app::App, input::InputAction};
@@ -136,7 +136,7 @@ async fn test_memory_stored_event_marks_panel_cache_dirty() {
     // When `memory_store` writes a new structured memory, the tool emits
     // `Event::MemoryStored`.  The TUI event handler must mark the panel cache
     // dirty so the next Alt+M render shows the new row instead of stale data.
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let _guard = with_cwd(dir.path());
 
     let mut app = make_app();
@@ -171,6 +171,8 @@ async fn test_memory_stored_event_marks_panel_cache_dirty() {
 async fn test_memory_cursor_down_and_up_moves_selection() {
     // Cursor Down/Up in the visible Memory panel changes memory_cursor and
     // keeps it clamped to the number of rows.
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let dir = TempDir::new().expect("tempdir");
     let _guard = with_cwd(dir.path());
 
@@ -210,6 +212,8 @@ async fn test_memory_enter_with_non_empty_input_sends_message() {
     // Regression: when the Memory panel is visible and the main prompt input
     // contains text, Enter must submit the message rather than opening the
     // selected memory.
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let dir = TempDir::new().expect("tempdir");
     let _guard = with_cwd(dir.path());
 
@@ -240,6 +244,8 @@ async fn test_memory_enter_with_non_empty_input_sends_message() {
 #[tokio::test]
 async fn test_memory_enter_opens_full_memory_view() {
     // Pressing Enter on the selected memory opens the full-memory overlay.
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let dir = TempDir::new().expect("tempdir");
     let _guard = with_cwd(dir.path());
 
@@ -273,6 +279,8 @@ async fn test_memory_enter_opens_full_memory_view() {
 async fn test_memory_delete_shows_confirmation_and_cancel_clears_it() {
     // Pressing Delete on a selected memory shows a confirmation dialog; Esc
     // cancels it without deleting.
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let dir = TempDir::new().expect("tempdir");
     let _guard = with_cwd(dir.path());
 
@@ -309,6 +317,8 @@ async fn test_memory_delete_shows_confirmation_and_cancel_clears_it() {
 #[tokio::test]
 async fn test_memory_delete_confirmation_deletes_memory() {
     // Confirming the delete dialog removes the memory and refreshes the panel.
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let dir = TempDir::new().expect("tempdir");
     let _guard = with_cwd(dir.path());
 

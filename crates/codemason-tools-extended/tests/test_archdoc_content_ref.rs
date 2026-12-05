@@ -113,7 +113,7 @@ fn test_classify_trims_surrounding_whitespace() {
 
 #[test]
 fn test_validate_local_path_accepts_in_tree_file() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     fs::write(temp.path().join("sad.md"), "# Architecture\nA system.").expect("write fixture");
 
     let resolved = validate_local_path(Path::new("sad.md"), temp.path()).expect("valid path");
@@ -128,7 +128,7 @@ fn test_validate_local_path_accepts_in_tree_file() {
 
 #[test]
 fn test_validate_local_path_rejects_relative_escape() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let root = temp.path().join("root");
     let outside = temp.path().join("outside");
     fs::create_dir_all(&root).expect("create root");
@@ -144,7 +144,7 @@ fn test_validate_local_path_rejects_relative_escape() {
 
 #[test]
 fn test_validate_local_path_rejects_absolute_escape() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let root = temp.path().join("root");
     let outside = temp.path().join("outside");
     fs::create_dir_all(&root).expect("create root");
@@ -161,7 +161,7 @@ fn test_validate_local_path_rejects_absolute_escape() {
 #[cfg(unix)]
 #[test]
 fn test_validate_local_path_rejects_symlink_escape() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let root = temp.path().join("root");
     let outside = temp.path().join("outside");
     fs::create_dir_all(&root).expect("create root");
@@ -184,7 +184,7 @@ fn test_validate_local_path_rejects_symlink_escape() {
 
 #[test]
 fn test_validate_local_path_reports_path_not_found() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let error =
         validate_local_path(Path::new("missing-sad.pdf"), temp.path()).expect_err("not found");
     assert!(
@@ -195,7 +195,7 @@ fn test_validate_local_path_reports_path_not_found() {
 
 #[test]
 fn test_validate_local_path_reports_unsupported_format_for_file() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     fs::write(temp.path().join("image.png"), "not a document").expect("write fixture");
 
     let error = validate_local_path(Path::new("image.png"), temp.path()).expect_err("unsupported");
@@ -207,7 +207,7 @@ fn test_validate_local_path_reports_unsupported_format_for_file() {
 
 #[test]
 fn test_validate_local_path_reports_empty_corpus_for_empty_file() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     fs::write(temp.path().join("empty.md"), "").expect("write empty fixture");
 
     let error = validate_local_path(Path::new("empty.md"), temp.path()).expect_err("empty corpus");
@@ -219,7 +219,7 @@ fn test_validate_local_path_reports_empty_corpus_for_empty_file() {
 
 #[test]
 fn test_validate_local_path_accepts_directory_with_supported_nested_file() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let docs = temp.path().join("docs");
     fs::create_dir_all(docs.join("nested")).expect("create nested");
     fs::write(docs.join("nested/interfaces.md"), "interfaces").expect("write nested file");
@@ -230,7 +230,7 @@ fn test_validate_local_path_accepts_directory_with_supported_nested_file() {
 
 #[test]
 fn test_validate_local_path_reports_unsupported_format_for_directory() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let docs = temp.path().join("docs");
     fs::create_dir_all(&docs).expect("create docs");
     fs::write(docs.join("diagram.png"), "binary").expect("write unsupported file");
@@ -244,7 +244,7 @@ fn test_validate_local_path_reports_unsupported_format_for_directory() {
 
 #[test]
 fn test_validate_local_path_reports_empty_corpus_for_empty_directory() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let docs = temp.path().join("docs");
     fs::create_dir_all(&docs).expect("create empty docs");
 
@@ -257,7 +257,7 @@ fn test_validate_local_path_reports_empty_corpus_for_empty_directory() {
 
 #[test]
 fn test_validate_local_path_returns_canonical_path() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     fs::write(temp.path().join("arch.md"), "architecture").expect("write fixture");
 
     let resolved =

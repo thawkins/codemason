@@ -67,7 +67,7 @@ fn work_ctx(work: &std::path::Path) -> ToolContext {
 
 #[test]
 fn test_check_path_within_workspace_accepts_relative_and_rejects_escape() {
-    let tmp = std::env::temp_dir().join(format!("tet_contain_{}", std::process::id()));
+    let tmp = crate::test_temp_root().join(format!("tet_contain_{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let c = work_ctx(&tmp);
     assert!(

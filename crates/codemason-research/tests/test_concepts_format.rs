@@ -115,7 +115,7 @@ fn test_format_concepts_md_with_sources_empty_input_unchanged() {
 
 #[test]
 fn test_load_web_source_metadata_parses_header_fields() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let name = codemason_research::ResearchName::new("cluster-meta").unwrap();
     let sources = dir.path().join("cluster-meta/sources");
     std::fs::create_dir_all(&sources).unwrap();
@@ -158,14 +158,14 @@ fn test_load_web_source_metadata_parses_header_fields() {
 
 #[test]
 fn test_load_web_source_metadata_missing_dir_is_error() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let name = codemason_research::ResearchName::new("cluster-absent").unwrap();
     assert!(load_web_source_metadata(dir.path(), &name).is_err());
 }
 
 #[tokio::test]
 async fn test_write_concepts_md_end_to_end_numbered_and_sourced() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let name = codemason_research::ResearchName::new("cluster-e2e").unwrap();
     let sources = dir.path().join("cluster-e2e/sources");
     std::fs::create_dir_all(&sources).unwrap();

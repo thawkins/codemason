@@ -111,7 +111,7 @@ impl Drop for CwdGuard {
 ///
 /// The returned `TempDir` and guards must stay bound for the test's duration.
 fn isolate() -> (TempDir, EnvGuard, EnvGuard, EnvGuard, CwdGuard) {
-    let xdg = TempDir::new().expect("temp dir");
+    let xdg = crate::test_temp_dir().expect("temp dir");
     let g1 = EnvGuard::set("XDG_CONFIG_HOME", xdg.path());
     let g2 = EnvGuard::remove("CODEMASON_CONFIG");
     let g3 = EnvGuard::remove("CODEMASON_CONFIG_CONTENT");
@@ -226,7 +226,7 @@ fn spawn_http_responder(status_line: &'static str) -> std::net::SocketAddr {
 #[serial_test::serial]
 async fn test_config_section_defaults_when_no_config_found() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let work = TempDir::new().expect("work dir");
+    let work = crate::test_temp_dir().expect("work dir");
 
     let (report, exit) =
         codemason_agent::dry_run::run_dry_run(inputs(work.path().to_path_buf(), None)).await;
@@ -246,7 +246,7 @@ async fn test_config_section_defaults_when_no_config_found() {
 #[serial_test::serial]
 async fn test_config_explicit_invalid_json_blocked() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let path = dir.path().join("codemason.json");
     std::fs::write(&path, "{ not valid json").expect("write bad config");
 
@@ -267,7 +267,7 @@ async fn test_config_explicit_invalid_json_blocked() {
 #[serial_test::serial]
 async fn test_config_explicit_missing_file_blocked() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let path = dir.path().join("does-not-exist.json");
 
     let (report, exit) =
@@ -286,14 +286,14 @@ async fn test_config_explicit_missing_file_blocked() {
 #[tokio::test]
 #[serial_test::serial]
 async fn test_global_config_loaded_from_xdg() {
-    let xdg = TempDir::new().expect("xdg");
+    let xdg = crate::test_temp_dir().expect("xdg");
     std::fs::create_dir_all(xdg.path().join("codemason")).expect("mkdir");
     std::fs::write(xdg.path().join("codemason").join("codemason.json"), "{}")
         .expect("write global");
     let _x = EnvGuard::set("XDG_CONFIG_HOME", xdg.path());
     let _c = EnvGuard::remove("CODEMASON_CONFIG");
     let _cc = EnvGuard::remove("CODEMASON_CONFIG_CONTENT");
-    let work = TempDir::new().expect("work");
+    let work = crate::test_temp_dir().expect("work");
 
     let (report, _exit) =
         codemason_agent::dry_run::run_dry_run(inputs(work.path().to_path_buf(), None)).await;
@@ -310,7 +310,7 @@ async fn test_global_config_loaded_from_xdg() {
 #[tokio::test]
 #[serial_test::serial]
 async fn test_global_config_invalid_blocked() {
-    let xdg = TempDir::new().expect("xdg");
+    let xdg = crate::test_temp_dir().expect("xdg");
     std::fs::create_dir_all(xdg.path().join("codemason")).expect("mkdir");
     std::fs::write(
         xdg.path().join("codemason").join("codemason.json"),
@@ -320,7 +320,7 @@ async fn test_global_config_invalid_blocked() {
     let _x = EnvGuard::set("XDG_CONFIG_HOME", xdg.path());
     let _c = EnvGuard::remove("CODEMASON_CONFIG");
     let _cc = EnvGuard::remove("CODEMASON_CONFIG_CONTENT");
-    let work = TempDir::new().expect("work");
+    let work = crate::test_temp_dir().expect("work");
 
     let (report, exit) =
         codemason_agent::dry_run::run_dry_run(inputs(work.path().to_path_buf(), None)).await;
@@ -339,7 +339,7 @@ async fn test_global_config_invalid_blocked() {
 #[serial_test::serial]
 async fn test_project_config_loaded() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let work = TempDir::new().expect("work");
+    let work = crate::test_temp_dir().expect("work");
     let project_dir = work.path().join(".codemason");
     std::fs::create_dir_all(&project_dir).expect("mkdir project");
     let project_path = project_dir.join("codemason.json");
@@ -360,7 +360,7 @@ async fn test_project_config_loaded() {
 #[serial_test::serial]
 async fn test_project_config_invalid_blocked() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let work = TempDir::new().expect("work");
+    let work = crate::test_temp_dir().expect("work");
     let project_dir = work.path().join(".codemason");
     std::fs::create_dir_all(&project_dir).expect("mkdir project");
     std::fs::write(project_dir.join("codemason.json"), "{ bad project").expect("write project");
@@ -385,7 +385,7 @@ async fn test_project_config_with_a_retired_alias_spelling_is_blocked() {
     // loader reads, so a `tools.aliases` entry naming a retired codemason tool
     // spelling blocks the config section here exactly as it stops the real load.
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let work = TempDir::new().expect("work");
+    let work = crate::test_temp_dir().expect("work");
     let project_dir = work.path().join(".codemason");
     std::fs::create_dir_all(&project_dir).expect("mkdir project");
     std::fs::write(
@@ -419,7 +419,7 @@ async fn test_project_config_with_an_unregistered_alias_target_still_loads() {
     // not a load error, because a plugin or MCP tool may be bridged after the
     // configuration was read. The readiness report must agree with the loader.
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let work = TempDir::new().expect("work");
+    let work = crate::test_temp_dir().expect("work");
     let project_dir = work.path().join(".codemason");
     std::fs::create_dir_all(&project_dir).expect("mkdir project");
     std::fs::write(
@@ -444,11 +444,11 @@ async fn test_project_config_with_an_unregistered_alias_target_still_loads() {
 #[serial_test::serial]
 async fn test_env_config_path_loaded() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let env_path = dir.path().join("env-config.json");
     std::fs::write(&env_path, "{}").expect("write env config");
     let _c = EnvGuard::set("CODEMASON_CONFIG", &env_path);
-    let work = TempDir::new().expect("work");
+    let work = crate::test_temp_dir().expect("work");
 
     let (report, _exit) =
         codemason_agent::dry_run::run_dry_run(inputs(work.path().to_path_buf(), None)).await;
@@ -465,11 +465,11 @@ async fn test_env_config_path_loaded() {
 #[serial_test::serial]
 async fn test_env_config_path_invalid_blocked() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let env_path = dir.path().join("env-config.json");
     std::fs::write(&env_path, "{ bad env").expect("write env config");
     let _c = EnvGuard::set("CODEMASON_CONFIG", &env_path);
-    let work = TempDir::new().expect("work");
+    let work = crate::test_temp_dir().expect("work");
 
     let (report, exit) =
         codemason_agent::dry_run::run_dry_run(inputs(work.path().to_path_buf(), None)).await;
@@ -489,7 +489,7 @@ async fn test_env_config_path_invalid_blocked() {
 async fn test_env_config_content_inline_loaded() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
     let _cc = EnvGuard::set("CODEMASON_CONFIG_CONTENT", "{}");
-    let work = TempDir::new().expect("work");
+    let work = crate::test_temp_dir().expect("work");
 
     let (report, _exit) =
         codemason_agent::dry_run::run_dry_run(inputs(work.path().to_path_buf(), None)).await;
@@ -505,7 +505,7 @@ async fn test_env_config_content_inline_loaded() {
 async fn test_env_config_content_invalid_blocked() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
     let _cc = EnvGuard::set("CODEMASON_CONFIG_CONTENT", "{ not json");
-    let work = TempDir::new().expect("work");
+    let work = crate::test_temp_dir().expect("work");
 
     let (report, exit) =
         codemason_agent::dry_run::run_dry_run(inputs(work.path().to_path_buf(), None)).await;
@@ -526,7 +526,7 @@ async fn test_env_config_content_invalid_blocked() {
 #[serial_test::serial]
 async fn test_provider_model_override_applied() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let path = write_json(&dir, &json!({"provider": {"anthropic": {"env": []}}}));
     let mut ins = inputs(dir.path().to_path_buf(), Some(path));
     ins.model_override = Some("openai/gpt-4o".to_string());
@@ -547,7 +547,7 @@ async fn test_provider_model_override_applied() {
 #[serial_test::serial]
 async fn test_provider_model_override_invalid_format_blocked() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let path = write_json(&dir, &json!({"provider": {"anthropic": {"env": []}}}));
     let mut ins = inputs(dir.path().to_path_buf(), Some(path));
     ins.model_override = Some("no-slash-here".to_string());
@@ -566,7 +566,7 @@ async fn test_provider_model_override_invalid_format_blocked() {
 #[serial_test::serial]
 async fn test_provider_no_model_resolvable_blocked() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let work = TempDir::new().expect("work");
+    let work = crate::test_temp_dir().expect("work");
     let mut ins = inputs(work.path().to_path_buf(), None);
     // An empty provider registry means `resolve_default_model` finds nothing.
     ins.provider_registry = Arc::new(ProviderRegistry::new());
@@ -587,7 +587,7 @@ async fn test_provider_no_model_resolvable_blocked() {
 #[serial_test::serial]
 async fn test_provider_all_env_present_ready() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let path = write_json(
         &dir,
         &json!({"provider": {"openai": {"env": ["CODEMASON_DR_TEST_PRESENT"]}}}),
@@ -613,7 +613,7 @@ async fn test_provider_all_env_present_ready() {
 #[serial_test::serial]
 async fn test_provider_missing_env_warning() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let path = write_json(
         &dir,
         &json!({"provider": {"openai": {"env": ["CODEMASON_DR_TEST_ABSENT_ZZZ"]}}}),
@@ -641,7 +641,7 @@ async fn test_provider_missing_env_warning() {
 #[serial_test::serial]
 async fn test_skills_dir_is_file_warning() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let not_a_dir = dir.path().join("skills-file");
     std::fs::write(&not_a_dir, "not a directory").expect("write file");
     let path = write_json(
@@ -674,7 +674,7 @@ async fn test_skills_dir_is_file_warning() {
 #[serial_test::serial]
 async fn test_tools_unknown_category_warning() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let path = write_json(&dir, &json!({"provider": {"anthropic": {"env": []}}}));
 
     let registry = ToolRegistry::new();
@@ -700,7 +700,7 @@ async fn test_tools_unknown_category_warning() {
 #[serial_test::serial]
 async fn test_mcp_disabled_server_ready() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let path = write_json(
         &dir,
         &json!({
@@ -724,7 +724,7 @@ async fn test_mcp_disabled_server_ready() {
 #[serial_test::serial]
 async fn test_mcp_stdio_spawn_success_ready() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     // A command that exists and exits 0 on the host platform.
     #[cfg(unix)]
     let server = json!({"type": "stdio", "command": "/bin/true"});
@@ -753,7 +753,7 @@ async fn test_mcp_stdio_spawn_success_ready() {
 #[serial_test::serial]
 async fn test_mcp_stdio_spawn_failure_blocked() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let path = write_json(
         &dir,
         &json!({
@@ -777,7 +777,7 @@ async fn test_mcp_stdio_spawn_failure_blocked() {
 #[serial_test::serial]
 async fn test_mcp_invalid_config_blocked() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     // A stdio server with no command fails `validate_mcp_config`.
     let path = write_json(
         &dir,
@@ -803,7 +803,7 @@ async fn test_mcp_invalid_config_blocked() {
 async fn test_mcp_http_reachable_ready() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
     let addr = spawn_http_responder("200 OK");
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let path = write_json(
         &dir,
         &json!({
@@ -832,7 +832,7 @@ async fn test_mcp_http_reachable_ready() {
 async fn test_mcp_http_error_status_blocked() {
     let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
     let addr = spawn_http_responder("500 Internal Server Error");
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let path = write_json(
         &dir,
         &json!({

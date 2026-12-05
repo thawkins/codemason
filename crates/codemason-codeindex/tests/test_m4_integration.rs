@@ -1,5 +1,9 @@
 #![allow(missing_docs)]
 
+// These tests use the system temp dir on purpose: indexing honours the
+// workspace .gitignore, which ignores target/, so a project under
+// target/temp would index nothing.
+
 /// Integration tests for Milestone 4: background worker, watcher, and watch session.
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::types::{CodeIndexConfig, SearchQuery};

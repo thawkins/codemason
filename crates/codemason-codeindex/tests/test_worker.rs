@@ -70,7 +70,7 @@ fn test_worker_stats_default() {
 
 #[test]
 fn test_worker_start_stop() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let index = make_test_index(dir.path());
     let (_tx, rx) = mpsc::channel();
 
@@ -83,7 +83,7 @@ fn test_worker_start_stop() {
 
 #[test]
 fn test_worker_processes_events() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     // Create a source file for the worker to index.
     let src_dir = dir.path().join("src");
     std::fs::create_dir_all(&src_dir).unwrap();
@@ -120,7 +120,7 @@ fn test_worker_processes_events() {
 
 #[test]
 fn test_worker_channel_disconnect_stops() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let index = make_test_index(dir.path());
     let (tx, rx) = mpsc::channel();
 

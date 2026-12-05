@@ -8,11 +8,10 @@
 
 use codemason_research::ResearchManager;
 use codemason_specs::{SpecCommand, SpecTemplate};
-use tempfile::TempDir;
 
 #[test]
 fn end_to_end_research_then_spec() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path().join("research"));
 
     // Phase 1: create a research item.

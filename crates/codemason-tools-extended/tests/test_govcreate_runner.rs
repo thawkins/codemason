@@ -133,7 +133,7 @@ impl GovCreateStages for FakeStages {
 /// markdown file inside the same dir (passes both classification and
 /// validation).
 fn make_run() -> (tempfile::TempDir, GovCreateRun) {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let doc = temp.path().join("arch.md");
     std::fs::write(
         &doc,
@@ -197,7 +197,7 @@ async fn test_govcreate_runner_reports_stages_in_fr012_order() {
 
 #[tokio::test]
 async fn test_govcreate_runner_fr006_bad_content_ref_leaves_target_unchanged() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let target = temp.path().join("untouched");
     let run = GovCreateRun {
         spec_id: "payments-arch".to_owned(),
@@ -272,7 +272,7 @@ async fn test_govcreate_runner_fr006_empty_corpus_aborts_after_acquisition() {
 
 #[tokio::test]
 async fn test_govcreate_runner_fr011_non_empty_target_names_blocking_entries() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let target = temp.path().join("busy");
     std::fs::create_dir_all(&target).expect("mkdir");
     std::fs::write(target.join("keepme.txt"), b"occupied").expect("seed");
@@ -362,7 +362,7 @@ async fn test_govcreate_runner_fr013_post_scaffold_failure_preserves_scaffold() 
 
 #[tokio::test]
 async fn test_govcreate_runner_fr014_scaffold_failure_blocks_downstream_stages() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     // Guard-refusing target triggers the `Guard` variant; to force the
     // `Emit`-style failure instead we hand the scaffold a target whose parent
     // component is not creatable: a file where the target folder needs to be

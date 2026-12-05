@@ -793,7 +793,7 @@ async fn paste_outside_scope_image_attaches_with_a_warning() {
     let (_g, _e, _temp, mut app) = isolated_app();
     // A path under the tempdir project is inside cwd, so use a second tempdir
     // (outside both the cwd and $HOME) to trigger the scope warning.
-    let outside = tempfile::tempdir().expect("outside dir");
+    let outside = crate::test_temp_dir().expect("outside dir");
     let png = outside.path().join("shot.png");
     std::fs::write(&png, b"png").expect("write image");
     let _guard = codemason_app_core::clipboard::ClipboardTestOverrideGuard::new(

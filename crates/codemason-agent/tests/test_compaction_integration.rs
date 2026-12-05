@@ -211,7 +211,7 @@ async fn test_pre_send_compaction_fires_and_persists_compaction_message() {
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     };
-    let working_dir = tempfile::tempdir().expect("tempdir");
+    let working_dir = crate::test_temp_dir().expect("tempdir");
     let session = session_manager
         .create_session(working_dir.path().to_path_buf())
         .expect("session should be created");
@@ -428,7 +428,7 @@ async fn test_pre_send_compaction_skipped_when_auto_disabled() {
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     };
-    let working_dir = tempfile::tempdir().expect("tempdir");
+    let working_dir = crate::test_temp_dir().expect("tempdir");
     let session = session_manager
         .create_session(working_dir.path().to_path_buf())
         .expect("session should be created");
@@ -671,7 +671,7 @@ async fn test_emergency_overflow_compaction_retries_once() {
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     };
-    let working_dir = tempfile::tempdir().expect("tempdir");
+    let working_dir = crate::test_temp_dir().expect("tempdir");
     let session = session_manager
         .create_session(working_dir.path().to_path_buf())
         .expect("session should be created");
@@ -827,7 +827,7 @@ async fn test_emergency_overflow_compaction_skipped_with_partial_output() {
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     };
-    let working_dir = tempfile::tempdir().expect("tempdir");
+    let working_dir = crate::test_temp_dir().expect("tempdir");
     let session = session_manager
         .create_session(working_dir.path().to_path_buf())
         .expect("session should be created");
@@ -1036,7 +1036,7 @@ async fn test_pre_send_compaction_skipped_notice_emitted_once_per_turn() {
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     };
-    let working_dir = tempfile::tempdir().expect("tempdir");
+    let working_dir = crate::test_temp_dir().expect("tempdir");
     let session = session_manager
         .create_session(working_dir.path().to_path_buf())
         .expect("session should be created");

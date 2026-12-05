@@ -158,7 +158,7 @@ fn test_no_config_keeps_legacy_injection() {
 /// tools are always available, so both are emitted unconditionally.
 #[test]
 fn test_memory_instructions_are_always_emitted() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
 
     let mut agent = AgentInfo::new("general", "g");
     agent.max_steps = Some(5);
@@ -217,7 +217,7 @@ fn test_memory_instructions_are_always_emitted() {
 /// With no configuration at all, the sections are unchanged.
 #[test]
 fn test_memory_instructions_survive_an_absent_config() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let mut agent = AgentInfo::new("general", "g");
     agent.max_steps = Some(5);
     agent.prompt = Some("You are a coding agent.".into());

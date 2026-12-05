@@ -27,7 +27,7 @@ fn app_with_session(session: &str) -> App {
 fn temp_dir(tag: &str) -> std::path::PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
+    let dir = crate::test_temp_root().join(format!(
         "codemason-tui-swarm-more-{}-{}-{}",
         std::process::id(),
         tag,

@@ -298,7 +298,7 @@ async fn remote_turn_mirrors_every_update_kind() {
     // is mirrored onto the local bus under the local session id.
     let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
     let processor = make_processor(remote_config(&uid(), &url));
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     let agent = AgentInfo::new("general", "General");
 
@@ -362,7 +362,7 @@ async fn remote_turn_maps_a_non_default_finish_reason_label() {
                 event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"cancelled\"}\n\n";
     let (url, handle) = start_mock_server(body.to_string()).await;
     let processor = make_processor(remote_config(&uid(), &url));
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     let agent = AgentInfo::new("general", "General");
 
@@ -391,7 +391,7 @@ async fn remote_turn_failure_runs_fail_turn_and_describe() {
     // the `AgentError` (through `describe`) and the terminal `MessageEnd`.
     let (url, handle) = start_error_server().await;
     let processor = make_processor(remote_config(&uid(), &url));
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     let agent = AgentInfo::new("general", "General");
 
@@ -430,7 +430,7 @@ async fn remote_turn_unreachable_server_is_a_provision_failure() {
     let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-031: an unreachable server fails at provisioning, never on the host.
     let processor = make_processor(remote_config(&uid(), &dead_url()));
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     let agent = AgentInfo::new("general", "General");
 
@@ -453,7 +453,7 @@ async fn remote_turn_reports_a_stream_that_drops_mid_turn() {
     let body = "event: text_delta\ndata: {\"text\":\"partial\"}\n\n".to_string();
     let (url, handle) = start_mock_server(body).await;
     let processor = make_processor(remote_config(&uid(), &url));
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     let agent = AgentInfo::new("general", "General");
 
@@ -481,7 +481,7 @@ async fn remote_turn_cancellation_reports_the_cancelled_reason() {
                 event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"stop\"}\n\n";
     let (url, handle) = start_mock_server(body.to_string()).await;
     let processor = make_processor(remote_config(&uid(), &url));
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     let agent = AgentInfo::new("general", "General");
 
@@ -511,7 +511,7 @@ async fn remote_turn_uses_a_session_backend_override() {
     // even when the global config selects the host backend.
     let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
     let processor = make_processor(CodemasonConfig::default());
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     let agent = AgentInfo::new("general", "General");
 
@@ -545,7 +545,7 @@ async fn no_dispatch_when_local_and_unbound() {
     // `None` for a default config with an unbound agent, so the turn falls
     // through to local preparation (which fails here for want of a model).
     let processor = make_processor(CodemasonConfig::default());
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     let agent = AgentInfo::new("general", "General");
 
@@ -615,7 +615,7 @@ async fn acp_turn_renders_every_update_kind() {
     // `session/update` is bridged onto the local bus.
     let script = write_script("rad_multi_update_agent.py", ACP_MULTI_UPDATE_AGENT);
     let processor = make_processor(acp_config("rad-acp", &script));
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     let agent = AgentInfo::new("rad-acp", "Rad ACP");
 
@@ -680,7 +680,7 @@ async fn acp_turn_failure_on_subprocess_exit_publishes_describe() {
         "import sys\nsys.stderr.write('boom\\n')\nsys.stderr.flush()\nsys.exit(7)\n",
     );
     let processor = make_processor(acp_config("rad-acp-exit", &script));
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     let agent = AgentInfo::new("rad-acp-exit", "Rad ACP Exit");
 
@@ -723,7 +723,7 @@ async fn acp_turn_failure_on_missing_command_is_a_spawn_error() {
         entry.args = Vec::new();
     }
     let processor = make_processor(config);
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     let agent = AgentInfo::new("rad-acp-missing", "Rad ACP Missing");
 
@@ -764,7 +764,7 @@ async fn remote_turn_uses_the_session_stored_backend() {
     // global backend is `local`.
     let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
     let processor = make_processor(local_config_with_remote(&url));
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     processor
         .session_manager
@@ -789,7 +789,7 @@ async fn no_relay_when_the_session_stored_backend_is_local() {
     // backend is `remote`: local preparation fails for want of a model.
     let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
     let processor = make_processor(remote_config(&uid(), &url));
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     processor
         .session_manager
@@ -817,7 +817,7 @@ async fn automation_override_wins_over_the_session_stored_backend() {
     // project pins another kind.
     let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
     let processor = make_processor(CodemasonConfig::default());
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let session_id = new_session(&processor, dir.path());
     processor
         .session_manager

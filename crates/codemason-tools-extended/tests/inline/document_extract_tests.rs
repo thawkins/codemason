@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 #[test]
@@ -56,7 +61,7 @@ fn detect_unknown_extension_returns_error() {
 
 #[test]
 fn extract_text_file_reads_verbatim() {
-    let tmp = tempfile::NamedTempFile::new().unwrap();
+    let tmp = tempfile::NamedTempFile::new_in(target_temp::test_temp_root()).unwrap();
     std::fs::write(tmp.path(), "# Hello\n\nWorld").unwrap();
     let extracted = extract_file_as_markdown(tmp.path()).unwrap();
     assert_eq!(extracted.format, DocumentFormat::Text);
@@ -65,7 +70,8 @@ fn extract_text_file_reads_verbatim() {
 
 #[test]
 fn extract_markdown_file_reads_verbatim() {
-    let tmp = tempfile::NamedTempFile::with_suffix(".md").unwrap();
+    let tmp =
+        tempfile::NamedTempFile::with_suffix_in(".md", target_temp::test_temp_root()).unwrap();
     std::fs::write(tmp.path(), "# Title\n\nbody").unwrap();
     let extracted = extract_file_as_markdown(tmp.path()).unwrap();
     assert_eq!(extracted.format, DocumentFormat::Text);

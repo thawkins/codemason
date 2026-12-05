@@ -340,7 +340,7 @@ async fn suspend_then_resume_parks_and_continues_the_loop() -> Result<()> {
         ],
     )
     .await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
 
     let handle = spawn_turn(&mgr, dir.path());
 
@@ -472,7 +472,7 @@ async fn cancel_while_suspended_ends_the_turn() -> Result<()> {
         vec![think_call(), ScriptedReply::TextOnly("late")],
     )
     .await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
 
     let handle = spawn_turn(&mgr, dir.path());
 
@@ -625,7 +625,7 @@ async fn suspended_task_still_occupies_the_limit() {
 
     // The spawn refusal reads the same numbers and names the suspended task,
     // with cancellation as the supported way to free the slot.
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let err = mgr
         .spawn_background("p", "explore", "do it", None, dir.path(), None)
         .await
@@ -661,7 +661,7 @@ async fn cancelled_sync_task_is_recorded_as_cancelled() -> Result<()> {
         vec![think_call(), ScriptedReply::TextOnly("late")],
     )
     .await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
 
     let handle = spawn_turn(&mgr, dir.path());
 
@@ -708,7 +708,7 @@ async fn message_sent_to_a_running_subagent_reaches_its_next_step() -> Result<()
         vec![think_call(), ScriptedReply::TextOnly("done")],
     )
     .await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let handle = spawn_turn(&mgr, dir.path());
 
     let task_id = poll_until(

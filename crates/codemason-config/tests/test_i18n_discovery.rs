@@ -40,7 +40,7 @@ impl EnvGuard {
 
 impl EnvGuard {
     fn new() -> Self {
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp = crate::test_temp_dir().expect("tempdir");
         let keys = ["XDG_CONFIG_HOME", "LC_ALL", "LC_MESSAGES", "LANG"];
         let saved = keys.iter().map(|k| (*k, env::var(k).ok())).collect();
         // SAFETY: Rust 2024 makes `set_var` unsafe; this target opts in and
@@ -177,7 +177,7 @@ fn test_resolve_uses_section_then_env_then_default() {
 fn test_resolve_auto_enables_with_installed_catalog() {
     let _guard = test_lock();
     let _env = EnvGuard::new();
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let locales = temp.path().join(".codemason").join("locales");
     std::fs::create_dir_all(&locales).expect("create locales dir");
     std::fs::write(
@@ -199,7 +199,7 @@ fn test_resolve_auto_enables_with_installed_catalog() {
 fn test_catalog_exists_reflects_files() {
     let _guard = test_lock();
     let _env = EnvGuard::new();
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     assert!(!codemason_config::i18n::catalog_exists("zz", temp.path()));
 
     let locales = temp.path().join(".codemason").join("locales");
@@ -223,7 +223,7 @@ fn test_apply_and_translate_via_catalog() {
     let _guard = test_lock();
     let _reset = ResetGuard;
     let _env = EnvGuard::new();
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let locales = temp.path().join(".codemason").join("locales");
     std::fs::create_dir_all(&locales).expect("create locales dir");
     std::fs::write(

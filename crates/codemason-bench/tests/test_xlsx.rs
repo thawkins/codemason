@@ -9,7 +9,7 @@ use serde_json::json;
 use codemason_bench::xlsx::write_xlsx;
 
 /// A scratch directory under the workspace's git-ignored `target/temp/`, removed
-/// on drop. `tempfile::tempdir()` would land in the OS temp dir (`/tmp`), which
+/// on drop. `crate::test_temp_dir()` would land in the OS temp dir (`/tmp`), which
 /// the project's temporary-file rules forbid.
 fn scratch_dir() -> tempfile::TempDir {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp");

@@ -21,7 +21,7 @@ async fn ctx_with_bg(session: &str) -> (ToolContext, tempfile::TempDir) {
     let bus = Arc::new(EventBus::new(64));
     let service = Arc::new(BackgroundTaskService::new(storage, bus.clone()));
 
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let ctx = ToolContext {
         session_id: session.to_string(),
         working_dir: tmp.path().to_path_buf(),
@@ -51,7 +51,7 @@ async fn ctx_with_bg(session: &str) -> (ToolContext, tempfile::TempDir) {
 
 /// A `ToolContext` with **no** background service wired in.
 fn ctx_without_bg() -> ToolContext {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     ToolContext {
         session_id: "no-bg".to_string(),
         working_dir: tmp.path().to_path_buf(),

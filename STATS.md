@@ -41,6 +41,18 @@
 > clean (`check-bench-regression.sh` stops for want of a criterion baseline in
 > this tree, not on a regression).
 
+> **Test scratch space under `target/temp` (unreleased).** No crate or public
+> API is added or removed; only test code changes. 16 crates gain a
+> `tests/target_temp.rs` helper (`test_temp_dir()`, `test_temp_root()`), wired
+> into each `tests/all.rs`. About 1,050 `TempDir::new()` / `tempdir()` calls,
+> 128 `std::env::temp_dir()` sites and 9 `NamedTempFile` sites move from `/tmp`
+> to `target/temp`; the tests that need a directory outside any repository
+> (git "not a repo", code-index scans, parent-folder lookups, sandbox escapes)
+> keep the system temp dir with a comment. Of 17,188 tests, the last full run
+> failed only the tests since exempted; those crates then re-ran clean, and
+> `cargo clippy --workspace --all-targets` is clean. README.md, SPEC.md and
+> QUICKSTART.md are unchanged (no user-facing behaviour moved).
+
 > **Deep-refactor car B (unreleased).** No crate or public API is added or
 > removed. Two panics on non-ASCII input are fixed: an NBSP-indented
 > `old_string` in the edit cascade (`replace::indent_shift`) and a lone-quote

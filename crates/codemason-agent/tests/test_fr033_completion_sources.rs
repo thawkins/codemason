@@ -364,8 +364,8 @@ async fn test_the_dry_run_tool_section_is_built_from_the_registry_it_was_handed(
     // `std::sync::Mutex` is not reentrant: this test takes the crate-wide env
     // lock once, for as long as the guard below lives, and never again.
     let _lock = crate::global_env_lock();
-    let config_home = tempfile::tempdir().expect("config-home tempdir");
-    let project = tempfile::tempdir().expect("project tempdir");
+    let config_home = crate::test_temp_dir().expect("config-home tempdir");
+    let project = crate::test_temp_dir().expect("project tempdir");
     let _env = EnvGuard::isolating(config_home.path());
     let config_path = project.path().join("codemason.json");
     std::fs::write(

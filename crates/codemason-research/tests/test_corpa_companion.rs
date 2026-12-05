@@ -163,7 +163,7 @@ fn test_corpa_sources_reference_copies_references_table() {
 
 #[tokio::test]
 async fn test_corpa_manager_create_writes_skeleton_file() {
-    let tmp = tempfile::TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let manager = codemason_research::ResearchManager::new(tmp.path());
     let item = manager
         .create("corpa-skel", "CORPA Skeleton Item", "skeleton layout")
@@ -184,7 +184,7 @@ async fn test_corpa_manager_create_writes_skeleton_file() {
 
 #[tokio::test]
 async fn test_corpa_manager_write_document_updates_companion() {
-    let tmp = tempfile::TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let manager = codemason_research::ResearchManager::new(tmp.path());
     let name = ResearchName::new("corpa-write").unwrap();
     manager

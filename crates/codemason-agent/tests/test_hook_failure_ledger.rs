@@ -20,7 +20,7 @@ use tempfile::TempDir;
 
 /// Create a real project-local team and return `(tempdir, team_dir)`.
 fn team(name: &str) -> (TempDir, PathBuf) {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     std::fs::create_dir_all(dir.path().join(".codemason").join("teams")).expect("teams dir");
     let store = TeamStore::create(name, "lead-sess", dir.path(), true).expect("create team");
     let team_dir = store.dir.clone();

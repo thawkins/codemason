@@ -280,7 +280,7 @@ fn extract_fixture(
     };
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let bus = Arc::new(codemason_agent::event::EventBus::new(256));
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     (ExtractionEngine::new(config), storage, bus, dir)
 }
 
@@ -862,7 +862,7 @@ async fn resolve_url_http_error_bails() {
 
 #[tokio::test]
 async fn resolve_all_refs_url_tag_and_fuzzy_path_tag() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
 
     // Fuzzy resolution to an existing project file -> `<file path=...>` tag
     // via the `resolved_path` Some branch.
@@ -879,7 +879,7 @@ async fn resolve_all_refs_url_tag_and_fuzzy_path_tag() {
 
 #[tokio::test]
 async fn resolve_directory_skips_generated_dirs_and_lists_files() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let tree = dir.path().join("proj");
     std::fs::create_dir_all(tree.join("node_modules")).expect("mkdir");
     std::fs::create_dir_all(tree.join("target")).expect("mkdir");
@@ -1211,7 +1211,7 @@ fn agent_resolve_with_model_variants() {
     assert!(b.model.is_none());
 
     // With-customs variant also resolves.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let c = resolve_agent_with_customs_and_model("general", &config, tmp.path(), &registry)
         .expect("resolve customs");
     assert!(c.model.is_some());
@@ -1219,13 +1219,13 @@ fn agent_resolve_with_model_variants() {
 
 #[test]
 fn agent_build_memory_prompt_section_without_storage_is_empty() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     assert_eq!(build_memory_prompt_section(dir.path(), None, None), "");
 }
 
 #[test]
 fn agent_prompt_builder_with_explicit_config() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     std::fs::write(dir.path().join("f.rs"), "fn main() {}").expect("write");
 
     let mut agent = AgentInfo::new("general", "g");
@@ -1251,7 +1251,7 @@ fn agent_prompt_builder_with_explicit_config() {
 
 #[tokio::test]
 async fn agent_prompt_context_component_file_tree_and_agents_md() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     std::fs::write(dir.path().join("AGENTS.md"), "# Rules\nBe nice.\n").expect("write");
 
     let agents = codemason_agent::agent::prompt_context_component(

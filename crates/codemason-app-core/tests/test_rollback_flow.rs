@@ -224,7 +224,7 @@ fn make_scripted_app() -> App {
 /// armed on the processor (mirrors what T-012 leaves pending after
 /// termination).
 async fn arm_capture(app: &App) -> (tempfile::TempDir, std::path::PathBuf) {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let target = dir.path().join("existing.txt");
     std::fs::write(&target, "original").expect("write original");
     let snapshot =
@@ -503,7 +503,7 @@ async fn test_change_summary_renders_diffstat_and_rollback_offer() {
 /// The snapshot plumbing round-trips through the storage restore helper.
 #[test]
 fn test_snapshot_restore_roundtrip_is_idempotent_shape() -> Result<()> {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let target = dir.path().join("file.txt");
     std::fs::write(&target, "v1").expect("write");
     let snapshot = take_snapshot("sess-x", "msg-x", std::slice::from_ref(&target))?;

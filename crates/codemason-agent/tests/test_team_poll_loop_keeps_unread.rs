@@ -14,7 +14,7 @@ use codemason_agent::team::{Mailbox, MailboxMessage, MessageType, poll_mailbox_o
 
 /// Push a lead -> `tm-001` message into a fresh team dir and return the dir.
 fn seed_mailbox() -> (tempfile::TempDir, std::path::PathBuf) {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let team_dir = tmp.path().join("team-a");
     std::fs::create_dir_all(&team_dir).expect("team dir");
     let msg = MailboxMessage::new("lead", "tm-001", MessageType::Message, "start task 3")

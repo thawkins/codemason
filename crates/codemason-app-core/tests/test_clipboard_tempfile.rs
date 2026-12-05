@@ -267,7 +267,7 @@ fn test_prune_clipboard_temp_files_removes_old_files() {
     use std::io::Write;
     use std::time::{Duration, SystemTime};
 
-    let dir = tempfile::tempdir().unwrap().keep();
+    let dir = crate::test_temp_dir().unwrap().keep();
     let path = dir.join("codemason_paste_prune_old.png");
     {
         let mut f = std::fs::File::create(&path).unwrap();
@@ -289,7 +289,7 @@ fn test_prune_clipboard_temp_files_keeps_recent_files() {
     use std::io::Write;
     use std::time::Duration;
 
-    let dir = tempfile::tempdir().unwrap().keep();
+    let dir = crate::test_temp_dir().unwrap().keep();
     let path = dir.join("codemason_paste_keep_recent.png");
     {
         let mut f = std::fs::File::create(&path).unwrap();
@@ -419,7 +419,7 @@ fn test_prune_keeps_a_pasted_image_a_message_still_refers_to() {
     use std::io::Write;
     use std::time::{Duration, SystemTime};
 
-    let dir = tempfile::tempdir().unwrap().keep();
+    let dir = crate::test_temp_dir().unwrap().keep();
     let kept = dir.join("codemason_paste_kept.png");
     let orphan = dir.join("codemason_paste_orphan.png");
     for path in [&kept, &orphan] {
@@ -476,7 +476,7 @@ fn test_prune_leaves_pasted_images_alone_when_the_reference_scan_fails() {
     // The pruner sweeps the pasted-image directory, so an old paste there is
     // what it would delete; the override points at this test's own scratch
     // directory so no other test's files are in range.
-    let dir = tempfile::tempdir().unwrap().keep();
+    let dir = crate::test_temp_dir().unwrap().keep();
     codemason_app_core::clipboard::set_paste_dir_override(Some(dir.clone()));
     let paste = dir.join(format!(
         "codemason_paste_scanfail_{}.png",

@@ -7,6 +7,12 @@
 //! `docs/reports/testconsolidation-review.md`.
 
 #![allow(clippy::duplicate_mod)]
+
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[path = "target_temp.rs"]
+mod target_temp;
+#[allow(unused_imports)]
+pub use target_temp::{test_temp_dir, test_temp_root};
 // ^ Intentional: each `#[path]`-included child file declares its own
 // `mod support;` / `mod <fixture>;`, so a shared helper file is a module of
 // several children. Under one-binary-per-crate that loads it more than once,

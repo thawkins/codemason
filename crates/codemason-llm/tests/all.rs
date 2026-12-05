@@ -6,6 +6,12 @@
 //! `AGENTS.md` ("Test Layout") and
 //! `docs/reports/testconsolidation-review.md`.
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[path = "target_temp.rs"]
+mod target_temp;
+#[allow(unused_imports)]
+pub use target_temp::{test_temp_dir, test_temp_root};
+
 /// The one process-wide lock that serialises tests which mutate or observe
 /// process-global state (`set_current_dir`, `XDG_CONFIG_HOME`, `HOME`,
 /// `PATH`).

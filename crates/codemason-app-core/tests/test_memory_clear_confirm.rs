@@ -78,7 +78,7 @@ fn project_memory_count(app: &App, dir: &std::path::Path) -> u64 {
 /// `Esc` dismisses the dialog and leaves memory untouched.
 #[tokio::test]
 async fn test_memory_clear_esc_keeps_memories() {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let _guard = with_cwd(dir.path());
 
     let mut app = make_app();
@@ -102,7 +102,7 @@ async fn test_memory_clear_esc_keeps_memories() {
 /// `No` (the default selection) dismisses without clearing.
 #[tokio::test]
 async fn test_memory_clear_no_keeps_memories() {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let _guard = with_cwd(dir.path());
 
     let mut app = make_app();
@@ -126,6 +126,8 @@ async fn test_memory_clear_no_keeps_memories() {
 /// `Yes` clears the current project's memories.
 #[tokio::test]
 async fn test_memory_clear_yes_deletes_project_memories() {
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let dir = TempDir::new().expect("tempdir");
     let _guard = with_cwd(dir.path());
 

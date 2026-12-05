@@ -22,7 +22,7 @@ fn window(path: &std::path::Path) -> App {
 
 #[test]
 fn test_history_save_keeps_another_windows_entries() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
+    let dir = crate::test_temp_dir().expect("temp dir");
     let file = dir.path().join("history.txt");
     std::fs::write(&file, "old").expect("seed");
 
@@ -53,7 +53,7 @@ fn test_history_save_keeps_another_windows_entries() {
 
 #[test]
 fn test_history_save_without_another_window_writes_its_own_view() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
+    let dir = crate::test_temp_dir().expect("temp dir");
     let file = dir.path().join("history.txt");
     std::fs::write(&file, "old").expect("seed");
 

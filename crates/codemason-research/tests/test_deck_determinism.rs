@@ -144,7 +144,7 @@ const NEWER: &str = concat!(
 
 /// A manager over the [`OLDER`]/[`NEWER`] pair of item [`ITEM`].
 fn fixture() -> (TempDir, ResearchManager) {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = dir.path().join("research");
     write_report(&research_root, ITEM, "2025-01-10", OLDER);
     write_report(&research_root, ITEM, "2025-02-14", NEWER);
@@ -463,7 +463,7 @@ fn test_deck_diff_over_two_thousand_items_completes_within_budget() {
 
 #[tokio::test]
 async fn test_deck_run_over_large_reports_completes_within_budget() {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = dir.path().join("research");
     write_report(
         &research_root,

@@ -41,7 +41,7 @@ fn write_report(research_root: &Path, name: &str, stamp: &str, body: &str) {
 /// A temp project holding the two fixture reports of `deckspec`, plus an app
 /// rooted at it with a live session.
 fn fixture(tag: &str) -> (tempfile::TempDir, App) {
-    let dir = tempfile::tempdir().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_report(&research_root, "deckspec", "2025-01-10", OLDER);
     write_report(&research_root, "deckspec", "2025-02-14", NEWER);
@@ -176,7 +176,7 @@ async fn test_deck_command_publishes_one_success_block() {
 
 #[tokio::test]
 async fn test_deck_command_reports_no_changes_for_identical_reports() {
-    let dir = tempfile::tempdir().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_report(&research_root, "same", "2025-01-10", OLDER);
     write_report(&research_root, "same", "2025-02-14", OLDER);
@@ -302,7 +302,7 @@ async fn test_deck_command_missing_item_is_refused() {
 
 #[tokio::test]
 async fn test_deck_command_single_report_is_refused() {
-    let dir = tempfile::tempdir().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_report(&research_root, "lonely", "2025-01-10", OLDER);
     let mut app = support::make_app();

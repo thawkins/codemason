@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 use codemason_storage::Storage;
 use codemason_types::{CronEvent, CronSchedule};
@@ -930,7 +935,7 @@ fn unique_temp_dir() -> std::path::PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let dir = std::env::temp_dir().join(format!("codemason-cron-test-{pid}-{id}"));
+    let dir = target_temp::test_temp_root().join(format!("codemason-cron-test-{pid}-{id}"));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     dir
 }

@@ -24,7 +24,6 @@ use codemason_agent::hooks::{
     run_post_tool_use_hooks_decoded, run_pre_tool_use_hooks, run_pre_tool_use_hooks_decoded,
 };
 use serde_json::{Value, json};
-use tempfile::TempDir;
 
 /// The workspace root, resolved from this crate's manifest directory.
 fn workspace_root() -> PathBuf {
@@ -289,7 +288,7 @@ async fn post_tool_use_decoded_matches_the_raw_entry_point() {
 /// double-encoded string form.
 #[tokio::test]
 async fn decoded_hook_payload_carries_the_callers_argument_object() {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let capture = dir.path().join("stdin.json");
     let script = dir.path().join("capture.sh");
     fs::write(

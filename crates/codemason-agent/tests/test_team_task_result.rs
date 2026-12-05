@@ -2,7 +2,7 @@
 //! completion without one, omitted from `tasks.json` when absent, and cut at
 //! `MAX_TASK_RESULT_BYTES`.
 //!
-//! Every fixture lives in its own `tempfile::tempdir()`, so nothing is
+//! Every fixture lives in its own `crate::test_temp_dir()`, so nothing is
 //! written into the repository.
 
 use std::sync::Arc;
@@ -20,7 +20,7 @@ const OWNER: &str = "tm-001";
 /// A workspace with one team holding task `t1`, in progress and owned by
 /// [`OWNER`]. Returns the tempdir (keep it alive), the workspace and the store.
 fn team_with_claimed_task() -> (tempfile::TempDir, std::path::PathBuf, TaskStore) {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().to_path_buf();
     std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
     let store = TeamStore::create(TEAM, "lead", &workspace, true).expect("create team");

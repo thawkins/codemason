@@ -15,7 +15,7 @@ use serde_json::json;
 fn workdir(tag: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix(&format!("codemason-surface-splice-{tag}-"))
-        .tempdir()
+        .tempdir_in(crate::test_temp_root())
         .expect("tempdir")
 }
 

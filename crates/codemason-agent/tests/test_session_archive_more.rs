@@ -157,7 +157,7 @@ fn manifest_json(session_directory: &str, files: serde_json::Value) -> Vec<u8> {
 #[tokio::test]
 #[serial_test::serial]
 async fn export_and_import_round_trip_all_sidecars() {
-    let config_root = tempfile::tempdir().expect("config root");
+    let config_root = crate::test_temp_dir().expect("config root");
     let _env = EnvGuard::set("XDG_CONFIG_HOME", config_root.path());
 
     // Seed a stateful cron job and a matching loop-state file under the
@@ -192,7 +192,7 @@ async fn export_and_import_round_trip_all_sidecars() {
         .create_rule_from_parts("a file exists", "run the tests", false, false)
         .expect("create rule");
 
-    let dir = tempfile::tempdir().expect("archive dir");
+    let dir = crate::test_temp_dir().expect("archive dir");
     let archive_path = dir.path().join("sidecars.tar.gz");
     let export_config = ArchiveConfig {
         include_triggers: true,
@@ -246,7 +246,7 @@ async fn export_and_import_round_trip_all_sidecars() {
 async fn export_triggers_without_an_engine_yields_no_rules() {
     // `include_triggers` with `None` for the engine maps to an empty list.
     let (storage, session_id) = seeded_storage();
-    let dir = tempfile::tempdir().expect("archive dir");
+    let dir = crate::test_temp_dir().expect("archive dir");
     let archive_path = dir.path().join("no-engine.tar.gz");
     export_session_archive(
         &storage,
@@ -275,7 +275,7 @@ async fn export_triggers_without_an_engine_yields_no_rules() {
 
 #[tokio::test]
 async fn import_rejects_a_checksum_mismatch() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let archive_path = dir.path().join("bad-hash.tar.gz");
     let transcript = b"[]";
     write_crafted_archive(
@@ -304,7 +304,7 @@ async fn import_rejects_a_checksum_mismatch() {
 
 #[tokio::test]
 async fn import_rejects_a_missing_manifest_file() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let archive_path = dir.path().join("missing-entry.tar.gz");
     write_crafted_archive(
         &archive_path,
@@ -329,7 +329,7 @@ async fn import_rejects_a_missing_manifest_file() {
 
 #[tokio::test]
 async fn import_rejects_an_archive_entry_that_escapes_the_extraction_dir() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let archive_path = dir.path().join("escape.tar.gz");
     // An entry path with a parent component must be refused by the guarded
     // unpack before it can write outside the temp dir (SEC-codemason-agent-002).
@@ -355,7 +355,7 @@ async fn import_rejects_an_archive_entry_that_escapes_the_extraction_dir() {
 async fn import_falls_back_to_cwd_when_manifest_directory_escapes() {
     // A manifest `session_directory` outside the working dir is ignored: the
     // import proceeds in the cwd and records the archived value as metadata.
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let archive_path = dir.path().join("escape-dir.tar.gz");
     write_crafted_archive(
         &archive_path,
@@ -383,7 +383,7 @@ async fn import_falls_back_to_cwd_when_manifest_directory_escapes() {
 
 #[tokio::test]
 async fn import_without_checksum_verification_skips_hash_check() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let archive_path = dir.path().join("skip-hash.tar.gz");
     write_crafted_archive(
         &archive_path,
@@ -409,7 +409,7 @@ async fn import_without_checksum_verification_skips_hash_check() {
 
 #[tokio::test]
 async fn import_reports_a_missing_manifest() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let archive_path = dir.path().join("no-manifest.tar.gz");
     write_crafted_archive(&archive_path, &[("transcript.json", b"[]")]);
 
@@ -422,7 +422,7 @@ async fn import_reports_a_missing_manifest() {
 
 #[tokio::test]
 async fn import_reports_a_malformed_manifest() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let archive_path = dir.path().join("bad-manifest.tar.gz");
     write_crafted_archive(
         &archive_path,
@@ -441,7 +441,7 @@ async fn import_reports_a_malformed_manifest() {
 
 #[tokio::test]
 async fn import_reports_a_malformed_transcript() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let archive_path = dir.path().join("bad-transcript.tar.gz");
     write_crafted_archive(
         &archive_path,
@@ -460,7 +460,7 @@ async fn import_reports_a_malformed_transcript() {
 
 #[tokio::test]
 async fn import_reports_a_missing_transcript() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_temp_dir().expect("dir");
     let archive_path = dir.path().join("no-transcript.tar.gz");
     write_crafted_archive(
         &archive_path,

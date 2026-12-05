@@ -54,7 +54,7 @@ struct Fixture {
 /// the spawn put it, so the watchdog considers the member on its first tick.
 async fn seeded_manager(team_name: &str, statuses: &[MemberStatus], timeout: Duration) -> Fixture {
     let bus = Arc::new(EventBus::new(1024));
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
     let store = TeamStore::create(team_name, "lead-1", &workspace, true).expect("create team");
@@ -266,7 +266,7 @@ async fn test_watchdog_leaves_a_blocked_member_blocked_across_many_ticks() {
 #[tokio::test]
 async fn test_watchdog_fails_nobody_when_the_config_cannot_be_read() {
     let bus = Arc::new(EventBus::new(64));
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let bogus = tmp.path().join("missing").join("wd-noconfig");
     let processor = stub_processor(bus.clone());
     let manager = TeamManager::new("wd-noconfig", "lead-1", bogus, processor, bus);

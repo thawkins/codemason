@@ -21,7 +21,7 @@
 //!    snapshot - the documented behaviour, and the one `expect_err` would
 //!    misdescribe.
 //!
-//! Every fixture is an in-memory database or a `tempfile::tempdir()`, so
+//! Every fixture is an in-memory database or a `crate::test_temp_dir()`, so
 //! nothing is written into the repository.
 
 use std::path::PathBuf;
@@ -128,7 +128,7 @@ fn test_clear_tasks_on_an_empty_session_reports_zero() {
 
 #[test]
 fn test_take_snapshot_skips_nonexistent_paths() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let present = dir.path().join("present.txt");
     std::fs::write(&present, "contents").expect("write file");
     let missing = dir.path().join("missing.txt");
@@ -151,7 +151,7 @@ fn test_take_snapshot_skips_nonexistent_paths() {
 
 #[test]
 fn test_take_snapshot_of_only_missing_paths_is_empty_but_well_formed() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let missing: Vec<PathBuf> = vec![dir.path().join("nope-a"), dir.path().join("nope-b")];
 
     let snapshot =

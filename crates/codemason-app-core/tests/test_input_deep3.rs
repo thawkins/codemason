@@ -1041,7 +1041,7 @@ async fn history_picker_copy_key_copies_without_closing() {
 
 #[tokio::test]
 async fn config_save_picker_navigation_and_cancel_are_routed() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let mut app = support::make_app();
     app.config_save_picker = Some(ConfigSavePickerState {
         entries: vec![tmp.path().join("one.json"), tmp.path().join("two.json")],

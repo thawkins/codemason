@@ -71,7 +71,7 @@ fn test_skill_manage_schema_actions() {
 
 #[tokio::test]
 async fn test_skill_manage_list_includes_bundled_and_project() {
-    let tmp = tempfile::tempdir().expect("tmp");
+    let tmp = crate::test_temp_dir().expect("tmp");
     write_project_skill(tmp.path(), "m8-test-skill", "Do the {placeholder} thing");
 
     let ctx = ctx_in(tmp.path());
@@ -99,7 +99,7 @@ async fn test_skill_manage_list_includes_bundled_and_project() {
 
 #[tokio::test]
 async fn test_skill_manage_list_scope_filter() {
-    let tmp = tempfile::tempdir().expect("tmp");
+    let tmp = crate::test_temp_dir().expect("tmp");
     write_project_skill(tmp.path(), "m8-proj-only", "Body");
 
     let ctx = ctx_in(tmp.path());
@@ -124,7 +124,7 @@ async fn test_skill_manage_list_scope_filter() {
 
 #[tokio::test]
 async fn test_skill_manage_read_returns_prompt_body() {
-    let tmp = tempfile::tempdir().expect("tmp");
+    let tmp = crate::test_temp_dir().expect("tmp");
     write_project_skill(
         tmp.path(),
         "m8-echo",
@@ -154,7 +154,7 @@ async fn test_skill_manage_read_returns_prompt_body() {
 
 #[tokio::test]
 async fn test_skill_manage_read_unknown_skill_lists_available() {
-    let tmp = tempfile::tempdir().expect("tmp");
+    let tmp = crate::test_temp_dir().expect("tmp");
     let ctx = ctx_in(tmp.path());
 
     let err = SkillManageTool
@@ -173,7 +173,7 @@ async fn test_skill_manage_read_unknown_skill_lists_available() {
 
 #[tokio::test]
 async fn test_skill_manage_load_injects_skill_prompt() {
-    let tmp = tempfile::tempdir().expect("tmp");
+    let tmp = crate::test_temp_dir().expect("tmp");
     write_project_skill(
         tmp.path(),
         "rust-error-handling",
@@ -211,7 +211,7 @@ async fn test_skill_manage_load_injects_skill_prompt() {
 
 #[tokio::test]
 async fn test_skill_manage_reload_reports_added_and_baseline() {
-    let tmp = tempfile::tempdir().expect("tmp");
+    let tmp = crate::test_temp_dir().expect("tmp");
     write_project_skill(tmp.path(), "m8-reload-a", "A body");
     write_project_skill(tmp.path(), "m8-reload-b", "B body");
 
@@ -250,7 +250,7 @@ async fn test_skill_manage_reload_reports_added_and_baseline() {
 
 #[tokio::test]
 async fn test_skill_manage_reload_picks_up_new_skill_added_after_first_scan() {
-    let tmp = tempfile::tempdir().expect("tmp");
+    let tmp = crate::test_temp_dir().expect("tmp");
     write_project_skill(tmp.path(), "m8-original", "Original body");
 
     let ctx = ctx_in(tmp.path());
@@ -276,7 +276,7 @@ async fn test_skill_manage_reload_picks_up_new_skill_added_after_first_scan() {
 
 #[tokio::test]
 async fn test_skill_manage_reload_reflects_edited_body() {
-    let tmp = tempfile::tempdir().expect("tmp");
+    let tmp = crate::test_temp_dir().expect("tmp");
     write_project_skill(tmp.path(), "m8-editable", "Version one body");
 
     let ctx = ctx_in(tmp.path());
@@ -309,7 +309,7 @@ async fn test_skill_manage_reload_reflects_edited_body() {
 
 #[tokio::test]
 async fn test_skill_manage_unknown_action_rejected() {
-    let tmp = tempfile::tempdir().expect("tmp");
+    let tmp = crate::test_temp_dir().expect("tmp");
     let ctx = ctx_in(tmp.path());
     let err = SkillManageTool
         .execute(json!({"action": "explode"}), &ctx)
@@ -323,7 +323,7 @@ async fn test_skill_manage_unknown_action_rejected() {
 
 #[tokio::test]
 async fn test_skill_manage_read_requires_name() {
-    let tmp = tempfile::tempdir().expect("tmp");
+    let tmp = crate::test_temp_dir().expect("tmp");
     let ctx = ctx_in(tmp.path());
     let err = SkillManageTool
         .execute(json!({"action": "read"}), &ctx)

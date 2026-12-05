@@ -233,7 +233,7 @@ fn test_posix_wrapper_with_malicious_paths_is_syntax_valid() {
 fn test_posix_wrapper_executes_with_malicious_path_names() {
     // Create files whose names contain shell metacharacters. The wrapper must
     // treat them as literal paths, not execute the embedded shell syntax.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let payloads = ["'; rm -rf _; '", "`whoami`", "$(whoami)", "; echo pwned; "];
     for payload in payloads {
         let state = tmp.path().join(format!("codemason_shell_{payload}.state"));
@@ -287,7 +287,7 @@ fn test_posix_wrapper_uses_single_quoted_assignments() {
 fn test_posix_wrapper_executes_harmless_command() {
     // Build a temporary directory tree under the current working directory so
     // path-containment checks in other tests do not interfere.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let state = tmp.path().join("codemason_shell_test.state");
     let script = tmp.path().join("codemason_cmd_test.sh");
 
@@ -322,7 +322,7 @@ fn test_posix_wrapper_executes_harmless_command() {
 fn test_posix_wrapper_with_quoted_paths_executes_harmless_command() {
     // Construct paths containing a single quote, which is the character the
     // wrapper must escape correctly.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let state = tmp.path().join("codemason_shell_test's.state");
     let script = tmp.path().join("codemason_cmd_test's.sh");
 

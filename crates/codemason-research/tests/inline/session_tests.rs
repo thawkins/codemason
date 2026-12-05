@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 use crate::local_gatherer::{GrepMatch, LocalTool};
 use crate::web_gatherer::{
@@ -11,7 +16,6 @@ use crate::web_gatherer::{
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use tempfile::TempDir;
 
 /// Resolve the path of the report a session run wrote for `name`.
 async fn report_path(research_root: &std::path::Path, name: &str) -> std::path::PathBuf {
@@ -225,7 +229,7 @@ impl SessionObserver for CollectObserver {
 
 #[tokio::test]
 async fn session_runs_end_to_end_and_writes_document() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     // Seed a single in-project file that contains a topic word.
@@ -321,7 +325,7 @@ async fn session_runs_end_to_end_and_writes_document() {
 
 #[tokio::test]
 async fn session_forwards_web_search_errors_to_observer() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -401,7 +405,7 @@ async fn session_forwards_web_search_errors_to_observer() {
 
 #[tokio::test]
 async fn session_handles_missing_web_gatherer() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -428,7 +432,7 @@ async fn session_handles_missing_web_gatherer() {
 }
 #[tokio::test]
 async fn session_persists_decomposed_queries_in_research_md() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -524,7 +528,7 @@ async fn session_persists_decomposed_queries_in_research_md() {
 
 #[tokio::test]
 async fn session_rejects_invalid_name() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let manager = ResearchManager::new(tmp.path());
     let session = ResearchSession::new(
         manager,
@@ -542,7 +546,7 @@ async fn session_rejects_invalid_name() {
 
 #[tokio::test]
 async fn from_url_fetches_page_and_derives_topic_when_topic_is_empty() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -666,7 +670,7 @@ async fn from_url_fetches_page_and_derives_topic_when_topic_is_empty() {
 
 #[tokio::test]
 async fn from_url_derives_topic_from_body_not_title_when_body_has_boilerplate() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -778,7 +782,7 @@ async fn from_url_derives_topic_from_body_not_title_when_body_has_boilerplate() 
 
 #[tokio::test]
 async fn from_url_falls_back_to_title_when_body_is_pure_boilerplate() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -849,7 +853,7 @@ async fn from_url_falls_back_to_title_when_body_is_pure_boilerplate() {
 
 #[tokio::test]
 async fn from_url_keeps_explicit_topic_when_both_are_supplied() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -930,7 +934,7 @@ async fn from_url_keeps_explicit_topic_when_both_are_supplied() {
 
 #[tokio::test]
 async fn from_url_records_web_fetch_failed_when_fetch_errors() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -1049,7 +1053,7 @@ async fn session_skips_local_phase_when_disable_local_is_true() {
         }
     }
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -1141,7 +1145,7 @@ async fn session_skips_spec_phase_when_disable_specs_is_true() {
         }
     }
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -1191,7 +1195,7 @@ async fn session_skips_spec_phase_when_disable_specs_is_true() {
 #[tokio::test]
 async fn synthesize_result_event_emitted_when_no_llm() {
     use crate::analysis::NoopAnalysisEngine;
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -1225,7 +1229,7 @@ async fn synthesize_result_event_emitted_when_no_llm() {
 #[tokio::test]
 async fn run_persists_model_in_frontmatter_when_set() {
     use crate::analysis::NoopAnalysisEngine;
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -1255,7 +1259,7 @@ async fn run_persists_model_in_frontmatter_when_set() {
 #[tokio::test]
 async fn run_omits_model_line_when_not_set() {
     use crate::analysis::NoopAnalysisEngine;
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -1481,7 +1485,7 @@ async fn overlapped_gather_combines_web_and_local_sources_and_emits_phases() {
         }
     }
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -1646,7 +1650,7 @@ async fn overlapped_gather_survives_local_phase_failure() {
         }
     }
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -1767,7 +1771,7 @@ async fn overlapped_gather_emits_phase_events_in_order() {
         }
     }
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -1932,7 +1936,7 @@ async fn from_url_seed_appears_as_first_source() {
         }
     }
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -2012,7 +2016,7 @@ async fn from_url_seed_appears_as_first_source() {
 /// be fetched and captured as a seed source, in the order given.
 #[tokio::test]
 async fn multiple_from_urls_all_captured_as_sources() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -2125,7 +2129,7 @@ async fn multiple_from_urls_all_captured_as_sources() {
 /// when no explicit topic is provided.
 #[tokio::test]
 async fn from_file_extracts_text_and_captures_as_other_source() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let notes = tmp.path().join("notes.md");
@@ -2216,7 +2220,7 @@ async fn from_file_extracts_text_and_captures_as_other_source() {
 /// extracted and captured as a seed source in the order given.
 #[tokio::test]
 async fn multiple_from_files_all_captured_as_sources() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let first = tmp.path().join("first.md");
@@ -2299,7 +2303,7 @@ async fn multiple_from_files_all_captured_as_sources() {
 /// sources for the gather phase even when `--use-pdf` is not set.
 #[tokio::test]
 async fn from_file_pdf_auto_enables_pdf_web_sources() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -2564,7 +2568,7 @@ async fn h001_web_phase_timeout_keeps_partial_sources_and_proceeds() {
     let web = WebGatherer::new(Arc::new(FastSearch), Arc::new(SlowFetch))
         .with_fetch_timeout(std::time::Duration::from_hours(1));
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -2673,7 +2677,7 @@ async fn h001_local_phase_timeout_aborts_slow_local_gather() {
     }
 
     let local = LocalGatherer::new(Arc::new(SlowLocal));
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -2762,7 +2766,7 @@ async fn h002_session_wires_search_retry_config() {
         }
     }
     let web = WebGatherer::new(Arc::new(OkSearch), Arc::new(OkFetch));
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -2798,7 +2802,7 @@ async fn h002_session_wires_search_retry_config() {
 
 #[tokio::test]
 async fn competitive_mode_delegates_one_researcher_per_entity() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
@@ -2977,7 +2981,7 @@ async fn competitive_mode_delegates_one_researcher_per_entity() {
 
 #[tokio::test]
 async fn competitive_mode_caps_researchers_at_max_concurrent_units() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 

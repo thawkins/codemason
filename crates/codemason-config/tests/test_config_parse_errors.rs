@@ -3,12 +3,11 @@
 use codemason_config::Config;
 use serial_test::serial;
 use std::fs;
-use tempfile::TempDir;
 
 #[test]
 #[serial]
 fn test_invalid_json_shows_line_and_column() {
-    let temp_dir = TempDir::new().unwrap();
+    let temp_dir = crate::test_temp_dir().unwrap();
 
     // Set up a fake .codemason directory
     let codemason_dir = temp_dir.path().join(".codemason");
@@ -67,7 +66,7 @@ fn test_invalid_json_shows_line_and_column() {
 #[test]
 #[serial]
 fn test_unknown_field_shows_clear_error() {
-    let temp_dir = TempDir::new().unwrap();
+    let temp_dir = crate::test_temp_dir().unwrap();
     let codemason_dir = temp_dir.path().join(".codemason");
     fs::create_dir(&codemason_dir).unwrap();
     let config_path = codemason_dir.join("codemason.json");
@@ -101,7 +100,7 @@ fn test_unknown_field_shows_clear_error() {
 #[test]
 #[serial]
 fn test_type_mismatch_shows_clear_error() {
-    let temp_dir = TempDir::new().unwrap();
+    let temp_dir = crate::test_temp_dir().unwrap();
     let codemason_dir = temp_dir.path().join(".codemason");
     fs::create_dir(&codemason_dir).unwrap();
     let config_path = codemason_dir.join("codemason.json");
@@ -138,7 +137,7 @@ fn test_type_mismatch_shows_clear_error() {
 #[test]
 #[serial]
 fn test_valid_json_loads_successfully() {
-    let temp_dir = TempDir::new().unwrap();
+    let temp_dir = crate::test_temp_dir().unwrap();
     let codemason_dir = temp_dir.path().join(".codemason");
     fs::create_dir(&codemason_dir).unwrap();
     let config_path = codemason_dir.join("codemason.json");

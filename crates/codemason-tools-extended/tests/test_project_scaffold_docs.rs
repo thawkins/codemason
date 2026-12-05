@@ -213,7 +213,7 @@ fn test_stats_records_stack_when_supplied() {
 fn test_docs_emit_creates_files_and_docs_folder() {
     let temp = tempfile::Builder::new()
         .prefix("newproj-docs-emit-")
-        .tempdir()
+        .tempdir_in(crate::test_temp_root())
         .expect("tempdir");
     let root = temp.path();
     let planned = plan(Language::Rust, AppType::Cmdline, "myproj", None);
@@ -234,7 +234,7 @@ fn test_docs_emit_never_overwrites_existing_files() {
     // untouched and reported as skipped.
     let temp = tempfile::Builder::new()
         .prefix("newproj-docs-skip-")
-        .tempdir()
+        .tempdir_in(crate::test_temp_root())
         .expect("tempdir");
     let root = temp.path();
     fs::write(root.join("README.md"), b"original").expect("seed README");
@@ -269,7 +269,7 @@ fn test_single_doc_file_emit_reports_status() {
     // emit_file classifies a single planned doc the same as any artifact.
     let temp = tempfile::Builder::new()
         .prefix("newproj-docs-single-")
-        .tempdir()
+        .tempdir_in(crate::test_temp_root())
         .expect("tempdir");
     let root = temp.path();
     let planned = plan(Language::Python, AppType::Cmdline, "myproj", None);

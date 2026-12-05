@@ -4,6 +4,10 @@
 //! with tree-sitter, stores symbols/imports in `SQLite`, and queries back.
 #![allow(missing_docs)]
 
+// These tests use the system temp dir on purpose: indexing honours the
+// workspace .gitignore, which ignores target/, so a project under
+// target/temp would index nothing.
+
 use codemason_codeindex::parser::ParserRegistry;
 use codemason_codeindex::scanner::scan_directory;
 use codemason_codeindex::store::IndexStore;

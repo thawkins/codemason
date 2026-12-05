@@ -178,6 +178,8 @@ fn make_processor() -> anyhow::Result<(
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     });
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let tmp = tempfile::tempdir().expect("tempdir");
     let path = tmp.path().to_path_buf();
     Ok((processor, path, captured, tmp))

@@ -1,6 +1,11 @@
 //! askpass module tests (M8/askpass).
 //! Compiled as a submodule of askpass via #[path].
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 use crate::bash::safe_session_id;
 
@@ -119,7 +124,7 @@ async fn test_watch_loop_routes_request_to_dialog_and_writes_response() {
     let mut rx = bus.subscribe();
 
     // Use a throwaway temp dir as the request dir.
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let dir = dir.path().to_path_buf();
     let session_id = "askpass-ipc-test".to_string();
 
@@ -191,7 +196,7 @@ async fn test_watch_loop_cancel_writes_empty_response() {
     let bus = Arc::new(EventBus::new(64));
     let mut rx = bus.subscribe();
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let dir = dir.path().to_path_buf();
     let session_id = "askpass-cancel-test".to_string();
 

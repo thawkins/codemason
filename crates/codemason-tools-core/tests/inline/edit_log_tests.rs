@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 use std::path::Path;
 use std::sync::Mutex;
@@ -23,7 +28,7 @@ fn log_dir_resolves_under_working_dir() {
 #[test]
 fn summary_counts_success_and_failure() {
     let _guard = EDIT_LOG_TEST_GUARD.lock().unwrap();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let wd = tmp.path();
     let prev = is_edit_log_enabled();
     set_edit_log_enabled(true);
@@ -61,7 +66,7 @@ fn summary_counts_success_and_failure() {
 #[test]
 fn edit_log_stats_aggregates_by_tool_and_reason() {
     let _guard = EDIT_LOG_TEST_GUARD.lock().unwrap();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let wd = tmp.path();
     let prev = is_edit_log_enabled();
     set_edit_log_enabled(true);
@@ -157,7 +162,7 @@ fn detect_old_str_risks_finds_common_problems() {
 #[test]
 fn edit_log_analyse_aggregates_risks_for_failures() {
     let _guard = EDIT_LOG_TEST_GUARD.lock().unwrap();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let wd = tmp.path();
     let prev = is_edit_log_enabled();
     set_edit_log_enabled(true);

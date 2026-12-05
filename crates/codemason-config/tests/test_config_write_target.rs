@@ -60,7 +60,7 @@ fn test_write_target_defaults_to_none() {
 #[serial_test::serial]
 fn test_persist_yolo_writes_the_explicit_config_file() {
     let _guard = EnvGuard::new();
-    let temp = tempfile::tempdir().expect("temp dir");
+    let temp = crate::test_temp_dir().expect("temp dir");
     let global_dir = temp.path().join("global");
     unsafe { std::env::set_var("XDG_CONFIG_HOME", &global_dir) };
     unsafe { std::env::remove_var("CODEMASON_CONFIG") };
@@ -112,7 +112,7 @@ fn test_persist_yolo_writes_the_explicit_config_file() {
 #[serial_test::serial]
 fn test_clearing_the_write_target_restores_the_global_file() {
     let _guard = EnvGuard::new();
-    let temp = tempfile::tempdir().expect("temp dir");
+    let temp = crate::test_temp_dir().expect("temp dir");
     let global_dir = temp.path().join("global");
     unsafe { std::env::set_var("XDG_CONFIG_HOME", &global_dir) };
     unsafe { std::env::remove_var("CODEMASON_CONFIG") };
@@ -147,7 +147,7 @@ fn test_set_source_value_targets_the_explicit_config_file() {
     // in `--config` mode that must land in the explicit file too, not the
     // (never-read) user-global one.
     let _guard = EnvGuard::new();
-    let temp = tempfile::tempdir().expect("temp dir");
+    let temp = crate::test_temp_dir().expect("temp dir");
     unsafe { std::env::set_var("XDG_CONFIG_HOME", temp.path().join("global")) };
     unsafe { std::env::remove_var("CODEMASON_CONFIG") };
     unsafe { std::env::remove_var("CODEMASON_CONFIG_CONTENT") };

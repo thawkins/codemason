@@ -16,7 +16,7 @@ use codemason_surface::store::{store_dirs_at, store_entry_is_dir};
 fn workdir(tag: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix(&format!("codemason-surface-{tag}-"))
-        .tempdir()
+        .tempdir_in(crate::test_temp_root())
         .expect("tempdir")
 }
 

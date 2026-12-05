@@ -82,7 +82,7 @@ fn read_log_lines(path: &std::path::Path) -> Vec<serde_json::Value> {
 
 #[tokio::test]
 async fn gather_writes_considered_captured_and_rejected_records() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let web = WebGatherer::new(Arc::new(FakeSearch), Arc::new(FakeFetch))
         .with_gather_log(GatherLog::new(dir.path(), "unit-test").unwrap());
     let result = web.gather("rust lifetimes", 10).await.unwrap();
@@ -156,7 +156,7 @@ async fn gather_logs_search_failure_and_zero_hits_summary() {
         }
     }
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let web = WebGatherer::new(Arc::new(FailSearch), Arc::new(FakeFetch))
         .with_gather_log(GatherLog::new(dir.path(), "zero-hits").unwrap());
     let result = web.gather("nothing", 5).await.unwrap();

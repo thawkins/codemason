@@ -15,7 +15,7 @@ fn write_template(dir: &std::path::Path, name: &str, body: &str) {
 
 #[test]
 fn bundled_templates_are_discovered() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let templates = discover_templates(dir.path());
 
     for name in ["code-review", "bug-fix", "feature", "test-plan"] {
@@ -29,7 +29,7 @@ fn bundled_templates_are_discovered() {
 
 #[test]
 fn project_template_is_loaded_and_overrides_bundled() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     write_template(dir.path(), "code-review", "PROJECT OVERRIDE {{arguments}}");
     write_template(dir.path(), "custom-note", "Custom body {{title}}");
 
@@ -47,7 +47,7 @@ fn project_template_is_loaded_and_overrides_bundled() {
 
 #[test]
 fn non_markdown_files_are_ignored() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let tdir = dir.path().join(".codemason").join("templates");
     std::fs::create_dir_all(&tdir).expect("dir");
     std::fs::write(tdir.join("notes.txt"), "not a template").expect("write txt");

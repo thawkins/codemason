@@ -525,7 +525,7 @@ fn insert_char_at_cursor_middle_inserts_and_advances() {
 fn clear_project_memory_reports_outcome_in_transcript() {
     let mut app = support::make_app();
     app.session.session_id = Some("s1".to_string());
-    app.cwd_path = std::env::temp_dir();
+    app.cwd_path = crate::test_temp_root();
     app.clear_project_memory();
     let text = app
         .session

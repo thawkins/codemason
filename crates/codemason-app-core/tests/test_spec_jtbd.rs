@@ -47,7 +47,7 @@ fn cwd_lock() -> MutexGuard<'static, ()> {
 /// double-lock deadlocks when the caller already holds it).
 fn temp_cwd() -> (tempfile::TempDir, CwdGuard) {
     let original_cwd = std::env::current_dir().expect("cwd");
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     std::env::set_current_dir(temp.path()).expect("set cwd");
     (temp, CwdGuard(original_cwd))
 }

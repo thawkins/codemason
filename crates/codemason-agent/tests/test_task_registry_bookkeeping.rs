@@ -223,7 +223,7 @@ async fn spawn_background_rejects_when_the_concurrency_limit_is_reached() {
     mgr.seed_completed_for_test(entry_full("busy", TaskStatus::Running, "p", true, false))
         .await;
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let err = mgr
         .spawn_background("p", "explore", "do it", None, dir.path(), None)
         .await
@@ -320,7 +320,7 @@ async fn spawn_refusal_names_limit_occupancy_and_occupying_tasks() {
     ))
     .await;
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let err = mgr
         .spawn_background("p", "explore", "do it", None, dir.path(), None)
         .await

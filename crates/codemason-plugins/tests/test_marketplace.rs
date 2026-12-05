@@ -131,7 +131,7 @@ fn materialize_writes_the_manifest_for_a_manifest_less_stub() {
         record_document(origin, DOC.as_bytes());
         let key = document_key(origin, DOC.as_bytes());
 
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp = crate::test_temp_dir().expect("tempdir");
         let root = temp.path().to_path_buf();
         // The manifest-less stub layout: README + LICENSE, no manifest.
         std::fs::write(root.join("README.md"), "# stub").unwrap();
@@ -154,7 +154,7 @@ fn materialize_leaves_a_real_manifest_tree_untouched() {
         record_document(origin, DOC.as_bytes());
         let key = document_key(origin, DOC.as_bytes());
 
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp = crate::test_temp_dir().expect("tempdir");
         let root = temp.path().to_path_buf();
         let dir = root.join(".claude-plugin");
         std::fs::create_dir_all(&dir).unwrap();
@@ -174,7 +174,7 @@ fn materialize_leaves_a_real_manifest_tree_untouched() {
 #[test]
 fn materialize_without_key_or_record_writes_nothing() {
     with_registry(|| {
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp = crate::test_temp_dir().expect("tempdir");
         let root = temp.path().to_path_buf();
         std::fs::write(root.join("README.md"), "# stub").unwrap();
 
@@ -235,7 +235,7 @@ fn store_provider_tags_stub_sources_so_add_installs_them() {
         // 2. Install the stub's source against a local git mirror of the stub
         //    layout, so the test performs no network I/O. `materialize_at` writes
         //    the manifest from the recorded marketplace document.
-        let repo = tempfile::tempdir().expect("repo tempdir");
+        let repo = crate::test_temp_dir().expect("repo tempdir");
         let plugin_dir = repo.path().join("plugins/rust-analyzer-lsp");
         std::fs::create_dir_all(&plugin_dir).unwrap();
         std::fs::write(plugin_dir.join("README.md"), "# stub").unwrap();
@@ -258,7 +258,7 @@ fn store_provider_tags_stub_sources_so_add_installs_them() {
         git(&["add", "."]);
         git(&["commit", "-q", "-m", "stub"]);
 
-        let store = tempfile::tempdir().expect("store tempdir");
+        let store = crate::test_temp_dir().expect("store tempdir");
         let dirs = StoreDirs {
             project: Some(store.path().to_path_buf()),
             global: None,

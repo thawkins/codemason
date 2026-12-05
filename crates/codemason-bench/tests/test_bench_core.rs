@@ -122,7 +122,7 @@ fn test_parse_bench_open_last_command() {
 
 #[test]
 fn test_bench_data_root_builder() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     let path = bench_data_root(root.path(), "humaneval");
     assert!(path.ends_with("benches/data/humaneval/python"));
 }
@@ -138,7 +138,7 @@ fn test_model_resolution_slugifies_path_segments() {
 
 #[test]
 fn test_workbook_path_generation() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     let path = workbook_output_path(
         root.path(),
         "humaneval",
@@ -156,7 +156,7 @@ fn test_workbook_path_generation() {
 
 #[test]
 fn test_init_and_verify_suite_manifest() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     let init = init_suite(root.path(), "humaneval", false, false).expect("init humaneval");
     assert!(init.created);
     assert_eq!(init.manifest.bench_name, "humaneval");
@@ -176,7 +176,7 @@ fn test_init_and_verify_suite_manifest() {
 
 #[test]
 fn test_init_target_all_creates_all_suite_roots() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     let outcomes = init_target(
         root.path(),
         &BenchInitTarget::All,
@@ -197,7 +197,7 @@ fn test_init_target_all_creates_all_suite_roots() {
 
 #[test]
 fn test_init_target_full_errors_until_all_suites_support_full_ingestion() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     let error = init_target(
         root.path(),
         &BenchInitTarget::Full,
@@ -293,7 +293,7 @@ fn test_resolve_model_context_uses_registry_config_storage_and_explicit_thinking
 
 #[test]
 fn test_init_suite_reuses_existing_valid_data_root() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     let first = init_suite(root.path(), "humaneval", false, false).expect("first init");
     let second = init_suite(root.path(), "humaneval", false, false).expect("second init");
 
@@ -307,7 +307,7 @@ fn test_init_suite_reuses_existing_valid_data_root() {
 
 #[test]
 fn test_init_suite_with_language_partitions_multipl_e_data() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     let init = init_suite_with_language(root.path(), "multipl-e", Some("rust"), false, false)
         .expect("init multipl-e rust");
 
@@ -321,7 +321,7 @@ fn test_init_suite_with_language_partitions_multipl_e_data() {
 
 #[test]
 fn test_verify_suite_detects_checksum_mismatch() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "humaneval", false, false).expect("init humaneval");
     let cases_path = root
         .path()
@@ -338,7 +338,7 @@ fn test_verify_suite_detects_checksum_mismatch() {
 
 #[test]
 fn test_init_suite_rebuilds_invalid_existing_data() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "humaneval", false, false).expect("init humaneval");
     let cases_path = root
         .path()
@@ -353,7 +353,7 @@ fn test_init_suite_rebuilds_invalid_existing_data() {
 
 #[test]
 fn test_run_target_uses_mock_runner_generation_metadata() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "humaneval", false, false).expect("init humaneval");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -396,7 +396,7 @@ fn test_run_target_uses_mock_runner_generation_metadata() {
 
 #[test]
 fn test_run_target_all_writes_one_workbook_per_suite() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_target(
         root.path(),
         &BenchInitTarget::All,
@@ -437,7 +437,7 @@ fn test_run_target_all_writes_one_workbook_per_suite() {
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_humaneval_adapter_emits_pass_at_k_metrics() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "humaneval", false, false).expect("init humaneval");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -484,7 +484,7 @@ fn test_humaneval_adapter_emits_pass_at_k_metrics() {
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_humaneval_executes_hidden_tests_for_body_only_completion() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "humaneval", false, false).expect("init humaneval");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -514,7 +514,7 @@ fn test_humaneval_executes_hidden_tests_for_body_only_completion() {
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_humaneval_executes_rust_native_tests() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     let data_root = bench_data_root_for_language(root.path(), "humaneval", "rust");
     fs::create_dir_all(data_root.join("dataset")).expect("create rust humaneval data root");
 
@@ -595,7 +595,7 @@ fn test_humaneval_executes_rust_native_tests() {
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_repobench_adapter_emits_exact_match_and_edit_similarity() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "repobench", false, false).expect("init repobench");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -629,7 +629,7 @@ fn test_repobench_adapter_emits_exact_match_and_edit_similarity() {
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_run_target_no_exec_marks_mbpp_as_skipped() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "mbpp", false, false).expect("init mbpp");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -665,7 +665,7 @@ fn test_run_target_no_exec_marks_mbpp_as_skipped() {
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_run_target_executes_mbpp_assertions() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "mbpp", false, false).expect("init mbpp");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -698,7 +698,7 @@ fn test_run_target_executes_mbpp_assertions() {
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_run_target_executes_mbpp_rust_native_harness() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     let data_root = bench_data_root_for_language(root.path(), "mbpp", "rust");
     fs::create_dir_all(data_root.join("dataset")).expect("create rust data root");
 
@@ -778,7 +778,7 @@ fn test_run_target_executes_mbpp_rust_native_harness() {
 
 #[test]
 fn test_quick_profile_runs_humaneval_and_mbpp() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "humaneval", false, false).expect("init humaneval");
     init_suite(root.path(), "mbpp", false, false).expect("init mbpp");
     let selection =
@@ -815,7 +815,7 @@ fn test_quick_profile_runs_humaneval_and_mbpp() {
 
 #[test]
 fn test_apps_adapter_emits_accuracy_and_codebleu() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "apps", false, false).expect("init apps");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -853,7 +853,7 @@ fn test_apps_adapter_emits_accuracy_and_codebleu() {
 
 #[test]
 fn test_multipl_e_runs_selected_rust_language_partition() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite_with_language(root.path(), "multipl-e", Some("rust"), false, false)
         .expect("init multipl-e rust");
     let selection =
@@ -887,7 +887,7 @@ fn test_multipl_e_runs_selected_rust_language_partition() {
 
 #[test]
 fn test_livecodebench_skips_unsupported_scenario() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "livecodebench", false, false).expect("init livecodebench");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -917,7 +917,7 @@ fn test_livecodebench_skips_unsupported_scenario() {
 
 #[test]
 fn test_bigcodebench_emits_pass_at_k_and_codebleu() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "bigcodebench", false, false).expect("init bigcodebench");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -957,7 +957,7 @@ fn test_bigcodebench_emits_pass_at_k_and_codebleu() {
 #[allow(clippy::float_cmp)]
 #[test]
 fn test_swebench_lite_emits_resolution_metrics() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "swebench-lite", false, false).expect("init swebench-lite");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -996,7 +996,7 @@ fn test_swebench_lite_emits_resolution_metrics() {
 
 #[test]
 fn test_swebench_verified_no_exec_marks_resolution_skipped() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "swebench-verified", false, false).expect("init swebench-verified");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -1029,7 +1029,7 @@ fn test_swebench_verified_no_exec_marks_resolution_skipped() {
 
 #[test]
 fn test_swebench_lite_skips_unsupported_scenario() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "swebench-lite", false, false).expect("init swebench-lite");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -1062,7 +1062,7 @@ fn test_swebench_lite_skips_unsupported_scenario() {
 
 #[test]
 fn test_agentic_profile_runs_swebench_lite_and_livecodebench() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "swebench-lite", false, false).expect("init swebench-lite");
     init_suite(root.path(), "livecodebench", false, false).expect("init livecodebench");
     let selection =
@@ -1102,7 +1102,7 @@ fn test_agentic_profile_runs_swebench_lite_and_livecodebench() {
 
 #[test]
 fn test_run_target_resume_reuses_matching_workbook() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "humaneval", false, false).expect("init humaneval");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -1156,7 +1156,7 @@ fn test_run_target_resume_reuses_matching_workbook() {
 
 #[test]
 fn test_run_target_resume_miss_rewrites_when_config_changes() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "humaneval", false, false).expect("init humaneval");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");
@@ -1207,7 +1207,7 @@ fn test_run_target_resume_miss_rewrites_when_config_changes() {
 
 #[test]
 fn test_workbook_schema_headers_are_stable() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     let workbook_path = root.path().join("schema.xlsx");
     let run = BenchRunConfig {
         run_id: "run-1".to_string(),

@@ -427,7 +427,7 @@ static UNIQUE: AtomicUsize = AtomicUsize::new(0);
 #[test]
 fn test_detect_repo_parses_ssh_and_https_remotes() {
     let n = UNIQUE.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("vcs_detect_{}_{n}", std::process::id()));
+    let dir = crate::test_temp_root().join(format!("vcs_detect_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     git_in(&dir, &["init"]);
@@ -472,6 +472,8 @@ fn test_detect_repo_parses_ssh_and_https_remotes() {
 #[test]
 fn test_detect_repo_no_repo_returns_none() {
     let n = UNIQUE.fetch_add(1, Ordering::SeqCst);
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let dir = std::env::temp_dir().join(format!("vcs_norepo_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

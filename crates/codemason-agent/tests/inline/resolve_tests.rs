@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 /// Return a unique scratch directory under the system temp dir.
@@ -10,7 +15,7 @@ use super::*;
 /// parallel; a shared fixed name caused spurious failures when the
 /// workspace suite ran both this crate's lib and integration tests at once.
 fn unique_tmp(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("codemason_test_{tag}_{}", uuid::Uuid::new_v4()))
+    target_temp::test_temp_root().join(format!("codemason_test_{tag}_{}", uuid::Uuid::new_v4()))
 }
 
 #[tokio::test]
@@ -118,7 +123,7 @@ async fn test_resolve_url_uses_shared_client() {
         range: None,
     };
 
-    let tmp = std::env::temp_dir();
+    let tmp = target_temp::test_temp_root();
     let resolved = resolve_ref(&parsed, &tmp).await.expect("resolve url");
     assert!(resolved.content.contains("hello world"));
     assert!(!resolved.truncated);
@@ -128,7 +133,7 @@ async fn test_resolve_url_uses_shared_client() {
 
 #[tokio::test]
 async fn test_resolve_all_refs_no_refs() {
-    let tmp = std::env::temp_dir();
+    let tmp = target_temp::test_temp_root();
     let (text, resolved) = resolve_all_refs("plain text", &tmp).await.expect("resolve");
     assert_eq!(text, "plain text");
     assert!(resolved.is_empty());

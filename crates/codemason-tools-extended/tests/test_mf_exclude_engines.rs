@@ -53,7 +53,7 @@ fn engine_with_one_result(name: &'static str) -> Arc<dyn SearchEngine> {
 fn ctx() -> ToolContext {
     ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,
@@ -162,7 +162,7 @@ fn mf_search_orchestrator_with_optional_key_and_exclusion() {
     config.tavily_api_key = Some("tvly-test-key".to_string());
     let ctx = ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,

@@ -122,7 +122,7 @@ fn locale_catalog_overrides_keys_and_falls_back_to_english() {
     let _guard = test_lock();
     let _reset = ResetGuard;
 
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let locales = temp.path().join(".codemason").join("locales");
     std::fs::create_dir_all(&locales).expect("create locales dir");
     // A partial catalog: `status.project` is translated, `status.branch` is not.
@@ -155,7 +155,7 @@ fn malformed_catalog_is_ignored_and_english_is_served() {
     let _guard = test_lock();
     let _reset = ResetGuard;
 
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let locales = temp.path().join(".codemason").join("locales");
     std::fs::create_dir_all(&locales).expect("create locales dir");
     std::fs::write(locales.join("zz.json"), "{ not json").expect("write catalog");
@@ -207,7 +207,7 @@ fn locale_tags_expand_most_specific_first() {
 
 #[test]
 fn catalog_discovery_walks_the_locale_dirs() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let locales = temp.path().join(".codemason").join("locales");
     std::fs::create_dir_all(&locales).expect("create locales dir");
     // Only the language fallback (`fr`) exists, not the region-specific (`fr_fr`).
@@ -226,7 +226,7 @@ fn project_catalog_wins_over_global() {
     let _guard = test_lock();
     let _reset = ResetGuard;
 
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let project = temp.path().join(".codemason").join("locales");
     std::fs::create_dir_all(&project).expect("create project locales dir");
     std::fs::write(
