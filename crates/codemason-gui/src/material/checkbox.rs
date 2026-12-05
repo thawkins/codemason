@@ -36,6 +36,25 @@ fn layer_corner() -> CornerRadius {
     CornerRadius::same(radius::SM)
 }
 
+/// The colour a checkbox row's label takes beyond the theme's own, for a list
+/// whose rows do not all mean the same thing.
+///
+/// A row that is still attached to something live and a row nothing holds are
+/// both legitimate list items, so the tone is the label's colour and nothing
+/// else: the box, the second line and the click target stay as they are, and the
+/// control still reports one tick state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tone {
+    /// The theme's `on_surface`: the row is an ordinary item.
+    #[default]
+    Neutral,
+    /// The theme's success colour: the row is on disk and nothing owns it.
+    Positive,
+    /// The theme's error colour: the row is attached to something live, so
+    /// removing it takes that thing with it.
+    Negative,
+}
+
 /// Draw a checkbox with its label to the right.
 ///
 /// # Arguments
@@ -50,7 +69,7 @@ fn layer_corner() -> CornerRadius {
 ///
 /// The control's response; `clicked()` reports a click anywhere on the row.
 pub fn checkbox(ui: &mut egui::Ui, palette: &Palette, checked: bool, label: &str) -> Response {
-    draw(ui, palette, checked, label, None)
+    draw(ui, palette, checked, label, None, Tone::Neutral)
 }
 
 /// Draw a checkbox with a second line under its label.
@@ -73,7 +92,32 @@ pub fn checkbox_row(
     label: &str,
     supporting: &str,
 ) -> Response {
-    draw(ui, palette, checked, label, Some(supporting))
+    draw(ui, palette, checked, label, Some(supporting), Tone::Neutral)
+}
+
+/// [`checkbox_row`] whose label carries a [`Tone`].
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `checked` - whether the box is ticked.
+/// * `label` - the text beside the box, also the control's accessible name.
+/// * `supporting` - the second line: what the item is, or where it lives.
+/// * `tone` - the label's colour.
+///
+/// # Returns
+///
+/// The control's response; `clicked()` reports a click anywhere on the row.
+pub fn checkbox_row_toned(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    checked: bool,
+    label: &str,
+    supporting: &str,
+    tone: Tone,
+) -> Response {
+    draw(ui, palette, checked, label, Some(supporting), tone)
 }
 
 /// Draw a checkbox, with a second line under the label when one is given.
@@ -89,6 +133,7 @@ fn draw(
     checked: bool,
     label: &str,
     supporting: Option<&str>,
+    tone: Tone,
 ) -> Response {
     let m3 = &palette.m3;
     let minimum = if supporting.is_some() {
@@ -101,7 +146,15 @@ fn draw(
     // measurement and the drawing agree.
     let text_left = BOX + GAP;
     let text_width = (width - text_left).max(1.0);
-    let content = content_colour(ui, palette, rgb(m3.on_surface));
+    let content = content_colour(
+        ui,
+        palette,
+        match tone {
+            Tone::Neutral => rgb(m3.on_surface),
+            Tone::Positive => palette.success,
+            Tone::Negative => palette.error,
+        },
+    );
     let variant = content_colour(ui, palette, rgb(m3.on_surface_variant));
     let head = ui.painter().layout(
         label.to_string(),

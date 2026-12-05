@@ -10,7 +10,9 @@ use std::process::Command;
 
 use codemason_agent::team::{MemberStatus, TeamConfig, TeamMember, TeamSettings, TeamStatus};
 use codemason_app_core::app::App;
-use codemason_app_core::app::cleanup::{CleanupEntry, CleanupKind, SWARM_PREFIX, path_is_within};
+use codemason_app_core::app::cleanup::{
+    CleanupEntry, CleanupKind, SWARM_PREFIX, WorktreeLink, path_is_within,
+};
 
 #[path = "support/mod.rs"]
 mod support;
@@ -276,6 +278,54 @@ async fn test_cleanup_removes_a_quiet_team_folder_and_keeps_a_busy_one() {
             .count(),
         1
     );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_run_removes_one_entry_per_step() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("cleanup_run");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let mut app = isolated_app(&base);
+    let teams = base.join(".config").join("codemason").join("teams");
+    write_team(&teams, "quiet-team", &[MemberStatus::Stopped]);
+    write_team(&teams, "busy-team", &[MemberStatus::Working]);
+
+    let entries = app.cleanup_entries();
+    let mut run = app.cleanup_run(&entries, false);
+    assert_eq!(run.total(), 2, "the pass holds every ticked entry");
+    assert_eq!(run.done(), 0, "and has looked at none of them yet");
+    assert_eq!(
+        run.next_label(),
+        Some("busy-team"),
+        "the scan's order is the pass's order"
+    );
+    assert!(!run.is_finished());
+
+    app.cleanup_run_step(&mut run).await;
+    assert_eq!(run.done(), 1, "one entry per step");
+    assert_eq!(run.next_label(), Some("quiet-team"));
+    assert!(
+        teams.join("busy-team").is_dir(),
+        "the busy team was kept, and is still on disk"
+    );
+    assert!(
+        teams.join("quiet-team").is_dir(),
+        "nothing after the first entry has run yet"
+    );
+
+    app.cleanup_run_step(&mut run).await;
+    assert!(run.is_finished());
+    assert_eq!(run.next_label(), None);
+    assert!(!teams.join("quiet-team").exists(), "the quiet team is gone");
+    // A finished pass is left alone, so a caller may step once per frame without
+    // asking whether there is work left.
+    app.cleanup_run_step(&mut run).await;
+    assert_eq!(run.done(), 2);
+
+    let report = run.into_report();
+    assert_eq!(report.removed, ["quiet-team"], "{report:?}");
+    assert_eq!(report.summary(), "Removed 1 of 2 item(s).");
 }
 
 #[tokio::test]
@@ -642,5 +692,341 @@ async fn test_cleanup_scan_reports_an_unreadable_team_root() {
     assert!(
         problems[0].contains("teams"),
         "the problem names the root: {problems:?}"
+    );
+}
+
+/// The project id `app_with_project(name)` registered.
+fn project_id(app: &App, base: &Path, name: &str) -> String {
+    app.project_manager_for_test()
+        .resolve_for_dir(&base.join(name))
+        .expect("project")
+        .id
+}
+
+/// The worktree rows of an inventory, cloned so a test removes only those.
+///
+/// A test never passes the whole inventory to a removal: the branch worktree the
+/// fixture creates is nested inside this repository, so the upward search for a
+/// project-local `.codemason` from the session's directory reaches the
+/// checkout's own team folders, and a test must not delete those.
+fn worktree_entries(entries: &[CleanupEntry]) -> Vec<CleanupEntry> {
+    entries
+        .iter()
+        .filter(|entry| entry.kind == CleanupKind::Worktree)
+        .cloned()
+        .collect()
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_inventory_offers_a_live_worktree_as_protected() {
+    let _lock = crate::global_env_lock();
+    let (mut app, _base) = app_with_project("inventory_live");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project inventory_live --branch live-one")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let worktree = app.session.directory.clone();
+
+    // The conservative inventory still leaves it out; the dialog's does not, and
+    // says why it is protected.
+    assert!(
+        labels_of(&app.cleanup_entries(), CleanupKind::Worktree).is_empty(),
+        "a live session's worktree is not in the unused set"
+    );
+    let (entries, problems) = app.cleanup_inventory();
+    assert!(problems.is_empty(), "{problems:?}");
+    let worktrees = worktree_entries(&entries);
+    assert_eq!(worktrees.len(), 1, "{entries:?}");
+    assert_eq!(
+        worktrees[0].protection.as_deref(),
+        Some("a live session is using it"),
+        "{entries:?}"
+    );
+    assert!(worktrees[0].label.starts_with("inventory_live / "));
+
+    // An unforced Delete keeps it and says why.
+    let report = app.cleanup_selected(&worktrees).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
+    assert!(report.skipped[0].contains("no longer unused"), "{report:?}");
+    assert!(worktree.is_dir(), "the live worktree was kept");
+
+    // Force removes it anyway: the checkbox is the override.
+    let report = app.cleanup_selected_with(&worktrees, true).await;
+    assert_eq!(report.removed.len(), 1, "{report:?}");
+    assert!(report.skipped.is_empty(), "{report:?}");
+    assert!(!worktree.exists(), "the forced removal took the worktree");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_inventory_marks_a_dirty_worktree_and_force_removes_it() {
+    let _lock = crate::global_env_lock();
+    let (mut app, _base) = app_with_project("inventory_dirty");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project inventory_dirty --branch dirty-one")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let worktree = app.session.directory.clone();
+    app.execute_slash_command("/session archive").await;
+    std::fs::write(worktree.join("stray.txt"), "work in progress\n").expect("write");
+
+    let (entries, _problems) = app.cleanup_inventory();
+    let worktrees = worktree_entries(&entries);
+    assert_eq!(worktrees.len(), 1, "{entries:?}");
+    assert_eq!(
+        worktrees[0].protection.as_deref(),
+        Some("has uncommitted changes"),
+        "a dirty worktree is listed with the reason it is kept: {entries:?}"
+    );
+
+    // Unforced, `git worktree remove` refuses the dirty checkout.
+    let report = app.cleanup_selected(&worktrees).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert!(
+        report.skipped[0].contains("uncommitted changes"),
+        "{report:?}"
+    );
+    assert!(worktree.is_dir(), "the dirty worktree was kept");
+
+    // Forced, the work in it is discarded.
+    let report = app.cleanup_selected_with(&worktrees, true).await;
+    assert_eq!(report.removed.len(), 1, "{report:?}");
+    assert!(!worktree.exists(), "the forced removal took the worktree");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_force_still_refuses_a_directory_that_is_no_session_worktree() {
+    // Force drops the ownership and cleanliness guards, never the question of
+    // whether the path is one of this project's session worktrees at all: the
+    // checkbox must not become a way to delete an arbitrary directory.
+    let _lock = crate::global_env_lock();
+    let (app, base) = app_with_project("inventory_foreign");
+    let stray = base.join("not-a-worktree");
+    std::fs::create_dir_all(&stray).expect("stray dir");
+    let entry = CleanupEntry {
+        kind: CleanupKind::Worktree,
+        label: "inventory_foreign / stray".to_string(),
+        path: stray.clone(),
+        project_id: Some(project_id(&app, &base, "inventory_foreign")),
+        protection: None,
+        link: None,
+    };
+
+    let mut app = app;
+    let report = app.cleanup_selected_with(&[entry], true).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
+    assert!(
+        report.skipped[0].contains("no longer a session worktree of this project"),
+        "{report:?}"
+    );
+    assert!(
+        stray.is_dir(),
+        "a directory no session owns was not touched"
+    );
+}
+
+/// A branch's name when git lists it, `""` when it does not.
+///
+/// `git branch` marks the branch checked out in the current worktree with `*`
+/// and one checked out in another worktree with `+`, so the marker is trimmed
+/// before the comparison.
+fn branch_listing(repo: &Path, branch: &str) -> String {
+    git(repo, &["branch", "--list", branch])
+        .trim_start_matches(['*', '+', ' '])
+        .trim()
+        .to_string()
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_inventory_lists_a_worktree_no_session_owns() {
+    // A checkout git knows that no session row mentions - the case a dialog built
+    // from the session table alone can never show. Nothing owns it, so it is not
+    // protected, and it is drawn as the row that is safe to clear.
+    let _lock = crate::global_env_lock();
+    let (mut app, base) = app_with_project("orphan");
+    let repo = base.join("orphan");
+    let worktree = base.join("trees").join("zombie");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            worktree.to_str().expect("utf-8 path"),
+            "-b",
+            "zombie-branch",
+        ],
+    );
+
+    let (entries, problems) = app.cleanup_inventory();
+    assert!(problems.is_empty(), "{problems:?}");
+    let worktrees = worktree_entries(&entries);
+    assert_eq!(worktrees.len(), 1, "{entries:?}");
+    assert_eq!(worktrees[0].link, Some(WorktreeLink::Orphan), "{entries:?}");
+    assert_eq!(worktrees[0].protection, None, "{entries:?}");
+    assert!(
+        worktrees[0].label.ends_with("zombie-branch"),
+        "the row is labelled by the branch git reports: {:?}",
+        worktrees[0].label
+    );
+
+    // Unforced: an orphan nothing uses needs no Force.
+    let report = app.cleanup_selected(&worktrees).await;
+    assert_eq!(report.removed.len(), 1, "{report:?}");
+    assert!(report.skipped.is_empty(), "{report:?}");
+    assert!(!worktree.exists(), "the checkout nothing owned is gone");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_force_still_refuses_an_orphan_a_session_took_back() {
+    // Force drops the live-session and uncommitted-changes guards, never the
+    // ownership question: a checkout a session owns is not an orphan, whichever
+    // box the dialog had ticked.
+    let _lock = crate::global_env_lock();
+    let (mut app, base) = app_with_project("orphan_claimed");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project orphan_claimed --branch claimed")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let worktree = app.session.directory.clone();
+
+    // The row was drawn as an orphan; a session then claims the checkout.
+    let entry = CleanupEntry {
+        kind: CleanupKind::Worktree,
+        label: "orphan_claimed / claimed".to_string(),
+        path: worktree.clone(),
+        project_id: Some(project_id(&app, &base, "orphan_claimed")),
+        protection: None,
+        link: Some(WorktreeLink::Orphan),
+    };
+
+    let report = app.cleanup_selected_with(&[entry], true).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
+    assert!(report.skipped[0].contains("not an orphan"), "{report:?}");
+    assert!(worktree.is_dir(), "a session's checkout was kept");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_delete_session_offers_its_worktree_and_branch() {
+    let _lock = crate::global_env_lock();
+    let (mut app, base) = app_with_project("delete_tree");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project delete_tree --branch gone-branch")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let worktree = app.session.directory.clone();
+    let id = app
+        .session
+        .session_id
+        .clone()
+        .expect("the branch session has an id");
+
+    // The confirmation is armed with the checkout it can also remove, named
+    // branch and all, and the choice starts off.
+    app.request_delete_session(&id).expect("confirmation");
+    let offered = app
+        .row_action_worktree()
+        .cloned()
+        .expect("the dialog offers the worktree");
+    assert_eq!(offered.path, worktree);
+    assert_eq!(offered.branch.as_deref(), Some("gone-branch"));
+    assert!(
+        !app.row_action_confirm_worktree(),
+        "the choice starts unticked"
+    );
+
+    app.row_action_confirm_toggle_worktree();
+    assert!(app.row_action_confirm_worktree());
+    app.row_action_confirm_accept();
+
+    assert!(
+        app.storage.session_checkout(&id).expect("read").is_none(),
+        "the session is gone"
+    );
+    assert!(!worktree.exists(), "the checkout went with the session");
+    assert!(
+        branch_listing(&base.join("delete_tree"), "gone-branch").is_empty(),
+        "the branch went too"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_delete_session_leaves_its_worktree_unless_chosen() {
+    let _lock = crate::global_env_lock();
+    let (mut app, base) = app_with_project("delete_tree_kept");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project delete_tree_kept --branch kept-branch")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let worktree = app.session.directory.clone();
+    let id = app
+        .session
+        .session_id
+        .clone()
+        .expect("the branch session has an id");
+
+    app.request_delete_session(&id).expect("confirmation");
+    app.row_action_confirm_accept();
+
+    assert!(
+        app.storage.session_checkout(&id).expect("read").is_none(),
+        "the session is gone"
+    );
+    assert!(worktree.is_dir(), "the checkout stays on disk");
+    assert_eq!(
+        branch_listing(&base.join("delete_tree_kept"), "kept-branch"),
+        "kept-branch",
+        "its branch stays too"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_delete_session_with_a_dirty_worktree_keeps_it_and_says_so() {
+    // The choice removes the checkout, it does not discard work: a dirty checkout
+    // stays, the delete the person answered Yes to still happens, and the status
+    // line says what was kept.
+    let _lock = crate::global_env_lock();
+    let (mut app, _base) = app_with_project("delete_tree_dirty");
+    app.execute_slash_command("/session list").await;
+    let before = app.session.session_id.clone();
+    app.execute_slash_command("/session new --project delete_tree_dirty --branch dirty-gone")
+        .await;
+    settle(&mut app, |app| app.session.session_id != before).await;
+    let worktree = app.session.directory.clone();
+    let id = app
+        .session
+        .session_id
+        .clone()
+        .expect("the branch session has an id");
+    std::fs::write(worktree.join("stray.txt"), "work in progress\n").expect("write");
+
+    app.request_delete_session(&id).expect("confirmation");
+    app.row_action_confirm_toggle_worktree();
+    app.row_action_confirm_accept();
+
+    assert!(
+        app.storage.session_checkout(&id).expect("read").is_none(),
+        "the session is gone"
+    );
+    assert!(worktree.is_dir(), "the dirty checkout was kept");
+    assert!(
+        app.status.contains("its worktree") && app.status.contains("uncommitted changes"),
+        "the status line says what was kept: {}",
+        app.status
     );
 }

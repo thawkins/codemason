@@ -688,10 +688,20 @@ pub fn show_memory_delete(ctx: &egui::Context, app: &mut App) -> bool {
     true
 }
 
+/// The row-action dialog's worktree choice: the checkbox that also removes a
+/// deleted session's checkout and the branch it has checked out.
+pub const DELETE_WORKTREE: &str = "Delete its worktree and branch too";
+
 /// Draw the destructive row-action confirmation (`App::row_action_confirm`)
 /// the Agents, Teams and Sessions panels arm: its title names the action,
 /// its body the target. No is selected when it opens; the action runs only
 /// in app-core's `row_action_confirm_accept` on Yes.
+///
+/// A session delete whose session works in its own checkout also draws the
+/// worktree choice ([`DELETE_WORKTREE`], toggled by `W` or a click): unticked, as
+/// it opens, the session goes and its checkout and branch stay on disk; ticked,
+/// the checkout and branch go too. The choice is a checkbox rather than a third
+/// button, so the two-option cursor and what Enter means do not change.
 ///
 /// # Arguments
 ///
@@ -702,16 +712,24 @@ pub fn show_memory_delete(ctx: &egui::Context, app: &mut App) -> bool {
 ///
 /// `true` while the confirmation is open.
 pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
-    let (Some(title), Some(pending)) = (row_action_title(app), app.row_action_confirm.as_ref())
-    else {
+    let (Some(title), Some(action)) = (
+        row_action_title(app),
+        app.row_action_confirm
+            .as_ref()
+            .map(|pending| pending.action.clone()),
+    ) else {
         return false;
     };
-    let body = pending.action.body();
+    let body = action.body();
     // The button names the verb, not `Yes`: this dialog's confirming click is
     // the destructive one.
-    let confirm = pending.action.confirm_label();
-    let outcome = codemason_app_core::app::row_action_outcome_hint(&pending.action);
+    let confirm = action.confirm_label();
+    let outcome = codemason_app_core::app::row_action_outcome_hint(&action);
     let yes = app.row_action_confirm_is_yes();
+    // Read before the dialog is drawn: the checkbox flips this through `app`, and
+    // the action is matched on in app-core when the answer is taken, never here.
+    let worktree = app.row_action_worktree().cloned();
+    let worktree_ticked = app.row_action_confirm_worktree();
     let palette = crate::palette::palette_for(app, ctx);
     material_modal(
         ctx,
@@ -721,6 +739,24 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
         WIDTH,
         |ui| {
             dialog_body(ui, &palette, &body);
+            if let Some(worktree) = &worktree {
+                ui.add_space(space::SM);
+                let supporting = match &worktree.branch {
+                    Some(branch) => format!("{} - branch {branch}", worktree.path.display()),
+                    None => worktree.path.display().to_string(),
+                };
+                if crate::material::checkbox::checkbox_row(
+                    ui,
+                    &palette,
+                    worktree_ticked,
+                    DELETE_WORKTREE,
+                    &supporting,
+                )
+                .clicked()
+                {
+                    app.row_action_confirm_toggle_worktree();
+                }
+            }
             ui.add_space(space::LG);
             yes_no_actions(ui, &palette, confirm, yes);
             ui.add_space(space::LG);
@@ -729,6 +765,13 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
                 &palette,
                 codemason_app_core::app::ROW_ACTION_TOGGLE_HINT,
             );
+            if worktree.is_some() {
+                material_hint(
+                    ui,
+                    &palette,
+                    codemason_app_core::app::ROW_ACTION_WORKTREE_HINT,
+                );
+            }
             material_hint(ui, &palette, &outcome);
         },
     );

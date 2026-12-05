@@ -293,13 +293,36 @@ per-project state lives in `.codemason/`. Start with
   commands that need more than a click ask for it - **Insert > Template**
   picks one of your prompt templates and its arguments, **Agent > Swarm**
   asks for the goal, **Agent > Cleanup** (the **Maintenance** group at the end
-  of that tab) lists the unused session worktrees, swarm folders and team
-  folders nothing live is using as tickable rows and deletes only what you
-  tick - a worktree with uncommitted changes is refused, a team whose roster
-  still has a live teammate is kept and named, and an entry that became busy
-  after the list was drawn is re-checked and kept with its reason, so an
-  unreadable scan is drawn under a `SCAN_INCOMPLETE` heading rather than as a
-  clean tree - and the **Spec** tab before **Help** carries **Create**
+  of that tab) opens a dialog with one tab per kind - **Worktrees**, **Swarm
+  folders**, **Team folders**, each tab labelled with how many items it holds -
+  where every entry is a tickable row and Delete removes only what you tick.
+  The **Worktrees** tab is built from git's own `worktree list` for every listed
+  project, not from the session table, so a checkout whatever session owned it
+  has left behind - a worktree on disk that no session on record mentions - is
+  listed too: a worktree a session owns is drawn in the theme's error colour
+  (removing it takes that session's directory with it) and one nothing owns in
+  its success colour (nothing but the files is attached to it). A row says in
+  its second line when a live session is using it, when it has uncommitted
+  changes, or that no session is on record, and a protected row is kept and
+  reported unless the tab's **Force** checkbox is ticked, which removes it
+  anyway (`git worktree remove --force`, discarding the work in it; Force still
+  refuses a path that is no longer a session worktree of its project, and an
+  orphan that a session has taken back). Force
+  does not reach a team folder: a team whose roster still has a live teammate
+  is always kept and named. An entry that became busy after the list was drawn
+  is re-checked and kept with its reason, so an unreadable scan is drawn under
+  a `SCAN_INCOMPLETE` heading rather than as a clean tree. Choosing Delete
+  removes the ticked entries one per frame, so the window keeps drawing while
+  it works: a **Cleaning up** modal shows a progress bar, `2 of 5` and the entry
+  being removed, and it cannot be dismissed meanwhile (Esc and a click on the
+  backdrop leave it up, because the removals are already underway). When the
+  last entry has been looked at, a **Cleanup complete** modal says what the pass
+  did - `Removed 3 of 5 item(s).`, one `Removed <entry>` line per entry taken off
+  disk and one `Kept <entry: reason>` line per entry it refused - and OK (or Esc,
+  or a click outside) dismisses it; the same report is written to the
+  transcript. A kept entry is never dropped from that count, so a cleanup never
+  reads as complete when the guards refused something - and the **Spec** tab
+  before **Help** carries **Create**
   (a dialog of the `/spec create` options: Name and Requirement, then the
   optional From research and Target folder, whose Create spec button waits for
   a valid spec ID and a filled requirement), **List** (this project's specs in
@@ -405,7 +428,15 @@ per-project state lives in `.codemason/`. Start with
   unread, Rename, Fork, Move to section, Archive, Delete and, on a machine that
   can start one, a `Terminal` entry that opens a terminal at the session's
   worktree (a deleted worktree is reported in a dialog naming the path, not
-  silently ignored). The terminal is the one your desktop actually runs, not a
+  silently ignored). **Delete** asks about the session's own checkout: a session
+  that works in its own worktree gets a `Delete its worktree and branch too`
+  checkbox (`W` also flips it) beside the confirmation, unticked so the answer
+  the dialog already asked keeps the default; ticking it removes the session,
+  the checkout and the branch it had checked out, in that order. A checkout with
+  uncommitted changes is kept and the status line says so, so the delete still
+  happens and the work in it is not silently discarded - the checkout is then
+  listed again in the Cleanup dialog, with its reason and its Force box. The
+  terminal is the one your desktop actually runs, not a
   fixed guess: `$TERMINAL` / `$TERMCMD` win, then `xdg-terminal-exec` (which
   reads your XDG configuration), then the emulator named by
   `$XDG_CURRENT_DESKTOP` (`ptyxis` on GNOME 45+, `konsole` on KDE,

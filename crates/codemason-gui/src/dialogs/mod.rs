@@ -40,6 +40,7 @@
 pub mod about;
 pub mod banner;
 pub mod cleanup;
+pub mod cleanup_progress;
 pub mod confirm;
 pub mod context_menu;
 pub mod diff_view;
@@ -324,7 +325,8 @@ pub fn locks_prompt(app: &App) -> bool {
 }
 
 /// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
-/// Cleanup, the two Spec dialogs, the diff overlay or the Template dialog.
+/// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
+/// dialogs, the diff overlay or the Template dialog.
 ///
 /// Both the key router and the native-menu gate read this one list, so a
 /// new overlay cannot be added to one and missed by the other (the Template
@@ -342,6 +344,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
     about::is_open(ctx)
         || swarm::is_open(ctx)
         || cleanup::is_open(ctx)
+        || cleanup_progress::is_open(ctx)
         || spec_create::is_open(ctx)
         || spec_implement::is_open(ctx)
         || diff_view::is_open(ctx)

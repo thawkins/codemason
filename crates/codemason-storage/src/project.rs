@@ -99,6 +99,19 @@ pub struct SessionCheckout {
     pub pr_count: Option<i64>,
 }
 
+/// A session worktree on record, and whether a live session uses it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SessionWorktree {
+    /// The project the worktree belongs to.
+    pub project_id: String,
+    /// The worktree directory, as stored in `sessions.worktree`.
+    pub path: String,
+    /// Whether a non-archived session owns the worktree or works in it (or in
+    /// a subdirectory of it), so it is not merely an archived session's
+    /// leftover.
+    pub live: bool,
+}
+
 /// The default display name for a project rooted at `worktree`: its last
 /// path component, or the whole path when there is none (e.g. `/`).
 #[must_use]

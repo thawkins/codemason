@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use codemason_agent::event::Event;
 use codemason_agent::message::{Message, Role};
+use codemason_agent::project::worktree::{delete_branch, remove_worktree};
 
 use super::helpers::short_session_id;
 use super::session_ops::recover_poisoned;
@@ -2066,10 +2067,14 @@ impl App {
     /// Opens the delete confirmation for session `id` (SESSIONMENU FR-13).
     /// A running session is refused before asking.
     ///
+    /// A session that works in its own checkout gets the worktree choice too: the
+    /// dialog names the checkout and offers to remove it, and the branch it has
+    /// checked out, along with the session (`row_action_confirm_worktree`).
+    ///
     /// # Errors
     ///
     /// Returns a message when the session is running or does not exist.
-    pub(crate) fn request_delete_session(&mut self, id: &str) -> Result<(), String> {
+    pub fn request_delete_session(&mut self, id: &str) -> Result<(), String> {
         let tree = self
             .storage
             .session_tree_ids(id)
@@ -2082,10 +2087,26 @@ impl App {
             t if t.is_empty() => format!("untitled {}", short_session_id(id)),
             t => t,
         };
+        // The checkout is read now, not when the answer arrives: the delete
+        // removes the row the path would be read from. A session that works in
+        // the project's own checkout has no worktree, and the dialog then offers
+        // no worktree choice.
+        let checkout = self
+            .storage
+            .session_checkout(id)
+            .map_err(|e| e.to_string())?;
+        let worktree = checkout.and_then(|checkout| {
+            let path = checkout.worktree?;
+            Some(crate::app::DeleteWorktree {
+                path: PathBuf::from(path),
+                branch: checkout.branch,
+            })
+        });
         self.open_row_action(crate::app::RowAction::DeleteSession {
             session_id: id.to_string(),
             title,
             children: tree.len() - 1,
+            worktree,
         });
         Ok(())
     }
@@ -2170,6 +2191,54 @@ impl App {
     /// Returns a message when the session is running, cannot be closed, or
     /// storage fails.
     pub(crate) fn delete_session_by_id(&mut self, id: &str) -> Result<(), String> {
+        self.delete_session_by_id_with(id, false)
+    }
+
+    /// [`Self::delete_session_by_id`], also removing the session's worktree and
+    /// the branch it had checked out when `delete_worktree` is set.
+    ///
+    /// The row goes first and the checkout second: a session that could not be
+    /// deleted keeps its worktree, because nothing was deleted. A worktree git
+    /// refuses - uncommitted changes, a directory deleted by hand, a project
+    /// whose checkout is no longer a repository - leaves the session already
+    /// gone and says what was kept in the status line, so the delete the person
+    /// answered Yes to still happens and the checkout is still listed in the
+    /// Cleanup dialog with its reason. The branch is deleted only after its
+    /// worktree is gone, since git refuses to delete a branch that is checked
+    /// out anywhere.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the session to delete.
+    /// * `delete_worktree` - remove its checkout and branch as well.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the session is running, cannot be closed, or
+    /// storage fails.
+    pub(crate) fn delete_session_by_id_with(
+        &mut self,
+        id: &str,
+        delete_worktree: bool,
+    ) -> Result<(), String> {
+        let checkout = if delete_worktree {
+            let worktree = self
+                .storage
+                .session_checkout(id)
+                .map_err(|e| e.to_string())?
+                .and_then(|checkout| {
+                    let path = checkout.worktree?;
+                    Some((PathBuf::from(path), checkout.branch))
+                });
+            (
+                worktree,
+                self.storage
+                    .session_project_id(id)
+                    .map_err(|e| e.to_string())?,
+            )
+        } else {
+            (None, None)
+        };
         let tree = self
             .storage
             .session_tree_ids(id)
@@ -2191,7 +2260,68 @@ impl App {
         self.persist_open_sessions();
         self.release_unused_projects();
         self.sidebar.dirty = true;
+        self.remove_session_checkout(&checkout.0, checkout.1.as_ref());
         Ok(())
+    }
+
+    /// Removes the worktree and branch `delete_session_by_id_with` read before
+    /// the session row went, reporting anything kept.
+    ///
+    /// # Arguments
+    ///
+    /// * `worktree` - the checkout's directory and branch, when the session had
+    ///   one.
+    /// * `project_id` - the project the checkout belongs to.
+    fn remove_session_checkout(
+        &mut self,
+        worktree: &Option<(PathBuf, Option<String>)>,
+        project_id: Option<&String>,
+    ) {
+        let Some((path, branch)) = worktree else {
+            return;
+        };
+        let Some(project_id) = project_id else {
+            self.status = format!(
+                "session deleted; its worktree `{}` is kept (no project on record)",
+                path.display()
+            );
+            return;
+        };
+        let project = match self.project_manager().get(project_id) {
+            Ok(Some(project)) => project,
+            Ok(None) => {
+                self.status = format!(
+                    "session deleted; its worktree `{}` is kept (project `{project_id}` is no longer listed)",
+                    path.display()
+                );
+                return;
+            }
+            Err(e) => {
+                self.status = format!(
+                    "session deleted; its worktree `{}` is kept: {e}",
+                    path.display()
+                );
+                return;
+            }
+        };
+        // Unforced on purpose: the answer ticked "delete the worktree", not
+        // "discard whatever is in it". Work in the checkout keeps it, and the
+        // Cleanup dialog offers it again with the reason and its Force box.
+        match remove_worktree(&self.storage, &project, path, false) {
+            Ok(_) => {
+                if let Some(branch) = branch
+                    && let Err(e) = delete_branch(&project, branch)
+                {
+                    self.status = format!("session deleted; its branch `{branch}` was kept: {e}");
+                }
+            }
+            Err(reason) => {
+                self.status = format!(
+                    "session deleted; its worktree `{}` was kept: {reason}",
+                    path.display()
+                );
+            }
+        }
     }
 
     /// `/session archive`: archives the focused session and closes it

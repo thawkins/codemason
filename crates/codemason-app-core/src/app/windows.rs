@@ -36,7 +36,49 @@ impl App {
         self.row_action_confirm = Some(PendingRowAction {
             action,
             selected: ROW_ACTION_CONFIRM_NO,
+            // The worktree choice starts off: the delete then removes the session
+            // only, which is what the row action did before the choice existed. A
+            // stray Enter on a dialog whose cursor is already on No must not also
+            // delete a checkout.
+            also_worktree: false,
         });
+    }
+
+    /// The worktree the open row-action dialog offers to remove as well, when it
+    /// has one to offer.
+    ///
+    /// # Returns
+    ///
+    /// The session's checkout for a delete whose session works in one; `None`
+    /// for every other action and for a session that works in the project's own
+    /// checkout.
+    #[must_use]
+    pub fn row_action_worktree(&self) -> Option<&super::state::DeleteWorktree> {
+        match &self.row_action_confirm.as_ref()?.action {
+            RowAction::DeleteSession { worktree, .. } => worktree.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether the open row-action dialog's worktree choice is ticked.
+    #[must_use]
+    pub fn row_action_confirm_worktree(&self) -> bool {
+        self.row_action_confirm
+            .as_ref()
+            .is_some_and(|pending| pending.also_worktree)
+    }
+
+    /// Tick or untick the row-action dialog's worktree choice.
+    ///
+    /// A no-op when the dialog has no worktree to offer, so the key that toggles
+    /// it cannot put a choice on screen that the dialog is not drawing.
+    pub fn row_action_confirm_toggle_worktree(&mut self) {
+        if self.row_action_worktree().is_none() {
+            return;
+        }
+        if let Some(pending) = self.row_action_confirm.as_mut() {
+            pending.also_worktree = !pending.also_worktree;
+        }
     }
 
     /// Whether the destructive row-action confirmation dialog is open.
@@ -78,9 +120,12 @@ impl App {
         let Some(pending) = self.row_action_confirm.take() else {
             return;
         };
+        // Read before the action is matched: a Delete answers it by deleting the
+        // checkout as well as the session.
+        let also_worktree = pending.also_worktree;
         match pending.action {
             RowAction::DeleteSession { session_id, .. } => {
-                let result = self.delete_session_by_id(&session_id);
+                let result = self.delete_session_by_id_with(&session_id, also_worktree);
                 crate::sessions_sidebar_state::report(self, result);
             }
             RowAction::DeleteSessions { session_ids, .. } => {

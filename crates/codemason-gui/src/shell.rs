@@ -159,6 +159,10 @@ pub struct Shell {
     movable_applied: Option<bool>,
     /// `/editor`: the prompt out in an external editor.
     external_edit: crate::external_edit::ExternalEdit,
+    /// The Cleanup dialog chose Delete on this frame. The pass starts, but its
+    /// progress modal waits one frame so it never shares a frame with the dialog
+    /// it replaced.
+    cleanup_started: bool,
 }
 
 impl std::fmt::Debug for Shell {
@@ -217,6 +221,7 @@ impl Shell {
             #[cfg(target_os = "macos")]
             movable_applied: None,
             external_edit: crate::external_edit::ExternalEdit::default(),
+            cleanup_started: false,
         }
     }
 
@@ -597,7 +602,7 @@ impl Shell {
                 self.app.start_swarm(&goal, None);
             }
             if let Some(choice) = dialogs::cleanup::show(ui.ctx(), &palette) {
-                self.run_cleanup(choice);
+                self.run_cleanup(ui.ctx(), choice);
             }
             if let Some(spec) = dialogs::spec_create::show(ui.ctx(), &palette)
                 && let Some(sources) = self.sources.as_ref()
@@ -622,6 +627,13 @@ impl Shell {
             }
         }
         dialogs::show(ui.ctx(), &mut self.app);
+        // The Cleanup pass is stepped and drawn after every other dialog, so its
+        // progress and completion modals are the frontmost thing on screen while
+        // folders are being removed. One modal at a time: the frame that chose
+        // Delete belongs to the Cleanup dialog, the next to the pass.
+        if !quit_asking && !self.pump_cleanup(ui.ctx()) {
+            dialogs::cleanup_progress::show(ui.ctx(), &palette);
+        }
         dialogs::image_view::show(ui.ctx(), &palette);
         if matches!(self.frame, craft_window::policy::Frame::Integrated(_)) {
             crate::title_bar::resize_edges(ui.ctx());
@@ -861,14 +873,26 @@ impl Shell {
         self.run_ribbon_action(ctx, RibbonAction::Menu(MenuAction::Command(command)));
     }
 
-    /// Remove the cleanup entries the person ticked, and report what happened.
+    /// Start removing the cleanup entries the person ticked, and report what
+    /// happened.
     ///
     /// The entries travel as values from the dialog, so nothing is parsed from
-    /// command text and nothing is queued behind a running turn. Without
-    /// attached sources there is no runtime to await the removal on, so nothing
-    /// is removed and every ticked entry is reported as kept, naming the reason.
-    fn run_cleanup(&mut self, choice: dialogs::cleanup::CleanupChoice) {
-        let Some(sources) = self.sources.as_ref() else {
+    /// command text and nothing is queued behind a running turn. The dialog's
+    /// Force checkbox travels with them: it is the only way a worktree a live
+    /// session uses, or one with uncommitted changes, is removed
+    /// ([`App::cleanup_selected_with`]). Without attached sources there is no
+    /// runtime to remove them on, so nothing is removed and every ticked entry
+    /// is reported as kept, naming the reason.
+    ///
+    /// The pass is started rather than run here: [`Self::pump_cleanup`] removes
+    /// one entry per frame, so the progress modal says what is being removed
+    /// instead of the window freezing until every entry is gone.
+    fn run_cleanup(&mut self, ctx: &egui::Context, choice: dialogs::cleanup::CleanupChoice) {
+        // The Cleanup dialog is still the modal this frame - it closes as it
+        // hands over its choice - so the pass's own modal waits for the next
+        // frame rather than drawing a second one beside it.
+        self.cleanup_started = true;
+        if self.sources.is_none() {
             let report = CleanupReport {
                 removed: Vec::new(),
                 skipped: choice
@@ -878,12 +902,55 @@ impl Shell {
                     .collect(),
             };
             self.app.report_cleanup(&report);
+            // Nothing was attempted, so there is a result to read and no pass
+            // to watch: the completion modal says why nothing happened.
+            dialogs::cleanup_progress::finish(ctx, report);
             return;
+        }
+        dialogs::cleanup_progress::start(ctx, self.app.cleanup_run(&choice.entries, choice.force));
+    }
+
+    /// Remove the next entry of the running Cleanup pass, and finish it into the
+    /// completion modal when it has no entries left.
+    ///
+    /// One entry per frame: each step is a `git worktree remove` or a team
+    /// folder's teardown, so the window keeps drawing between them and the
+    /// progress modal is what the person sees. A pass that has work left asks
+    /// for the next frame itself, so nothing else has to.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the pass's modal must not be drawn this frame, because the
+    /// pass was started on it and the Cleanup dialog's own frame is still the
+    /// one on screen.
+    fn pump_cleanup(&mut self, ctx: &egui::Context) -> bool {
+        if std::mem::take(&mut self.cleanup_started) {
+            ctx.request_repaint();
+            return true;
+        }
+        let Some(mut run) = dialogs::cleanup_progress::take_run(ctx) else {
+            return false;
         };
-        let report = sources
-            .runtime
-            .block_on(self.app.cleanup_selected(&choice.entries));
-        self.app.report_cleanup(&report);
+        // `run_cleanup` never starts a pass without a runtime; keeping it here
+        // rather than dropping it means such a caller reports rather than hangs.
+        let Some(sources) = self.sources.as_ref() else {
+            dialogs::cleanup_progress::keep_run(ctx, run);
+            return false;
+        };
+        if !run.is_finished() {
+            sources
+                .runtime
+                .block_on(self.app.cleanup_run_step(&mut run));
+        }
+        if run.is_finished() {
+            let report = run.into_report();
+            self.app.report_cleanup(&report);
+            dialogs::cleanup_progress::finish(ctx, report);
+        } else {
+            dialogs::cleanup_progress::keep_run(ctx, run);
+            ctx.request_repaint();
+        }
+        false
     }
 
     fn show_dock(&mut self, ui: &mut egui::Ui, palette: &Palette) -> Option<egui::Rect> {

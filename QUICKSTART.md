@@ -908,13 +908,26 @@ line, so it takes effect at once even while a turn is running.
 - Cleanup: `/team cleanup` or `team_cleanup`
 
 In the GUI, **Agent > Cleanup** (the **Maintenance** group at the end of the
-**Agent** tab) sweeps what no live work is using in one pass: the unused session
-worktrees of every listed project, and the swarm and team folders no live team
-manager drives. A worktree with uncommitted changes is refused, a team whose
-roster still has a live teammate is kept and named, and an entry that became
-busy after the list was drawn is re-checked and kept with its reason. Anything
-the scan could not read is drawn under a `SCAN_INCOMPLETE` heading, so an empty
-list is never mistaken for a clean tree.
+**Agent** tab) opens one dialog with a tab per kind - **Worktrees**, **Swarm
+folders**, **Team folders**, each labelled with how many items it holds - where
+every entry is a tickable row. The worktree list comes from git's own `worktree
+list` for every listed project, so a checkout no session on record mentions is
+listed too, and a row says why it is protected: `a live session is using it`,
+`has uncommitted changes`, `no session on record`. A protected row is kept and
+reported unless the tab's **Force** checkbox is ticked; Force removes it anyway
+(`git worktree remove --force`, discarding the work in it), but it still refuses
+a path that is no longer a session worktree of its project, and it never reaches
+a team folder whose roster still has a live teammate.
+
+Delete removes one entry per frame rather than freezing the window, under a
+**Cleaning up** modal that shows a progress bar, `2 of 5` and the entry being
+removed, and that cannot be dismissed meanwhile. When it finishes, a **Cleanup
+complete** modal says what the pass did - `Removed 3 of 5 item(s).`, one
+`Removed <entry>` line per entry taken off disk and one `Kept <entry: reason>`
+line per entry it refused - and OK, `Esc` or a click outside dismisses it. An
+entry that became busy after the list was drawn is re-checked and kept with its
+reason, and anything the scan could not read is drawn under a
+`SCAN_INCOMPLETE` heading, so an empty list is never mistaken for a clean tree.
 
 For full details and advanced workflows (plan approval, hooks, graceful shutdown), see:
 

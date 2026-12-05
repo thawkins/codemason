@@ -1345,6 +1345,15 @@ pub struct PendingForceCleanup {
     pub active_members: Vec<String>,
 }
 
+/// The session worktree a delete confirmation offers to remove as well.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteWorktree {
+    /// The checkout's directory.
+    pub path: std::path::PathBuf,
+    /// The branch it has checked out, when git could tell.
+    pub branch: Option<String>,
+}
+
 /// The row action a confirmation dialog is asking about (spec `agentui`
 /// T-009): a Sessions pane agent row's Pause, Run or Delete, or a session
 /// delete. Nothing runs until the user answers with the action's verb.
@@ -1359,6 +1368,10 @@ pub enum RowAction {
         title: String,
         /// How many sub-agent, teammate and skill sessions go with it.
         children: usize,
+        /// The checkout the session works in, when it has one: the answer also
+        /// removes it - and its branch - when the dialog's worktree choice is
+        /// ticked ([`PendingRowAction::also_worktree`]).
+        worktree: Option<DeleteWorktree>,
     },
     /// Permanently delete several sessions and their sub-agent sessions
     /// (the sidebar's project and selection menus).
@@ -1427,6 +1440,15 @@ pub enum RowAction {
 /// never the observed behaviour. The confirming option is labelled with the
 /// action's own verb ([`RowAction::confirm_label`]), not a generic `Yes`.
 pub const ROW_ACTION_TOGGLE_HINT: &str = "Left/Right toggle the selection";
+
+/// The second toggle line, shown only when the dialog offers a session's
+/// worktree as well: `W` ticks or unticks that choice without moving the
+/// yes/no cursor.
+///
+/// The worktree choice is a checkbox rather than a third option, so it is one
+/// key of its own instead of another stop on the Left/Right cycle, and Enter
+/// keeps meaning exactly one thing: the option the cursor is on.
+pub const ROW_ACTION_WORKTREE_HINT: &str = "W toggles the session's worktree and branch";
 
 /// The second footer line: which option performs, which cancels, and how to
 /// leave without acting (spec `teamssetup` FR-028, FR-032).
@@ -1506,14 +1528,25 @@ impl RowAction {
     pub fn body(&self) -> String {
         match self {
             Self::DeleteSession {
-                title, children, ..
+                title,
+                children,
+                worktree,
+                ..
             } => {
                 let with = match children {
                     0 => String::new(),
                     1 => " and 1 sub-session".to_string(),
                     n => format!(" and {n} sub-sessions"),
                 };
-                format!("{}{with}; cannot be undone", short_suffix(title, 40))
+                // The checkout is named whenever the session has one, so the
+                // reader knows the dialog's worktree choice is about this
+                // session's own directory and branch rather than a leftover.
+                let kept = if worktree.is_some() {
+                    "; its worktree and branch are kept unless chosen"
+                } else {
+                    ""
+                };
+                format!("{}{with}; cannot be undone{kept}", short_suffix(title, 40))
             }
             Self::DeleteSessions { session_ids, label } => format!(
                 "{} session(s) in {} and their sub-sessions; cannot be undone",
@@ -1552,6 +1585,11 @@ pub struct PendingRowAction {
     /// Selected option index within the dialog:
     /// [`ROW_ACTION_CONFIRM_YES`] (`Yes`) or [`ROW_ACTION_CONFIRM_NO`] (`No`).
     pub selected: usize,
+    /// Whether the dialog's worktree choice is ticked: a session delete then
+    /// removes the session's checkout and its branch as well as the session.
+    /// Off when the dialog opens, so the default leaves the worktree on disk,
+    /// which is what the delete did before the choice existed.
+    pub also_worktree: bool,
 }
 
 /// Pending rollback offer after a goal-driven loop terminated (FR-020, T-013).
