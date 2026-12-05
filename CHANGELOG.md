@@ -100,6 +100,23 @@
   instruction - and the review that previously produced an 83 KiB prompt from
   forty 64 KiB comments now produces one under the ceiling that still says what
   it left out (AUTOFIXPLAN M3.1-M3.3).
+- Fixed: the Auto-fix pane could not be used without a pointer. **Check
+  now** was a click-only small button, which is deliberately outside the Tab
+  ring; `Remove` existed only behind a right-click; and the request card, the
+  request rows in a session row's card and the transcript's wake-up row were
+  each announced as something to activate while nothing acted on `Enter` (the
+  wake-up row sensed `Sense::CLICK`, which is not focusable at all, so it
+  could not even be reached). The pane's button is now
+  `material::button::focusable_small_button` - the same button with the focus
+  and the Material focus ring - the card's menu opens on `Shift+F10` as it
+  does on a right-click and gives its one item the focus, so `Enter` chooses
+  it and `Esc` closes it, the wake-up row and the request row draw the same
+  focus ring, and all of them register with the new
+  `panels::keyboard_owner`. That record is what keeps the `Enter` that
+  presses a control from also running the prompt's draft, which is why `Tab`,
+  `Shift+Tab`, `Enter` and `Space` stay in egui's input while one of those
+  controls holds the focus. A cut wake-up headline and a cut header value now
+  give their whole text back in the Material tooltip (AUTOFIXPLAN M4.1-M4.4).
 - Fixed: an edit whose `old_string` is indented with a non-ASCII space (an
   NBSP pasted from a web page) no longer panics the match cascade.
   `indent_shift` cut both indentation prefixes at a byte count taken from the

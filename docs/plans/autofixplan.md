@@ -114,8 +114,61 @@ is removed (both cap tests were run red by widening `MAX_PROMPT_BYTES` and
   it lives in `codemason-app-core`, which `codemason-agent` does not depend on,
   so the count is asserted directly).
 
+**M4 is complete** (M4.1-M4.4), verified with tests that each fail when the
+fix is removed:
+
+- M4.1 `material::button::focusable_small_button` is the small button drawn
+  with `Sense::click()` and the Material focus ring, and **Check now** uses
+  it. Focus alone would have made the button share the window-wide `Enter`
+  with the prompt, so the pane records its control in
+  `panels::keyboard_owner` and `prompt::prepare` routes that frame as
+  `Focus::Widget`. Tests:
+  `test_material_focusable_small_button_takes_the_keyboard_and_presses_on_enter`
+  and `test_autofix_panel_check_now_is_reachable_from_the_keyboard` (`Tab`
+  walks over the button, `Shift+Tab` walks back, `Enter` starts the scan).
+  Red with the button back on `Sense::CLICK`.
+- M4.2 `card_menu` builds the card's menu itself, so `Shift+F10` on the
+  focused card opens the same `Remove` item a right-click opens, anchored to
+  the card (a pointer-anchored popup draws not at all with no pointer) and
+  focused so `Enter` chooses it; the pane keeps the keyboard-opened state
+  because the popup otherwise follows the click that opened it. Test:
+  `test_autofix_panel_card_menu_opens_from_the_keyboard` - `Enter` asks,
+  `Esc` cancels, nothing is unbound. Red with the key read as `F11`.
+- M4.3 the card, the session row card's request rows and the transcript's
+  wake-up row register with `keyboard_owner`; the wake-up row senses
+  `Sense::click()` instead of `Sense::CLICK`, both rows that had no ring draw
+  one, and the wake-up row reports `ui.is_enabled()` instead of `true`.
+  `test_autofix_panel_card_opens_from_the_keyboard`,
+  `test_autofix_row_opens_from_the_keyboard`,
+  `test_autofix_row_shows_the_focus_ring_and_reports_its_ui` and
+  `test_sessions_card_request_row_shows_the_focus_ring`; the two keyboard
+  tests hold `/help` in the draft, so the transcript staying empty is what
+  proves the press did not reach the App. Each was run red. One test,
+  `test_autofix_row_reports_the_ui_it_is_drawn_in`, pins the disabled case
+  without discriminating the `ui.is_enabled()` line, because accesskit takes
+  the disabled flag from the response.
+- M4.4 the wake-up row hands a cut headline to
+  `material::feedback::plain_tooltip` when its galley reports itself elided
+  (read before the painter takes the galley by value), and the header strips
+  turn egui's own elided tooltip off in favour of the same helper. Tests:
+  `test_autofix_row_tooltip_gives_a_cut_headline_back` and
+  `test_autofix_panel_header_value_gives_the_whole_number_on_hover`, each
+  counting the text in the accesskit tree once at rest and twice while
+  hovered.
+
+Two findings stand differently from their register entries:
+
+- E-03's card was already activatable by `Enter` through egui's synthesised
+  click; what was missing was the ownership record (without it the same
+  `Enter` also submitted the prompt's draft) and the ring on the two rows
+  that had none.
+- The session row card itself still opens only while the pointer rests on the
+  row (`panels/sessions.rs`), so its request rows cannot be Tabbed to without
+  a pointer even though they are now focusable and ringed. Opening that card
+  from keyboard focus belongs with M5's pane work, not with M4.
+
 The binding fixes that landed before this milestone closed M2.1, M2.3-M2.7 and
-M0.6; the rest of M0 and M2, and M4-M9, are still open.
+M0.6; the rest of M0 and M2, and M5-M9, are still open.
 
 ## Findings register
 
