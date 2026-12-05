@@ -595,46 +595,18 @@ impl App {
         }
     }
 
-    /// Drop a removed team from this process's view: a session view's open
-    /// team, the swarm state that named it, and the pane counts.
-    fn forget_removed_team(&mut self, team_name: &str) {
-        if self
-            .session
-            .active_team
-            .as_ref()
-            .is_some_and(|team| team.name == team_name)
-        {
-            self.session.active_team = None;
-            self.session.team_members.clear();
-            self.session.focused_teammate = None;
-        }
+    /// Drop a removed team from this process's view: every session view's
+    /// state for it (`SessionView::forget_team`, focused and parked) and
+    /// its manager in the Teams pane.
+    ///
+    /// # Arguments
+    ///
+    /// * `team_name` - the team whose folder was removed.
+    pub(crate) fn forget_removed_team(&mut self, team_name: &str) {
+        self.session.forget_team(team_name);
         for view in self.background.iter_mut() {
-            if view
-                .active_team
-                .as_ref()
-                .is_some_and(|team| team.name == team_name)
-            {
-                view.active_team = None;
-                view.team_members.clear();
-                view.focused_teammate = None;
-            }
+            view.forget_team(team_name);
         }
-        if self
-            .session
-            .swarm_state
-            .as_ref()
-            .is_some_and(|s| s.team_name == team_name)
-        {
-            self.session.swarm_state = None;
-        }
-        self.session
-            .team_message_counts
-            .retain(|(team, _), _| team != team_name);
-        // A removed team's tasks are gone with its folder, so the cached counts
-        // are cleared rather than only marked stale, as every other teardown
-        // does (`/team cleanup`, `/swarm`'s own teardown).
-        self.session.team_task_counts.clear();
-        self.session.team_task_counts_dirty = true;
         self.drop_team_from_pane(team_name);
     }
 

@@ -103,6 +103,15 @@
 
 ### Fixed
 
+- Fixed: the reset run when a team is closed or removed is now one
+  `SessionView::forget_team`, replacing six hand-written copies that had
+  drifted. Deleting a team leader from its row left the session's swarm state
+  naming the team, so `/swarm status` reported a swarm that no longer existed
+  and `/swarm` refused to start with "already active"; and `/team delete
+  <name>` left a parked session showing the deleted team. Removal paths now
+  clear every open session's view of the team; `/team close` still clears only
+  the focused one, because the team stays on disk (deep-refactor audit
+  2026-12-05, AC-02).
 - Fixed: four GUI defects (deep-refactor audit 2026-12-05, car F). The
   Template dialog was in neither overlay gate, so it was drawn over the quit
   confirmation and took its `Esc`, and keymap bindings and native-menu items

@@ -813,18 +813,10 @@ fn delete_leader(app: &mut App, session_id: &str, team_name: &str) {
             Ok(dir) => team_dir = Some(dir),
             Err(e) => dir_error = Some(e),
         }
+        // The manager is left to the check below (a same-named team in
+        // another project keeps its own), so only the views are reset here.
         for view in std::iter::once(&mut app.session).chain(app.background.iter_mut()) {
-            if view
-                .active_team
-                .as_ref()
-                .is_some_and(|t| t.name == team_name)
-            {
-                view.active_team = None;
-                view.team_members.clear();
-                view.focused_teammate = None;
-            }
-            view.team_message_counts
-                .retain(|(team, _), _| team != team_name);
+            view.forget_team(team_name);
         }
     }
     // Only this leader's own manager is shut down and dropped: a manager of
