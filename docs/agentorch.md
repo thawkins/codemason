@@ -573,12 +573,13 @@ Notes:
   viewers are all described in §5.1 and §5.3 above.
 - **PERF-078/079** are the guardrail pair. PERF-079 shipped: the benches
   under `crates/codemason-agent/benches/` cover the M1 turn-loop targets
-  (`turn_loop`, `hot_paths`, `m3_hot_paths`, `agent_loop`). PERF-078 was
-  **dropped** rather than deferred. It planned `scripts/check-perf-regression.sh`
-  over checked-in baselines, but criterion medians on the dev hosts are not
-  stable enough to carry a 10% threshold: two back-to-back runs of the same
-  binary differed by 94% median (199% worst case) under sibling build load, and
-  normalising against a fixed-work reference bench still left the reference
-  spread 39%. The only regression script is `scripts/check-bench-regression.sh`,
-  which covers `agent_loop` alone; it runs in `pre-flight.sh` outside `--quick`
-  mode, no CI job gates on it, and that is the intended state.
+  (`turn_loop`, `hot_paths`, `m3_hot_paths`, `agent_loop`). PERF-078 is open:
+  `scripts/check-perf-regression.sh` was never added, and the criterion benches
+  are CI-only — `.github/workflows/ci_benchmarks.yml` (manual dispatch) runs
+  `cargo bench --workspace`, but no CI job gates on a regression and no local
+  script or `pre-flight.sh` step does either. A local same-machine gate was built
+  and then dropped on measurement, which is why none exists: two back-to-back
+  runs of the same binary differed by 94% median (199% worst case) under sibling
+  build load, and normalising against a fixed-work reference bench still left the
+  reference spread 39%, so a threshold on one machine's numbers reports machine
+  load rather than code changes.

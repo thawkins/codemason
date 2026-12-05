@@ -1175,17 +1175,13 @@ User Input
 ## Performance
 
 Criterion benchmarks ship with `codemason-agent`, `codemason-bench`, `codemason-codeindex`,
-`codemason-research`, `codemason-server`, `codemason-storage`, and `codemason-app-core`. See
+`codemason-research`, `codemason-server`, `codemason-storage`, and `codemason-app-core`. They
+run in CI only, in the `CI Benchmarks` workflow
+([`.github/workflows/ci_benchmarks.yml`](.github/workflows/ci_benchmarks.yml), started by hand
+from the Actions tab); no local step runs them. See
 [`docs/userdocs/bench.md`](docs/userdocs/bench.md) for the benchmark runner and
 [`docs/howtos/slashcommands/bench.md`](docs/howtos/slashcommands/bench.md) for the
 `/bench` command family.
-
-```bash
-# Run crate benchmarks
-cargo bench -p codemason-app-core
-cargo bench -p codemason-agent
-cargo bench -p codemason-codeindex
-```
 
 Key optimisations include:
 

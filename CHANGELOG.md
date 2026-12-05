@@ -118,6 +118,27 @@
     stroke proportion) instead of its own arc in the accent colour; a spinner
     smaller than 24 points keeps asking for a frame every 60 ms.
 
+### Removed
+
+- Removed: the local criterion benchmark regression guard.
+  `scripts/check-bench-regression.sh` and its `pre-flight.sh` step are gone, so
+  benchmarking is a CI-only activity, run by the `CI Benchmarks` workflow
+  (`.github/workflows/ci_benchmarks.yml`, started by hand from the Actions tab).
+  The guard had never gated anything: CI did not invoke it, it read
+  `change/change.txt` which criterion 0.8.2 does not write (it writes
+  `change/estimates.json`) so it passed on every run, and it required a saved
+  `target/criterion` baseline that is git-ignored and never checked in - its
+  pre-flight step skipped itself whenever no baseline existed. The criterion
+  harnesses stay in the tree for the CI job, and the benchmark runner
+  (`codemason-bench`, `/bench`) is unchanged. `README.md`,
+  `docs/howtos/slashcommands/bench.md`, `docs/PERFPLAN.md` and
+  `docs/agentorch.md` now state that benches run in CI only instead of telling
+  anyone to run them locally; PERF-078 (a CI perf gate) remains open. The guard
+  was not repairable into a useful local gate either: two back-to-back runs of
+  the same binary moved a tracked bench 94% median (199% worst case) under
+  sibling build load, so a same-machine threshold would have reported other
+  people's compiles as regressions.
+
 ### Fixed
 
 - Fixed: work for a parked session no longer changes the focused view or runs
@@ -178,21 +199,6 @@
   one formatter, a one-second deadline per command with the process killed past
   it, and the `NO_GIT_CONTEXT` switch honoured. The asynchronous collector now
   kills a git process that times out instead of leaving it running (AG3-04).
-- Fixed: `scripts/check-bench-regression.sh` treated the existence of any
-  `target/criterion` directory as a saved baseline, so a tree whose only results
-  came from another bench reported `bench run failed` - exit 1, a hard failure in
-  `pre-flight.sh`, where a missing baseline is exit 2 and is meant to be skipped.
-  It now asks the suite which benchmarks it has
-  (`cargo bench -p codemason-bench --bench agent_loop -- --list`), checks that
-  every one of those ids has a saved baseline (`target/criterion/<id>/main`) and
-  reports the count and the first missing id in the exit-2 message, so an
-  unrelated `main` directory or a suite that was only partly saved cannot turn a
-  skip into a failure; it then compares only those ids, so a stale report left by
-  a removed case or another bench no longer fails a run whose own comparison
-  passed (deep-refactor audit 2026-12-05, IN-01). Note that the guard is still
-  a same-machine comparison: on a host that produced 18% high-severe outliers a
-  back-to-back run moved `history_to_chat_messages/50` by 62%, which is why the
-  normalised gate proposed for PERF-078 was dropped rather than tuned.
 - Fixed: the runtime crash marker (`scripts/log/panics/last-crash.json`) is no
   longer committed; `/scripts/log/` is git-ignored, so a local crash dump cannot
   be mistaken for a repository fixture or shipped in a commit (IN-03).
