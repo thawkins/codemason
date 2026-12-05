@@ -1514,14 +1514,14 @@ impl App {
     /// Apply the Auto-fix panel read a worker has finished, and start the next
     /// one.
     ///
-    /// Nothing here reads the database. The bindings, the watcher heartbeat and
-    /// the attempt counts are queries on the connection the watcher and every
-    /// other window write through, so a contended write parks the reader for as
-    /// long as the storage busy timeout (30 s): running them on the draw thread
-    /// is a frozen window. A worker thread reads them
-    /// ([`crate::autofix_panel::read_panel`]) and leaves the result in
-    /// [`App::autofix_panel_read`]; this pass moves a finished read into
-    /// [`App::autofix_panel`] and starts the next one once every
+    /// Nothing here reads the database. The bindings, each request's wake-ups,
+    /// the watcher heartbeat and the attempt counts are queries on the
+    /// connection the watcher and every other window write through, so a
+    /// contended write parks the reader for as long as the storage busy timeout
+    /// (30 s): running them on the draw thread is a frozen window. A worker
+    /// thread reads them ([`crate::autofix_panel::read_panel`]) and leaves the
+    /// result in [`App::autofix_panel_read`]; this pass moves a finished read
+    /// into [`App::autofix_panel`] and starts the next one once every
     /// [`AUTOFIX_PANEL_REFRESH`]. Called from the housekeeping pass, one read at
     /// a time.
     ///

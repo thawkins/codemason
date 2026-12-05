@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""count_functions.py - count named function *definitions* in a source tree.
+"""count_definitions.py - count named function *definitions* in a source tree.
 
 The primary target is Rust, where the counting is done over a masked copy of the
 source (comments, string literals and char literals blanked out) so that ``fn``
@@ -9,12 +9,12 @@ mode for other languages are also supported.
 
 Quick start::
 
-    scripts/count_functions.py crates/codemason-config/src
-    scripts/count_functions.py crates/codemason-gui/src --json
-    scripts/count_functions.py src --lang rust --tests exclude --list
-    scripts/count_functions.py . --lang generic --ext .go --ext .ts
+    scripts/count_definitions.py crates/codemason-config/src
+    scripts/count_definitions.py crates/codemason-gui/src --json
+    scripts/count_definitions.py src --lang rust --tests exclude --list
+    scripts/count_definitions.py . --lang generic --ext .go --ext .ts
 
-See ``scripts/count_functions.py --help`` for every option and
+See ``scripts/count_definitions.py --help`` for every option and
 ``docs/howtos/count-functions.md`` for the counting rules, the categories and
 the known limits of each mode.
 
@@ -837,7 +837,7 @@ def run_self_test() -> int:
         for line in failures:
             print(f"FAIL: {line}", file=sys.stderr)
         return 1
-    print("count_functions.py self-test: OK (rust + python fixtures)")
+    print("count_definitions.py self-test: OK (rust + python fixtures)")
     return 0
 
 
@@ -847,17 +847,17 @@ def run_self_test() -> int:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="count_functions.py",
+        prog="count_definitions.py",
         description=(
             "Count named function definitions in a source tree. Rust and Python "
             "are counted accurately; other languages use an approximate regex mode."
         ),
         epilog=(
             "Examples:\n"
-            "  scripts/count_functions.py crates/codemason-config/src\n"
-            "  scripts/count_functions.py crates/codemason-gui/src --json\n"
-            "  scripts/count_functions.py src --lang rust --tests exclude --list\n"
-            "  scripts/count_functions.py . --lang generic --ext .go\n"
+            "  scripts/count_definitions.py crates/codemason-config/src\n"
+            "  scripts/count_definitions.py crates/codemason-gui/src --json\n"
+            "  scripts/count_definitions.py src --lang rust --tests exclude --list\n"
+            "  scripts/count_definitions.py . --lang generic --ext .go\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

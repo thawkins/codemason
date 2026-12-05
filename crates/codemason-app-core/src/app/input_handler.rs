@@ -1057,13 +1057,15 @@ impl App {
             //
             // Before any frame has drawn the pane there is no such measurement,
             // and an estimate is all there is: `text_lines` gives each request
-            // two rows (its link and its supporting line) under its section
-            // heading, below the header strips, and has one line for each of
-            // those plus the attempt counts, so it is never shorter than the
-            // drawn content.
+            // two rows (its link and its supporting line) plus its wake-up lines
+            // under its section heading, below the header strips, and has one
+            // line for each of those plus the attempt counts, so it is never
+            // shorter than the drawn content.
             let last = self.autofix_scroll_max.unwrap_or_else(|| {
-                u16::try_from(self.autofix_panel.text_lines().len() + AUTOFIX_CHROME_ROWS)
-                    .unwrap_or(u16::MAX)
+                u16::try_from(
+                    self.autofix_panel.text_lines(chrono::Utc::now()).len() + AUTOFIX_CHROME_ROWS,
+                )
+                .unwrap_or(u16::MAX)
             });
             self.autofix_scroll_offset = self
                 .autofix_scroll_offset

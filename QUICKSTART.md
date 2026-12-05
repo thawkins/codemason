@@ -1523,6 +1523,8 @@ restored` for a binding whose session is archived. Only `help` takes an
 argument: `/autofix unbind now` is an error, not a bare unbind.
 
 In the GUI, the Auto-fix panel (`Alt+X`) lists every request Auto-fix watches,
+each card followed by that request's wake-ups with the reason each one fired
+(`5m - auto-fix: CI failed (attempt 1/3)`, newest first, or `No wake-ups yet`),
 and a right-click on a request's card offers **Remove**, which does the same as
 `/autofix unbind` for that request after asking first. The request itself is
 left open: nothing is merged, closed or pushed. The pane works without a

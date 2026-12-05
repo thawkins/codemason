@@ -1,9 +1,11 @@
 //! The Auto-fix panel's view: every pull/merge request Auto-fix watches,
-//! with its status, and the state of the watcher itself.
+//! with its status, the wake-ups it has had and the state of the watcher
+//! itself.
 //!
 //! The rows come from the session bindings in storage
-//! ([`Storage::autofix_bindings`]), the watcher state from the heartbeat the
-//! running watcher stores after every poll
+//! ([`Storage::autofix_bindings`]), the wake-ups and their reasons from the
+//! events Auto-fix recorded ([`Storage::autofix_wakeups`]), the watcher state
+//! from the heartbeat the running watcher stores after every poll
 //! ([`codemason_agent::autofix::WatcherHeartbeat`]) and the attempt counts
 //! from [`Storage::autofix_attempts`]; `App::refresh_autofix_panel` reads
 //! them and stores the result of [`autofix_view`] on the `App`, so a frame
@@ -15,17 +17,36 @@
 //! paused one is listed (it is watched, and waiting on the user).
 //!
 //! Dependencies: `codemason-agent` for the heartbeat and the forge noun, and
-//! `codemason-storage` for the binding type.
+//! `codemason-storage` for the binding and wake-up types.
 
 use chrono::{DateTime, Utc};
 use codemason_agent::autofix::{TriggerKind, WatcherHeartbeat, request_label};
 use codemason_agent::project::RemoteKind;
-use codemason_storage::{AutofixBinding, Storage};
+use codemason_storage::{AutofixBinding, AutofixWakeup, Storage};
+
+use crate::sessions_sidebar_state::relative_age;
 
 /// How Auto-fix treats a bound request, re-exported from
 /// [`codemason_agent::autofix`] so the pane and the rest of the app print the
 /// same word.
 pub use codemason_agent::autofix::AutofixMode;
+
+/// How many of a request's most recent wake-ups a row carries, so a long
+/// history cannot grow a card without bound. A row whose request has more says
+/// so on a last line ([`AutofixRow::wakeup_lines`]).
+pub const WAKEUP_LIMIT: usize = 5;
+
+/// The line a row ends with when its request has had more wake-ups than
+/// [`WAKEUP_LIMIT`].
+pub const MORE_WAKEUPS: &str = "and earlier wake-ups";
+
+/// The caption above a request's wake-up lines, drawn by the pane and repeated
+/// by [`AutofixPanelView::text_lines`] so the two cannot count different rows.
+pub const WAKEUPS_LABEL: &str = "Wake-ups";
+
+/// The line under a request that has had no wake-up yet, drawn by the pane and
+/// repeated by [`AutofixPanelView::text_lines`].
+pub const NO_WAKEUPS: &str = "No wake-ups yet";
 
 /// The section a request whose session has no project is listed under.
 pub const NO_PROJECT_LABEL: &str = "No project";
@@ -180,6 +201,11 @@ pub struct AutofixRow {
     pub automerge: bool,
     /// Wake-ups per kind at the commit last seen, [`TriggerKind::all`] order.
     pub attempts: [(TriggerKind, u32); 3],
+    /// The request's most recent wake-ups, newest first, at most
+    /// [`WAKEUP_LIMIT`] of them.
+    pub wakeups: Vec<AutofixWakeup>,
+    /// Whether the request has had more wake-ups than `wakeups` lists.
+    pub more_wakeups: bool,
 }
 
 impl AutofixRow {
@@ -285,6 +311,89 @@ impl AutofixRow {
             .map(|(kind, count)| format!("{} {count}", kind.as_str()))
             .collect::<Vec<_>>()
             .join("  ")
+    }
+
+    /// The request's wake-ups as the lines under its card: how long ago each
+    /// one fired and why.
+    ///
+    /// Each line is the stored reason with the request label cut from its
+    /// front, because the card's own status line names the request and the pane
+    /// is narrow. A row recorded before the reason was stored shows what its
+    /// kind means instead ([`kind_reason`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `now` - the instant the ages are measured at.
+    ///
+    /// # Returns
+    ///
+    /// One line per wake-up, newest first, e.g.
+    /// `["5m - auto-fix: CI failed (attempt 1/3)"]`, ending with
+    /// [`MORE_WAKEUPS`] when the request has had more than [`WAKEUP_LIMIT`];
+    /// empty when it has had none.
+    #[must_use]
+    pub fn wakeup_lines(&self, now: DateTime<Utc>) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .wakeups
+            .iter()
+            .map(|wakeup| {
+                let age = relative_age(&wakeup.fired_at, now);
+                let age = if age.is_empty() {
+                    wakeup.fired_at.clone()
+                } else {
+                    age
+                };
+                format!("{age} - {}", self.reason_of(wakeup))
+            })
+            .collect();
+        if self.more_wakeups {
+            lines.push(MORE_WAKEUPS.to_string());
+        }
+        lines
+    }
+
+    /// Why `wakeup` fired, without the request label its stored summary
+    /// repeats and without the space that follows the label.
+    ///
+    /// # Arguments
+    ///
+    /// * `wakeup` - the wake-up to explain.
+    ///
+    /// # Returns
+    ///
+    /// e.g. `auto-fix: CI failed (attempt 1/3)`; [`kind_reason`] when the row
+    /// carries no reason.
+    fn reason_of(&self, wakeup: &AutofixWakeup) -> String {
+        let stored = wakeup.reason.trim();
+        if stored.is_empty() {
+            return kind_reason(&wakeup.kind).to_string();
+        }
+        match stored.strip_prefix(self.label.as_str()) {
+            Some(rest) => rest.trim_start().to_string(),
+            None => stored.to_string(),
+        }
+    }
+}
+
+/// What a wake-up of `kind` is about, for a row that carries no stored reason.
+///
+/// A database written before the reason was stored holds `ci`, `conflict` and
+/// `review` rows with an empty reason, and "5m - " alone says nothing.
+///
+/// # Arguments
+///
+/// * `kind` - the stored trigger kind.
+///
+/// # Returns
+///
+/// e.g. `CI failed`; the kind itself when it is one this build does not know.
+#[must_use]
+pub fn kind_reason(kind: &str) -> &str {
+    match kind {
+        "ci" => "CI failed",
+        "conflict" => "merge conflict",
+        "review" => "new review comments",
+        other => other,
     }
 }
 
@@ -427,11 +536,19 @@ impl AutofixPanelView {
     /// watched" would be a claim about the requests, and a failed read is not
     /// the same fact as no request being watched.
     ///
+    /// # Arguments
+    ///
+    /// * `now` - the instant the wake-up ages are measured at.
+    ///
     /// # Returns
     ///
-    /// The header lines, then one line per section heading and per row.
+    /// The header lines, then one line per section heading and per row: the
+    /// row's status line, its supporting line, its attempt counts when it has
+    /// any, and its wake-ups under [`WAKEUPS_LABEL`] - or [`NO_WAKEUPS`] when it
+    /// has had none. Those are the rows the pane draws, so this length is what
+    /// bounds its scroll offset.
     #[must_use]
-    pub fn text_lines(&self) -> Vec<String> {
+    pub fn text_lines(&self, now: DateTime<Utc>) -> Vec<String> {
         let mut lines = vec![self.watcher.summary()];
         match &self.read_error {
             Some(error) => lines.push(format!("{}: {error}", READ_ERROR_TEXT)),
@@ -453,6 +570,13 @@ impl AutofixPanelView {
                 let attempts = row.attempts_text();
                 if !attempts.is_empty() {
                     lines.push(attempts);
+                }
+                lines.push(WAKEUPS_LABEL.to_string());
+                let wakeups = row.wakeup_lines(now);
+                if wakeups.is_empty() {
+                    lines.push(NO_WAKEUPS.to_string());
+                } else {
+                    lines.extend(wakeups);
                 }
             }
         }
@@ -523,6 +647,9 @@ pub struct AutofixSection<'a> {
 /// * `now` - the time the view is built.
 /// * `attempts` - reads one request's wake-up count for a kind: called with
 ///   the binding and the kind (`ci`, `conflict` or `review`).
+/// * `wakeups` - reads one request's wake-ups, newest first; the builder keeps
+///   the newest [`WAKEUP_LIMIT`] and reports whether there were more, so a
+///   reader may hand over [`WAKEUP_LIMIT`] + 1 entries to answer that.
 ///
 /// # Returns
 ///
@@ -533,6 +660,7 @@ pub fn autofix_view(
     beat: Option<&WatcherHeartbeat>,
     now: DateTime<Utc>,
     attempts: impl Fn(&AutofixBinding, &str) -> u32,
+    wakeups: impl Fn(&AutofixBinding) -> Vec<AutofixWakeup>,
 ) -> AutofixPanelView {
     let mut rows: Vec<AutofixRow> = Vec::new();
     for binding in bindings {
@@ -541,6 +669,9 @@ pub fn autofix_view(
             continue;
         }
         let counts = TriggerKind::all().map(|kind| (kind, attempts(&binding, kind.as_str())));
+        let mut recent = wakeups(&binding);
+        let more_wakeups = recent.len() > WAKEUP_LIMIT;
+        recent.truncate(WAKEUP_LIMIT);
         rows.push(AutofixRow {
             session_id: binding.request.session_id.clone(),
             session_title: binding.session_title.clone(),
@@ -561,6 +692,8 @@ pub fn autofix_view(
             last_trigger: binding.state.last_trigger.clone(),
             automerge: binding.state.automerge,
             attempts: counts,
+            wakeups: recent,
+            more_wakeups,
         });
     }
     rows.sort_by(|a, b| {
@@ -655,6 +788,19 @@ pub fn read_panel(storage: &Storage, watcher: AutofixWatcherView) -> PanelRead {
                 .unwrap_or_else(|e| {
                     tracing::warn!(error = %e, kind, "autofix panel: attempts unreadable");
                     0
+                })
+        },
+        // One more than the panel lists, so the row can say that earlier
+        // wake-ups exist instead of ending silently at the cap. The whole
+        // request is handed over, not just its session id: the bindings were
+        // read above, and a rebind since then would otherwise list the
+        // replacement request's wake-ups under the card drawn for the old one.
+        |binding| {
+            storage
+                .autofix_wakeups(&binding.request, WAKEUP_LIMIT + 1)
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "autofix panel: wake-ups unreadable");
+                    Vec::new()
                 })
         },
     );

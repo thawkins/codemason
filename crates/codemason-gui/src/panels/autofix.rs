@@ -34,6 +34,11 @@
 //!   one, and a right-click anywhere on the card opens its menu ([`REMOVE`]),
 //!   which stops Auto-fix watching the request behind a confirmation
 //!   (`App::open_autofix_remove`);
+//! - under each card, the request's wake-ups ([`WAKEUPS_LABEL`]): one dense
+//!   row per wake-up saying how long ago it fired and why
+//!   (`AutofixRow::wakeup_lines`), newest first, or [`NO_WAKEUPS`] when the
+//!   request has had none, so a card never leaves the reader guessing whether
+//!   it was ever woken;
 //! - the watcher's poll problems, when its last poll had any, under a count
 //!   line that names them once instead of repeating a prefix on every row;
 //! - what the pane could not read, when the bindings read failed: the rows of
@@ -53,8 +58,13 @@ use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{
     AutofixMode, AutofixRow, AutofixSection, AutofixWatcherView, READ_ERROR_TEXT,
 };
+// The wake-up copy belongs to the view that also renders it as plain text
+// (`AutofixPanelView::text_lines`), because that text is what bounds this
+// pane's scroll offset; taking it from there keeps the two in step.
+pub use codemason_app_core::autofix_panel::{NO_WAKEUPS, WAKEUPS_LABEL};
 use egui::{
-    Align, Color32, CursorIcon, FontId, Layout, Rect, Response, Role, Sense, Vec2, WidgetInfo,
+    Align, Color32, CursorIcon, FontId, Layout, Rect, Response, RichText, Role, Sense, Vec2,
+    WidgetInfo,
 };
 
 use super::rows::label_panel;
@@ -63,7 +73,7 @@ use crate::material::button::focusable_small_button;
 use crate::material::card::{self, CardKind, paint_card};
 use crate::material::chip::{self, ChipKind};
 use crate::material::feedback::plain_tooltip;
-use crate::material::list::{Disclosure, dense_item};
+use crate::material::list::{DENSE_HEIGHT, Disclosure, dense_item};
 use crate::material::menu::menu_item;
 use crate::material::strip;
 use crate::material::{elided_galley, label_font, paint_focus_ring, paint_state_layer};
@@ -568,6 +578,24 @@ impl CardGeometry {
         height
     }
 
+    /// How tall `request`'s wake-up rows are: the [`WAKEUPS_LABEL`] line and one
+    /// [`DENSE_HEIGHT`] row per wake-up, or the one [`NO_WAKEUPS`] row.
+    ///
+    /// [`wakeups`] draws exactly this, and [`PaneLayout`] places the rows with
+    /// it, so the layout's arithmetic and the drawn rows are one rule.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the row whose wake-ups are measured.
+    ///
+    /// # Returns
+    ///
+    /// The rows' height in points.
+    fn wakeups_height(&self, request: &AutofixRow) -> f32 {
+        let rows = (request.wakeups.len() + usize::from(request.more_wakeups)).max(1);
+        (rows as f32).mul_add(DENSE_HEIGHT, self.support)
+    }
+
     /// The height of the tallest card: the one with every line it can have.
     ///
     /// A card omits the title or facts line it has nothing for; this is the
@@ -1044,6 +1072,8 @@ enum Slot<'a> {
     },
     /// One request's card.
     Card(&'a AutofixRow),
+    /// The wake-ups recorded for one request, under its card.
+    Wakeups(&'a AutofixRow),
 }
 
 /// One entry of the body and where it sits in the scroll.
@@ -1119,6 +1149,18 @@ impl<'a> PaneLayout<'a> {
                 let height = geometry.height(request);
                 items.push(Laid {
                     slot: Slot::Card(request),
+                    index: items.len(),
+                    top,
+                    height,
+                });
+                top += height;
+                // The request's wake-ups are an entry of their own, one
+                // [`space::XS`] under its card, so the frame draws only the
+                // rows on screen exactly as it does the cards.
+                top += space::XS;
+                let height = geometry.wakeups_height(request);
+                items.push(Laid {
+                    slot: Slot::Wakeups(request),
                     index: items.len(),
                     top,
                     height,
@@ -1237,6 +1279,63 @@ fn empty_state(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     }
 }
 
+/// Draw the wake-ups recorded for `request` under its card: [`WAKEUPS_LABEL`],
+/// then one dense row per wake-up (`5m - auto-fix: CI failed (attempt 1/3)`),
+/// newest first, or [`NO_WAKEUPS`] when the request has had none.
+///
+/// The rows are drawn outside the card rather than painted inside it, so each
+/// wake-up is a row of its own that assistive technology reads separately and
+/// announces whole (a painted line could only be cut at the card's edge). The
+/// card stays the one link to the request, and the rows are indented by the
+/// card's own inset so they line up under its text.
+///
+/// # Arguments
+///
+/// * `ui` - the entry [`PaneLayout`] placed for these rows.
+/// * `request` - the request whose card was just drawn.
+/// * `now` - the instant the wake-ups' ages are measured at.
+/// * `geometry` - the card geometry the frame draws with, for its inset and the
+///   label's type size.
+/// * `palette` - the colours to draw with.
+fn wakeups(
+    ui: &mut egui::Ui,
+    request: &AutofixRow,
+    now: chrono::DateTime<chrono::Utc>,
+    geometry: &CardGeometry,
+    palette: &Palette,
+) {
+    let lines = request.wakeup_lines(now);
+    ui.label(
+        RichText::new(WAKEUPS_LABEL)
+            .size(geometry.support_font.size)
+            .strong()
+            .color(rgb(palette.m3.on_surface_variant)),
+    );
+    if lines.is_empty() {
+        dense_item(
+            ui,
+            palette,
+            geometry.inset,
+            Disclosure::None,
+            None,
+            NO_WAKEUPS,
+            &[],
+        );
+        return;
+    }
+    for line in &lines {
+        dense_item(
+            ui,
+            palette,
+            geometry.inset,
+            Disclosure::None,
+            None,
+            line,
+            &[],
+        );
+    }
+}
+
 /// Draw the Auto-fix panel into `ui`.
 ///
 /// The watcher's header and the pane's one action are pinned above the body;
@@ -1297,6 +1396,9 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
             // with the other requests of the same checkout.
             let sections = app.autofix_panel.sections();
             let layout = PaneLayout::new(ui, &geometry, &sections);
+            // One clock for the frame, so two requests woken at the same
+            // instant never disagree about how long ago that was.
+            let now = chrono::Utc::now();
             let output = area.show_viewport(ui, |ui, viewport| {
                 ui.set_height(layout.total());
                 for item in layout.visible(&viewport) {
@@ -1323,6 +1425,9 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                             if let Some(session_id) = outcome.remove {
                                 to_remove = Some(session_id);
                             }
+                        }
+                        Slot::Wakeups(request) => {
+                            wakeups(ui, request, now, &geometry, palette);
                         }
                     }
                 }

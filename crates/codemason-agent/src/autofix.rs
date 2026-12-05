@@ -142,7 +142,11 @@ const OMITTED_MARKER_RESERVE: usize = 64;
 
 /// Stored spelling of the informational "nothing is outstanding" notice. It is
 /// not a [`TriggerKind`]: it carries no prompt and wakes nothing.
-pub const READY_KIND: &str = "ready";
+///
+/// The spelling itself lives in the table's owner
+/// ([`codemason_storage::NOTICE_KIND`]), so a reader of `autofix_events` cannot
+/// disagree with the writer about it.
+pub const READY_KIND: &str = codemason_storage::NOTICE_KIND;
 /// Stored spelling of the lifecycle notice that a request merged or closed and
 /// Auto-fix stopped watching it. One row per head commit, so two processes
 /// publish it once.

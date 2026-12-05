@@ -584,7 +584,7 @@ impl App {
         };
         match std::fs::remove_dir_all(&entry.path) {
             Ok(()) => {
-                self.forget_removed_team(&entry.label);
+                self.forget_removed_team(&entry.label, Some(&entry.path));
                 self.event_bus.publish(Event::TeamCleanedUp {
                     session_id: lead_session_id,
                     team_name: entry.label.clone(),
@@ -595,47 +595,40 @@ impl App {
         }
     }
 
-    /// Drop a removed team from this process's view: a session view's open
-    /// team, the swarm state that named it, and the pane counts.
-    fn forget_removed_team(&mut self, team_name: &str) {
-        if self
-            .session
-            .active_team
-            .as_ref()
-            .is_some_and(|team| team.name == team_name)
-        {
-            self.session.active_team = None;
-            self.session.team_members.clear();
-            self.session.focused_teammate = None;
-        }
-        for view in self.background.iter_mut() {
-            if view
-                .active_team
-                .as_ref()
-                .is_some_and(|team| team.name == team_name)
-            {
-                view.active_team = None;
-                view.team_members.clear();
-                view.focused_teammate = None;
+    /// Drop a removed team from this process's view: the state every session
+    /// view holds for it (`SessionView::forget_team`) and its manager in the
+    /// Teams pane.
+    ///
+    /// # Arguments
+    ///
+    /// * `team_name` - the team whose folder was removed.
+    /// * `team_dir` - that folder, when there was one: only views whose own
+    ///   project resolves the name to it are reset, so a parked session with
+    ///   a same-named team in another project keeps it. `None` (a team that
+    ///   only lived in memory) resets the focused view alone.
+    pub(crate) fn forget_removed_team(&mut self, team_name: &str, team_dir: Option<&Path>) {
+        self.forget_team_in_views(team_name, team_dir);
+        self.drop_team_from_pane(team_name);
+    }
+
+    /// The view half of [`App::forget_removed_team`], without the pane's
+    /// manager, for a caller that decides about the manager itself.
+    pub(crate) fn forget_team_in_views(&mut self, team_name: &str, team_dir: Option<&Path>) {
+        let Some(team_dir) = team_dir else {
+            self.session.forget_team(team_name);
+            return;
+        };
+        let fallback = self.cwd_path.clone();
+        for view in std::iter::once(&mut self.session).chain(self.background.iter_mut()) {
+            let directory = if view.directory.as_os_str().is_empty() {
+                fallback.as_path()
+            } else {
+                view.directory.as_path()
+            };
+            if resolves_to(directory, team_name, team_dir) {
+                view.forget_team(team_name);
             }
         }
-        if self
-            .session
-            .swarm_state
-            .as_ref()
-            .is_some_and(|s| s.team_name == team_name)
-        {
-            self.session.swarm_state = None;
-        }
-        self.session
-            .team_message_counts
-            .retain(|(team, _), _| team != team_name);
-        // A removed team's tasks are gone with its folder, so the cached counts
-        // are cleared rather than only marked stale, as every other teardown
-        // does (`/team cleanup`, `/swarm`'s own teardown).
-        self.session.team_task_counts.clear();
-        self.session.team_task_counts_dirty = true;
-        self.drop_team_from_pane(team_name);
     }
 
     /// Report a cleanup pass in the transcript and the status line.
@@ -652,4 +645,26 @@ impl App {
             report.skipped.len()
         );
     }
+}
+
+/// Whether a session working in `directory` would find team `team_name` in
+/// `team_dir`: its own project's teams root holds it, or `team_dir` is the
+/// global one and the project has no team of that name to shadow it (the
+/// lookup order of `codemason_agent::team::find_team_dir`). Compared by the
+/// canonical teams root, which still exists after the team folder is gone.
+fn resolves_to(directory: &Path, team_name: &str, team_dir: &Path) -> bool {
+    let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let Some(root) = team_dir.parent().map(canonical) else {
+        return false;
+    };
+    if let Some(project) = codemason_agent::team::find_project_teams_dir(directory) {
+        let project = canonical(&project);
+        if project == root {
+            return true;
+        }
+        if project.join(team_name).is_dir() {
+            return false;
+        }
+    }
+    codemason_agent::team::global_teams_dir().is_some_and(|global| canonical(&global) == root)
 }

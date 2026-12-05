@@ -60,7 +60,10 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// `tests/test_automerge_column_migration.rs`, and
 /// `test_schema_version_fast_path_repairs_a_column_its_version_lacks` holds the
 /// fast path itself to the rule for a column of its own.
-pub const SCHEMA_VERSION: u32 = 16;
+///
+/// Version 17 adds `autofix_events.reason`, the summary each wake-up was
+/// recorded with.
+pub const SCHEMA_VERSION: u32 = 17;
 
 // PERF-071: static SQL bodies hoisted to `const &str` so the session read
 // paths build no `String` and the prepared-statement cache sees a stable
@@ -1143,9 +1146,24 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
              kind TEXT NOT NULL,
              item_id TEXT NOT NULL,
              fired_at TEXT NOT NULL,
+             reason TEXT NOT NULL DEFAULT '',
              PRIMARY KEY (session_id, head_sha, kind, item_id)
          );",
     )?;
+    // Why each wake-up happened, as the watcher summarised it when it fired
+    // (e.g. `PR #12 auto-fix: CI failed (attempt 1/3)`), so the Auto-fix panel
+    // can list a request's wake-ups with their reasons. Empty on the rows an
+    // upgraded database already held.
+    let has_reason: bool = tx
+        .prepare_cached(
+            "SELECT COUNT(*) FROM pragma_table_info('autofix_events') WHERE name='reason'",
+        )?
+        .query_row([], |r| r.get::<_, i64>(0))
+        .unwrap_or(0)
+        > 0;
+    if !has_reason {
+        tx.execute_batch("ALTER TABLE autofix_events ADD COLUMN reason TEXT NOT NULL DEFAULT '';")?;
+    }
     // Which claim wrote a row, when it was a claim that must be withdrawn
     // again if the attempt never reached the forge (see
     // `Storage::claim_autofix_merge`). NULL for every other row: a wake-up or a
@@ -3405,6 +3423,75 @@ impl Storage {
         attempts_since_resume(&conn, session_id, head_sha, kind)
     }
 
+    /// The wake-ups Auto-fix recorded for `request`'s session, newest first,
+    /// with the reason each one fired.
+    ///
+    /// One entry per wake-up: the items a single wake-up covered are written
+    /// with the same `fired_at` and the same reason, so they are one wake-up
+    /// rather than one per item. A row of [`NOTICE_KIND`] is the informational
+    /// ready/merge notice, not a wake-up, and is left out.
+    ///
+    /// The history is read for a *request*, not for a session alone: the
+    /// binding is compared inside the same statement, so a caller that read the
+    /// bindings in an earlier query - the Auto-fix panel does - gets an empty
+    /// list rather than the replacement request's wake-ups when the session was
+    /// rebound to another request in between. Separating the two reads would
+    /// leave that window open even though the rebind drops the old events.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the bound request to read the wake-ups of.
+    /// * `limit` - the most wake-ups to return.
+    ///
+    /// # Returns
+    ///
+    /// At most `limit` wake-ups, newest first; empty when none was recorded, or
+    /// when the session is no longer bound to `request`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn autofix_wakeups(
+        &self,
+        request: &SessionRequest,
+        limit: usize,
+    ) -> Result<Vec<AutofixWakeup>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT e.head_sha, e.kind, e.fired_at, MAX(e.reason) FROM autofix_events e \
+             WHERE e.session_id = ?1 AND e.kind <> ?2 \
+               AND EXISTS (SELECT 1 FROM session_requests r \
+                           WHERE r.session_id = ?1 AND r.forge = ?3 AND r.host = ?4 \
+                             AND r.repo = ?5 AND r.number = ?6) \
+             GROUP BY e.head_sha, e.kind, e.fired_at \
+             ORDER BY e.fired_at DESC LIMIT ?7",
+        )?;
+        let rows = stmt.query_map(
+            params![
+                request.session_id,
+                NOTICE_KIND,
+                request.forge,
+                request.host,
+                request.repo,
+                i64::try_from(request.number).unwrap_or(i64::MAX),
+                i64::try_from(limit).unwrap_or(i64::MAX)
+            ],
+            |r| {
+                Ok(AutofixWakeup {
+                    head_sha: r.get(0)?,
+                    kind: r.get(1)?,
+                    fired_at: r.get(2)?,
+                    reason: r.get(3)?,
+                })
+            },
+        )?;
+        let mut wakeups = Vec::new();
+        for row in rows {
+            wakeups.push(row?);
+        }
+        Ok(wakeups)
+    }
+
     /// Records one wake-up of `kind` at `head_sha` covering `items` for
     /// `binding`'s session, and remembers `summary` as its last trigger.
     /// Nothing is recorded unless the session is still bound to that same
@@ -3459,20 +3546,36 @@ impl Storage {
             let inserted = match scope {
                 DedupScope::HeadCommit => tx.execute(
                     "INSERT OR IGNORE INTO autofix_events \
-                     (session_id, head_sha, kind, item_id, fired_at, binding_scoped) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![session_id, head_sha, kind, item, fired_at, binding_scoped],
+                     (session_id, head_sha, kind, item_id, fired_at, binding_scoped, reason) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        session_id,
+                        head_sha,
+                        kind,
+                        item,
+                        fired_at,
+                        binding_scoped,
+                        summary
+                    ],
                 )?,
                 // The `NOT EXISTS` is what makes `Ever` atomic: it sees this
                 // transaction's own inserts, so neither a second item in
                 // `items` nor a second process can record the same id twice.
                 DedupScope::Ever => tx.execute(
                     "INSERT INTO autofix_events \
-                     (session_id, head_sha, kind, item_id, fired_at, binding_scoped) \
-                     SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS ( \
+                     (session_id, head_sha, kind, item_id, fired_at, binding_scoped, reason) \
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE NOT EXISTS ( \
                          SELECT 1 FROM autofix_events \
                          WHERE session_id = ?1 AND kind = ?3 AND item_id = ?4)",
-                    params![session_id, head_sha, kind, item, fired_at, binding_scoped],
+                    params![
+                        session_id,
+                        head_sha,
+                        kind,
+                        item,
+                        fired_at,
+                        binding_scoped,
+                        summary
+                    ],
                 )?,
             };
             if inserted > 0 {
@@ -3551,9 +3654,16 @@ impl Storage {
         }
         let inserted = tx.execute(
             "INSERT OR IGNORE INTO autofix_events \
-             (session_id, head_sha, kind, item_id, fired_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![session_id, head_sha, kind, item, Utc::now().to_rfc3339()],
+             (session_id, head_sha, kind, item_id, fired_at, reason) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                session_id,
+                head_sha,
+                kind,
+                item,
+                Utc::now().to_rfc3339(),
+                summary
+            ],
         )?;
         if inserted == 0 {
             return Ok(false);
@@ -3682,15 +3792,16 @@ impl Storage {
         let token = uuid::Uuid::new_v4().to_string();
         let inserted = tx.execute(
             "INSERT OR IGNORE INTO autofix_events \
-             (session_id, head_sha, kind, item_id, fired_at, claim_token) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+             (session_id, head_sha, kind, item_id, fired_at, claim_token, reason) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 session_id,
                 head_sha,
                 kind,
                 item,
                 Utc::now().to_rfc3339(),
-                token
+                token,
+                summary
             ],
         )?;
         if inserted == 0 {
@@ -8361,6 +8472,29 @@ impl RequestProblem {
         }
         labels
     }
+}
+
+/// The kind the informational "nothing is outstanding" notice and the
+/// Auto-merge claim are recorded under (spec SESSIONMENU, Auto-merge).
+///
+/// They are not wake-ups - the notice wakes nothing and carries no prompt - so
+/// [`Storage::autofix_wakeups`] leaves them out. The watcher spells this kind
+/// `codemason_agent::autofix::READY_KIND`, which is this constant: the table owns
+/// the persisted spelling, so the two cannot drift apart.
+pub const NOTICE_KIND: &str = "ready";
+
+/// One wake-up Auto-fix recorded for a bound request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutofixWakeup {
+    /// The commit the wake-up was for.
+    pub head_sha: String,
+    /// The trigger kind: `ci`, `conflict` or `review`.
+    pub kind: String,
+    /// RFC 3339 time it fired.
+    pub fired_at: String,
+    /// The summary stored with it: why the session was woken. Empty on a row
+    /// written before the column existed.
+    pub reason: String,
 }
 
 /// One binding as the `autofix_status` tool reports it.

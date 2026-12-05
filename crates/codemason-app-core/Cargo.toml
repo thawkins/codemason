@@ -39,7 +39,7 @@ image = { workspace = true }
 # raster images only. 0.45.1 matches egui_extras' resvg (newer versions would
 # duplicate tiny-skia); `text` and `system-fonts` draw an SVG's labels and
 # `raster-images` its embedded PNG/JPEG/GIF/WebP images.
-resvg = { version = "0.45.1", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+resvg = { workspace = true, features = ["text", "system-fonts", "raster-images"] }
 lru = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true }
@@ -54,18 +54,18 @@ pulldown-cmark = "0.13"
 similar = { workspace = true }
 # Code-block syntax highlighting (`syntax_highlight`): the grammars
 # `codemason-codeindex` already builds, plus Bash and JSON.
-tree-sitter = "0.27"
-tree-sitter-highlight = "0.27"
-tree-sitter-bash = "0.25"
-tree-sitter-c = "0.24"
-tree-sitter-cpp = "0.23"
-tree-sitter-go = "0.25"
-tree-sitter-java = "0.23"
-tree-sitter-javascript = "0.25"
-tree-sitter-json = "0.24"
-tree-sitter-python = "0.25"
-tree-sitter-rust = "0.24"
-tree-sitter-typescript = "0.23"
+tree-sitter = { workspace = true }
+tree-sitter-highlight = { workspace = true }
+tree-sitter-bash = { workspace = true }
+tree-sitter-c = { workspace = true }
+tree-sitter-cpp = { workspace = true }
+tree-sitter-go = { workspace = true }
+tree-sitter-java = { workspace = true }
+tree-sitter-javascript = { workspace = true }
+tree-sitter-json = { workspace = true }
+tree-sitter-python = { workspace = true }
+tree-sitter-rust = { workspace = true }
+tree-sitter-typescript = { workspace = true }
 tempfile = "3.5"
 # Width/grapheme handling for the message/log line caches (the word wrapper
 # in `line_wrap` measures graphemes with these).

@@ -519,6 +519,51 @@ impl SessionView {
         }
     }
 
+    /// Drop everything this view holds for `team_name` once that team is
+    /// closed or removed: the open team with its member list and task counts
+    /// when it is the view's team, a focused teammate of that team, its
+    /// message counters, and a swarm state that names it.
+    ///
+    /// The one copy of this reset (audit AC-02): six hand-written copies had
+    /// drifted, so deleting a leader left `swarm_state` set (a stale
+    /// `/swarm status`, and `start_swarm` refusing "already active").
+    ///
+    /// # Arguments
+    ///
+    /// * `team_name` - the team that went away.
+    pub(crate) fn forget_team(&mut self, team_name: &str) {
+        if self
+            .active_team
+            .as_ref()
+            .is_some_and(|team| team.name == team_name)
+        {
+            self.active_team = None;
+            self.team_members.clear();
+            // A removed team's tasks are gone with it, so the cached counts
+            // are cleared rather than only marked stale.
+            self.team_task_counts.clear();
+            self.team_task_counts_dirty = true;
+        }
+        // The focus is keyed by its own team, which need not be the active
+        // one: another tracked team's teammate can be focused.
+        if self
+            .focused_teammate
+            .as_ref()
+            .is_some_and(|(team, _)| team == team_name)
+        {
+            self.focused_teammate = None;
+        }
+        self.team_message_counts
+            .retain(|(team, _), _| team != team_name);
+        if self
+            .swarm_state
+            .as_ref()
+            .is_some_and(|swarm| swarm.team_name == team_name)
+        {
+            self.swarm_state = None;
+        }
+    }
+
     /// Returns what this session needs from the user right now.
     ///
     /// # Returns

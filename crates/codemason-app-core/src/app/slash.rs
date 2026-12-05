@@ -7768,13 +7768,9 @@ than assumed.
             // finalising job first.
             self.stop_swarm_autocomplete(&team_name).await;
             self.cancel_team_leader(&team_name).await;
-            self.session.active_team = None;
-            self.session.team_members.clear();
-            self.session
-                .team_message_counts
-                .retain(|(team, _), _| team != &team_name);
-            self.session.team_task_counts.clear();
-            self.session.team_task_counts_dirty = true;
+            // Closed for this session only: the team stays on disk, so a parked
+            // session that has it open keeps it.
+            self.session.forget_team(&team_name);
             // The team stays on disk, so its teammates stop through the normal
             // shutdown path first: their status there then says `Stopped`, not
             // the `Working` that would keep Cleanup and an unforced
@@ -7789,15 +7785,6 @@ than assumed.
                 );
             }
             self.drop_team_from_pane(&team_name);
-            self.session.focused_teammate = None;
-            if self
-                .session
-                .swarm_state
-                .as_ref()
-                .is_some_and(|s| s.team_name == team_name)
-            {
-                self.session.swarm_state = None;
-            }
             self.push_log_no_agent(
                 LogLevel::Info,
                 format!("[team] Team '{}' closed for this session", team_name),
@@ -7887,25 +7874,9 @@ than assumed.
         match TeamStore::load_by_name(rest, &working_dir) {
             Ok(store) => match std::fs::remove_dir_all(&store.dir) {
                 Ok(_) => {
-                    if deleting_active {
-                        self.session.active_team = None;
-                        self.session.team_members.clear();
-                        self.session
-                            .team_message_counts
-                            .retain(|(team, _), _| team != team_name);
-                        self.session.team_task_counts.clear();
-                        self.session.team_task_counts_dirty = true;
-                        self.session.focused_teammate = None;
-                        if self
-                            .session
-                            .swarm_state
-                            .as_ref()
-                            .is_some_and(|s| s.team_name == rest)
-                        {
-                            self.session.swarm_state = None;
-                        }
-                    }
-                    self.drop_team_from_pane(rest);
+                    // Every view, parked ones included: a background view
+                    // kept the deleted team open (audit AC-02).
+                    self.forget_removed_team(rest, Some(&store.dir));
                     self.push_log_no_agent(
                         LogLevel::Info,
                         format!("[clr]  Team '{}' deleted", rest),
@@ -8204,7 +8175,8 @@ than assumed.
             // return *before* any session state is cleared: clearing it would
             // report `team cleaned up` about a folder that is still there and
             // still able to drive work.
-            let removed = match codemason_agent::team::find_team_dir(&working_dir, &team_name) {
+            let team_dir = codemason_agent::team::find_team_dir(&working_dir, &team_name);
+            let removed = match team_dir.clone() {
                 Some(dir) => {
                     if let Err(e) = TeamStore::update(&dir, |config| {
                         let blocking: Vec<String> = codemason_agent::team::blocking_members(
@@ -8239,23 +8211,7 @@ than assumed.
                 // `/team cleanup` has always done.
                 None => false,
             };
-            self.session.active_team = None;
-            self.session.team_members.clear();
-            self.session
-                .team_message_counts
-                .retain(|(team, _), _| team != &team_name);
-            self.session.team_task_counts.clear();
-            self.session.team_task_counts_dirty = true;
-            self.drop_team_from_pane(&team_name);
-            self.session.focused_teammate = None;
-            if self
-                .session
-                .swarm_state
-                .as_ref()
-                .is_some_and(|s| s.team_name == team_name)
-            {
-                self.session.swarm_state = None;
-            }
+            self.forget_removed_team(&team_name, team_dir.as_deref());
             if removed {
                 self.push_log_no_agent(
                     LogLevel::Info,
@@ -8438,23 +8394,7 @@ than assumed.
                     let removed = std::fs::remove_dir_all(&store.dir).is_ok();
 
                     // Update TUI state
-                    self.session.active_team = None;
-                    self.session.team_members.clear();
-                    self.session
-                        .team_message_counts
-                        .retain(|(team, _), _| team != &team_name);
-                    self.session.team_task_counts.clear();
-                    self.session.team_task_counts_dirty = true;
-                    self.drop_team_from_pane(&team_name);
-                    self.session.focused_teammate = None;
-                    if self
-                        .session
-                        .swarm_state
-                        .as_ref()
-                        .is_some_and(|s| s.team_name == team_name)
-                    {
-                        self.session.swarm_state = None;
-                    }
+                    self.forget_removed_team(&team_name, Some(&store.dir));
 
                     if !deactivated.is_empty() {
                         self.push_log_no_agent(

@@ -324,6 +324,8 @@ fn test_status_bar_shows_a_watched_request_with_nothing_pending() {
             last_trigger: None,
             automerge: false,
             attempts: TriggerKind::all().map(|kind| (kind, 0)),
+            wakeups: Vec::new(),
+            more_wakeups: false,
         }],
         watcher: Default::default(),
         read_error: None,
