@@ -156,9 +156,11 @@ and the extension filter end to end without touching the repository.
 
 For a Rust tree, the counter's production count should equal a plain grep over
 the same files minus anything grep mistakes for a definition. On
-`crates/codemason-config/src` the counter reports 349 production functions and a
+`crates/codemason-config/src` the counter reports 379 production functions. A
 naive `rg '^\s*(pub\s+)?(async\s+|const\s+|unsafe\s+)*fn\s+[A-Za-z_]'` reports
-350; the difference is the `fn fmt` inside `macro_rules! redacted_debug_impl`,
-which the script excludes by category. That equivalence — and the one-line
-explanation of any gap — is the right sanity check before quoting a headline
-number.
+372: it misses the eight `pub(crate) fn` items, so the visibility group has to
+be `(pub(\([a-z]+\))?\s+)?` to be comparable. With that fix the grep reports
+380, and the one extra is the `fn fmt` inside `macro_rules! redacted_debug_impl`,
+which the script excludes by category (`macro_rules! body: 1 (excluded)` in its
+report). That equivalence — and the one-line explanation of any gap — is the
+right sanity check before quoting a headline number.

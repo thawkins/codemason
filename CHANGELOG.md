@@ -31,6 +31,23 @@
 
 ### Changed
 
+- Changed: dependency versions that were written out in a single crate's
+  manifest are declared once in the workspace table - `flate2`, `tar`, `resvg`,
+  `which` and a new tree-sitter section - and every member adopts them
+  (deep-refactor audit 2026-12-05, IN-07). The grammars showed why one table
+  matters: `codemason-codeindex` enables 15 and `codemason-app-core` 12, so the
+  sets are not duplicates but the versions must not drift apart. `resvg` stays
+  at `0.45.1` with `default-features = false` because that is the version
+  `egui_extras` uses; a newer one would pull a second `tiny-skia`, and the
+  members turn on the features they need (`text`, `system-fonts`,
+  `raster-images`).
+- Changed: the two function counters have distinct names, so neither reads as a
+  replacement for the other. `tools/count_functions.py` stays the canonical
+  `NAME=PATH` counter and `scripts/count_definitions.py` (formerly
+  `scripts/count_functions.py`) the multi-language cross-check with
+  `--list`/`--names`; `tools/README.md` says which is which
+  (deep-refactor audit 2026-12-05, IN-06).
+
 - Changed: tests create their scratch directories and files under the
   workspace's git-ignored `target/temp/` instead of the system temp directory
   (`/tmp`). Each crate with such tests has a `tests/target_temp.rs` helper:
@@ -86,6 +103,19 @@
 
 ### Fixed
 
+- Fixed: `scripts/check-bench-regression.sh` treated the existence of any
+  `target/criterion` directory as a saved baseline, so a tree whose only results
+  came from another bench reported `bench run failed` - exit 1, a hard failure in
+  `pre-flight.sh`, where a missing baseline is exit 2 and is meant to be skipped.
+  It now looks for the `main` baseline itself
+  (`target/criterion/<bench>/main`), which is the state the exit-2 contract
+  describes (deep-refactor audit 2026-12-05, IN-01). Note that the guard is still
+  a same-machine comparison: on a host that produced 18% high-severe outliers a
+  back-to-back run moved `history_to_chat_messages/50` by 62%, which is why the
+  normalised gate proposed for PERF-078 was dropped rather than tuned.
+- Fixed: the runtime crash marker (`scripts/log/panics/last-crash.json`) is no
+  longer committed; `/scripts/log/` is git-ignored, so a local crash dump cannot
+  be mistaken for a repository fixture or shipped in a commit (IN-03).
 - Fixed: an edit whose `old_string` is indented with a non-ASCII space (an
   NBSP pasted from a web page) no longer panics the match cascade.
   `indent_shift` cut both indentation prefixes at a byte count taken from the
