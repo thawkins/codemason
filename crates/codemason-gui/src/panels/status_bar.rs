@@ -152,7 +152,9 @@ const AUTOFIX_SLOT_SAMPLE: &str = "Auto-fix: 12 watched, 4 paused";
 /// ellipsis, as the ribbon's status line is (`status_line_ui`).
 fn autofix_slot_width(ui: &egui::Ui) -> f32 {
     let font = egui::TextStyle::Body.resolve(ui.style());
-    crate::material::text_galley(ui, AUTOFIX_SLOT_SAMPLE, font, Color32::PLACEHOLDER)
+    // Measuring only: no pixel is painted, so the transparent placeholder
+    // never reaches the screen and no colour has to come from the theme.
+    crate::material::text_galley(ui, AUTOFIX_SLOT_SAMPLE, font, Color32::TRANSPARENT)
         .size()
         .x
 }
