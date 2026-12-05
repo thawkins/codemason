@@ -82,7 +82,17 @@ fn test_percent_of_window_arithmetic() {
 fn test_app_snapshot_matches_component_methods() {
     // FR-012: the App-level snapshot must agree with the individual
     // partition methods it aggregates.
-    let app = support::make_app();
+    let mut app = support::make_app();
+    // The prompt carries a live `git status` of `cwd_path`, which
+    // `make_app` takes from the process cwd: the repository checkout, where
+    // a file another test creates between the two prompt builds changes the
+    // count (seen on Windows CI, 7404 against 7383). Pin it to an empty
+    // folder of this test's own, outside any repository's changing state.
+    let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/test_context_panel_t009/snapshot")
+        .join(std::process::id().to_string());
+    std::fs::create_dir_all(&scratch).expect("scratch dir");
+    app.cwd_path = scratch;
     let snap = app.context_partition_snapshot();
     assert_eq!(snap.system_prompt_tokens, app.system_prompt_token_count());
     assert_eq!(snap.tool_catalog_tokens, app.tool_catalog_token_count());
