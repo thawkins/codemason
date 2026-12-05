@@ -84,6 +84,23 @@
     stroke proportion) instead of its own arc in the accent colour; a spinner
     smaller than 24 points keeps asking for a frame every 60 ms.
 
+### Removed
+
+- Removed: the local criterion benchmark regression guard.
+  `scripts/check-bench-regression.sh` and its `pre-flight.sh` step are gone, so
+  benchmarking is a CI-only activity, run by the `CI Benchmarks` workflow
+  (`.github/workflows/ci_benchmarks.yml`, started by hand from the Actions tab).
+  The guard had never gated anything: CI did not invoke it, it read
+  `change/change.txt` which criterion 0.8.2 does not write (it writes
+  `change/estimates.json`) so it passed on every run, and it required a saved
+  `target/criterion` baseline that is git-ignored and never checked in - its
+  pre-flight step skipped itself whenever no baseline existed. The criterion
+  harnesses stay in the tree for the CI job, and the benchmark runner
+  (`codemason-bench`, `/bench`) is unchanged. `README.md`,
+  `docs/howtos/slashcommands/bench.md`, `docs/PERFPLAN.md` and
+  `docs/agentorch.md` now state that benches run in CI only instead of telling
+  anyone to run them locally; PERF-078 (a CI perf gate) remains open.
+
 ### Fixed
 
 - Fixed: work for a parked session no longer changes the focused view or runs

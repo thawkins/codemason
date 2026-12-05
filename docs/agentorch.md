@@ -574,7 +574,7 @@ Notes:
 - **PERF-078/079** are the guardrail pair. PERF-079 shipped: the benches
   under `crates/codemason-agent/benches/` cover the M1 turn-loop targets
   (`turn_loop`, `hot_paths`, `m3_hot_paths`, `agent_loop`). PERF-078 is open:
-  `scripts/check-perf-regression.sh` was never added; the only regression
-  script is `scripts/check-bench-regression.sh`, which covers `agent_loop`
-  alone; it runs in `pre-flight.sh` outside `--quick` mode, but no CI job
-  gates on it.
+  `scripts/check-perf-regression.sh` was never added, and the criterion benches
+  are CI-only — `.github/workflows/ci_benchmarks.yml` (manual dispatch) runs
+  `cargo bench --workspace`, but no CI job gates on a regression and no local
+  script or `pre-flight.sh` step does either.
