@@ -1546,7 +1546,11 @@ stops when the request is merged or closed, and never merges or force-pushes;
 its wake-up asks the agent to resolve the review threads it has addressed, and
 to end the turn when the work is done or there was nothing to act on - it does
 not wait for CI itself, because Auto-fix wakes the session again on its next
-poll. A wake-up belongs to the request it was computed for: if the session is
+poll. Its prompt opens with Auto-fix's own instruction, above the request's
+title and branch, because whoever can open a pull request chooses that title;
+and a long or hostile review is cut at 2 KiB an item, 20 items and 16 KiB in
+all, with what was left out counted, so a comment cannot crowd the instruction
+out. A wake-up belongs to the request it was computed for: if the session is
 rebound to a different PR/MR before it arrives, it is dropped, so a CI failure
 about the old request never lands in a turn about the new one.
 To have codemason merge it for you, pick **Auto-merge: on** in the session

@@ -2,9 +2,10 @@
 
 **Version:** 1.0.188
 
-> **Auto-fix acts on the request it was told about, and the watcher runs in every
-> front end (unreleased).** No crate is added or removed. One feature commit, one
-> lint fix and this documentation pass. `crates/codemason-agent/src/autofix.rs`
+> **Auto-fix acts on the request it was told about, leads with its own guard
+> rail, and the watcher runs in every front end (unreleased).** No crate is
+> added or removed. Two feature commits, one lint fix and this documentation
+> pass. `crates/codemason-agent/src/autofix.rs`
 > (+804) grows the review-thread and check-suite reads, a fail-closed readiness
 > gate over lists the poll could not finish, a per-poll review-thread request
 > budget and per-binding backoff that honours the forge's own `Retry-After`;
@@ -18,15 +19,22 @@
 > `storage.retention.autofix_days` (30) and `autofix_commits` (50), and
 > `src/main.rs` starts `start_headless_autofix` beside every headless event
 > subscription and prunes the Auto-fix tables on the pass that already prunes
-> messages. Six binding defects are fixed with a test each; the new
+> messages. Six binding defects are fixed with a test each, and the wake-up
+> prompt now leads with Auto-fix's own guard rail - the request's title and
+> branch, chosen by whoever can open a pull request, are quoted below it - and
+> is bounded: each quoted item is cut at 2 KiB with a `... (cut)` marker on a
+> character boundary, at most 20 items are quoted, the whole prompt is held to
+> 16 KiB, and the items that did not fit are counted in one
+> `- N more not quoted` line. The new
 > `test_autofix_headless.rs` and the tests added to `test_autofix_watcher.rs`,
 > `test_autofix.rs`, `test_autofix_dedup.rs` and `test_vcs_error_classifier.rs`
 > lock the surfaces, and `docs/plans/autofixplan.md` is the plan the work
-> follows. Measured on the tree after merging `origin/main` at `1.0.188`:
-> **923,585** Rust lines in **2,408** files, **17,419** test attributes across
-> **1,354** `tests/test_*.rs` files behind 20 `tests/all.rs` roots, 19 workspace
-> crates and 64 spec directories carrying a `SPEC.md`.
-> `cargo nextest run --workspace --no-fail-fast` passes **17,227** tests (16
+> follows. Measured on the tree after merging `origin/main` at `1.0.188` and
+> the prompt-safety commit: **923,925** Rust lines in **2,408** files,
+> **17,422** test attributes across **1,354** `tests/test_*.rs` files behind 20
+> `tests/all.rs` roots, 19 workspace crates and 64 spec directories carrying a
+> `SPEC.md`.
+> `cargo nextest run --workspace --no-fail-fast` passes **17,230** tests (16
 > skipped) and `cargo test --doc --workspace` **343**;
 > `cargo clippy --workspace --all-targets`, `cargo fmt --check`,
 > `scripts/check-doc-links.py` and the thirteen `scripts/check-*` guards are

@@ -433,10 +433,17 @@ per-project state lives in `.codemason/`. Start with
   **Auto-merge** on (session menu, `e`), that same ready verdict merges the
   request at the checked commit with the repository's default method and
   deletes its branch (never a fork's); the Auto-fix panel card shows
-  `auto-merge on`. Wake-up prompts quote reviewer and CI text verbatim, so an
-  `@path` or `@url` in a comment is never expanded into the prompt, and a
-  wake-up arrives in the transcript as one collapsed row - the prompt's first
-  line with a chevron at its end - that opens to the rest of the prompt. Project
+  `auto-merge on`. A wake-up prompt opens with Auto-fix's own instruction:
+  anyone who can open a pull request chooses its title, so the title and the
+  branch are quoted below the guard rail and never above it, and the headline
+  carries only the trigger and the request number. Wake-up prompts quote
+  reviewer and CI text verbatim, so an `@path` or `@url` in a comment is never
+  expanded into the prompt, and they are bounded - each item cut at 2 KiB with
+  a `... (cut)` marker, at most 20 items quoted, 16 KiB in all - with the
+  items that did not fit counted in one `- N more not quoted` line, so a
+  truncated quote cannot read as the whole story. A wake-up arrives in the
+  transcript as one collapsed row - the prompt's first line with a chevron at
+  its end - that opens to the rest of the prompt. Project
 
   headings and multi-selections
   (`v` or `Ctrl`+click) have their own menus; a project's `Properties` sets
