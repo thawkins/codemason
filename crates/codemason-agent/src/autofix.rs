@@ -76,7 +76,10 @@ use serde_json::Value;
 use tokio::sync::Notify;
 
 use crate::event::{Event, EventBus};
-use crate::project::requests::{FetchError, RequestInfo, RequestSource, RequestState};
+use crate::project::requests::{
+    FetchError, RequestInfo, RequestSource, RequestState, github_conflicts, github_list,
+    gitlab_conflicts,
+};
 use crate::project::{ProjectRemote, RemoteKind};
 
 /// Lines of a failed job's log included in a wake-up prompt.
@@ -268,16 +271,6 @@ pub async fn fetch_job_log(
     }
 }
 
-fn api_error(error: &anyhow::Error) -> FetchError {
-    let text = format!("{error:#}");
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("rate limit") || lower.contains(" 429") {
-        FetchError::RateLimited(text)
-    } else {
-        FetchError::Other(text)
-    }
-}
-
 /// The last [`LOG_TAIL_LINES`] lines of `log`.
 fn log_tail(log: &str) -> String {
     let lines: Vec<&str> = log.lines().collect();
@@ -299,36 +292,6 @@ fn push_kind(
     if !found.is_empty() {
         items.push((kind, found));
     }
-}
-
-/// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages.
-/// `path` may already carry a query (`?filter=latest`); the separator is
-/// chosen here, so a caller cannot build `.../check-suites?&per_page=100`.
-/// `key` names the array inside an object response (`check_runs`,
-/// `statuses`), `None` for a bare array.
-async fn github_list(
-    client: &codemason_tools_vcs::github::client::GitHubClient,
-    path: &str,
-    key: Option<&str>,
-) -> Result<Vec<Value>, FetchError> {
-    let separator = if path.contains('?') { '&' } else { '?' };
-    let mut all = Vec::new();
-    for page in 1..=MAX_PAGES {
-        let body = client
-            .get(&format!("{path}{separator}per_page={PER_PAGE}&page={page}"))
-            .await
-            .map_err(|e| api_error(&e))?;
-        let items = match key {
-            Some(key) => body[key].as_array().cloned().unwrap_or_default(),
-            None => body.as_array().cloned().unwrap_or_default(),
-        };
-        let last = items.len() < PER_PAGE;
-        all.extend(items);
-        if last {
-            break;
-        }
-    }
-    Ok(all)
 }
 
 /// The GraphQL node id of a REST review comment.
@@ -417,7 +380,7 @@ async fn github_thread_comments(
         let body = match client.graphql(QUERY, &variables).await {
             Ok(body) => body,
             Err(e) => {
-                if let FetchError::RateLimited(text) = api_error(&e) {
+                if let FetchError::RateLimited(text) = FetchError::from_api(&e) {
                     return Err(FetchError::RateLimited(text));
                 }
                 tracing::debug!(
@@ -500,7 +463,7 @@ async fn github_review_threads(
             Err(e) => {
                 // A rate limit is a poll-wide condition: surface it so the
                 // heartbeat records it.
-                if let FetchError::RateLimited(text) = api_error(&e) {
+                if let FetchError::RateLimited(text) = FetchError::from_api(&e) {
                     return Err(FetchError::RateLimited(text));
                 }
                 tracing::debug!(
@@ -579,7 +542,7 @@ async fn gitlab_list(
         let (body, next) = client
             .get_paged(&format!("{path}&per_page={PER_PAGE}&page={page}"))
             .await
-            .map_err(|e| api_error(&e))?;
+            .map_err(|e| FetchError::from_api(&e))?;
         all.extend(body.as_array().cloned().unwrap_or_default());
         match next {
             Some(next) => page = next,
@@ -594,7 +557,7 @@ async fn gitlab_list(
 fn identity(result: anyhow::Result<Value>, field: &str) -> Result<Option<String>, FetchError> {
     match result {
         Ok(user) => Ok(user[field].as_str().map(str::to_string)),
-        Err(e) => match api_error(&e) {
+        Err(e) => match FetchError::from_api(&e) {
             FetchError::RateLimited(text) => Err(FetchError::RateLimited(text)),
             FetchError::Other(text) => {
                 tracing::debug!(error = %text, "autofix: token user unknown; reviews skipped");
@@ -645,7 +608,7 @@ async fn github_snapshot(
     let pull = client
         .get(&format!("/repos/{repo}/pulls/{number}"))
         .await
-        .map_err(|e| api_error(&e))?;
+        .map_err(|e| FetchError::from_api(&e))?;
     let info = RequestInfo::from_github(&pull)
         .ok_or_else(|| FetchError::Other(format!("unexpected response: {pull}")))?;
     let head_sha = pull["head"]["sha"].as_str().unwrap_or_default().to_string();
@@ -766,7 +729,7 @@ async fn github_snapshot(
         && pull["mergeable_state"] == "clean"
         && pull["draft"] != Value::Bool(true);
     let mut conflicted = false;
-    if pull["mergeable"] == Value::Bool(false) || pull["mergeable_state"] == "dirty" {
+    if github_conflicts(&pull) {
         conflicted = true;
         push_kind(
             &mut items,
@@ -936,7 +899,7 @@ async fn gitlab_snapshot(
     let mr = client
         .get(&format!("/projects/{project}/merge_requests/{number}"))
         .await
-        .map_err(|e| api_error(&e))?;
+        .map_err(|e| FetchError::from_api(&e))?;
     let info = RequestInfo::from_gitlab(&mr)
         .ok_or_else(|| FetchError::Other(format!("unexpected response: {mr}")))?;
     let head_sha = mr["sha"].as_str().unwrap_or_default().to_string();
@@ -999,7 +962,7 @@ async fn gitlab_snapshot(
     } && mr["draft"] != Value::Bool(true)
         && mr["work_in_progress"] != Value::Bool(true);
     let mut conflicted = false;
-    if mr["detailed_merge_status"] == "conflict" || mr["has_conflicts"] == Value::Bool(true) {
+    if gitlab_conflicts(&mr) {
         conflicted = true;
         push_kind(
             &mut items,
@@ -1133,8 +1096,13 @@ pub async fn merge_request(
         RequestSource::GitHub(client) => {
             let repo = &remote.path;
             let mut body = serde_json::json!({ "sha": snap.head_sha });
+            // A repository set to "Automatically delete head branches" deletes
+            // the branch itself once merged; deleting it here as well raced
+            // that and reported a false "branch not deleted" (audit AF-05).
+            let mut forge_deletes_branch = false;
             match client.get(&format!("/repos/{repo}")).await {
                 Ok(settings) => {
+                    forge_deletes_branch = settings["delete_branch_on_merge"] == Value::Bool(true);
                     let method = [
                         ("merge", "allow_merge_commit"),
                         ("squash", "allow_squash_merge"),
@@ -1158,7 +1126,7 @@ pub async fn merge_request(
                 .put(&format!("/repos/{repo}/pulls/{number}/merge"), &body)
                 .await
                 .map_err(|e| redact(&e))?;
-            if !snap.same_repo {
+            if !snap.same_repo || forge_deletes_branch {
                 return Ok(MergeOutcome::Merged(None));
             }
             let branch = codemason_tools_vcs::percent::encode_component(&snap.source_branch)
@@ -1728,7 +1696,19 @@ impl AutofixWatcher {
             .storage
             .autofix_attempts(session_id, &snap.head_sha, kind.as_str())?;
         if attempts >= self.max_attempts {
-            self.storage.set_autofix_paused(session_id, true)?;
+            // Only while the session is still bound to this request with
+            // Auto-fix on and still at the cap, and only the process whose
+            // write paused it says so, with the count it paused at (audit
+            // AF-02).
+            let Some(attempts) = self.storage.pause_autofix_if_current(
+                binding,
+                &snap.head_sha,
+                kind.as_str(),
+                self.max_attempts,
+            )?
+            else {
+                return Ok(None);
+            };
             return Ok(Some(Event::AutofixTrigger {
                 session_id: session_id.to_string(),
                 kind: "paused".to_string(),
