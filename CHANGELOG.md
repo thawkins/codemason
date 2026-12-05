@@ -4,6 +4,15 @@
 
 ### Added
 
+- Added: `scripts/cargo_clean.sh`, which reclaims the disk space Rust build
+  output takes across every project under a projects root (default
+  `~/Projects`). It finds each directory whose root holds a `Cargo.toml` and
+  runs `cargo clean` there, skipping a crate that a workspace root under the
+  same root already covers, never descending into `target/`, `node_modules/` or
+  hidden directories, and never touching anything outside the root. It asks
+  first unless given `-y`; `-n` only lists what it would clean, `-d DIR` moves
+  the root and `-h` prints the usage. It exits `1` if any project's clean
+  failed.
 - Added: the Cleanup pass now says what it is doing. Choosing Delete starts a
   pass (`App::cleanup_run` / `App::cleanup_run_step`) that removes one entry per
   frame instead of blocking the frame it was started in, so the window keeps

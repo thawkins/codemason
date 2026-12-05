@@ -2,6 +2,40 @@
 
 **Version:** 1.0.188
 
+> **The Cleanup dialog became a tickable tree, worked through a step at a time
+> (unreleased).** No crate is added or removed. The dialog gains three tabs -
+> **Worktrees**, **Swarm folders**, **Team folders**, each labelled with its
+> count - and its worktree list is now built from git's own `worktree list`
+> rather than from the session table, so a checkout no session on record
+> mentions is listed too: `codemason-agent/src/project/worktree.rs` (+151) adds
+> `list_worktrees` and `delete_branch`, `codemason-storage` adds
+> `Storage::session_worktrees_all` beside the unused-set query (+79 in
+> `project_store.rs`), and `crates/codemason-app-core/src/app/cleanup.rs` (+533)
+> grows `App::cleanup_inventory` and `CleanupEntry::protection` beside the
+> conservative `cleanup_entries` the prune paths keep using. A protected row is
+> removed only when the tab's **Force** checkbox is ticked, which routes through
+> `remove_worktree(.., force)` and `git worktree remove --force` while still
+> refusing a path that is no longer a session worktree of its project. The pass
+> itself no longer runs inside one frame: `App::cleanup_selected_with` is now a
+> steppable `CleanupRun` (`App::cleanup_run` / `App::cleanup_run_step`), the
+> shell removes one entry per frame behind a non-dismissable **Cleaning up**
+> modal with a progress bar and `2 of 5`, and a **Cleanup complete** modal
+> reports what the pass took off disk and what it kept and why
+> (`crates/codemason-gui/src/dialogs/cleanup_progress.rs`, new, +330;
+> `dialogs/cleanup.rs` +227/-, `shell.rs` +89). `material::checkbox` gains `Tone`
+> and `checkbox_row_toned` for the two worktree colours, `dialogs/confirm.rs`
+> the worktree-and-branch box, and the pins live in
+> `tests/test_cleanup_dialog_gui.rs` (+459/-) and
+> `tests/test_cleanup_command.rs` (+388/-). Measured on this tree at `1.0.188`
+> with `find crates src -name '*.rs'`: **3,965** Rust files and **959,572**
+> lines (tests included; 1,534 of those files sit under a crate's `tests/`).
+> The per-crate tables in this file are not re-derived for this pass. The
+> Cleanup dialog, the two modals and the Force rule are documented in
+> `README.md`, `QUICKSTART.md` and `SPEC.md`; `CHANGELOG.md` carries the entries.
+> Verified with `cargo nextest run` over the cleanup, template-dialog and
+> material-dialog suites (60 tests), `cargo clippy -p codemason-app-core
+> -p codemason-gui --all-targets` and `cargo fmt --check`.
+
 > **The Auto-fix pane answers the keyboard, milestone 4 (unreleased).** No
 > crate is added or removed: five commits change five `codemason-gui` sources
 > and add one, `panels/keyboard_owner.rs` (+89). `material::button` gains
