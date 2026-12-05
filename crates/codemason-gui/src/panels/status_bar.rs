@@ -48,9 +48,11 @@ use codemason_app_core::styled::ThemeColor;
 use codemason_config::i18n::{MessageKey, t};
 use egui::{Color32, RichText, Role, WidgetInfo};
 
+use crate::icons::Icon;
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::small_button;
-use crate::material::chip::{ChipKind, chip_dense};
+use crate::material::chip::{ChipKind, chip_dense, chip_dense_capped, chip_dense_width};
+use crate::material::feedback::plain_tooltip;
 use crate::palette::Palette;
 use crate::panels::context::context_used_percent;
 use crate::styled_text::drawable;
@@ -117,6 +119,25 @@ fn item(ui: &mut egui::Ui, text: impl Into<String>, color: Color32, strong: bool
         rich = rich.strong();
     }
     ui.label(rich);
+}
+
+/// The widest count line [`AutofixPanelView::counts`] can put in the bar's
+/// Auto-fix slot, so the slot is measured from text that can really appear.
+const AUTOFIX_SLOT_SAMPLE: &str = "Auto-fix: 12 watched, 4 paused";
+
+/// The room the Auto-fix chip is given, whatever it has to say.
+///
+/// A fixed slot, sized for [`AUTOFIX_SLOT_SAMPLE`]: the line either is the
+/// count for the focused session or a wake-up summary, which quotes a forge's
+/// own words and can be any length. One that does not fit is cut with an
+/// ellipsis, as the ribbon's status line is (`status_line_ui`).
+fn autofix_slot_width(ui: &egui::Ui) -> f32 {
+    chip_dense_width(
+        ui,
+        ChipKind::Assist,
+        Some(Icon::Autofix),
+        AUTOFIX_SLOT_SAMPLE,
+    )
 }
 
 /// A service the status bar shows as an on/off chip.
@@ -350,14 +371,48 @@ pub fn status_line_width(ui: &egui::Ui, app: &App, palette: &Palette, max: f32) 
 /// Returns the operation a clicked service chip asks for.
 fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand> {
     let mut command = None;
-    if let Some(summary) = app
-        .session
-        .session_id
-        .as_ref()
-        .and_then(|id| app.autofix_status.get(id))
-        .filter(|summary| **summary != app.status)
-    {
-        item(ui, summary.as_str(), palette.muted, false);
+    if let Some(line) = app.autofix_status_line() {
+        // The Auto-fix state is an assist chip, not a muted string: it says
+        // what Auto-fix is doing with the focused session's request, and
+        // pressing it shows the pane that carries the same facts in full.
+        //
+        // The chip is drawn inside a slot of its own, as the plain item it
+        // replaced was: the line either is the count for the focused session
+        // or a wake-up summary, which quotes a forge's own words and can be
+        // any length, and a bar laid out wrapped must not take a second row
+        // because of what one of its items happens to say. A short line leaves
+        // the rest of its slot empty; a long one is cut with an ellipsis and
+        // the hover gives it back whole.
+        let slot_width = autofix_slot_width(ui);
+        // The slot is taken before the chip is drawn, and the chip is drawn
+        // inside it, so the item costs the same whatever the line says. Filling
+        // the room left over with space afterwards was a few points short
+        // whenever the line was cut - an elided galley stops just inside its
+        // ceiling - and a few points is enough to move the item after this one
+        // onto a row of its own.
+        let (slot, _) = ui.allocate_exact_size(
+            egui::vec2(
+                (slot_width - ui.spacing().item_spacing.x).max(0.0),
+                crate::material::chip::DENSE_HEIGHT,
+            ),
+            egui::Sense::hover(),
+        );
+        let mut slot_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(slot)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let chip = chip_dense_capped(
+            &mut slot_ui,
+            palette,
+            ChipKind::Assist,
+            Some(Icon::Autofix),
+            &line,
+            slot.width(),
+        );
+        if plain_tooltip(chip, palette, &line).clicked() {
+            command = Some(UiCommand::AutofixPanel);
+        }
     }
     if let Some(deadline) = app
         .research_progress

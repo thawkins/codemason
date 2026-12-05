@@ -104,13 +104,13 @@ use codemason_app_core::agent_rows::{
     confirm_label, finished_hint, is_active, request, target_of, tip, toggle_of,
 };
 use codemason_app_core::app::{App, Attention};
+use codemason_app_core::autofix_panel::AutofixMode;
 use codemason_app_core::geometry::Area;
 use codemason_app_core::sessions_sidebar_state::{
     LeaderState, PINNED_KEY, SidebarRow, attention_of, backend_of, build_rows, click_row,
     leader_label, open_row_menu, refresh_if_dirty, relative_age, selectable, shell_label,
     toggle_leader,
 };
-use codemason_app_core::styled::ThemeColor;
 use codemason_config::ExecutionBackendKind;
 use codemason_storage::{DiffStats, RequestProblem, SessionRequest};
 use egui::{
@@ -128,7 +128,7 @@ use crate::material::feedback::{
 use crate::material::icon_button::{
     Activity, PaintedIcon, activity_indicator, painted_icon_button,
 };
-use crate::material::{elided_galley, icon_galley, state_opacity};
+use crate::material::{elided_galley, icon_galley, paint_focus_ring, state_opacity};
 use crate::metrics::{radius, text_size};
 use crate::palette::{Palette, rgb};
 use crate::styled_text::drawable;
@@ -206,8 +206,30 @@ pub enum PrState {
     /// list draws a merged request in.
     Merged,
     /// The session's newest request cannot land: CI failed for its head
-    /// commit, or it conflicts with its target branch. Drawn red.
+    /// commit, or it conflicts with its target branch. Drawn red. A paused
+    /// binding reads as [`Self::Paused`] instead, and its reasons are named in
+    /// the row's tooltip.
     Failing,
+    /// The sidebar could not read the session's request state, so whether its
+    /// newest request can land is unknown (E-15). Drawn in the theme's
+    /// informational colour with `?` where the count goes, and named in the row's
+    /// tooltip: a failed read must not read as a healthy request. A merged
+    /// request or a paused binding still outranks it, because those are facts
+    /// the reads that failed do not carry and the user can act on them.
+    Unavailable,
+}
+
+/// What the sidebar can say about whether a session's newest request can land.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestLanding {
+    /// Nothing is known to be wrong with it: its CI has not failed, it does not
+    /// conflict, and either it has been read or there is no request to read.
+    Clean,
+    /// It cannot land, for these reasons.
+    Blocked(RequestProblem),
+    /// The request state could not be read, so whether it can land is not
+    /// known. Distinct from [`Self::Clean`], which states that it can (E-15).
+    Unavailable,
 }
 
 /// The pull-request badge of a session row: always drawn, with a count of
@@ -218,6 +240,31 @@ pub struct PrBadge {
     pub count: usize,
     /// Whether one is bound now, and whether Auto-fix waits on the user.
     pub state: PrState,
+}
+
+/// The text a session row's request-count column shows when the sidebar could
+/// not read the request state (E-15).
+///
+/// A failed read is neither a count nor a clean bill, so the row says the data
+/// is unavailable instead of drawing a number it cannot stand behind.
+pub const REQUESTS_UNAVAILABLE_TEXT: &str = "data unavailable";
+
+impl PrBadge {
+    /// The text of the row's request-count column: the number of requests, or
+    /// `?` when the state is [`PrState::Unavailable`] and so the count is not
+    /// known either.
+    ///
+    /// # Returns
+    ///
+    /// e.g. `3`, or `?` when the count is not known.
+    #[must_use]
+    pub fn count_text(self) -> String {
+        if self.state == PrState::Unavailable {
+            "?".to_string()
+        } else {
+            self.count.to_string()
+        }
+    }
 }
 
 /// The pull-request badge of session `id`, from the sidebar's cached
@@ -242,20 +289,36 @@ pub fn pr_badge(app: &App, id: &str) -> PrBadge {
             state: PrState::Merged,
         };
     }
-    // A request that cannot land reads red. Its reason is the newest open
-    // request's, since a merged or closed one has no CI left to fail.
-    if !newest_request_problem(app, id).is_clean() {
+    // A paused binding outranks one that cannot land: paused means the work
+    // is waiting on the user, and that is what they have to act on. The
+    // reasons it cannot land are still named in the row's tooltip, so the
+    // amber badge hides nothing.
+    if app.sidebar.bound.get(id) == Some(&true) {
         return PrBadge {
             count: total.max(1),
-            state: PrState::Failing,
+            state: PrState::Paused,
         };
     }
+    // A request that cannot land reads red. Its reason is the newest open
+    // request's, since a merged or closed one has no CI left to fail. A request
+    // whose state could not be read reads as unknown rather than healthy.
+    match request_landing(app, id) {
+        RequestLanding::Blocked(_) => {
+            return PrBadge {
+                count: total.max(1),
+                state: PrState::Failing,
+            };
+        }
+        RequestLanding::Unavailable => {
+            return PrBadge {
+                count: total.max(1),
+                state: PrState::Unavailable,
+            };
+        }
+        RequestLanding::Clean => {}
+    }
     match (app.sidebar.bound.get(id), total) {
-        (Some(true), n) => PrBadge {
-            count: n.max(1),
-            state: PrState::Paused,
-        },
-        (Some(false), n) => PrBadge {
+        (Some(_), n) => PrBadge {
             count: n.max(1),
             state: PrState::Active,
         },
@@ -293,12 +356,15 @@ fn newest_request_is_merged(app: &App, id: &str) -> bool {
         .is_some_and(|request| request.state == "merged")
 }
 
-/// What is wrong with the newest request session `id` has, or
-/// [`RequestProblem::default`] when nothing is known to be.
+/// What the sidebar can say about whether session `id`'s newest request can
+/// land.
 ///
-/// The newest history row is the request the badge counts towards, so an
-/// older request's failed CI does not colour a badge for a newer, healthy
-/// one.
+/// The newest history row is the request the badge counts towards, so an older
+/// request's failed CI does not colour a badge for a newer, healthy one.
+///
+/// A sidebar whose request state could not be read says [`RequestLanding::
+/// Unavailable`] rather than [`RequestLanding::Clean`]: a read that was never
+/// made is not evidence that the request is healthy (E-15).
 ///
 /// # Arguments
 ///
@@ -307,10 +373,26 @@ fn newest_request_is_merged(app: &App, id: &str) -> bool {
 ///
 /// # Returns
 ///
-/// The problems the newest request has; clean when there is no request or its
-/// problem has not been read yet.
-fn newest_request_problem(app: &App, id: &str) -> RequestProblem {
-    app.sidebar
+/// [`RequestLanding::Blocked`] with the newest request's problems, [`Clean`] when
+/// there is nothing known to be wrong with it or no request to be wrong with,
+/// and [`Unavailable`] when the state could not be read.
+///
+/// [`Clean`]: RequestLanding::Clean
+/// [`Unavailable`]: RequestLanding::Unavailable
+#[must_use]
+pub fn request_landing(app: &App, id: &str) -> RequestLanding {
+    let has_request = app.sidebar.request_totals.get(id).copied().unwrap_or(0) > 0
+        || app.sidebar.bound.contains_key(id);
+    if !has_request {
+        // There is no request, so there is nothing this row could be claiming
+        // about one: a failed read hides no badge here.
+        return RequestLanding::Clean;
+    }
+    if app.sidebar.requests_unreadable {
+        return RequestLanding::Unavailable;
+    }
+    let problem = app
+        .sidebar
         .request_history
         .get(id)
         .and_then(|requests| requests.first())
@@ -322,7 +404,12 @@ fn newest_request_problem(app: &App, id: &str) -> RequestProblem {
             ))
         })
         .copied()
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if problem.is_clean() {
+        RequestLanding::Clean
+    } else {
+        RequestLanding::Blocked(problem)
+    }
 }
 
 /// The name of an execution backend, as a session row's tooltip and
@@ -411,26 +498,38 @@ pub fn session_fields(
         fields.push(TipField::new("Branch", value));
     }
     let badge = pr_badge(app, id);
+    let landing = request_landing(app, id);
     let state = match badge.state {
-        PrState::None | PrState::Past | PrState::Failing => String::new(),
+        PrState::None | PrState::Past => String::new(),
+        PrState::Failing | PrState::Unavailable => String::new(),
         PrState::Active => " (one bound)".to_string(),
         PrState::Paused => " (one bound, Auto-fix waiting on you)".to_string(),
         PrState::Merged => " (merged)".to_string(),
     };
     let mut value = format!("{}{state}", badge.count);
-    // Name what is wrong, so a red badge says why rather than only that
-    // something is.
-    if matches!(badge.state, PrState::Failing) {
-        let labels = newest_request_problem(app, id).labels();
-        value.push_str(&format!(
-            " ({} cannot land: {})",
-            labels.len(),
-            labels.join(", ")
-        ));
+    // Name what is wrong, so a request that cannot land says why rather than
+    // only that something is - and a paused one says both, because the user
+    // needs both facts to act. The reasons are named, never counted: a count of
+    // them ("1 (2 cannot land: ...)") reads as two requests failing when it is
+    // one request with two reasons.
+    match landing {
+        RequestLanding::Clean => {}
+        RequestLanding::Blocked(problem) => {
+            value.push_str(&format!(" (cannot land: {})", problem.labels().join(", ")));
+        }
+        RequestLanding::Unavailable => {
+            // A read that failed is not a clean bill, and the cached count is
+            // not one either: the row says the data is unavailable instead of
+            // stating a number as though the forge had answered (E-15). What
+            // another read did establish - that one is bound, that Auto-fix
+            // waits, that it merged - is still said, because the user can act on
+            // it and this read failing does not unsay it.
+            value = format!("{REQUESTS_UNAVAILABLE_TEXT}{state}");
+        }
     }
     // Nothing has happened with a request, and nothing is wrong with one: the
     // row's own request icon already says there are none.
-    if badge.count > 0 || matches!(badge.state, PrState::Failing) {
+    if badge.count > 0 || landing != RequestLanding::Clean {
         fields.push(TipField::new("Requests", value));
     }
     fields
@@ -479,17 +578,24 @@ fn backend_id() -> IdSalt {
     IdSalt::new("sessions_backend")
 }
 
-/// The colour a merged request is drawn in: the theme's fifth categorical
-/// colour (its magenta), as the forges show a merged pull/merge request. The
-/// request list and the row badge both use it, so "merged" reads the same
-/// everywhere.
+/// The colour a merged request is drawn in: the fill of the badge a merged
+/// request carries ([`state_tone`]), so the row's icon and the card's badge
+/// are one Material role rather than two shades of one.
+///
+/// It is read from the badge rather than named again here: a second spelling
+/// of the role is exactly how the icon and the badge drifted apart before.
+/// The request list and the row badge both draw in it, so "merged" reads the
+/// same everywhere.
 fn merged_colour(palette: &Palette) -> Color32 {
-    palette.color(ThemeColor::Categorical(4))
+    badge_colours(palette, state_tone(MERGED_STATE)).0
 }
 
 /// The colour of a pull-request badge: muted with no request, accent for
-/// past ones, success while one is bound, warning while Auto-fix waits and
-/// purple once the newest request is merged.
+/// past ones, success while one is bound, warning while Auto-fix waits, the
+/// tertiary role once the newest request is merged ([`merged_colour`], the same
+/// role the card's merged badge fills with), error when it cannot land, and the
+/// informational colour when the state could not be read - unknown is neither a
+/// failure nor a clean bill (E-15).
 ///
 /// # Arguments
 ///
@@ -508,6 +614,7 @@ pub fn pr_colour(state: PrState, palette: &Palette) -> Color32 {
         PrState::Paused => palette.warning,
         PrState::Merged => merged_colour(palette),
         PrState::Failing => palette.error,
+        PrState::Unavailable => palette.info,
     }
 }
 
@@ -602,6 +709,28 @@ fn paint_backend_icon(painter: &Painter, q: Rect, kind: ExecutionBackendKind, co
     }
 }
 
+/// How much room a session row's request count has, in points: its own column
+/// less the request icon and the gap the count starts after.
+///
+/// The count is painted into this room, so a column too narrow for the number
+/// elides it rather than letting it run into the backend icon beside it (E-12).
+///
+/// # Arguments
+///
+/// * `pr_slot` - the row's request column.
+/// * `icon` - the request icon drawn at its left edge.
+///
+/// # Returns
+///
+/// The room left for the number; never negative.
+#[must_use]
+pub fn count_room(pr_slot: Rect, icon: Rect) -> f32 {
+    (pr_slot.right() - (icon.right() + COUNT_ICON_GAP)).max(0.0)
+}
+
+/// Gap between a session row's request icon and its count, in points.
+const COUNT_ICON_GAP: f32 = 2.0;
+
 /// Paint the right-hand columns of a session row: the pull-request icon
 /// and count in `pr_slot` and the backend icon in `backend_slot`.
 fn paint_session_badges(
@@ -616,12 +745,25 @@ fn paint_session_badges(
     let colour = pr_colour(badge.state, palette);
     let icon = Rect::from_min_size(pr_slot.min, egui::Vec2::splat(pr_slot.height()));
     paint_pr_icon(painter, icon_square(icon, 0.85), colour);
+    // The count stays inside its own column. The column is sized for the widest
+    // count in the list, so this only bites on a row squeezed narrower than that
+    // - and then the number is elided rather than spilled over the backend icon
+    // beside it. An unknown count is drawn as `?`, never as a number the row
+    // cannot stand behind (E-15).
     let font = egui::TextStyle::Small.resolve(ui.style());
-    painter.text(
-        pos2(icon.right() + 2.0, pr_slot.center().y),
-        egui::Align2::LEFT_CENTER,
-        badge.count.to_string(),
+    let count = elided_galley(
+        ui,
+        &badge.count_text(),
         font,
+        colour,
+        count_room(pr_slot, icon),
+    );
+    painter.galley(
+        pos2(
+            icon.right() + COUNT_ICON_GAP,
+            pr_slot.center().y - count.size().y / 2.0,
+        ),
+        count,
         colour,
     );
     paint_backend_icon(
@@ -684,7 +826,23 @@ fn action_row(
 }
 
 /// The content of one row.
-fn row_text(ui: &egui::Ui, app: &App, row: &SidebarRow, palette: &Palette) -> Atoms<'static> {
+///
+/// # Arguments
+///
+/// * `ui` - the sidebar's ui.
+/// * `app` - the App the row describes.
+/// * `row` - what the row is.
+/// * `palette` - the colours.
+/// * `count_width` - how wide the request-count column is
+///   ([`count_column`]), so a session row's columns line up with every other
+///   one.
+fn row_text(
+    ui: &egui::Ui,
+    app: &App,
+    row: &SidebarRow,
+    palette: &Palette,
+    count_width: f32,
+) -> Atoms<'static> {
     let font = egui::TextStyle::Button.resolve(ui.style());
     // Titles, names and descriptions are user text: draw what the font
     // cannot as ASCII stand-ins.
@@ -749,7 +907,9 @@ fn row_text(ui: &egui::Ui, app: &App, row: &SidebarRow, palette: &Palette) -> At
             )
                 .into_atoms()
         }
-        SidebarRow::Session { id, title, .. } => session_atoms(ui, app, id, &shown(title), palette),
+        SidebarRow::Session { id, title, .. } => {
+            session_atoms(ui, app, id, &shown(title), palette, count_width)
+        }
         SidebarRow::SubAgent {
             agent,
             task,
@@ -1236,14 +1396,76 @@ fn row_indent_id() -> IdSalt {
     IdSalt::new("sessions_row_indent")
 }
 
+/// The smallest request-count column a session row keeps, as the count it is
+/// measured with: two digits, so a list of single-digit counts keeps the column
+/// it has always had instead of jittering with every refresh.
+const COUNT_COLUMN_FLOOR: usize = 88;
+
+/// The count a session row's column is sized to hold.
+///
+/// The column is as wide as the widest count the pane's session rows show, so
+/// every row's columns line up and the widest number is never squeezed by a
+/// neighbour's slot (E-12).
+///
+/// # Arguments
+///
+/// * `widest` - the largest request count any session row in the list shows.
+///
+/// # Returns
+///
+/// The number to measure the column with, e.g. `1234`.
+#[must_use]
+pub fn count_column_text(widest: usize) -> String {
+    widest.max(COUNT_COLUMN_FLOOR).to_string()
+}
+
+/// The width of a session row's request-count column, in points.
+///
+/// # Arguments
+///
+/// * `ui` - the ui whose fonts measure the count.
+/// * `app` - the App whose cached request totals are read.
+/// * `rows` - the rows the pane is drawing.
+/// * `palette` - the palette that gives the count its colour.
+///
+/// # Returns
+///
+/// The width of [`count_column_text`] for the widest count in `rows`.
+fn count_column(ui: &egui::Ui, app: &App, rows: &[SidebarRow], palette: &Palette) -> f32 {
+    let widest = rows
+        .iter()
+        .filter_map(|row| match row {
+            SidebarRow::Session { id, .. } => Some(pr_badge(app, id).count),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    ui.painter()
+        .layout_no_wrap(count_column_text(widest), small, palette.text)
+        .size()
+        .x
+}
+
 /// A session row: its title (and attention dot), then the fixed-width
 /// pull-request and backend columns, painted by [`paint_session_badges`].
+///
+/// # Arguments
+///
+/// * `ui` - the sidebar's ui.
+/// * `app` - the App the row describes.
+/// * `id` - the session's id.
+/// * `title` - its title, already made drawable.
+/// * `palette` - the colours.
+/// * `count_width` - how wide the request-count column is
+///   ([`count_column`]).
 fn session_atoms(
     ui: &egui::Ui,
     app: &App,
     id: &str,
     title: &str,
     palette: &Palette,
+    count_width: f32,
 ) -> Atoms<'static> {
     let size = egui::TextStyle::Button.resolve(ui.style()).size;
     let attention = attention_of(app, id);
@@ -1252,30 +1474,31 @@ fn session_atoms(
     if open || matches!(attention, Attention::Unread | Attention::Waiting) {
         text = text.strong();
     }
-    // Room for the icon and a two-digit count, so every row's columns line
-    // up whatever its count.
-    let small = egui::TextStyle::Small.resolve(ui.style());
-    let digits = ui
-        .painter()
-        .layout_no_wrap("88".to_string(), small, palette.text)
-        .size()
-        .x;
     let mut atoms = text.into_atoms();
     atoms.push_left(Atom::custom(row_indent_id(), vec2(SESSION_INDENT, size)));
     if attention_colour(attention, palette).is_some() {
         atoms.push_right(Atom::custom(attention_id(), vec2(size * 0.7, size)));
     }
     atoms.push_right(Atom::grow());
-    atoms.push_right(Atom::custom(pr_id(), vec2(size + 2.0 + digits, size)));
+    atoms.push_right(Atom::custom(pr_id(), vec2(size + 2.0 + count_width, size)));
     atoms.push_right(Atom::custom(backend_id(), vec2(size, size)));
     push_controls(&mut atoms, size);
     atoms
 }
 
+/// The forge's state word for a request it has merged.
+pub const MERGED_STATE: &str = "merged";
+
 /// A request's state as the colour family of its badge and leading container:
 /// `Open` in the primary one, `Merged` in the tertiary one the forges show
 /// merges in, `Closed` in the error one, and any other state in the neutral
 /// one.
+///
+/// A merged request's tone is [`BadgeTone::TertiarySolid`] rather than
+/// [`BadgeTone::Tertiary`], because its colour is the one the session row's
+/// icon is stroked in ([`merged_colour`] reads it from here): the icon and the
+/// card's badge must be the same Material role, and a container role is a
+/// shade of the role, not the role.
 ///
 /// # Arguments
 ///
@@ -1284,10 +1507,11 @@ fn session_atoms(
 /// # Returns
 ///
 /// The badge's tone.
-fn state_tone(state: &str) -> BadgeTone {
+#[must_use]
+pub fn state_tone(state: &str) -> BadgeTone {
     match state {
         "open" => BadgeTone::Primary,
-        "merged" => BadgeTone::Tertiary,
+        MERGED_STATE => BadgeTone::TertiarySolid,
         "closed" => BadgeTone::Error,
         _ => BadgeTone::Neutral,
     }
@@ -1513,8 +1737,9 @@ struct RequestEntry {
     request: SessionRequest,
     /// Its diff size, once read.
     stats: Option<DiffStats>,
-    /// Whether the Auto-fix watcher polls it.
-    watched: bool,
+    /// What Auto-fix is doing with it: polling it, paused waiting on the user,
+    /// or neither.
+    autofix: AutofixMode,
     /// Why it cannot land, when anything does: the card names it, so a red row
     /// badge is explained by opening the list.
     problem: RequestProblem,
@@ -1540,7 +1765,13 @@ fn request_entries(app: &App, session_id: &str) -> Vec<RequestEntry> {
             let key = (request.host.clone(), request.repo.clone(), request.number);
             RequestEntry {
                 stats: app.sidebar.request_stats.get(&key).copied(),
-                watched: app.sidebar.watched_requests.contains(&key),
+                autofix: if app.sidebar.watched_requests.contains(&key) {
+                    AutofixMode::On
+                } else if app.sidebar.paused_requests.contains(&key) {
+                    AutofixMode::Paused
+                } else {
+                    AutofixMode::Off
+                },
                 problem: app
                     .sidebar
                     .request_problems
@@ -1659,18 +1890,19 @@ fn draw_row_card(
 /// letter), the request's title as the headline, and under it the state as a
 /// small filled [`badge`] beside the repository and number - with one more
 /// badge per reason the request cannot land, so a red row badge is explained
-/// where it is read. The trailing column holds the diff size in the theme's
-/// own added/removed colours and, while Auto-fix watches the request, the
-/// Material `autorenew` icon in the accent colour.
+/// where it is read. The trailing column holds the diff size in the theme's own
+/// added/removed colours and, while Auto-fix is engaged with the request, the
+/// Material `autorenew` icon in an `m3` role: `primary` while the watcher polls
+/// it, `tertiary` while it is paused waiting on the user (E-14).
 ///
 /// Hovering or pressing the row draws the Material state layer over it, so the
 /// row answers the pointer the way every other item in the window does. A
 /// click opens the request.
 ///
 /// Its accessible name says everything the row shows - the repository and
-/// number, the title, the state, the diff size and the Auto-fix watch - and
-/// its description carries the supporting line, because the badges, the diff
-/// and the icon are painted rather than read from labels.
+/// number, the title, the state, the diff size and what Auto-fix is doing with
+/// it - and its description carries the supporting line, because the badges,
+/// the diff and the icon are painted rather than read from labels.
 ///
 /// # Arguments
 ///
@@ -1691,7 +1923,7 @@ fn request_entry(
     let RequestEntry {
         request,
         stats,
-        watched,
+        autofix,
         problem,
     } = entry;
     let number = request_number(request);
@@ -1718,8 +1950,10 @@ fn request_entry(
     if !labels.is_empty() {
         details.push_str(&format!(", cannot land: {}", labels.join(", ")));
     }
-    if *watched {
+    if *autofix == AutofixMode::On {
         details.push_str(", watched by Auto-fix");
+    } else if *autofix == AutofixMode::Paused {
+        details.push_str(", Auto-fix paused, waiting on you");
     }
     name.push_str(&format!(" ({details})"));
     let (rect, response) = ui.allocate_exact_size(
@@ -1745,7 +1979,7 @@ fn request_entry(
                 labels: &labels,
                 number: &number,
                 diff,
-                watched: *watched,
+                autofix: *autofix,
             },
             palette,
             ink,
@@ -1759,6 +1993,12 @@ fn request_entry(
             ink.content.gamma_multiply(state_opacity(&response)),
         ),
     );
+    // A request reached by `Tab` shows the Material focus ring, as the pane's
+    // own cards do, so a keyboard reader can see which request `Enter` opens.
+    paint_focus_ring(ui, &response, CornerRadius::same(radius::SM), palette);
+    // The row acts from the keyboard, so the pane records it: without that the
+    // `Enter` that opens the request would also send the prompt's draft.
+    crate::panels::keyboard_owner::register(ui.ctx(), response.id);
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(name));
     response
@@ -1779,8 +2019,8 @@ struct EntryPaint<'a> {
     number: &'a str,
     /// Its diff size, once read.
     diff: Option<(u64, u64)>,
-    /// Whether Auto-fix watches it.
-    watched: bool,
+    /// What Auto-fix is doing with it: polling it, paused on it, or nothing.
+    autofix: AutofixMode,
 }
 
 /// Padding inside a request row, in points.
@@ -1833,6 +2073,33 @@ const ENTRY_WATCH_ICON: f32 = 14.0;
 /// Gap between the diff size and the Auto-fix icon, in points.
 const ENTRY_WATCH_GAP: f32 = 8.0;
 
+/// The colour of the Auto-fix icon a request row draws, or `None` when Auto-fix
+/// is not engaged with the request at all.
+///
+/// The icon answers one question - is Auto-fix doing something with this
+/// request? - so a paused binding draws it too: it is waiting on the user, not
+/// finished, and leaving the icon off was the one place the card could have
+/// said "on, but waiting" and said nothing (E-14). The two states are told
+/// apart by the Material role they are painted in instead of by one of them
+/// drawing nothing.
+///
+/// # Arguments
+///
+/// * `mode` - what Auto-fix is doing with the request.
+/// * `palette` - the colours to draw with.
+///
+/// # Returns
+///
+/// The `primary` role while the watcher polls it, the `tertiary` role while it
+/// is paused, and `None` when Auto-fix is off.
+fn autofix_colour(mode: AutofixMode, palette: &Palette) -> Option<Color32> {
+    match mode {
+        AutofixMode::On => Some(rgb(palette.m3.primary)),
+        AutofixMode::Paused => Some(rgb(palette.m3.tertiary)),
+        AutofixMode::Off => None,
+    }
+}
+
 /// A request row's supporting line laid out: the state badge and the
 /// repository with its number on the first row, one badge per reason the
 /// request cannot land below it.
@@ -1846,8 +2113,11 @@ pub struct SupportingLine {
     /// number needs.
     pub place: PlacedRun,
     /// One run per reason it cannot land, in the order they are named: every
-    /// reason is placed, none is dropped.
+    /// reason that fits is placed, none is dropped in favour of another.
     pub labels: Vec<PlacedRun>,
+    /// How many reasons the line had no room for, and so left to an ellipsis
+    /// after the last one it placed.
+    pub elided: usize,
     /// How many rows the line takes.
     pub rows: usize,
 }
@@ -1865,9 +2135,12 @@ pub struct SupportingLine {
 /// stays inside [`REQUEST_ENTRY_HEIGHT`]. The widths are still measured and
 /// placed rather than assumed: a reason that will not fit beside the number
 /// moves down to the next row, which has the whole line, so a narrower column
-/// reflows instead of dropping a reason. That keeps the line within
-/// [`REQUEST_ENTRY_MAX_SUPPORTING_ROWS`] whenever each reason fits the line on
-/// its own, which the card's own width always allows.
+/// reflows instead of dropping a reason.
+///
+/// [`REQUEST_ENTRY_MAX_SUPPORTING_ROWS`] is a guarantee, not an expectation: a
+/// reason that would need a third row is not placed at all, and is counted in
+/// [`SupportingLine::elided`] for the painter to show as an ellipsis. A row that
+/// grew a third one would overlap the next request (E-13).
 ///
 /// # Arguments
 ///
@@ -1902,13 +2175,21 @@ pub fn supporting_line(
     // is placed, so nothing can take it. Every later row has the whole line.
     let first_limit = (avail - place_width - gap).max(0.0);
     let mut placed = Vec::with_capacity(labels.len());
+    let mut elided = 0;
     let mut row = 0;
     let mut x = pill_run.width + gap;
     let mut limit = first_limit;
     // Where the first row's content ends, which is where the number starts.
     let mut first_end = pill_run.width;
-    for width in labels {
+    for (index, width) in labels.iter().enumerate() {
         if x > 0.0 && x + width > limit {
+            // The last row the entry has room for: a reason that does not fit
+            // there is left to the ellipsis rather than drawn over the request
+            // below.
+            if row + 1 >= REQUEST_ENTRY_MAX_SUPPORTING_ROWS {
+                elided = labels.len() - index;
+                break;
+            }
             row += 1;
             x = 0.0;
             limit = avail;
@@ -1934,6 +2215,7 @@ pub fn supporting_line(
         pill: pill_run,
         place: place_run,
         labels: placed,
+        elided,
         rows: row + 1,
     }
 }
@@ -1969,10 +2251,11 @@ fn paint_request_entry(
     paint_pr_glyph(painter, icon_square(circle, 0.58), glyph_ink);
 
     // The trailing column: the diff size in the theme's own added and removed
-    // colours, then the Auto-fix icon while it watches.
+    // colours, then the Auto-fix icon while Auto-fix is engaged with the
+    // request.
     let small = egui::FontId::proportional(text_size::SMALL);
     let mut trailing_left = rect.right() - ENTRY_PADDING;
-    if entry.watched {
+    if let Some(colour) = autofix_colour(entry.autofix, palette) {
         let icon = Rect::from_min_size(
             pos2(
                 trailing_left - ENTRY_WATCH_ICON,
@@ -1980,8 +2263,8 @@ fn paint_request_entry(
             ),
             Vec2::splat(ENTRY_WATCH_ICON),
         );
-        let galley = icon_galley(ui, Icon::Autofix, ENTRY_WATCH_ICON, palette.accent);
-        painter.galley(icon.left_top(), galley, palette.accent);
+        let galley = icon_galley(ui, Icon::Autofix, ENTRY_WATCH_ICON, colour);
+        painter.galley(icon.left_top(), galley, colour);
         trailing_left = icon.left() - ENTRY_WATCH_GAP;
     }
     if let Some((added, removed)) = entry.diff {
@@ -2069,6 +2352,27 @@ fn paint_request_entry(
     for (run, label) in line.labels.iter().zip(entry.labels) {
         paint_badge(ui, palette, BadgeTone::Error, label, run_at(*run));
     }
+    // A reason the line had no room for is a cut, not a silence: the ellipsis
+    // after the last one placed says the row is showing only some of them.
+    if line.elided > 0 {
+        let row = line.rows.saturating_sub(1);
+        let after = line
+            .labels
+            .iter()
+            .rev()
+            .find(|run| run.row == row)
+            .map_or(0.0, |run| run.left + run.width + ENTRY_BADGE_GAP);
+        painter.text(
+            pos2(
+                text_left + after,
+                gap_between_rows.mul_add(row as f32, facts_top) + line_height / 2.0,
+            ),
+            egui::Align2::LEFT_CENTER,
+            "\u{2026}",
+            egui::FontId::proportional(text_size::SMALL),
+            ink.labels,
+        );
+    }
     paint_badge(ui, palette, entry.tone, entry.pill, run_at(line.pill));
     // The repository and number close the row of facts. The number is never cut
     // off: a column too narrow for the whole line elides the repository around
@@ -2119,6 +2423,10 @@ impl SessionsView {
     pub fn show(&mut self, ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         refresh_if_dirty(app);
         let rows = build_rows(app);
+        // The request-count column is measured once, from the widest count the
+        // rows above show, so every row's columns line up and the count of the
+        // busiest session is not squeezed by a neighbour's narrower slot.
+        let count_width = count_column(ui, app, &rows, palette);
         // Rebuilt rows can put a spacer under the cursor; move off it, as
         // the TUI does.
         app.sidebar.cursor = selectable(
@@ -2208,10 +2516,12 @@ impl SessionsView {
                 // active indicator (a `secondary_container` pill, as
                 // `material::sheet::drawer_item` draws it); the others draw
                 // the same pill only while hovered.
-                let mut button =
-                    egui::Button::selectable(highlighted, row_text(ui, app, row, palette))
-                        .frame_when_inactive(highlighted)
-                        .corner_radius(row_height / 2.0);
+                let mut button = egui::Button::selectable(
+                    highlighted,
+                    row_text(ui, app, row, palette, count_width),
+                )
+                .frame_when_inactive(highlighted)
+                .corner_radius(row_height / 2.0);
                 if highlighted {
                     button = button.fill(crate::palette::rgb(palette.m3.secondary_container));
                 }

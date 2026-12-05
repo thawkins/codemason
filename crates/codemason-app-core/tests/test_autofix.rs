@@ -8,10 +8,11 @@
 
 use std::path::{Path, PathBuf};
 
-use codemason_agent::event::Event;
+use codemason_agent::event::{Event, RequestIdentity};
+use codemason_agent::project::requests::{BindOutcome, RequestInfo, RequestState};
 use codemason_agent::project::{ProjectRemote, RemoteKind};
 use codemason_app_core::app::App;
-use codemason_app_core::app::autofix::parse_request_ref;
+use codemason_app_core::app::autofix::{bind_message, parse_request_ref};
 use codemason_app_core::open_in::{LaunchEnv, url_spec};
 use codemason_storage::SessionRequest;
 
@@ -83,6 +84,21 @@ fn checkout_without_remote(name: &str) -> PathBuf {
     dir.canonicalize().expect("canonical dir")
 }
 
+/// [`checkout_without_remote`] with `branch` checked out, so only `git` can say
+/// which branch the directory is on.
+fn checkout_on_branch(name: &str, branch: &str) -> PathBuf {
+    let dir = checkout_without_remote(name);
+    let status = std::process::Command::new("git")
+        .args(["checkout", "--quiet", "-b", branch])
+        .current_dir(&dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .status()
+        .expect("git checkout");
+    assert!(status.success(), "git checkout -b {branch}");
+    dir
+}
+
 #[test]
 fn test_autofix_parse_request_ref_numbers_and_urls() {
     let github = remote(RemoteKind::GitHub, "acme/app");
@@ -120,6 +136,15 @@ fn test_autofix_parse_request_ref_numbers_and_urls() {
     assert!(
         other_repo.is_err_and(|e| e.contains("acme/app")),
         "a URL of another repository is refused"
+    );
+    assert!(
+        parse_request_ref("https://github.com/x/acme/app/pull/12", &github).is_err(),
+        "the repository is the whole path, not a suffix of it: this URL merely *ends* \
+         with `/acme/app` and names `x/acme/app`"
+    );
+    assert!(
+        parse_request_ref("https://github.com/acme/app/sub/pull/12", &github).is_err(),
+        "and a sub-path of the repository is not the repository either"
     );
     assert!(
         parse_request_ref("https://github.com/acme/app/issues/3", &github).is_err(),
@@ -180,6 +205,42 @@ async fn test_autofix_status_shows_binding_and_unbind_clears_it() {
 
     app.execute_slash_command("/autofix unbind").await;
     assert!(last_message(&app).contains("not bound"));
+}
+
+#[tokio::test]
+async fn test_autofix_status_does_not_read_the_checked_out_branch_itself() {
+    // D-01: `/autofix status` resolved the session's branch before it answered.
+    // For a session with no checkout record the answer is in the directory, and
+    // reading it is a `git symbolic-ref` process - run, until this was fixed, on
+    // the thread that took the key. The command therefore cannot name a branch
+    // it has not read: it speaks of "this session's branch", and the worker that
+    // does read it names it in its notice.
+    let mut app = support::make_app();
+    let dir = checkout_on_branch("deferred-branch", "autofix-deferred");
+    app.storage
+        .create_session("s-deferred", &dir.display().to_string())
+        .expect("session");
+    app.session.session_id = Some("s-deferred".to_string());
+    app.session.directory = dir;
+    assert!(
+        app.storage
+            .session_checkout("s-deferred")
+            .expect("read")
+            .and_then(|checkout| checkout.branch)
+            .is_none(),
+        "the fixture's session has no recorded branch"
+    );
+
+    app.execute_slash_command("/autofix status").await;
+    let status = last_message(&app);
+    assert!(
+        status.contains("this session's branch"),
+        "the reply cannot name a branch it has not read: {status}"
+    );
+    assert!(
+        !status.contains("autofix-deferred"),
+        "the reply named the checked-out branch, so it read git before answering: {status}"
+    );
 }
 
 #[tokio::test]
@@ -256,17 +317,176 @@ async fn test_autofix_bind_without_remote_and_unknown_subcommand() {
     app.session.directory = checkout_without_remote("no_remote");
 
     app.execute_slash_command("/autofix bind 3").await;
+    let failure = last_message(&app);
     assert!(
-        app.status.contains("no GitHub or GitLab remote"),
-        "{}",
-        app.status
+        failure.contains("[err]") && failure.contains("no GitHub or GitLab remote"),
+        "a failed bind says why in the transcript, not only in a status line that expires: \
+         {failure}"
+    );
+    assert_eq!(
+        app.status, "autofix: bind",
+        "the status line names the command"
     );
 
     app.execute_slash_command("/autofix frobnicate").await;
-    assert!(app.status.contains("unknown subcommand"), "{}", app.status);
+    assert!(
+        last_message(&app).contains("[err] unknown subcommand"),
+        "{}",
+        last_message(&app)
+    );
 
     app.execute_slash_command("/autofix help").await;
     assert!(last_message(&app).contains("/autofix bind"));
+}
+
+#[tokio::test]
+async fn test_autofix_help_takes_an_argument_and_other_arms_refuse_one() {
+    let (mut app, id) = app_with_session().await;
+    app.storage
+        .set_session_request(&binding(&id))
+        .expect("bind");
+
+    // `/autofix help me` asks for help about `me`, and gets the help text
+    // rather than `unknown subcommand`.
+    app.execute_slash_command("/autofix help me").await;
+    assert!(
+        last_message(&app).contains("/autofix unbind"),
+        "{}",
+        last_message(&app)
+    );
+
+    // A word the subcommand cannot use is refused, not silently dropped.
+    for command in ["/autofix unbind now", "/autofix on please"] {
+        app.execute_slash_command(command).await;
+        let reply = last_message(&app);
+        assert!(
+            reply.contains("[err]") && reply.contains("takes no argument"),
+            "{command}: {reply}"
+        );
+    }
+    assert!(
+        app.storage.session_request(&id).expect("read").is_some(),
+        "`/autofix unbind now` must not have unbound anything"
+    );
+    assert!(
+        app.storage
+            .session_autofix(&id)
+            .expect("read")
+            .is_none_or(|state| !state.enabled),
+        "and `/autofix on please` must not have turned anything on"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_status_reports_an_archived_session() {
+    let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
+
+    app.execute_slash_command("/autofix status").await;
+    assert!(
+        !last_message(&app).contains("archived"),
+        "a live session is not reported as archived: {}",
+        last_message(&app)
+    );
+
+    app.storage.archive_session(&id).expect("archive");
+    app.execute_slash_command("/autofix status").await;
+    let status = last_message(&app);
+    assert!(
+        status.contains("Session archived"),
+        "the watcher skips an archived session's binding, so `Auto-fix: on` alone is \\\n         the wrong answer: {status}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_trigger_for_a_replaced_binding_is_dropped() {
+    let (mut app, id) = app_with_session().await;
+    watch(&app, &id);
+    // The watcher read MR !5 and published this a moment ago. In the meantime
+    // the agent opened a pull request, which rebound the session.
+    let stale = identity_of(&id);
+    app.storage
+        .set_session_request(&github_binding(&id))
+        .expect("rebind");
+    app.storage
+        .set_session_autofix(&id, true)
+        .expect("autofix on");
+    app.session.is_processing = true;
+
+    app.handle_event(trigger_for(
+        &id,
+        stale,
+        "ci",
+        "MR !5 auto-fix: CI failed",
+        "Fix the CI of MR !5.",
+    ))
+    .await;
+
+    assert!(
+        app.session.input_queue.is_empty(),
+        "the previous request's prompt must not be delivered into a turn about the new one"
+    );
+    assert!(
+        !app.session
+            .messages
+            .iter()
+            .any(|m| m.text_content().contains("MR !5")),
+        "and it must not appear in the transcript either"
+    );
+
+    // The same wake-up for the request the session *is* bound to is delivered.
+    let current = RequestIdentity {
+        forge: "github".to_string(),
+        host: "github.com".to_string(),
+        repo: "acme/app".to_string(),
+        number: 12,
+    };
+    app.handle_event(trigger_for(
+        &id,
+        current,
+        "ci",
+        "PR #12 auto-fix: CI failed",
+        "Fix the CI of PR #12.",
+    ))
+    .await;
+    assert_eq!(
+        app.session.input_queue.front().map(|q| q.text.as_str()),
+        Some("Fix the CI of PR #12.")
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_bind_of_a_merged_request_warns_that_nothing_will_watch_it() {
+    let merged = RequestInfo {
+        number: 12,
+        title: "Add menu".to_string(),
+        web_url: "https://github.com/acme/app/pull/12".to_string(),
+        source_branch: "menu".to_string(),
+        state: RequestState::Merged,
+        diff_stats: None,
+        problem: codemason_storage::RequestProblem::default(),
+        ci_known: true,
+        head_sha: None,
+    };
+    let notice = bind_message(
+        RemoteKind::GitHub,
+        None,
+        &BindOutcome::Bound(merged.clone()),
+    );
+    assert!(notice.contains("Bound to PR #12"), "{notice}");
+    assert!(
+        notice.contains("It is merged, so there is nothing to watch."),
+        "the same words `/autofix on` uses: {notice}"
+    );
+
+    // An open request reads as a plain success.
+    let open = RequestInfo {
+        state: RequestState::Open,
+        ..merged
+    };
+    let notice = bind_message(RemoteKind::GitHub, None, &BindOutcome::Bound(open));
+    assert!(notice.contains("Bound to PR #12"), "{notice}");
+    assert!(!notice.contains("nothing to watch"), "{notice}");
 }
 
 /// An app with two sessions, `a` in the background and `b` focused.
@@ -301,12 +521,37 @@ fn watch(app: &App, id: &str) {
         .expect("autofix on");
 }
 
+/// The identity a wake-up carries: `watch` binds [`binding`], so that is the
+/// request the watcher would have published it for.
+fn identity_of(session_id: &str) -> RequestIdentity {
+    let bound = binding(session_id);
+    RequestIdentity {
+        forge: bound.forge,
+        host: bound.host,
+        repo: bound.repo,
+        number: bound.number,
+    }
+}
+
 fn trigger(session_id: &str, kind: &str, summary: &str, prompt: &str) -> Event {
+    trigger_for(session_id, identity_of(session_id), kind, summary, prompt)
+}
+
+/// A wake-up for an explicitly named request, so a test can publish one the
+/// session is no longer bound to.
+fn trigger_for(
+    session_id: &str,
+    request: RequestIdentity,
+    kind: &str,
+    summary: &str,
+    prompt: &str,
+) -> Event {
     Event::AutofixTrigger {
         session_id: session_id.to_string(),
         kind: kind.to_string(),
         summary: summary.to_string(),
         prompt: prompt.to_string(),
+        request,
     }
 }
 
@@ -314,7 +559,11 @@ fn trigger(session_id: &str, kind: &str, summary: &str, prompt: &str) -> Event {
 async fn test_autofix_on_off_and_status() {
     let (mut app, id) = app_with_session().await;
     app.execute_slash_command("/autofix on").await;
-    assert!(app.status.contains("not bound"), "{}", app.status);
+    assert!(
+        last_message(&app).contains("[err]") && last_message(&app).contains("not bound"),
+        "{}",
+        last_message(&app)
+    );
 
     app.storage
         .set_session_request(&github_binding(&id))

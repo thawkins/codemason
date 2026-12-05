@@ -365,6 +365,62 @@ async fn test_request_binding_github_ci_read_failure_keeps_the_request() {
     .expect("an unreadable check list does not lose the request");
     assert_eq!(info.number, 7);
     assert!(!info.problem.ci_failed);
+    assert!(!info.ci_known, "a refused check list is not a passing one");
+    assert!(
+        info.problem_to_store().is_none(),
+        "a refresh must keep the failure the row already reports rather than \
+         store `ci_failed: false` it never read"
+    );
+}
+
+#[tokio::test]
+async fn test_request_binding_github_malformed_check_list_is_not_a_clean_ci() {
+    // A 200 whose body is not the list we asked for is a malformed answer, not
+    // an empty one: the request still answers, but its CI is unknown, so the
+    // history refresh must not overwrite a known failure with the clean
+    // default.
+    let server = MockServer::start().await;
+    let mut pull = github_pull(7, "fix", "acme/app");
+    pull["head"]["sha"] = json!("abc");
+    pull["mergeable"] = json!(true);
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/commits/abc/check-runs"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "nope": [] })))
+        .mount(&server)
+        .await;
+    let source = RequestSource::GitHub(GitHubClient::with_base_url(
+        server.uri(),
+        "token".to_string(),
+    ));
+    let info = get_request(
+        &source,
+        &remote(RemoteKind::GitHub, "github.com", "acme/app"),
+        7,
+    )
+    .await
+    .expect("a malformed check list does not lose the request");
+    assert_eq!(info.number, 7);
+    assert!(!info.ci_known, "a malformed list is not a CI verdict");
+    assert!(info.problem_to_store().is_none());
+
+    // A conflict is read from the pull request itself, so it is still stored:
+    // that row is drawn red whether or not its checks could be read.
+    let conflicted = codemason_agent::project::requests::RequestInfo {
+        problem: codemason_storage::RequestProblem {
+            conflict: true,
+            ci_failed: false,
+        },
+        ..info
+    };
+    assert_eq!(
+        conflicted.problem_to_store().map(|p| p.conflict),
+        Some(true)
+    );
 }
 
 #[tokio::test]
@@ -430,4 +486,96 @@ async fn test_request_binding_github_open_requests_after_a_repo_rename() {
     .await
     .expect("lookup");
     assert_eq!(open.iter().map(|r| r.number).collect::<Vec<_>>(), [4]);
+}
+
+#[tokio::test]
+async fn test_request_binding_github_open_requests_after_a_rename_without_ids() {
+    // The same rename, from a response that carries no repository ids: only the
+    // names are left, and head and base agree on the new one. Comparing the
+    // head with `origin`'s old `owner/name` found nothing here, so the
+    // repository's own request was dropped.
+    let server = MockServer::start().await;
+    let named = |number: u64, head_name: &str| {
+        let mut pull = github_pull(number, "fix", head_name);
+        pull["base"] = json!({ "ref": "main", "repo": { "full_name": "acme/app-v2" } });
+        pull
+    };
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!(
+                    [named(4, "acme/app-v2"), named(5, "someone/app-v2"),]
+                )),
+        )
+        .mount(&server)
+        .await;
+    let source = RequestSource::GitHub(GitHubClient::with_base_url(
+        server.uri(),
+        "test-token".to_string(),
+    ));
+    let open = open_requests_for_branch(
+        &source,
+        &remote(RemoteKind::GitHub, "github.com", "acme/app"),
+        "fix",
+    )
+    .await
+    .expect("lookup");
+    assert_eq!(open.iter().map(|r| r.number).collect::<Vec<_>>(), [4]);
+}
+
+#[tokio::test]
+async fn test_request_binding_github_ci_lists_page_with_one_query_string() {
+    // The paginated list helper appends `per_page`/`page` itself. A path that
+    // already ended in `?` used to gain a second separator, so the CI reads
+    // went out as `.../check-suites?&per_page=100&page=1` - the empty parameter
+    // and the parameters after it are not where the API expects them. A
+    // wiremock `query_param` matcher cannot see the difference, so this pins
+    // the URL that was actually sent.
+    let server = MockServer::start().await;
+    mount_open_pull_with_green_checks(&server, "abc").await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/commits/abc/check-suites"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "check_suites": [] })))
+        .mount(&server)
+        .await;
+    let source = RequestSource::GitHub(GitHubClient::with_base_url(
+        server.uri(),
+        "token".to_string(),
+    ));
+    get_request(
+        &source,
+        &remote(RemoteKind::GitHub, "github.com", "acme/app"),
+        7,
+    )
+    .await
+    .expect("request");
+
+    let sent: Vec<(String, Option<String>)> = server
+        .received_requests()
+        .await
+        .expect("requests")
+        .iter()
+        .map(|r| (r.url.path().to_string(), r.url.query().map(str::to_string)))
+        .collect();
+    for (path, query) in [
+        (
+            "/repos/acme/app/commits/abc/check-runs",
+            "filter=latest&per_page=100&page=1",
+        ),
+        (
+            "/repos/acme/app/commits/abc/check-suites",
+            "per_page=100&page=1",
+        ),
+        (
+            "/repos/acme/app/commits/abc/statuses",
+            "per_page=100&page=1",
+        ),
+    ] {
+        assert!(
+            sent.iter()
+                .any(|(p, q)| p == path && q.as_deref() == Some(query)),
+            "{path} was not read as `{path}?{query}`: {sent:?}"
+        );
+    }
 }

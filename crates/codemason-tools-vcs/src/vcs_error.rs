@@ -51,3 +51,66 @@ pub const fn classify_status(status: u16, rate_remaining: Option<u32>) -> VcsSta
         _ => VcsStatus::Other,
     }
 }
+
+/// A rate-limited response, carrying the forge's own back-off instruction as a
+/// `Duration` rather than as words in a message.
+///
+/// The clients return this as the error, so a caller can wait exactly as long
+/// as the forge asked instead of retrying into the same refusal. `Display`
+/// reproduces the message the client used to build with `bail!`, so an error
+/// path that only prints it reads the same as before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RateLimited {
+    /// The client's own wording, e.g. `GitHub rate limit exceeded. Path: /user`.
+    pub message: String,
+    /// How long the forge asked the caller to wait, when it said.
+    pub retry_after: Option<std::time::Duration>,
+}
+
+impl std::fmt::Display for RateLimited {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for RateLimited {}
+
+impl RateLimited {
+    /// The hint this error carries, or `None` when the forge sent none.
+    #[must_use]
+    pub fn retry_after(&self) -> Option<std::time::Duration> {
+        self.retry_after
+    }
+}
+
+/// The forge's own back-off instruction from a rate-limited response's headers.
+///
+/// Two fields say it, and GitHub sends both:
+///
+/// - `Retry-After`, the standard one: a number of seconds.
+/// - `x-ratelimit-reset`, GitHub's own: a Unix epoch, so it is converted
+///   against `now` and a reset already in the past yields no wait.
+///
+/// A hint of zero or one in the past is a reset that has happened, not an
+/// instruction to retry immediately, so it becomes `None` and the caller falls
+/// back to its own backoff.
+#[must_use]
+pub fn retry_after_hint(headers: &reqwest::header::HeaderMap) -> Option<std::time::Duration> {
+    if let Some(secs) = headers
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+    {
+        return (secs > 0).then(|| std::time::Duration::from_secs(secs));
+    }
+    let reset = headers
+        .get("x-ratelimit-reset")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let wait = reset.checked_sub(now)?;
+    (wait > 0).then(|| std::time::Duration::from_secs(wait))
+}

@@ -13,12 +13,18 @@
 //!   age of its last poll with the numbers from that tick, and, once there is
 //!   a request to count, how many are watched and paused. Each strip fits the
 //!   pane's width, so the header never wraps one long sentence across ragged
-//!   lines, and a blank pane never says "nothing watched" twice;
+//!   lines, and a blank pane never says "nothing watched" twice. The header is
+//!   pinned above the list rather than scrolled with it: it describes what the
+//!   list is showing, so it must not scroll out of sight;
 //! - under the last-poll strip, a [`CHECK_NOW`] button that scans every watched
 //!   request at once (`App::check_autofix_now`) instead of waiting for the
-//!   watcher's next scheduled tick;
+//!   watcher's next scheduled tick. It is pinned with the header, because the
+//!   pane's one action may not scroll away from the reader;
 //! - one section per project ([`codemason_app_core::autofix_panel::AutofixSection`]),
-//!   headed by the project's name and how many requests it holds;
+//!   headed by the project's name and how many requests it holds, in a body
+//!   whose entries are laid out up front ([`PaneLayout`]) and drawn only where
+//!   they are on screen, so a pane watching two hundred requests lays out the
+//!   handful the reader can see;
 //! - one card per request Auto-fix is engaged with, built from Material card
 //!   and badge anatomy: a status line of a state dot, the request's label and
 //!   its Auto-fix mode as a badge at the card's right edge, then the request's
@@ -34,29 +40,42 @@
 //!   request has had none, so a card never leaves the reader guessing whether
 //!   it was ever woken;
 //! - the watcher's poll problems, when its last poll had any, under a count
-//!   line that names them once instead of repeating a prefix on every row.
+//!   line that names them once instead of repeating a prefix on every row;
+//! - what the pane could not read, when the bindings read failed: the rows of
+//!   the read before it are no longer current, so it states that it could not
+//!   read them ([`READ_ERROR_TEXT`]) rather than drawing them, or drawing an
+//!   empty pane that would say nothing is watched.
 //!
 //! With nothing watched it says what will fill the panel ([`EMPTY_TEXT`],
-//! [`EMPTY_HINT`]).
+//! [`EMPTY_HINT`]) and offers the one action that gets a request there: a
+//! Material chip labelled [`EMPTY_ACTION`] that puts `/autofix on` in the
+//! prompt, as the Messages pane's starter actions do, leaving the sending to
+//! the reader.
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
 
 use codemason_app_core::app::App;
-use codemason_app_core::autofix_panel::{AutofixMode, AutofixRow, AutofixWatcherView};
+use codemason_app_core::autofix_panel::{
+    AutofixMode, AutofixRow, AutofixSection, AutofixWatcherView, READ_ERROR_TEXT,
+};
 // The wake-up copy belongs to the view that also renders it as plain text
 // (`AutofixPanelView::text_lines`), because that text is what bounds this
 // pane's scroll offset; taking it from there keeps the two in step.
 pub use codemason_app_core::autofix_panel::{NO_WAKEUPS, WAKEUPS_LABEL};
 use egui::{
-    Align, Color32, CursorIcon, FontId, Label, Layout, RichText, Role, Sense, Vec2, WidgetInfo,
+    Align, Color32, CursorIcon, FontId, Layout, Rect, Response, RichText, Role, Sense, Vec2,
+    WidgetInfo,
 };
 
 use super::rows::label_panel;
 use crate::material::badge::{BadgeTone, badge_at};
-use crate::material::button::small_button;
+use crate::material::button::focusable_small_button;
 use crate::material::card::{self, CardKind, paint_card};
-use crate::material::list::{Disclosure, dense_item};
+use crate::material::chip::{self, ChipKind};
+use crate::material::feedback::plain_tooltip;
+use crate::material::list::{DENSE_HEIGHT, Disclosure, dense_item};
 use crate::material::menu::menu_item;
+use crate::material::strip;
 use crate::material::{elided_galley, label_font, paint_focus_ring, paint_state_layer};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
@@ -70,8 +89,21 @@ pub const EMPTY_TEXT: &str = "No pull or merge request is watched";
 /// The line under [`EMPTY_TEXT`]: where a request comes from.
 pub const EMPTY_HINT: &str = "Open a PR/MR, then /autofix on in its session.";
 
+/// The empty pane's one action: the command that starts Auto-fix for the open
+/// session's request, offered as a chip that puts it in the prompt.
+///
+/// It is the command [`EMPTY_HINT`] names, so the pane says one thing and
+/// offers the same thing rather than describing a path the reader must then
+/// retype.
+pub const EMPTY_ACTION: &str = "/autofix on";
+
 /// The button that polls the watched requests now, under the last-poll strip.
 pub const CHECK_NOW: &str = "Check now";
+
+/// [`CHECK_NOW`]'s label while a poll runs: the pane says what it is doing and
+/// offers no second scan, because a click mid-tick is either folded into the
+/// running one or dropped without a word.
+pub const CHECKING_NOW: &str = "Checking...";
 
 /// The one entry of a card's right-click menu: stop watching the request.
 ///
@@ -102,8 +134,15 @@ pub fn tab_title(app: &mut App) -> String {
     format!("{AUTOFIX_LABEL} ({})", app.sidebar.watched_requests.len())
 }
 
-/// The swatch colour of a row: success while the watcher polls it, warning
-/// while Auto-fix waits on the user, muted once it is not watched.
+/// The colour of the Auto-fix state a row reports: the `primary` role while
+/// the watcher polls the request, the `tertiary` role while Auto-fix waits on
+/// the user, and `on_surface_variant` once it is not watched at all.
+///
+/// The roles are the ones the request rows of the sessions sidebar paint the
+/// same state in (`sessions::autofix_colour`), so "Auto-fix is on" and
+/// "Auto-fix is waiting on you" read in one colour wherever they are drawn.
+/// A container role would be a shade of the state rather than the state, and
+/// the swatch has to be legible on the card's own surface.
 ///
 /// # Arguments
 ///
@@ -117,53 +156,32 @@ pub fn tab_title(app: &mut App) -> String {
 /// The row's leading swatch colour.
 #[must_use]
 pub fn row_colour(watched: bool, paused: bool, archived: bool, palette: &Palette) -> Color32 {
-    if archived {
-        palette.muted
+    if archived || !watched && !paused {
+        rgb(palette.m3.on_surface_variant)
     } else if paused {
-        palette.warning
-    } else if watched {
-        palette.success
+        rgb(palette.m3.tertiary)
     } else {
-        palette.muted
+        rgb(palette.m3.primary)
     }
-}
-
-/// Draw one header strip: `label` in the caption size on the left, `value`
-/// at the right edge. Both fit the pane's width, because the value is cut
-/// with an ellipsis rather than wrapped.
-///
-/// # Arguments
-///
-/// * `ui` - the ui to draw in; the strip fills its available width.
-/// * `palette` - the colours.
-/// * `label` - the caption, e.g. `Watcher`.
-/// * `value` - what the caption names, e.g. `running, every 60s`.
-/// * `colour` - the value's colour, carrying the state it reports.
-fn strip(ui: &mut egui::Ui, palette: &Palette, label: &str, value: &str, colour: Color32) {
-    let variant = rgb(palette.m3.on_surface_variant);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(text_size::SMALL).color(variant));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(
-                Label::new(RichText::new(value).size(text_size::SMALL).color(colour)).truncate(),
-            );
-        });
-    });
 }
 
 /// The watcher's cadence and attempt cap, e.g. `every 60s, pauses after 3`.
 ///
+/// The cap is left out when it is not known: `pauses after 0` was a setting
+/// the watcher never had.
+///
 /// # Returns
 ///
 /// The settings, or an empty string when the watcher never ran.
-fn cadence(watcher: &AutofixWatcherView) -> String {
+#[must_use]
+pub fn cadence(watcher: &AutofixWatcherView) -> String {
     let Some(poll_secs) = watcher.poll_secs else {
         return String::new();
     };
-    format!(
-        "every {poll_secs}s, pauses after {}",
-        watcher.max_attempts.unwrap_or(0)
-    )
+    match watcher.max_attempts {
+        Some(attempts) => format!("every {poll_secs}s, pauses after {attempts}"),
+        None => format!("every {poll_secs}s"),
+    }
 }
 
 /// The age of the watcher's last poll, e.g. `12s ago`, and what that poll
@@ -204,18 +222,19 @@ fn last_poll(watcher: &AutofixWatcherView) -> String {
 fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let view = &app.autofix_panel;
     let watcher = &view.watcher;
-    // Success while the watcher runs, warning while it ran and stopped,
-    // muted when it never started.
+    // `primary` while the watcher runs, `tertiary` while it ran and stopped,
+    // `on_surface_variant` when it never started: the same three roles the
+    // pane's rows report the same states in, so a colour means one thing here.
     let colour = match (&watcher.started_at, watcher.running) {
-        (None, _) => palette.muted,
-        (Some(_), true) => palette.success,
-        (Some(_), false) => palette.warning,
+        (None, _) => rgb(palette.m3.on_surface_variant),
+        (Some(_), true) => rgb(palette.m3.primary),
+        (Some(_), false) => rgb(palette.m3.tertiary),
     };
     // A watcher that never ran has no cadence, so the strip is its state
     // alone rather than a state with a dangling separator.
     let state = watcher.state().replace('_', " ");
     let cadence = cadence(watcher);
-    strip(
+    strip::strip(
         ui,
         palette,
         "Watcher",
@@ -226,7 +245,7 @@ fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         },
         colour,
     );
-    strip(
+    strip::strip(
         ui,
         palette,
         "Last poll",
@@ -237,19 +256,40 @@ fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     // watcher reads `autofix_watch_list`, which skips a paused, archived,
     // merged or closed binding, so a pane holding only those would offer a
     // scan that polls nothing and then report it as done.
-    let asked = view.watched_count > 0 && small_button(ui, palette, CHECK_NOW, None).clicked();
+    //
+    // The pane's one action is reachable without a pointer: the button takes
+    // the focus, so `Tab` reaches it and `Enter` or `Space` presses it, and the
+    // pane records it so that the same `Enter` presses this button instead of
+    // also sending the prompt's draft.
+    //
+    // While a poll runs the button is disabled and says so: a click then is
+    // folded into the running tick or dropped (`App::check_autofix_now`), and a
+    // button that looks pressable while nothing happens is a button that lies.
+    let scanning = app.autofix_scanning();
+    let asked = if view.watched_count > 0 {
+        let mut pressed = false;
+        ui.add_enabled_ui(!scanning, |ui| {
+            let label = if scanning { CHECKING_NOW } else { CHECK_NOW };
+            let check = focusable_small_button(ui, palette, label, None);
+            crate::panels::keyboard_owner::register(ui.ctx(), check.id);
+            pressed = check.clicked();
+        });
+        pressed
+    } else {
+        false
+    };
     // The count strip only says something once there is a request to count:
     // with nothing watched the body's own empty state already says so, and
     // two lines stating the same fact on a near-blank pane is one too many.
     if !view.rows.is_empty() {
         let counts = view.counts();
-        strip(
+        strip::strip(
             ui,
             palette,
             "Requests",
             &counts,
             if view.paused_count > 0 {
-                palette.warning
+                rgb(palette.m3.tertiary)
             } else {
                 rgb(palette.m3.on_surface)
             },
@@ -259,11 +299,29 @@ fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     // the App mutably. It runs on the watcher's own task, so the frame is not
     // held while the forge APIs are queried.
     if asked {
-        app.status = if app.check_autofix_now() {
-            format!("autofix: checking the watched requests now ({CHECK_NOW})")
-        } else {
-            "autofix: no watcher is running, so nothing was checked".to_string()
-        };
+        app.status = check_now_status(app.check_autofix_now());
+    }
+}
+
+/// The status line a press on [`CHECK_NOW`] leaves, from what the scan did.
+///
+/// # Arguments
+///
+/// * `asked` - whether [`App::check_autofix_now`] could ask for the scan.
+///
+/// # Returns
+///
+/// The line for the status bar.
+#[must_use]
+pub fn check_now_status(asked: bool) -> String {
+    if asked {
+        format!("autofix: checking the watched requests now ({CHECK_NOW})")
+    } else {
+        // The only way the wake handle stays absent after a start is that
+        // there is no async runtime to run the watcher on, so name that: "no
+        // watcher is running" described a watcher that may well be running
+        // and sent the reader looking in the wrong place.
+        "autofix: no async runtime in this window, so nothing was checked".to_string()
     }
 }
 
@@ -280,11 +338,13 @@ fn problems(ui: &mut egui::Ui, app: &App, palette: &Palette) {
         "problems"
     };
     ui.add_space(space::XS);
-    ui.label(
-        RichText::new(format!("{} {noun} on the last poll", problems.len()))
-            .size(text_size::SMALL)
-            .strong()
-            .color(palette.warning),
+    strip::line(
+        ui,
+        palette,
+        &format!("{} {noun} on the last poll", problems.len()),
+        text_size::SMALL,
+        rgb(palette.m3.error),
+        strip::Weight::Strong,
     );
     for problem in problems {
         dense_item(
@@ -301,12 +361,19 @@ fn problems(ui: &mut egui::Ui, app: &App, palette: &Palette) {
 
 /// Draw one project's heading: the project's name and how many requests are
 /// listed under it, above that section's rows.
+///
+/// One line whatever the project is called: a wrapped heading broke the rhythm
+/// of the sections, so a long name is cut with an ellipsis and the hover gives
+/// it back whole.
 fn section_heading(ui: &mut egui::Ui, project: &str, count: usize, palette: &Palette) {
-    ui.label(
-        RichText::new(format!("{project} ({count})"))
-            .size(text_size::BODY)
-            .strong()
-            .color(rgb(palette.m3.on_surface)),
+    let text = format!("{project} ({count})");
+    strip::line(
+        ui,
+        palette,
+        &text,
+        text_size::BODY,
+        rgb(palette.m3.on_surface),
+        strip::Weight::Strong,
     );
 }
 
@@ -393,47 +460,219 @@ fn trail_facts(request: &AutofixRow) -> Vec<String> {
 /// The card's Auto-merge indicator.
 pub const AUTOMERGE_FACT: &str = "auto-merge on";
 
-/// Space between a card's edge and its content, in points: the Material card
-/// inset, tightened from the 16 of a dialog card because the pane is narrow.
-const CARD_INSET: f32 = space::MD;
-
-/// Height of a card's status line, in points: the height of the mode badge
-/// that sits at its right edge.
-const STATUS_HEIGHT: f32 = 18.0;
-
-/// Diameter of the state dot that leads a card's status line, in points.
-const DOT_SIZE: f32 = 8.0;
-
-/// Height of a card's title line, in points.
-const TITLE_LINE: f32 = 20.0;
-
-/// Height of one of a card's supporting lines, in points.
-const SUPPORT_LINE: f32 = 16.0;
-
 /// Space between the lines of a card, in points.
 const LINE_GAP: f32 = space::XS;
 
-/// Height of the tallest card, in points: its inset twice, the status line and
-/// the three lines under it (title, location, remaining facts), each preceded
-/// by one [`LINE_GAP`] - which is what [`row`] allocates.
+/// The factor the window's body type size bears to the M3 body size: 1.0 for
+/// the scale [`crate::metrics::text_size`] writes, and more when the reader's
+/// text is set larger.
+///
+/// A card's lines are the text it draws, so every height it reserves is
+/// measured from these fonts rather than written down as a number of points: a
+/// window that sets its body text at 20 points must not draw 14 point lines in
+/// rows sized for a 14 point scale.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context, for its style and its fonts.
+///
+/// # Returns
+///
+/// The scale factor, never less than half: a card whose lines were squeezed
+/// below that would not be a card.
+fn type_scale(ctx: &egui::Context) -> f32 {
+    let body = egui::TextStyle::Body.resolve(&ctx.global_style());
+    let row = |font: &FontId| ctx.fonts_mut(|fonts| fonts.row_height(font));
+    let nominal = row(&FontId::proportional(text_size::BODY));
+    if nominal <= 0.0 {
+        return 1.0;
+    }
+    (row(&body) / nominal).max(0.5)
+}
+
+/// One card's line heights, its inset and the fonts those lines are painted
+/// in, in points, every one of them measured from the window.
+///
+/// The heights are the fonts' own rows, so a line is exactly as tall as the
+/// text it holds, and [`CardGeometry::new`] reads them from the ui that draws
+/// the card: the surface and its text come from one measurement and cannot
+/// disagree.
+#[derive(Debug, Clone)]
+struct CardGeometry {
+    /// Between the card's edge and its content: the Material card inset.
+    inset: f32,
+    /// Between one line and the next.
+    gap: f32,
+    /// The status line, which also holds the mode badge at its right edge.
+    status: f32,
+    /// The title line.
+    title: f32,
+    /// One supporting line.
+    support: f32,
+    /// The state dot that leads the status line.
+    dot: f32,
+    /// The font the request's label is painted in, on the status line.
+    status_font: FontId,
+    /// The font the request's title is painted in.
+    title_font: FontId,
+    /// The font the supporting lines are painted in.
+    support_font: FontId,
+}
+
+impl CardGeometry {
+    /// Measure a card's lines from `ctx`'s type size and its Material card
+    /// inset.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the window's context, for its style and its fonts.
+    ///
+    /// # Returns
+    ///
+    /// The geometry every card of the pane is laid out and drawn with.
+    fn new(ctx: &egui::Context) -> Self {
+        let scale = type_scale(ctx);
+        let status_font = label_font(ctx, text_size::SMALL * scale);
+        let title_font = label_font(ctx, text_size::BODY * scale);
+        let support_font = FontId::proportional(text_size::SMALL * scale);
+        let row = |font: &FontId| ctx.fonts_mut(|fonts| fonts.row_height(font));
+        let support = row(&support_font);
+        Self {
+            inset: card::padding(),
+            gap: LINE_GAP,
+            // Never shorter than the badge that shares the line.
+            status: support.max(crate::material::badge::HEIGHT),
+            title: row(&title_font),
+            support,
+            dot: support / 2.0,
+            status_font,
+            title_font,
+            support_font,
+        }
+    }
+
+    /// How tall the card for `request` is: its inset twice, the status line,
+    /// where the request lives, and the title and facts lines it has anything
+    /// for.
+    ///
+    /// [`row`] allocates exactly this, and [`PaneLayout`] places every card in
+    /// the body with it, so the layout's arithmetic and the drawn cards are
+    /// one rule.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the row to measure.
+    ///
+    /// # Returns
+    ///
+    /// The card's height; [`Self::max_height`] is the tallest it can be.
+    fn height(&self, request: &AutofixRow) -> f32 {
+        let mut height = self.inset.mul_add(2.0, self.status);
+        if !request.title.trim().is_empty() {
+            height += self.gap + self.title;
+        }
+        height += self.gap + self.support;
+        if has_others_line(request) {
+            height += self.gap + self.support;
+        }
+        height
+    }
+
+    /// How tall `request`'s wake-up rows are: the [`WAKEUPS_LABEL`] line and one
+    /// [`DENSE_HEIGHT`] row per wake-up, or the one [`NO_WAKEUPS`] row.
+    ///
+    /// [`wakeups`] draws exactly this, and [`PaneLayout`] places the rows with
+    /// it, so the layout's arithmetic and the drawn rows are one rule.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the row whose wake-ups are measured.
+    ///
+    /// # Returns
+    ///
+    /// The rows' height in points.
+    fn wakeups_height(&self, request: &AutofixRow) -> f32 {
+        let rows = (request.wakeups.len() + usize::from(request.more_wakeups)).max(1);
+        (rows as f32).mul_add(DENSE_HEIGHT, self.support)
+    }
+
+    /// The height of the tallest card: the one with every line it can have.
+    ///
+    /// A card omits the title or facts line it has nothing for; this is the
+    /// height of one that has both, and the pane's scroll unit is half of it.
+    ///
+    /// # Returns
+    ///
+    /// The tallest card's height, in points.
+    fn max_height(&self) -> f32 {
+        2.0f32.mul_add(
+            self.inset,
+            self.status + self.title + self.gap.mul_add(3.0, 2.0 * self.support),
+        )
+    }
+}
+
+/// The height of the tallest card the pane can draw, in points: the surface
+/// [`card`] reserves for a request that has every line, measured from `ctx`.
 ///
 /// A card omits the title or facts line it has nothing for; this is the height
-/// of one that has both, and [`SCROLL_UNIT`] is half of it.
-pub const CARD_HEIGHT: f32 = 2.0f32.mul_add(
-    CARD_INSET,
-    3.0f32.mul_add(
-        LINE_GAP,
-        2.0f32.mul_add(SUPPORT_LINE, STATUS_HEIGHT + TITLE_LINE),
-    ),
-);
-
-/// The height one row of `App::autofix_scroll_offset` scrolls, in points.
+/// of one that has both, so a caller can reserve the room for the tallest card
+/// without drawing one.
 ///
-/// App-core bounds that offset by the panel's text lines, which give each
-/// request two rows, so a row of the offset is half a card: a scan of
-/// `Ctrl+PageDown` then travels the same distance over the list as it did when
-/// a request was two dense rows.
-const SCROLL_UNIT: f32 = CARD_HEIGHT / 2.0;
+/// # Arguments
+///
+/// * `ctx` - the window's context, for its style and its fonts.
+///
+/// # Returns
+///
+/// The tallest card's height, in points: [`CardGeometry::max_height`].
+#[must_use]
+pub fn card_max_height(ctx: &egui::Context) -> f32 {
+    CardGeometry::new(ctx).max_height()
+}
+
+/// The height one row of `App::autofix_scroll_offset` scrolls, in points: half
+/// the tallest card.
+///
+/// The pane reports its own scroll offset and the furthest it can go back in
+/// these rows, so the keyboard's step and the wheel move the same list by the
+/// same measure. Half a card keeps a `Ctrl+PageDown` scan travelling the same
+/// distance over the list as it did when app-core counted a request as two
+/// dense rows - which is the estimate a headless run still uses, where no frame
+/// has measured the pane.
+///
+/// # Arguments
+///
+/// * `geometry` - the card geometry this frame was laid out with.
+///
+/// # Returns
+///
+/// One scroll row, in points.
+fn scroll_unit(geometry: &CardGeometry) -> f32 {
+    geometry.max_height() / 2.0
+}
+
+/// Whether the card draws its line of remaining facts, past where the request
+/// lives: [`trail_facts`] and [`lead_facts`] have something to say.
+///
+/// [`CardGeometry::height`] and [`card`] both ask this one predicate, so the
+/// surface a card reserves and the lines it paints cannot disagree.
+///
+/// # Arguments
+///
+/// * `request` - the row to measure.
+///
+/// # Returns
+///
+/// `true` when the card has a facts line.
+fn has_others_line(request: &AutofixRow) -> bool {
+    request.mode == AutofixMode::Paused
+        || request.automerge
+        || (request.state != "open" && !request.state.is_empty())
+        || request.last_trigger.is_some()
+        || !request.attempts_text().is_empty()
+        || request.archived
+}
 
 /// Where a request lives: `host/repo - branch`.
 ///
@@ -449,9 +688,13 @@ fn location(request: &AutofixRow) -> String {
     format!("{} - {}", request.repo, request.branch)
 }
 
-/// The card's Auto-fix mode as a badge tone: success while the watcher runs,
-/// the primary container while it waits on the reader, and the neutral role
-/// once it is off.
+/// The card's Auto-fix mode as a badge tone: the primary container while the
+/// watcher polls it, the tertiary container while it waits on the reader, and
+/// the neutral role once it is off.
+///
+/// Each tone is the container of the content role its row's swatch is drawn in
+/// ([`row_colour`]), so the dot and the badge of one card report one state in
+/// one colour family.
 ///
 /// # Arguments
 ///
@@ -462,8 +705,8 @@ fn location(request: &AutofixRow) -> String {
 /// The badge's colour family.
 fn mode_tone(mode: AutofixMode) -> BadgeTone {
     match mode {
-        AutofixMode::On => BadgeTone::Success,
-        AutofixMode::Paused => BadgeTone::Primary,
+        AutofixMode::On => BadgeTone::Primary,
+        AutofixMode::Paused => BadgeTone::Tertiary,
         AutofixMode::Off => BadgeTone::Neutral,
     }
 }
@@ -535,14 +778,20 @@ struct RowOutcome {
 ///
 /// * `ui` - the pane's body.
 /// * `request` - the request to draw.
+/// * `geometry` - the line heights and fonts the pane was laid out with.
 /// * `palette` - the colours to draw with.
 ///
 /// # Returns
 ///
 /// What the frame must do: open the request, or arm its removal.
-fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcome {
+fn row(
+    ui: &mut egui::Ui,
+    request: &AutofixRow,
+    geometry: &CardGeometry,
+    palette: &Palette,
+) -> RowOutcome {
     ui.push_id((request.session_id.as_str(), request.url.as_str()), |ui| {
-        card(ui, request, palette)
+        card(ui, request, geometry, palette)
     })
     .inner
 }
@@ -576,12 +825,18 @@ fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcome
 ///
 /// * `ui` - the caller's id scope.
 /// * `request` - the request to draw.
+/// * `geometry` - the line heights and fonts the pane was laid out with.
 /// * `palette` - the colours to draw with.
 ///
 /// # Returns
 ///
 /// What the frame must do: open the request, or arm its removal.
-fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcome {
+fn card(
+    ui: &mut egui::Ui,
+    request: &AutofixRow,
+    geometry: &CardGeometry,
+    palette: &Palette,
+) -> RowOutcome {
     let accent = row_colour(
         request.watched,
         request.mode == AutofixMode::Paused,
@@ -591,25 +846,26 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
     let title = request.title.trim();
     let location = location(request);
     // What the card says beside where the request lives: the flags that lead
-    // the description, then what has happened to it.
-    let mut others = lead_facts(request);
-    others.extend(trail_facts(request));
-    // Built up from the lines this card actually has, so `CARD_HEIGHT` is a
-    // claim the pane checks rather than the number it draws from.
-    let mut height = CARD_INSET.mul_add(2.0, STATUS_HEIGHT);
-    if !title.is_empty() {
-        height += LINE_GAP + TITLE_LINE;
-    }
-    height += LINE_GAP + SUPPORT_LINE;
-    if !others.is_empty() {
-        height += LINE_GAP + SUPPORT_LINE;
-    }
+    // the description, then what has happened to it. The line is drawn from
+    // [`has_others_line`], the same predicate [`CardGeometry::height`] laid the
+    // card out with, so the surface and its text can never disagree about
+    // whether that line exists.
+    let others = has_others_line(request).then(|| {
+        let mut others = lead_facts(request);
+        others.extend(trail_facts(request));
+        others.join("  -  ")
+    });
+    let height = geometry.height(request);
     let (rect, mut response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    // The card acts from the keyboard: `Enter` or `Space` on the focused card
+    // opens the request, so the pane records it and the same `Enter` does not
+    // also send the prompt's draft.
+    crate::panels::keyboard_owner::register(ui.ctx(), response.id);
     // The card is one link with one name: the request and its mode. Everything
     // else it draws is the link's description, so a screen reader hears one
     // node and one action, and the painted lines are never announced twice.
-    let name = format!("{}  {}", request.headline(), request.mode.label());
+    let name = format!("{}  {}", request.headline(), request.mode.word());
     response.widget_info(|| WidgetInfo::labeled(Role::Link, ui.is_enabled(), &name));
     let description = facts(request).join(" - ");
     ui.ctx().accesskit_node_builder(response.id, |node| {
@@ -626,48 +882,48 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
     paint_focus_ring(ui, &response, corners, palette);
     response = response.on_hover_cursor(CursorIcon::PointingHand);
 
-    let left = rect.left() + CARD_INSET;
-    let right = rect.right() - CARD_INSET;
-    let mut y = rect.top() + CARD_INSET;
+    let left = rect.left() + geometry.inset;
+    let right = rect.right() - geometry.inset;
+    let mut y = rect.top() + geometry.inset;
     // The status line: the state dot, the label, and the mode badge at the
     // right edge.
-    let centre = y + STATUS_HEIGHT / 2.0;
+    let centre = y + geometry.status / 2.0;
     ui.painter().circle_filled(
-        egui::pos2(left + DOT_SIZE / 2.0, centre),
-        DOT_SIZE / 2.0,
+        egui::pos2(left + geometry.dot / 2.0, centre),
+        geometry.dot / 2.0,
         accent,
     );
     let badge = badge_at(
         ui,
         palette,
         mode_tone(request.mode),
-        request.mode.label(),
+        request.mode.word(),
         right,
         centre,
     );
     let mut cut = paint_line(
         ui,
         &request.label,
-        label_font(ui.ctx(), text_size::SMALL),
+        geometry.status_font.clone(),
         variant,
-        left + DOT_SIZE + space::SM,
+        left + geometry.dot + space::SM,
         badge.left() - space::SM,
         centre,
     );
-    y += STATUS_HEIGHT;
+    y += geometry.status;
     if !title.is_empty() {
         cut |= paint_line(
             ui,
             title,
-            label_font(ui.ctx(), text_size::BODY),
+            geometry.title_font.clone(),
             content,
             left,
             right,
-            y + LINE_GAP + TITLE_LINE / 2.0,
+            y + geometry.gap + geometry.title / 2.0,
         );
-        y += LINE_GAP + TITLE_LINE;
+        y += geometry.gap + geometry.title;
     }
-    let small = FontId::proportional(text_size::SMALL);
+    let small = geometry.support_font.clone();
     cut |= paint_line(
         ui,
         &location,
@@ -675,38 +931,351 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
         variant,
         left,
         right,
-        y + LINE_GAP + SUPPORT_LINE / 2.0,
+        y + geometry.gap + geometry.support / 2.0,
     );
-    y += LINE_GAP + SUPPORT_LINE;
-    if !others.is_empty() {
+    y += geometry.gap + geometry.support;
+    if let Some(others) = &others {
         cut |= paint_line(
             ui,
-            &others.join("  -  "),
+            others,
             small,
             variant,
             left,
             right,
-            y + LINE_GAP + SUPPORT_LINE / 2.0,
+            y + geometry.gap + geometry.support / 2.0,
         );
     }
     if cut {
         // Hovering reveals what the cut hid. The card's name carries the
         // request's full headline and its mode, which the description (the
         // facts) does not repeat, so the two together are the whole card.
-        response = response.on_hover_text(format!("{name}\n{description}"));
+        response = plain_tooltip(response, palette, &format!("{name}\n{description}"));
     }
     // The menu's contents are drawn only while it is open, so a closed menu
-    // costs one hover-and-secondary-click check per card. The popup is a menu
-    // with `CloseOnClick`, so choosing the item closes it; nothing here has to.
-    let mut remove = false;
-    response.container_context_menu(|ui| {
-        if menu_item(ui, palette, None, REMOVE, None).clicked() {
-            remove = true;
-        }
-    });
+    // costs one hover-and-secondary-click check per card.
+    let remove = card_menu(ui, &response, rect, palette);
     RowOutcome {
         opened: response.clicked(),
         remove: remove.then(|| request.session_id.clone()),
+    }
+}
+
+/// The card's one-entry menu, opened the same way by the pointer and by the
+/// keyboard.
+///
+/// A right-click opens it at the pointer. `Shift+F10` on the focused card opens
+/// it at the card and gives its item the focus, so the pane's only mutating
+/// action is reachable without a pointer: `Enter` chooses `Remove`, which asks
+/// before it acts, and `Esc` closes the menu. Both paths draw the same items, so
+/// they cannot drift apart.
+///
+/// # Arguments
+///
+/// * `ui` - the ui the card was drawn in, for its input and its context.
+/// * `response` - the card's response, which is what the menu belongs to.
+/// * `rect` - the card's rectangle, the anchor a key-opened menu uses.
+/// * `palette` - the colours.
+///
+/// # Returns
+///
+/// `true` when the menu's item was chosen this frame.
+fn card_menu(ui: &egui::Ui, response: &Response, rect: Rect, palette: &Palette) -> bool {
+    let ctx = ui.ctx();
+    // The keyboard path the session rows have (spec SESSIONMENU, SPEC.md 6.1c):
+    // the menu that a right-click opens is the menu `Shift+F10` opens. The press
+    // is read from the frame's events, so the modifier that opened the menu is
+    // the one the event carries rather than the keyboard's current state.
+    let held = response.id.with("autofix_menu_by_key");
+    let mut by_key = ctx.data(|d| d.get_temp::<bool>(held).unwrap_or(false));
+    if response.has_focus()
+        && ui.input(|i| {
+            i.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::F10,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.shift
+                )
+            })
+        })
+    {
+        by_key = true;
+    }
+    // A click anywhere, and `Esc`, dismiss a menu the keyboard opened, as they
+    // dismiss the session rows' menu. The popup closes by itself as well, but
+    // the pane keeps the state that opened it, so it says so here instead of
+    // reopening the menu on the next frame.
+    if by_key && ui.input(|i| i.key_pressed(egui::Key::Escape) || i.pointer.any_click()) {
+        by_key = false;
+    }
+    ctx.data_mut(|d| {
+        if by_key {
+            d.insert_temp(held, true);
+        } else {
+            d.remove::<bool>(held);
+        }
+    });
+    // A right-click opens the menu and a primary click closes it, as it did
+    // through `container_context_menu`; a key press says which way it goes.
+    let open = if by_key || response.container_secondary_clicked() {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if response.clicked() {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    // A menu the keyboard opened is anchored to the card, because there is no
+    // pointer to follow: anchored to the pointer instead, it would draw not at
+    // all with the pointer outside the window. The pointer's own menu opens
+    // where it was clicked.
+    let popup = if by_key {
+        egui::Popup::menu(response).anchor(egui::PopupAnchor::Position(rect.left_bottom()))
+    } else {
+        egui::Popup::menu(response).at_pointer_fixed()
+    };
+    let chosen = popup
+        .open_memory(open)
+        .frame(crate::material::menu::menu_frame(palette))
+        .show(|ui| {
+            let item = menu_item(ui, palette, None, REMOVE, None);
+            // The menu the keyboard opened gives its one item the focus, so
+            // `Enter` presses it, and the pane records the item so that the same
+            // `Enter` presses this item rather than also sending the prompt's
+            // draft.
+            if by_key {
+                item.request_focus();
+            }
+            crate::panels::keyboard_owner::register(ui.ctx(), item.id);
+            item.clicked()
+        })
+        .is_some_and(|done| done.inner);
+    if chosen {
+        // The item is chosen: the menu has done its work, and the next frame
+        // must not reopen it.
+        ctx.data_mut(|d| d.remove::<bool>(held));
+    }
+    chosen
+}
+
+/// One entry of the pane's scrollable body.
+#[derive(Clone, Copy)]
+enum Slot<'a> {
+    /// A project's heading, with how many requests are listed under it.
+    Heading {
+        /// The project's name.
+        project: &'a str,
+        /// How many requests the section lists.
+        count: usize,
+    },
+    /// One request's card.
+    Card(&'a AutofixRow),
+    /// The wake-ups recorded for one request, under its card.
+    Wakeups(&'a AutofixRow),
+}
+
+/// One entry of the body and where it sits in the scroll.
+struct Laid<'a> {
+    /// What to draw.
+    slot: Slot<'a>,
+    /// The entry's place in the body, counted from the first: what its widget
+    /// ids are salted with, so an entry keeps its identity while the set of
+    /// entries on screen changes.
+    index: usize,
+    /// Distance from the top of the body's content, in points.
+    top: f32,
+    /// How much room it takes, in points.
+    height: f32,
+}
+
+/// Where every entry of the pane's body sits, so a frame draws only the
+/// entries it can show instead of laying out the whole list.
+///
+/// The body used to be drawn by walking every section and every card each
+/// frame, so a pane watching two hundred requests drew two hundred cards to
+/// show the ten that fit (E-08). The card heights come from the same rule the
+/// cards are drawn with ([`CardGeometry::height`]) and the headings from the
+/// font they are set in, so an entry is placed where it would have landed
+/// anyway.
+struct PaneLayout<'a> {
+    /// Every entry, in drawing order, with its place in the scroll.
+    items: Vec<Laid<'a>>,
+    /// How tall the whole body is, in points.
+    total: f32,
+}
+
+impl<'a> PaneLayout<'a> {
+    /// Place every entry of `sections`, one under the last.
+    ///
+    /// The gaps are the ones the body has always had: one [`space::XS`] above
+    /// the first section and one [`space::LG`] between sections, one
+    /// [`space::SM`] under a heading and between two cards.
+    ///
+    /// # Arguments
+    ///
+    /// * `ui` - the ui whose fonts give a heading its height.
+    /// * `geometry` - the card geometry the frame draws with.
+    /// * `sections` - the sections to place, in drawing order.
+    ///
+    /// # Returns
+    ///
+    /// The layout, ready to clip to a viewport.
+    fn new(ui: &egui::Ui, geometry: &CardGeometry, sections: &[AutofixSection<'a>]) -> Self {
+        // A heading is one line set at `text_size::BODY` with an ellipsis, so
+        // its height is that font's row.
+        let heading_height = ui
+            .ctx()
+            .fonts_mut(|fonts| fonts.row_height(&FontId::proportional(text_size::BODY)));
+        let mut items = Vec::new();
+        let mut top = 0.0;
+        for (index, section) in sections.iter().enumerate() {
+            top += if index > 0 { space::LG } else { space::XS };
+            items.push(Laid {
+                slot: Slot::Heading {
+                    project: section.project,
+                    count: section.rows.len(),
+                },
+                index: items.len(),
+                top,
+                height: heading_height,
+            });
+            top += heading_height + space::SM;
+            for (position, request) in section.rows.iter().enumerate() {
+                if position > 0 {
+                    top += space::SM;
+                }
+                let height = geometry.height(request);
+                items.push(Laid {
+                    slot: Slot::Card(request),
+                    index: items.len(),
+                    top,
+                    height,
+                });
+                top += height;
+                // The request's wake-ups are an entry of their own, one
+                // [`space::XS`] under its card, so the frame draws only the
+                // rows on screen exactly as it does the cards.
+                top += space::XS;
+                let height = geometry.wakeups_height(request);
+                items.push(Laid {
+                    slot: Slot::Wakeups(request),
+                    index: items.len(),
+                    top,
+                    height,
+                });
+                top += height;
+            }
+        }
+        Self { items, total: top }
+    }
+
+    /// How tall the body is, in points.
+    ///
+    /// # Returns
+    ///
+    /// The content height the scroll area is given.
+    fn total(&self) -> f32 {
+        self.total
+    }
+
+    /// The entries that `viewport` shows, in drawing order.
+    ///
+    /// # Arguments
+    ///
+    /// * `viewport` - the visible rectangle, in body coordinates from `0`.
+    ///
+    /// # Returns
+    ///
+    /// An iterator over the entries that overlap it.
+    fn visible<'b>(&'b self, viewport: &'b Rect) -> impl Iterator<Item = &'b Laid<'a>> {
+        self.items.iter().filter(move |item| {
+            item.top < viewport.bottom() && item.top + item.height > viewport.top()
+        })
+    }
+}
+
+/// Put the pane's scroll back at the top when there is nothing to scroll.
+///
+/// The offset and its bound are the last frame's measurement of a list, so
+/// emptying the pane - its last binding removed, or a read that failed - has to
+/// clear them: an offset left standing would let the scroll keys walk down a
+/// pane with no content, and the next request to arrive would open the pane
+/// part-way down it.
+///
+/// # Arguments
+///
+/// * `app` - the App whose pane scroll is reset.
+fn reset_scroll(app: &mut App) {
+    app.autofix_scroll_offset = 0;
+    app.autofix_scroll_max = Some(0);
+}
+
+/// Draw the pane's unreadable state: what could not be read, and why.
+///
+/// The pane's rows come from one read, and a read that failed leaves none of
+/// them current. Drawing the previous read's cards, or the empty state's "no
+/// request is watched", would both state a fact the pane cannot check, so it
+/// says what happened instead: the row names the read that failed and the next
+/// line carries the error the read returned.
+///
+/// # Arguments
+///
+/// * `ui` - the pane's body.
+/// * `error` - why the bindings could not be read.
+/// * `palette` - the colours to draw with.
+fn read_failure(ui: &mut egui::Ui, error: &str, palette: &Palette) {
+    strip::paragraph(ui, READ_ERROR_TEXT, text_size::BODY, rgb(palette.m3.error));
+    dense_item(
+        ui,
+        palette,
+        0.0,
+        Disclosure::None,
+        Some(palette.error),
+        error,
+        &[],
+    );
+}
+
+/// Draw the pane's empty state: what will fill it, and the one action that gets
+/// a request there.
+///
+/// The action is a Material assist chip carrying [`EMPTY_ACTION`], the command
+/// [`EMPTY_HINT`] has just named. Pressing it puts that command in the prompt
+/// and moves the focus there, as the Messages pane's starter actions do, so the
+/// reader sends it rather than retyping it. It does not run the command itself:
+/// `/autofix on` acts on the open session, which the pane may not be describing
+/// the same way the prompt will.
+///
+/// The chip takes the keyboard focus and is registered as the frame's keyboard
+/// owner, so `Tab` reaches it, `Enter` or `Space` presses it, and the same
+/// `Enter` does not also send the prompt's draft.
+///
+/// # Arguments
+///
+/// * `ui` - the pane's body.
+/// * `app` - the App whose prompt the action fills.
+/// * `palette` - the colours to draw with.
+fn empty_state(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
+    strip::paragraph(ui, EMPTY_TEXT, text_size::BODY, rgb(palette.m3.on_surface));
+    strip::paragraph(
+        ui,
+        EMPTY_HINT,
+        text_size::SMALL,
+        rgb(palette.m3.on_surface_variant),
+    );
+    ui.add_space(space::SM);
+    let action = chip::chip(ui, palette, ChipKind::Assist, None, EMPTY_ACTION);
+    crate::panels::keyboard_owner::register(ui.ctx(), action.id);
+    if action.clicked() {
+        app.session.input = EMPTY_ACTION.to_string();
+        // The cursor goes to the end of what was put there, and the completion
+        // menus are rebuilt, so a menu opened for the old draft cannot act on
+        // the next `Enter`.
+        app.input_edited(EMPTY_ACTION.chars().count());
+        ui.ctx()
+            .memory_mut(|memory| memory.request_focus(crate::panels::prompt::prompt_id()));
     }
 }
 
@@ -717,25 +1286,28 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
 /// The rows are drawn outside the card rather than painted inside it, so each
 /// wake-up is a row of its own that assistive technology reads separately and
 /// announces whole (a painted line could only be cut at the card's edge). The
-/// card stays the one link to the request.
+/// card stays the one link to the request, and the rows are indented by the
+/// card's own inset so they line up under its text.
 ///
 /// # Arguments
 ///
-/// * `ui` - the pane's body.
+/// * `ui` - the entry [`PaneLayout`] placed for these rows.
 /// * `request` - the request whose card was just drawn.
 /// * `now` - the instant the wake-ups' ages are measured at.
+/// * `geometry` - the card geometry the frame draws with, for its inset and the
+///   label's type size.
 /// * `palette` - the colours to draw with.
 fn wakeups(
     ui: &mut egui::Ui,
     request: &AutofixRow,
     now: chrono::DateTime<chrono::Utc>,
+    geometry: &CardGeometry,
     palette: &Palette,
 ) {
     let lines = request.wakeup_lines(now);
-    ui.add_space(space::XS);
     ui.label(
         RichText::new(WAKEUPS_LABEL)
-            .size(text_size::SMALL)
+            .size(geometry.support_font.size)
             .strong()
             .color(rgb(palette.m3.on_surface_variant)),
     );
@@ -743,7 +1315,7 @@ fn wakeups(
         dense_item(
             ui,
             palette,
-            CARD_INSET,
+            geometry.inset,
             Disclosure::None,
             None,
             NO_WAKEUPS,
@@ -752,11 +1324,25 @@ fn wakeups(
         return;
     }
     for line in &lines {
-        dense_item(ui, palette, CARD_INSET, Disclosure::None, None, line, &[]);
+        dense_item(
+            ui,
+            palette,
+            geometry.inset,
+            Disclosure::None,
+            None,
+            line,
+            &[],
+        );
     }
 }
 
 /// Draw the Auto-fix panel into `ui`.
+///
+/// The watcher's header and the pane's one action are pinned above the body;
+/// the sections and their cards scroll under them. The body is placed once
+/// ([`PaneLayout`]) and only the entries the viewport shows are drawn, so the
+/// cost of a frame follows the pane's height rather than the number of requests
+/// Auto-fix watches.
 ///
 /// # Arguments
 ///
@@ -764,76 +1350,105 @@ fn wakeups(
 /// * `app` - the App whose read view is drawn.
 /// * `palette` - the colours to draw with.
 pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
-    // Follow app-core's scroll offset only when it moves, so the wheel and
-    // the scroll bar stay egui's.
-    let offset = app.autofix_scroll_offset;
-    let offset_id = egui::Id::unique("codemason_autofix_scroll_offset");
-    let moved = ui.ctx().data_mut(|d| {
-        let last = d.get_temp_mut_or_insert_with(offset_id, || u16::MAX);
-        let moved = *last != offset;
-        *last = offset;
-        moved
-    });
-    let mut area = egui::ScrollArea::vertical()
-        .id_salt("autofix_rows")
-        .auto_shrink([false, false]);
-    if moved {
-        area = area.vertical_scroll_offset(f32::from(offset) * SCROLL_UNIT);
-    }
     let mut to_open: Option<String> = None;
     let mut to_remove: Option<String> = None;
-    let output = area.show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = space::XS / 2.0;
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(space::SM as i8, space::SM as i8))
-            .show(ui, |ui| {
-                header(ui, app, palette);
-                ui.add_space(space::SM);
-                problems(ui, app, palette);
-                if app.autofix_panel.rows.is_empty() {
-                    ui.label(
-                        RichText::new(EMPTY_TEXT)
-                            .size(text_size::BODY)
-                            .color(rgb(palette.m3.on_surface)),
+    let frame = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(space::SM as i8, space::SM as i8))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = space::XS / 2.0;
+            // The header is drawn outside the scroll area: it describes what
+            // the list is showing, and it holds the pane's only button, so
+            // neither may scroll away from the reader.
+            header(ui, app, palette);
+            ui.add_space(space::SM);
+            problems(ui, app, palette);
+            // A read that failed leaves no rows current, so the pane states
+            // that instead of an empty list or the cards of the read before it.
+            if let Some(error) = app.autofix_panel.read_error.clone() {
+                reset_scroll(app);
+                read_failure(ui, &error, palette);
+                return;
+            }
+            if app.autofix_panel.rows.is_empty() {
+                reset_scroll(app);
+                empty_state(ui, app, palette);
+                return;
+            }
+            // One scroll position, not two. The scroll area owns the wheel, its
+            // bar and its own clamping; app-core owns the keyboard. The App's
+            // offset is pushed into the area only when app-core moved it, and
+            // wherever the area settles is written back below, so the next
+            // Ctrl+PageDown continues from where the pointer left off (E-10).
+            let geometry = CardGeometry::new(ui.ctx());
+            let unit = scroll_unit(&geometry);
+            let offset_id = egui::Id::unique("codemason_autofix_scroll_offset");
+            let offset = app.autofix_scroll_offset;
+            // What the area was last told to show: a difference means the offset
+            // moved under it, which only the keyboard does.
+            let pushed = ui.ctx().data(|d| d.get_temp::<u16>(offset_id));
+            let mut area = egui::ScrollArea::vertical()
+                .id_salt("autofix_rows")
+                .auto_shrink([false, false]);
+            if pushed != Some(offset) {
+                area = area.vertical_scroll_offset(f32::from(offset) * unit);
+            }
+            // The rows are sectioned by project, so a session's request sits
+            // with the other requests of the same checkout.
+            let sections = app.autofix_panel.sections();
+            let layout = PaneLayout::new(ui, &geometry, &sections);
+            // One clock for the frame, so two requests woken at the same
+            // instant never disagree about how long ago that was.
+            let now = chrono::Utc::now();
+            let output = area.show_viewport(ui, |ui, viewport| {
+                ui.set_height(layout.total());
+                for item in layout.visible(&viewport) {
+                    let top = ui.max_rect().top() + item.top;
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt(("autofix_slot", item.index))
+                            .max_rect(Rect::from_min_size(
+                                egui::pos2(ui.max_rect().left(), top),
+                                egui::vec2(ui.available_width(), item.height),
+                            ))
+                            .layout(Layout::top_down(Align::Min)),
                     );
-                    ui.label(
-                        RichText::new(EMPTY_HINT)
-                            .size(text_size::SMALL)
-                            .color(rgb(palette.m3.on_surface_variant)),
-                    );
-                    return;
-                }
-                // The rows are sectioned by project, so a session's request
-                // sits with the other requests of the same checkout.
-                for (index, section) in app.autofix_panel.sections().into_iter().enumerate() {
-                    ui.add_space(if index > 0 { space::LG } else { space::XS });
-                    section_heading(ui, section.project, section.rows.len(), palette);
-                    // Cards are whole surfaces, so they take the group gap
-                    // rather than the tight row gap: two cards that touch read
-                    // as one long surface.
-                    ui.add_space(space::SM);
-                    // One clock for the frame, so two cards woken at the same
-                    // instant never disagree about how long ago that was.
-                    let now = chrono::Utc::now();
-                    for (position, request) in section.rows.iter().enumerate() {
-                        if position > 0 {
-                            ui.add_space(space::SM);
+                    let ui = &mut child;
+                    match item.slot {
+                        Slot::Heading { project, count } => {
+                            section_heading(ui, project, count, palette);
                         }
-                        let outcome = row(ui, request, palette);
-                        wakeups(ui, request, now, palette);
-                        if outcome.opened {
-                            to_open = Some(request.url.clone());
+                        Slot::Card(request) => {
+                            let outcome = row(ui, request, &geometry, palette);
+                            if outcome.opened {
+                                to_open = Some(request.url.clone());
+                            }
+                            if let Some(session_id) = outcome.remove {
+                                to_remove = Some(session_id);
+                            }
                         }
-                        if let Some(session_id) = outcome.remove {
-                            to_remove = Some(session_id);
+                        Slot::Wakeups(request) => {
+                            wakeups(ui, request, now, &geometry, palette);
                         }
                     }
                 }
             });
-    });
+            // Where the area settled is the pane's offset, and how far it can go
+            // is its content less what fits - the same `content - viewport` the
+            // area itself clamps to. One position, reported back to the code
+            // that owns the keyboard, and the only exact bound there is.
+            let settled = (output.state.clamped_offset().y / unit).round() as u16;
+            let room = ((output.content_size.y - output.inner_rect.height()).max(0.0) / unit)
+                .round() as u16;
+            app.autofix_scroll_offset = settled;
+            app.autofix_scroll_max = Some(room);
+            ui.ctx().data_mut(|d| d.insert_temp(offset_id, settled));
+        });
+    // The pane is one list region for a screen reader: its header names what
+    // the rows are, so the region covers both rather than only the rows that
+    // happen to be scrolled into view.
     label_panel(
         ui,
-        output.inner_rect,
+        frame.response.rect,
         "autofix_list",
         Role::List,
         AUTOFIX_LABEL,

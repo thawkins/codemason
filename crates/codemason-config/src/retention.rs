@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 
 /// Default number of days a message is kept once retention is enabled.
 pub const DEFAULT_MESSAGE_DAYS: u32 = 14;
+/// Default number of days an Auto-fix event row is kept.
+pub const DEFAULT_AUTOFIX_DAYS: u32 = 30;
+/// Default number of commits per binding whose Auto-fix rows are kept
+/// regardless of age.
+pub const DEFAULT_AUTOFIX_COMMITS: u32 = 50;
 
 /// Top-level storage configuration.
 ///
@@ -53,6 +58,23 @@ pub struct RetentionConfig {
     /// store.
     #[serde(default = "default_message_days")]
     pub message_days: u32,
+    /// Days an Auto-fix event row is retained before expiry. Default: 30.
+    ///
+    /// Auto-fix writes one row per item it acted on, per commit, so a
+    /// long-running binding accumulates them without bound. The current
+    /// binding's own commit is never pruned whatever its age: dropping it would
+    /// make an item the session was already woken about look new again.
+    #[serde(default = "default_autofix_days")]
+    pub autofix_days: u32,
+    /// Commits per binding whose Auto-fix rows are kept whatever their age.
+    /// Default: 50.
+    ///
+    /// The age window alone is not enough: a busy branch can push hundreds of
+    /// commits inside it, and a quiet one would lose its short history. Keeping
+    /// the newest N commits per binding bounds the rows without emptying the
+    /// history of a request that has not moved recently.
+    #[serde(default = "default_autofix_commits")]
+    pub autofix_commits: u32,
 }
 
 impl Default for RetentionConfig {
@@ -60,6 +82,8 @@ impl Default for RetentionConfig {
         Self {
             enabled: false,
             message_days: DEFAULT_MESSAGE_DAYS,
+            autofix_days: DEFAULT_AUTOFIX_DAYS,
+            autofix_commits: DEFAULT_AUTOFIX_COMMITS,
         }
     }
 }
@@ -68,7 +92,10 @@ impl RetentionConfig {
     /// `true` when the section is at its default state (disabled, 14 days).
     #[must_use]
     pub fn is_default(&self) -> bool {
-        !self.enabled && self.message_days == DEFAULT_MESSAGE_DAYS
+        !self.enabled
+            && self.message_days == DEFAULT_MESSAGE_DAYS
+            && self.autofix_days == DEFAULT_AUTOFIX_DAYS
+            && self.autofix_commits == DEFAULT_AUTOFIX_COMMITS
     }
 
     /// Validate the retention settings and return a list of any problems.
@@ -91,4 +118,12 @@ impl RetentionConfig {
 
 fn default_message_days() -> u32 {
     DEFAULT_MESSAGE_DAYS
+}
+
+fn default_autofix_days() -> u32 {
+    DEFAULT_AUTOFIX_DAYS
+}
+
+fn default_autofix_commits() -> u32 {
+    DEFAULT_AUTOFIX_COMMITS
 }

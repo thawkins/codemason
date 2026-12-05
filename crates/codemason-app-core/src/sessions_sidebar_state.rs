@@ -118,9 +118,26 @@ pub struct SidebarState {
     /// conflict), keyed by `(host, repo, number)`; a request with nothing
     /// wrong is absent. The GUI row's PR chip turns red on one.
     pub request_problems: HashMap<RequestKey, RequestProblem>,
+    /// Whether the request state ([`Self::request_history`],
+    /// [`Self::request_problems`]) could not be read from storage.
+    ///
+    /// A failed read is not a clean bill: without this the row would draw the
+    /// cached (or empty) state as though the forge had said the request is
+    /// healthy, and a red badge would silently disappear (E-15). The row says
+    /// the data is unavailable instead, which is a different claim from
+    /// "nothing is wrong".
+    pub requests_unreadable: bool,
     /// Cached requests the Auto-fix watcher polls (on, not paused, open,
     /// session not archived), keyed by `(host, repo, number)`.
     pub watched_requests: HashSet<RequestKey>,
+    /// Cached requests Auto-fix is engaged with but waiting on the user: on and
+    /// paused, keyed by `(host, repo, number)`.
+    ///
+    /// A paused binding is not polled, so it is not in
+    /// [`Self::watched_requests`], but it is very much something Auto-fix is
+    /// doing with the request: the row card says so instead of going silent the
+    /// moment the watcher stops.
+    pub paused_requests: HashSet<RequestKey>,
     /// Cached user-defined sections, in display order (SESSIONMENU FR-11).
     pub sections: Vec<SidebarSection>,
     /// Cached section id of each session placed in a section.
@@ -272,7 +289,9 @@ impl Default for SidebarState {
             request_history: HashMap::new(),
             request_stats: HashMap::new(),
             request_problems: HashMap::new(),
+            requests_unreadable: false,
             watched_requests: HashSet::new(),
+            paused_requests: HashSet::new(),
             sections: Vec::new(),
             session_section: HashMap::new(),
             hidden: HashSet::new(),
@@ -533,6 +552,10 @@ fn refresh_storage_if_dirty(app: &mut App) {
         Ok(bound) => app.sidebar.bound = bound,
         Err(e) => tracing::warn!(error = %e, "session sidebar: bound sessions not read"),
     }
+    // A read that fails leaves the row no business claiming the request is
+    // healthy, so the two reads that decide its badge record that they were not
+    // made. A later refresh that succeeds clears the flag again (E-15).
+    let mut requests_unreadable = false;
     match app.storage.session_request_histories() {
         Ok(history) => {
             app.sidebar.request_totals = history
@@ -541,7 +564,10 @@ fn refresh_storage_if_dirty(app: &mut App) {
                 .collect();
             app.sidebar.request_history = history;
         }
-        Err(e) => tracing::warn!(error = %e, "session sidebar: request history not read"),
+        Err(e) => {
+            requests_unreadable = true;
+            tracing::warn!(error = %e, "session sidebar: request history not read");
+        }
     }
     match app.storage.request_diff_stats() {
         Ok(stats) => app.sidebar.request_stats = stats,
@@ -549,16 +575,54 @@ fn refresh_storage_if_dirty(app: &mut App) {
     }
     match app.storage.request_problems() {
         Ok(problems) => app.sidebar.request_problems = problems,
-        Err(e) => tracing::warn!(error = %e, "session sidebar: request problems not read"),
-    }
-    match app.storage.autofix_watch_list() {
-        Ok(watched) => {
-            app.sidebar.watched_requests = watched
-                .into_iter()
-                .map(|r| (r.host, r.repo, r.number))
-                .collect();
+        Err(e) => {
+            requests_unreadable = true;
+            tracing::warn!(error = %e, "session sidebar: request problems not read");
         }
-        Err(e) => tracing::warn!(error = %e, "session sidebar: Auto-fix watch list not read"),
+    }
+    app.sidebar.requests_unreadable = requests_unreadable;
+    // One read answers both questions the row card asks about Auto-fix: which
+    // requests the watcher is polling, and which are paused waiting on the
+    // user. Two reads could disagree at the moment a binding paused between
+    // them, and the card would then say nothing about a request Auto-fix had
+    // just stopped on.
+    match app.storage.autofix_bindings() {
+        Ok(bindings) => {
+            let mut watched_requests = HashSet::new();
+            let mut paused_requests = HashSet::new();
+            for binding in bindings {
+                if !binding.state.enabled {
+                    continue;
+                }
+                // A binding that is on but neither polled nor paused is one
+                // whose request has merged, closed or been archived: Auto-fix
+                // is not doing anything with it, so the card says nothing.
+                // A pause counts only while it is live: `paused` is never
+                // cleared when the request lands or the session is archived,
+                // and the card must not send the user to resume a watch that
+                // no longer exists.
+                let (watched, paused) = if binding.is_watched() {
+                    (true, false)
+                } else if binding.is_paused() {
+                    (false, true)
+                } else {
+                    continue;
+                };
+                let key = (
+                    binding.request.host,
+                    binding.request.repo,
+                    binding.request.number,
+                );
+                if watched {
+                    watched_requests.insert(key);
+                } else if paused {
+                    paused_requests.insert(key);
+                }
+            }
+            app.sidebar.watched_requests = watched_requests;
+            app.sidebar.paused_requests = paused_requests;
+        }
+        Err(e) => tracing::warn!(error = %e, "session sidebar: Auto-fix bindings not read"),
     }
     match app.storage.session_backends() {
         Ok(backends) => {

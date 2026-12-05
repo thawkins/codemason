@@ -7,29 +7,18 @@
 //! works in any process that shares the database. The settings come from
 //! the session's `vcs.autofix` config.
 
+use std::sync::Arc;
+
 use anyhow::{Context, Result};
 use codemason_storage::{AutofixBinding, Storage};
 use serde_json::{Value, json};
 
 use super::{Tool, ToolContext, ToolOutput};
-use crate::autofix::WatcherHeartbeat;
+use crate::autofix::{AutofixMode, TriggerKind, WatcherHeartbeat, request_label};
 use crate::project::RemoteKind;
 
 /// Read-only tool listing watched Auto-fix requests and the watcher state.
 pub struct AutofixStatusTool;
-
-/// Trigger kinds whose attempts are reported.
-const KINDS: [&str; 3] = ["ci", "conflict", "review"];
-
-/// `PR #12` / `MR !5`.
-fn label(binding: &AutofixBinding) -> String {
-    let (short, sigil) =
-        RemoteKind::parse(&binding.request.forge).map_or(("request", '#'), |kind| {
-            let noun = kind.noun();
-            (noun.short, noun.sigil)
-        });
-    format!("{short} {sigil}{}", binding.request.number)
-}
 
 /// Whether the watcher polls this binding (see
 /// [`AutofixBinding::is_watched`], the one definition every surface asks).
@@ -37,32 +26,23 @@ fn is_watched(binding: &AutofixBinding) -> bool {
     binding.is_watched()
 }
 
-/// `on`, `off` or `paused`.
-fn mode(binding: &AutofixBinding) -> &'static str {
-    match (binding.state.enabled, binding.state.paused) {
-        (false, _) => "off",
-        (true, true) => "paused",
-        (true, false) => "on",
-    }
-}
-
 /// One request as JSON, with its attempt counts at the last-seen commit.
 fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
     let request = &binding.request;
     let attempts: serde_json::Map<String, Value> = match &binding.state.head_sha {
-        Some(sha) => KINDS
+        Some(sha) => TriggerKind::all()
             .iter()
             .map(|kind| {
                 // An unreadable count is `null`, never 0: "nothing tried
                 // yet" is a claim the tool could not check.
-                let n = match storage.autofix_attempts(&request.session_id, sha, kind) {
+                let n = match storage.autofix_attempts(&request.session_id, sha, kind.as_str()) {
                     Ok(n) => json!(n),
                     Err(e) => {
                         tracing::warn!(error = %e, "autofix_status: attempts unreadable");
                         Value::Null
                     }
                 };
-                ((*kind).to_string(), n)
+                (kind.as_str().to_string(), n)
             })
             .collect(),
         None => serde_json::Map::new(),
@@ -70,7 +50,7 @@ fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
     json!({
         "session_id": request.session_id,
         "session_title": binding.session_title,
-        "label": label(binding),
+        "label": request_label(RemoteKind::parse(&request.forge), request.number),
         "forge": request.forge,
         "host": request.host,
         "repo": request.repo,
@@ -79,7 +59,7 @@ fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
         "url": request.web_url,
         "branch": request.head_branch,
         "state": request.state,
-        "autofix": mode(binding),
+        "autofix": AutofixMode::of(binding.state.enabled, binding.state.paused).word(),
         "automerge": binding.state.automerge,
         "watched": is_watched(binding),
         "archived": binding.archived,
@@ -257,40 +237,73 @@ impl Tool for AutofixStatusTool {
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
         super::param_schema::validate_tool_input(&self.parameters_schema(), &input)?;
-        let storage = ctx
-            .storage
-            .as_ref()
-            .context("Storage is not available in this session.")?;
+        let storage = Arc::clone(
+            ctx.storage
+                .as_ref()
+                .context("Storage is not available in this session.")?,
+        );
         let all = input["all"].as_bool().unwrap_or(false);
-        let bindings = storage
-            .autofix_bindings()
-            .context("Could not read Auto-fix bindings")?;
-        let requests: Vec<Value> = bindings
-            .iter()
-            .filter(|b| all || is_watched(b))
-            .map(|b| request_json(storage, b))
-            .collect();
         let settings = ctx
             .config
             .as_ref()
             .map(|c| c.vcs.autofix.clone())
             .unwrap_or_default();
-        let beat = WatcherHeartbeat::load(storage);
-        let report = json!({
-            "all": all,
-            "watcher": watcher_json(beat.as_ref()),
-            "config": {
-                "poll_secs": settings.poll_secs(),
-                "max_attempts": settings.max_attempts(),
-                "default_on": settings.default_on(),
-            },
-            "watched_count": bindings.iter().filter(|b| is_watched(b)).count(),
-            "bound_count": bindings.len(),
-            "requests": requests,
-        });
+        // The report is the bindings query, the heartbeat and one query per
+        // attempt kind per request - 3N+2 of them, all on the connection a
+        // watcher poll writes through, where a contended write waits out the
+        // storage busy timeout (30 s). They run on a blocking thread: an
+        // `async fn` that runs them itself parks a runtime worker for exactly
+        // as long, and a current-thread runtime for that long does nothing at
+        // all.
+        let report = tokio::task::spawn_blocking(move || report(&storage, &settings, all))
+            .await
+            .context("the Auto-fix report could not be read")??;
         Ok(ToolOutput {
             content: render(&report),
             metadata: Some(report),
         })
     }
+}
+
+/// Read everything `autofix_status` reports.
+///
+/// Runs on the blocking thread [`AutofixStatusTool::execute`] hands it to, so
+/// it may block; see there.
+///
+/// # Arguments
+///
+/// * `storage` - the database to read.
+/// * `settings` - the session's `vcs.autofix` configuration.
+/// * `all` - whether to list every bound request rather than only the watched
+///   ones.
+///
+/// # Errors
+///
+/// Returns an error when the bindings cannot be read.
+fn report(
+    storage: &Storage,
+    settings: &codemason_config::VcsAutofixConfig,
+    all: bool,
+) -> Result<Value> {
+    let bindings = storage
+        .autofix_bindings()
+        .context("Could not read Auto-fix bindings")?;
+    let requests: Vec<Value> = bindings
+        .iter()
+        .filter(|b| all || is_watched(b))
+        .map(|b| request_json(storage, b))
+        .collect();
+    let beat = WatcherHeartbeat::load(storage);
+    Ok(json!({
+        "all": all,
+        "watcher": watcher_json(beat.as_ref()),
+        "config": {
+            "poll_secs": settings.poll_secs(),
+            "max_attempts": settings.max_attempts(),
+            "default_on": settings.default_on(),
+        },
+        "watched_count": bindings.iter().filter(|b| is_watched(b)).count(),
+        "bound_count": bindings.len(),
+        "requests": requests,
+    }))
 }

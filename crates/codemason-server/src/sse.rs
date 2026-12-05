@@ -131,6 +131,7 @@ struct AutofixTriggerData<'a> {
     kind: &'a str,
     summary: &'a str,
     prompt: &'a str,
+    request: &'a codemason_types::event::RequestIdentity,
 }
 
 #[derive(Serialize)]
@@ -630,11 +631,13 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             kind,
             summary,
             prompt,
+            request,
         } => to_data(&AutofixTriggerData {
             session_id,
             kind,
             summary,
             prompt,
+            request,
         }),
 
         Event::AgentError { session_id, error } => to_data(&SessionError { session_id, error }),

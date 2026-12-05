@@ -139,8 +139,12 @@ mod test_audit_followup_input;
 mod test_autofix;
 #[path = "test_autofix_block.rs"]
 mod test_autofix_block;
+#[path = "test_autofix_headless.rs"]
+mod test_autofix_headless;
 #[path = "test_autofix_panel.rs"]
 mod test_autofix_panel;
+#[path = "test_autofix_panel_read.rs"]
+mod test_autofix_panel_read;
 #[path = "test_automation_command.rs"]
 mod test_automation_command;
 #[path = "test_autopilot_alt_o.rs"]

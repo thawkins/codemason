@@ -306,8 +306,11 @@ fn history_request(
 }
 
 #[tokio::test]
-async fn test_sessions_sidebar_pr_badge_is_purple_once_the_newest_request_merged() {
-    use codemason_gui::panels::sessions::{PrState, pr_badge, pr_colour};
+async fn test_sessions_sidebar_pr_badge_shares_its_merged_role_with_the_card_badge() {
+    use codemason_app_core::theme_tokens::ThemeCatalog;
+    use codemason_gui::material::badge::badge_colours;
+    use codemason_gui::palette::Palette;
+    use codemason_gui::panels::sessions::{PrState, pr_badge, pr_colour, state_tone};
 
     let (mut app, a, _b) = app_with_sidebar().await;
     app.sidebar.request_totals.insert(a.clone(), 1);
@@ -321,8 +324,8 @@ async fn test_sessions_sidebar_pr_badge_is_purple_once_the_newest_request_merged
         "an open bound request is not merged"
     );
 
-    // The request merges: the badge turns purple even though Auto-fix is
-    // still on and the binding is still there.
+    // The request merges: the badge takes the merged role even though Auto-fix
+    // is still on and the binding is still there.
     app.sidebar
         .request_history
         .insert(a.clone(), vec![history_request(&a, 7, "merged")]);
@@ -330,17 +333,30 @@ async fn test_sessions_sidebar_pr_badge_is_purple_once_the_newest_request_merged
     assert_eq!(badge.state, PrState::Merged);
     assert_eq!(badge.count, 1, "the count is unchanged by the merge");
 
-    let palette = support_material::palette();
-    assert_eq!(
-        pr_colour(badge.state, &palette),
-        palette.color(codemason_app_core::styled::ThemeColor::Categorical(4)),
-        "a merged badge is the theme's purple"
-    );
-    assert_ne!(
-        pr_colour(PrState::Merged, &palette),
-        pr_colour(PrState::Active, &palette),
-        "merged does not read as a live bound request"
-    );
+    // The row's icon and the badge the request's card fills with are one
+    // Material role, in every built-in theme: a merged request reads as one
+    // colour wherever the window shows it, and the colour is the theme's
+    // `tertiary` role rather than a categorical literal (M6.1).
+    let catalog = ThemeCatalog::builtin();
+    for name in catalog.names() {
+        let palette = Palette::from_tokens(&catalog.get(name).expect("listed theme"));
+        let icon = pr_colour(badge.state, &palette);
+        let (card_badge, _) = badge_colours(&palette, state_tone("merged"));
+        assert_eq!(
+            icon, card_badge,
+            "{name}: the merged icon and the card's merged badge are one role"
+        );
+        assert_eq!(
+            icon,
+            codemason_gui::palette::rgb(palette.m3.tertiary),
+            "{name}: a merged badge is the theme's tertiary role"
+        );
+        assert_ne!(
+            icon,
+            pr_colour(PrState::Active, &palette),
+            "{name}: merged does not read as a live bound request"
+        );
+    }
 }
 
 #[tokio::test]
@@ -521,6 +537,101 @@ async fn test_sessions_sidebar_details_name_why_a_request_cannot_land() {
         line.contains("cannot land: CI failed, merge conflict"),
         "the tooltip names both problems: {line:?}"
     );
+}
+
+#[tokio::test]
+async fn test_sessions_sidebar_details_name_why_without_counting_the_reasons() {
+    use codemason_gui::panels::sessions::session_details;
+
+    // E-11: the row said how *many* reasons there were as well as naming them,
+    // so "1 (2 cannot land: CI failed, merge conflict)" read as two requests
+    // failing when it is one request with two reasons. The reasons are named,
+    // never counted.
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 1);
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 12, "open")]);
+    app.sidebar.request_problems.insert(
+        ("github.com".to_string(), "o/r".to_string(), 12),
+        codemason_storage::RequestProblem {
+            conflict: true,
+            ci_failed: true,
+        },
+    );
+    let now = chrono::Utc::now().to_rfc3339();
+    let details = session_details(&app, &a, &now, None, None);
+    let line = details
+        .iter()
+        .find(|line| line.starts_with("Requests:"))
+        .expect("a request line");
+    assert!(
+        line.ends_with("(cannot land: CI failed, merge conflict)"),
+        "the reasons are named and not counted: {line:?}"
+    );
+    assert!(!line.contains("2 cannot land"), "{line:?}");
+}
+
+#[tokio::test]
+async fn test_sessions_sidebar_says_when_the_request_state_could_not_be_read() {
+    use codemason_gui::panels::sessions::{
+        PrState, REQUESTS_UNAVAILABLE_TEXT, RequestLanding, pr_badge, pr_colour, request_landing,
+        session_details,
+    };
+
+    // E-15: every sidebar cache read failure was a log line only, and a request
+    // with no recorded problem reads as clean - so "the forge data could not be
+    // read" and "everything is healthy" drew the same badge, and a red one
+    // silently disappeared. The row says the data is unavailable instead.
+    let (mut app, a, b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 1);
+    app.sidebar.bound.insert(a.clone(), false);
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 7, "open")]);
+    assert_eq!(pr_badge(&app, &a).state, PrState::Active);
+    assert_eq!(request_landing(&app, &a), RequestLanding::Clean);
+
+    // The read fails: the row stops claiming the request is healthy.
+    app.sidebar.requests_unreadable = true;
+    let badge = pr_badge(&app, &a);
+    assert_eq!(
+        badge.state,
+        PrState::Unavailable,
+        "a request whose state could not be read is not a healthy one"
+    );
+    assert_eq!(badge.count_text(), "?", "nor is its count known");
+    let palette = support_material::palette();
+    assert_eq!(
+        pr_colour(badge.state, &palette),
+        palette.info,
+        "unknown is not the red a failure takes"
+    );
+    assert_ne!(
+        pr_colour(PrState::Unavailable, &palette),
+        pr_colour(PrState::Active, &palette),
+        "and it does not read as a healthy bound request"
+    );
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let details = session_details(&app, &a, &now, None, None);
+    let line = details
+        .iter()
+        .find(|line| line.starts_with("Requests:"))
+        .expect("a request line");
+    assert!(
+        line.contains(REQUESTS_UNAVAILABLE_TEXT),
+        "the row says the data is unavailable: {line:?}"
+    );
+    assert!(
+        !line.contains("cannot land"),
+        "and it does not claim the request is fine instead: {line:?}"
+    );
+
+    // A session with no request claims nothing about one, so it keeps its quiet
+    // badge: a failed read does not turn every row into an unknown.
+    assert_eq!(pr_badge(&app, &b).state, PrState::None);
+    assert_eq!(request_landing(&app, &b), RequestLanding::Clean);
 }
 
 #[test]

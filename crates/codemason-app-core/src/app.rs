@@ -20,6 +20,7 @@ pub use helpers::{set_log_root_override, use_scratch_log_root_for_tests, workspa
 pub use output_content::OutputViewContent;
 
 pub mod autofix;
+pub use self::autofix::{HeadlessAutofix, HeadlessAutofixConsumer, start_headless_autofix};
 mod backend_panel;
 pub use self::backend_panel::{BackendPanelRow, BackendPanelState};
 

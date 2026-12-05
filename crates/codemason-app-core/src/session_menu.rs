@@ -26,6 +26,8 @@ use std::path::PathBuf;
 use crate::app::App;
 use crate::open_in::{LaunchEnv, OpenTarget};
 
+use codemason_agent::autofix::AutofixMode;
+
 /// What an open menu acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
@@ -334,7 +336,7 @@ fn build_items(app: &App, session_id: &str) -> Vec<MenuItem> {
         "Mark as unread"
     };
     let mut items = Vec::new();
-    if let Some(request) = app.session_request_of(session_id) {
+    if let Some(request) = app.session_request_logged(session_id) {
         let short = codemason_agent::project::RemoteKind::parse(&request.forge)
             .map_or("request", |kind| kind.noun().short);
         items.push(item(
@@ -350,13 +352,18 @@ fn build_items(app: &App, session_id: &str) -> Vec<MenuItem> {
                 None
             }
         };
-        // A paused binding is waiting on the user; the row resumes it.
-        let label = match &state {
-            Some(state) if state.enabled && state.paused => "Auto-fix: paused (resume)",
-            Some(state) if state.enabled => "Auto-fix: on",
-            _ => "Auto-fix: off",
+        // A paused binding is waiting on the user; the row resumes it. The
+        // word comes from the one definition so the menu cannot disagree with
+        // the pane or `/autofix status`.
+        let mode = state.as_ref().map_or(AutofixMode::Off, |state| {
+            AutofixMode::of(state.enabled, state.paused)
+        });
+        let label = if mode == AutofixMode::Paused {
+            format!("Auto-fix: {} (resume)", mode.word())
+        } else {
+            format!("Auto-fix: {}", mode.word())
         };
-        items.push(item(label, Some('x'), MenuAction::ToggleAutofix, 0));
+        items.push(item(&label, Some('x'), MenuAction::ToggleAutofix, 0));
         let automerge = if state.is_some_and(|state| state.automerge) {
             "Auto-merge: on"
         } else {

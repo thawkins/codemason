@@ -3959,6 +3959,15 @@ pub struct App {
     /// watcher's state, refreshed by `App::refresh_autofix_panel` while the
     /// panel is shown so a frame only draws.
     pub autofix_panel: crate::autofix_panel::AutofixPanelView,
+    /// The Auto-fix panel's next read, while a worker thread is making it and
+    /// after it has finished but before the pass has applied it.
+    ///
+    /// The worker holds a clone of this `Arc` for as long as it reads, so
+    /// `Arc::strong_count > 1` is exactly "a read is in flight" and
+    /// [`App::has_pending_work`] counts it: the pass is what moves a finished
+    /// read into `autofix_panel`, so the window must not sleep while one is
+    /// outstanding.
+    pub autofix_panel_read: Arc<std::sync::Mutex<Option<crate::autofix_panel::PanelRead>>>,
     /// When the Auto-fix panel was last refreshed, which paces the refresh.
     pub autofix_panel_read_at: Option<std::time::Instant>,
     /// Log entries displayed in the log panel.
@@ -3993,7 +4002,19 @@ pub struct App {
     /// Scroll offset for the Context panel (lines from top).
     pub context_scroll_offset: u16,
     /// Scroll offset for the Auto-fix panel (lines from top).
+    ///
+    /// It is the pane's one scroll position: the GUI reports back where its
+    /// scroll area settled after a wheel, a scroll-bar drag or a keyboard step,
+    /// so the two are never two positions.
     pub autofix_scroll_offset: u16,
+    /// How far the Auto-fix pane can actually scroll, in the same rows as
+    /// `autofix_scroll_offset`, as the last frame that drew it measured it.
+    ///
+    /// The pane's geometry belongs to the GUI, so this is the only exact
+    /// bound there is; `None` means no frame has drawn the pane (a headless
+    /// run, or one that has not shown it yet), and the scroll keys fall back
+    /// to counting the view's text lines.
+    pub autofix_scroll_max: Option<u16>,
     /// Active scrollbar drag, if any.
     pub scrollbar_drag: Option<ScrollbarDragPane>,
     /// Active text selection, if any.

@@ -76,23 +76,83 @@ impl std::fmt::Debug for RequestSource {
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
     /// The API refused the call because its rate limit is exhausted.
-    #[error("rate limited: {0}")]
-    RateLimited(String),
+    #[error("rate limited: {detail}")]
+    RateLimited {
+        /// The client's wording.
+        detail: String,
+        /// How long the forge asked the caller to wait, when it said. The
+        /// watcher waits this long rather than polling back into the same
+        /// refusal; `None` means the forge sent no instruction and the caller
+        /// falls back to its own backoff.
+        retry_after: Option<Duration>,
+    },
+    /// The API answered successfully with a body this poll cannot read: a
+    /// missing or wrong-typed key on a 200. It is never treated as an empty
+    /// list, because "no items" is the answer that reads as *nothing is
+    /// wrong* - a malformed CI list would otherwise turn a red repository
+    /// green.
+    #[error("malformed response from {path}")]
+    Malformed {
+        /// The endpoint whose body did not have the expected shape.
+        path: String,
+    },
     /// Any other failure (network, authentication, unexpected response).
     #[error("{0}")]
     Other(String),
 }
 
 impl FetchError {
+    /// Classifies an API client's error.
+    ///
+    /// The forge's own back-off hint is read from the **typed** error the
+    /// clients return, not from the message: the message is for a human, and
+    /// the wait it used to spell out (`Resets at epoch 1700000000`) could not
+    /// be turned into a sleep without parsing prose. A rate limit reported some
+    /// other way (a tool, a test double) still classifies as one, with no hint.
     pub(crate) fn from_api(error: &anyhow::Error) -> Self {
+        if let Some(limited) = error.downcast_ref::<codemason_tools_vcs::vcs_error::RateLimited>() {
+            return Self::RateLimited {
+                detail: format!("{error:#}"),
+                retry_after: limited.retry_after(),
+            };
+        }
         let text = format!("{error:#}");
         let lower = text.to_ascii_lowercase();
         if lower.contains("rate limit") || lower.contains(" 429") {
-            Self::RateLimited(text)
+            Self::RateLimited {
+                detail: text,
+                retry_after: None,
+            }
         } else {
             Self::Other(text)
         }
     }
+}
+
+/// The array `body` holds under `key` (`None` for a bare array), or
+/// [`FetchError::Malformed`] when it is absent or not an array.
+///
+/// Every list this crate reads is a page of items, and an empty page is a
+/// meaningful answer ("nothing failed", "no more pages"). A body that does not
+/// carry the array is not that answer - it is a shape change, a proxy rewrite
+/// or a partial response - so it must fail the read rather than masquerade as
+/// an empty list.
+///
+/// # Errors
+///
+/// Returns [`FetchError::Malformed`] naming `path`.
+pub(crate) fn expect_array(
+    body: &Value,
+    key: Option<&str>,
+    path: &str,
+) -> std::result::Result<Vec<Value>, FetchError> {
+    let found = match key {
+        Some(key) => body.get(key).and_then(Value::as_array),
+        None => body.as_array(),
+    };
+    found.cloned().ok_or_else(|| FetchError::Malformed {
+        path: path.to_string(),
+    })
 }
 
 /// Counts the pull/merge requests of the repository at `remote`, by source
@@ -125,8 +185,8 @@ pub async fn fetch_request_counts(
                     .get(&path)
                     .await
                     .map_err(|e| FetchError::from_api(&e))?;
-                let items = body.as_array().map_or(&[][..], Vec::as_slice);
-                for item in items {
+                let items = expect_array(&body, None, &path)?;
+                for item in &items {
                     // Same predicate the branch lookup uses: comparing the
                     // name alone drops every count once the repository is
                     // renamed, because `origin` still names the old
@@ -154,7 +214,7 @@ pub async fn fetch_request_counts(
                     .get_paged(&path)
                     .await
                     .map_err(|e| FetchError::from_api(&e))?;
-                for item in body.as_array().map_or(&[][..], Vec::as_slice) {
+                for item in expect_array(&body, None, &path)? {
                     let same_project = match (
                         item.get("source_project_id").filter(|v| !v.is_null()),
                         item.get("target_project_id").filter(|v| !v.is_null()),
@@ -221,6 +281,11 @@ pub struct RequestInfo {
     /// it: a conflict with the target branch, or failed CI for the head
     /// commit. A list read reports neither and leaves this clean.
     pub problem: codemason_storage::RequestProblem,
+    /// Whether [`Self::problem`]'s `ci_failed` is a verdict this read reached
+    /// (`true`) or the clean default of a read that never saw the checks
+    /// (`false`). GitHub's checks are a second and third call, which can fail
+    /// while the request itself was read fine.
+    pub ci_known: bool,
     /// The head commit the CI result is about, when the read that produced
     /// this info reported one. Empty for a list read.
     pub head_sha: Option<String>,
@@ -260,6 +325,9 @@ impl RequestInfo {
                 conflict: github_conflicts(item),
                 ci_failed: false,
             },
+            // The pull request object carries no checks at all, so nothing
+            // here is a CI verdict; `get_request` makes the calls that are.
+            ci_known: false,
             head_sha: None,
         })
     }
@@ -296,8 +364,32 @@ impl RequestInfo {
                 conflict: gitlab_conflicts(item),
                 ci_failed: gitlab_ci_failed(item),
             },
+            // The head pipeline is in this same response, so the verdict is
+            // read whether or not it is about the commit being watched.
+            ci_known: true,
             head_sha: None,
         })
+    }
+
+    /// The problem a history refresh may store for this read, or `None` when
+    /// the read cannot describe the row honestly.
+    ///
+    /// A merged or closed request has no CI left to fail. A read that never saw
+    /// the checks has no verdict to report either: its `ci_failed` is the clean
+    /// default, not an answer, so storing it would erase a failure the row
+    /// already carries and dress a broken request as a healthy one. A conflict
+    /// is read from the request itself, so a conflicted row is stored either
+    /// way - it is drawn red regardless, and its CI is read again on the first
+    /// poll after the conflict clears.
+    #[must_use]
+    pub fn problem_to_store(&self) -> Option<codemason_storage::RequestProblem> {
+        if self.state != RequestState::Open {
+            return None;
+        }
+        if !self.ci_known && !self.problem.conflict {
+            return None;
+        }
+        Some(self.problem)
     }
 }
 
@@ -306,8 +398,10 @@ impl RequestInfo {
 ///
 /// `mergeable` is `null` until GitHub has computed it, and `mergeable_state`
 /// is a separate hint, so both are read: a request is conflicting when the
-/// forge says it cannot merge, or names the state `dirty`. The Auto-fix
-/// watcher calls this same function, so a red badge and a wake-up agree.
+/// forge says it cannot merge, or names the state `dirty`. This is the one
+/// definition of the predicate: the sidebar's red badge and the Auto-fix
+/// watcher's conflict trigger both call it, so they agree by construction.
+#[must_use]
 pub(crate) fn github_conflicts(item: &Value) -> bool {
     item["mergeable"] == Value::Bool(false) || item["mergeable_state"] == "dirty"
 }
@@ -315,10 +409,12 @@ pub(crate) fn github_conflicts(item: &Value) -> bool {
 /// Whether a GitLab merge request object reports a conflict with its target
 /// branch: `has_conflicts`, or the `conflict` merge status (GitLab renamed
 /// `merge_status` to `detailed_merge_status`, so both are read; the legacy
-/// `cannot_be_merged` is its git-level conflict verdict). The Auto-fix watcher
-/// calls this same function; it used to test only the first two, so the badge
-/// was red for a request the watcher never woke the session about (audit
-/// AG3-12).
+/// `cannot_be_merged` is its git-level conflict verdict). This is the one
+/// definition of the predicate: the sidebar's red badge and the Auto-fix
+/// watcher's conflict trigger both call it, so a merge request the badge draws
+/// red is one the watcher wakes the session about, and vice versa (audit
+/// AG3-12: the watcher tested only the first two and stayed silent).
+#[must_use]
 pub(crate) fn gitlab_conflicts(item: &Value) -> bool {
     item["has_conflicts"] == Value::Bool(true)
         || item["detailed_merge_status"] == "conflict"
@@ -399,40 +495,83 @@ async fn github_ci_failed(
     }))
 }
 
-/// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages.
-/// `path` may already carry a query (`?filter=latest`); the separator is
-/// chosen here, so a caller cannot build `.../check-suites?&per_page=100`.
-/// `key` names the array inside an object response (`check_runs`,
-/// `statuses`), `None` for a bare array. Shared with the Auto-fix watcher,
-/// which reads the same lists.
+/// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages. `path`
+/// is the endpoint, with a query string or without one; `key` names the array
+/// inside an object response (`check_runs`, `statuses`), `None` for a bare
+/// array.
+///
+/// This is the one paginated-list helper both `autofix` and this module use, so
+/// the `?`/`&` separator and the malformed-body rule are written once. A
+/// caller may pass a path that already carries a query (`?filter=latest`) or
+/// that ends in `?`; the separator is chosen in [`page_url`], so a
+/// caller cannot build `.../check-suites?&per_page=100`.
 ///
 /// # Errors
 ///
-/// Returns [`FetchError::RateLimited`] when the API's rate limit is
-/// exhausted, and [`FetchError::Other`] for any other failure.
+/// Returns [`FetchError::RateLimited`] for a rate-limited call,
+/// [`FetchError::Malformed`] when a page does not carry the expected array, and
+/// [`FetchError::Other`] for any other failure.
 pub(crate) async fn github_list(
     client: &GitHubClient,
     path: &str,
     key: Option<&str>,
 ) -> std::result::Result<Vec<Value>, FetchError> {
-    let separator = if path.contains('?') { '&' } else { '?' };
+    Ok(github_list_complete(client, path, key).await?.0)
+}
+
+/// [`github_list`], also reporting whether the list was read to its end.
+///
+/// The second element is `false` when the list was still returning full pages
+/// at [`MAX_PAGES`], so there is at least one item this call never saw. A
+/// caller that decides something from the list *as a whole* - "no reviewer is
+/// still asking for changes" - must fail closed on that, because a truncated
+/// list is not a complete answer: the review that blocks the merge can be the
+/// one on the page nobody read.
+///
+/// # Errors
+///
+/// Returns [`FetchError::RateLimited`] for a rate-limited call,
+/// [`FetchError::Malformed`] when a page does not carry the expected array, and
+/// [`FetchError::Other`] for any other failure.
+pub(crate) async fn github_list_complete(
+    client: &GitHubClient,
+    path: &str,
+    key: Option<&str>,
+) -> std::result::Result<(Vec<Value>, bool), FetchError> {
     let mut all = Vec::new();
     for page in 1..=MAX_PAGES {
+        let url = page_url(path, page);
         let body = client
-            .get(&format!("{path}{separator}per_page={PER_PAGE}&page={page}"))
+            .get(&url)
             .await
             .map_err(|e| FetchError::from_api(&e))?;
-        let items = match key {
-            Some(key) => body[key].as_array().cloned().unwrap_or_default(),
-            None => body.as_array().cloned().unwrap_or_default(),
-        };
+        let items = expect_array(&body, key, &url)?;
         let last = items.len() < PER_PAGE;
         all.extend(items);
         if last {
-            break;
+            return Ok((all, true));
         }
     }
-    Ok(all)
+    Ok((all, false))
+}
+
+/// The URL of one page of a list endpoint `path`.
+///
+/// The `?`/`&` separator is chosen here rather than by the caller, and a path
+/// that already ends in `?` or `&` adds none of its own: the one thing a
+/// caller can get wrong about a paginated list - `.../check-suites?` becoming
+/// `.../check-suites?&per_page=100&page=1`, or a GitLab path that forgot its
+/// `?` becoming `.../discussions&per_page=100` - is not expressible. Both the
+/// GitHub and the GitLab list readers page through this function.
+pub(crate) fn page_url(path: &str, page: u32) -> String {
+    let separator = if path.ends_with('?') || path.ends_with('&') {
+        ""
+    } else if path.contains('?') {
+        "&"
+    } else {
+        "?"
+    };
+    format!("{path}{separator}per_page={PER_PAGE}&page={page}")
 }
 
 /// The open pull/merge requests of the repository at `remote` whose source
@@ -500,27 +639,45 @@ pub async fn open_requests_for_branch(
         .collect())
 }
 
-/// Whether pull request `item` comes from the repository it targets rather
-/// than from a fork.
+/// Whether pull request `pull` comes from the repository it targets
+/// (`remote_path`, its `owner/name`) rather than from a fork.
 ///
-/// The head and base repository ids are compared when the response carries
-/// them: after a rename `origin` still names the old `owner/name` (the API
-/// redirects), while the response names the new one, so comparing with
-/// `path` would leave the repository's own pull request out and let
-/// `autofix_add` try to open a duplicate. Without ids, the head repository's
-/// name is compared with `path`.
-fn github_same_repo(item: &Value, path: &str) -> bool {
-    let head = &item["head"]["repo"];
-    match (head["id"].as_u64(), item["base"]["repo"]["id"].as_u64()) {
-        (Some(head_id), Some(base_id)) => head_id == base_id,
-        _ => head["full_name"]
-            .as_str()
-            .is_some_and(|name| name.eq_ignore_ascii_case(path)),
+/// The head and base repositories are compared first, because that answer is
+/// in the response itself: by id when it carries both ids, by name otherwise.
+/// Comparing the head with the remote's `owner/name` instead goes wrong after a
+/// rename, where `origin` still names the old `owner/name` while the response
+/// names the new one - the repository's own pull request then drops out of the
+/// count and `autofix_add` opens a duplicate. Only a response that omits
+/// `base.repo` (a deleted fork, or a trimmed body) is read against
+/// `remote_path`, and an absent head repository is never this one.
+///
+/// This is the one definition of the predicate: `requests` uses it to count a
+/// branch's requests in this repository, and `autofix` uses it to decide
+/// whether a merged pull request's source branch is the repository's own (a
+/// fork's branch is not deleted).
+#[must_use]
+pub(crate) fn github_same_repo(pull: &Value, remote_path: &str) -> bool {
+    let head = &pull["head"]["repo"];
+    let base = &pull["base"]["repo"];
+    if let (Some(head_id), Some(base_id)) = (head["id"].as_u64(), base["id"].as_u64()) {
+        return head_id == base_id;
+    }
+    let Some(head_name) = head["full_name"].as_str() else {
+        return false;
+    };
+    match base["full_name"].as_str() {
+        Some(base_name) => head_name.eq_ignore_ascii_case(base_name),
+        None => head_name.eq_ignore_ascii_case(remote_path),
     }
 }
 
 /// Reads pull request `number` (GitHub) or merge request iid `number`
 /// (GitLab) of the repository at `remote`.
+///
+/// GitHub's checks need further calls than the pull request itself. A check
+/// read that fails leaves [`RequestInfo::ci_known`] `false` rather than failing
+/// the whole read, so a caller may bind the request but must not store a CI
+/// verdict it never saw (see [`RequestInfo::problem_to_store`]).
 ///
 /// # Errors
 ///
@@ -537,9 +694,11 @@ pub async fn get_request(
     // they need further calls. GitLab already answered on the same response.
     // A conflicting or closed request is not asked about at all. A check read
     // that fails for any reason but a rate limit (a token without the Checks
-    // permission, a transient 5xx) leaves CI unknown rather than losing the
-    // request that was already read: binding it and refreshing its history row
-    // do not depend on its checks.
+    // permission, a transient 5xx, a body that is not the list we asked for)
+    // leaves CI unknown rather than losing the request that was already read:
+    // binding it does not depend on its checks. Unknown is carried in
+    // [`RequestInfo::ci_known`], so a history refresh keeps the failure the row
+    // already reports instead of overwriting it with the clean default.
     if let RequestSource::GitHub(client) = source
         && info.state == RequestState::Open
         && !info.problem.conflict
@@ -547,11 +706,12 @@ pub async fn get_request(
         && !head_sha.is_empty()
     {
         match github_ci_failed(client, &remote.path, &head_sha).await {
-            Ok(failed) => info.problem.ci_failed = failed,
-            Err(e @ FetchError::RateLimited(_)) => return Err(e),
-            Err(FetchError::Other(e)) => {
-                tracing::debug!(error = %e, number, "request CI state unreadable");
+            Ok(failed) => {
+                info.problem.ci_failed = failed;
+                info.ci_known = true;
             }
+            Err(e @ FetchError::RateLimited { .. }) => return Err(e),
+            Err(e) => tracing::debug!(error = %e, number, "request CI state unreadable"),
         }
     }
     Ok(info)
@@ -961,7 +1121,7 @@ impl PullRequestCounts {
                 }
             }
             Err(e) => {
-                let rate_limited = matches!(e, FetchError::RateLimited(_));
+                let rate_limited = matches!(e, FetchError::RateLimited { .. });
                 tracing::debug!(project = %project.name, error = %e, "request counts not refreshed");
                 self.reschedule(&project.id, rate_limited);
                 RefreshOutcome::Failed { rate_limited }
@@ -1052,7 +1212,7 @@ impl PullRequestCounts {
             };
             let info = match get_request(&source, &remote, row.number).await {
                 Ok(info) => info,
-                Err(FetchError::RateLimited(_)) => {
+                Err(FetchError::RateLimited { .. }) => {
                     rate_limited = true;
                     break;
                 }
@@ -1085,15 +1245,14 @@ impl PullRequestCounts {
                 }
             }
             // Why the request cannot land, so a session row can draw its
-            // badge red. Recorded for an open request only: a merged or
-            // closed one has no CI left to fail.
-            if info.state == RequestState::Open {
-                match self.storage.set_request_problems(
-                    &row.host,
-                    &row.repo,
-                    row.number,
-                    info.problem,
-                ) {
+            // badge red. A read that could not see the checks reports none:
+            // storing its clean default would erase the failure the row
+            // already carries.
+            if let Some(problem) = info.problem_to_store() {
+                match self
+                    .storage
+                    .set_request_problems(&row.host, &row.repo, row.number, problem)
+                {
                     Ok(n) => changed += n,
                     Err(e) => tracing::debug!(error = %e, "could not store request problems"),
                 }
