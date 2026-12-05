@@ -20,12 +20,6 @@ use crate::project::RemoteKind;
 /// Read-only tool listing watched Auto-fix requests and the watcher state.
 pub struct AutofixStatusTool;
 
-/// Whether the watcher polls this binding (see
-/// [`AutofixBinding::is_watched`], the one definition every surface asks).
-fn is_watched(binding: &AutofixBinding) -> bool {
-    binding.is_watched()
-}
-
 /// One request as JSON, with its attempt counts at the last-seen commit.
 fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
     let request = &binding.request;
@@ -61,7 +55,7 @@ fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
         "state": request.state,
         "autofix": AutofixMode::of(binding.state.enabled, binding.state.paused).word(),
         "automerge": binding.state.automerge,
-        "watched": is_watched(binding),
+        "watched": binding.is_watched(),
         "archived": binding.archived,
         "project_id": binding.project_id,
         "project_name": binding.project_name,
@@ -290,7 +284,7 @@ fn report(
         .context("Could not read Auto-fix bindings")?;
     let requests: Vec<Value> = bindings
         .iter()
-        .filter(|b| all || is_watched(b))
+        .filter(|b| all || b.is_watched())
         .map(|b| request_json(storage, b))
         .collect();
     let beat = WatcherHeartbeat::load(storage);
@@ -302,7 +296,7 @@ fn report(
             "max_attempts": settings.max_attempts(),
             "default_on": settings.default_on(),
         },
-        "watched_count": bindings.iter().filter(|b| is_watched(b)).count(),
+        "watched_count": bindings.iter().filter(|b| b.is_watched()).count(),
         "bound_count": bindings.len(),
         "requests": requests,
     }))

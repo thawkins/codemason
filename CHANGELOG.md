@@ -213,6 +213,18 @@
 
 ### Removed
 
+- Removed: small duplicates and dead code (deep-refactor audit 2026-12-05,
+  car K), with no change in behaviour. The branch Auto-fix reads is one
+  `codemason_tools_vcs::git::current_branch` (was a copy each in the panel and
+  the `autofix_add` tool). The rename and new-session dialogs share
+  `InputField::trimmed_text` and `insert_pasted`, and the rename dialog's
+  blank-field guards are gone. Tool-call step numbering is one
+  `next_tool_step`; the question and plan widgets anchor to the session's own
+  transcript without a background lookup that could never match. The spec and
+  template pickers use the shared `entry_list_with` list. Dead code removed:
+  `team_member_session_id_by_agent_id`, `PluginStoreBrowser::scroll_results_by`,
+  the GUI `send_slash`, `paint_badge_in` and a duplicate focus set in the
+  question widget.
 - Removed: the local criterion benchmark regression guard.
   `scripts/check-bench-regression.sh` and its `pre-flight.sh` step are gone, so
   benchmarking is a CI-only activity, run by the `CI Benchmarks` workflow

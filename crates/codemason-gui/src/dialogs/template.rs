@@ -27,10 +27,10 @@ use codemason_agent::template::{TemplateInfo, discover_templates};
 use codemason_app_core::app::App;
 use egui::Id;
 
-use crate::dialogs::{DIALOG_CHROME, body_height, material_hint};
+use crate::dialogs::material_hint;
+use crate::dialogs::pickers::entry_list_with;
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::dialog_actions;
-use crate::material::list::list_item;
 use crate::material::text_field::outlined_text_field;
 use crate::metrics::space;
 use crate::palette::Palette;
@@ -164,34 +164,26 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<TemplatePick> {
                      .codemason/templates/.",
                 );
             } else {
-                let height = body_height(ui.ctx(), LIST_SHARE, DIALOG_CHROME);
                 material_hint(ui, palette, TEMPLATES_LABEL);
                 ui.add_space(space::SM);
-                egui::ScrollArea::vertical()
-                    .max_height(height)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            for (index, name) in state.names.iter().enumerate() {
-                                let hint = found.get(name).and_then(|t| t.description.as_deref());
-                                let item = list_item(
-                                    ui,
-                                    palette,
-                                    name,
-                                    hint,
-                                    None,
-                                    index == state.selected,
-                                );
-                                if item.double_clicked() {
-                                    clicked = Some(index);
-                                    apply = true;
-                                } else if item.clicked() {
-                                    clicked = Some(index);
-                                }
-                            }
-                        });
-                    });
+                let hints: Vec<Option<String>> = state
+                    .names
+                    .iter()
+                    .map(|name| found.get(name).and_then(|t| t.description.clone()))
+                    .collect();
+                if let Some((index, double)) = entry_list_with(
+                    ui,
+                    palette,
+                    TEMPLATES_LABEL,
+                    &state.names,
+                    &hints,
+                    state.selected,
+                    LIST_SHARE,
+                    |_, _| (),
+                ) {
+                    clicked = Some(index);
+                    apply = double;
+                }
             }
             ui.add_space(space::LG);
             let field = outlined_text_field(

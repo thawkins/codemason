@@ -97,38 +97,6 @@ async fn git_checked(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// The branch HEAD is on, by its full ref name with `refs/heads/` removed;
-/// `None` on a detached HEAD.
-///
-/// `rev-parse --abbrev-ref` and `symbolic-ref --short` both shorten to the
-/// shortest *unambiguous* name, so a tag or remote ref named like the branch
-/// turns `fix` into `heads/fix`, which is then pushed and looked up as a
-/// branch that does not exist.
-///
-/// # Errors
-///
-/// Returns an error when git cannot be run.
-async fn current_branch(dir: &Path) -> Result<Option<String>> {
-    let output = codemason_tools_vcs::git::run_git_output_async(
-        vec![
-            "symbolic-ref".to_string(),
-            "-q".to_string(),
-            "HEAD".to_string(),
-        ],
-        dir.to_path_buf(),
-    )
-    .await?;
-    // `-q` exits 1 with no output on a detached HEAD.
-    if !output.success {
-        return Ok(None);
-    }
-    let full = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    Ok(full
-        .strip_prefix("refs/heads/")
-        .filter(|b| !b.is_empty())
-        .map(str::to_string))
-}
-
 /// Pushes `branch` to the remote with a plain (never forced) push, setting
 /// its upstream. Git compares against the live remote, so this recreates a
 /// branch deleted there and sends commits the remote lacks.
@@ -333,7 +301,7 @@ pub async fn add_request(
         .context("Storage is not available in this session.")?;
     let dir = ctx.working_dir.as_path();
     let noun = remote.kind.noun();
-    let branch = current_branch(dir)
+    let branch = codemason_tools_vcs::git::current_branch_async(dir.to_path_buf())
         .await?
         .context("HEAD is detached; check out a branch first")?;
     codemason_tools_vcs::git::reject_option_like(&branch, "branch")?;

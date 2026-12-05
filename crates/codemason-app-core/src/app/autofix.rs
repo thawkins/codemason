@@ -1461,29 +1461,13 @@ fn autofix_lines(
     lines.join("\n")
 }
 
-/// The branch checked out in `dir`, or `None` outside a work tree or on a
-/// detached head.
-///
-/// Read as the full ref with `refs/heads/` removed: `rev-parse --abbrev-ref`
-/// answers `heads/fix` when a tag is also named `fix`, and the open request
-/// of a branch by that name would never be found.
+/// The branch checked out in `dir`, or `None` outside a work tree, on a
+/// detached head, or when git cannot be run.
 fn current_branch(dir: &Path) -> Option<String> {
-    let output =
-        match codemason_tools_vcs::git::run_git_output(&["symbolic-ref", "-q", "HEAD"], dir) {
-            Ok(output) => output,
-            Err(e) => {
-                tracing::debug!(error = %e, "autofix: git unavailable for the branch");
-                return None;
-            }
-        };
-    // `-q` exits 1 with no output on a detached head.
-    if !output.success {
-        return None;
-    }
-    let full = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    full.strip_prefix("refs/heads/")
-        .filter(|branch| !branch.is_empty())
-        .map(str::to_string)
+    codemason_tools_vcs::git::current_branch(dir)
+        .map_err(|e| tracing::debug!(error = %e, "autofix: git unavailable for the branch"))
+        .ok() // INTENTIONAL: no branch is shown when git cannot be run; logged above.
+        .flatten()
 }
 
 impl App {
