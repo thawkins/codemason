@@ -514,42 +514,161 @@ fn trail_facts(request: &AutofixRow) -> Vec<String> {
 /// The card's Auto-merge indicator.
 pub const AUTOMERGE_FACT: &str = "auto-merge on";
 
-/// Space between a card's edge and its content, in points: the Material card
-/// inset, tightened from the 16 of a dialog card because the pane is narrow.
-const CARD_INSET: f32 = space::MD;
-
-/// Height of a card's status line, in points: the height of the mode badge
-/// that sits at its right edge.
-const STATUS_HEIGHT: f32 = 18.0;
-
-/// Diameter of the state dot that leads a card's status line, in points.
-const DOT_SIZE: f32 = 8.0;
-
-/// Height of a card's title line, in points.
-const TITLE_LINE: f32 = 20.0;
-
-/// Height of one of a card's supporting lines, in points.
-const SUPPORT_LINE: f32 = 16.0;
-
 /// Space between the lines of a card, in points.
 const LINE_GAP: f32 = space::XS;
 
-/// Height of the tallest card, in points: its inset twice, the status line and
-/// the three lines under it (title, location, remaining facts), each preceded
-/// by one [`LINE_GAP`] - which is what [`card_height`] returns for a card that
-/// has every line.
+/// The factor the window's body type size bears to the M3 body size: 1.0 for
+/// the scale [`crate::metrics::text_size`] writes, and more when the reader's
+/// text is set larger.
+///
+/// A card's lines are the text it draws, so every height it reserves is
+/// measured from these fonts rather than written down as a number of points: a
+/// window that sets its body text at 20 points must not draw 14 point lines in
+/// rows sized for a 14 point scale.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context, for its style and its fonts.
+///
+/// # Returns
+///
+/// The scale factor, never less than half: a card whose lines were squeezed
+/// below that would not be a card.
+fn type_scale(ctx: &egui::Context) -> f32 {
+    let body = egui::TextStyle::Body.resolve(&ctx.global_style());
+    let row = |font: &FontId| ctx.fonts_mut(|fonts| fonts.row_height(font));
+    let nominal = row(&FontId::proportional(text_size::BODY));
+    if nominal <= 0.0 {
+        return 1.0;
+    }
+    (row(&body) / nominal).max(0.5)
+}
+
+/// One card's line heights, its inset and the fonts those lines are painted
+/// in, in points, every one of them measured from the window.
+///
+/// The heights are the fonts' own rows, so a line is exactly as tall as the
+/// text it holds, and [`CardGeometry::new`] reads them from the ui that draws
+/// the card: the surface and its text come from one measurement and cannot
+/// disagree.
+#[derive(Debug, Clone)]
+struct CardGeometry {
+    /// Between the card's edge and its content: the Material card inset.
+    inset: f32,
+    /// Between one line and the next.
+    gap: f32,
+    /// The status line, which also holds the mode badge at its right edge.
+    status: f32,
+    /// The title line.
+    title: f32,
+    /// One supporting line.
+    support: f32,
+    /// The state dot that leads the status line.
+    dot: f32,
+    /// The font the request's label is painted in, on the status line.
+    status_font: FontId,
+    /// The font the request's title is painted in.
+    title_font: FontId,
+    /// The font the supporting lines are painted in.
+    support_font: FontId,
+}
+
+impl CardGeometry {
+    /// Measure a card's lines from `ctx`'s type size and its Material card
+    /// inset.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the window's context, for its style and its fonts.
+    ///
+    /// # Returns
+    ///
+    /// The geometry every card of the pane is laid out and drawn with.
+    fn new(ctx: &egui::Context) -> Self {
+        let scale = type_scale(ctx);
+        let status_font = label_font(ctx, text_size::SMALL * scale);
+        let title_font = label_font(ctx, text_size::BODY * scale);
+        let support_font = FontId::proportional(text_size::SMALL * scale);
+        let row = |font: &FontId| ctx.fonts_mut(|fonts| fonts.row_height(font));
+        let support = row(&support_font);
+        Self {
+            inset: card::padding(),
+            gap: LINE_GAP,
+            // Never shorter than the badge that shares the line.
+            status: support.max(crate::material::badge::HEIGHT),
+            title: row(&title_font),
+            support,
+            dot: support / 2.0,
+            status_font,
+            title_font,
+            support_font,
+        }
+    }
+
+    /// How tall the card for `request` is: its inset twice, the status line,
+    /// where the request lives, and the title and facts lines it has anything
+    /// for.
+    ///
+    /// [`row`] allocates exactly this, and [`PaneLayout`] places every card in
+    /// the body with it, so the layout's arithmetic and the drawn cards are
+    /// one rule.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the row to measure.
+    ///
+    /// # Returns
+    ///
+    /// The card's height; [`Self::max_height`] is the tallest it can be.
+    fn height(&self, request: &AutofixRow) -> f32 {
+        let mut height = self.inset.mul_add(2.0, self.status);
+        if !request.title.trim().is_empty() {
+            height += self.gap + self.title;
+        }
+        height += self.gap + self.support;
+        if has_others_line(request) {
+            height += self.gap + self.support;
+        }
+        height
+    }
+
+    /// The height of the tallest card: the one with every line it can have.
+    ///
+    /// A card omits the title or facts line it has nothing for; this is the
+    /// height of one that has both, and the pane's scroll unit is half of it.
+    ///
+    /// # Returns
+    ///
+    /// The tallest card's height, in points.
+    fn max_height(&self) -> f32 {
+        2.0f32.mul_add(
+            self.inset,
+            self.status + self.title + self.gap.mul_add(3.0, 2.0 * self.support),
+        )
+    }
+}
+
+/// The height of the tallest card the pane can draw, in points: the surface
+/// [`card`] reserves for a request that has every line, measured from `ctx`.
 ///
 /// A card omits the title or facts line it has nothing for; this is the height
-/// of one that has both, and [`SCROLL_UNIT`] is half of it.
-pub const CARD_HEIGHT: f32 = 2.0f32.mul_add(
-    CARD_INSET,
-    3.0f32.mul_add(
-        LINE_GAP,
-        2.0f32.mul_add(SUPPORT_LINE, STATUS_HEIGHT + TITLE_LINE),
-    ),
-);
+/// of one that has both, so a caller can reserve the room for the tallest card
+/// without drawing one.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context, for its style and its fonts.
+///
+/// # Returns
+///
+/// The tallest card's height, in points: [`CardGeometry::max_height`].
+#[must_use]
+pub fn card_max_height(ctx: &egui::Context) -> f32 {
+    CardGeometry::new(ctx).max_height()
+}
 
-/// The height one row of `App::autofix_scroll_offset` scrolls, in points.
+/// The height one row of `App::autofix_scroll_offset` scrolls, in points: half
+/// the tallest card.
 ///
 /// The pane reports its own scroll offset and the furthest it can go back in
 /// these rows, so the keyboard's step and the wheel move the same list by the
@@ -557,13 +676,23 @@ pub const CARD_HEIGHT: f32 = 2.0f32.mul_add(
 /// distance over the list as it did when app-core counted a request as two
 /// dense rows - which is the estimate a headless run still uses, where no frame
 /// has measured the pane.
-const SCROLL_UNIT: f32 = CARD_HEIGHT / 2.0;
+///
+/// # Arguments
+///
+/// * `geometry` - the card geometry this frame was laid out with.
+///
+/// # Returns
+///
+/// One scroll row, in points.
+fn scroll_unit(geometry: &CardGeometry) -> f32 {
+    geometry.max_height() / 2.0
+}
 
 /// Whether the card draws its line of remaining facts, past where the request
 /// lives: [`trail_facts`] and [`lead_facts`] have something to say.
 ///
-/// [`card_height`] and [`card`] both ask this one predicate, so the surface a
-/// card reserves and the lines it paints cannot disagree.
+/// [`CardGeometry::height`] and [`card`] both ask this one predicate, so the
+/// surface a card reserves and the lines it paints cannot disagree.
 ///
 /// # Arguments
 ///
@@ -579,32 +708,6 @@ fn has_others_line(request: &AutofixRow) -> bool {
         || request.last_trigger.is_some()
         || !request.attempts_text().is_empty()
         || request.archived
-}
-
-/// How tall the card for `request` is, in points: its inset twice, the status
-/// line, where the request lives, and the title and facts lines it has
-/// anything for.
-///
-/// [`row`] allocates exactly this, and [`PaneLayout`] places every card in the
-/// body with it, so the layout's arithmetic and the drawn cards are one rule.
-///
-/// # Arguments
-///
-/// * `request` - the row to measure.
-///
-/// # Returns
-///
-/// The card's height; [`CARD_HEIGHT`] is the tallest it can be.
-fn card_height(request: &AutofixRow) -> f32 {
-    let mut height = CARD_INSET.mul_add(2.0, STATUS_HEIGHT);
-    if !request.title.trim().is_empty() {
-        height += LINE_GAP + TITLE_LINE;
-    }
-    height += LINE_GAP + SUPPORT_LINE;
-    if has_others_line(request) {
-        height += LINE_GAP + SUPPORT_LINE;
-    }
-    height
 }
 
 /// Where a request lives: `host/repo - branch`.
@@ -711,14 +814,20 @@ struct RowOutcome {
 ///
 /// * `ui` - the pane's body.
 /// * `request` - the request to draw.
+/// * `geometry` - the line heights and fonts the pane was laid out with.
 /// * `palette` - the colours to draw with.
 ///
 /// # Returns
 ///
 /// What the frame must do: open the request, or arm its removal.
-fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcome {
+fn row(
+    ui: &mut egui::Ui,
+    request: &AutofixRow,
+    geometry: &CardGeometry,
+    palette: &Palette,
+) -> RowOutcome {
     ui.push_id((request.session_id.as_str(), request.url.as_str()), |ui| {
-        card(ui, request, palette)
+        card(ui, request, geometry, palette)
     })
     .inner
 }
@@ -752,12 +861,18 @@ fn row(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcome
 ///
 /// * `ui` - the caller's id scope.
 /// * `request` - the request to draw.
+/// * `geometry` - the line heights and fonts the pane was laid out with.
 /// * `palette` - the colours to draw with.
 ///
 /// # Returns
 ///
 /// What the frame must do: open the request, or arm its removal.
-fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcome {
+fn card(
+    ui: &mut egui::Ui,
+    request: &AutofixRow,
+    geometry: &CardGeometry,
+    palette: &Palette,
+) -> RowOutcome {
     let accent = row_colour(
         request.watched,
         request.mode == AutofixMode::Paused,
@@ -768,15 +883,15 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
     let location = location(request);
     // What the card says beside where the request lives: the flags that lead
     // the description, then what has happened to it. The line is drawn from
-    // [`has_others_line`], the same predicate [`card_height`] laid the card out
-    // with, so the surface and its text can never disagree about whether that
-    // line exists.
+    // [`has_others_line`], the same predicate [`CardGeometry::height`] laid the
+    // card out with, so the surface and its text can never disagree about
+    // whether that line exists.
     let others = has_others_line(request).then(|| {
         let mut others = lead_facts(request);
         others.extend(trail_facts(request));
         others.join("  -  ")
     });
-    let height = card_height(request);
+    let height = geometry.height(request);
     let (rect, mut response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
     // The card acts from the keyboard: `Enter` or `Space` on the focused card
@@ -803,15 +918,15 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
     paint_focus_ring(ui, &response, corners, palette);
     response = response.on_hover_cursor(CursorIcon::PointingHand);
 
-    let left = rect.left() + CARD_INSET;
-    let right = rect.right() - CARD_INSET;
-    let mut y = rect.top() + CARD_INSET;
+    let left = rect.left() + geometry.inset;
+    let right = rect.right() - geometry.inset;
+    let mut y = rect.top() + geometry.inset;
     // The status line: the state dot, the label, and the mode badge at the
     // right edge.
-    let centre = y + STATUS_HEIGHT / 2.0;
+    let centre = y + geometry.status / 2.0;
     ui.painter().circle_filled(
-        egui::pos2(left + DOT_SIZE / 2.0, centre),
-        DOT_SIZE / 2.0,
+        egui::pos2(left + geometry.dot / 2.0, centre),
+        geometry.dot / 2.0,
         accent,
     );
     let badge = badge_at(
@@ -825,26 +940,26 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
     let mut cut = paint_line(
         ui,
         &request.label,
-        label_font(ui.ctx(), text_size::SMALL),
+        geometry.status_font.clone(),
         variant,
-        left + DOT_SIZE + space::SM,
+        left + geometry.dot + space::SM,
         badge.left() - space::SM,
         centre,
     );
-    y += STATUS_HEIGHT;
+    y += geometry.status;
     if !title.is_empty() {
         cut |= paint_line(
             ui,
             title,
-            label_font(ui.ctx(), text_size::BODY),
+            geometry.title_font.clone(),
             content,
             left,
             right,
-            y + LINE_GAP + TITLE_LINE / 2.0,
+            y + geometry.gap + geometry.title / 2.0,
         );
-        y += LINE_GAP + TITLE_LINE;
+        y += geometry.gap + geometry.title;
     }
-    let small = FontId::proportional(text_size::SMALL);
+    let small = geometry.support_font.clone();
     cut |= paint_line(
         ui,
         &location,
@@ -852,9 +967,9 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
         variant,
         left,
         right,
-        y + LINE_GAP + SUPPORT_LINE / 2.0,
+        y + geometry.gap + geometry.support / 2.0,
     );
-    y += LINE_GAP + SUPPORT_LINE;
+    y += geometry.gap + geometry.support;
     if let Some(others) = &others {
         cut |= paint_line(
             ui,
@@ -863,7 +978,7 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
             variant,
             left,
             right,
-            y + LINE_GAP + SUPPORT_LINE / 2.0,
+            y + geometry.gap + geometry.support / 2.0,
         );
     }
     if cut {
@@ -1014,9 +1129,10 @@ struct Laid<'a> {
 ///
 /// The body used to be drawn by walking every section and every card each
 /// frame, so a pane watching two hundred requests drew two hundred cards to
-/// show the ten that fit (E-08). The heights come from the same rule the cards
-/// are drawn with ([`card_height`]) and the headings from the font they are set
-/// in, so an entry is placed where it would have landed anyway.
+/// show the ten that fit (E-08). The card heights come from the same rule the
+/// cards are drawn with ([`CardGeometry::height`]) and the headings from the
+/// font they are set in, so an entry is placed where it would have landed
+/// anyway.
 struct PaneLayout<'a> {
     /// Every entry, in drawing order, with its place in the scroll.
     items: Vec<Laid<'a>>,
@@ -1034,12 +1150,13 @@ impl<'a> PaneLayout<'a> {
     /// # Arguments
     ///
     /// * `ui` - the ui whose fonts give a heading its height.
+    /// * `geometry` - the card geometry the frame draws with.
     /// * `sections` - the sections to place, in drawing order.
     ///
     /// # Returns
     ///
     /// The layout, ready to clip to a viewport.
-    fn new(ui: &egui::Ui, sections: &[AutofixSection<'a>]) -> Self {
+    fn new(ui: &egui::Ui, geometry: &CardGeometry, sections: &[AutofixSection<'a>]) -> Self {
         // A heading is one line set at `text_size::BODY` with an ellipsis, so
         // its height is that font's row.
         let heading_height = ui
@@ -1063,7 +1180,7 @@ impl<'a> PaneLayout<'a> {
                 if position > 0 {
                     top += space::SM;
                 }
-                let height = card_height(request);
+                let height = geometry.height(request);
                 items.push(Laid {
                     slot: Slot::Card(request),
                     index: items.len(),
@@ -1234,6 +1351,8 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
             // offset is pushed into the area only when app-core moved it, and
             // wherever the area settles is written back below, so the next
             // Ctrl+PageDown continues from where the pointer left off (E-10).
+            let geometry = CardGeometry::new(ui.ctx());
+            let unit = scroll_unit(&geometry);
             let offset_id = egui::Id::unique("codemason_autofix_scroll_offset");
             let offset = app.autofix_scroll_offset;
             // What the area was last told to show: a difference means the offset
@@ -1243,12 +1362,12 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                 .id_salt("autofix_rows")
                 .auto_shrink([false, false]);
             if pushed != Some(offset) {
-                area = area.vertical_scroll_offset(f32::from(offset) * SCROLL_UNIT);
+                area = area.vertical_scroll_offset(f32::from(offset) * unit);
             }
             // The rows are sectioned by project, so a session's request sits
             // with the other requests of the same checkout.
             let sections = app.autofix_panel.sections();
-            let layout = PaneLayout::new(ui, &sections);
+            let layout = PaneLayout::new(ui, &geometry, &sections);
             let output = area.show_viewport(ui, |ui, viewport| {
                 ui.set_height(layout.total());
                 for item in layout.visible(&viewport) {
@@ -1268,7 +1387,7 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                             section_heading(ui, project, count, palette);
                         }
                         Slot::Card(request) => {
-                            let outcome = row(ui, request, palette);
+                            let outcome = row(ui, request, &geometry, palette);
                             if outcome.opened {
                                 to_open = Some(request.url.clone());
                             }
@@ -1283,8 +1402,8 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
             // is its content less what fits - the same `content - viewport` the
             // area itself clamps to. One position, reported back to the code
             // that owns the keyboard, and the only exact bound there is.
-            let settled = (output.state.clamped_offset().y / SCROLL_UNIT).round() as u16;
-            let room = ((output.content_size.y - output.inner_rect.height()).max(0.0) / SCROLL_UNIT)
+            let settled = (output.state.clamped_offset().y / unit).round() as u16;
+            let room = ((output.content_size.y - output.inner_rect.height()).max(0.0) / unit)
                 .round() as u16;
             app.autofix_scroll_offset = settled;
             app.autofix_scroll_max = Some(room);

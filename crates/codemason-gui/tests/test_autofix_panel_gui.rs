@@ -11,8 +11,8 @@ use codemason_app_core::autofix_panel::{AutofixPanelView, AutofixWatcherView, RE
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::{
-    AUTOFIX_LABEL, AUTOMERGE_FACT, CARD_HEIGHT, CHECK_NOW, CHECKING_NOW, EMPTY_ACTION, EMPTY_TEXT,
-    REMOVE,
+    AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, CHECKING_NOW, EMPTY_ACTION, EMPTY_TEXT, REMOVE,
+    card_max_height,
 };
 use codemason_storage::{SessionRequest, Storage};
 use craft_keymap::Platform;
@@ -422,16 +422,73 @@ fn test_autofix_panel_card_layout_keeps_the_mode_off_a_long_title() {
     );
     // It is exactly the tallest card, the one with every line it can have: a
     // paused request with no title would be shorter, so this card pins the
-    // height `CARD_HEIGHT` claims. `SCROLL_UNIT` is half of it, so a card
-    // counted twice here would scroll a scan past the request it aimed at.
+    // height `card_max_height` claims. The pane's scroll unit is half of it, so
+    // a card counted twice here would scroll a scan past the request it aimed
+    // at. The height is measured from the window's type size rather than
+    // written down, so it is asked of the same context that drew the card.
+    let tallest = card_max_height(&rig.harness.ctx);
     assert!(
-        (card.height() - CARD_HEIGHT).abs() < 0.5,
-        "the card allocates CARD_HEIGHT ({CARD_HEIGHT}): {card:?}"
+        (card.height() - tallest).abs() < 0.5,
+        "the card allocates the tallest card's height ({tallest}): {card:?}"
     );
     let badge_is_painted = texts
         .iter()
         .any(|(text, rect)| text.starts_with("paused") && card.contains_rect(*rect));
     assert!(badge_is_painted, "the badge is inside the card");
+}
+
+#[test]
+fn test_autofix_panel_card_grows_with_the_text_size() {
+    // M6.2: the card's lines were four raw point constants, so a window whose
+    // text is set larger drew its text in rows sized for the scale as written
+    // and the rows either crowded the text or left it adrift. Every height is
+    // now measured from the fonts the card draws with, so the same geometry
+    // assertion holds at a larger text size, and the card is taller for it.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let alpha = checkout("larger-text");
+    bind_all(
+        &app.storage,
+        &[(
+            "s-paused-large".to_string(),
+            alpha,
+            request_titled("s-paused-large", "acme/app", 7, "Fix the thing"),
+        )],
+    );
+    app.storage
+        .set_autofix_paused("s-paused-large", true)
+        .expect("pause the request");
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    let brief = card_max_height(&rig.harness.ctx);
+
+    // A body text style far larger than the M3 body size the pane is written
+    // against: the reader's own text size, in effect.
+    rig.harness.ctx.all_styles_mut(|style| {
+        style.text_styles.insert(
+            egui::TextStyle::Body,
+            egui::FontId::proportional(2.0 * codemason_gui::metrics::text_size::BODY),
+        );
+    });
+    rig.harness.run_steps(3);
+    let larger = card_max_height(&rig.harness.ctx);
+    assert!(
+        larger > brief + 1.0,
+        "the card's height follows the text size: {brief} pt at the M3 scale, \
+         {larger} pt with the body text at twice it"
+    );
+    // The pane agrees with the measurement: it lays one paused request out as
+    // the taller card, so the layout and the drawn surface are still one rule.
+    let card = rig.harness.get_by_label_contains("PR #7").rect();
+    assert!(
+        (card.height() - larger).abs() < 0.5,
+        "the drawn card is the height the taller scale claims ({larger}): {card:?}"
+    );
 }
 
 #[test]
