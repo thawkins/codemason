@@ -835,3 +835,25 @@ async fn test_reply_svg_image_is_drawn_and_opens_the_image_view() {
             .is_some()
     );
 }
+
+#[tokio::test]
+async fn test_message_view_idle_frames_do_not_rebuild_the_offsets() {
+    // GU-04: every frame lifted the question and plan entries out of the
+    // transcript and marked the offsets dirty, an O(n) rebuild per idle frame
+    // even when nothing was anchored.
+    let mut app = support::make_app();
+    app.session.messages = (0..500)
+        .map(|i| Message::assistant_text("s1", format!("message {i}")))
+        .collect();
+    let mut harness = harness(app);
+    harness.run();
+    let before = harness.state().view.offset_rebuild_count();
+    for _ in 0..10 {
+        harness.step();
+    }
+    assert_eq!(
+        harness.state().view.offset_rebuild_count(),
+        before,
+        "an unchanged transcript keeps its offsets"
+    );
+}

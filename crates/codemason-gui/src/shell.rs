@@ -616,7 +616,7 @@ impl Shell {
                     .runtime
                     .block_on(self.app.spec_impl_from_menu(&pick.id));
             }
-            if let Some(pick) = dialogs::template::show(ui.ctx(), &palette, &self.app) {
+            if let Some(pick) = dialogs::template::show(ui.ctx(), &palette) {
                 self.app
                     .apply_template(&pick.name, &pick.text, &pick.placeholders);
             }

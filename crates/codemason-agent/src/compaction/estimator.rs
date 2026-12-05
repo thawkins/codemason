@@ -205,6 +205,7 @@ pub fn estimate_request_tokens(
     messages: &[ChatMessage],
     tools: &[ToolDefinition],
 ) -> usize {
+    FULL_ESTIMATES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut total = 0usize;
     if let Some(sys) = system {
         total += estimate_text_tokens(sys);
@@ -214,6 +215,17 @@ pub fn estimate_request_tokens(
     }
     total += estimate_tool_tokens(tools);
     total
+}
+
+/// How many times [`estimate_request_tokens`] has run in this process.
+static FULL_ESTIMATES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many full (unmemoised) request estimates this process has run, so a
+/// test can show an agent step uses [`RequestTokenTracker`] instead (AG3-13).
+#[doc(hidden)]
+#[must_use]
+pub fn full_estimate_count() -> usize {
+    FULL_ESTIMATES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Estimate the request token load directly from a [`ChatRequest`].

@@ -1276,6 +1276,68 @@ async fn test_auto_compaction_off_clears_a_stale_anchor() -> Result<()> {
     Ok(())
 }
 
+/// AG3-13: a step's usage anchor comes from the turn's memoised tally. The
+/// stream's write used to re-sum the whole history (an unmemoised
+/// `estimate_request_tokens`) and the caller then estimated the same request
+/// again through the tracker.
+#[tokio::test]
+async fn test_usage_anchor_uses_the_memoised_estimate() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, _captured, _dir) = make_processor(
+        event_bus.clone(),
+        vec![ScriptedReply::Events(vec![
+            StreamEvent::TextDelta {
+                text: "reply".to_string(),
+            },
+            StreamEvent::Usage {
+                input_tokens: 5_000,
+                output_tokens: 5,
+            },
+            StreamEvent::Finish {
+                reason: FinishReason::Stop,
+            },
+        ])],
+        Vec::new(),
+        false,
+        StreamConfig {
+            max_retries: 0,
+            retry_backoff_secs: 0,
+            ..Default::default()
+        },
+        128_000,
+        CodemasonConfig::default(),
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+    let before = codemason_agent::compaction::estimator::full_estimate_count();
+
+    processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("turn succeeds");
+
+    assert_eq!(
+        codemason_agent::compaction::estimator::full_estimate_count(),
+        before,
+        "no step re-sums the whole request"
+    );
+    let state_cache = processor.session_manager.session_state_cache(&session.id);
+    let state = state_cache.lock().expect("session state lock");
+    assert!(
+        state.reported_anchor_estimate().is_some(),
+        "the anchor is still stored beside the provider's count"
+    );
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Text-format tool-call recovery
 // ---------------------------------------------------------------------------

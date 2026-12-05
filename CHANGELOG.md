@@ -163,6 +163,17 @@
 
 ### Fixed
 
+- Fixed: four performance defects (deep-refactor audit 2026-12-05, car I).
+  The Template dialog re-read every template file on every frame while open;
+  it now reads them once when it opens (GU-03). The transcript lifted out and
+  re-placed its question and plan entries every frame, rebuilding the entry
+  offsets of an idle transcript; that work is now skipped while no question or
+  plan is placed (GU-04). An agent step estimated its usage anchor twice, once
+  by re-summing the whole history; the stream's write now uses the turn's
+  memoised tally (AG3-13). The Auto-fix watcher asked `GET /user` once per
+  bound request, and a rate limit got no backoff; the token's user is now read
+  once per host per poll, and a host that reports a rate limit is not asked
+  again until the next poll (AF-06).
 - Fixed: a wake-up prompt led with the request's title and put Auto-fix's guard
   rail after it, so a title carrying a blank line could write an instruction
   above ours and a model reading top-down met the request author's before the

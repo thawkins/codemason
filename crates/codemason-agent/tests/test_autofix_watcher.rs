@@ -3059,3 +3059,124 @@ async fn test_autofix_watcher_gitlab_says_why_it_cannot_report_ready() {
         beat.problems
     );
 }
+
+/// Binds a second session, `s2`, to the same request as `s`, on the same host.
+fn bind_second_session(storage: &Storage) {
+    storage
+        .create_session("s2", "/nonexistent/autofix2")
+        .expect("s2");
+    storage
+        .set_session_request(&SessionRequest {
+            session_id: "s2".to_string(),
+            forge: "github".to_string(),
+            host: "example.invalid".to_string(),
+            repo: "acme/app".to_string(),
+            number: 7,
+            title: "Fix".to_string(),
+            web_url: "https://example.invalid/7".to_string(),
+            head_branch: "fix".to_string(),
+            state: "open".to_string(),
+        })
+        .expect("bind s2");
+    assert!(storage.set_session_autofix("s2", true).expect("on"));
+}
+
+/// How many requests `server` received for `at`.
+async fn hits(server: &MockServer, at: &str) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.url.path() == at)
+        .count()
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_reads_the_token_user_once_per_poll() {
+    // AF-06: `GET /user` was asked for every binding, though every binding on
+    // one host uses that host's token.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    bind_second_session(&storage);
+    let watcher = github_watcher(&storage, &server);
+    github_pull(&server, SHA_A, &[], false, json!([])).await;
+
+    watcher.tick().await;
+
+    assert_eq!(
+        hits(&server, "/repos/acme/app/pulls/7").await,
+        2,
+        "both bindings were polled"
+    );
+    assert_eq!(hits(&server, "/user").await, 1, "one token, one lookup");
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_stops_asking_a_rate_limited_host() {
+    // AF-06: a rate limit got no backoff; every remaining binding on the host
+    // spent another call on it.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    bind_second_session(&storage);
+    let watcher = github_watcher(&storage, &server);
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .insert_header("x-ratelimit-remaining", "0")
+                .set_body_string("API rate limit exceeded"),
+        )
+        .mount(&server)
+        .await;
+
+    assert_eq!(watcher.tick().await, Vec::new());
+
+    assert_eq!(
+        hits(&server, "/repos/acme/app/pulls/7").await,
+        1,
+        "the second binding waits for the next poll"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_a_rate_limited_log_read_stops_the_host() {
+    // AF-06 (#186 review): only a snapshot failure marked the host; a
+    // rate-limited job-log read was dropped and later bindings asked again.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    bind_second_session(&storage);
+    let watcher = github_watcher(&storage, &server);
+    github_pull(&server, SHA_A, &[], false, json!([])).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/acme/app/commits/{SHA_A}/check-runs")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "check_runs": [{
+                "id": 9001, "name": "test", "status": "completed", "conclusion": "failure",
+                "app": { "slug": "github-actions" },
+                "details_url": "https://github.com/acme/app/actions/runs/55/job/777"
+            }]})),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/actions/jobs/777/logs"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .insert_header("x-ratelimit-remaining", "0")
+                .set_body_string("API rate limit exceeded"),
+        )
+        .mount(&server)
+        .await;
+
+    let fired = triggers(&watcher.tick().await);
+
+    assert_eq!(fired.len(), 1, "the first binding still wakes: {fired:?}");
+    assert_eq!(fired[0].0, "ci");
+    assert_eq!(
+        hits(&server, "/repos/acme/app/pulls/7").await,
+        1,
+        "the second binding waits for the next poll"
+    );
+}
