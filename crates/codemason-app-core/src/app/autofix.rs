@@ -196,6 +196,10 @@ pub fn bind_message(kind: RemoteKind, branch: Option<&str>, outcome: &BindOutcom
     }
 }
 
+/// What `/autofix on|off` and the Auto-merge toggle report when the binding
+/// they read was removed before their write landed.
+const NO_LONGER_BOUND: &str = "this session is no longer bound to a pull or merge request";
+
 impl App {
     /// The request the top-level session of `id` is bound to.
     ///
@@ -835,9 +839,15 @@ impl App {
         let request = self
             .session_request_of(id)?
             .ok_or("this session is not bound to a pull or merge request (/autofix bind)")?;
-        self.storage
+        // `false`: the binding was removed (by another window or process)
+        // after it was read above, so nothing was written (audit AF-03).
+        if !self
+            .storage
             .set_session_autofix(&request.session_id, on)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+        {
+            return Err(NO_LONGER_BOUND.to_string());
+        }
         self.sidebar.dirty = true;
         self.autofix_status.remove(&request.session_id);
         if !on {
@@ -892,9 +902,13 @@ impl App {
             .session_autofix(&request.session_id)
             .map_err(|e| e.to_string())?
             .is_some_and(|state| state.automerge);
-        self.storage
+        if !self
+            .storage
             .set_session_automerge(&request.session_id, on)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+        {
+            return Err(NO_LONGER_BOUND.to_string());
+        }
         self.sidebar.dirty = true;
         self.autofix_panel_read_at = None;
         if !on {

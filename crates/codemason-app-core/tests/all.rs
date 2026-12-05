@@ -399,6 +399,8 @@ mod test_output_view_footer;
 mod test_output_view_live_steps;
 #[path = "test_palette_command.rs"]
 mod test_palette_command;
+#[path = "test_parked_session_state.rs"]
+mod test_parked_session_state;
 #[path = "test_perf_render_idle.rs"]
 mod test_perf_render_idle;
 #[path = "test_permission_answer_guard.rs"]

@@ -39,10 +39,11 @@ const ERROR_PREVIEW_CHARS: usize = 200;
 /// once, here and on
 /// [`QuestionRequest::expire_at_ms`](crate::app::QuestionRequest::expire_at_ms).
 ///
-/// 6000 seconds (100 minutes) leaves a reader as long as they need to think
-/// about an answer; before this the card settled itself after two minutes and
-/// the waiting tool call got a default the reader never chose.
-pub(super) const QUESTION_TIMEOUT_SECS: u64 = 6000;
+/// [`codemason_types::question::ANSWER_TIMEOUT`] (100 minutes) leaves a reader
+/// as long as they need to think about an answer; before this the card settled
+/// itself after two minutes and the waiting tool call got a default the reader
+/// never chose.
+pub(super) const QUESTION_TIMEOUT_SECS: u64 = codemason_types::question::ANSWER_TIMEOUT.as_secs();
 
 /// First-line prefix of every research progress message, as emitted by
 /// `ResearchProgress::render` and the deck tracker.
@@ -320,12 +321,16 @@ impl App {
             } if self.is_current_session(session_id) => {
                 self.on_permission_replied(request_id, allowed);
             }
+            // Not gated on the session: a question is accepted from any
+            // session (a sub-agent's included), so its answer from another
+            // surface must settle it too, or it waits for the timeout sweep,
+            // which then sends a second answer (audit AC2-03). Settling looks
+            // the question up by id, so an answer to nothing pending is a no-op.
             Event::QuestionAnswered {
-                ref session_id,
                 ref request_id,
                 ref response,
                 ..
-            } if self.is_current_session(session_id) => {
+            } => {
                 self.on_question_answered(request_id, response);
             }
             Event::AgentSwitched {

@@ -469,6 +469,24 @@ but a literal the gate cannot tell apart. It measures with `TRANSPARENT` now
   `test_request_binding_github_open_requests_after_a_rename_without_ids` the
   name fallback. All three are red with the shared definitions put back.
 
+  Main landed part of this underneath it: the audit's car D made
+  `github_conflicts`, `gitlab_conflicts` and `github_list` `pub(crate)` and
+  pointed `github_ci_failed` at `github_list`, choosing the separator with
+  `if path.contains('?')`. Merging that with this branch kept this branch's
+  answer wherever the two met, because it is the wider one: the separator is
+  chosen in `page_url` (so a path *ending* in `?` or `&` is not doubled
+  either), `github_list` also reports whether the list was read to its end,
+  and `github_same_repo` compares the response's head with its base. Two
+  things came the other way and are kept: the merge-verdict check
+  (`answer["merged"]` must be `true`, so a 200 refusing the merge cannot fall
+  through to the branch delete) and the atomic
+  `Storage::pause_autofix_if_current`. Recording the capped items and then
+  pausing is the only order that works - `record_autofix_wakeup` re-checks the
+  binding, and a paused binding is not current, so a record written after the
+  pause stores nothing. The message names the attempt that tripped the cap,
+  not the count the pause transaction recounts, because recording the items
+  counts as one more wake-up.
+
 ## Findings register
 
 ### A. Data safety and fail-open verdicts (S1/S2)

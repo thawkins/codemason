@@ -420,15 +420,22 @@ pub async fn run_hook(
             let pid = child_proc.id();
             // Until the hook has ended, dropping this future kills its group.
             let mut group = HookGroupGuard(pid);
-            // Write stdin data if provided.
-            if let Some(data) = stdin_data
-                && let Some(mut stdin) = child_proc.stdin.take()
-            {
-                use tokio::io::AsyncWriteExt;
-                // INTENTIONAL: best-effort teammate stdin write
-                let _ = stdin.write_all(data.as_bytes()).await;
-                drop(stdin);
-            }
+            // Write stdin data if provided, alongside the timed wait below
+            // rather than before it: a payload larger than the pipe buffer,
+            // sent to a hook that never reads, would otherwise block here with
+            // no timer running (audit AG3-05). Killing the hook closes the
+            // pipe, which ends the write; the guard aborts it on every exit.
+            let _stdin_writer = match (stdin_data, child_proc.stdin.take()) {
+                (Some(data), Some(mut stdin)) => {
+                    let data = data.to_owned();
+                    Some(crate::session::AbortOnDrop(tokio::spawn(async move {
+                        use tokio::io::AsyncWriteExt;
+                        // The hook may exit without reading its stdin.
+                        let _ = stdin.write_all(data.as_bytes()).await; // INTENTIONAL: best-effort write
+                    })))
+                }
+                _ => None,
+            };
 
             let waited =
                 match tokio::time::timeout(HOOK_TIMEOUT, child_proc.wait_with_output()).await {

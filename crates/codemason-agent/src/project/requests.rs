@@ -376,9 +376,12 @@ pub(crate) fn github_conflicts(item: &Value) -> bool {
 
 /// Whether a GitLab merge request object reports a conflict with its target
 /// branch: `has_conflicts`, or the `conflict` merge status (GitLab renamed
-/// `merge_status` to `detailed_merge_status`, so both are read). One
-/// definition, so the red badge and the Auto-fix watcher's conflict trigger
-/// cannot disagree about a merge request.
+/// `merge_status` to `detailed_merge_status`, so both are read; the legacy
+/// `cannot_be_merged` is its git-level conflict verdict). This is the one
+/// definition of the predicate: the sidebar's red badge and the Auto-fix
+/// watcher's conflict trigger both call it, so a merge request the badge draws
+/// red is one the watcher wakes the session about, and vice versa (audit
+/// AG3-12: the watcher tested only the first two and stayed silent).
 #[must_use]
 pub(crate) fn gitlab_conflicts(item: &Value) -> bool {
     item["has_conflicts"] == Value::Bool(true)
@@ -404,8 +407,9 @@ fn gitlab_ci_failed(item: &Value) -> bool {
 /// or `error`.
 ///
 /// A check still running is not a failure, and a passing check says nothing
-/// about the others, so only failures are collected. These are the reads the
-/// Auto-fix watcher makes, so a red badge and a wake-up agree.
+/// about the others, so only failures are collected. These are the lists the
+/// Auto-fix watcher reads (through the same [`github_list`]), so a red badge
+/// and a wake-up agree.
 ///
 /// # Errors
 ///
@@ -461,7 +465,8 @@ async fn github_ci_failed(
 
 /// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages. `path`
 /// is the endpoint, with a query string or without one; `key` names the array
-/// inside an object response (`check_runs`), `None` for a bare array.
+/// inside an object response (`check_runs`, `statuses`), `None` for a bare
+/// array.
 ///
 /// This is the one paginated-list helper both `autofix` and this module use, so
 /// the `?`/`&` separator and the malformed-body rule are written once. A

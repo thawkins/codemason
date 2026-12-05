@@ -593,6 +593,9 @@ async fn github_thread_comments(
         let body = match client.graphql(QUERY, &variables).await {
             Ok(body) => body,
             Err(e) => {
+                // A rate limit is a poll-wide condition: the thread's other
+                // pages cannot be read either, so it is surfaced rather than
+                // read as "the thread has no comments".
                 let classified = FetchError::from_api(&e);
                 if matches!(classified, FetchError::RateLimited { .. }) {
                     return Err(classified);
@@ -1226,7 +1229,9 @@ async fn gitlab_snapshot(
         mr["merge_status"] == "can_be_merged" && mr["has_conflicts"] != Value::Bool(true)
     } && mr["draft"] != Value::Bool(true)
         && mr["work_in_progress"] != Value::Bool(true);
-    // As on GitHub, the conflict trigger and the red badge read one predicate.
+    // As on GitHub, the conflict trigger and the red badge read one predicate:
+    // a merge request whose older response says `cannot_be_merged` is woken
+    // for, not only drawn red.
     let conflicted = gitlab_conflicts(&mr);
     if conflicted {
         push_kind(
@@ -1378,8 +1383,13 @@ pub async fn merge_request(
         RequestSource::GitHub(client) => {
             let repo = &remote.path;
             let mut body = serde_json::json!({ "sha": snap.head_sha });
+            // A repository set to "Automatically delete head branches" deletes
+            // the branch itself once merged; deleting it here as well raced
+            // that and reported a false "branch not deleted" (audit AF-05).
+            let mut forge_deletes_branch = false;
             match client.get(&format!("/repos/{repo}")).await {
                 Ok(settings) => {
+                    forge_deletes_branch = settings["delete_branch_on_merge"] == Value::Bool(true);
                     let method = [
                         ("merge", "allow_merge_commit"),
                         ("squash", "allow_squash_merge"),
@@ -1413,7 +1423,7 @@ pub async fn merge_request(
                     None => "the forge did not report the pull request as merged".to_string(),
                 }));
             }
-            if !snap.same_repo {
+            if !snap.same_repo || forge_deletes_branch {
                 return Ok(MergeOutcome::Merged(None));
             }
             let branch = codemason_tools_vcs::percent::encode_component(&snap.source_branch)
@@ -2328,6 +2338,10 @@ impl AutofixWatcher {
             // resume burning a full attempt budget on work already done. The
             // record is what makes the commit's items "already seen", so a
             // resume only re-wakes on genuinely new work.
+            //
+            // The order matters: `record_autofix_wakeup` re-checks the binding
+            // in its own transaction and a *paused* binding is not current, so
+            // a record written after the pause below writes nothing at all.
             let summary = format!(
                 "{request} auto-fix paused: {} after {attempts} attempts; needs you",
                 kind.label()
@@ -2347,7 +2361,25 @@ impl AutofixWatcher {
                     "autofix: could not record the items that tripped the attempt cap"
                 ),
             }
-            self.storage.set_autofix_paused(session_id, true)?;
+            // Then pause inside one transaction that re-reads the binding, so it
+            // happens only while the session is still bound to this request
+            // with Auto-fix on and still at the cap, and only the process whose
+            // write paused it announces it (audit AF-02). The count it returns
+            // is not the one in the message: recording the items above counts as
+            // one more wake-up, and the message names the attempt that tripped
+            // the cap.
+            if self
+                .storage
+                .pause_autofix_if_current(
+                    binding,
+                    &snap.head_sha,
+                    kind.as_str(),
+                    self.max_attempts,
+                )?
+                .is_none()
+            {
+                return Ok(None);
+            }
             return Ok(Some(Event::AutofixTrigger {
                 session_id: session_id.to_string(),
                 kind: "paused".to_string(),

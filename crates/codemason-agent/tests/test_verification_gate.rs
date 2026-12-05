@@ -317,13 +317,14 @@ async fn test_verification_failure_appends_observation_and_continues() -> Result
         .create_session(working_dir.clone())
         .expect("session created");
 
-    // Stateful command: the first run fails, any later run passes.
+    // Stateful command: the first run fails, any later run passes. The marker
+    // is named relative to the gate's working directory (the command runs
+    // there): an absolute path spliced in unquoted is mangled by `sh` on
+    // Windows, whose backslashes it reads as escapes, so `touch` missed the
+    // file `[ -f ]` looked for and the gate never passed.
     let marker = working_dir.join("gate-marker");
-    let verify_cmd = format!(
-        "if [ -f {} ]; then exit 0; else touch {}; exit 7; fi",
-        marker.display(),
-        marker.display()
-    );
+    let verify_cmd =
+        "if [ -f gate-marker ]; then exit 0; else touch gate-marker; exit 7; fi".to_string();
     let mut spec = LoopSpec::new("general", "make the gate pass");
     spec.verify_cmd = Some(verify_cmd.clone());
     processor.start_loop(&session.id, spec).await;
@@ -333,6 +334,10 @@ async fn test_verification_failure_appends_observation_and_continues() -> Result
         .process_message(&session.id, "go", &agent, Arc::new(AtomicBool::new(false)))
         .await
         .expect("process_message should succeed");
+    assert!(
+        marker.exists(),
+        "the gate ran in the session's working directory"
+    );
 
     // Two requests: the failed gate fed the observation back into the
     // context and the loop continued rather than terminating.

@@ -1023,7 +1023,13 @@ Between steps the loop also runs two gates:
   suspension is cooperative: the LLM call or tool execution in flight when
   the request lands finishes first. A separate hard watchdog kills any
   single tool call and terminates the run when it stalls past
-  `TOOL_WATCHDOG_TIMEOUT` (5000 s; see `session/processor.rs`).
+  `TOOL_WATCHDOG_TIMEOUT` (5000 s; see `session/processor.rs`). A call that
+  asks the user something (`AskUserQuestion`, or a sudo prompt in Bash at any
+  point in the call) is kept alive for `TOOL_QUESTION_WINDOW` past each
+  `QuestionRequested` it raises: the 6000 s answer deadline
+  (`codemason_types::question::ANSWER_TIMEOUT`) plus five minutes, so the
+  question always settles before the watchdog fires
+  (`run_under_tool_watchdog`).
 - **Text-format tool-call recovery** — when the step produced no native tool
   calls, the loop (in `session/loop_steps.rs`, before callers save the
   buffers) extracts pending calls from the text buffer first and then the
@@ -2784,7 +2790,13 @@ to the session that owns them (its own id, a sub-agent's parent, or a
 teammate's lead); work for a background session runs the normal handlers
 with that session swapped into focus, so background sessions keep running
 and their permission requests queue on them rather than opening a dialog.
-Each session carries its own directory, model, permission queue, pending
+The swap (`App::enter_background`/`leave_background`) points `cwd_path` at
+the parked session's directory while its handlers run, and restores the
+focused view's status line and expiry timer, `/` and `@` menus and Teams
+popup afterwards, so parked work never changes what the user is looking at.
+A parked session's queued slash command waits in its queue until the
+session is focused, because slash commands act on the focused view and
+project. Each session carries its own directory, model, permission queue, pending
 questions and settled question records, and run state; a background
 session's question is drawn as a card in *its own* transcript, so it is
 seen when that session is focused and never blocks the window or appears on
@@ -3128,7 +3140,9 @@ to the forge, which refuses the merge if the branch moved after the poll, so
 the gate is the ready verdict above and nothing weaker. GitHub uses the first
 method the repository allows (merge commit, squash, rebase, from
 `GET /repos/{repo}`) and then deletes the source branch when it lives in the
-same repository (never a fork's); GitLab merges with the project's own
+same repository (never a fork's), unless that same response says the
+repository deletes head branches itself (`delete_branch_on_merge`), when a
+second delete would only race it; GitLab merges with the project's own
 settings and asks for `should_remove_source_branch` only for a same-project
 merge request. The attempt has its own claim (item `merge` under the `ready`
 kind, through `Storage::claim_autofix_merge`): the ready notice's gate and one

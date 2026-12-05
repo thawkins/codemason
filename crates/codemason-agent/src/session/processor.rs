@@ -57,8 +57,70 @@ pub use crate::session::permissions::check_permission_with_prompt;
 pub use crate::session::prompt_builders::build_detailed_tool_reference_section;
 
 /// Maximum wall-clock time a single tool call may run before the watchdog
-/// aborts it and terminates the agent run (5000 seconds).
-const TOOL_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(5000); // ~= 83m 20s
+/// aborts it and terminates the agent run, unless it is waiting on the user
+/// (see [`TOOL_QUESTION_WINDOW`]).
+#[doc(hidden)]
+pub const TOOL_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(5000); // ~= 83m 20s
+
+/// How long the watchdog keeps a call alive after it asks the user something:
+/// the answer deadline ([`codemason_types::question::ANSWER_TIMEOUT`]) plus
+/// five minutes. A call that puts up a question (`AskUserQuestion`, or a sudo
+/// prompt in Bash, possibly long after the call started) has no deadline of its
+/// own while it waits; the question settles itself at `ANSWER_TIMEOUT`. A
+/// watchdog that ignored it killed the run while the card still promised a
+/// default answer (audit AG3-01).
+#[doc(hidden)]
+pub const TOOL_QUESTION_WINDOW: Duration =
+    Duration::from_secs(codemason_types::question::ANSWER_TIMEOUT.as_secs() + 300);
+
+/// Await a tool call under the watchdog.
+///
+/// The call gets `base` from now. Every [`Event::QuestionRequested`] for
+/// `session_id` seen on `events` moves the deadline to at least
+/// `question_window` past that request, so a question raised at any point in
+/// the call - not only at its start - always settles before the watchdog
+/// fires. `events` must be subscribed before the call is spawned, or a
+/// question it asks at once could be missed. A lagged or closed bus only loses
+/// extensions; the base deadline still holds.
+///
+/// # Returns
+///
+/// The call's output, or `None` when the watchdog fired.
+#[doc(hidden)]
+pub async fn run_under_tool_watchdog<F: std::future::Future>(
+    fut: F,
+    mut events: Option<tokio::sync::broadcast::Receiver<Event>>,
+    session_id: &str,
+    base: Duration,
+    question_window: Duration,
+) -> Option<F::Output> {
+    let fut = std::pin::pin!(fut);
+    let mut fut = fut;
+    let mut deadline = tokio::time::Instant::now() + base;
+    loop {
+        let event = async {
+            match events.as_mut() {
+                Some(rx) => Some(rx.recv().await),
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            out = &mut fut => return Some(out),
+            () = tokio::time::sleep_until(deadline) => return None,
+            received = event => match received {
+                Some(Ok(Event::QuestionRequested { session_id: asker, .. }))
+                    if asker == session_id =>
+                {
+                    deadline = deadline.max(tokio::time::Instant::now() + question_window);
+                }
+                Some(Err(tokio::sync::broadcast::error::RecvError::Closed)) => events = None,
+                // Another session's event, any other event, or a lagged
+                // receiver (it resumes at the oldest kept event).
+                _ => {}
+            },
+        }
+    }
+}
 
 /// Nudge injected when a sub-agent's loop terminates with a short text-only
 /// response after prior tool-use steps. The model often produces narration
@@ -5055,10 +5117,11 @@ mod tool_phase {
 
     use super::{
         ChatContent, ChatMessage, ContentPart, Event, MessagePart, PendingToolCall,
-        SessionProcessor, StepExit, TOOL_WATCHDOG_TIMEOUT, ToolCallState, ToolCallStatus,
-        ToolContext, ToolDispatchContext, ToolDispatchPipeline, ToolTaskError, TurnEnv, TurnState,
-        WatchdogIdentity, canonical_dispatch_name, resolve_tool_call, result_is_appendable,
-        tool_result_content_for_llm, truncate_preview, watchdog_timeout_msg,
+        SessionProcessor, StepExit, TOOL_QUESTION_WINDOW, TOOL_WATCHDOG_TIMEOUT, ToolCallState,
+        ToolCallStatus, ToolContext, ToolDispatchContext, ToolDispatchPipeline, ToolTaskError,
+        TurnEnv, TurnState, WatchdogIdentity, canonical_dispatch_name, resolve_tool_call,
+        result_is_appendable, run_under_tool_watchdog, tool_result_content_for_llm,
+        truncate_preview, watchdog_timeout_msg,
     };
 
     // FR-012: one dispatched call's outcome in the concurrent arm,
@@ -5711,6 +5774,9 @@ mod tool_phase {
                         pending_verdicts: self.pending_verdicts.clone(),
                     };
                     let profiler_clone = profiler.clone();
+                    // Before the spawn, so the watchdog sees a question the
+                    // call asks at once (see `run_under_tool_watchdog`).
+                    let watchdog_events = Some(self.event_bus.subscribe());
                     let fut = tokio::spawn(async move {
                         ToolDispatchPipeline::run(
                             &dispatch_ctx,
@@ -5764,15 +5830,24 @@ mod tool_phase {
                                 )
                             };
                         let abort_handle = fut.abort_handle();
+                        let watchdog_session_id = session_id.to_string();
                         futures.push(Ok(Box::pin(async move {
                             let _tool_task_guard = tool_task_guard;
                             // A tuple rather than a bare `None`, so the arm's
                             // shape is inferable from this line alone.
                             let no_stall: Option<(String, String)> = None;
                             let no_join_error: Option<String> = None;
-                            match tokio::time::timeout(TOOL_WATCHDOG_TIMEOUT, fut).await {
-                                Ok(Ok(ok)) => (Ok(ok), no_stall, no_join_error, dispatch_order),
-                                Ok(Err(join_err)) => {
+                            match run_under_tool_watchdog(
+                                fut,
+                                watchdog_events,
+                                &watchdog_session_id,
+                                TOOL_WATCHDOG_TIMEOUT,
+                                TOOL_QUESTION_WINDOW,
+                            )
+                            .await
+                            {
+                                Some(Ok(ok)) => (Ok(ok), no_stall, no_join_error, dispatch_order),
+                                Some(Err(join_err)) => {
                                     // C1: the tool task panicked or failed to
                                     // join. Synthesise an error result so the
                                     // tool_use record is not orphaned in the
@@ -5794,7 +5869,7 @@ mod tool_phase {
                                         dispatch_order,
                                     )
                                 }
-                                Err(_) => {
+                                None => {
                                     abort_handle.abort();
                                     (
                                         Err(ToolTaskError::WatchdogAbort),
@@ -5809,9 +5884,17 @@ mod tool_phase {
                         let watchdog_identity: WatchdogIdentity = (tc.id.clone(), tc.name.clone());
                         let abort_handle = fut.abort_handle();
                         let _tool_task_guard = tool_task_guard;
-                        let result = match tokio::time::timeout(TOOL_WATCHDOG_TIMEOUT, fut).await {
-                            Ok(result) => result.map_err(ToolTaskError::Join),
-                            Err(_) => {
+                        let result = match run_under_tool_watchdog(
+                            fut,
+                            watchdog_events,
+                            session_id,
+                            TOOL_WATCHDOG_TIMEOUT,
+                            TOOL_QUESTION_WINDOW,
+                        )
+                        .await
+                        {
+                            Some(result) => result.map_err(ToolTaskError::Join),
+                            None => {
                                 abort_handle.abort();
                                 *watchdog_timed_out = true;
                                 let msg = watchdog_timeout_msg(
