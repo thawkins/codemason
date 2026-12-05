@@ -108,6 +108,7 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 
 use crate::dialogs::image_view::ImageRef;
 use crate::icons::{Icon, icon_label};
+use crate::material::feedback::plain_tooltip;
 use crate::material::paint_focus_ring;
 use crate::metrics::{radius, space, text_size};
 use crate::palette::Palette;
@@ -2486,6 +2487,9 @@ fn autofix_ui(ui: &mut egui::Ui, id: egui::Id, headline: &str, details: &str, pa
             text_width,
             egui::TextStyle::Body,
         );
+    // Whether the row cuts the headline, read before the galley is painted (the
+    // painter takes it by value).
+    let elided = galley.elided;
     let row = ui.text_style_height(&egui::TextStyle::Body);
     let height = row.max(galley.size().y).max(chevron.size().y);
     // `Sense::click()` rather than `Sense::CLICK`: the row is a control, so
@@ -2511,6 +2515,14 @@ fn autofix_ui(ui: &mut egui::Ui, id: egui::Id, headline: &str, details: &str, pa
         paint_focus_ring(ui, &response, egui::CornerRadius::same(radius::XS), palette);
     }
     response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), headline));
+    // The row paints its own galley, so `egui` has no elided tooltip for it: a
+    // headline cut at the row's edge is given back whole on the hover, which is
+    // the only way a reader with a pointer sees what was cut.
+    let response = if elided {
+        plain_tooltip(response, palette, headline)
+    } else {
+        response
+    };
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_expanded(open));
     if response.clicked() {

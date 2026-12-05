@@ -217,3 +217,40 @@ async fn test_autofix_row_reports_the_ui_it_is_drawn_in() {
         "a row drawn in a disabled ui says so"
     );
 }
+
+/// A headline far wider than the harness, so the row cuts it.
+const LONG_HEADLINE: &str = "Auto-fix: CI failed on PR \"Fix the flaky test in the integration suite on the \
+                             Windows runners, which has been intermittent since the toolchain bump\" \
+                             (branch `fix-flaky`, commit 0123456789).";
+
+/// The app plus a view holding one wake-up with [`LONG_HEADLINE`].
+fn long_harness() -> Harness<'static, State> {
+    let mut app = support::make_app();
+    app.session.messages = vec![Message::user_text(
+        "s1",
+        format!("{LONG_HEADLINE}\n\n{DETAILS}\n\nFind the cause, fix it, then commit and push."),
+    )];
+    harness(app)
+}
+
+#[tokio::test]
+async fn test_autofix_row_tooltip_gives_a_cut_headline_back() {
+    // Finding E-17: the row paints its own galley, so egui has no elided tooltip
+    // for it. The accessible name is the whole headline, so assistive technology
+    // reads it in full while a reader with a pointer saw only the cut.
+    let mut harness = long_harness();
+    harness.run();
+    assert_eq!(
+        harness.query_all_by_label(LONG_HEADLINE).count(),
+        1,
+        "the row names the headline whole"
+    );
+    let row = harness.get_by_label(LONG_HEADLINE).rect();
+    harness.hover_at(row.center());
+    harness.run();
+    assert_eq!(
+        harness.query_all_by_label(LONG_HEADLINE).count(),
+        2,
+        "hovering the cut headline repeats it whole"
+    );
+}

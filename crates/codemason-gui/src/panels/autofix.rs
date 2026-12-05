@@ -47,6 +47,7 @@ use super::rows::label_panel;
 use crate::material::badge::{BadgeTone, badge_at};
 use crate::material::button::focusable_small_button;
 use crate::material::card::{self, CardKind, paint_card};
+use crate::material::feedback::plain_tooltip;
 use crate::material::list::{Disclosure, dense_item};
 use crate::material::menu::menu_item;
 use crate::material::{elided_galley, label_font, paint_focus_ring, paint_state_layer};
@@ -136,9 +137,15 @@ fn strip(ui: &mut egui::Ui, palette: &Palette, label: &str, value: &str, colour:
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).size(text_size::SMALL).color(variant));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(
-                Label::new(RichText::new(value).size(text_size::SMALL).color(colour)).truncate(),
+            // A value too wide for the pane is cut at its edge, and the hover
+            // gives it back whole. `egui`'s own elided tooltip is turned off so
+            // that the pane shows its one Material tooltip rather than two.
+            let shown = ui.add(
+                Label::new(RichText::new(value).size(text_size::SMALL).color(colour))
+                    .truncate()
+                    .show_tooltip_when_elided(false),
             );
+            plain_tooltip(shown, palette, value);
         });
     });
 }

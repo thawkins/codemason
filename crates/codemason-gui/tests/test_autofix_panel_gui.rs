@@ -991,3 +991,24 @@ fn test_autofix_panel_card_opens_from_the_keyboard() {
         "and it left the draft where it was"
     );
 }
+
+#[test]
+fn test_autofix_panel_header_value_gives_the_whole_number_on_hover() {
+    // Finding E-07: a header value is cut at the pane's edge with nothing to say
+    // what it cut, so a narrow pane loses the counts unrecoverably.
+    let mut rig = rig();
+    let counts = rig.harness.state().app().autofix_panel.counts();
+    assert_eq!(
+        rig.harness.query_all_by_label(&counts).count(),
+        1,
+        "the strip states the counts once"
+    );
+    let value = rig.harness.get_by_label(&counts).rect();
+    rig.harness.hover_at(value.center());
+    rig.harness.run();
+    assert_eq!(
+        rig.harness.query_all_by_label(&counts).count(),
+        2,
+        "hovering the value repeats it whole"
+    );
+}
