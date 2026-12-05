@@ -17,6 +17,9 @@
 # Logs
 /log/
 /logs/
+# The crash marker is written to <working_dir>/log/panics/last-crash.json, so a
+# run started from scripts/ drops one under scripts/log/ (audit IN-03).
+/scripts/log/
 
 # OS
 .DS_Store
