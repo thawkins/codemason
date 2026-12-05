@@ -6,7 +6,7 @@
 use codemason_storage::storage::Storage;
 
 fn temp_db(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join("codemason-storage-settings-test");
+    let dir = crate::test_temp_root().join("codemason-storage-settings-test");
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join(name);
     let _ = std::fs::remove_file(&path);

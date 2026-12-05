@@ -23,7 +23,7 @@ fn test_pre_tool_use_exit_code_2_blocks_and_ignores_stdout_allow() {
 
     let result = run_pre_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "Write",
         r#"{"path":"/etc/passwd"}"#,
         "sess-001",
@@ -57,7 +57,7 @@ fn test_pre_tool_use_exit_code_2_uses_stderr_as_reason() {
 
     let result = run_pre_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "Bash",
         r#"{"command":"rm -rf /"}"#,
         "sess-002",
@@ -87,7 +87,7 @@ fn test_pre_tool_use_exit_code_2_crops_long_stderr() {
 
     let result = run_pre_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "Bash",
         r#"{"command":"echo hi"}"#,
         "sess-003",
@@ -117,7 +117,7 @@ fn test_pre_tool_use_exit_code_1_warns_and_returns_no_decision() {
 
     let result = run_pre_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "Write",
         r#"{"path":"/tmp/test"}"#,
         "sess-004",
@@ -163,7 +163,7 @@ fn test_pre_tool_use_exit_code_3_falls_through_to_no_decision() {
 
     let result = run_pre_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "read",
         r#"{"path":"/tmp/foo"}"#,
         "sess-005",
@@ -194,7 +194,7 @@ fn test_pre_tool_use_exit_code_0_allow_still_parses_stdout() {
 
     let result = run_pre_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "read",
         r#"{"path":"/tmp/foo"}"#,
         "sess-006",
@@ -220,7 +220,7 @@ fn test_pre_tool_use_no_hooks_returns_no_decision() {
 
     let result = run_pre_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "read",
         r#"{"path":"/tmp/foo"}"#,
         "sess-007",
@@ -249,7 +249,7 @@ async fn test_post_tool_use_exit_code_0_parses_modified_output() {
 
     let result = run_post_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "Write",
         r#"{"path":"/tmp/foo"}"#,
         r#"{"content":"original"}"#,
@@ -287,7 +287,7 @@ async fn test_post_tool_use_exit_code_1_warns_and_publishes_hook_warning() {
 
     let result = run_post_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "Write",
         r#"{"path":"/tmp/foo"}"#,
         r#"{"content":"original"}"#,
@@ -337,7 +337,7 @@ async fn test_post_tool_use_exit_code_2_flags_and_publishes_tool_result_flagged(
 
     let result = run_post_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "Bash",
         r#"{"command":"rm -rf /"}"#,
         r#"{"content":"done"}"#,
@@ -387,7 +387,7 @@ async fn test_post_tool_use_exit_code_3_falls_through_to_ok() {
 
     let result = run_post_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "read",
         r#"{"path":"/tmp/foo"}"#,
         r#"{"content":"done"}"#,
@@ -419,7 +419,7 @@ async fn test_post_tool_use_no_hooks_returns_ok() {
 
     let result = run_post_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "read",
         r#"{"path":"/tmp/foo"}"#,
         r#"{"content":"done"}"#,
@@ -462,7 +462,7 @@ async fn test_post_tool_use_flagged_takes_priority_over_warn() {
 
     let result = run_post_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "Write",
         r#"{"path":"/tmp/foo"}"#,
         r#"{"content":"done"}"#,
@@ -509,7 +509,7 @@ async fn test_post_tool_use_timeout_falls_through_to_ok() {
 
     let result = run_post_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "read",
         r#"{"path":"/tmp/foo"}"#,
         r#"{"content":"done"}"#,
@@ -559,7 +559,7 @@ async fn test_post_tool_use_timeout_does_not_override_warn() {
 
     let result = run_post_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "Write",
         r#"{"path":"/tmp/foo"}"#,
         r#"{"content":"done"}"#,
@@ -601,7 +601,7 @@ async fn test_post_tool_use_timeout_does_not_override_flagged() {
 
     let result = run_post_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "Bash",
         r#"{"command":"echo hi"}"#,
         r#"{"content":"done"}"#,

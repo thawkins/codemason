@@ -13,7 +13,7 @@ use std::sync::Arc;
 fn ctx() -> ToolContext {
     ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,

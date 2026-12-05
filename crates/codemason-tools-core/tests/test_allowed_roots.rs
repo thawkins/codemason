@@ -18,7 +18,7 @@ use codemason_types::event::EventBus;
 use serde_json::json;
 
 fn tmp_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = crate::test_temp_root().join(format!(
         "codemason_allowed_roots_test_{}_{}",
         std::process::id(),
         std::time::SystemTime::now()

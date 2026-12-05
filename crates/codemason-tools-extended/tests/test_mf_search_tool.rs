@@ -13,7 +13,7 @@ use serde_json::json;
 fn ctx() -> ToolContext {
     ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,
@@ -32,7 +32,7 @@ fn ctx_with_langsearch_key(key: &str) -> ToolContext {
     config.langsearch_api_key = Some(key.to_string());
     ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,
@@ -51,7 +51,7 @@ fn ctx_with_tavily_key(key: &str) -> ToolContext {
     config.tavily_api_key = Some(key.to_string());
     ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,
@@ -70,7 +70,7 @@ fn ctx_with_perplexity_key(key: &str) -> ToolContext {
     config.perplexity_api_key = Some(key.to_string());
     ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,
@@ -89,7 +89,7 @@ fn ctx_with_exa_key(key: &str) -> ToolContext {
     config.exa_api_key = Some(key.to_string());
     ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,
@@ -231,7 +231,7 @@ fn test_orchestrator_with_both_keys_adds_all_optional_engines() {
     config.tavily_api_key = Some("tvly-test-key".to_string());
     let ctx = ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,
@@ -259,7 +259,7 @@ fn test_orchestrator_with_all_three_keys_adds_all_optional_engines() {
     config.perplexity_api_key = Some("pplx-test-key".to_string());
     let ctx = ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,
@@ -302,7 +302,7 @@ fn ctx_with_serper_key(key: &str) -> ToolContext {
     config.serper_api_key = Some(key.to_string());
     ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,
@@ -357,7 +357,7 @@ fn test_orchestrator_with_all_four_keys_adds_all_optional_engines() {
     config.exa_api_key = Some("exa-test-key".to_string());
     let ctx = ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,
@@ -679,7 +679,7 @@ fn test_engine_status_with_both_keys_enables_all_optional_engines() {
     config.tavily_api_key = Some("tvly-test-key".to_string());
     let ctx = ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,
@@ -714,7 +714,7 @@ fn test_engine_status_with_empty_keys_treats_keys_as_missing() {
     config.perplexity_api_key = Some(String::new());
     let ctx = ToolContext {
         session_id: "test".to_string(),
-        working_dir: std::env::temp_dir(),
+        working_dir: crate::test_temp_root(),
         event_bus: std::sync::Arc::new(codemason_types::event::EventBus::new(64)),
         storage: None,
         code_index: None,

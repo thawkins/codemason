@@ -16,7 +16,7 @@ use codemason_storage::{SCHEMA_VERSION, Storage};
 
 /// Returns a fresh temp file path for a file-backed database.
 fn temp_db_path(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join("codemason-schema-version-test");
+    let dir = crate::test_temp_root().join("codemason-schema-version-test");
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join(name);
     let _ = std::fs::remove_file(&path);

@@ -670,7 +670,7 @@ fn wait_for_edit_log_file(log_dir: &std::path::Path) -> Option<std::path::PathBu
 #[allow(clippy::await_holding_lock)]
 async fn test_multiedit_log_success_writes_jsonl() {
     let _guard = crate::global_env_lock();
-    clear_edit_logs(std::env::temp_dir().as_path());
+    clear_edit_logs(crate::test_temp_root().as_path());
     let tmp = crate::test_temp_dir().unwrap();
     let log_dir = tmp.path().join("log").join("editlog");
     set_edit_log_enabled(true);
@@ -715,7 +715,7 @@ async fn test_multiedit_log_success_writes_jsonl() {
 #[allow(clippy::await_holding_lock)]
 async fn test_multiedit_log_failure_writes_jsonl() {
     let _guard = crate::global_env_lock();
-    clear_edit_logs(std::env::temp_dir().as_path());
+    clear_edit_logs(crate::test_temp_root().as_path());
     let tmp = crate::test_temp_dir().unwrap();
     let log_dir = tmp.path().join("log").join("editlog");
     set_edit_log_enabled(true);

@@ -1,6 +1,11 @@
 //! Tests for context.rs (M8/T8.4).
 //! Compiled as a submodule via #[path], super::* resolves to the source module.
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 // --- Pattern finding tests ---
@@ -80,7 +85,7 @@ fn test_pattern_offsets() {
 
 #[tokio::test]
 async fn test_inject_no_patterns() {
-    let result = inject_dynamic_context("Just text", &std::env::temp_dir())
+    let result = inject_dynamic_context("Just text", &target_temp::test_temp_root())
         .await
         .expect("should succeed");
     assert_eq!(result, "Just text");
@@ -88,7 +93,7 @@ async fn test_inject_no_patterns() {
 
 #[tokio::test]
 async fn test_inject_echo_command() {
-    let result = inject_dynamic_context("Output: !`echo hello`", &std::env::temp_dir())
+    let result = inject_dynamic_context("Output: !`echo hello`", &target_temp::test_temp_root())
         .await
         .expect("should succeed");
     assert_eq!(result, "Output: hello");
@@ -96,16 +101,19 @@ async fn test_inject_echo_command() {
 
 #[tokio::test]
 async fn test_inject_multiple_commands() {
-    let result = inject_dynamic_context("A: !`echo alpha` B: !`echo beta`", &std::env::temp_dir())
-        .await
-        .expect("should succeed");
+    let result = inject_dynamic_context(
+        "A: !`echo alpha` B: !`echo beta`",
+        &target_temp::test_temp_root(),
+    )
+    .await
+    .expect("should succeed");
     assert_eq!(result, "A: alpha B: beta");
 }
 
 #[tokio::test]
 async fn test_inject_failing_command() {
     // `false` is on the allowlist and always exits with status 1.
-    let result = inject_dynamic_context("Result: !`false`", &std::env::temp_dir())
+    let result = inject_dynamic_context("Result: !`false`", &target_temp::test_temp_root())
         .await
         .expect("should succeed even with failed command");
     assert!(
@@ -116,15 +124,18 @@ async fn test_inject_failing_command() {
 
 #[tokio::test]
 async fn test_inject_preserves_surrounding_text() {
-    let result = inject_dynamic_context("Before\n!`echo injected`\nAfter", &std::env::temp_dir())
-        .await
-        .expect("should succeed");
+    let result = inject_dynamic_context(
+        "Before\n!`echo injected`\nAfter",
+        &target_temp::test_temp_root(),
+    )
+    .await
+    .expect("should succeed");
     assert_eq!(result, "Before\ninjected\nAfter");
 }
 
 #[tokio::test]
 async fn test_inject_working_dir() {
-    let tmp = std::env::temp_dir().join("codemason_test_context_wd");
+    let tmp = target_temp::test_temp_root().join("codemason_test_context_wd");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).expect("create temp dir");
     std::fs::write(tmp.join("marker.txt"), "found").expect("write marker");
@@ -143,7 +154,7 @@ async fn test_inject_command_with_pipes_is_rejected() {
     // than falling through to `sh -c`.
     let result = inject_dynamic_context(
         "Count: !`echo -e 'a\\nb\\nc' | wc -l`",
-        &std::env::temp_dir(),
+        &target_temp::test_temp_root(),
     )
     .await
     .expect("should succeed");
@@ -157,7 +168,7 @@ async fn test_inject_command_with_pipes_is_rejected() {
 async fn test_inject_pr_summary_pattern() {
     // Simulates the SPEC example with git-like commands
     let body = "## Context\n- Files: !`echo 'src/main.rs'`\n- Branch: !`echo 'feature/test'`\n\n## Task\nSummarize changes";
-    let result = inject_dynamic_context(body, &std::env::temp_dir())
+    let result = inject_dynamic_context(body, &target_temp::test_temp_root())
         .await
         .expect("should succeed");
     assert_eq!(
@@ -169,10 +180,12 @@ async fn test_inject_pr_summary_pattern() {
 #[tokio::test]
 async fn test_inject_nonexistent_command() {
     // Command not on the allowlist should be rejected.
-    let result =
-        inject_dynamic_context("!`codemason_nonexistent_cmd_12345`", &std::env::temp_dir())
-            .await
-            .expect("should succeed with error placeholder");
+    let result = inject_dynamic_context(
+        "!`codemason_nonexistent_cmd_12345`",
+        &target_temp::test_temp_root(),
+    )
+    .await
+    .expect("should succeed with error placeholder");
     assert!(
         result.contains("[command rejected:"),
         "Expected rejection placeholder, got: {result}"

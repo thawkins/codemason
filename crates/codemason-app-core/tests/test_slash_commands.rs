@@ -3073,7 +3073,7 @@ async fn test_slash_spec_reverse_folder_scaffolds_project() {
     let mut app = make_app();
     app.session.session_id = Some("s1".to_string());
 
-    let dir = std::env::temp_dir().join(format!(
+    let dir = crate::test_temp_root().join(format!(
         "codemason-reverse-folder-{}-{}",
         std::process::id(),
         line!()

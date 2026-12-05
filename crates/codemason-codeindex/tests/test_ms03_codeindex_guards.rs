@@ -7,6 +7,10 @@
 //! - SEC-codemason-codeindex-007 / SECTASKS T-060: a symlinked FTS index
 //!   directory is refused before the recovery wipe.
 
+// These tests use the system temp dir on purpose: indexing honours the
+// workspace .gitignore, which ignores target/, so a project under
+// target/temp would index nothing.
+
 use std::path::PathBuf;
 
 use codemason_codeindex::scanner::scan_directory;

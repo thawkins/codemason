@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 /// Create a temporary working directory with a unique name and return it.
 fn temp_working_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("codemason_agentskills_{tag}"));
+    let dir = crate::test_temp_root().join(format!("codemason_agentskills_{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp working dir");
     dir
