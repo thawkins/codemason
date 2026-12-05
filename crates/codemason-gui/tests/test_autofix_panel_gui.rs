@@ -1199,10 +1199,10 @@ fn test_autofix_panel_header_reserves_room_for_its_value() {
     // E-07: the caption was never elided, so at a narrow width it kept its
     // room and the value - the fact the strip exists to state - truncated to
     // nothing. The caption now gives way to a minimum for the value.
-    use codemason_gui::panels::autofix::{STRIP_VALUE_MIN_WIDTH, caption_room};
+    use codemason_gui::material::strip::{VALUE_MIN_WIDTH, caption_room};
     let wide = caption_room(300.0, 8.0);
     assert!(
-        (300.0 - wide - 8.0 - STRIP_VALUE_MIN_WIDTH).abs() < 0.001,
+        (300.0 - wide - 8.0 - VALUE_MIN_WIDTH).abs() < 0.001,
         "a roomy strip leaves the value its minimum, got {wide} for the caption"
     );
     let narrow = caption_room(80.0, 8.0);

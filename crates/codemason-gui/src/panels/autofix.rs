@@ -54,8 +54,7 @@ use codemason_app_core::autofix_panel::{
     AutofixMode, AutofixRow, AutofixSection, AutofixWatcherView, READ_ERROR_TEXT,
 };
 use egui::{
-    Align, Color32, CursorIcon, FontId, Label, Layout, Rect, Response, RichText, Role, Sense, Vec2,
-    WidgetInfo,
+    Align, Color32, CursorIcon, FontId, Layout, Rect, Response, Role, Sense, Vec2, WidgetInfo,
 };
 
 use super::rows::label_panel;
@@ -66,6 +65,7 @@ use crate::material::chip::{self, ChipKind};
 use crate::material::feedback::plain_tooltip;
 use crate::material::list::{Disclosure, dense_item};
 use crate::material::menu::menu_item;
+use crate::material::strip;
 use crate::material::{elided_galley, label_font, paint_focus_ring, paint_state_layer};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
@@ -155,69 +155,6 @@ pub fn row_colour(watched: bool, paused: bool, archived: bool, palette: &Palette
     }
 }
 
-/// The least room a strip keeps for its value, in points, whatever its caption
-/// needs: the value is the fact, and a caption that leaves it nothing has said
-/// nothing.
-pub const STRIP_VALUE_MIN_WIDTH: f32 = 72.0;
-
-/// The room a strip's caption gets once its value's minimum is reserved.
-///
-/// # Arguments
-///
-/// * `room` - the strip's whole width, in points.
-/// * `spacing` - the gap between the caption and the value.
-///
-/// # Returns
-///
-/// What is left for the caption; never less than nothing. A pane too narrow to
-/// hold both [`STRIP_VALUE_MIN_WIDTH`] and a caption splits what it has, so
-/// neither disappears.
-#[must_use]
-pub fn caption_room(room: f32, spacing: f32) -> f32 {
-    let reserved = STRIP_VALUE_MIN_WIDTH.min(room / 2.0);
-    (room - reserved - spacing).max(0.0)
-}
-
-/// Draw one header strip: `label` in the caption size on the left, `value`
-/// at the right edge. Both fit the pane's width, because each is cut with an
-/// ellipsis rather than wrapped, and the value keeps a minimum room
-/// ([`STRIP_VALUE_MIN_WIDTH`]) so a narrow pane cannot squeeze it to nothing.
-///
-/// # Arguments
-///
-/// * `ui` - the ui to draw in; the strip fills its available width.
-/// * `palette` - the colours.
-/// * `label` - the caption, e.g. `Watcher`.
-/// * `value` - what the caption names, e.g. `running, every 60s`.
-/// * `colour` - the value's colour, carrying the state it reports.
-fn strip(ui: &mut egui::Ui, palette: &Palette, label: &str, value: &str, colour: Color32) {
-    let variant = rgb(palette.m3.on_surface_variant);
-    ui.horizontal(|ui| {
-        let spacing = ui.spacing().item_spacing.x;
-        let room = caption_room(ui.available_width(), spacing);
-        ui.scope(|ui| {
-            ui.set_max_width(room);
-            let caption = ui.add(
-                Label::new(RichText::new(label).size(text_size::SMALL).color(variant))
-                    .truncate()
-                    .show_tooltip_when_elided(false),
-            );
-            plain_tooltip(caption, palette, label);
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            // A value too wide for the pane is cut at its edge, and the hover
-            // gives it back whole. `egui`'s own elided tooltip is turned off so
-            // that the pane shows its one Material tooltip rather than two.
-            let shown = ui.add(
-                Label::new(RichText::new(value).size(text_size::SMALL).color(colour))
-                    .truncate()
-                    .show_tooltip_when_elided(false),
-            );
-            plain_tooltip(shown, palette, value);
-        });
-    });
-}
-
 /// The watcher's cadence and attempt cap, e.g. `every 60s, pauses after 3`.
 ///
 /// The cap is left out when it is not known: `pauses after 0` was a setting
@@ -287,7 +224,7 @@ fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     // alone rather than a state with a dangling separator.
     let state = watcher.state().replace('_', " ");
     let cadence = cadence(watcher);
-    strip(
+    strip::strip(
         ui,
         palette,
         "Watcher",
@@ -298,7 +235,7 @@ fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         },
         colour,
     );
-    strip(
+    strip::strip(
         ui,
         palette,
         "Last poll",
@@ -336,7 +273,7 @@ fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     // two lines stating the same fact on a near-blank pane is one too many.
     if !view.rows.is_empty() {
         let counts = view.counts();
-        strip(
+        strip::strip(
             ui,
             palette,
             "Requests",
@@ -391,11 +328,13 @@ fn problems(ui: &mut egui::Ui, app: &App, palette: &Palette) {
         "problems"
     };
     ui.add_space(space::XS);
-    ui.label(
-        RichText::new(format!("{} {noun} on the last poll", problems.len()))
-            .size(text_size::SMALL)
-            .strong()
-            .color(palette.warning),
+    strip::line(
+        ui,
+        palette,
+        &format!("{} {noun} on the last poll", problems.len()),
+        text_size::SMALL,
+        rgb(palette.m3.error),
+        strip::Weight::Strong,
     );
     for problem in problems {
         dense_item(
@@ -418,17 +357,14 @@ fn problems(ui: &mut egui::Ui, app: &App, palette: &Palette) {
 /// it back whole.
 fn section_heading(ui: &mut egui::Ui, project: &str, count: usize, palette: &Palette) {
     let text = format!("{project} ({count})");
-    let heading = ui.add(
-        Label::new(
-            RichText::new(&text)
-                .size(text_size::BODY)
-                .strong()
-                .color(rgb(palette.m3.on_surface)),
-        )
-        .truncate()
-        .show_tooltip_when_elided(false),
+    strip::line(
+        ui,
+        palette,
+        &text,
+        text_size::BODY,
+        rgb(palette.m3.on_surface),
+        strip::Weight::Strong,
     );
-    plain_tooltip(heading, palette, &text);
 }
 
 /// The facts about one request, in reading order: whether it is waiting on the
@@ -985,7 +921,7 @@ fn card(
         // Hovering reveals what the cut hid. The card's name carries the
         // request's full headline and its mode, which the description (the
         // facts) does not repeat, so the two together are the whole card.
-        response = response.on_hover_text(format!("{name}\n{description}"));
+        response = plain_tooltip(response, palette, &format!("{name}\n{description}"));
     }
     // The menu's contents are drawn only while it is open, so a closed menu
     // costs one hover-and-secondary-click check per card.
@@ -1248,11 +1184,7 @@ fn reset_scroll(app: &mut App) {
 /// * `error` - why the bindings could not be read.
 /// * `palette` - the colours to draw with.
 fn read_failure(ui: &mut egui::Ui, error: &str, palette: &Palette) {
-    ui.label(
-        RichText::new(READ_ERROR_TEXT)
-            .size(text_size::BODY)
-            .color(palette.error),
-    );
+    strip::paragraph(ui, READ_ERROR_TEXT, text_size::BODY, rgb(palette.m3.error));
     dense_item(
         ui,
         palette,
@@ -1284,15 +1216,12 @@ fn read_failure(ui: &mut egui::Ui, error: &str, palette: &Palette) {
 /// * `app` - the App whose prompt the action fills.
 /// * `palette` - the colours to draw with.
 fn empty_state(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
-    ui.label(
-        RichText::new(EMPTY_TEXT)
-            .size(text_size::BODY)
-            .color(rgb(palette.m3.on_surface)),
-    );
-    ui.label(
-        RichText::new(EMPTY_HINT)
-            .size(text_size::SMALL)
-            .color(rgb(palette.m3.on_surface_variant)),
+    strip::paragraph(ui, EMPTY_TEXT, text_size::BODY, rgb(palette.m3.on_surface));
+    strip::paragraph(
+        ui,
+        EMPTY_HINT,
+        text_size::SMALL,
+        rgb(palette.m3.on_surface_variant),
     );
     ui.add_space(space::SM);
     let action = chip::chip(ui, palette, ChipKind::Assist, None, EMPTY_ACTION);

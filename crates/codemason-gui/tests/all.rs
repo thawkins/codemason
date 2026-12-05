@@ -172,6 +172,8 @@ mod test_material_menu;
 mod test_material_segmented;
 #[path = "test_material_sheet.rs"]
 mod test_material_sheet;
+#[path = "test_material_strip.rs"]
+mod test_material_strip;
 #[path = "test_material_tabs.rs"]
 mod test_material_tabs;
 #[path = "test_material_text_field.rs"]

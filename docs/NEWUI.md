@@ -143,6 +143,7 @@ egui keeps.
 | Dialog | `dialog.rs` | 28 pt radius, `surface_container_high`, actions bottom-right |
 | Navigation drawer / side sheet frame | `sheet.rs` | Frames for left and right panes |
 | Chip (assist/filter) | `chip.rs` | Replaces ad-hoc chips in panels |
+| Header strip, one-line text, paragraph | `strip.rs` | A named fact per line: caption left, value right, both cut with an ellipsis and each giving its whole text back through the plain tooltip; `line` is the same treatment for a heading or a count, `paragraph` the wrapped form for a pane's own explanation |
 | Slider, linear and circular progress, plain and rich tooltip, snackbar | `feedback.rs` | Snackbar replaces `dialogs/banner.rs` styling; `card_frame` is the rich tooltip container (`surface_container`, elevation 2, medium corners), and `card_divider` separates its facts from a caller's rows |
 
 `theme.rs::visuals_for` maps egui's default widgets onto the same roles, so any
