@@ -9,8 +9,8 @@ use codemason_agent::autofix::WatcherHeartbeat;
 use codemason_agent::project::RemoteKind;
 use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{
-    AutofixMode, AutofixWatcherView, MORE_WAKEUPS, NO_PROJECT_LABEL, WAKEUP_LIMIT, autofix_view,
-    is_watched, request_label,
+    AutofixMode, AutofixWatcherView, MORE_WAKEUPS, NO_PROJECT_LABEL, NO_WAKEUPS, WAKEUP_LIMIT,
+    WAKEUPS_LABEL, autofix_view, is_watched, request_label,
 };
 use codemason_storage::{AutofixBinding, AutofixState, AutofixWakeup, SessionRequest};
 
@@ -179,11 +179,15 @@ fn test_autofix_panel_sections_the_rows_by_project() {
         .map(|row| row.label.as_str())
         .collect();
     assert_eq!(second, ["PR #2", "PR #3"], "watching first, then paused");
-    // The plain text carries each heading above its own rows.
+    // The plain text carries each heading above its own rows, and each row's
+    // wake-up section under it - the caption and the "none yet" line, which the
+    // pane draws whether or not the request was ever woken.
     let lines = view.text_lines(now());
     assert_eq!(lines[2], "codemason");
-    assert_eq!(lines[5], "zeta");
-    assert_eq!(lines[6], "PR #2 - Fix 2 [on open]");
+    assert_eq!(lines[5], WAKEUPS_LABEL);
+    assert_eq!(lines[6], NO_WAKEUPS);
+    assert_eq!(lines[7], "zeta");
+    assert_eq!(lines[8], "PR #2 - Fix 2 [on open]");
 }
 
 #[test]
@@ -608,12 +612,17 @@ async fn test_autofix_panel_scroll_keys_move_the_front_tab_the_right_way() {
 #[tokio::test]
 async fn test_autofix_panel_scroll_reaches_the_last_card_of_a_long_list() {
     use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
-    // Each request draws two dense rows under a section heading, so a bound
-    // of one row per request stopped Ctrl+PageDown halfway down a long list.
+    // The pane draws, for each unwoken request, the card's two dense rows
+    // (title and supporting line) plus the wake-up section's caption and its
+    // "No wake-ups yet" line, under one section heading. Counting the request's
+    // two rows alone stopped Ctrl+PageDown well short of the last card, so the
+    // bound must measure the rows the pane really draws.
+    const REQUESTS: usize = 20;
+    const DRAWN_ROWS: usize = 1 + REQUESTS * 4;
     let mut app = support::make_app();
     app.set_autofix_panel_shown(true);
     app.autofix_panel = autofix_view(
-        (1..=20).map(|n| binding(n, RemoteKind::GitHub)),
+        (1..=REQUESTS as u64).map(|n| binding(n, RemoteKind::GitHub)),
         Some(&heartbeat(now())),
         now(),
         |_, _| 0,
@@ -624,8 +633,8 @@ async fn test_autofix_panel_scroll_reaches_the_last_card_of_a_long_list() {
             .await;
     }
     assert!(
-        app.autofix_scroll_offset >= 40,
-        "two rows per request must be reachable: {}",
+        app.autofix_scroll_offset >= u16::try_from(DRAWN_ROWS).expect("small"),
+        "the last card's rows must be reachable ({DRAWN_ROWS} drawn): {}",
         app.autofix_scroll_offset
     );
 }

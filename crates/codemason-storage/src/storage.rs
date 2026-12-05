@@ -3357,40 +3357,57 @@ impl Storage {
         attempts_since_resume(&conn, session_id, head_sha, kind)
     }
 
-    /// The wake-ups Auto-fix recorded for `session_id`, newest first, with the
-    /// reason each one fired.
+    /// The wake-ups Auto-fix recorded for `request`'s session, newest first,
+    /// with the reason each one fired.
     ///
     /// One entry per wake-up: the items a single wake-up covered are written
     /// with the same `fired_at` and the same reason, so they are one wake-up
     /// rather than one per item. A row of [`NOTICE_KIND`] is the informational
     /// ready/merge notice, not a wake-up, and is left out.
     ///
+    /// The history is read for a *request*, not for a session alone: the
+    /// binding is compared inside the same statement, so a caller that read the
+    /// bindings in an earlier query - the Auto-fix panel does - gets an empty
+    /// list rather than the replacement request's wake-ups when the session was
+    /// rebound to another request in between. Separating the two reads would
+    /// leave that window open even though the rebind drops the old events.
+    ///
     /// # Arguments
     ///
-    /// * `session_id` - the bound session.
+    /// * `request` - the bound request to read the wake-ups of.
     /// * `limit` - the most wake-ups to return.
     ///
     /// # Returns
     ///
-    /// At most `limit` wake-ups, newest first; empty when none was recorded
-    /// (including every wake-up recorded for a request the session is no
-    /// longer bound to, which the rebind dropped).
+    /// At most `limit` wake-ups, newest first; empty when none was recorded, or
+    /// when the session is no longer bound to `request`.
     ///
     /// # Errors
     ///
     /// Returns an error if the query fails.
-    pub fn autofix_wakeups(&self, session_id: &str, limit: usize) -> Result<Vec<AutofixWakeup>> {
+    pub fn autofix_wakeups(
+        &self,
+        request: &SessionRequest,
+        limit: usize,
+    ) -> Result<Vec<AutofixWakeup>> {
         let conn = lock_conn_read!(self)?;
         let mut stmt = conn.prepare_cached(
-            "SELECT head_sha, kind, fired_at, MAX(reason) FROM autofix_events \
-             WHERE session_id = ?1 AND kind <> ?2 \
-             GROUP BY head_sha, kind, fired_at \
-             ORDER BY fired_at DESC LIMIT ?3",
+            "SELECT e.head_sha, e.kind, e.fired_at, MAX(e.reason) FROM autofix_events e \
+             WHERE e.session_id = ?1 AND e.kind <> ?2 \
+               AND EXISTS (SELECT 1 FROM session_requests r \
+                           WHERE r.session_id = ?1 AND r.forge = ?3 AND r.host = ?4 \
+                             AND r.repo = ?5 AND r.number = ?6) \
+             GROUP BY e.head_sha, e.kind, e.fired_at \
+             ORDER BY e.fired_at DESC LIMIT ?7",
         )?;
         let rows = stmt.query_map(
             params![
-                session_id,
+                request.session_id,
                 NOTICE_KIND,
+                request.forge,
+                request.host,
+                request.repo,
+                i64::try_from(request.number).unwrap_or(i64::MAX),
                 i64::try_from(limit).unwrap_or(i64::MAX)
             ],
             |r| {

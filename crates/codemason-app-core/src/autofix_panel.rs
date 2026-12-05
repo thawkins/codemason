@@ -38,6 +38,14 @@ pub const WAKEUP_LIMIT: usize = 5;
 /// [`WAKEUP_LIMIT`].
 pub const MORE_WAKEUPS: &str = "and earlier wake-ups";
 
+/// The caption above a request's wake-up lines, drawn by the pane and repeated
+/// by [`AutofixPanelView::text_lines`] so the two cannot count different rows.
+pub const WAKEUPS_LABEL: &str = "Wake-ups";
+
+/// The line under a request that has had no wake-up yet, drawn by the pane and
+/// repeated by [`AutofixPanelView::text_lines`].
+pub const NO_WAKEUPS: &str = "No wake-ups yet";
+
 /// The section a request whose session has no project is listed under.
 pub const NO_PROJECT_LABEL: &str = "No project";
 
@@ -478,8 +486,11 @@ impl AutofixPanelView {
     ///
     /// # Returns
     ///
-    /// The header lines, then one line per section heading and per row, each
-    /// row followed by its wake-up lines.
+    /// The header lines, then one line per section heading and per row: the
+    /// row's status line, its supporting line, its attempt counts when it has
+    /// any, and its wake-ups under [`WAKEUPS_LABEL`] - or [`NO_WAKEUPS`] when it
+    /// has had none. Those are the rows the pane draws, so this length is what
+    /// bounds its scroll offset.
     #[must_use]
     pub fn text_lines(&self, now: DateTime<Utc>) -> Vec<String> {
         let mut lines = vec![self.watcher.summary(), self.counts()];
@@ -500,7 +511,13 @@ impl AutofixPanelView {
                 if !attempts.is_empty() {
                     lines.push(attempts);
                 }
-                lines.extend(row.wakeup_lines(now));
+                lines.push(WAKEUPS_LABEL.to_string());
+                let wakeups = row.wakeup_lines(now);
+                if wakeups.is_empty() {
+                    lines.push(NO_WAKEUPS.to_string());
+                } else {
+                    lines.extend(wakeups);
+                }
             }
         }
         lines

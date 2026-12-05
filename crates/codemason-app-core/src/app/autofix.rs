@@ -942,13 +942,14 @@ impl App {
                     })
             },
             // One more than the panel lists, so the row can say that earlier
-            // wake-ups exist instead of ending silently at the cap.
+            // wake-ups exist instead of ending silently at the cap. The whole
+            // request is handed over, not just its session id: the bindings were
+            // read above, and a rebind since then would otherwise list the
+            // replacement request's wake-ups under the card drawn for the old
+            // one.
             |binding| {
                 storage
-                    .autofix_wakeups(
-                        &binding.request.session_id,
-                        crate::autofix_panel::WAKEUP_LIMIT + 1,
-                    )
+                    .autofix_wakeups(&binding.request, crate::autofix_panel::WAKEUP_LIMIT + 1)
                     .unwrap_or_else(|e| {
                         tracing::warn!(error = %e, "autofix panel: wake-ups unreadable");
                         Vec::new()

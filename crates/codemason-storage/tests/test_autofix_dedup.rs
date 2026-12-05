@@ -777,7 +777,9 @@ fn test_autofix_wakeups_list_each_wakeup_with_its_reason() {
         "the notice is published"
     );
 
-    let wakeups = storage.autofix_wakeups("s", 10).expect("read the wake-ups");
+    let wakeups = storage
+        .autofix_wakeups(&request("gitlab.example"), 10)
+        .expect("read the wake-ups");
     let reasons: Vec<&str> = wakeups
         .iter()
         .map(|wakeup| wakeup.reason.as_str())
@@ -796,7 +798,9 @@ fn test_autofix_wakeups_list_each_wakeup_with_its_reason() {
     assert_eq!(wakeups[1].head_sha, SHA_A);
 
     // The cap is the reader's: a card asking for the newest one gets only it.
-    let newest = storage.autofix_wakeups("s", 1).expect("read one");
+    let newest = storage
+        .autofix_wakeups(&request("gitlab.example"), 1)
+        .expect("read one");
     assert_eq!(newest.len(), 1);
     assert_eq!(newest[0].kind, "review");
 }
@@ -817,13 +821,78 @@ fn test_autofix_wakeups_are_dropped_with_the_binding_they_describe() {
             DedupScope::HeadCommit,
         )
         .expect("record");
-    assert_eq!(storage.autofix_wakeups("s", 10).expect("read").len(), 1);
+    assert_eq!(
+        storage
+            .autofix_wakeups(&request("gitlab.example"), 10)
+            .expect("read")
+            .len(),
+        1
+    );
 
     let mut rebound = request("gitlab.example");
     rebound.number = 8;
     storage.set_session_request(&rebound).expect("rebind");
     assert!(
-        storage.autofix_wakeups("s", 10).expect("read").is_empty(),
+        storage
+            .autofix_wakeups(&rebound, 10)
+            .expect("read")
+            .is_empty(),
         "the new binding starts with no wake-ups of its own"
+    );
+}
+
+#[test]
+fn test_autofix_wakeups_are_not_read_under_a_request_the_session_left() {
+    // The Auto-fix panel reads the bindings first and each request's wake-ups
+    // afterwards. A rebind in between must not put the replacement request's
+    // wake-ups on the card drawn for the old one, so the lookup compares the
+    // binding in the same statement as the events rather than trusting the
+    // caller's session id. Deleting the old history during the rebind does not
+    // close that window on its own: it says nothing about the events recorded
+    // for the request that replaced it.
+    let storage = bound("gitlab.example");
+    let old = request("gitlab.example");
+    storage
+        .record_autofix_wakeup(
+            &old,
+            SHA_A,
+            "ci",
+            &note("check:1"),
+            "MR !7 auto-fix: CI failed (attempt 1/3)",
+            DedupScope::HeadCommit,
+        )
+        .expect("record the old request's wake-up");
+
+    let mut rebound = request("gitlab.example");
+    rebound.number = 8;
+    storage.set_session_request(&rebound).expect("rebind");
+    let recorded = storage
+        .record_autofix_wakeup(
+            &rebound,
+            SHA_B,
+            "review",
+            &note("note:900"),
+            "MR !8 auto-fix: new review comments (attempt 1/3)",
+            DedupScope::Ever,
+        )
+        .expect("record the replacement request's wake-up");
+    assert_eq!(recorded, note("note:900"), "the rebind is live");
+
+    assert!(
+        storage.autofix_wakeups(&old, 10).expect("read").is_empty(),
+        "the card drawn for the request the session left gets no wake-ups"
+    );
+    let current = storage
+        .autofix_wakeups(&rebound, 10)
+        .expect("read the replacement's wake-ups");
+    assert_eq!(
+        current.len(),
+        1,
+        "the bound request reads its own: {current:?}"
+    );
+    assert_eq!(current[0].kind, "review");
+    assert_eq!(
+        current[0].reason,
+        "MR !8 auto-fix: new review comments (attempt 1/3)"
     );
 }

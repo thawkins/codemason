@@ -43,6 +43,10 @@
 
 use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{AutofixMode, AutofixRow, AutofixWatcherView};
+// The wake-up copy belongs to the view that also renders it as plain text
+// (`AutofixPanelView::text_lines`), because that text is what bounds this
+// pane's scroll offset; taking it from there keeps the two in step.
+pub use codemason_app_core::autofix_panel::{NO_WAKEUPS, WAKEUPS_LABEL};
 use egui::{
     Align, Color32, CursorIcon, FontId, Label, Layout, RichText, Role, Sense, Vec2, WidgetInfo,
 };
@@ -75,12 +79,6 @@ pub const CHECK_NOW: &str = "Check now";
 /// command can never drift apart; the dialog it opens
 /// (`App::open_autofix_remove`) says what stays behind.
 pub const REMOVE: &str = "Remove";
-
-/// The caption above a card's wake-up lines.
-pub const WAKEUPS_LABEL: &str = "Wake-ups";
-
-/// The line under a card whose request has had no wake-up yet.
-pub const NO_WAKEUPS: &str = "No wake-ups yet";
 
 /// The Auto-fix pane's dock tab title: the pane name and how many requests
 /// Auto-fix watches, e.g. `Auto-fix (2)`.

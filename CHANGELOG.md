@@ -28,6 +28,23 @@
   dispatched but not yet started, and a send parked behind a compaction all
   persist into the transcript when they complete. The item is drawn as
   destructive alongside `Delete`, and it sits in the same group.
+- Added: each **Auto-fix panel card lists the request's wake-ups** and why each
+  one fired (`5m - auto-fix: CI failed (attempt 1/3)`, newest first), the five
+  most recent plus a line saying earlier ones are not listed, or `No wake-ups
+  yet` when it has never been woken - so "why was this session woken, and
+  when?" is answerable from the pane. The watcher's summary was never stored
+  with the event, so `autofix_events` gains a `reason` column (SCHEMA_VERSION
+  17) that `Storage::record_autofix_wakeup` and the ready-notice write fill;
+  a row from an older database has an empty reason, which the card renders as
+  what its kind means rather than as a blank line. The history is read by
+  *request* rather than by session id, with the binding compared in the same
+  statement, because the panel reads the bindings first: a rebind between the
+  two queries would otherwise list the replacement request's wake-ups under the
+  card drawn for the one the session left (deleting the old events at rebind
+  does not close that window on its own). `AutofixPanelView::text_lines` carries
+  the caption and the `No wake-ups yet` row the pane draws, so the offset that
+  Ctrl+PageUp/Ctrl+PageDown is bounded by counts every drawn row and a long
+  list of unwoken requests can still be scrolled to its last card.
 
 ### Changed
 
@@ -165,9 +182,14 @@
   `target/criterion` directory as a saved baseline, so a tree whose only results
   came from another bench reported `bench run failed` - exit 1, a hard failure in
   `pre-flight.sh`, where a missing baseline is exit 2 and is meant to be skipped.
-  It now looks for the `main` baseline itself
-  (`target/criterion/<bench>/main`), which is the state the exit-2 contract
-  describes (deep-refactor audit 2026-12-05, IN-01). Note that the guard is still
+  It now asks the suite which benchmarks it has
+  (`cargo bench -p codemason-bench --bench agent_loop -- --list`), checks that
+  every one of those ids has a saved baseline (`target/criterion/<id>/main`) and
+  reports the count and the first missing id in the exit-2 message, so an
+  unrelated `main` directory or a suite that was only partly saved cannot turn a
+  skip into a failure; it then compares only those ids, so a stale report left by
+  a removed case or another bench no longer fails a run whose own comparison
+  passed (deep-refactor audit 2026-12-05, IN-01). Note that the guard is still
   a same-machine comparison: on a host that produced 18% high-severe outliers a
   back-to-back run moved `history_to_chat_messages/50` by 62%, which is why the
   normalised gate proposed for PERF-078 was dropped rather than tuned.

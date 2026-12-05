@@ -11,7 +11,8 @@
 # Exit codes:
 #   0 — no benchmark regressed by more than the threshold
 #   1 — at least one benchmark regressed past the threshold (or bench failed)
-#   2 — no saved baseline found (run `cargo bench ... -- --save-baseline main`)
+#   2 — the agent_loop suite has no saved baseline (or only part of one); run
+#       `cargo bench -p codemason-bench --bench agent_loop -- --save-baseline main`
 #
 # Wired into `pre-flight.sh` so CI catches regressions before they ship.
 
@@ -24,18 +25,45 @@ fi
 
 CRITERION_DIR="target/criterion"
 BASELINE_NAME="main"
+BENCH_ARGS=(-p codemason-bench --bench agent_loop)
 
-# Criterion keeps a saved baseline at `<criterion>/<benchmark>/<baseline>` (or
-# `<criterion>/<group>/<benchmark>/<baseline>` for a grouped bench), so a
-# criterion directory left behind by some other bench says nothing about this
-# one. Testing the directory alone reported "bench run failed" (exit 1, a hard
-# failure in `pre-flight.sh`) on a tree whose only results were stale
-# directories from an unrelated bench and where no `main` baseline had ever been
-# saved - the state the exit-2 contract exists to describe.
-baseline_dir="$(find "${CRITERION_DIR}" -mindepth 2 -maxdepth 3 -type d -name "${BASELINE_NAME}" -print -quit 2>/dev/null || true)"
-if [[ -z "${baseline_dir}" ]]; then
-    echo "check-bench-regression: no '${BASELINE_NAME}' baseline found under ${CRITERION_DIR}" >&2
-    echo "run: cargo bench -p codemason-bench --bench agent_loop -- --save-baseline ${BASELINE_NAME}" >&2
+# Ask criterion for the benchmarks this suite runs instead of guessing from the
+# filesystem: it names every id it was compiled with and exits without measuring
+# (`--list`), so the guard reads only the agent_loop suite's own results. A
+# criterion directory left behind by some other bench - a stale `calibration_*`
+# from a removed bench, another crate's suite - says nothing about this one, and
+# both the baseline test and the change scan below were once fooled by it: a
+# stray `<other>/main` satisfied the baseline test (so the comparison panicked
+# and the guard exited 1 where the contract says 2), and a stray stale
+# `change/estimates.json` could fail pre-flight on a regression this run had not
+# measured.
+bench_list=""
+if ! bench_list="$(cargo bench "${BENCH_ARGS[@]}" -- --list 2>/dev/null)"; then
+    echo "check-bench-regression: could not list the agent_loop benchmarks" >&2
+    exit 1
+fi
+# Each line is `<benchmark id>: benchmark`; the id is the path criterion uses
+# under target/criterion (`as_directory_name()` pushes the whole slash-joined
+# name at once).
+mapfile -t bench_ids < <(printf '%s\n' "${bench_list}" | sed -n 's/^\(.*\): benchmark$/\1/p')
+
+if [[ ${#bench_ids[@]} -eq 0 ]]; then
+    echo "check-bench-regression: the agent_loop bench listed no benchmarks" >&2
+    exit 1
+fi
+
+# A baseline is per benchmark, so a partially saved suite cannot be compared
+# either: criterion panics on the first id that has none. Ask for a full save
+# rather than reporting the panic as a regression.
+missing_baseline=()
+for bench_id in "${bench_ids[@]}"; do
+    if [[ ! -d "${CRITERION_DIR}/${bench_id}/${BASELINE_NAME}" ]]; then
+        missing_baseline+=("${bench_id}")
+    fi
+done
+if [[ ${#missing_baseline[@]} -ne 0 ]]; then
+    echo "check-bench-regression: no '${BASELINE_NAME}' baseline for ${#missing_baseline[@]} of ${#bench_ids[@]} agent_loop benchmark(s), first: ${missing_baseline[0]}" >&2
+    echo "run: cargo bench ${BENCH_ARGS[*]} -- --save-baseline ${BASELINE_NAME}" >&2
     exit 2
 fi
 
@@ -45,20 +73,28 @@ fi
 # (0.25 means +25%).
 echo "check-bench-regression: running agent_loop bench vs baseline '${BASELINE_NAME}' (threshold ${THRESHOLD}%)"
 
-if ! cargo bench -p codemason-bench --bench agent_loop -- --baseline "${BASELINE_NAME}" --warm-up-time 0.2 --measurement-time 1.0 2>/dev/null; then
+if ! cargo bench "${BENCH_ARGS[@]}" -- --baseline "${BASELINE_NAME}" --warm-up-time 0.2 --measurement-time 1.0 2>/dev/null; then
     echo "check-bench-regression: bench run failed" >&2
     exit 1
 fi
 
-# Scan each benchmark's change report for a regression > threshold.
+# Read the change report of each benchmark this run compared - the ids above,
+# not a recursive scan: a stale report left by a bench that no longer exists (or
+# a case removed from this one) would otherwise fail pre-flight on a regression
+# nothing measured. A benchmark that produced no report at all did not compare,
+# so it is an error rather than a silent pass.
 # ANTIPAT-style note: this used to grep `change/change.txt`, a file criterion
 # 0.8 never writes, so the guard passed no matter what the measurements said
 # (deep-refactor audit IN-01).
 regressed=0
-while IFS= read -r change_file; do
-    bench_dir="$(dirname "${change_file}")"
-    name="${bench_dir#"${CRITERION_DIR}"/}"
-    name="${name%/change}"
+checked=0
+for bench_id in "${bench_ids[@]}"; do
+    change_file="${CRITERION_DIR}/${bench_id}/change/estimates.json"
+    if [[ ! -f "${change_file}" ]]; then
+        echo "check-bench-regression: ${bench_id} produced no change report at ${change_file}" >&2
+        exit 1
+    fi
+    checked=$((checked + 1))
     pct="$(python3 -c '
 import json, sys
 
@@ -72,16 +108,16 @@ print(f"{change:.2f}")
 ' "${change_file}" 2>/dev/null || true)"
     if [[ -n "${pct}" ]]; then
         if awk "BEGIN{exit !(${pct} > ${THRESHOLD})}"; then
-            echo "check-bench-regression: ${name} regressed by ${pct}% (>${THRESHOLD}%)" >&2
+            echo "check-bench-regression: ${bench_id} regressed by ${pct}% (>${THRESHOLD}%)" >&2
             regressed=1
         fi
     fi
-done < <(find "${CRITERION_DIR}" -type f -path "*/change/estimates.json" 2>/dev/null)
+done
 
 if [[ "${regressed}" -ne 0 ]]; then
     echo "check-bench-regression: FAIL — at least one benchmark regressed past ${THRESHOLD}%" >&2
     exit 1
 fi
 
-echo "check-bench-regression: PASS — no benchmark regressed past ${THRESHOLD}%"
+echo "check-bench-regression: PASS — ${checked} benchmark(s) compared, none regressed past ${THRESHOLD}%"
 exit 0
