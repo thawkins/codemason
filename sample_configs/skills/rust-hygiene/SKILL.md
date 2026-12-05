@@ -20,8 +20,8 @@ confirm it now passes.
 
 If `$ARGUMENTS` is a specific check name (e.g. `check`, `test`, `dead-code`,
 `guards`, `regression`, `clippy`, `fmt`, `audit`, `deny`, `machete`), run only
-that check. If `$ARGUMENTS` is empty or `all`, run every CI check (1-10); run
-the optional extra (11) only when asked for by name.
+that check. If `$ARGUMENTS` is empty or `all`, run every CI check (1-11); run
+the optional extra (12) only when asked for by name.
 
 The commands below are copied from `.github/workflows/ci.yml` and
 `.github/workflows/security-audit.yml`. If a workflow has changed since, the
@@ -104,7 +104,33 @@ The block exits non-zero if any guard's self-test or tree scan failed.
 
 Fix the code, not the guard: each script prints the file and line it rejects.
 
-### 7. Regression suites
+### 7. Perf regression gate
+
+This is CI's `Perf regression (criterion ratios)` job (PERFPLAN PERF-078). It
+builds and runs the tracked criterion bench targets and compares each bench's
+median, divided by the fixed-work reference bench measured in the same run,
+against the checked-in `bench-baselines/perf-baseline.json`. The quotient is
+what makes the gate portable: a slower machine lowers both numbers, so only a
+change to codemason's own code moves the ratio.
+
+```
+bash scripts/check-perf-regression.sh --self-test
+bash scripts/check-perf-regression.sh --strict
+```
+
+Exit codes: 0 = within the threshold (default 10%), 1 = a bench regressed (the
+line names it and the percentage), 2 = the guard could not measure, which CI
+treats as a failure because the baseline is checked in. `--strict` (what CI
+runs) also fails when a baselined bench no longer runs, so a rename cannot
+leave the gate vacuous. Exit 2 also covers a machine too busy to measure: the
+guard takes three back-to-back reference readings first and refuses to report
+(or to record) anything if they disagree by more than 25%, so stop other builds
+before re-running. This step compiles in the bench profile, so allow 1500
+seconds. Re-record the baseline only when the reference bench itself changes or
+a tracked bench deliberately moves:
+`bash scripts/check-perf-regression.sh --record`.
+
+### 8. Regression suites
 
 Run every `run:` line of the `ms0-regression` job in
 `.github/workflows/ci.yml` (and the two `cargo nextest run -p codemason-types`
@@ -115,7 +141,7 @@ suite needs its own feature flag and is only exercised here:
 cargo nextest run -p codemason-telemetry --features telemetry -E "test(test_metric_toggles::)"
 ```
 
-### 8. Clippy
+### 9. Clippy
 
 ```
 cargo clippy --workspace -- -D warnings -A clippy::used_underscore_items -A clippy::redundant_pub_crate -A clippy::wildcard_imports
@@ -124,7 +150,7 @@ cargo clippy --workspace -- -D warnings -A clippy::used_underscore_items -A clip
 Fix all clippy warnings. Do NOT suppress them with `#[allow(...)]` unless the
 warning is a known false positive — add a comment explaining why.
 
-### 9. Rustfmt
+### 10. Rustfmt
 
 ```
 cargo fmt --all -- --check
@@ -132,7 +158,7 @@ cargo fmt --all -- --check
 
 If this fails, run `cargo fmt --all` to fix formatting, then re-check.
 
-### 10. cargo audit and cargo deny (Security Audit)
+### 11. cargo audit and cargo deny (Security Audit)
 
 Only run each if it is installed. If not installed, skip with a note.
 
@@ -145,7 +171,7 @@ Pass no `--ignore` flags. Advisory suppressions live in `.cargo/audit.toml`
 (read automatically by `cargo audit`) and `deny.toml` `[advisories].ignore`,
 kept identical; an advisory that fails here is a real finding.
 
-### 11. Optional extra: cargo-machete (not run by CI)
+### 12. Optional extra: cargo-machete (not run by CI)
 
 ```
 cargo-machete --workspace
@@ -171,10 +197,11 @@ After all checks complete, produce a summary table:
 | 4  | Dead-code lint       | PASS   |
 | 5  | Dead-code reason     | PASS   |
 | 6  | Guard scripts        | PASS   |
-| 7  | Regression suites    | PASS   |
-| 8  | Clippy               | PASS   |
-| 9  | Rustfmt              | PASS   |
-| 10 | cargo audit / deny   | PASS   |
+| 7  | Perf regression gate | PASS   |
+| 8  | Regression suites    | PASS   |
+| 9  | Clippy               | PASS   |
+| 10 | Rustfmt              | PASS   |
+| 11 | cargo audit / deny   | PASS   |
 ```
 
 List any issues that were found and fixed, and any that remain unresolved.

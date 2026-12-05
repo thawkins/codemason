@@ -1,6 +1,6 @@
 # PERFPLAN.md — Performance Remediation Plan
 
-Status: **M1–M6 complete; M7 partial — PERF-079..082 shipped, PERF-078 open**
+Status: **M1–M7 complete**
 Created: 2026-09-14
 Owner: codemason team
 Baseline version: v1.0.101
@@ -73,7 +73,7 @@ Effort: **S** (< 1 h), **M** (half day), **L** (1-2 days), **XL** (needs design)
 | **M4** | Network & resource reuse | **Complete** — PERF-057..063 shipped. `run_git_or_error` derives stdout/stderr/status from a single `git` spawn (`run_git_output` returns a `GitOutput`), so no git tool runs its subprocess twice; `tests/test_git_single_spawn.rs` records invocations via a PATH shim and asserts one spawn per tool. One process-wide `OnceLock<reqwest::Client>` (`codemason_tools_vcs::http_client::shared_client()` and the existing `codemason_llm` `create_http_client()`) now backs every GitHub/GitLab client, both auth modules, the CI job-trace path and the Copilot device-flow poll — `tests/test_shared_http_client.rs` fails if a `reqwest::Client::new()` reappears. Resolved VCS tokens are cached (GitHub by token-file mtime, GitLab per storage handle, invalidated on save/delete) and the job-trace path reuses the client's token instead of decrypting twice. The Azure Foundry retry clones a `bytes::Bytes` refcount rather than the request payload, Ollama Cloud serialises its body once (logs built only when the trace level is enabled), and all 12 streaming providers pre-size their SSE buffer to 8 KiB |
 | **M5** | Regex hoisting | **Complete** — PERF-064..068 shipped. Zero `Regex::new` calls remain on any per-page / per-candidate / per-plan path; all are hoisted to `OnceLock`/`LazyLock` statics (guarded by three `test_no_percall_regex` tests). The relevance scorer builds a `PreparedQuery` once per sub-query and reuses it across candidates: **7.55 µs -> 1.45 µs over four candidates (5.2x)**, and the per-candidate `format!` haystack is gone |
 | **M6** | Data layer | **Complete** — PERF-069..077 shipped. Storage reads no longer serialise behind writes (a dedicated read-only connection + WAL; `test_reader_concurrency` reads during an open write tx), snapshot expand moves rather than clones bytes, the codeindex stale diff is O(scanned) not O(total), the symbol-name filter is an anchored prefix served by a new NOCASE index, per-file upserts are transactional with `RETURNING id`, the Tantivy writer is long-lived, MCP tool lookup is O(1), and the research gatherer shares queries/hits/bodies behind `Arc` |
-| **M7** | Guardrails | **Partial** — PERF-079..082 shipped. PERF-078 is open: `scripts/check-perf-regression.sh` does not exist, and the only regression script, `scripts/check-bench-regression.sh` (the `agent_loop` bench), runs in `pre-flight.sh` (outside `--quick`; skipped when no baseline is saved) but no CI job gates on it |
+| **M7** | Guardrails | **Complete** — PERF-078..082 shipped. The perf gate is `scripts/check-perf-regression.sh` (`scripts/check_perf_regression.py`), which runs eight tracked criterion targets, divides each bench's median by the median of the fixed-work reference bench `calibration_fnv_64k` (new target `crates/codemason-bench/benches/calibration.rs`) measured moments earlier, and fails past 10% against the checked-in `bench-baselines/perf-baseline.json`. The quotient is what makes the baseline portable: a slower runner lowers both numbers, so only codemason's own code moves the comparison. It has a `--self-test` that proves a 25% regression fails and a uniform 2.5x slowdown passes, records with `--record`, runs in `pre-flight.sh` outside `--quick`, and gates in CI's `perf-regression` job (exit 2, "could not measure", is an error there because the baseline is checked in) |
 
 Milestones are ordered by user-visible return. M1/M2/M3 are the release-blocking
 set; M4-M7 are the follow-up train.
@@ -319,6 +319,44 @@ Notes on the acceptance criteria as shipped:
 | **PERF-080** | P3 | Hasher choice inconsistent | Document and apply a policy: `FxHashMap`/`FxHashSet` for integer/short-non-adversarial keys, `DashMap` for contended concurrent maps; adopt `hashbrown` where `ahash` is not already pulled in (see Appendix C sites) | M | Policy note in `docs/` ([hasher-policy.md](performance/hasher-policy.md)); audited sites converted |
 | **PERF-081** | P3 | `PERF-NNN` docs drift | Extend the perf table in `docs/agentorch.md` with PERF-032..PERF-082 as tasks land; keep code comments referencing the ids | S | `docs/agentorch.md` perf table current |
 | **PERF-082** | P3 | Prompt assembly `format!` density | Convert large prompt builders (`agent/mod.rs`, `compaction/prompt.rs`) to `write!` into one buffer | S | No `push_str(&format!(..))` in prompt builders |
+
+**Status: complete (PERF-078..082).** PERF-078 landed as
+`scripts/check-perf-regression.sh` over `scripts/check_perf_regression.py`, with
+the baseline in `bench-baselines/perf-baseline.json` and a reference bench in
+`crates/codemason-bench/benches/calibration.rs`. Three deliberate departures
+from the row as written:
+
+- **Ratios, not times.** A checked-in *time* is only meaningful on the machine
+  that recorded it: a 2-core CI runner and a workstation disagree by more than
+  any regression worth catching, so a raw comparison would fail everywhere or
+  nowhere. Each tracked median is divided by the reference bench measured
+  moments earlier, and it is that quotient which is stored and compared. A
+  uniformly slower machine cancels; the guard's self-test pins both halves (a
+  25% single-bench regression fails, a uniform 2.5x slowdown passes).
+- **The tracked set is what ships.** `codemason-tui`, whose benches M2 records
+  as green, is no longer in this tree, so the UI cost it covered is measured by
+  `codemason-app-core`'s `bench_markdown` instead. `turn_loop`, `m3_hot_paths`
+  and `agent_loop` cover the agent, plus `bench_indexing` (codeindex),
+  `gather_log_bench` (research), `bench_sse` (server) and `activity_log_bench`
+  (storage).
+- **Exit 2 is a failure in CI.** The guard still separates "could not measure"
+  from "regressed", but the workflow job turns exit 2 into a failure: the
+  baseline is checked in, so a missing or unreadable one is a broken gate
+  rather than a not-applicable state. CI and `pre-flight.sh` also pass
+  `--strict`, which fails when a baselined bench no longer runs, so a renamed
+  or deleted bench cannot leave the gate quietly covering nothing.
+- **The guard refuses a machine it cannot measure.** A criterion median
+  describes the machine as much as the code: on the 8-core box this gate was
+  built on, with another worktree's build running, two back-to-back runs of the
+  *same* binary differed by 94% at the median (worst case 199%). Both `--record`
+  and the check therefore take three back-to-back reference readings first and
+  exit 2 if they disagree by more than 25%, so a contaminated baseline is never
+  written and a busy laptop never reports a regression that no commit caused.
+  The reference is also measured on both sides of every tracked target and
+  averaged, because a target's own build (minutes of every core busy) otherwise
+  separates the reference from the measurement it normalises. `pre-flight.sh`
+  treats that exit 2 as a skip, since a developer machine running a build cannot
+  measure; CI treats it as a failure, since its runner is idle.
 
 ---
 

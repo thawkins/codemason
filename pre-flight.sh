@@ -177,6 +177,29 @@ if [[ "${QUICK_MODE}" != "true" ]]; then
     fi
 fi
 
+# PERFPLAN PERF-078: the CI perf gate (skipped in --quick mode). This is the
+# guard `.github/workflows/ci.yml` runs, so pre-flight mirrors it exactly: each
+# tracked bench's median is normalised against the fixed-work reference bench
+# and compared with the checked-in bench-baselines/perf-baseline.json. `--strict`
+# matches CI too: a baselined bench that no longer runs (renamed or deleted)
+# fails instead of leaving the gate quietly vacuous. Exit 2 is "could not
+# measure" - no baseline, no criterion output, or a machine too busy for the
+# reference bench to reproduce itself. CI fails on it, because its runner is
+# idle and the baseline is checked in; here it is skipped, because a developer
+# machine running a build cannot produce a meaningful measurement.
+if [[ "${QUICK_MODE}" != "true" ]]; then
+    print_step "Perf regression gate..."
+    bash "$(dirname "$0")/scripts/check-perf-regression.sh" --self-test \
+        || print_failure "Perf regression gate self-test failed"
+    perf_rc=0
+    bash "$(dirname "$0")/scripts/check-perf-regression.sh" --strict || perf_rc=$?
+    if [[ "${perf_rc}" -eq 2 ]]; then
+        print_skip "Perf regression gate (machine too busy to measure)"
+    elif [[ "${perf_rc}" -ne 0 ]]; then
+        print_failure "Perf regression gate failed (exit ${perf_rc})"
+    fi
+fi
+
 # =============================================================================
 # 3. Clippy
 # =============================================================================

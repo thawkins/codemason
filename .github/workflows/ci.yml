@@ -263,6 +263,41 @@ jobs:
       - name: Telemetry toggle tests (ANTIPAT M0.15)
         run: 'cargo nextest run -p codemason-telemetry --features telemetry -E "test(test_metric_toggles::)"'
 
+  perf-regression:
+    name: Perf regression (criterion ratios)
+    runs-on: ubuntu-latest
+    # The tracked bench targets build in the bench profile (release-equivalent)
+    # and then run for about a second of measurement each, so the build
+    # dominates: cargo resolves features per invocation, so each of the eight
+    # targets rebuilds the part of the graph whose features differ. A cold cache
+    # therefore pays that eight times; rust-cache removes it from the second run.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      # The self-test seeds its own criterion trees, so it proves the guard
+      # catches a regression without compiling anything.
+      - name: Guard self-test
+        run: bash scripts/check-perf-regression.sh --self-test
+      # Each tracked bench is normalised against the fixed-work reference bench
+      # in the same run, so the checked-in baseline stays valid on this runner's
+      # CPU. Exit 2 means the guard could not measure (no baseline, no criterion
+      # output); that is a broken gate here, not a skip, because the baseline is
+      # checked in. `--strict` also fails when a baselined bench no longer runs
+      # (renamed or deleted), so the gate cannot go quietly vacuous.
+      - name: Perf regression gate
+        run: |
+          rc=0
+          bash scripts/check-perf-regression.sh --strict || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::error::perf-regression guard could not run (exit 2)"
+            exit 1
+          fi
+          exit "$rc"
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
