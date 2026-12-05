@@ -398,3 +398,24 @@ async fn test_a_secret_question_settled_elsewhere_leaves_no_draft_in_memory() {
 
     assert_eq!(held(&harness), (None, false), "nothing of it is kept");
 }
+
+#[tokio::test]
+async fn test_a_secret_question_that_ends_undrawn_leaves_no_draft_in_memory() {
+    // The #180 review: cleanup tied to drawing the settled card missed a
+    // question that ends while its card is off-screen or its session parked.
+    // Here it leaves the pending list and nothing is drawn in its place.
+    let mut app = app();
+    app.session.questions.push(askpass("askpass-1"));
+    let mut harness = harness(app);
+    harness.run();
+    let field = harness.get_by_label(ANSWER_LABEL);
+    field.focus();
+    field.type_text(PASSWORD);
+    harness.run();
+    assert_eq!(held(&harness).0.as_deref(), Some(PASSWORD), "typed");
+
+    harness.state_mut().app.session.questions.clear();
+    harness.run();
+
+    assert_eq!(held(&harness), (None, false), "nothing of it is kept");
+}

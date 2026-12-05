@@ -285,13 +285,49 @@ fn state_id(session: &str, request_id: &str) -> Id {
     Id::unique(("question_widget_state", session, request_id))
 }
 
+/// The temporary-memory id of the list of questions whose editing state is
+/// stored, so [`reconcile`] can find them without drawing anything.
+fn held_id() -> Id {
+    Id::unique("question_widget_held")
+}
+
+/// Drop the editing state of every question that is no longer pending in
+/// any session, focused or parked.
+///
+/// Runs every frame, apart from drawing: a question that settles or expires
+/// while its card is scrolled off-screen, or while its session is parked, is
+/// never drawn as a widget or a settled card again, so cleanup tied to
+/// drawing would leave its draft - a credential, for a secret question - in
+/// memory for the life of the process (audit GU-02).
+///
+/// # Arguments
+///
+/// * `ctx` - the context whose memory holds the state.
+/// * `app` - the App whose sessions' pending questions are kept.
+pub fn reconcile(ctx: &egui::Context, app: &codemason_app_core::app::App) {
+    let held = ctx.data(|d| d.get_temp::<Vec<(String, String)>>(held_id()));
+    let Some(held) = held else {
+        return;
+    };
+    let pending = |request_id: &str| {
+        std::iter::once(&app.session)
+            .chain(app.background.iter())
+            .any(|view| view.questions.iter().any(|q| q.id() == request_id))
+    };
+    let (kept, over): (Vec<_>, Vec<_>) = held.into_iter().partition(|(_, id)| pending(id));
+    for (session, request_id) in &over {
+        forget(ctx, session, request_id);
+    }
+    ctx.data_mut(|d| d.insert_temp(held_id(), kept));
+}
+
 /// Drop one question's editing state from egui memory: its selection and
 /// typed draft, and the answer editor's caret and undo history.
 ///
-/// Called when the question is answered here and whenever its settled record
-/// is drawn, so a draft - a credential, for a secret question - does not stay
-/// in memory for the life of the process once the question is over (audit
-/// GU-02). Forgetting a question that holds nothing is a no-op.
+/// Called when the question is answered here, and by [`reconcile`] once it
+/// is no longer pending, so a draft - a credential, for a secret question -
+/// does not stay in memory once the question is over (audit GU-02).
+/// Forgetting a question that holds nothing is a no-op.
 ///
 /// # Arguments
 ///
@@ -553,7 +589,18 @@ pub fn pending_ui(
         // editor's undo history must not outlive it in egui memory.
         forget(ui.ctx(), session, block.request_id);
     } else {
-        ui.ctx().data_mut(|d| d.insert_temp(key, state));
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(key, state);
+            // Listed so `reconcile` can drop it once the question is over,
+            // whether or not its card is drawn again.
+            let held = d.get_temp_mut_or_default::<Vec<(String, String)>>(held_id());
+            if !held
+                .iter()
+                .any(|(s, id)| s == session && id == block.request_id)
+            {
+                held.push((session.to_string(), block.request_id.to_string()));
+            }
+        });
     }
     ui.ctx().data_mut(|d| d.insert_temp(focus_id(), focus));
     choice.map(|choice| QuestionAction {
