@@ -1473,3 +1473,40 @@ fn test_autofix_panel_empty_state_offers_its_one_action() {
         "the action stages the command rather than running it"
     );
 }
+
+#[test]
+fn test_autofix_panel_row_swatch_speaks_in_the_m3_state_roles() {
+    // M6.1: the row's state swatch used the legacy semantic colours, so a
+    // theme's Material roles never reached it. It now names the same three
+    // roles the sessions sidebar paints the same Auto-fix states in: the
+    // primary role while the watcher polls, the tertiary role while Auto-fix
+    // waits on the reader, and `on_surface_variant` once nothing is watching.
+    use codemason_app_core::theme_tokens::ThemeCatalog;
+    use codemason_gui::palette::{Palette, rgb};
+    use codemason_gui::panels::autofix::row_colour;
+
+    let catalog = ThemeCatalog::builtin();
+    for name in catalog.names() {
+        let palette = Palette::from_tokens(&catalog.get(name).expect("listed theme"));
+        assert_eq!(
+            row_colour(true, false, false, &palette),
+            rgb(palette.m3.primary),
+            "{name}: a watched request is drawn in the primary role"
+        );
+        assert_eq!(
+            row_colour(true, true, false, &palette),
+            rgb(palette.m3.tertiary),
+            "{name}: a paused request is drawn in the tertiary role"
+        );
+        assert_eq!(
+            row_colour(false, false, false, &palette),
+            rgb(palette.m3.on_surface_variant),
+            "{name}: an unwatched request is drawn in the muted role"
+        );
+        assert_eq!(
+            row_colour(true, false, true, &palette),
+            rgb(palette.m3.on_surface_variant),
+            "{name}: a request whose session is archived is drawn muted"
+        );
+    }
+}

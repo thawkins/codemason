@@ -306,8 +306,11 @@ fn history_request(
 }
 
 #[tokio::test]
-async fn test_sessions_sidebar_pr_badge_is_purple_once_the_newest_request_merged() {
-    use codemason_gui::panels::sessions::{PrState, pr_badge, pr_colour};
+async fn test_sessions_sidebar_pr_badge_shares_its_merged_role_with_the_card_badge() {
+    use codemason_app_core::theme_tokens::ThemeCatalog;
+    use codemason_gui::material::badge::badge_colours;
+    use codemason_gui::palette::Palette;
+    use codemason_gui::panels::sessions::{PrState, pr_badge, pr_colour, state_tone};
 
     let (mut app, a, _b) = app_with_sidebar().await;
     app.sidebar.request_totals.insert(a.clone(), 1);
@@ -321,8 +324,8 @@ async fn test_sessions_sidebar_pr_badge_is_purple_once_the_newest_request_merged
         "an open bound request is not merged"
     );
 
-    // The request merges: the badge turns purple even though Auto-fix is
-    // still on and the binding is still there.
+    // The request merges: the badge takes the merged role even though Auto-fix
+    // is still on and the binding is still there.
     app.sidebar
         .request_history
         .insert(a.clone(), vec![history_request(&a, 7, "merged")]);
@@ -330,17 +333,30 @@ async fn test_sessions_sidebar_pr_badge_is_purple_once_the_newest_request_merged
     assert_eq!(badge.state, PrState::Merged);
     assert_eq!(badge.count, 1, "the count is unchanged by the merge");
 
-    let palette = support_material::palette();
-    assert_eq!(
-        pr_colour(badge.state, &palette),
-        palette.color(codemason_app_core::styled::ThemeColor::Categorical(4)),
-        "a merged badge is the theme's purple"
-    );
-    assert_ne!(
-        pr_colour(PrState::Merged, &palette),
-        pr_colour(PrState::Active, &palette),
-        "merged does not read as a live bound request"
-    );
+    // The row's icon and the badge the request's card fills with are one
+    // Material role, in every built-in theme: a merged request reads as one
+    // colour wherever the window shows it, and the colour is the theme's
+    // `tertiary` role rather than a categorical literal (M6.1).
+    let catalog = ThemeCatalog::builtin();
+    for name in catalog.names() {
+        let palette = Palette::from_tokens(&catalog.get(name).expect("listed theme"));
+        let icon = pr_colour(badge.state, &palette);
+        let (card_badge, _) = badge_colours(&palette, state_tone("merged"));
+        assert_eq!(
+            icon, card_badge,
+            "{name}: the merged icon and the card's merged badge are one role"
+        );
+        assert_eq!(
+            icon,
+            codemason_gui::palette::rgb(palette.m3.tertiary),
+            "{name}: a merged badge is the theme's tertiary role"
+        );
+        assert_ne!(
+            icon,
+            pr_colour(PrState::Active, &palette),
+            "{name}: merged does not read as a live bound request"
+        );
+    }
 }
 
 #[tokio::test]

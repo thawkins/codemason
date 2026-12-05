@@ -392,7 +392,12 @@ fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand>
     let mut command = None;
     if let Some(line) = app.autofix_status_line() {
         let width = autofix_slot_width(ui);
-        slotted_item(ui, line, width, palette.muted);
+        slotted_item(
+            ui,
+            line,
+            width,
+            crate::palette::rgb(palette.m3.on_surface_variant),
+        );
     }
     if let Some(deadline) = app
         .research_progress

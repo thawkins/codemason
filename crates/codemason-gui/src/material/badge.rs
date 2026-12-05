@@ -4,7 +4,9 @@
 //! [`badge`] draws one: [`HEIGHT`] points high with 8 point corners, the
 //! label in the small label size, filled with the tone's `<tone>_container`
 //! role and the text in `on_<tone>_container`. The palette's M3 roles have
-//! no success container, so [`BadgeTone::Success`] uses the tertiary one.
+//! no success container, so [`BadgeTone::Success`] uses the tertiary one, and
+//! [`BadgeTone::TertiarySolid`] fills with the `tertiary` role itself, for a
+//! state whose colour is shared with a stroke elsewhere in the window.
 //!
 //! [`paint_badge`] draws the same pill into a rectangle of the caller's
 //! choosing without adding a widget, for a row whose own accessible name
@@ -39,6 +41,15 @@ pub enum BadgeTone {
     Secondary,
     /// The tertiary accent.
     Tertiary,
+    /// The tertiary hue as a solid fill: the `tertiary` role itself, with
+    /// `on_tertiary` content.
+    ///
+    /// Every other tone fills with a *container* role, which is what a state
+    /// read on its own wants. This one exists for a state whose colour has to
+    /// match a stroke drawn elsewhere in the window: a merged pull or merge
+    /// request, whose sidebar icon is stroked in the same `tertiary` role, so
+    /// the icon and this badge name one role rather than two shades of it.
+    TertiarySolid,
     /// A problem.
     Error,
     /// No emphasis.
@@ -62,6 +73,7 @@ pub fn badge_colours(palette: &Palette, tone: BadgeTone) -> (Color32, Color32) {
         BadgeTone::Success | BadgeTone::Tertiary => {
             (m3.tertiary_container, m3.on_tertiary_container)
         }
+        BadgeTone::TertiarySolid => (m3.tertiary, m3.on_tertiary),
         BadgeTone::Primary => (m3.primary_container, m3.on_primary_container),
         BadgeTone::Secondary => (m3.secondary_container, m3.on_secondary_container),
         BadgeTone::Error => (m3.error_container, m3.on_error_container),

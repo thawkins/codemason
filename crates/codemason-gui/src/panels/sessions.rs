@@ -111,7 +111,6 @@ use codemason_app_core::sessions_sidebar_state::{
     leader_label, open_row_menu, refresh_if_dirty, relative_age, selectable, shell_label,
     toggle_leader,
 };
-use codemason_app_core::styled::ThemeColor;
 use codemason_config::ExecutionBackendKind;
 use codemason_storage::{DiffStats, RequestProblem, SessionRequest};
 use egui::{
@@ -579,17 +578,22 @@ fn backend_id() -> IdSalt {
     IdSalt::new("sessions_backend")
 }
 
-/// The colour a merged request is drawn in: the theme's fifth categorical
-/// colour (its magenta), as the forges show a merged pull/merge request. The
-/// request list and the row badge both use it, so "merged" reads the same
-/// everywhere.
+/// The colour a merged request is drawn in: the fill of the badge a merged
+/// request carries ([`state_tone`]), so the row's icon and the card's badge
+/// are one Material role rather than two shades of one.
+///
+/// It is read from the badge rather than named again here: a second spelling
+/// of the role is exactly how the icon and the badge drifted apart before.
+/// The request list and the row badge both draw in it, so "merged" reads the
+/// same everywhere.
 fn merged_colour(palette: &Palette) -> Color32 {
-    palette.color(ThemeColor::Categorical(4))
+    badge_colours(palette, state_tone(MERGED_STATE)).0
 }
 
 /// The colour of a pull-request badge: muted with no request, accent for
-/// past ones, success while one is bound, warning while Auto-fix waits,
-/// purple once the newest request is merged, error when it cannot land, and the
+/// past ones, success while one is bound, warning while Auto-fix waits, the
+/// tertiary role once the newest request is merged ([`merged_colour`], the same
+/// role the card's merged badge fills with), error when it cannot land, and the
 /// informational colour when the state could not be read - unknown is neither a
 /// failure nor a clean bill (E-15).
 ///
@@ -1482,10 +1486,19 @@ fn session_atoms(
     atoms
 }
 
+/// The forge's state word for a request it has merged.
+pub const MERGED_STATE: &str = "merged";
+
 /// A request's state as the colour family of its badge and leading container:
 /// `Open` in the primary one, `Merged` in the tertiary one the forges show
 /// merges in, `Closed` in the error one, and any other state in the neutral
 /// one.
+///
+/// A merged request's tone is [`BadgeTone::TertiarySolid`] rather than
+/// [`BadgeTone::Tertiary`], because its colour is the one the session row's
+/// icon is stroked in ([`merged_colour`] reads it from here): the icon and the
+/// card's badge must be the same Material role, and a container role is a
+/// shade of the role, not the role.
 ///
 /// # Arguments
 ///
@@ -1494,10 +1507,11 @@ fn session_atoms(
 /// # Returns
 ///
 /// The badge's tone.
-fn state_tone(state: &str) -> BadgeTone {
+#[must_use]
+pub fn state_tone(state: &str) -> BadgeTone {
     match state {
         "open" => BadgeTone::Primary,
-        "merged" => BadgeTone::Tertiary,
+        MERGED_STATE => BadgeTone::TertiarySolid,
         "closed" => BadgeTone::Error,
         _ => BadgeTone::Neutral,
     }

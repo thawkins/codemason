@@ -124,8 +124,15 @@ pub fn tab_title(app: &mut App) -> String {
     format!("{AUTOFIX_LABEL} ({})", app.sidebar.watched_requests.len())
 }
 
-/// The swatch colour of a row: success while the watcher polls it, warning
-/// while Auto-fix waits on the user, muted once it is not watched.
+/// The colour of the Auto-fix state a row reports: the `primary` role while
+/// the watcher polls the request, the `tertiary` role while Auto-fix waits on
+/// the user, and `on_surface_variant` once it is not watched at all.
+///
+/// The roles are the ones the request rows of the sessions sidebar paint the
+/// same state in (`sessions::autofix_colour`), so "Auto-fix is on" and
+/// "Auto-fix is waiting on you" read in one colour wherever they are drawn.
+/// A container role would be a shade of the state rather than the state, and
+/// the swatch has to be legible on the card's own surface.
 ///
 /// # Arguments
 ///
@@ -139,14 +146,12 @@ pub fn tab_title(app: &mut App) -> String {
 /// The row's leading swatch colour.
 #[must_use]
 pub fn row_colour(watched: bool, paused: bool, archived: bool, palette: &Palette) -> Color32 {
-    if archived {
-        palette.muted
+    if archived || !watched && !paused {
+        rgb(palette.m3.on_surface_variant)
     } else if paused {
-        palette.warning
-    } else if watched {
-        palette.success
+        rgb(palette.m3.tertiary)
     } else {
-        palette.muted
+        rgb(palette.m3.primary)
     }
 }
 
@@ -270,12 +275,13 @@ fn last_poll(watcher: &AutofixWatcherView) -> String {
 fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let view = &app.autofix_panel;
     let watcher = &view.watcher;
-    // Success while the watcher runs, warning while it ran and stopped,
-    // muted when it never started.
+    // `primary` while the watcher runs, `tertiary` while it ran and stopped,
+    // `on_surface_variant` when it never started: the same three roles the
+    // pane's rows report the same states in, so a colour means one thing here.
     let colour = match (&watcher.started_at, watcher.running) {
-        (None, _) => palette.muted,
-        (Some(_), true) => palette.success,
-        (Some(_), false) => palette.warning,
+        (None, _) => rgb(palette.m3.on_surface_variant),
+        (Some(_), true) => rgb(palette.m3.primary),
+        (Some(_), false) => rgb(palette.m3.tertiary),
     };
     // A watcher that never ran has no cadence, so the strip is its state
     // alone rather than a state with a dangling separator.
@@ -336,7 +342,7 @@ fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
             "Requests",
             &counts,
             if view.paused_count > 0 {
-                palette.warning
+                rgb(palette.m3.tertiary)
             } else {
                 rgb(palette.m3.on_surface)
             },
@@ -615,9 +621,13 @@ fn location(request: &AutofixRow) -> String {
     format!("{} - {}", request.repo, request.branch)
 }
 
-/// The card's Auto-fix mode as a badge tone: success while the watcher runs,
-/// the primary container while it waits on the reader, and the neutral role
-/// once it is off.
+/// The card's Auto-fix mode as a badge tone: the primary container while the
+/// watcher polls it, the tertiary container while it waits on the reader, and
+/// the neutral role once it is off.
+///
+/// Each tone is the container of the content role its row's swatch is drawn in
+/// ([`row_colour`]), so the dot and the badge of one card report one state in
+/// one colour family.
 ///
 /// # Arguments
 ///
@@ -628,8 +638,8 @@ fn location(request: &AutofixRow) -> String {
 /// The badge's colour family.
 fn mode_tone(mode: AutofixMode) -> BadgeTone {
     match mode {
-        AutofixMode::On => BadgeTone::Success,
-        AutofixMode::Paused => BadgeTone::Primary,
+        AutofixMode::On => BadgeTone::Primary,
+        AutofixMode::Paused => BadgeTone::Tertiary,
         AutofixMode::Off => BadgeTone::Neutral,
     }
 }
