@@ -3060,7 +3060,9 @@ request's state and head commit and:
   The token's user is read once per poll for each forge host, not once per
   request, because every request on a host is polled with that host's token.
 
-A rate limit also stops the poll asking that host: the host's remaining
+A rate limit, on the request or on a job-log read, also stops the poll asking
+that host (the wake-up still goes out, without the log, and no auto-merge is
+attempted there): the host's remaining
 requests are skipped until the next poll and listed in the heartbeat's
 problems as `skipped, <host> is rate limited` (the binding that hit the limit
 backs off as below).

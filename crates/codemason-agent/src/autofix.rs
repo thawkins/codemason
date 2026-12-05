@@ -452,6 +452,22 @@ pub async fn fetch_job_log(
     remote: &ProjectRemote,
     log: &JobLog,
 ) -> Option<String> {
+    // INTENTIONAL: a rate-limited read is logged inside; a caller without a poll scope has no use for it.
+    job_log(source, remote, log).await.ok().flatten()
+}
+
+/// [`fetch_job_log`], telling a rate limit apart from a log that is simply
+/// unavailable, so the watcher's poll can stop asking that host (AF-06).
+///
+/// # Errors
+///
+/// Returns [`FetchError::RateLimited`] when the forge refused the read for
+/// rate limiting; any other failure is `Ok(None)`.
+async fn job_log(
+    source: &RequestSource,
+    remote: &ProjectRemote,
+    log: &JobLog,
+) -> Result<Option<String>, FetchError> {
     let fetched = match (source, log) {
         (RequestSource::GitHub(client), JobLog::GitHubJob(id)) => client
             .get_bytes_tail(
@@ -471,7 +487,7 @@ pub async fn fetch_job_log(
                 )
                 .await
         }
-        _ => return None,
+        _ => return Ok(None),
     };
     match fetched {
         Ok(text) => {
@@ -479,11 +495,14 @@ pub async fn fetch_job_log(
             // CI logs are where secrets get echoed (`set -x`, a failed
             // `curl -H "Authorization: ..."`); this text goes to the model
             // and the session store.
-            (!tail.trim().is_empty()).then(|| codemason_types::sanitize::redact_secrets(&tail))
+            Ok((!tail.trim().is_empty()).then(|| codemason_types::sanitize::redact_secrets(&tail)))
         }
         Err(e) => {
             tracing::debug!(error = %e, ?log, "autofix: job log unavailable");
-            None
+            match FetchError::from_api(&e) {
+                limited @ FetchError::RateLimited { .. } => Err(limited),
+                _ => Ok(None),
+            }
         }
     }
 }
@@ -2160,7 +2179,9 @@ impl AutofixWatcher {
         let mut events = Vec::new();
         for (trigger, items) in &snap.items {
             let woken = self
-                .wake_for(binding, &source, &remote, &request, &snap, *trigger, items)
+                .wake_for(
+                    binding, &source, &remote, &request, &snap, *trigger, items, scope,
+                )
                 .await;
             match woken {
                 Ok(Some(event)) => {
@@ -2189,7 +2210,9 @@ impl AutofixWatcher {
             // Auto-merge acts on the same verdict but keeps its own claim, so
             // turning it on after the notice was published still merges this
             // commit on the next poll.
-            if quiet {
+            // A host that refused a call this poll is not asked to merge: the
+            // next poll tries again (AF-06).
+            if quiet && !scope.rate_limited.contains(&host) {
                 if let Some(event) = self
                     .auto_merge(binding, &source, &remote, &request, &snap)
                     .await
@@ -2456,6 +2479,7 @@ impl AutofixWatcher {
         snap: &Snapshot,
         kind: TriggerKind,
         items: &[TriggerItem],
+        scope: &mut PollScope,
     ) -> anyhow::Result<Option<Event>> {
         let session_id = binding.session_id.as_str();
         let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
@@ -2539,9 +2563,20 @@ impl AutofixWatcher {
         );
         let mut details = Vec::new();
         for item in items.iter().filter(|i| fresh.contains(&i.id)) {
+            // A rate-limited host is not asked for more logs this poll; the
+            // wake-up still goes out, without the log tail (AF-06).
+            let host = (remote.kind, remote.host.clone());
             let log = match &item.log {
-                Some(log) => fetch_job_log(source, remote, log).await,
-                None => None,
+                Some(log) if !scope.rate_limited.contains(&host) => {
+                    match job_log(source, remote, log).await {
+                        Ok(log) => log,
+                        Err(_) => {
+                            scope.rate_limited.insert(host);
+                            None
+                        }
+                    }
+                }
+                Some(_) | None => None,
             };
             details.push(match log {
                 Some(log) => format!("{}, log tail:\n```\n{log}\n```", item.text),
