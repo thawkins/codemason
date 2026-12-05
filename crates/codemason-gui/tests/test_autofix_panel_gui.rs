@@ -10,9 +10,10 @@ use codemason_app_core::app::App;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::{
-    AUTOFIX_LABEL, AUTOMERGE_FACT, CARD_HEIGHT, CHECK_NOW, EMPTY_TEXT, REMOVE,
+    AUTOFIX_LABEL, AUTOMERGE_FACT, CARD_HEIGHT, CHECK_NOW, EMPTY_TEXT, NO_WAKEUPS, REMOVE,
+    WAKEUPS_LABEL,
 };
-use codemason_storage::{SessionRequest, Storage};
+use codemason_storage::{DedupScope, SessionRequest, Storage};
 use craft_keymap::Platform;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -832,5 +833,72 @@ fn test_autofix_panel_card_menu_stays_with_its_request_when_cards_reorder() {
     assert!(
         app.storage.session_request("s-a2").expect("read").is_some(),
         "the request that moved into the slot is untouched"
+    );
+}
+
+/// A window whose Auto-fix pane lists one request `wakeup`ed once: the
+/// watcher's own record, with the summary it stores.
+fn rig_with_a_wakeup() -> Rig {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let alpha = checkout("alpha-wakeup");
+    let request = request("s-w", "acme/app", 4);
+    bind_all(&app.storage, &[("s-w".to_string(), alpha, request.clone())]);
+    let storage = app.storage.clone();
+    storage
+        .record_autofix_wakeup(
+            &request,
+            "0123456789abcdef",
+            "ci",
+            &["check:1".to_string()],
+            "PR #4 auto-fix: CI failed (attempt 1/3)",
+            DedupScope::HeadCommit,
+        )
+        .expect("record a wake-up");
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    rig
+}
+
+#[test]
+fn test_autofix_panel_lists_the_wakeups_under_their_card() {
+    // Each card is followed by the request's wake-ups with the reason each one
+    // fired, so the pane says why Auto-fix woke the session and not only how
+    // many times it did.
+    let rig = rig_with_a_wakeup();
+    let card = rig.harness.get_by_label_contains("PR #4 - Fix 4").rect();
+    let caption = rig.harness.get_by_label(WAKEUPS_LABEL).rect();
+    assert!(
+        caption.top() > card.bottom(),
+        "the wake-up list is under the card it belongs to"
+    );
+    let wakeup = rig
+        .harness
+        .get_by_label_contains("auto-fix: CI failed (attempt 1/3)");
+    assert_eq!(
+        wakeup.accesskit_node().role(),
+        Role::ListItem,
+        "a wake-up is a row of its own, not part of the card's link"
+    );
+    assert!(
+        wakeup.rect().top() > caption.top(),
+        "the wake-up is listed under the heading"
+    );
+}
+
+#[test]
+fn test_autofix_panel_says_when_a_request_has_no_wakeup_yet() {
+    // The standard window's three requests have never been woken, and each card
+    // says so rather than leaving its wake-up list looking truncated.
+    let rig = rig();
+    assert_eq!(
+        rig.harness.get_all_by_label(NO_WAKEUPS).count(),
+        3,
+        "one per request"
     );
 }

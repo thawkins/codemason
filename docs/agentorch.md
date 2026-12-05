@@ -555,7 +555,7 @@ test in the crate's `tests/` directory (or a bench) behind them.
 | PERF-075 | M6 | Data layer | `codemason-codeindex/src/search.rs` | shipped |
 | PERF-076 | M6 | Data layer | `codemason-agent/src/mcp/mod.rs` | shipped |
 | PERF-077 | M6 | Data layer | `codemason-research/src/web_gatherer.rs` | shipped |
-| PERF-078 | M7 | Guardrails | `scripts/check-perf-regression.sh` (not created) | open |
+| PERF-078 | M7 | Guardrails | none (dropped: bench noise 94% median against a 10% threshold) | dropped |
 | PERF-079 | M7 | Guardrails | `crates/*/benches/` | shipped |
 | PERF-080 | M7 | Guardrails | hasher policy (Appendix C sites) | shipped |
 | PERF-081 | M7 | Guardrails | `docs/agentorch.md` (this table) | shipped |
@@ -577,4 +577,9 @@ Notes:
   `scripts/check-perf-regression.sh` was never added, and the criterion benches
   are CI-only — `.github/workflows/ci_benchmarks.yml` (manual dispatch) runs
   `cargo bench --workspace`, but no CI job gates on a regression and no local
-  script or `pre-flight.sh` step does either.
+  script or `pre-flight.sh` step does either. A local same-machine gate was built
+  and then dropped on measurement, which is why none exists: two back-to-back
+  runs of the same binary differed by 94% median (199% worst case) under sibling
+  build load, and normalising against a fixed-work reference bench still left the
+  reference spread 39%, so a threshold on one machine's numbers reports machine
+  load rather than code changes.

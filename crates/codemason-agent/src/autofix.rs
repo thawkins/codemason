@@ -92,7 +92,11 @@ const PER_PAGE: usize = 100;
 const MAX_PAGES: u32 = 10;
 /// Stored spelling of the informational "nothing is outstanding" notice. It is
 /// not a [`TriggerKind`]: it carries no prompt and wakes nothing.
-pub const READY_KIND: &str = "ready";
+///
+/// The spelling itself lives in the table's owner
+/// ([`codemason_storage::NOTICE_KIND`]), so a reader of `autofix_events` cannot
+/// disagree with the writer about it.
+pub const READY_KIND: &str = codemason_storage::NOTICE_KIND;
 
 /// What woke a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

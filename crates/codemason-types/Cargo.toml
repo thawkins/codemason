@@ -25,7 +25,7 @@ ctor = { workspace = true }
 tokio = { workspace = true }
 serial_test = "4"
 tempfile = "3.14"
-libc = "0.2"
+libc = { workspace = true }
 
 [lints]
 workspace = true

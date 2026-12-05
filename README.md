@@ -242,10 +242,13 @@ per-project state lives in `.codemason/`. Start with
    request's label and its Auto-fix mode as a badge at the card's right edge, then
    the title, the repository and branch, and last wake-up and attempt counts on
    their own lines, so a long title is cut at the card's edge instead of at a mode
-   column; a click opens the request in the browser, and a right-click anywhere
-   on the card offers **Remove**, which stops Auto-fix watching it behind a
-   confirmation (the same unbinding `/autofix unbind` does; the request itself is
-   left open) - plus the watcher's own
+   column, and under the card the request's wake-ups with the reason each one
+   fired (`5m - auto-fix: CI failed (attempt 1/3)`, newest first, the five most
+   recent and a line saying earlier ones are not listed, or `No wake-ups yet`
+   when it has never been woken); a click opens the request in the browser, and
+   a right-click anywhere on the card offers **Remove**, which stops Auto-fix
+   watching it behind a confirmation (the same unbinding `/autofix unbind` does;
+   the request itself is left open) - plus the watcher's own
   state, any poll problems, and under the last-poll strip a **Check now**
   button that scans every request the watcher would poll at once instead of
   waiting for its next scheduled poll), agents and teams. Each left-column tab

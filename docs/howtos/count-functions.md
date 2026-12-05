@@ -1,23 +1,28 @@
-# Counting function definitions with `scripts/count_functions.py`
+# Counting function definitions with `scripts/count_definitions.py`
 
 Counts **named function definitions** in a crate's source tree. Rust and Python
 are counted accurately; other languages fall back to an approximate regex mode.
+
+This is the multi-language counter. `tools/count_functions.py` is the newer
+Rust-only counter whose numbers the checked-in `function-counts.*` reports are
+generated from; the two agree on production totals and differ only in the cases
+[tools/README.md](../../tools/README.md#cross-check) lists.
 
 ## Run it
 
 ```bash
 # one crate's source (the workspace default language is Rust)
-scripts/count_functions.py crates/codemason-config/src
+scripts/count_definitions.py crates/codemason-config/src
 
 # the headline number only, tests excluded
-scripts/count_functions.py crates/codemason-config/src --tests exclude
+scripts/count_definitions.py crates/codemason-config/src --tests exclude
 
 # machine-readable, for a report
-scripts/count_functions.py crates/codemason-app-core/src --json
+scripts/count_definitions.py crates/codemason-app-core/src --json
 
 # per-file counts and every counted name
-scripts/count_functions.py crates/codemason-app-core/src --list
-scripts/count_functions.py crates/codemason-config/src/config.rs --names
+scripts/count_definitions.py crates/codemason-app-core/src --list
+scripts/count_definitions.py crates/codemason-config/src/config.rs --names
 ```
 
 A bare `path` may be a directory or a single file. The script is executable and
@@ -128,8 +133,8 @@ The counting rules are pinned by an **embedded fixture** inside the script, so
 you can confirm the behaviour without a fixture file in the tree:
 
 ```bash
-scripts/count_functions.py --self-test
-# count_functions.py self-test: OK (rust + python fixtures)
+scripts/count_definitions.py --self-test
+# count_definitions.py self-test: OK (rust + python fixtures)
 ```
 
 It builds a Rust sample in memory that exercises every case above — line, block
@@ -149,11 +154,13 @@ and the extension filter end to end without touching the repository.
 
 ## Cross-check against grep
 
-For a Rust tree, the script's production count should equal a plain grep over
+For a Rust tree, the counter's production count should equal a plain grep over
 the same files minus anything grep mistakes for a definition. On
-`crates/codemason-config/src` the script reports 349 production functions and a
+`crates/codemason-config/src` the counter reports 379 production functions. A
 naive `rg '^\s*(pub\s+)?(async\s+|const\s+|unsafe\s+)*fn\s+[A-Za-z_]'` reports
-350; the difference is the `fn fmt` inside `macro_rules! redacted_debug_impl`,
-which the script excludes by category. That equivalence — and the one-line
-explanation of any gap — is the right sanity check before quoting a headline
-number.
+372: it misses the eight `pub(crate) fn` items, so the visibility group has to
+be `(pub(\([a-z]+\))?\s+)?` to be comparable. With that fix the grep reports
+380, and the one extra is the `fn fmt` inside `macro_rules! redacted_debug_impl`,
+which the script excludes by category (`macro_rules! body: 1 (excluded)` in its
+report). That equivalence — and the one-line explanation of any gap — is the
+right sanity check before quoting a headline number.

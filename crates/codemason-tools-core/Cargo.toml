@@ -44,7 +44,7 @@ rayon = { workspace = true }
 same-file = "1.0"
 
 # Shell utilities
-which = "8.0"
+which = { workspace = true }
 
 # Utilities
 chrono = { workspace = true }

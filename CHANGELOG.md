@@ -28,8 +28,42 @@
   dispatched but not yet started, and a send parked behind a compaction all
   persist into the transcript when they complete. The item is drawn as
   destructive alongside `Delete`, and it sits in the same group.
+- Added: each **Auto-fix panel card lists the request's wake-ups** and why each
+  one fired (`5m - auto-fix: CI failed (attempt 1/3)`, newest first), the five
+  most recent plus a line saying earlier ones are not listed, or `No wake-ups
+  yet` when it has never been woken - so "why was this session woken, and
+  when?" is answerable from the pane. The watcher's summary was never stored
+  with the event, so `autofix_events` gains a `reason` column (SCHEMA_VERSION
+  17) that `Storage::record_autofix_wakeup` and the ready-notice write fill;
+  a row from an older database has an empty reason, which the card renders as
+  what its kind means rather than as a blank line. The history is read by
+  *request* rather than by session id, with the binding compared in the same
+  statement, because the panel reads the bindings first: a rebind between the
+  two queries would otherwise list the replacement request's wake-ups under the
+  card drawn for the one the session left (deleting the old events at rebind
+  does not close that window on its own). `AutofixPanelView::text_lines` carries
+  the caption and the `No wake-ups yet` row the pane draws, so the offset that
+  Ctrl+PageUp/Ctrl+PageDown is bounded by counts every drawn row and a long
+  list of unwoken requests can still be scrolled to its last card.
 
 ### Changed
+
+- Changed: dependency versions that were written out in a single crate's
+  manifest are declared once in the workspace table - `flate2`, `tar`, `resvg`,
+  `which` and a new tree-sitter section - and every member adopts them
+  (deep-refactor audit 2026-12-05, IN-07). The grammars showed why one table
+  matters: `codemason-codeindex` enables 15 and `codemason-app-core` 12, so the
+  sets are not duplicates but the versions must not drift apart. `resvg` stays
+  at `0.45.1` with `default-features = false` because that is the version
+  `egui_extras` uses; a newer one would pull a second `tiny-skia`, and the
+  members turn on the features they need (`text`, `system-fonts`,
+  `raster-images`).
+- Changed: the two function counters have distinct names, so neither reads as a
+  replacement for the other. `tools/count_functions.py` stays the canonical
+  `NAME=PATH` counter and `scripts/count_definitions.py` (formerly
+  `scripts/count_functions.py`) the multi-language cross-check with
+  `--list`/`--names`; `tools/README.md` says which is which
+  (deep-refactor audit 2026-12-05, IN-06).
 
 - Changed: tests create their scratch directories and files under the
   workspace's git-ignored `target/temp/` instead of the system temp directory
@@ -99,7 +133,11 @@
   (`codemason-bench`, `/bench`) is unchanged. `README.md`,
   `docs/howtos/slashcommands/bench.md`, `docs/PERFPLAN.md` and
   `docs/agentorch.md` now state that benches run in CI only instead of telling
-  anyone to run them locally; PERF-078 (a CI perf gate) remains open.
+  anyone to run them locally; PERF-078 (a CI perf gate) remains open. The guard
+  was not repairable into a useful local gate either: two back-to-back runs of
+  the same binary moved a tracked bench 94% median (199% worst case) under
+  sibling build load, so a same-machine threshold would have reported other
+  people's compiles as regressions.
 
 ### Fixed
 
@@ -174,6 +212,9 @@
   one formatter, a one-second deadline per command with the process killed past
   it, and the `NO_GIT_CONTEXT` switch honoured. The asynchronous collector now
   kills a git process that times out instead of leaving it running (AG3-04).
+- Fixed: the runtime crash marker (`scripts/log/panics/last-crash.json`) is no
+  longer committed; `/scripts/log/` is git-ignored, so a local crash dump cannot
+  be mistaken for a repository fixture or shipped in a commit (IN-03).
 - Fixed: an edit whose `old_string` is indented with a non-ASCII space (an
   NBSP pasted from a web page) no longer panics the match cascade.
   `indent_shift` cut both indentation prefixes at a byte count taken from the

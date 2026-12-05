@@ -272,6 +272,9 @@ regex = "1"
 readability-rs = "0.5"
 base64 = "0.23"
 rand = "0.10"
+# Plugin, surface and connector bundle unpacking (audit IN-07).
+flate2 = "1"
+tar = "0.4"
 
 # ── ripgrep library crates ───────────────────────────────────────────────
 grep-regex = "0.1"
@@ -282,6 +285,10 @@ ignore = "0.4"
 arboard = "3"
 # default-features = false: only PNG codec — avoids pulling in gif, jpeg, tiff, etc.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# SVG attachments are rasterised to PNG before they are sent. 0.45.1 matches
+# egui_extras' resvg (newer versions would duplicate tiny-skia); members add the
+# `text`, `system-fonts` and `raster-images` features where they need them.
+resvg = { version = "0.45.1", default-features = false }
 
 # ── Hardware / IPMI ──────────────────────────────────────────────────────
 rmcp = { version = "3.9", features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
@@ -291,6 +298,8 @@ rmcp = { version = "3.9", features = ["client", "transport-child-process", "tran
 # pure Rust with no shell-out. Pinned to the `system` feature only (not
 # disk/network/user/component) to keep compile cost low (NFR-002).
 sysinfo = { version = "0.38", default-features = false, features = ["system"] }
+# Locating external executables for the bash tool and the `open` helper.
+which = "8.0"
 
 # ── Document format support ─────────────────────────────────────────────
 # calamine: used by codemason-bench to read back generated .xlsx workbooks.
@@ -332,6 +341,29 @@ codemason-research = { path = "crates/codemason-research" }
 codemason-types = { path = "crates/codemason-types" }
 codemason-tools-core = { path = "crates/codemason-tools-core" }
 codemason-tools-extended = { path = "crates/codemason-tools-extended" }
+
+# ── Syntax parsing / highlighting (tree-sitter) ─────────────────────────
+# One core and one grammar per language, shared so `codemason-codeindex`
+# (symbol extraction) and `codemason-app-core` (syntax highlighting) cannot
+# drift onto different builds of the same grammar (audit IN-07).
+tree-sitter = "0.27"
+tree-sitter-highlight = "0.27"
+tree-sitter-bash = "0.25"
+tree-sitter-c = "0.24"
+tree-sitter-cmake = "0.7"
+tree-sitter-cpp = "0.23"
+tree-sitter-go = "0.25"
+tree-sitter-groovy = "0.1"
+tree-sitter-hcl = "1"
+tree-sitter-java = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-json = "0.24"
+tree-sitter-kotlin-ng = "1"
+tree-sitter-openscad-ng = "0.7"
+tree-sitter-python = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-typescript = "0.23"
+tree-sitter-xml = "0.7"
 
 # ── Benchmarking ─────────────────────────────────────────────────────────
 criterion = { version = "0.8", features = ["html_reports"] }

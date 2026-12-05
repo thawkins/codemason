@@ -9,9 +9,10 @@ use codemason_agent::autofix::WatcherHeartbeat;
 use codemason_agent::project::RemoteKind;
 use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{
-    AutofixMode, AutofixWatcherView, NO_PROJECT_LABEL, autofix_view, is_watched, request_label,
+    AutofixMode, AutofixWatcherView, MORE_WAKEUPS, NO_PROJECT_LABEL, NO_WAKEUPS, WAKEUP_LIMIT,
+    WAKEUPS_LABEL, autofix_view, is_watched, request_label,
 };
-use codemason_storage::{AutofixBinding, AutofixState, SessionRequest};
+use codemason_storage::{AutofixBinding, AutofixState, AutofixWakeup, SessionRequest};
 
 #[path = "support/mod.rs"]
 mod support;
@@ -93,6 +94,12 @@ fn now() -> chrono::DateTime<Utc> {
         .expect("a valid instant")
 }
 
+/// No wake-up recorded, the reader [`autofix_view`] asks for: a test that is
+/// not about the wake-up list passes this.
+fn no_wakeups(_: &AutofixBinding) -> Vec<AutofixWakeup> {
+    Vec::new()
+}
+
 #[test]
 fn test_autofix_panel_lists_only_engaged_requests() {
     // An `off` binding is not watched at all, so it is left out; a paused one
@@ -106,6 +113,7 @@ fn test_autofix_panel_lists_only_engaged_requests() {
         None,
         now(),
         |_, _| 0,
+        no_wakeups,
     );
     assert_eq!(view.rows.len(), 2);
     assert_eq!(view.rows[0].label, "PR #1", "watching first");
@@ -122,6 +130,7 @@ fn test_autofix_panel_row_reports_its_engagement() {
         None,
         now(),
         |_, _| 0,
+        no_wakeups,
     );
     let row = &view.rows[0];
     assert_eq!(row.mode, AutofixMode::Paused);
@@ -152,6 +161,7 @@ fn test_autofix_panel_sections_the_rows_by_project() {
         None,
         now(),
         |_, _| 0,
+        no_wakeups,
     );
     let sections = view.sections();
     assert_eq!(sections.len(), 2, "one section per project");
@@ -169,11 +179,15 @@ fn test_autofix_panel_sections_the_rows_by_project() {
         .map(|row| row.label.as_str())
         .collect();
     assert_eq!(second, ["PR #2", "PR #3"], "watching first, then paused");
-    // The plain text carries each heading above its own rows.
-    let lines = view.text_lines();
+    // The plain text carries each heading above its own rows, and each row's
+    // wake-up section under it - the caption and the "none yet" line, which the
+    // pane draws whether or not the request was ever woken.
+    let lines = view.text_lines(now());
     assert_eq!(lines[2], "codemason");
-    assert_eq!(lines[5], "zeta");
-    assert_eq!(lines[6], "PR #2 - Fix 2 [on open]");
+    assert_eq!(lines[5], WAKEUPS_LABEL);
+    assert_eq!(lines[6], NO_WAKEUPS);
+    assert_eq!(lines[7], "zeta");
+    assert_eq!(lines[8], "PR #2 - Fix 2 [on open]");
 }
 
 #[test]
@@ -185,7 +199,7 @@ fn test_autofix_panel_lists_a_projectless_session_under_no_project() {
         project_name: String::new(),
         ..binding(5, RemoteKind::GitHub)
     };
-    let view = autofix_view(vec![orphan], None, now(), |_, _| 0);
+    let view = autofix_view(vec![orphan], None, now(), |_, _| 0, no_wakeups);
     assert_eq!(view.rows[0].section(), NO_PROJECT_LABEL);
     let sections = view.sections();
     assert_eq!(sections.len(), 1);
@@ -203,7 +217,7 @@ fn test_autofix_panel_lists_a_projectless_session_under_no_project() {
         project_name: String::new(),
         ..binding(7, RemoteKind::GitHub)
     };
-    let view = autofix_view(vec![nameless, named], None, now(), |_, _| 0);
+    let view = autofix_view(vec![nameless, named], None, now(), |_, _| 0, no_wakeups);
     let projects: Vec<&str> = view.sections().iter().map(|s| s.project).collect();
     assert_eq!(projects, ["alpha", NO_PROJECT_LABEL]);
 }
@@ -222,7 +236,7 @@ fn test_autofix_panel_keeps_same_named_projects_apart() {
         project_name: "app".to_string(),
         ..binding(9, RemoteKind::GitHub)
     };
-    let view = autofix_view(vec![there, here], None, now(), |_, _| 0);
+    let view = autofix_view(vec![there, here], None, now(), |_, _| 0, no_wakeups);
     let sections = view.sections();
     assert_eq!(sections.len(), 2, "two projects, not one merged section");
     assert_eq!(sections[0].project, "app");
@@ -249,7 +263,7 @@ fn test_autofix_panel_keeps_a_project_named_no_project_apart() {
         project_name: String::new(),
         ..binding(11, RemoteKind::GitHub)
     };
-    let view = autofix_view(vec![orphan, real], None, now(), |_, _| 0);
+    let view = autofix_view(vec![orphan, real], None, now(), |_, _| 0, no_wakeups);
     let sections = view.sections();
     assert_eq!(sections.len(), 2, "the names collide, the keys do not");
     assert_eq!(sections[0].key, Some("project-literally-called-no-project"));
@@ -283,7 +297,13 @@ fn test_autofix_panel_groups_by_key_whatever_the_row_order() {
         project_name: "app".to_string(),
         ..binding(22, RemoteKind::GitHub)
     };
-    let mut view = autofix_view(vec![first, other, second], None, now(), |_, _| 0);
+    let mut view = autofix_view(
+        vec![first, other, second],
+        None,
+        now(),
+        |_, _| 0,
+        no_wakeups,
+    );
     // Built order is `20, 22, 21` (name, then id, then label); interleave the
     // two projects into `20, 21, 22` so no project's rows are contiguous.
     let mut rows = std::mem::take(&mut view.rows);
@@ -330,6 +350,7 @@ fn test_autofix_panel_orders_watching_then_paused_then_archived() {
         None,
         now(),
         |_, _| 0,
+        no_wakeups,
     );
     let labels: Vec<&str> = view.rows.iter().map(|row| row.label.as_str()).collect();
     // Watching first (by label), then the archived one Auto-fix is still
@@ -353,6 +374,7 @@ fn test_autofix_panel_counts_only_the_wake_ups_that_fired() {
         None,
         now(),
         |_, kind| if kind == "ci" { 2 } else { 0 },
+        no_wakeups,
     );
     assert_eq!(
         view.rows[0].attempts,
@@ -361,8 +383,111 @@ fn test_autofix_panel_counts_only_the_wake_ups_that_fired() {
     assert_eq!(view.rows[0].attempts_text(), "ci 2");
 }
 
+/// A wake-up recorded at `fired_at`, stored the way the watcher stores it:
+/// the summary starts with the request label.
+fn wakeup(label: &str, kind: &str, fired_at: &str, reason: &str) -> AutofixWakeup {
+    AutofixWakeup {
+        head_sha: "0123456789abcdef".to_string(),
+        kind: kind.to_string(),
+        fired_at: fired_at.to_string(),
+        reason: format!("{label} {reason}"),
+    }
+}
+
 #[test]
-fn test_autofix_panel_labels_a_gitlab_request_with_its_own_noun() {
+fn test_autofix_panel_lists_each_wakeup_with_its_reason() {
+    // The card lists its request's wake-ups, newest first, each with why it
+    // fired. The stored summary's request label is cut from its front: the
+    // card's status line already names the request.
+    let view = autofix_view(
+        vec![binding(1, RemoteKind::GitHub)],
+        None,
+        now(),
+        |_, _| 0,
+        |_| {
+            vec![
+                wakeup(
+                    "PR #1",
+                    "review",
+                    "2026-05-05T10:00:00Z",
+                    "auto-fix: new review comments (attempt 2/3)",
+                ),
+                wakeup(
+                    "PR #1",
+                    "ci",
+                    "2026-05-05T09:30:00Z",
+                    "auto-fix: CI failed (attempt 1/3)",
+                ),
+            ]
+        },
+    );
+    assert_eq!(
+        view.rows[0].wakeup_lines(now()),
+        [
+            "1m - auto-fix: new review comments (attempt 2/3)",
+            "31m - auto-fix: CI failed (attempt 1/3)",
+        ]
+    );
+    // `text_lines` carries them under the row, which is what bounds the pane's
+    // scroll offset.
+    let lines = view.text_lines(now());
+    assert!(
+        lines.iter().any(|line| line.contains("CI failed")),
+        "the plain text holds the wake-ups: {lines:?}"
+    );
+}
+
+#[test]
+fn test_autofix_panel_caps_the_wakeups_it_lists_and_says_so() {
+    // A long history cannot grow a card without bound, and the card says that
+    // earlier wake-ups are not listed rather than ending silently at the cap.
+    let view = autofix_view(
+        vec![binding(1, RemoteKind::GitHub)],
+        None,
+        now(),
+        |_, _| 0,
+        |_| {
+            (0..=WAKEUP_LIMIT)
+                .map(|n| {
+                    wakeup(
+                        "PR #1",
+                        "ci",
+                        "2026-05-05T10:00:00Z",
+                        &format!("auto-fix: CI failed (attempt {n})"),
+                    )
+                })
+                .collect()
+        },
+    );
+    let lines = view.rows[0].wakeup_lines(now());
+    assert_eq!(lines.len(), WAKEUP_LIMIT + 1, "the cap plus the last line");
+    assert_eq!(lines.last(), Some(&MORE_WAKEUPS.to_string()));
+    assert!(view.rows[0].more_wakeups);
+}
+
+#[test]
+fn test_autofix_panel_names_a_wakeup_recorded_without_a_reason() {
+    // A row written before the reason was stored carries none: the kind says
+    // what it was about, rather than leaving a bare age on the line.
+    let view = autofix_view(
+        vec![binding(1, RemoteKind::GitHub)],
+        None,
+        now(),
+        |_, _| 0,
+        |_| {
+            vec![AutofixWakeup {
+                head_sha: "0123456789abcdef".to_string(),
+                kind: "conflict".to_string(),
+                fired_at: "2026-05-05T10:00:00Z".to_string(),
+                reason: String::new(),
+            }]
+        },
+    );
+    assert_eq!(view.rows[0].wakeup_lines(now()), ["1m - merge conflict"]);
+}
+
+#[test]
+fn test_autofix_panel_lists_a_gitlab_request_with_its_own_noun() {
     let gitlab = request_label(&binding(5, RemoteKind::GitLab));
     assert_eq!(gitlab, "MR !5");
     let github = request_label(&binding(12, RemoteKind::GitHub));
@@ -374,7 +499,7 @@ fn test_autofix_panel_labels_a_gitlab_request_with_its_own_noun() {
 
 #[test]
 fn test_autofix_panel_reports_a_never_started_watcher() {
-    let view = autofix_view(Vec::new(), None, now(), |_, _| 0);
+    let view = autofix_view(Vec::new(), None, now(), |_, _| 0, no_wakeups);
     assert_eq!(view.watcher.state(), "never_started");
     assert_eq!(view.watcher.summary(), "Watcher never started");
     assert_eq!(view.counts(), "Nothing watched");
@@ -383,7 +508,7 @@ fn test_autofix_panel_reports_a_never_started_watcher() {
 #[test]
 fn test_autofix_panel_reports_a_live_watcher() {
     let beat = heartbeat(now());
-    let view = autofix_view(Vec::new(), Some(&beat), now(), |_, _| 0);
+    let view = autofix_view(Vec::new(), Some(&beat), now(), |_, _| 0, no_wakeups);
     assert!(view.watcher.running);
     assert_eq!(view.watcher.state(), "running");
     let summary = view.watcher.summary();
@@ -396,7 +521,7 @@ fn test_autofix_panel_reports_a_live_watcher() {
 fn test_autofix_panel_reports_a_stopped_watcher() {
     // Older than two poll intervals: the process that wrote it is gone.
     let beat = heartbeat(now() - Duration::minutes(5));
-    let view = autofix_view(Vec::new(), Some(&beat), now(), |_, _| 0);
+    let view = autofix_view(Vec::new(), Some(&beat), now(), |_, _| 0, no_wakeups);
     assert!(!view.watcher.running);
     assert_eq!(view.watcher.state(), "stopped");
 }
@@ -405,9 +530,9 @@ fn test_autofix_panel_reports_a_stopped_watcher() {
 fn test_autofix_panel_lists_the_watcher_problems() {
     let mut beat = heartbeat(now());
     beat.problems = vec!["github.com: no credentials".to_string()];
-    let view = autofix_view(Vec::new(), Some(&beat), now(), |_, _| 0);
+    let view = autofix_view(Vec::new(), Some(&beat), now(), |_, _| 0, no_wakeups);
     assert_eq!(view.watcher.problems.len(), 1);
-    let lines = view.text_lines();
+    let lines = view.text_lines(now());
     assert_eq!(lines[0], view.watcher.summary());
     assert_eq!(lines[2], "problem: github.com: no credentials");
 }
@@ -476,7 +601,7 @@ async fn test_autofix_panel_scroll_keys_move_the_front_tab_the_right_way() {
         app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL))
             .await;
     }
-    let content = u16::try_from(app.autofix_panel.text_lines().len()).expect("small");
+    let content = u16::try_from(app.autofix_panel.text_lines(now()).len()).expect("small");
     assert!(
         app.autofix_scroll_offset <= content + 4,
         "bounded by the pane's content: {}",
@@ -487,23 +612,29 @@ async fn test_autofix_panel_scroll_keys_move_the_front_tab_the_right_way() {
 #[tokio::test]
 async fn test_autofix_panel_scroll_reaches_the_last_card_of_a_long_list() {
     use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
-    // Each request draws two dense rows under a section heading, so a bound
-    // of one row per request stopped Ctrl+PageDown halfway down a long list.
+    // The pane draws, for each unwoken request, the card's two dense rows
+    // (title and supporting line) plus the wake-up section's caption and its
+    // "No wake-ups yet" line, under one section heading. Counting the request's
+    // two rows alone stopped Ctrl+PageDown well short of the last card, so the
+    // bound must measure the rows the pane really draws.
+    const REQUESTS: usize = 20;
+    const DRAWN_ROWS: usize = 1 + REQUESTS * 4;
     let mut app = support::make_app();
     app.set_autofix_panel_shown(true);
     app.autofix_panel = autofix_view(
-        (1..=20).map(|n| binding(n, RemoteKind::GitHub)),
+        (1..=REQUESTS as u64).map(|n| binding(n, RemoteKind::GitHub)),
         Some(&heartbeat(now())),
         now(),
         |_, _| 0,
+        no_wakeups,
     );
     for _ in 0..40 {
         app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL))
             .await;
     }
     assert!(
-        app.autofix_scroll_offset >= 40,
-        "two rows per request must be reachable: {}",
+        app.autofix_scroll_offset >= u16::try_from(DRAWN_ROWS).expect("small"),
+        "the last card's rows must be reachable ({DRAWN_ROWS} drawn): {}",
         app.autofix_scroll_offset
     );
 }
@@ -520,8 +651,11 @@ fn test_autofix_panel_helpers_are_reachable_from_the_app_module() {
     // `App` stores the view, so the type must be nameable from the app crate
     // path the GUI uses.
     let mut app: App = support::make_app();
-    app.autofix_panel = autofix_view(Vec::new(), None, now(), |_, _| 0);
-    assert_eq!(app.autofix_panel.text_lines()[0], "Watcher never started");
+    app.autofix_panel = autofix_view(Vec::new(), None, now(), |_, _| 0, no_wakeups);
+    assert_eq!(
+        app.autofix_panel.text_lines(now())[0],
+        "Watcher never started"
+    );
 }
 
 // ---------------------------------------------------------------------------

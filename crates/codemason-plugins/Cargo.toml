@@ -29,8 +29,8 @@ hex = { workspace = true }
 
 [dev-dependencies]
 zip = { workspace = true }
-flate2 = "1"
-tar = "0.4"
+flate2 = { workspace = true }
+tar = { workspace = true }
 ctor = { workspace = true }
 tempfile = "3.5"
 
