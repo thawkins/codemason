@@ -166,6 +166,7 @@ impl App {
             status: "ready".to_string(),
             status_set_at: None,
             status_snapshot: String::new(),
+            in_background_swap: false,
             quota_percent: None,
             model_loading_state: None,
             model_download_state: None,

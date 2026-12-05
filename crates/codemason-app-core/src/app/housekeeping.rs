@@ -134,6 +134,10 @@ impl App {
             // Fire any pending autopilot continuation.
             self.poll_autopilot_continue();
 
+            // Run a queued slash command that waited for its session to be
+            // focused (audit AC3-04).
+            self.resume_queue_after_focus().await;
+
             // Run the same session-scoped polls for background sessions so
             // their results land while they are not focused (MULTISESSION M3).
             self.poll_background_sessions().await;

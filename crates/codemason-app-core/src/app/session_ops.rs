@@ -1229,7 +1229,8 @@ impl App {
         let processor = self.session_processor.clone();
         let flag = Arc::new(AtomicBool::new(false));
         self.session.cancel_flag = Some(flag.clone());
-        // `@` references resolve against the focused session's directory.
+        // `@` references resolve against this session's directory: a parked
+        // session's turn runs with `cwd_path` moved to its own (audit AC2-01).
         let ref_root = self.cwd_path.clone();
         tokio::spawn(async move {
             let final_text = if has_refs {
@@ -1957,6 +1958,7 @@ impl App {
         // A pending queue-control `Next` is meaningless once the queue is
         // emptied, so drop it with the entries (FR-024).
         self.session.queue_next_pending = false;
+        self.session.queue_awaits_focus = false;
         // The queue-entry panel has nothing left to list once the queue is
         // emptied, so it closes with the entries.
         self.queue_show_open = false;
@@ -3724,6 +3726,20 @@ impl App {
             if !next_pending && self.session.input_queue.is_empty() {
                 return;
             }
+            // A slash command acts on the focused view and project (its menus,
+            // pickers, command and agent lists), so a parked session's queued
+            // command waits until that session is focused (audit AC3-04).
+            if self.in_background_swap
+                && self
+                    .session
+                    .input_queue
+                    .front()
+                    .is_some_and(|e| e.origin == MessageOrigin::User && e.text.starts_with('/'))
+            {
+                self.session.queue_next_pending = next_pending;
+                self.session.queue_awaits_focus = true;
+                return;
+            }
             let Some(entry) = self.session.input_queue.pop_front() else {
                 return;
             };
@@ -3739,6 +3755,17 @@ impl App {
                 return;
             }
         }
+    }
+
+    /// Resume a queue drain that stopped at a slash command while the focused
+    /// session was parked (audit AC3-04). Called on every housekeeping pass;
+    /// a no-op unless the drain is waiting for focus.
+    pub async fn resume_queue_after_focus(&mut self) {
+        if !self.session.queue_awaits_focus {
+            return;
+        }
+        self.session.queue_awaits_focus = false;
+        self.advance_input_queue().await;
     }
 
     /// Dispatch one queued entry, routing a slash command back through the
