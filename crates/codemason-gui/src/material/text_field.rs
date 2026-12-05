@@ -247,22 +247,55 @@ pub fn outlined_bound_field(
     error: bool,
     char_limit: usize,
 ) -> Response {
+    outlined_bound_field_with_id(
+        ui,
+        palette,
+        field_id(label),
+        label,
+        field,
+        supporting,
+        error,
+        char_limit,
+    )
+}
+
+/// [`outlined_bound_field`] at a caller-chosen editor id, for two dialogs
+/// whose fields share a label: the id keys egui's editor state (caret and
+/// undo history), so a shared one lets `Ctrl+Z` in one dialog restore text
+/// typed in the other (audit GU-15).
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the field fills its available width.
+/// * `palette` - the colours.
+/// * `id` - the editor's id, unique to this field.
+/// * `label` - the field's label, also its accessible name.
+/// * `field` - the buffer being edited, and the caret and selection to keep.
+/// * `supporting` - optional supporting (or error) text under the field.
+/// * `error` - whether the field is in the error state.
+/// * `char_limit` - the most characters the field may hold; `0` for no limit.
+///
+/// # Returns
+///
+/// The field's response (`id`).
+#[allow(clippy::too_many_arguments)]
+pub fn outlined_bound_field_with_id(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    field: &mut InputField,
+    supporting: Option<&str>,
+    error: bool,
+    char_limit: usize,
+) -> Response {
     let mut text = field.text().to_string();
     let mut state = FieldSelection {
         anchor: field.selection_anchor().unwrap_or(field.cursor()),
         cursor: field.cursor(),
     };
     let response = bound_text(
-        ui,
-        palette,
-        field_id(label),
-        label,
-        &mut text,
-        &mut state,
-        false,
-        supporting,
-        error,
-        char_limit,
+        ui, palette, id, label, &mut text, &mut state, false, supporting, error, char_limit,
     );
     if text != field.text() {
         field.set_text(text, state.cursor);
