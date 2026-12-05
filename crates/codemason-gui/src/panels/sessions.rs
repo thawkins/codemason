@@ -211,6 +211,26 @@ pub enum PrState {
     /// binding reads as [`Self::Paused`] instead, and its reasons are named in
     /// the row's tooltip.
     Failing,
+    /// The sidebar could not read the session's request state, so whether its
+    /// newest request can land is unknown (E-15). Drawn in the theme's
+    /// informational colour with `?` where the count goes, and named in the row's
+    /// tooltip: a failed read must not read as a healthy request. A merged
+    /// request or a paused binding still outranks it, because those are facts
+    /// the reads that failed do not carry and the user can act on them.
+    Unavailable,
+}
+
+/// What the sidebar can say about whether a session's newest request can land.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestLanding {
+    /// Nothing is known to be wrong with it: its CI has not failed, it does not
+    /// conflict, and either it has been read or there is no request to read.
+    Clean,
+    /// It cannot land, for these reasons.
+    Blocked(RequestProblem),
+    /// The request state could not be read, so whether it can land is not
+    /// known. Distinct from [`Self::Clean`], which states that it can (E-15).
+    Unavailable,
 }
 
 /// The pull-request badge of a session row: always drawn, with a count of
@@ -221,6 +241,31 @@ pub struct PrBadge {
     pub count: usize,
     /// Whether one is bound now, and whether Auto-fix waits on the user.
     pub state: PrState,
+}
+
+/// The text a session row's request-count column shows when the sidebar could
+/// not read the request state (E-15).
+///
+/// A failed read is neither a count nor a clean bill, so the row says the data
+/// is unavailable instead of drawing a number it cannot stand behind.
+pub const REQUESTS_UNAVAILABLE_TEXT: &str = "data unavailable";
+
+impl PrBadge {
+    /// The text of the row's request-count column: the number of requests, or
+    /// `?` when the state is [`PrState::Unavailable`] and so the count is not
+    /// known either.
+    ///
+    /// # Returns
+    ///
+    /// e.g. `3`, or `?` when the count is not known.
+    #[must_use]
+    pub fn count_text(self) -> String {
+        if self.state == PrState::Unavailable {
+            "?".to_string()
+        } else {
+            self.count.to_string()
+        }
+    }
 }
 
 /// The pull-request badge of session `id`, from the sidebar's cached
@@ -256,12 +301,22 @@ pub fn pr_badge(app: &App, id: &str) -> PrBadge {
         };
     }
     // A request that cannot land reads red. Its reason is the newest open
-    // request's, since a merged or closed one has no CI left to fail.
-    if !newest_request_problem(app, id).is_clean() {
-        return PrBadge {
-            count: total.max(1),
-            state: PrState::Failing,
-        };
+    // request's, since a merged or closed one has no CI left to fail. A request
+    // whose state could not be read reads as unknown rather than healthy.
+    match request_landing(app, id) {
+        RequestLanding::Blocked(_) => {
+            return PrBadge {
+                count: total.max(1),
+                state: PrState::Failing,
+            };
+        }
+        RequestLanding::Unavailable => {
+            return PrBadge {
+                count: total.max(1),
+                state: PrState::Unavailable,
+            };
+        }
+        RequestLanding::Clean => {}
     }
     match (app.sidebar.bound.get(id), total) {
         (Some(_), n) => PrBadge {
@@ -302,12 +357,15 @@ fn newest_request_is_merged(app: &App, id: &str) -> bool {
         .is_some_and(|request| request.state == "merged")
 }
 
-/// What is wrong with the newest request session `id` has, or
-/// [`RequestProblem::default`] when nothing is known to be.
+/// What the sidebar can say about whether session `id`'s newest request can
+/// land.
 ///
-/// The newest history row is the request the badge counts towards, so an
-/// older request's failed CI does not colour a badge for a newer, healthy
-/// one.
+/// The newest history row is the request the badge counts towards, so an older
+/// request's failed CI does not colour a badge for a newer, healthy one.
+///
+/// A sidebar whose request state could not be read says [`RequestLanding::
+/// Unavailable`] rather than [`RequestLanding::Clean`]: a read that was never
+/// made is not evidence that the request is healthy (E-15).
 ///
 /// # Arguments
 ///
@@ -316,10 +374,26 @@ fn newest_request_is_merged(app: &App, id: &str) -> bool {
 ///
 /// # Returns
 ///
-/// The problems the newest request has; clean when there is no request or its
-/// problem has not been read yet.
-fn newest_request_problem(app: &App, id: &str) -> RequestProblem {
-    app.sidebar
+/// [`RequestLanding::Blocked`] with the newest request's problems, [`Clean`] when
+/// there is nothing known to be wrong with it or no request to be wrong with,
+/// and [`Unavailable`] when the state could not be read.
+///
+/// [`Clean`]: RequestLanding::Clean
+/// [`Unavailable`]: RequestLanding::Unavailable
+#[must_use]
+pub fn request_landing(app: &App, id: &str) -> RequestLanding {
+    let has_request = app.sidebar.request_totals.get(id).copied().unwrap_or(0) > 0
+        || app.sidebar.bound.contains_key(id);
+    if !has_request {
+        // There is no request, so there is nothing this row could be claiming
+        // about one: a failed read hides no badge here.
+        return RequestLanding::Clean;
+    }
+    if app.sidebar.requests_unreadable {
+        return RequestLanding::Unavailable;
+    }
+    let problem = app
+        .sidebar
         .request_history
         .get(id)
         .and_then(|requests| requests.first())
@@ -331,7 +405,12 @@ fn newest_request_problem(app: &App, id: &str) -> RequestProblem {
             ))
         })
         .copied()
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if problem.is_clean() {
+        RequestLanding::Clean
+    } else {
+        RequestLanding::Blocked(problem)
+    }
 }
 
 /// The name of an execution backend, as a session row's tooltip and
@@ -420,10 +499,10 @@ pub fn session_fields(
         fields.push(TipField::new("Branch", value));
     }
     let badge = pr_badge(app, id);
-    let problem = newest_request_problem(app, id);
+    let landing = request_landing(app, id);
     let state = match badge.state {
         PrState::None | PrState::Past => String::new(),
-        PrState::Failing => String::new(),
+        PrState::Failing | PrState::Unavailable => String::new(),
         PrState::Active => " (one bound)".to_string(),
         PrState::Paused => " (one bound, Auto-fix waiting on you)".to_string(),
         PrState::Merged => " (merged)".to_string(),
@@ -434,12 +513,24 @@ pub fn session_fields(
     // needs both facts to act. The reasons are named, never counted: a count of
     // them ("1 (2 cannot land: ...)") reads as two requests failing when it is
     // one request with two reasons.
-    if !problem.is_clean() {
-        value.push_str(&format!(" (cannot land: {})", problem.labels().join(", ")));
+    match landing {
+        RequestLanding::Clean => {}
+        RequestLanding::Blocked(problem) => {
+            value.push_str(&format!(" (cannot land: {})", problem.labels().join(", ")));
+        }
+        RequestLanding::Unavailable => {
+            // A read that failed is not a clean bill, and the cached count is
+            // not one either: the row says the data is unavailable instead of
+            // stating a number as though the forge had answered (E-15). What
+            // another read did establish - that one is bound, that Auto-fix
+            // waits, that it merged - is still said, because the user can act on
+            // it and this read failing does not unsay it.
+            value = format!("{REQUESTS_UNAVAILABLE_TEXT}{state}");
+        }
     }
     // Nothing has happened with a request, and nothing is wrong with one: the
     // row's own request icon already says there are none.
-    if badge.count > 0 || !problem.is_clean() {
+    if badge.count > 0 || landing != RequestLanding::Clean {
         fields.push(TipField::new("Requests", value));
     }
     fields
@@ -497,8 +588,10 @@ fn merged_colour(palette: &Palette) -> Color32 {
 }
 
 /// The colour of a pull-request badge: muted with no request, accent for
-/// past ones, success while one is bound, warning while Auto-fix waits and
-/// purple once the newest request is merged.
+/// past ones, success while one is bound, warning while Auto-fix waits,
+/// purple once the newest request is merged, error when it cannot land, and the
+/// informational colour when the state could not be read - unknown is neither a
+/// failure nor a clean bill (E-15).
 ///
 /// # Arguments
 ///
@@ -517,6 +610,7 @@ pub fn pr_colour(state: PrState, palette: &Palette) -> Color32 {
         PrState::Paused => palette.warning,
         PrState::Merged => merged_colour(palette),
         PrState::Failing => palette.error,
+        PrState::Unavailable => palette.info,
     }
 }
 
@@ -650,11 +744,12 @@ fn paint_session_badges(
     // The count stays inside its own column. The column is sized for the widest
     // count in the list, so this only bites on a row squeezed narrower than that
     // - and then the number is elided rather than spilled over the backend icon
-    // beside it.
+    // beside it. An unknown count is drawn as `?`, never as a number the row
+    // cannot stand behind (E-15).
     let font = egui::TextStyle::Small.resolve(ui.style());
     let count = elided_galley(
         ui,
-        &badge.count.to_string(),
+        &badge.count_text(),
         font,
         colour,
         count_room(pr_slot, icon),

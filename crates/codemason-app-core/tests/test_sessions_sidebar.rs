@@ -438,6 +438,66 @@ async fn test_sessions_sidebar_caches_a_paused_binding_apart_from_a_watched_one(
 }
 
 #[tokio::test]
+async fn test_sessions_sidebar_notes_a_request_state_it_could_not_read() {
+    use codemason_app_core::sessions_sidebar_state::refresh_if_dirty;
+
+    // E-15: a read that was never made is not a clean bill. The row drew the
+    // cached state, and a request with no recorded problem reads as healthy, so
+    // a failed read and a healthy request looked identical. The sidebar records
+    // that the request state could not be read, and a later good read clears it.
+    let (mut app, a, _b) = app_with_sidebar().await;
+    let request = codemason_storage::SessionRequest {
+        session_id: a.clone(),
+        forge: "github".to_string(),
+        host: "github.com".to_string(),
+        repo: "o/r".to_string(),
+        number: 7,
+        title: "Request 7".to_string(),
+        web_url: "https://github.com/o/r/pull/7".to_string(),
+        head_branch: "fix".to_string(),
+        state: "open".to_string(),
+    };
+    app.storage.set_session_request(&request).expect("bind");
+    app.sidebar.dirty = true;
+    refresh_if_dirty(&mut app);
+    assert!(
+        !app.sidebar.requests_unreadable,
+        "a read that worked is not a failed one"
+    );
+    assert_eq!(app.sidebar.request_totals.get(&a), Some(&1));
+
+    // A table that is there one moment and gone the next is how a half-migrated
+    // or damaged database reads: the query fails, it does not return nothing.
+    {
+        let conn = app.storage.conn_lock_for_test().expect("connection");
+        conn.execute_batch(
+            "ALTER TABLE session_request_history RENAME TO session_request_history_gone",
+        )
+        .expect("hide the request history");
+    }
+    app.sidebar.dirty = true;
+    refresh_if_dirty(&mut app);
+    assert!(
+        app.sidebar.requests_unreadable,
+        "the row must not read a failed read as a healthy request"
+    );
+
+    {
+        let conn = app.storage.conn_lock_for_test().expect("connection");
+        conn.execute_batch(
+            "ALTER TABLE session_request_history_gone RENAME TO session_request_history",
+        )
+        .expect("restore the request history");
+    }
+    app.sidebar.dirty = true;
+    refresh_if_dirty(&mut app);
+    assert!(
+        !app.sidebar.requests_unreadable,
+        "a read that works again states facts again"
+    );
+}
+
+#[tokio::test]
 async fn test_sessions_sidebar_nests_running_subagents_under_their_parent() {
     use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows};
     let (mut app, a, _b) = app_with_sidebar().await;

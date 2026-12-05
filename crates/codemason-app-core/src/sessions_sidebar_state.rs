@@ -118,6 +118,15 @@ pub struct SidebarState {
     /// conflict), keyed by `(host, repo, number)`; a request with nothing
     /// wrong is absent. The GUI row's PR chip turns red on one.
     pub request_problems: HashMap<RequestKey, RequestProblem>,
+    /// Whether the request state ([`Self::request_history`],
+    /// [`Self::request_problems`]) could not be read from storage.
+    ///
+    /// A failed read is not a clean bill: without this the row would draw the
+    /// cached (or empty) state as though the forge had said the request is
+    /// healthy, and a red badge would silently disappear (E-15). The row says
+    /// the data is unavailable instead, which is a different claim from
+    /// "nothing is wrong".
+    pub requests_unreadable: bool,
     /// Cached requests the Auto-fix watcher polls (on, not paused, open,
     /// session not archived), keyed by `(host, repo, number)`.
     pub watched_requests: HashSet<RequestKey>,
@@ -280,6 +289,7 @@ impl Default for SidebarState {
             request_history: HashMap::new(),
             request_stats: HashMap::new(),
             request_problems: HashMap::new(),
+            requests_unreadable: false,
             watched_requests: HashSet::new(),
             paused_requests: HashSet::new(),
             sections: Vec::new(),
@@ -542,6 +552,10 @@ fn refresh_storage_if_dirty(app: &mut App) {
         Ok(bound) => app.sidebar.bound = bound,
         Err(e) => tracing::warn!(error = %e, "session sidebar: bound sessions not read"),
     }
+    // A read that fails leaves the row no business claiming the request is
+    // healthy, so the two reads that decide its badge record that they were not
+    // made. A later refresh that succeeds clears the flag again (E-15).
+    let mut requests_unreadable = false;
     match app.storage.session_request_histories() {
         Ok(history) => {
             app.sidebar.request_totals = history
@@ -550,7 +564,10 @@ fn refresh_storage_if_dirty(app: &mut App) {
                 .collect();
             app.sidebar.request_history = history;
         }
-        Err(e) => tracing::warn!(error = %e, "session sidebar: request history not read"),
+        Err(e) => {
+            requests_unreadable = true;
+            tracing::warn!(error = %e, "session sidebar: request history not read");
+        }
     }
     match app.storage.request_diff_stats() {
         Ok(stats) => app.sidebar.request_stats = stats,
@@ -558,8 +575,12 @@ fn refresh_storage_if_dirty(app: &mut App) {
     }
     match app.storage.request_problems() {
         Ok(problems) => app.sidebar.request_problems = problems,
-        Err(e) => tracing::warn!(error = %e, "session sidebar: request problems not read"),
+        Err(e) => {
+            requests_unreadable = true;
+            tracing::warn!(error = %e, "session sidebar: request problems not read");
+        }
     }
+    app.sidebar.requests_unreadable = requests_unreadable;
     // One read answers both questions the row card asks about Auto-fix: which
     // requests the watcher is polling, and which are paused waiting on the
     // user. Two reads could disagree at the moment a binding paused between
