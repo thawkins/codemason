@@ -236,6 +236,19 @@ pub struct WorktreeListing {
     pub branch: Option<String>,
 }
 
+/// `path` in the one form two names of the same directory share: resolved
+/// through `..` and links, without Windows' `\\?\` verbatim prefix.
+///
+/// Git prints a worktree as `D:/a/b` on Windows while a path this program
+/// canonicalized reads `\\?\D:\a\b`, and a path built from
+/// `CARGO_MANIFEST_DIR` keeps its `..`; a plain `==` between them never
+/// matches. Compare the results of this instead. A path that cannot be
+/// resolved (it is gone) is returned as it is.
+#[must_use]
+pub fn comparable_path(path: &Path) -> PathBuf {
+    dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// Every worktree git lists for `project`'s repository, the project's own
 /// checkout excluded.
 ///
@@ -264,14 +277,15 @@ pub fn list_worktrees(project: &Project) -> Result<Vec<WorktreeListing>> {
     let mut path: Option<PathBuf> = None;
     let mut branch: Option<String> = None;
     let mut bare = false;
+    let own_checkout = comparable_path(&project.worktree);
     // `--porcelain` writes one attribute per line and a blank line after each
     // worktree; the trailing blank line is what flushes the last one.
     for line in listing.lines().chain(std::iter::once("")) {
         if line.is_empty() {
             if let Some(dir) = path.take()
                 && !bare
-                && dir != project.worktree
                 && dir.is_dir()
+                && comparable_path(&dir) != own_checkout
             {
                 listings.push(WorktreeListing {
                     path: dir,
