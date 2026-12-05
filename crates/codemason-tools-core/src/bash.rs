@@ -1096,8 +1096,12 @@ pub fn build_powershell_wrapper(state_file: &str, script_file: &str) -> String {
 /// Validate a shell command against all seven security layers.
 ///
 /// This is the single canonical implementation of the ordered security checks
-/// (safe-command log, banned tools, directory escape, syntax, denied command
-/// names, denied patterns, user denylist, obfuscation). It is called once by
+/// (safe-command log, banned tools, directory escape, denied command names,
+/// denied patterns, user denylist, obfuscation, syntax). The syntax check runs
+/// last because it is the only one that starts a process (`bash -n`, capped
+/// at one second): run earlier, a slow spawn on a loaded machine rejected a
+/// dangerous command as "syntax check timed out" instead of naming the layer
+/// that catches it. It is called once by
 /// [`BashTool::execute`] before executing and by [`spawn_background_shell`]
 /// before spawning a long-running process, so the two paths cannot drift
 /// (ANTIPAT F-13).
@@ -1144,8 +1148,6 @@ pub async fn validate_shell_command(command: &str, working_dir: &std::path::Path
         );
     }
 
-    validate_bash_syntax(command).await?;
-
     if contains_denied_command(command) {
         if codemason_config::yolo::is_enabled() {
             tracing::warn!("YOLO mode: allowing denied command name");
@@ -1181,6 +1183,8 @@ pub async fn validate_shell_command(command: &str, working_dir: &std::path::Path
     if !codemason_config::yolo::is_enabled() {
         validate_no_obfuscation(command)?;
     }
+
+    validate_bash_syntax(command).await?;
 
     Ok(())
 }
