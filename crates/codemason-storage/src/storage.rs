@@ -3043,36 +3043,50 @@ impl Storage {
         binding_current(&conn, binding, " AND automerge = 1")
     }
 
-    /// Pauses Auto-fix for `binding` only if the session is still bound to
-    /// that request with Auto-fix on and not paused - the attempt-cap pause
-    /// the watcher writes (audit AF-02). It used to pause by session id after
-    /// an unguarded read, so a rebind during the poll paused the new binding,
-    /// an `/autofix off` mid-poll still got a pause, and two processes both
-    /// paused and both announced it.
+    /// Pauses Auto-fix for `binding` once the attempt cap is reached, only if
+    /// the session is still bound to that request with Auto-fix on and not
+    /// paused and the count of `kind` wake-ups at `head_sha` since Auto-fix was
+    /// last turned on is still at least `cap` - both re-checked in one
+    /// transaction (audit AF-02). It used to pause by session id after an
+    /// unguarded read, so a rebind during the poll paused the new binding, an
+    /// `/autofix off` mid-poll still got a pause, two processes both paused and
+    /// both announced it, and an `/autofix on` from another process (which
+    /// restarts the count) was paused straight away with a stale count.
     ///
     /// # Returns
     ///
-    /// `true` when this call paused it; `false` when the binding changed,
-    /// Auto-fix is off, or it is already paused.
+    /// The attempt count this call paused at, or `None` when it did not pause
+    /// (the binding changed, Auto-fix is off or already paused, or the count is
+    /// below `cap` again).
     ///
     /// # Errors
     ///
     /// Returns an error if the transaction fails.
-    pub fn pause_autofix_if_current(&self, binding: &SessionRequest) -> Result<bool> {
+    pub fn pause_autofix_if_current(
+        &self,
+        binding: &SessionRequest,
+        head_sha: &str,
+        kind: &str,
+        cap: u32,
+    ) -> Result<Option<u32>> {
         let mut conn = lock_conn!(self)?;
         // IMMEDIATE for the reason `record_autofix_wakeup` uses it: the check
         // and the write are one step, so a rebind, an `/autofix off` or a second
         // process's pause landing between them cannot be overwritten or doubled.
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if !binding_current(&tx, binding, "")? {
-            return Ok(false);
+            return Ok(None);
+        }
+        let attempts = attempts_since_resume(&tx, &binding.session_id, head_sha, kind)?;
+        if attempts < cap {
+            return Ok(None);
         }
         tx.execute(
             "UPDATE session_requests SET autofix_paused = 1 WHERE session_id = ?1",
             params![binding.session_id],
         )?;
         tx.commit()?;
-        Ok(true)
+        Ok(Some(attempts))
     }
 
     /// Pauses (or resumes) Auto-fix for session `session_id` without
@@ -3322,15 +3336,7 @@ impl Storage {
     /// Returns an error if the query fails.
     pub fn autofix_attempts(&self, session_id: &str, head_sha: &str, kind: &str) -> Result<u32> {
         let conn = lock_conn_read!(self)?;
-        let count: i64 = conn.query_row(
-            "SELECT COUNT(DISTINCT e.fired_at) FROM autofix_events e \
-             LEFT JOIN session_requests r ON r.session_id = e.session_id \
-             WHERE e.session_id = ?1 AND e.head_sha = ?2 AND e.kind = ?3 \
-               AND e.fired_at > COALESCE(r.autofix_resumed_at, '')",
-            params![session_id, head_sha, kind],
-            |r| r.get(0),
-        )?;
-        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+        attempts_since_resume(&conn, session_id, head_sha, kind)
     }
 
     /// Records one wake-up of `kind` at `head_sha` covering `items` for
@@ -8955,4 +8961,25 @@ fn woken_at_commit(
                AND e.fired_at > COALESCE(r.autofix_resumed_at, '') LIMIT 1",
         )?
         .exists(params![session_id, head_sha, kind])?)
+}
+
+/// How many wake-ups of `kind` session `session_id` has had at `head_sha`
+/// since Auto-fix was last turned on; items recorded together count once.
+/// Shared by [`Storage::autofix_attempts`] and the attempt-cap pause, which
+/// must recount inside its own transaction.
+fn attempts_since_resume(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    head_sha: &str,
+    kind: &str,
+) -> Result<u32> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(DISTINCT e.fired_at) FROM autofix_events e \
+         LEFT JOIN session_requests r ON r.session_id = e.session_id \
+         WHERE e.session_id = ?1 AND e.head_sha = ?2 AND e.kind = ?3 \
+           AND e.fired_at > COALESCE(r.autofix_resumed_at, '')",
+        params![session_id, head_sha, kind],
+        |r| r.get(0),
+    )?;
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
 }

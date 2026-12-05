@@ -1697,11 +1697,18 @@ impl AutofixWatcher {
             .autofix_attempts(session_id, &snap.head_sha, kind.as_str())?;
         if attempts >= self.max_attempts {
             // Only while the session is still bound to this request with
-            // Auto-fix on, and only the process whose write paused it says so
-            // (audit AF-02).
-            if !self.storage.pause_autofix_if_current(binding)? {
+            // Auto-fix on and still at the cap, and only the process whose
+            // write paused it says so, with the count it paused at (audit
+            // AF-02).
+            let Some(attempts) = self.storage.pause_autofix_if_current(
+                binding,
+                &snap.head_sha,
+                kind.as_str(),
+                self.max_attempts,
+            )?
+            else {
                 return Ok(None);
-            }
+            };
             return Ok(Some(Event::AutofixTrigger {
                 session_id: session_id.to_string(),
                 kind: "paused".to_string(),
