@@ -371,6 +371,38 @@ measurement used `Color32::PLACEHOLDER` - an egui marker rather than a colour,
 but a literal the gate cannot tell apart. It measures with `TRANSPARENT` now
 (what `badge_size` uses), fixed in its own commit.
 
+**M7 is in progress**: M7.1 is done.
+
+- M7.1 the three places that read the database or ran a process on the thread
+  the reader was waiting on:
+  - the panel's refresh read the bindings, the heartbeat and one attempt count
+    per request - 3N+2 queries on the connection the watcher writes through, so
+    a contended write parks the reader for the storage busy timeout (30 s).
+    `App::refresh_autofix_panel` now only starts a read (a plain thread, in
+    `autofix_panel::read_panel`) and applies a finished one, and
+    `has_pending_work` counts the slot, so the window wakes to apply it. Tests:
+    `test_autofix_panel_refresh_does_not_query_on_the_calling_thread` and
+    `test_autofix_panel_reading_counts_as_pending_work`, both red with the read
+    put back inline. The thread that reads is named by the storage read hook
+    (`set_autofix_bindings_read_hook`), which nothing in production installs.
+  - the `autofix_status` tool ran the same 3N+2 queries inside its `async fn`;
+    it awaits a `spawn_blocking` task now
+    (`test_autofix_status_tool_reads_off_the_runtime_thread`, red inline, driven
+    on a current-thread runtime where the query's thread *is* the runtime's).
+  - `session_branch` ran `git symbolic-ref` on the command's thread for a
+    session with no checkout record. `recorded_branch` is the record read, and
+    `current_branch` runs only inside the bind and offer tasks
+    (`test_autofix_status_does_not_read_the_checked_out_branch_itself`, red with
+    the resolution put back: the reply names the branch).
+
+  Three consequences fell out of the read landing a pass later, each fixed with
+  its own test: a removed binding leaves the pane with the dialog that removed
+  it (`AutofixPanelView::forget_session`), the status bar's Auto-fix slot is
+  allocated before its chip is drawn instead of filled afterwards (an elided
+  galley stops just inside its ceiling, so the cut line's item was a few points
+  narrower and could push the next item onto a second row), and the idle-shell
+  test settles the shell rather than asserting on its first frame.
+
 ## Findings register
 
 ### A. Data safety and fail-open verdicts (S1/S2)
