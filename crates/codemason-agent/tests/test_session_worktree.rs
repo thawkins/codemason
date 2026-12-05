@@ -6,7 +6,7 @@ mod project_fixture;
 use std::path::Path;
 
 use codemason_agent::project::worktree::{
-    create_session_worktree, path_slug, prune_worktrees, session_worktree_path,
+    comparable_path, create_session_worktree, path_slug, prune_worktrees, session_worktree_path,
 };
 use codemason_agent::project::{Project, ProjectRemote, RemoteKind};
 use project_fixture::{Managers, fixture_dir, git, init_repo, managers};
@@ -470,5 +470,24 @@ fn test_session_worktree_removed_when_the_project_update_fails() {
         "feature/rollback-update",
         "CREATE TRIGGER refuse_projects BEFORE UPDATE ON projects \
          BEGIN SELECT RAISE(ABORT, 'refused by test'); END;",
+    );
+}
+
+/// A directory that does not exist yet (a view's `<worktree>/src`) compares
+/// in the same form as the worktree it sits in, however each was spelled:
+/// the Cleanup inventory's in-use check depends on it.
+#[test]
+fn test_session_worktree_comparable_path_resolves_a_missing_child() {
+    let base = fixture_dir("comparable_missing_child");
+    let tree = base.join("tree");
+    std::fs::create_dir_all(&tree).expect("tree dir");
+    // The same worktree spelled through `..`, as a path built from
+    // `CARGO_MANIFEST_DIR` is.
+    let detour = base.join("tree").join("..").join("tree");
+    assert_eq!(comparable_path(&detour), comparable_path(&tree));
+    assert_eq!(
+        comparable_path(&detour.join("src")),
+        comparable_path(&tree).join("src"),
+        "a missing child resolves through its existing ancestor"
     );
 }

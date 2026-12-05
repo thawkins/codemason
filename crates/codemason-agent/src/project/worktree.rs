@@ -242,11 +242,28 @@ pub struct WorktreeListing {
 /// Git prints a worktree as `D:/a/b` on Windows while a path this program
 /// canonicalized reads `\\?\D:\a\b`, and a path built from
 /// `CARGO_MANIFEST_DIR` keeps its `..`; a plain `==` between them never
-/// matches. Compare the results of this instead. A path that cannot be
-/// resolved (it is gone) is returned as it is.
+/// matches. Compare the results of this instead.
+///
+/// A path that does not exist (a view's directory inside a worktree, say) is
+/// resolved through its nearest existing ancestor, with the missing tail put
+/// back, so it still compares in the same form as the worktree it is inside.
 #[must_use]
 pub fn comparable_path(path: &Path) -> PathBuf {
-    dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    let mut current = path;
+    loop {
+        if let Ok(resolved) = dunce::canonicalize(current) {
+            return tail.iter().rev().fold(resolved, |dir, part| dir.join(part));
+        }
+        // A missing `..` or root cannot be re-appended by name: give up.
+        match (current.parent(), current.file_name()) {
+            (Some(parent), Some(name)) => {
+                tail.push(name);
+                current = parent;
+            }
+            _ => return dunce::simplified(path).to_path_buf(),
+        }
+    }
 }
 
 /// Every worktree git lists for `project`'s repository, the project's own
