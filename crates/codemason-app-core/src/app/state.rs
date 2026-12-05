@@ -3989,7 +3989,19 @@ pub struct App {
     /// Scroll offset for the Context panel (lines from top).
     pub context_scroll_offset: u16,
     /// Scroll offset for the Auto-fix panel (lines from top).
+    ///
+    /// It is the pane's one scroll position: the GUI reports back where its
+    /// scroll area settled after a wheel, a scroll-bar drag or a keyboard step,
+    /// so the two are never two positions.
     pub autofix_scroll_offset: u16,
+    /// How far the Auto-fix pane can actually scroll, in the same rows as
+    /// `autofix_scroll_offset`, as the last frame that drew it measured it.
+    ///
+    /// The pane's geometry belongs to the GUI, so this is the only exact
+    /// bound there is; `None` means no frame has drawn the pane (a headless
+    /// run, or one that has not shown it yet), and the scroll keys fall back
+    /// to counting the view's text lines.
+    pub autofix_scroll_max: Option<u16>,
     /// Active scrollbar drag, if any.
     pub scrollbar_drag: Option<ScrollbarDragPane>,
     /// Active text selection, if any.

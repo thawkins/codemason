@@ -738,6 +738,39 @@ async fn test_autofix_panel_scroll_reaches_the_last_card_of_a_long_list() {
     );
 }
 
+#[tokio::test]
+async fn test_autofix_panel_scroll_stops_at_the_pane_measured_bottom() {
+    use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
+    // E-10: the bound was an estimate of the pane's height in rows, so a list
+    // that fits in fewer rows than the estimate let Ctrl+PageDown walk past the
+    // end for several presses while nothing moved. The GUI measures the pane
+    // every frame it draws it, and that measurement is the bound.
+    let mut app = support::make_app();
+    app.set_autofix_panel_shown(true);
+    app.autofix_panel = autofix_view(
+        (1..=20).map(|n| binding(n, RemoteKind::GitHub)),
+        Some(&heartbeat(now())),
+        now(),
+        |_, _| 0,
+    );
+    app.autofix_scroll_max = Some(7);
+    for _ in 0..20 {
+        app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL))
+            .await;
+    }
+    assert_eq!(
+        app.autofix_scroll_offset, 7,
+        "the key stops where the pane stops, on the press that reaches it"
+    );
+    // The row estimate is no longer what bounds it: that would be two rows per
+    // request or more, well past a pane this tall.
+    let estimate = app.autofix_panel.text_lines().len() + 4;
+    assert!(
+        usize::from(app.autofix_scroll_offset) < estimate,
+        "the estimate no longer bounds the offset: {estimate}"
+    );
+}
+
 #[test]
 fn test_autofix_watcher_view_defaults_to_never_started() {
     let view = AutofixWatcherView::default();

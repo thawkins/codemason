@@ -1332,6 +1332,78 @@ fn test_autofix_panel_lays_out_only_the_cards_on_screen() {
 }
 
 #[test]
+fn test_autofix_panel_scroll_keys_continue_from_the_wheel() {
+    // E-10: the wheel and `App::autofix_scroll_offset` were two independent
+    // positions, reconciled only when app-core moved one. After a wheel scroll
+    // the first Ctrl+PageDown jumped back to where the keyboard thought it was,
+    // and at the bottom the key walked an estimate for several presses while
+    // nothing moved.
+    let mut rig = rig_with_requests(30);
+    let room = rig
+        .harness
+        .state()
+        .app()
+        .autofix_scroll_max
+        .expect("the pane measured itself as it drew");
+    assert!(room > 0, "the list is taller than the pane: {room}");
+
+    // The wheel moves the list, and the pane reports where it left it.
+    let before = painted_top(&rig, "PR #1").expect("the first card is painted");
+    scroll_pages(&mut rig, 2.0);
+    let wheeled = rig.harness.state().app().autofix_scroll_offset;
+    assert!(
+        wheeled > 0,
+        "the wheel's position is the pane's offset, not app-core's last one"
+    );
+    let after = painted_top(&rig, "PR #1");
+    assert!(
+        after.is_none_or(|top| top < before - 1.0),
+        "the wheel moved the list: {after:?} vs {before}"
+    );
+
+    // A page down carries on from there rather than from where the keyboard last
+    // was: one step, measured from the wheel's position.
+    press(&mut rig, egui::Key::PageDown, egui::Modifiers::CTRL);
+    let stepped = rig.harness.state().app().autofix_scroll_offset;
+    assert!(
+        stepped > wheeled,
+        "Ctrl+PageDown continues from the wheel: {stepped} after {wheeled}"
+    );
+    let top = painted_top(&rig, "PR #1");
+    assert!(
+        top.is_none_or(|top| top < after.unwrap_or(f32::MAX) - 1.0),
+        "and the list moved on from where the wheel left it: {top:?}"
+    );
+
+    // Walking to the bottom stops on the press that reaches it.
+    for _ in 0..20 {
+        press(&mut rig, egui::Key::PageDown, egui::Modifiers::CTRL);
+    }
+    let bottom = rig.harness.state().app().autofix_scroll_offset;
+    let room = rig
+        .harness
+        .state()
+        .app()
+        .autofix_scroll_max
+        .expect("measured");
+    let last = rig
+        .harness
+        .state()
+        .app()
+        .autofix_panel
+        .rows
+        .last()
+        .expect("rows")
+        .label
+        .clone();
+    assert!(room > 0, "the list still scrolls: {room}");
+    assert_eq!(bottom, room, "the key stops at the pane's own bottom");
+    // The last card is on screen there: the list reached its end, not a
+    // fraction of it.
+    rig.harness.get_by_label_contains(&last);
+}
+
+#[test]
 fn test_autofix_panel_states_a_read_it_could_not_make() {
     // E-09: a bindings read that failed was a `debug!` line, so the pane went on
     // drawing the read before it - or, with no rows to draw, the empty state,

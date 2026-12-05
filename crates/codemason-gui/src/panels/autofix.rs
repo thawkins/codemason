@@ -545,10 +545,12 @@ pub const CARD_HEIGHT: f32 = 2.0f32.mul_add(
 
 /// The height one row of `App::autofix_scroll_offset` scrolls, in points.
 ///
-/// App-core bounds that offset by the panel's text lines, which give each
-/// request two rows, so a row of the offset is half a card: a scan of
-/// `Ctrl+PageDown` then travels the same distance over the list as it did when
-/// a request was two dense rows.
+/// The pane reports its own scroll offset and the furthest it can go back in
+/// these rows, so the keyboard's step and the wheel move the same list by the
+/// same measure. Half a card keeps a `Ctrl+PageDown` scan travelling the same
+/// distance over the list as it did when app-core counted a request as two
+/// dense rows - which is the estimate a headless run still uses, where no frame
+/// has measured the pane.
 const SCROLL_UNIT: f32 = CARD_HEIGHT / 2.0;
 
 /// Whether the card draws its line of remaining facts, past where the request
@@ -1089,6 +1091,22 @@ impl<'a> PaneLayout<'a> {
     }
 }
 
+/// Put the pane's scroll back at the top when there is nothing to scroll.
+///
+/// The offset and its bound are the last frame's measurement of a list, so
+/// emptying the pane - its last binding removed, or a read that failed - has to
+/// clear them: an offset left standing would let the scroll keys walk down a
+/// pane with no content, and the next request to arrive would open the pane
+/// part-way down it.
+///
+/// # Arguments
+///
+/// * `app` - the App whose pane scroll is reset.
+fn reset_scroll(app: &mut App) {
+    app.autofix_scroll_offset = 0;
+    app.autofix_scroll_max = Some(0);
+}
+
 /// Draw the pane's unreadable state: what could not be read, and why.
 ///
 /// The pane's rows come from one read, and a read that failed leaves none of
@@ -1192,34 +1210,36 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
             // A read that failed leaves no rows current, so the pane states
             // that instead of an empty list or the cards of the read before it.
             if let Some(error) = app.autofix_panel.read_error.clone() {
+                reset_scroll(app);
                 read_failure(ui, &error, palette);
                 return;
             }
             if app.autofix_panel.rows.is_empty() {
+                reset_scroll(app);
                 empty_state(ui, app, palette);
                 return;
             }
-            // Follow app-core's scroll offset only when it moves, so the wheel
-            // and the scroll bar stay egui's.
-            let offset = app.autofix_scroll_offset;
+            // One scroll position, not two. The scroll area owns the wheel, its
+            // bar and its own clamping; app-core owns the keyboard. The App's
+            // offset is pushed into the area only when app-core moved it, and
+            // wherever the area settles is written back below, so the next
+            // Ctrl+PageDown continues from where the pointer left off (E-10).
             let offset_id = egui::Id::unique("codemason_autofix_scroll_offset");
-            let moved = ui.ctx().data_mut(|d| {
-                let last = d.get_temp_mut_or_insert_with(offset_id, || u16::MAX);
-                let moved = *last != offset;
-                *last = offset;
-                moved
-            });
+            let offset = app.autofix_scroll_offset;
+            // What the area was last told to show: a difference means the offset
+            // moved under it, which only the keyboard does.
+            let pushed = ui.ctx().data(|d| d.get_temp::<u16>(offset_id));
             let mut area = egui::ScrollArea::vertical()
                 .id_salt("autofix_rows")
                 .auto_shrink([false, false]);
-            if moved {
+            if pushed != Some(offset) {
                 area = area.vertical_scroll_offset(f32::from(offset) * SCROLL_UNIT);
             }
             // The rows are sectioned by project, so a session's request sits
             // with the other requests of the same checkout.
             let sections = app.autofix_panel.sections();
             let layout = PaneLayout::new(ui, &sections);
-            area.show_viewport(ui, |ui, viewport| {
+            let output = area.show_viewport(ui, |ui, viewport| {
                 ui.set_height(layout.total());
                 for item in layout.visible(&viewport) {
                     let top = ui.max_rect().top() + item.top;
@@ -1249,6 +1269,16 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                     }
                 }
             });
+            // Where the area settled is the pane's offset, and how far it can go
+            // is its content less what fits - the same `content - viewport` the
+            // area itself clamps to. One position, reported back to the code
+            // that owns the keyboard, and the only exact bound there is.
+            let settled = (output.state.clamped_offset().y / SCROLL_UNIT).round() as u16;
+            let room = ((output.content_size.y - output.inner_rect.height()).max(0.0) / SCROLL_UNIT)
+                .round() as u16;
+            app.autofix_scroll_offset = settled;
+            app.autofix_scroll_max = Some(room);
+            ui.ctx().data_mut(|d| d.insert_temp(offset_id, settled));
         });
     // The pane is one list region for a screen reader: its header names what
     // the rows are, so the region covers both rather than only the rows that

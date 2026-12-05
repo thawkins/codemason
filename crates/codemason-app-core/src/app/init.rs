@@ -243,6 +243,7 @@ impl App {
             telemetry_scroll_offset: 0,
             context_scroll_offset: 0,
             autofix_scroll_offset: 0,
+            autofix_scroll_max: None,
             scrollbar_drag: None,
             text_selection: None,
             memory_cache_entries: Vec::new(),
