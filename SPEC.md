@@ -2598,8 +2598,7 @@ quick access button in the title strip, a native menu command and a status-bar
 service chip each name one `UiCommand` (`codemason_app_core::app`) and call
 `App::run_ui_command`, which calls the same backend method the `/command`
 handler calls - `slash_clip`, `slash_provider`, `slash_agent`,
-`open_plugin_store_category`, `open_connector_catalogue`, `set_yolo_enabled`
-and so on - then arms the status auto-expiry, as a typed command does. Nothing
+`open_plugin_store_category`, `open_connector_catalogue` and so on - then arms the status auto-expiry, as a typed command does. Nothing
 is parsed and nothing is queued, so a click takes effect at once even while a
 turn runs and cannot land in the prompt or the input history (UI-01). This
 applies to `/undo`, `/redo`, `/clip`, `/compact`, `/session new`,
@@ -2607,7 +2606,8 @@ applies to `/undo`, `/redo`, `/clip`, `/compact`, `/session new`,
 `/resume`, `/plugins claude`, `/connectors claude`, `/mcp discover`, `/theme`,
 `/cost`, `/stats`, `/doctor`, `/help` and the seven service toggles
 (`/gcf`, `/codeindex`, `/alog`, `/editlog`, `/telemetry`, `/autopilot`,
-`/yolo`). A command that needs data a click cannot carry asks for it in its
+`/yolo`). Six of the toggles run their `/command on|off` arm itself, so a
+click reports exactly what the typed command reports. A command that needs data a click cannot carry asks for it in its
 own dialog first and hands the answer to a method as a value instead:
 `App::start_swarm` for the Swarm dialog's goal, `App::apply_template` for the
 Template dialog's name, arguments and rendered text, and `App::add_project`

@@ -767,3 +767,5 @@ mod test_quit_confirmation;
 mod test_slash_mid_turn;
 #[path = "test_ui_command.rs"]
 mod test_ui_command;
+#[path = "test_ui_command_toggle_parity.rs"]
+mod test_ui_command_toggle_parity;

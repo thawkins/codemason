@@ -2011,7 +2011,7 @@ impl App {
     }
 
     /// Dispatch the `/telemetry` slash-command family.
-    fn handle_telemetry_command(&mut self, args: &str) {
+    pub(crate) fn handle_telemetry_command(&mut self, args: &str) {
         let sub = args.split_whitespace().next().unwrap_or("");
         match sub {
             "help" | "--help" | "-h" | "" => {
@@ -2767,7 +2767,7 @@ Usage: `/telemetry help|on|off|setup|counters|logs [<level>]`",
     /// SQL executed is the idempotent schema setup inside `ActivityLog::open`
     /// (`CREATE TABLE IF NOT EXISTS`, `PRAGMA journal_mode=WAL`), which does
     /// not insert, update, delete, or archive any activity events.
-    fn handle_alog_command(&mut self, args: &str) {
+    pub(crate) fn handle_alog_command(&mut self, args: &str) {
         let sub = args.split_whitespace().next().unwrap_or("").to_lowercase();
         let rest = {
             let mut parts = args.split_whitespace();
@@ -2828,7 +2828,7 @@ Usage: `/telemetry help|on|off|setup|counters|logs [<level>]`",
     /// `-h`, bare `/gcf`) renders usage without changing state; any other
     /// subcommand is rejected without touching the state or the config
     /// file (FR-003 unwanted path).
-    fn handle_gcf_command(&mut self, args: &str) {
+    pub(crate) fn handle_gcf_command(&mut self, args: &str) {
         let sub = args.split_whitespace().next().unwrap_or("").to_lowercase();
         match sub.as_str() {
             "" | "help" | "--help" | "-h" => {
@@ -4037,7 +4037,7 @@ Usage: `/telemetry help|on|off|setup|counters|logs [<level>]`",
     }
 
     /// Handle the `/editlog` slash command.
-    fn handle_editlog_command(&mut self, args: &str) {
+    pub(crate) fn handle_editlog_command(&mut self, args: &str) {
         use codemason_config::edit_log::{is_enabled as is_edit_log_enabled, persist_edit_log};
         use codemason_tools_core::edit_log::clear_edit_log_contents;
         let sub = args.split_whitespace().next().unwrap_or("").to_lowercase();
@@ -9244,7 +9244,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
     }
 
     /// Run the `/yolo` slash command.
-    fn slash_yolo(&mut self, args: &str) {
+    pub(crate) fn slash_yolo(&mut self, args: &str) {
         // `/yolo <sub>`; a bare `/yolo` toggles (spec: `/yolo on|off|status`).
         let sub = args.split_whitespace().next().unwrap_or("").to_lowercase();
         match sub.as_str() {
@@ -9516,7 +9516,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     ///
     /// Returns `Break` where the command returns early, so the dispatcher
     /// skips its trailing UI-invariant check exactly as before.
-    fn slash_autopilot(&mut self, args: &str) -> std::ops::ControlFlow<()> {
+    pub(crate) fn slash_autopilot(&mut self, args: &str) -> std::ops::ControlFlow<()> {
         let sub = args.split_whitespace().next().unwrap_or("").to_lowercase();
         match sub.as_str() {
             "help" | "" => {

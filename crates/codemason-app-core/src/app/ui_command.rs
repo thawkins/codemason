@@ -24,7 +24,6 @@ use codemason_connectors::CategoryFilter;
 use codemason_plugins::StoreKind;
 
 use crate::app::App;
-use crate::app::state::LogLevel;
 
 /// One UI operation a frontend runs directly.
 ///
@@ -183,16 +182,19 @@ impl App {
                 let _ = self.slash_doctor("").await;
             }
             UiCommand::Help => self.slash_help(),
-            UiCommand::Gcf(on) => self.set_gcf_enabled(on),
+            // The on/off toggles run their `/command on|off` arm itself, so the
+            // report and the status line cannot drift from the typed command's
+            // (they had: AC-06).
+            UiCommand::Gcf(on) => self.handle_gcf_command(on_off(on)),
             UiCommand::CodeIndex(on) => self.set_code_index_enabled(on),
-            UiCommand::ActivityLog(on) => self.set_activity_log_enabled(on),
-            UiCommand::Autopilot(on) => self.set_autopilot_enabled(on),
-            UiCommand::EditLog(on) => self.set_edit_log_enabled(on),
-            UiCommand::Telemetry(on) => self.set_telemetry_toggled(on),
-            UiCommand::Yolo(on) => {
-                // INTENTIONAL: a failed save is reported in the status line and the log.
-                let _ = self.set_yolo_enabled(on);
+            UiCommand::ActivityLog(on) => self.handle_alog_command(on_off(on)),
+            UiCommand::Autopilot(on) => {
+                // INTENTIONAL: `on`/`off` never break; only a bad argument does.
+                let _ = self.slash_autopilot(on_off(on));
             }
+            UiCommand::EditLog(on) => self.handle_editlog_command(on_off(on)),
+            UiCommand::Telemetry(on) => self.handle_telemetry_command(on_off(on)),
+            UiCommand::Yolo(on) => self.slash_yolo(on_off(on)),
             UiCommand::AutofixPanel => self.set_autofix_panel_shown(true),
         }
         if self.status == status_before {
@@ -211,38 +213,6 @@ impl App {
         }
     }
 
-    /// Turn GCF tool-result encoding on or off, persisting the choice.
-    ///
-    /// The same path as `/gcf on|off`: a failed save still applies the change
-    /// to the live session, and the status line says it is unsaved.
-    pub(crate) fn set_gcf_enabled(&mut self, enable: bool) {
-        let sub = if enable { "on" } else { "off" };
-        match codemason_config::gcf::persist_gcf(enable) {
-            Ok(()) => {
-                // FR-002: invalidate the cached config so the next turn picks
-                // up the newly-saved file.
-                self.session_processor.invalidate_config_cache();
-                self.append_assistant_text(&format!(
-                    "From: /gcf {sub}\n\n\u{2705} GCF encoding of tool results {} \
-                     (persisted to the config file).",
-                    if enable { "enabled" } else { "disabled" }
-                ));
-                self.status = format!("gcf: {sub}");
-            }
-            Err(e) => {
-                // FR-002: the in-memory toggle still applies to the live
-                // session when saving fails; the status says it is unsaved.
-                codemason_config::gcf::set_enabled(enable);
-                self.append_assistant_text(&format!(
-                    "From: /gcf {sub}\n\n\u{26a0} GCF encoding {} for this session, but \
-                     saving the config failed: {e} (unsaved).",
-                    if enable { "enabled" } else { "disabled" }
-                ));
-                self.status = format!("gcf: {sub} (unsaved)");
-            }
-        }
-    }
-
     /// Turn the code index on or off, persisting `code_index.enabled`.
     ///
     /// `on` starts the watcher when the index is already built; `off` stops
@@ -253,137 +223,6 @@ impl App {
             self.codeindex_on();
         } else {
             self.codeindex_off();
-        }
-    }
-
-    /// Turn activity logging on or off, persisting the choice.
-    pub(crate) fn set_activity_log_enabled(&mut self, enable: bool) {
-        let sub = if enable { "on" } else { "off" };
-        match codemason_config::activity_log::persist_activity_log(enable) {
-            Ok(()) => {
-                self.append_assistant_text(&format!(
-                    "From: /alog {sub}\n\n\u{2705} Activity logging {}.",
-                    if enable { "enabled" } else { "disabled" }
-                ));
-                self.status = format!("alog: {sub}");
-            }
-            Err(e) => {
-                self.append_assistant_text(&format!(
-                    "From: /alog {sub}\n\n\u{26a0} Failed to persist activity-log state: {e}"
-                ));
-                self.status = format!("alog: persist failed ({e})");
-            }
-        }
-    }
-
-    /// Turn autopilot on or off.
-    ///
-    /// `on` starts an unbounded run, as `/autopilot on` without limits does.
-    pub(crate) fn set_autopilot_enabled(&mut self, enable: bool) {
-        if enable {
-            self.start_autopilot(None, None);
-            self.append_assistant_text(
-                "From: /autopilot\n **Autopilot ON** - agent will run autonomously.\n\
-                 Call `task_complete` to signal completion, or `/autopilot off` to stop.",
-            );
-            self.status = " autopilot".to_string();
-            self.push_log_no_agent(LogLevel::Info, "autopilot enabled".to_string());
-        } else {
-            self.stop_autopilot();
-            self.append_assistant_text(
-                "From: /autopilot\n **Autopilot OFF** - returning to interactive mode.",
-            );
-            self.status = "ready".to_string();
-            self.status_set_at = None;
-            self.push_log_no_agent(LogLevel::Info, "autopilot disabled".to_string());
-        }
-    }
-
-    /// Turn per-edit logging on or off, persisting the choice.
-    pub(crate) fn set_edit_log_enabled(&mut self, enable: bool) {
-        let sub = if enable { "on" } else { "off" };
-        match codemason_config::edit_log::persist_edit_log(enable) {
-            Ok(()) => {
-                self.append_assistant_text(&format!(
-                    "From: /editlog {sub}\n\n[ok] Edit-operation logging {}.",
-                    if enable { "enabled" } else { "disabled" }
-                ));
-                self.status = format!("editlog: {}", if enable { "enabled" } else { "disabled" });
-            }
-            Err(e) => {
-                self.append_assistant_text(&format!(
-                    "From: /editlog {sub}\n\n[warn] Failed to persist edit-log state: {e}"
-                ));
-                self.status = format!("editlog: persist failed ({e})");
-            }
-        }
-    }
-
-    /// Turn OTLP telemetry export on or off, reporting a refusal in full.
-    pub(crate) fn set_telemetry_toggled(&mut self, enable: bool) {
-        let sub = if enable { "on" } else { "off" };
-        match self.set_telemetry_enabled(enable) {
-            Ok(()) => {
-                self.append_assistant_text(&format!(
-                    "From: /telemetry {sub}\n\n\u{2705} OpenTelemetry metrics and log \
-                     export {}.",
-                    if enable { "enabled" } else { "disabled" }
-                ));
-                self.status = format!("telemetry: {sub}");
-            }
-            Err(e) => {
-                self.append_assistant_text(&format!(
-                    "From: /telemetry {sub}\n\n[err] Telemetry was not changed: {e}"
-                ));
-                self.status = format!("telemetry: {sub} failed");
-            }
-        }
-    }
-
-    /// Turn YOLO mode on or off, persisting the choice.
-    ///
-    /// # Returns
-    ///
-    /// The new state, or `None` when it could not be persisted (the failure is
-    /// reported in the status line and the log).
-    pub(crate) fn set_yolo_enabled(&mut self, enable: bool) -> Option<bool> {
-        match codemason_config::yolo::persist_yolo(enable) {
-            Ok(()) => {
-                let label = if enable { "ENABLED [warn]" } else { "disabled" };
-                let mut output = format!("From: /yolo\n## YOLO mode {label}\n\n");
-                if enable {
-                    output.push_str(
-                        "All command validation is now **bypassed**:\n\
-                         - Bash denied-pattern checks - **off**\n\
-                         - Dynamic context allowlist - **off**\n\
-                         - MCP config validation - **off**\n\
-                         - Obfuscation detection - **off**\n\n\
-                         [warn]  The agent can now execute **any** command without \
-                         restriction.\n",
-                    );
-                } else {
-                    output.push_str("All safety checks have been **re-enabled**.\n");
-                }
-                self.append_assistant_text(&output);
-                self.status = format!("YOLO mode {label}");
-                self.push_log_no_agent(
-                    if enable {
-                        LogLevel::Warn
-                    } else {
-                        LogLevel::Info
-                    },
-                    format!("YOLO mode {label}"),
-                );
-                Some(enable)
-            }
-            Err(e) => {
-                self.status = format!("[warn] failed to persist YOLO mode: {e}");
-                self.append_assistant_text(&format!(
-                    "From: /yolo\n[warn] Failed to persist YOLO mode: {e}\n"
-                ));
-                self.push_log_no_agent(LogLevel::Error, format!("YOLO persist failed: {e}"));
-                None
-            }
         }
     }
 
@@ -446,4 +285,9 @@ impl App {
             Err(message) => self.status = format!("project: {message}"),
         }
     }
+}
+
+/// The `/command` argument for a toggle's new state.
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
 }
