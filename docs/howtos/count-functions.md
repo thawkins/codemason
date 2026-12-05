@@ -4,9 +4,8 @@ Counts **named function definitions** in a crate's source tree. Rust and Python
 are counted accurately; other languages fall back to an approximate regex mode.
 
 This is the multi-language counter. `tools/count_functions.py` is the newer
-Rust-only counter whose numbers the checked-in `function-counts.*` reports are
-generated from; the two agree on production totals and differ only in the cases
-[tools/README.md](../../tools/README.md#cross-check) lists.
+Rust-only counter; the two agree on production totals and differ only in the
+cases [tools/README.md](../../tools/README.md#cross-check) lists.
 
 ## Run it
 
