@@ -741,3 +741,69 @@ fn test_sessions_card_request_row_shows_the_focus_ring() {
         });
     assert!(ring, "the focused request draws the focus ring");
 }
+
+#[test]
+fn test_sessions_row_badge_puts_a_paused_binding_before_a_failing_one() {
+    // A paused binding is work waiting on the user, and that is what they have
+    // to act on; the same request read as a plain CI failure gives them
+    // nothing to do. The amber badge hides nothing either: the row's card
+    // still names why the request cannot land, so both facts are there.
+    let mut rig = rig();
+    let id = rig
+        .harness
+        .state()
+        .app()
+        .session
+        .session_id
+        .clone()
+        .expect("the session");
+    let app = rig.harness.state_mut().app_mut();
+    app.storage.set_autofix_paused(&id, true).expect("pause");
+    app.sidebar.dirty = true;
+    codemason_app_core::sessions_sidebar_state::refresh_if_dirty(app);
+    // The reasons are read out of storage on refresh, so they go in after it.
+    app.sidebar.request_problems.insert(
+        ("github.com".to_string(), "acme/app".to_string(), 2),
+        codemason_storage::RequestProblem {
+            conflict: false,
+            ci_failed: true,
+        },
+    );
+
+    let app = rig.harness.state().app();
+    let palette = codemason_gui::palette::palette_for(app, &rig.harness.ctx);
+    let badge = codemason_gui::panels::sessions::pr_badge(app, &id);
+    assert_eq!(
+        badge.state,
+        codemason_gui::panels::sessions::PrState::Paused,
+        "paused outranks a request that cannot land"
+    );
+    assert_eq!(
+        codemason_gui::panels::sessions::pr_colour(badge.state, &palette),
+        palette.warning,
+        "amber: the work is waiting on the user"
+    );
+
+    // The tooltip the row's card is built from says both facts on its
+    // Requests line, so the amber badge drops no reason: the same line names
+    // the pause and why the request cannot land.
+    let details = codemason_gui::panels::sessions::session_details(
+        rig.harness.state().app(),
+        &id,
+        "2026-12-05T00:00:00Z",
+        None,
+        None,
+    );
+    let requests = details
+        .iter()
+        .find(|line| line.starts_with("Requests:"))
+        .unwrap_or_else(|| panic!("the card describes the requests: {details:?}"));
+    assert!(
+        requests.contains("Auto-fix waiting on you"),
+        "the pause is named: {requests}"
+    );
+    assert!(
+        requests.contains("cannot land: CI failed"),
+        "the reason it cannot land is named too: {requests}"
+    );
+}

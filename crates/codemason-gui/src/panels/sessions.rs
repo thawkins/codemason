@@ -206,7 +206,9 @@ pub enum PrState {
     /// list draws a merged request in.
     Merged,
     /// The session's newest request cannot land: CI failed for its head
-    /// commit, or it conflicts with its target branch. Drawn red.
+    /// commit, or it conflicts with its target branch. Drawn red. A paused
+    /// binding reads as [`Self::Paused`] instead, and its reasons are named in
+    /// the row's tooltip.
     Failing,
 }
 
@@ -242,6 +244,16 @@ pub fn pr_badge(app: &App, id: &str) -> PrBadge {
             state: PrState::Merged,
         };
     }
+    // A paused binding outranks one that cannot land: paused means the work
+    // is waiting on the user, and that is what they have to act on. The
+    // reasons it cannot land are still named in the row's tooltip, so the
+    // amber badge hides nothing.
+    if app.sidebar.bound.get(id) == Some(&true) {
+        return PrBadge {
+            count: total.max(1),
+            state: PrState::Paused,
+        };
+    }
     // A request that cannot land reads red. Its reason is the newest open
     // request's, since a merged or closed one has no CI left to fail.
     if !newest_request_problem(app, id).is_clean() {
@@ -251,11 +263,7 @@ pub fn pr_badge(app: &App, id: &str) -> PrBadge {
         };
     }
     match (app.sidebar.bound.get(id), total) {
-        (Some(true), n) => PrBadge {
-            count: n.max(1),
-            state: PrState::Paused,
-        },
-        (Some(false), n) => PrBadge {
+        (Some(_), n) => PrBadge {
             count: n.max(1),
             state: PrState::Active,
         },
@@ -411,17 +419,20 @@ pub fn session_fields(
         fields.push(TipField::new("Branch", value));
     }
     let badge = pr_badge(app, id);
+    let problem = newest_request_problem(app, id);
     let state = match badge.state {
-        PrState::None | PrState::Past | PrState::Failing => String::new(),
+        PrState::None | PrState::Past => String::new(),
+        PrState::Failing => String::new(),
         PrState::Active => " (one bound)".to_string(),
         PrState::Paused => " (one bound, Auto-fix waiting on you)".to_string(),
         PrState::Merged => " (merged)".to_string(),
     };
     let mut value = format!("{}{state}", badge.count);
-    // Name what is wrong, so a red badge says why rather than only that
-    // something is.
-    if matches!(badge.state, PrState::Failing) {
-        let labels = newest_request_problem(app, id).labels();
+    // Name what is wrong, so a request that cannot land says why rather than
+    // only that something is - and a paused one says both, because the user
+    // needs both facts to act.
+    if !problem.is_clean() {
+        let labels = problem.labels();
         value.push_str(&format!(
             " ({} cannot land: {})",
             labels.len(),
@@ -430,7 +441,7 @@ pub fn session_fields(
     }
     // Nothing has happened with a request, and nothing is wrong with one: the
     // row's own request icon already says there are none.
-    if badge.count > 0 || matches!(badge.state, PrState::Failing) {
+    if badge.count > 0 || !problem.is_clean() {
         fields.push(TipField::new("Requests", value));
     }
     fields
