@@ -126,9 +126,33 @@ pub fn row_colour(watched: bool, paused: bool, archived: bool, palette: &Palette
     }
 }
 
+/// The least room a strip keeps for its value, in points, whatever its caption
+/// needs: the value is the fact, and a caption that leaves it nothing has said
+/// nothing.
+pub const STRIP_VALUE_MIN_WIDTH: f32 = 72.0;
+
+/// The room a strip's caption gets once its value's minimum is reserved.
+///
+/// # Arguments
+///
+/// * `room` - the strip's whole width, in points.
+/// * `spacing` - the gap between the caption and the value.
+///
+/// # Returns
+///
+/// What is left for the caption; never less than nothing. A pane too narrow to
+/// hold both [`STRIP_VALUE_MIN_WIDTH`] and a caption splits what it has, so
+/// neither disappears.
+#[must_use]
+pub fn caption_room(room: f32, spacing: f32) -> f32 {
+    let reserved = STRIP_VALUE_MIN_WIDTH.min(room / 2.0);
+    (room - reserved - spacing).max(0.0)
+}
+
 /// Draw one header strip: `label` in the caption size on the left, `value`
-/// at the right edge. Both fit the pane's width, because the value is cut
-/// with an ellipsis rather than wrapped.
+/// at the right edge. Both fit the pane's width, because each is cut with an
+/// ellipsis rather than wrapped, and the value keeps a minimum room
+/// ([`STRIP_VALUE_MIN_WIDTH`]) so a narrow pane cannot squeeze it to nothing.
 ///
 /// # Arguments
 ///
@@ -140,7 +164,17 @@ pub fn row_colour(watched: bool, paused: bool, archived: bool, palette: &Palette
 fn strip(ui: &mut egui::Ui, palette: &Palette, label: &str, value: &str, colour: Color32) {
     let variant = rgb(palette.m3.on_surface_variant);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(text_size::SMALL).color(variant));
+        let spacing = ui.spacing().item_spacing.x;
+        let room = caption_room(ui.available_width(), spacing);
+        ui.scope(|ui| {
+            ui.set_max_width(room);
+            let caption = ui.add(
+                Label::new(RichText::new(label).size(text_size::SMALL).color(variant))
+                    .truncate()
+                    .show_tooltip_when_elided(false),
+            );
+            plain_tooltip(caption, palette, label);
+        });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // A value too wide for the pane is cut at its edge, and the hover
             // gives it back whole. `egui`'s own elided tooltip is turned off so
@@ -157,17 +191,21 @@ fn strip(ui: &mut egui::Ui, palette: &Palette, label: &str, value: &str, colour:
 
 /// The watcher's cadence and attempt cap, e.g. `every 60s, pauses after 3`.
 ///
+/// The cap is left out when it is not known: `pauses after 0` was a setting
+/// the watcher never had.
+///
 /// # Returns
 ///
 /// The settings, or an empty string when the watcher never ran.
-fn cadence(watcher: &AutofixWatcherView) -> String {
+#[must_use]
+pub fn cadence(watcher: &AutofixWatcherView) -> String {
     let Some(poll_secs) = watcher.poll_secs else {
         return String::new();
     };
-    format!(
-        "every {poll_secs}s, pauses after {}",
-        watcher.max_attempts.unwrap_or(0)
-    )
+    match watcher.max_attempts {
+        Some(attempts) => format!("every {poll_secs}s, pauses after {attempts}"),
+        None => format!("every {poll_secs}s"),
+    }
 }
 
 /// The age of the watcher's last poll, e.g. `12s ago`, and what that poll
@@ -344,13 +382,23 @@ fn problems(ui: &mut egui::Ui, app: &App, palette: &Palette) {
 
 /// Draw one project's heading: the project's name and how many requests are
 /// listed under it, above that section's rows.
+///
+/// One line whatever the project is called: a wrapped heading broke the rhythm
+/// of the sections, so a long name is cut with an ellipsis and the hover gives
+/// it back whole.
 fn section_heading(ui: &mut egui::Ui, project: &str, count: usize, palette: &Palette) {
-    ui.label(
-        RichText::new(format!("{project} ({count})"))
-            .size(text_size::BODY)
-            .strong()
-            .color(rgb(palette.m3.on_surface)),
+    let text = format!("{project} ({count})");
+    let heading = ui.add(
+        Label::new(
+            RichText::new(&text)
+                .size(text_size::BODY)
+                .strong()
+                .color(rgb(palette.m3.on_surface)),
+        )
+        .truncate()
+        .show_tooltip_when_elided(false),
     );
+    plain_tooltip(heading, palette, &text);
 }
 
 /// The facts about one request, in reading order: whether it is waiting on the

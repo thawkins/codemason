@@ -128,6 +128,29 @@ fn rig() -> Rig {
     rig
 }
 
+/// A window whose Auto-fix pane lists one request in a project called `name`.
+fn rig_with_project(name: &str) -> Rig {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let session = format!("s-{}", name.len());
+    bind_all(
+        &app.storage,
+        &[(
+            session.clone(),
+            checkout(name),
+            request(&session, "acme/app", 1),
+        )],
+    );
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    rig
+}
+
 #[test]
 fn test_autofix_panel_rows_open_the_request_in_a_browser() {
     let mut rig = rig();
@@ -1073,5 +1096,96 @@ fn test_autofix_panel_header_value_gives_the_whole_number_on_hover() {
         rig.harness.query_all_by_label(&counts).count(),
         2,
         "hovering the value repeats it whole"
+    );
+}
+
+#[test]
+fn test_autofix_panel_cadence_omits_an_unknown_attempt_cap() {
+    // E-07: `cadence` printed `pauses after 0` when the cap was not known,
+    // which is a setting the watcher never had.
+    use codemason_app_core::autofix_panel::AutofixWatcherView;
+    let running = |max_attempts| AutofixWatcherView {
+        running: true,
+        poll_secs: Some(60),
+        max_attempts,
+        ..Default::default()
+    };
+    assert_eq!(
+        codemason_gui::panels::autofix::cadence(&running(Some(3))),
+        "every 60s, pauses after 3"
+    );
+    assert_eq!(
+        codemason_gui::panels::autofix::cadence(&running(None)),
+        "every 60s",
+        "an unknown cap is not a cap of zero"
+    );
+    assert_eq!(
+        codemason_gui::panels::autofix::cadence(&AutofixWatcherView::default()),
+        "",
+        "a watcher that never ran has no cadence"
+    );
+}
+
+#[test]
+fn test_autofix_panel_header_reserves_room_for_its_value() {
+    // E-07: the caption was never elided, so at a narrow width it kept its
+    // room and the value - the fact the strip exists to state - truncated to
+    // nothing. The caption now gives way to a minimum for the value.
+    use codemason_gui::panels::autofix::{STRIP_VALUE_MIN_WIDTH, caption_room};
+    let wide = caption_room(300.0, 8.0);
+    assert!(
+        (300.0 - wide - 8.0 - STRIP_VALUE_MIN_WIDTH).abs() < 0.001,
+        "a roomy strip leaves the value its minimum, got {wide} for the caption"
+    );
+    let narrow = caption_room(80.0, 8.0);
+    assert!(
+        80.0 - narrow - 8.0 >= 40.0,
+        "a pane too narrow for both splits what it has, got {narrow} for the caption"
+    );
+    assert_eq!(
+        caption_room(10.0, 8.0),
+        0.0,
+        "a caption never takes a negative room"
+    );
+}
+
+/// The height of the section heading whose text starts with `prefix`.
+fn heading_height(rig: &Rig, prefix: &str) -> f32 {
+    painted_texts(rig.harness.output())
+        .into_iter()
+        .find(|(text, _)| text.starts_with(prefix))
+        .map(|(_, rect)| rect.height())
+        .unwrap_or_else(|| panic!("no painted text starts with {prefix}"))
+}
+
+#[test]
+fn test_autofix_panel_section_heading_stays_on_one_line() {
+    // E-07: a long project name wrapped the section heading over two or more
+    // lines and broke the rhythm between sections. It is cut with an ellipsis
+    // instead, and the hover gives it back whole.
+    const LONG: &str = "a-project-whose-name-is-far-too-long-for-this-narrow-pane";
+    let short = rig_with_project("shorty");
+    let mut long = rig_with_project(LONG);
+    let one_line = heading_height(&short, "shorty");
+    let cut = heading_height(&long, "a-project-");
+    assert!(
+        (cut - one_line).abs() < 1.0,
+        "the heading is one line: {cut} pt against {one_line} pt"
+    );
+
+    // Nothing is lost by the cut: the heading's name is the whole of it, and
+    // the hover repeats it.
+    let heading = long.harness.get_by_label_contains(LONG).rect();
+    assert_eq!(
+        long.harness.get_all_by_label_contains(LONG).count(),
+        1,
+        "the heading states its name once"
+    );
+    long.harness.hover_at(heading.center());
+    long.harness.run();
+    assert_eq!(
+        long.harness.get_all_by_label_contains(LONG).count(),
+        2,
+        "hovering the cut heading repeats it whole"
     );
 }
