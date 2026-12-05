@@ -117,6 +117,38 @@
   `Shift+Tab`, `Enter` and `Space` stay in egui's input while one of those
   controls holds the focus. A cut wake-up headline and a cut header value now
   give their whole text back in the Material tooltip (AUTOFIXPLAN M4.1-M4.4).
+- Fixed: Auto-fix's colours did not come from the window's Material roles, so a
+  theme's own roles never reached them. The pane's row swatch, its header state
+  colours and the status bar's Auto-fix line were the legacy semantic fields
+  (`success`, `warning`, `muted`), and a merged request was drawn in a
+  categorical literal on the sidebar while its card's badge filled with
+  `tertiary_container` - two colours for one state. They now name roles:
+  `primary` while Auto-fix watches, `tertiary` while it waits on the reader,
+  `on_surface_variant` once nothing watches, and the merged icon reads its
+  colour from the badge it belongs to (a solid `tertiary`), so the two cannot
+  drift apart again. The card's line heights follow the window's type size
+  instead of four written-down points (18, 20, 16, 8) and a hand-tightened
+  inset, so a reader who sets their text larger gets a taller card rather than
+  14-point text in rows sized for a 14-point scale; the header strips and the
+  pane's other lines are the new `material::strip` component, which owns the
+  elision and the one tooltip; and the status bar's Auto-fix state is a dense
+  assist chip with the Auto-fix icon, cut to its fixed slot and whole on hover,
+  whose press shows the pane (`UiCommand::AutofixPanel`) instead of being a
+  control that looks pressable and does nothing (AUTOFIXPLAN M6.1-M6.4).
+- Fixed: the Auto-fix pane and a session row's request facts said things they
+  could not check, and lost what they did know. A header state or count that
+  wrapped, a tab count that counted bindings rather than the rows the pane
+  shows, a request number elided out of its own column, a supporting line that
+  ran to a third row, a **Check now** that took a second click while a poll ran,
+  a scroll that ignored the wheel, and a sidebar request read that failed and
+  then drew as "nothing wrong" are all corrected: the header is three pinned
+  strips, the tab counts the pane's rows (paused included), the number's column
+  is sized from the widest count in the set, the supporting line stops at the
+  documented two rows with a `...` and the rest counted, the button is disabled
+  and says `Checking...` while it scans, the keyboard continues from where the
+  wheel left the list, and a request whose state could not be read reads `?`
+  with `data unavailable` - a different claim from "clean" (AUTOFIXPLAN
+  M5.1-M5.9).
 - Fixed: an edit whose `old_string` is indented with a non-ASCII space (an
   NBSP pasted from a web page) no longer panics the match cascade.
   `indent_shift` cut both indentation prefixes at a byte count taken from the

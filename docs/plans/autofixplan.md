@@ -306,7 +306,70 @@ Three notes on the tests themselves:
   to a 60 s deadline now.
 
 The binding fixes that landed before M4 closed M2.1, M2.3-M2.7 and M0.6;
-M6-M9 are still open.
+M7-M9 are still open.
+
+**M6 is complete**: M6.1-M6.4 are complete, each with a test that fails when the
+fix is removed:
+
+- M6.1 the pane's row swatch, its header state colours and the status bar's
+  Auto-fix line used the legacy semantic fields (`success`, `warning`, `muted`),
+  which the M3 roles never reached, and a merged request was drawn in
+  `ThemeColor::Categorical(4)` on the sidebar while its card's badge filled with
+  `tertiary_container` - two colours for one state. Every one of those now names
+  a role: `primary` while Auto-fix watches, `tertiary` while it waits on the
+  reader, `on_surface_variant` once nothing watches (`row_colour`, the watcher
+  strip, the `Requests` count), and the merged icon reads its colour from the
+  badge it belongs to - `BadgeTone::TertiarySolid`, the `tertiary` role filled
+  solid rather than shaded into a container - so the two cannot drift apart
+  again. Tests: `test_sessions_sidebar_pr_badge_shares_its_merged_role_with_the_card_badge`
+  (red with the icon on `tertiary_container`: `left: #1D343C right: #56C2D6`,
+  and it runs over every built-in theme) and
+  `test_autofix_panel_row_swatch_speaks_in_the_m3_state_roles`.
+- M6.2 the card's inset was `space::MD` (the Material inset tightened by hand)
+  and its status line, title line, supporting line and dot were the raw points
+  18, 20, 16 and 8, so a window whose type is set larger drew the same 14 and 11
+  point lines into rows sized for the scale as written. `CardGeometry` now
+  measures every height from the fonts the card paints with - the inset is
+  `material::card::padding()`, each line is its font's own row, the status line
+  is never shorter than the badge that shares it - and the fonts themselves
+  follow the window's body text style against the M3 body size, so
+  `CARD_HEIGHT` became `card_max_height(ctx)` and the scroll unit is half of
+  what it returns. Test: `test_autofix_panel_card_grows_with_the_text_size`
+  (red with `type_scale` pinned to 1.0), which repeats the geometry assertion at
+  twice the body size, next to the existing
+  `test_autofix_panel_card_layout_keeps_the_mode_off_a_long_title`.
+- M6.3 the header strip was hand-rolled from two `egui::Label`s and the pane
+  reached for a plain label everywhere else it wanted a line of text, so the
+  elision, the tooltip and the colours were restated at each site, and the
+  card's cut-title tooltip came from egui's own tooltip. `material::strip` now
+  owns that line - `strip()` for the named fact, `line()` for a heading or a
+  count, `paragraph()` for what a pane says about itself - all of them through
+  `plain_tooltip`, which the card uses too. The pane has no direct
+  `egui::Label`, `ui.label` or `on_hover_text` left. Tests: the new
+  `crates/codemason-gui/tests/test_material_strip.rs` (red with `caption_room`
+  reserving nothing, and red with `line` wrapping: `not wrapped over 3 rows`),
+  alongside the pane's own header tests.
+- M6.4 the status bar stated Auto-fix's condition as a muted string in a fixed
+  slot, in the body font, with nothing to do about it. It is a dense assist
+  chip with the Auto-fix icon in a slot of the same width (measured by
+  `chip_dense_width` from the chip's own geometry, so the room reserved is the
+  room the chip takes), the whole line on hover, and a press that shows the
+  pane - `UiCommand::AutofixPanel`, because a chip that looks pressable and does
+  nothing is the button-that-lies this plan keeps removing. The rest of a short
+  line's slot is filled with space, so the bar's rows still cost the same
+  whatever the line says. Tests:
+  `test_status_bar_autofix_state_is_a_chip_that_opens_the_pane` (red with a
+  plain label: `left: Label right: Button`),
+  `test_material_chip_capped_dense_chip_fits_the_room_it_is_given` (red with
+  the padding left out of the measurement) and
+  `test_ui_command_autofix_panel_shows_the_pane`, with M5.1's
+  `test_status_bar_autofix_line_never_grows_the_bar` still green.
+
+The Material conformance review also turned up one thing outside the plan:
+`scripts/check-theme-literals.sh` was failing on `main`, because M5.1's slot
+measurement used `Color32::PLACEHOLDER` - an egui marker rather than a colour,
+but a literal the gate cannot tell apart. It measures with `TRANSPARENT` now
+(what `badge_size` uses), fixed in its own commit.
 
 ## Findings register
 
@@ -534,6 +597,8 @@ reachable with Tab/Enter/Esc and Shift+F10, and reports through accesskit.
 | M5.9 | E-15 | Make an unreadable sidebar cache render as "data unavailable", distinct from "clean". | A test with a failing cache read asserts the badge/state says so. |
 
 ### M6 - Material conformance (S4)
+
+**Done** - see Progress for what each task changed and the test that pins it.
 
 | Task | Finding | Work | Verification |
 | --- | --- | --- | --- |
