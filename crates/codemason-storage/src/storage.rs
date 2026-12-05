@@ -3040,20 +3040,39 @@ impl Storage {
     /// Returns an error if the query fails.
     pub fn automerge_armed(&self, binding: &SessionRequest) -> Result<bool> {
         let conn = lock_conn_read!(self)?;
-        let armed = conn
-            .prepare_cached(
-                "SELECT 1 FROM session_requests WHERE session_id = ?1 AND repo = ?2 \
-                 AND number = ?3 AND forge = ?4 AND host = ?5 AND autofix = 1 \
-                 AND autofix_paused = 0 AND automerge = 1",
-            )?
-            .exists(params![
-                binding.session_id,
-                binding.repo,
-                i64::try_from(binding.number).unwrap_or(i64::MAX),
-                binding.forge,
-                binding.host
-            ])?;
-        Ok(armed)
+        binding_current(&conn, binding, " AND automerge = 1")
+    }
+
+    /// Pauses Auto-fix for `binding` only if the session is still bound to
+    /// that request with Auto-fix on and not paused - the attempt-cap pause
+    /// the watcher writes (audit AF-02). It used to pause by session id after
+    /// an unguarded read, so a rebind during the poll paused the new binding,
+    /// an `/autofix off` mid-poll still got a pause, and two processes both
+    /// paused and both announced it.
+    ///
+    /// # Returns
+    ///
+    /// `true` when this call paused it; `false` when the binding changed,
+    /// Auto-fix is off, or it is already paused.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the transaction fails.
+    pub fn pause_autofix_if_current(&self, binding: &SessionRequest) -> Result<bool> {
+        let mut conn = lock_conn!(self)?;
+        // IMMEDIATE for the reason `record_autofix_wakeup` uses it: the check
+        // and the write are one step, so a rebind, an `/autofix off` or a second
+        // process's pause landing between them cannot be overwritten or doubled.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !binding_current(&tx, binding, "")? {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE session_requests SET autofix_paused = 1 WHERE session_id = ?1",
+            params![binding.session_id],
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Pauses (or resumes) Auto-fix for session `session_id` without
@@ -3354,19 +3373,7 @@ impl Storage {
         // SHA - one comment, two wake-ups. `Ever` needs the read and the
         // insert to be a single step.
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let current: bool = tx
-            .prepare_cached(
-                "SELECT 1 FROM session_requests WHERE session_id = ?1 AND repo = ?2 \
-                 AND number = ?3 AND forge = ?4 AND host = ?5 AND autofix = 1 \
-                 AND autofix_paused = 0",
-            )?
-            .exists(params![
-                session_id,
-                binding.repo,
-                i64::try_from(binding.number).unwrap_or(i64::MAX),
-                binding.forge,
-                binding.host
-            ])?;
+        let current = binding_current(&tx, binding, "")?;
         if !current {
             return Ok(Vec::new());
         }
@@ -3453,19 +3460,7 @@ impl Storage {
         // IMMEDIATE for the reason `record_autofix_wakeup` uses it: the reads
         // that decide this write must not be stale by the time it lands.
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let current: bool = tx
-            .prepare_cached(
-                "SELECT 1 FROM session_requests WHERE session_id = ?1 AND repo = ?2 \
-                 AND number = ?3 AND forge = ?4 AND host = ?5 AND autofix = 1 \
-                 AND autofix_paused = 0",
-            )?
-            .exists(params![
-                session_id,
-                binding.repo,
-                i64::try_from(binding.number).unwrap_or(i64::MAX),
-                binding.forge,
-                binding.host
-            ])?;
+        let current = binding_current(&tx, binding, "")?;
         if !current {
             return Ok(false);
         }
@@ -3474,14 +3469,7 @@ impl Storage {
         // `/autofix on` still clears the history it always cleared; the notice's
         // own kind is excluded, because a repeat of the notice is the dedup
         // below rather than a wake-up.
-        let woken: bool = tx
-            .prepare_cached(
-                "SELECT 1 FROM autofix_events e \
-                 JOIN session_requests r ON r.session_id = e.session_id \
-                 WHERE e.session_id = ?1 AND e.head_sha = ?2 AND e.kind <> ?3 \
-                   AND e.fired_at > COALESCE(r.autofix_resumed_at, '') LIMIT 1",
-            )?
-            .exists(params![session_id, head_sha, kind])?;
+        let woken = woken_at_commit(&tx, session_id, head_sha, kind)?;
         if woken {
             return Ok(false);
         }
@@ -3528,30 +3516,11 @@ impl Storage {
         // reads that decide this write must not be stale when it lands, or two
         // processes both claim the commit.
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let current: bool = tx
-            .prepare_cached(
-                "SELECT 1 FROM session_requests WHERE session_id = ?1 AND repo = ?2 \
-                 AND number = ?3 AND forge = ?4 AND host = ?5 AND autofix = 1 \
-                 AND autofix_paused = 0",
-            )?
-            .exists(params![
-                session_id,
-                binding.repo,
-                i64::try_from(binding.number).unwrap_or(i64::MAX),
-                binding.forge,
-                binding.host
-            ])?;
+        let current = binding_current(&tx, binding, "")?;
         if !current {
             return Ok(None);
         }
-        let woken: bool = tx
-            .prepare_cached(
-                "SELECT 1 FROM autofix_events e \
-                 JOIN session_requests r ON r.session_id = e.session_id \
-                 WHERE e.session_id = ?1 AND e.head_sha = ?2 AND e.kind <> ?3 \
-                   AND e.fired_at > COALESCE(r.autofix_resumed_at, '') LIMIT 1",
-            )?
-            .exists(params![session_id, head_sha, kind])?;
+        let woken = woken_at_commit(&tx, session_id, head_sha, kind)?;
         if woken {
             return Ok(None);
         }
@@ -8942,4 +8911,48 @@ impl codemason_types::provider_auth::ProviderAuthSource for Storage {
     fn get_provider_auth(&self, provider_id: &str) -> Result<Option<String>> {
         Self::get_provider_auth(self, provider_id)
     }
+}
+
+/// Whether the session row for `binding` is still bound to that same request
+/// (session, repo, number, forge, host) with Auto-fix on and not paused, plus
+/// `extra` (an `AND ...` clause or `""`).
+///
+/// The one statement of the binding-identity rule every guarded Auto-fix write
+/// re-checks inside its transaction; it was copied four times and kept being
+/// adjusted (audit AF-07).
+fn binding_current(
+    conn: &rusqlite::Connection,
+    binding: &SessionRequest,
+    extra: &str,
+) -> Result<bool> {
+    let sql = format!(
+        "SELECT 1 FROM session_requests WHERE session_id = ?1 AND repo = ?2 \
+         AND number = ?3 AND forge = ?4 AND host = ?5 AND autofix = 1 \
+         AND autofix_paused = 0{extra}"
+    );
+    Ok(conn.prepare_cached(&sql)?.exists(params![
+        binding.session_id,
+        binding.repo,
+        i64::try_from(binding.number).unwrap_or(i64::MAX),
+        binding.forge,
+        binding.host
+    ])?)
+}
+
+/// Whether `session_id` was woken about `head_sha` for any kind other than
+/// `kind` since Auto-fix was last resumed.
+fn woken_at_commit(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    head_sha: &str,
+    kind: &str,
+) -> Result<bool> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT 1 FROM autofix_events e \
+             JOIN session_requests r ON r.session_id = e.session_id \
+             WHERE e.session_id = ?1 AND e.head_sha = ?2 AND e.kind <> ?3 \
+               AND e.fired_at > COALESCE(r.autofix_resumed_at, '') LIMIT 1",
+        )?
+        .exists(params![session_id, head_sha, kind])?)
 }

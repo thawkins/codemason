@@ -84,7 +84,7 @@ pub enum FetchError {
 }
 
 impl FetchError {
-    fn from_api(error: &anyhow::Error) -> Self {
+    pub(crate) fn from_api(error: &anyhow::Error) -> Self {
         let text = format!("{error:#}");
         let lower = text.to_ascii_lowercase();
         if lower.contains("rate limit") || lower.contains(" 429") {
@@ -307,15 +307,19 @@ impl RequestInfo {
 /// `mergeable` is `null` until GitHub has computed it, and `mergeable_state`
 /// is a separate hint, so both are read: a request is conflicting when the
 /// forge says it cannot merge, or names the state `dirty`. The Auto-fix
-/// watcher reads the same pair, so a red badge and a wake-up agree.
-fn github_conflicts(item: &Value) -> bool {
+/// watcher calls this same function, so a red badge and a wake-up agree.
+pub(crate) fn github_conflicts(item: &Value) -> bool {
     item["mergeable"] == Value::Bool(false) || item["mergeable_state"] == "dirty"
 }
 
 /// Whether a GitLab merge request object reports a conflict with its target
 /// branch: `has_conflicts`, or the `conflict` merge status (GitLab renamed
-/// `merge_status` to `detailed_merge_status`, so both are read).
-fn gitlab_conflicts(item: &Value) -> bool {
+/// `merge_status` to `detailed_merge_status`, so both are read; the legacy
+/// `cannot_be_merged` is its git-level conflict verdict). The Auto-fix watcher
+/// calls this same function; it used to test only the first two, so the badge
+/// was red for a request the watcher never woke the session about (audit
+/// AG3-12).
+pub(crate) fn gitlab_conflicts(item: &Value) -> bool {
     item["has_conflicts"] == Value::Bool(true)
         || item["detailed_merge_status"] == "conflict"
         || item["merge_status"] == "cannot_be_merged"
@@ -339,8 +343,9 @@ fn gitlab_ci_failed(item: &Value) -> bool {
 /// or `error`.
 ///
 /// A check still running is not a failure, and a passing check says nothing
-/// about the others, so only failures are collected. These are the reads the
-/// Auto-fix watcher makes, so a red badge and a wake-up agree.
+/// about the others, so only failures are collected. These are the lists the
+/// Auto-fix watcher reads (through the same [`github_list`]), so a red badge
+/// and a wake-up agree.
 ///
 /// # Errors
 ///
@@ -351,7 +356,7 @@ async fn github_ci_failed(
     repo: &str,
     head_sha: &str,
 ) -> std::result::Result<bool, FetchError> {
-    let runs = github_get(
+    let runs = github_list(
         client,
         &format!("/repos/{repo}/commits/{head_sha}/check-runs?filter=latest"),
         Some("check_runs"),
@@ -364,9 +369,9 @@ async fn github_ci_failed(
     if failed_run {
         return Ok(true);
     }
-    let suites = github_get(
+    let suites = github_list(
         client,
-        &format!("/repos/{repo}/commits/{head_sha}/check-suites?"),
+        &format!("/repos/{repo}/commits/{head_sha}/check-suites"),
         Some("check_suites"),
     )
     .await?;
@@ -376,9 +381,9 @@ async fn github_ci_failed(
     {
         return Ok(true);
     }
-    let statuses = github_get(
+    let statuses = github_list(
         client,
-        &format!("/repos/{repo}/commits/{head_sha}/statuses?"),
+        &format!("/repos/{repo}/commits/{head_sha}/statuses"),
         None,
     )
     .await?;
@@ -394,18 +399,27 @@ async fn github_ci_failed(
     }))
 }
 
-/// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages. `path`
-/// already has a query string; `key` names the array inside an object
-/// response (`check_runs`), `None` for a bare array.
-async fn github_get(
+/// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages.
+/// `path` may already carry a query (`?filter=latest`); the separator is
+/// chosen here, so a caller cannot build `.../check-suites?&per_page=100`.
+/// `key` names the array inside an object response (`check_runs`,
+/// `statuses`), `None` for a bare array. Shared with the Auto-fix watcher,
+/// which reads the same lists.
+///
+/// # Errors
+///
+/// Returns [`FetchError::RateLimited`] when the API's rate limit is
+/// exhausted, and [`FetchError::Other`] for any other failure.
+pub(crate) async fn github_list(
     client: &GitHubClient,
     path: &str,
     key: Option<&str>,
 ) -> std::result::Result<Vec<Value>, FetchError> {
+    let separator = if path.contains('?') { '&' } else { '?' };
     let mut all = Vec::new();
     for page in 1..=MAX_PAGES {
         let body = client
-            .get(&format!("{path}&per_page={PER_PAGE}&page={page}"))
+            .get(&format!("{path}{separator}per_page={PER_PAGE}&page={page}"))
             .await
             .map_err(|e| FetchError::from_api(&e))?;
         let items = match key {

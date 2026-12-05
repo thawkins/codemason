@@ -2,6 +2,15 @@
 
 **Version:** 1.0.187
 
+> **Deep-refactor car D (unreleased).** No crate is added or removed. Four
+> Auto-fix fixes: the attempt-cap pause is guarded by the binding
+> (`Storage::pause_autofix_if_current`), the GitLab legacy `cannot_be_merged`
+> verdict wakes a session, the toggles report a removed binding, and Auto-merge
+> leaves the branch to a repository that deletes it. The badge and the watcher
+> now share one conflict predicate per forge and one `github_list`; storage's
+> four copies of the binding check are one helper. One new test file
+> (`test_autofix_pause_guard.rs`) and two new watcher tests lock them.
+
 > **Test scratch space under `target/temp` (unreleased).** No crate or public
 > API is added or removed; only test code changes. 16 crates gain a
 > `tests/target_temp.rs` helper (`test_temp_dir()`, `test_temp_root()`), wired

@@ -3095,7 +3095,9 @@ to the forge, which refuses the merge if the branch moved after the poll, so
 the gate is the ready verdict above and nothing weaker. GitHub uses the first
 method the repository allows (merge commit, squash, rebase, from
 `GET /repos/{repo}`) and then deletes the source branch when it lives in the
-same repository (never a fork's); GitLab merges with the project's own
+same repository (never a fork's), unless that same response says the
+repository deletes head branches itself (`delete_branch_on_merge`), when a
+second delete would only race it; GitLab merges with the project's own
 settings and asks for `should_remove_source_branch` only for a same-project
 merge request. The attempt has its own claim (item `merge` under the `ready`
 kind, through `Storage::claim_autofix_merge`): the ready notice's gate and one

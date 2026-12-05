@@ -558,6 +558,40 @@ async fn test_autofix_watcher_gitlab_pipeline_conflict_and_notes() {
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_gitlab_legacy_cannot_be_merged_wakes_on_conflict() {
+    // An installation that reports only the legacy `merge_status`: the request
+    // badge counted `cannot_be_merged` as a conflict, but the watcher did not,
+    // so the badge was red and the session was never woken (audit AG3-12).
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+    get(
+        &server,
+        &format!("{project}/merge_requests/7"),
+        json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": SHA_A,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "merge_status": "cannot_be_merged",
+            "head_pipeline": { "id": 90, "status": "success", "sha": SHA_A }
+        }),
+    )
+    .await;
+    get(&server, "/api/v4/user", json!({ "username": "bot" })).await;
+    get(
+        &server,
+        &format!("{project}/merge_requests/7/discussions"),
+        json!([]),
+    )
+    .await;
+
+    let fired = triggers(&watcher.tick().await);
+    let kinds: Vec<&str> = fired.iter().map(|(k, _, _)| k.as_str()).collect();
+    assert_eq!(kinds, ["conflict"], "{fired:?}");
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_review_comment_does_not_re_fire_on_a_new_commit() {
     // The answer to a review comment is a commit. Deduping the comment per
     // head commit therefore presented the comment it answered as new on
@@ -1906,6 +1940,47 @@ async fn test_autofix_watcher_automerge_merges_a_ready_request() {
     assert!(fired[1].2.is_empty(), "a merge notice sends no prompt");
     // The mocks' `expect` counts are checked when the server drops: one merge
     // at the polled head commit with the allowed method, one branch delete.
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_automerge_leaves_the_branch_to_a_repo_that_deletes_it() {
+    // "Automatically delete head branches": GitHub deletes the branch on
+    // merge, so a DELETE of its own raced that and the notice falsely said
+    // "branch not deleted" (audit AF-05).
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    get(
+        &server,
+        "/repos/acme/app",
+        json!({ "allow_merge_commit": true, "delete_branch_on_merge": true }),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/app/pulls/7/merge"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "merged": true })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/repos/acme/app/git/refs/heads/fix"))
+        .respond_with(
+            ResponseTemplate::new(422)
+                .set_body_json(json!({ "message": "Reference does not exist" })),
+        )
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(
+        fired.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+        ["ready", "merged"],
+        "{fired:?}"
+    );
+    assert_eq!(fired[1].1, "PR #7 merged by auto-merge");
 }
 
 #[tokio::test]
