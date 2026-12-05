@@ -20,6 +20,17 @@
 //! only layer that sees the call's `default` parameter - so it turns a matching
 //! name into an index and hands the result here.
 
+/// How long a question put to the user waits for an answer before it settles
+/// itself: an `AskUserQuestion` card answers with its default, and a sudo
+/// password prompt (drawn by the same widget) gives up.
+///
+/// 6000 seconds (100 minutes) leaves a reader as long as they need to think.
+/// It is one value because the card, the askpass broker and the agent's tool
+/// watchdog must agree: the watchdog has to outlast it, or an unanswered
+/// question kills the whole run while its card still promises a default
+/// (deep-refactor audit 2026-12-05, AG3-01).
+pub const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(100);
+
 /// The word an option uses to declare itself the default when the tool call
 /// names none (spec `userquestion` FR-024).
 ///

@@ -39,10 +39,11 @@ const ERROR_PREVIEW_CHARS: usize = 200;
 /// once, here and on
 /// [`QuestionRequest::expire_at_ms`](crate::app::QuestionRequest::expire_at_ms).
 ///
-/// 6000 seconds (100 minutes) leaves a reader as long as they need to think
-/// about an answer; before this the card settled itself after two minutes and
-/// the waiting tool call got a default the reader never chose.
-pub(super) const QUESTION_TIMEOUT_SECS: u64 = 6000;
+/// [`codemason_types::question::ANSWER_TIMEOUT`] (100 minutes) leaves a reader
+/// as long as they need to think about an answer; before this the card settled
+/// itself after two minutes and the waiting tool call got a default the reader
+/// never chose.
+pub(super) const QUESTION_TIMEOUT_SECS: u64 = codemason_types::question::ANSWER_TIMEOUT.as_secs();
 
 /// First-line prefix of every research progress message, as emitted by
 /// `ResearchProgress::render` and the deck tracker.

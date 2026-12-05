@@ -53,10 +53,11 @@ const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// giving up (matched by the helper's own poll loop so both sides fail at
 /// roughly the same time).
 ///
-/// 6000 seconds, the same deadline an `AskUserQuestion` card gets, because a
-/// sudo prompt is drawn by that same widget: a shorter wait here would cancel
-/// the credential request while the card was still waiting for an answer.
-const REQUEST_TIMEOUT: Duration = Duration::from_mins(100);
+/// [`codemason_types::question::ANSWER_TIMEOUT`], the same deadline an
+/// `AskUserQuestion` card gets, because a sudo prompt is drawn by that same
+/// widget: a shorter wait here would cancel the credential request while the
+/// card was still waiting for an answer.
+const REQUEST_TIMEOUT: Duration = codemason_types::question::ANSWER_TIMEOUT;
 
 /// A handle that owns the temp helper script path and the request directory,
 /// and drives the background watcher task for a single bash invocation.

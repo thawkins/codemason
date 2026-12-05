@@ -148,6 +148,35 @@ async fn test_timeout_is_recorded_in_the_ledger() {
     );
 }
 
+/// A payload larger than the pipe buffer, sent to a hook that never reads its
+/// stdin, still ends at the timeout (deep-refactor audit 2026-12-05, AG3-05).
+/// The write used to complete before the timer started, so it blocked for
+/// ever once the pipe filled.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_timeout_covers_a_stdin_payload_the_hook_never_reads() {
+    let (_tmp, team_dir) = team("ledger-stdin-timeout");
+    let payload = "x".repeat(256 * 1024);
+
+    let outcome = tokio::time::timeout(
+        HOOK_TIMEOUT + std::time::Duration::from_secs(10),
+        run_hook(
+            &team_dir,
+            HookEvent::TaskClaimed,
+            "sleep",
+            &["300".to_string()],
+            Some(&payload),
+        ),
+    )
+    .await
+    .expect("the hook's stdin write must not outlive its timeout");
+    assert_eq!(outcome, HookOutcome::Allow);
+
+    let failures = read_hook_failures(&team_dir);
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].reason, HookFailureReason::Timeout);
+}
+
 #[tokio::test]
 async fn test_a_hook_that_runs_is_not_recorded() {
     let (_tmp, team_dir) = team("ledger-healthy");

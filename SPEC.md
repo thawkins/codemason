@@ -1023,7 +1023,13 @@ Between steps the loop also runs two gates:
   suspension is cooperative: the LLM call or tool execution in flight when
   the request lands finishes first. A separate hard watchdog kills any
   single tool call and terminates the run when it stalls past
-  `TOOL_WATCHDOG_TIMEOUT` (5000 s; see `session/processor.rs`).
+  `TOOL_WATCHDOG_TIMEOUT` (5000 s; see `session/processor.rs`). A call that
+  asks the user something (`AskUserQuestion`, or a sudo prompt in Bash at any
+  point in the call) is kept alive for `TOOL_QUESTION_WINDOW` past each
+  `QuestionRequested` it raises: the 6000 s answer deadline
+  (`codemason_types::question::ANSWER_TIMEOUT`) plus five minutes, so the
+  question always settles before the watchdog fires
+  (`run_under_tool_watchdog`).
 - **Text-format tool-call recovery** — when the step produced no native tool
   calls, the loop (in `session/loop_steps.rs`, before callers save the
   buffers) extracts pending calls from the text buffer first and then the

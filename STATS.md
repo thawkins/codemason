@@ -14,6 +14,16 @@
 > `cargo clippy --workspace --all-targets` is clean. README.md, SPEC.md and
 > QUICKSTART.md are unchanged (no user-facing behaviour moved).
 
+> **Deep-refactor car C (unreleased).** No crate is added or removed. One
+> shared user-answer deadline (`codemason_types::question::ANSWER_TIMEOUT`) now
+> sets the question card and the askpass broker, and the tool watchdog keeps a
+> call alive for `TOOL_QUESTION_WINDOW` past every question it raises (the
+> 5000 s base is unchanged); a team hook's stdin write runs inside its timeout;
+> and the sync and async git-context builders share one command list and
+> formatter. Two new test files (`test_answer_deadline.rs`,
+> `test_git_context_sync.rs`) and one new test in `test_hook_failure_ledger.rs`
+> lock them.
+
 > **Deep-refactor car B (unreleased).** No crate or public API is added or
 > removed. Two panics on non-ASCII input are fixed: an NBSP-indented
 > `old_string` in the edit cascade (`replace::indent_shift`) and a lone-quote
