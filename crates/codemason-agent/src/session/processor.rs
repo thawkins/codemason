@@ -347,9 +347,10 @@ pub(crate) async fn dispatch_tool_with_permissions(
     // so a hook can satisfy an `Ask` but never override an explicit `Deny`.
     hook_approved: bool,
     // T-015 (FR-006, FR-017): `true` when the LLM security analyzer returned an
-    // `allow` verdict for this call. Applied after the hook approval so it can
-    // satisfy a bare `Ask` but never override an explicit policy `Deny` or a
-    // forced destructive-action checkpoint.
+    // `allow` verdict for this call. Merged with the hook approval into
+    // `prompt_approved` below and applied with it: it can satisfy a bare `Ask`
+    // but never override an explicit policy `Deny` or a forced
+    // destructive-action checkpoint.
     security_approved: bool,
     // `true` when this call is a write-capable tool in an unattended sub-agent
     // run: the automatic sub-agent YOLO scope
@@ -3531,8 +3532,8 @@ impl SessionProcessor {
             return StepExit::Continue;
         }
         // The stall was detected but the budget refused the nudge. Say
-        // so, instead of ending the turn in silence after the notice
-        // above already promised the model would be asked to continue.
+        // so, instead of ending the turn in silence right after the
+        // "Stall detected" notice above.
         if stalled {
             self.event_bus.publish(Event::AgentNotice {
                 session_id: session_id.to_string(),

@@ -3,8 +3,8 @@
 //!
 //! The menu's three entries are `/spec create`, `/spec list` and
 //! `/spec impl`, but none of them travels as command text: the frontend asks
-//! for the data in its own dialog and calls [`App::spec_menu_create`],
-//! [`App::spec_menu_list`] or [`App::spec_menu_implement`] with the answer -
+//! for the data in its own dialog and calls [`App::spec_create_from_menu`](crate::app::App::spec_create_from_menu),
+//! [`App::spec_list_from_menu`](crate::app::App::spec_list_from_menu) or [`App::spec_impl_from_menu`](crate::app::App::spec_impl_from_menu) with the answer -
 //! the same backends the `/spec` arms call, so the report, the status line and
 //! the log entry are identical to a typed command's.
 //!
@@ -12,8 +12,9 @@
 //! spec under the focused session's `specs/` root with its status and title.
 //! It is a plain directory read (a dialog draws inside the window's frame,
 //! where the async spec manager would need the runtime re-entered around it),
-//! and it finds exactly what `SpecIo::discover_specs` finds: an immediate
-//! subdirectory holding a readable `SPEC.md`.
+//! and it finds what `SpecIo::discover_specs` finds: an immediate
+//! subdirectory holding a readable `SPEC.md`, listed as `Draft` when its
+//! status cannot be read.
 
 use codemason_specs::SpecIo;
 use codemason_specs::spec::{SpecId, SpecStatus};

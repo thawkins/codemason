@@ -171,8 +171,9 @@ Auto-fix
   `on_notification` hook with `CODEMASON_NOTIFICATION_KIND=autofix`.
 - FR-19 Guard rails: at most `vcs.autofix.max_attempts` (default 3) wake-ups
   per trigger kind per head SHA; after that the session is marked needing the
-  user and Auto-fix pauses for that PR/MR. Auto-fix never merges and never
-  force-pushes on its own; the wake-up prompt says so, and it tells the agent
+  user and Auto-fix pauses for that PR/MR. Auto-fix never force-pushes. The
+  watcher itself merges only when the session's Auto-merge is on; the woken
+  agent never merges, and the wake-up prompt says so. It also tells the agent
   to resolve the review threads it has addressed and to end the turn when the
   work is done or there was nothing to act on - never to wait for CI itself
   (`gh run watch`, `gh pr checks --watch`, a sleep or a polling loop), because

@@ -322,8 +322,8 @@ pub fn outlined_bound_field_with_id(
 /// * `label` - the field's label, also its accessible name.
 /// * `text` - the text being edited.
 /// * `caret` - the caret position, in characters.
-/// * `selection` - the selected `(start, end)` character range, when one is
-///   active.
+/// * `selection` - the selection as `(anchor, caret)` in characters, when one
+///   is active; unordered, so the anchor can come after the caret.
 /// * `style` - the field's optional supporting (or error) text, whether it is
 ///   in the error state, and whether it masks its text as a secret.
 /// * `char_limit` - the most characters the field may hold; `0` for no limit.

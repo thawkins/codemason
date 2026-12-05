@@ -1745,7 +1745,7 @@ struct RequestEntry {
     problem: RequestProblem,
 }
 
-/// The requests a session has had, newest last, as the card lists them.
+/// The requests a session has had, newest first, as the card lists them.
 ///
 /// # Arguments
 ///
@@ -1802,7 +1802,7 @@ fn request_entries(app: &App, session_id: &str) -> Vec<RequestEntry> {
 /// * `session_id` - the session the card describes, for its list's scroll
 ///   state.
 /// * `tip` - what the card says about the row.
-/// * `requests` - the session's requests, newest last.
+/// * `requests` - the session's requests, newest first.
 /// * `anchor` - where the card's top-left corner goes; the window's edge moves
 ///   it back into view, so a card opened near an edge still shows.
 /// * `palette` - the colours.
