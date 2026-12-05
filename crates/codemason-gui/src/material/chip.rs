@@ -15,7 +15,8 @@
 use egui::{CornerRadius, Response, Role, Sense, Stroke, StrokeKind, Vec2, WidgetInfo};
 
 use super::{
-    content_colour, icon_galley, label_large, paint_focus_ring, paint_state_layer, text_galley,
+    content_colour, elided_galley, icon_galley, label_large, paint_focus_ring, paint_state_layer,
+    text_galley,
 };
 use crate::icons::Icon;
 use crate::metrics::radius;
@@ -94,6 +95,7 @@ pub fn chip(
         HEIGHT,
         PADDING,
         Sense::click(),
+        None,
     )
 }
 
@@ -132,12 +134,143 @@ pub fn chip_dense(
         DENSE_HEIGHT,
         DENSE_PADDING,
         Sense::CLICK,
+        None,
     )
+}
+
+/// Draw a dense chip that fits `max_width`, cutting its label with an ellipsis
+/// when the label would make the chip wider.
+///
+/// The chip is a dense chip in every other way: same height, same padding,
+/// same role. It is capped for a row that must not reflow - the status bar,
+/// whose items are laid out wrapped - where a label that quotes something
+/// (a forge's own words about a failing check, say) can be any length. The
+/// accessible name stays the whole label, so a screen reader reads what the
+/// chip's width had to cut.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `kind` - assist, filter or status, with its state.
+/// * `icon` - an optional leading icon; a selected filter chip shows a
+///   check instead, and a status chip its check or cross.
+/// * `label` - the chip's text, also its accessible name, however much of it
+///   the chip has room to draw.
+/// * `max_width` - the widest the chip may be, in points.
+///
+/// # Returns
+///
+/// The chip's response; a filter chip's caller flips its state on a click.
+pub fn chip_dense_capped(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    kind: ChipKind,
+    icon: Option<Icon>,
+    label: &str,
+    max_width: f32,
+) -> Response {
+    draw(
+        ui,
+        palette,
+        kind,
+        icon,
+        label,
+        DENSE_HEIGHT,
+        DENSE_PADDING,
+        Sense::CLICK,
+        Some(max_width),
+    )
+}
+
+/// The parts a chip's width is made of, beside its label.
+#[derive(Debug, Clone, Copy)]
+struct Geometry {
+    /// The icon it draws, after its kind's own substitution.
+    icon: Option<Icon>,
+    /// The glyph's size, in points.
+    icon_size: f32,
+    /// The room before the icon (or before the label when it has none).
+    leading: f32,
+    /// The room the icon and the gap after it take.
+    icon_width: f32,
+}
+
+/// Resolve the icon a chip of `kind` draws and the room beside its label.
+///
+/// [`draw`] and [`chip_dense_width`] both ask this, so the width a caller
+/// reserves is the width the chip takes.
+///
+/// # Arguments
+///
+/// * `kind` - the chip's kind, whose own icons win over `icon`.
+/// * `icon` - the icon the caller would like, for an assist or unselected
+///   filter chip.
+/// * `height` - the chip's height, in points.
+/// * `padding` - the padding beside its label, in points.
+///
+/// # Returns
+///
+/// The room the chip's icon takes beside its label.
+fn geometry(kind: ChipKind, icon: Option<Icon>, height: f32, padding: f32) -> Geometry {
+    let icon = match kind {
+        ChipKind::Status { on: true, .. } | ChipKind::Filter { selected: true } => {
+            Some(Icon::Check)
+        }
+        ChipKind::Status { on: false, .. } => Some(Icon::Cross),
+        ChipKind::Filter { selected: false } | ChipKind::Assist => icon,
+    };
+    let icon_size = ICON_SIZE.min(height - 6.0);
+    let leading = if icon.is_some() {
+        ICON_PADDING.min(padding)
+    } else {
+        padding
+    };
+    let icon_width = if icon.is_some() {
+        icon_size + ICON_GAP.min(padding / 2.0)
+    } else {
+        0.0
+    };
+    Geometry {
+        icon,
+        icon_size,
+        leading,
+        icon_width,
+    }
+}
+
+/// The width a dense chip needs to draw `label`: its padding, its icon and the
+/// label itself, measured in the font the chip sets it in.
+///
+/// A caller that gives a chip a fixed slot ([`chip_dense_capped`]) measures
+/// the slot with this, so the room it reserves is the room the widest label it
+/// can carry takes, and a shorter one is not cut for nothing.
+///
+/// # Arguments
+///
+/// * `ui` - the ui the chip would be drawn in, for its fonts.
+/// * `kind` - the chip's kind, whose own icons win over `icon`.
+/// * `icon` - the icon the caller would like, for an assist chip.
+/// * `label` - the chip's text.
+///
+/// # Returns
+///
+/// The chip's width, in points.
+#[must_use]
+pub fn chip_dense_width(ui: &egui::Ui, kind: ChipKind, icon: Option<Icon>, label: &str) -> f32 {
+    let Geometry {
+        leading,
+        icon_width,
+        ..
+    } = geometry(kind, icon, DENSE_HEIGHT, DENSE_PADDING);
+    // Measuring only: no pixel is painted, so no colour is needed.
+    let text = text_galley(ui, label, label_large(ui.ctx()), egui::Color32::TRANSPARENT);
+    leading + icon_width + text.size().x + DENSE_PADDING
 }
 
 /// Draw a chip `height` points high with `padding` beside its label,
 /// responding to `sense`.
-#[allow(clippy::too_many_arguments)] // The two public wrappers fix the last three.
+#[allow(clippy::too_many_arguments)] // The three public wrappers fix the rest.
 fn draw(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -147,19 +280,19 @@ fn draw(
     height: f32,
     padding: f32,
     sense: Sense,
+    max_width: Option<f32>,
 ) -> Response {
     let m3 = &palette.m3;
     let selected = matches!(
         kind,
         ChipKind::Filter { selected: true } | ChipKind::Status { on: true, .. }
     );
-    let icon = match kind {
-        ChipKind::Status { on: true, .. } | ChipKind::Filter { selected: true } => {
-            Some(Icon::Check)
-        }
-        ChipKind::Status { on: false, .. } => Some(Icon::Cross),
-        ChipKind::Filter { selected: false } | ChipKind::Assist => icon,
-    };
+    let Geometry {
+        icon,
+        icon_size,
+        leading,
+        icon_width,
+    } = geometry(kind, icon, height, padding);
     let content = content_colour(
         ui,
         palette,
@@ -179,19 +312,21 @@ fn draw(
             ChipKind::Assist => rgb(m3.on_surface),
         },
     );
-    let text = text_galley(ui, label, label_large(ui.ctx()), content);
-    let icon_size = ICON_SIZE.min(height - 6.0);
-    let leading = if icon.is_some() {
-        ICON_PADDING.min(padding)
-    } else {
-        padding
+    // A capped chip gives its label the room that is left once the padding and
+    // the icon have theirs, and cuts the label there rather than growing past
+    // the row it was given.
+    let text = match max_width {
+        Some(max) => elided_galley(
+            ui,
+            label,
+            label_large(ui.ctx()),
+            content,
+            (max - leading - icon_width - padding).max(0.0),
+        ),
+        None => text_galley(ui, label, label_large(ui.ctx()), content),
     };
-    let icon_width = if icon.is_some() {
-        icon_size + ICON_GAP.min(padding / 2.0)
-    } else {
-        0.0
-    };
-    let width = leading + icon_width + text.size().x + padding;
+    let width =
+        (leading + icon_width + text.size().x + padding).min(max_width.unwrap_or(f32::INFINITY));
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
     response.widget_info(|| match kind {
         ChipKind::Filter { selected } | ChipKind::Status { on: selected, .. } => {

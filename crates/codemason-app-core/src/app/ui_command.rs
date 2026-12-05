@@ -91,6 +91,13 @@ pub enum UiCommand {
     Telemetry(bool),
     /// Turn YOLO mode on (`true`) or off.
     Yolo(bool),
+    /// Bring the Auto-fix pane to the front.
+    ///
+    /// The status bar's Auto-fix chip is an assist chip, so pressing it has to
+    /// do what an assist chip does: it shows the pane that carries the same
+    /// facts in full, rather than being a control that looks pressable and
+    /// does nothing.
+    AutofixPanel,
 }
 
 impl App {
@@ -186,6 +193,7 @@ impl App {
                 // INTENTIONAL: a failed save is reported in the status line and the log.
                 let _ = self.set_yolo_enabled(on);
             }
+            UiCommand::AutofixPanel => self.set_autofix_panel_shown(true),
         }
         if self.status == status_before {
             // The operation did not change the status line, so it must not

@@ -3223,7 +3223,12 @@ read only the states each forge sends: `open`; `opened`/`locked`, `merged`,
 `closed`), so an unreadable field or a state a newer forge introduces never
 keeps a finished request in the poll set. The status bar shows
 the focused session's latest Auto-fix summary, e.g. `PR #67 auto-fix: CI
-failed (attempt 2/3)`; `/autofix status` shows the binding, on/off/paused,
+failed (attempt 2/3)`, as an assist chip in a fixed-width slot - the slot is
+sized for the widest count line, so a wake-up summary that quotes a forge's own
+words is cut with an ellipsis there instead of taking a second row from the
+bar, and the hover holds the whole line; pressing the chip brings the Auto-fix
+pane to the front (`UiCommand::AutofixPanel`); `/autofix status` shows the
+binding, on/off/paused,
 last poll, last trigger and attempt counts, and says
 `Session archived: nothing is watched until it is restored` for a binding whose
 session is archived, which the watcher skips - without that line `Auto-fix: on`

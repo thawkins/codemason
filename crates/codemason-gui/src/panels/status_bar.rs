@@ -48,9 +48,11 @@ use codemason_app_core::styled::ThemeColor;
 use codemason_config::i18n::{MessageKey, t};
 use egui::{Color32, RichText, Role, WidgetInfo};
 
+use crate::icons::Icon;
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::small_button;
-use crate::material::chip::{ChipKind, chip_dense};
+use crate::material::chip::{ChipKind, chip_dense, chip_dense_capped, chip_dense_width};
+use crate::material::feedback::plain_tooltip;
 use crate::palette::Palette;
 use crate::panels::context::context_used_percent;
 use crate::styled_text::drawable;
@@ -119,44 +121,23 @@ fn item(ui: &mut egui::Ui, text: impl Into<String>, color: Color32, strong: bool
     ui.label(rich);
 }
 
-/// One status item that cannot reflow the bar: given a slot of exactly
-/// `width` and cut with an ellipsis when it does not fit.
-///
-/// The bar is laid out wrapped, so a long item would otherwise take room from
-/// the items after it and push them onto a second row, growing the bar under
-/// every other control on it. A fixed slot means a long value and a short one
-/// take the same room, so the bar's rows do not depend on what a value happens
-/// to say.
-fn slotted_item(ui: &mut egui::Ui, text: impl Into<String>, width: f32, color: Color32) {
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let text = drawable(ui.ctx(), &font, &text.into());
-    let rich = RichText::new(text).color(color);
-    // A box of this exact width: a `Label` asked to truncate alone elides to
-    // `available_width`, which in a wrapped row is the whole row, so the line
-    // still did not fit the room left and wrapped anyway.
-    ui.add_sized(
-        egui::vec2(width, ui.text_style_height(&egui::TextStyle::Body)),
-        egui::Label::new(rich).truncate(),
-    );
-}
-
 /// The widest count line [`AutofixPanelView::counts`] can put in the bar's
 /// Auto-fix slot, so the slot is measured from text that can really appear.
 const AUTOFIX_SLOT_SAMPLE: &str = "Auto-fix: 12 watched, 4 paused";
 
-/// The room the Auto-fix line is given, whatever it has to say.
+/// The room the Auto-fix chip is given, whatever it has to say.
 ///
 /// A fixed slot, sized for [`AUTOFIX_SLOT_SAMPLE`]: the line either is the
 /// count for the focused session or a wake-up summary, which quotes a forge's
 /// own words and can be any length. One that does not fit is cut with an
 /// ellipsis, as the ribbon's status line is (`status_line_ui`).
 fn autofix_slot_width(ui: &egui::Ui) -> f32 {
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    // Measuring only: no pixel is painted, so the transparent placeholder
-    // never reaches the screen and no colour has to come from the theme.
-    crate::material::text_galley(ui, AUTOFIX_SLOT_SAMPLE, font, Color32::TRANSPARENT)
-        .size()
-        .x
+    chip_dense_width(
+        ui,
+        ChipKind::Assist,
+        Some(Icon::Autofix),
+        AUTOFIX_SLOT_SAMPLE,
+    )
 }
 
 /// A service the status bar shows as an on/off chip.
@@ -391,13 +372,36 @@ pub fn status_line_width(ui: &egui::Ui, app: &App, palette: &Palette, max: f32) 
 fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand> {
     let mut command = None;
     if let Some(line) = app.autofix_status_line() {
-        let width = autofix_slot_width(ui);
-        slotted_item(
+        // The Auto-fix state is an assist chip, not a muted string: it says
+        // what Auto-fix is doing with the focused session's request, and
+        // pressing it shows the pane that carries the same facts in full.
+        //
+        // The chip is drawn inside a slot of its own, as the plain item it
+        // replaced was: the line either is the count for the focused session
+        // or a wake-up summary, which quotes a forge's own words and can be
+        // any length, and a bar laid out wrapped must not take a second row
+        // because of what one of its items happens to say. A short line leaves
+        // the rest of its slot empty; a long one is cut with an ellipsis and
+        // the hover gives it back whole.
+        let slot_width = autofix_slot_width(ui);
+        let chip = chip_dense_capped(
             ui,
-            line,
-            width,
-            crate::palette::rgb(palette.m3.on_surface_variant),
+            palette,
+            ChipKind::Assist,
+            Some(Icon::Autofix),
+            &line,
+            slot_width,
         );
+        // A short line takes less than its slot, so the rest of the slot is
+        // filled with space: the bar's rows then cost the same whatever the
+        // line says, which is what the slot exists for.
+        let rest = slot_width - chip.rect.width() - ui.spacing().item_spacing.x;
+        if rest > 0.0 {
+            ui.add_space(rest);
+        }
+        if plain_tooltip(chip, palette, &line).clicked() {
+            command = Some(UiCommand::AutofixPanel);
+        }
     }
     if let Some(deadline) = app
         .research_progress

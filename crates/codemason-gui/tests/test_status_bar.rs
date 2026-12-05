@@ -330,6 +330,49 @@ fn test_status_bar_shows_a_watched_request_with_nothing_pending() {
     harness.get_by_label("Auto-fix: 1 watched");
 }
 
+#[test]
+fn test_status_bar_autofix_state_is_a_chip_that_opens_the_pane() {
+    // M6.4: the state was a bare muted string, so the bar stated Auto-fix's
+    // condition in the same grey as any other aside. It is an assist chip now:
+    // chip height, a button to a screen reader, and pressing it shows the pane
+    // that carries the same facts in full - an assist chip that did nothing
+    // when pressed would be the button-that-lies this plan keeps removing.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    app.session.session_id = Some("session-a".to_string());
+    let line = "Auto-fix: 1 watched";
+    app.autofix_status
+        .insert("session-a".to_string(), line.to_string());
+    app.set_autofix_panel_shown(false);
+    let mut harness = bar_harness(app);
+    harness.run();
+    let chip = harness.get_by_label(line);
+    assert_eq!(
+        chip.accesskit_node().role(),
+        egui::accesskit::Role::Button,
+        "the Auto-fix state is a control, not a line of text"
+    );
+    assert!(
+        (chip.rect().height() - codemason_gui::material::chip::DENSE_HEIGHT).abs() < 0.5,
+        "it is a dense chip: {:?}",
+        chip.rect()
+    );
+    chip.click();
+    harness.run();
+    assert_eq!(
+        harness.state().1,
+        Some(UiCommand::AutofixPanel),
+        "a press asks for the pane that holds the same facts in full"
+    );
+    assert!(
+        !harness.state().0.show_autofix_panel,
+        "the bar asks; running the command is the shell's job"
+    );
+}
+
 /// The status bar alone over `app`, keeping the command the last frame
 /// returned, so a chip's click is seen without running (and persisting) it.
 fn bar_harness(app: App) -> Harness<'static, (App, Option<UiCommand>)> {
