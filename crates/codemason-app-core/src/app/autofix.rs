@@ -17,6 +17,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use codemason_agent::autofix::{AutofixMode, TriggerKind, request_label};
 use codemason_agent::event::RequestIdentity;
 use codemason_agent::project::requests::{BindOutcome, BindTarget, RequestInfo, bind_session};
 use codemason_agent::project::{ProjectRemote, RemoteKind};
@@ -138,21 +139,12 @@ fn host_name(host: &str) -> &str {
 
 /// `PR #12` / `MR !5` for a stored binding.
 pub(crate) fn label_of(request: &SessionRequest) -> String {
-    let noun = RemoteKind::parse(&request.forge).map_or(
-        codemason_agent::project::RequestNoun {
-            short: "request",
-            long: "request",
-            sigil: '#',
-        },
-        RemoteKind::noun,
-    );
-    format!("{} {}{}", noun.short, noun.sigil, request.number)
+    request_label(RemoteKind::parse(&request.forge), request.number)
 }
 
 /// `PR #12` / `MR !5` for a looked-up request.
 fn label_for(kind: RemoteKind, info: &RequestInfo) -> String {
-    let noun = kind.noun();
-    format!("{} {}{}", noun.short, noun.sigil, info.number)
+    request_label(Some(kind), info.number)
 }
 
 /// The notice text for a finished `/autofix bind`.
@@ -1109,12 +1101,13 @@ fn autofix_lines(
     state: &codemason_storage::AutofixState,
     archived: bool,
 ) -> String {
-    let mode = match (state.enabled, state.paused) {
-        (false, _) => "off (/autofix on to turn it on)",
-        (true, true) => "paused, waiting on you (/autofix on to resume)",
-        (true, false) => "on",
+    let mode = AutofixMode::of(state.enabled, state.paused);
+    let mode_text = match mode {
+        AutofixMode::On => mode.word().to_string(),
+        AutofixMode::Paused => format!("{}, waiting on you (/autofix on to resume)", mode.word()),
+        AutofixMode::Off => format!("{} (/autofix on to turn it on)", mode.word()),
     };
-    let mut lines = vec![format!("Auto-fix: {mode}")];
+    let mut lines = vec![format!("Auto-fix: {mode_text}")];
     if archived {
         lines.push(
             "Session archived: nothing is watched until it is restored (/session unarchive)"
@@ -1129,17 +1122,18 @@ fn autofix_lines(
     }
     if let Some(sha) = &state.head_sha {
         let short: String = sha.chars().take(10).collect();
-        let counts: Vec<String> = ["ci", "conflict", "review"]
+        let counts: Vec<String> = TriggerKind::all()
             .iter()
-            .map(
-                |kind| match storage.autofix_attempts(&request.session_id, sha, kind) {
+            .map(|kind| {
+                let kind = kind.as_str();
+                match storage.autofix_attempts(&request.session_id, sha, kind) {
                     Ok(n) => format!("{kind} {n}"),
                     Err(e) => {
                         tracing::warn!(error = %e, kind, "autofix: attempts unreadable");
                         format!("{kind} ?")
                     }
-                },
-            )
+                }
+            })
             .collect();
         lines.push(format!("Attempts at {short}: {}", counts.join(", ")));
     }

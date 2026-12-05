@@ -18,12 +18,14 @@
 //! `codemason-storage` for the binding type.
 
 use chrono::{DateTime, Utc};
-use codemason_agent::autofix::WatcherHeartbeat;
+use codemason_agent::autofix::{TriggerKind, WatcherHeartbeat, request_label};
 use codemason_agent::project::RemoteKind;
 use codemason_storage::{AutofixBinding, Storage};
 
-/// The attempt kinds the watcher counts, in reporting order.
-pub const ATTEMPT_KINDS: [&str; 3] = ["ci", "conflict", "review"];
+/// How Auto-fix treats a bound request, re-exported from
+/// [`codemason_agent::autofix`] so the pane and the rest of the app print the
+/// same word.
+pub use codemason_agent::autofix::AutofixMode;
 
 /// The section a request whose session has no project is listed under.
 pub const NO_PROJECT_LABEL: &str = "No project";
@@ -35,66 +37,6 @@ pub const NO_PROJECT_LABEL: &str = "No project";
 /// rows are missing because the read failed, not because nothing is watched,
 /// and the reader needs to know which of the two they are looking at.
 pub const READ_ERROR_TEXT: &str = "Could not read the Auto-fix bindings";
-
-/// How Auto-fix treats a bound request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum AutofixMode {
-    /// Watching: a failed check, a conflict or a review wakes the session.
-    On,
-    /// Paused after too many attempts: waiting on the user.
-    Paused,
-    /// Turned off for this request: not watched at all.
-    Off,
-}
-
-impl AutofixMode {
-    /// The mode of `binding`.
-    ///
-    /// # Arguments
-    ///
-    /// * `binding` - the binding to read.
-    ///
-    /// # Returns
-    ///
-    /// `off` when Auto-fix is disabled, `paused` when it is paused, else `on`.
-    #[must_use]
-    pub fn of(binding: &AutofixBinding) -> Self {
-        match (binding.state.enabled, binding.state.paused) {
-            (false, _) => Self::Off,
-            (true, true) => Self::Paused,
-            (true, false) => Self::On,
-        }
-    }
-
-    /// The mode's name, as `/autofix status` and the `autofix_status` tool
-    /// report it.
-    ///
-    /// # Returns
-    ///
-    /// `on`, `off` or `paused`.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::On => "on",
-            Self::Paused => "paused",
-            Self::Off => "off",
-        }
-    }
-
-    /// The mode's sort rank: watching first, then paused, then off.
-    ///
-    /// # Returns
-    ///
-    /// `0` for `on`, `1` for `paused`, `2` for `off`.
-    #[must_use]
-    const fn rank(self) -> u8 {
-        match self {
-            Self::On => 0,
-            Self::Paused => 1,
-            Self::Off => 2,
-        }
-    }
-}
 
 /// Whether the watcher polls `binding`: Auto-fix on, not paused, the request
 /// open when last seen, the session not archived.
@@ -109,25 +51,6 @@ impl AutofixMode {
 #[must_use]
 pub fn is_watched(binding: &AutofixBinding) -> bool {
     binding.is_watched()
-}
-
-/// `PR #12` / `MR !5`, named as the request's forge spells it.
-///
-/// # Arguments
-///
-/// * `binding` - the binding whose request is labelled.
-///
-/// # Returns
-///
-/// The short label, e.g. `PR #12`; `request #12` for an unknown forge.
-#[must_use]
-pub fn request_label(binding: &AutofixBinding) -> String {
-    let (short, sigil) =
-        RemoteKind::parse(&binding.request.forge).map_or(("request", '#'), |kind| {
-            let noun = kind.noun();
-            (noun.short, noun.sigil)
-        });
-    format!("{short} {sigil}{}", binding.request.number)
 }
 
 /// What the running watcher last did, as the panel reports it.
@@ -255,8 +178,8 @@ pub struct AutofixRow {
     pub last_trigger: Option<String>,
     /// Whether Auto-merge is on: the request is merged once it is ready.
     pub automerge: bool,
-    /// Wake-ups per kind at the commit last seen, [`ATTEMPT_KINDS`] order.
-    pub attempts: [(&'static str, u32); 3],
+    /// Wake-ups per kind at the commit last seen, [`TriggerKind::all`] order.
+    pub attempts: [(TriggerKind, u32); 3],
 }
 
 impl AutofixRow {
@@ -340,7 +263,7 @@ impl AutofixRow {
         self.attempts
             .iter()
             .filter(|(_, count)| *count > 0)
-            .map(|(kind, count)| format!("{kind} {count}"))
+            .map(|(kind, count)| format!("{} {count}", kind.as_str()))
             .collect::<Vec<_>>()
             .join("  ")
     }
@@ -500,7 +423,7 @@ impl AutofixPanelView {
                 lines.push(format!(
                     "{} [{} {}]",
                     row.headline(),
-                    row.mode.label(),
+                    row.mode.word(),
                     row.state
                 ));
                 lines.push(row.details());
@@ -590,17 +513,20 @@ pub fn autofix_view(
 ) -> AutofixPanelView {
     let mut rows: Vec<AutofixRow> = Vec::new();
     for binding in bindings {
-        let mode = AutofixMode::of(&binding);
+        let mode = AutofixMode::of(binding.state.enabled, binding.state.paused);
         if mode == AutofixMode::Off {
             continue;
         }
-        let counts = ATTEMPT_KINDS.map(|kind| (kind, attempts(&binding, kind)));
+        let counts = TriggerKind::all().map(|kind| (kind, attempts(&binding, kind.as_str())));
         rows.push(AutofixRow {
             session_id: binding.request.session_id.clone(),
             session_title: binding.session_title.clone(),
             project_id: binding.project_id.clone(),
             project: binding.project_name.clone(),
-            label: request_label(&binding),
+            label: request_label(
+                RemoteKind::parse(&binding.request.forge),
+                binding.request.number,
+            ),
             title: binding.request.title.clone(),
             url: binding.request.web_url.clone(),
             repo: format!("{}/{}", binding.request.host, binding.request.repo),

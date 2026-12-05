@@ -296,9 +296,8 @@ fn test_status_bar_shows_a_watched_request_with_nothing_pending() {
     // Auto-fix on with no wake-up yet used to show nothing at all: the bar
     // only ever carried the last trigger. The binding itself is the fact, so
     // a watched request with nothing pending says so.
-    use codemason_app_core::autofix_panel::{
-        ATTEMPT_KINDS, AutofixMode, AutofixPanelView, AutofixRow,
-    };
+    use codemason_agent::autofix::TriggerKind;
+    use codemason_app_core::autofix_panel::{AutofixMode, AutofixPanelView, AutofixRow};
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let mut app = {
         let _enter = runtime.enter();
@@ -324,7 +323,7 @@ fn test_status_bar_shows_a_watched_request_with_nothing_pending() {
             archived: false,
             last_trigger: None,
             automerge: false,
-            attempts: ATTEMPT_KINDS.map(|kind| (kind, 0)),
+            attempts: TriggerKind::all().map(|kind| (kind, 0)),
         }],
         watcher: Default::default(),
         read_error: None,

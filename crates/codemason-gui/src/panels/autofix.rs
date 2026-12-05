@@ -837,7 +837,7 @@ fn card(
     // The card is one link with one name: the request and its mode. Everything
     // else it draws is the link's description, so a screen reader hears one
     // node and one action, and the painted lines are never announced twice.
-    let name = format!("{}  {}", request.headline(), request.mode.label());
+    let name = format!("{}  {}", request.headline(), request.mode.word());
     response.widget_info(|| WidgetInfo::labeled(Role::Link, ui.is_enabled(), &name));
     let description = facts(request).join(" - ");
     ui.ctx().accesskit_node_builder(response.id, |node| {
@@ -869,7 +869,7 @@ fn card(
         ui,
         palette,
         mode_tone(request.mode),
-        request.mode.label(),
+        request.mode.word(),
         right,
         centre,
     );

@@ -14,24 +14,11 @@ use codemason_storage::{AutofixBinding, Storage};
 use serde_json::{Value, json};
 
 use super::{Tool, ToolContext, ToolOutput};
-use crate::autofix::WatcherHeartbeat;
+use crate::autofix::{AutofixMode, TriggerKind, WatcherHeartbeat, request_label};
 use crate::project::RemoteKind;
 
 /// Read-only tool listing watched Auto-fix requests and the watcher state.
 pub struct AutofixStatusTool;
-
-/// Trigger kinds whose attempts are reported.
-const KINDS: [&str; 3] = ["ci", "conflict", "review"];
-
-/// `PR #12` / `MR !5`.
-fn label(binding: &AutofixBinding) -> String {
-    let (short, sigil) =
-        RemoteKind::parse(&binding.request.forge).map_or(("request", '#'), |kind| {
-            let noun = kind.noun();
-            (noun.short, noun.sigil)
-        });
-    format!("{short} {sigil}{}", binding.request.number)
-}
 
 /// Whether the watcher polls this binding (see
 /// [`AutofixBinding::is_watched`], the one definition every surface asks).
@@ -39,32 +26,23 @@ fn is_watched(binding: &AutofixBinding) -> bool {
     binding.is_watched()
 }
 
-/// `on`, `off` or `paused`.
-fn mode(binding: &AutofixBinding) -> &'static str {
-    match (binding.state.enabled, binding.state.paused) {
-        (false, _) => "off",
-        (true, true) => "paused",
-        (true, false) => "on",
-    }
-}
-
 /// One request as JSON, with its attempt counts at the last-seen commit.
 fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
     let request = &binding.request;
     let attempts: serde_json::Map<String, Value> = match &binding.state.head_sha {
-        Some(sha) => KINDS
+        Some(sha) => TriggerKind::all()
             .iter()
             .map(|kind| {
                 // An unreadable count is `null`, never 0: "nothing tried
                 // yet" is a claim the tool could not check.
-                let n = match storage.autofix_attempts(&request.session_id, sha, kind) {
+                let n = match storage.autofix_attempts(&request.session_id, sha, kind.as_str()) {
                     Ok(n) => json!(n),
                     Err(e) => {
                         tracing::warn!(error = %e, "autofix_status: attempts unreadable");
                         Value::Null
                     }
                 };
-                ((*kind).to_string(), n)
+                (kind.as_str().to_string(), n)
             })
             .collect(),
         None => serde_json::Map::new(),
@@ -72,7 +50,7 @@ fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
     json!({
         "session_id": request.session_id,
         "session_title": binding.session_title,
-        "label": label(binding),
+        "label": request_label(RemoteKind::parse(&request.forge), request.number),
         "forge": request.forge,
         "host": request.host,
         "repo": request.repo,
@@ -81,7 +59,7 @@ fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
         "url": request.web_url,
         "branch": request.head_branch,
         "state": request.state,
-        "autofix": mode(binding),
+        "autofix": AutofixMode::of(binding.state.enabled, binding.state.paused).word(),
         "automerge": binding.state.automerge,
         "watched": is_watched(binding),
         "archived": binding.archived,

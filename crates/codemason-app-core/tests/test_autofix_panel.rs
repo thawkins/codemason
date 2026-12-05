@@ -5,12 +5,12 @@
 //! to prove the panel is emptied and refilled through `App` alone.
 
 use chrono::{Duration, TimeZone, Utc};
-use codemason_agent::autofix::WatcherHeartbeat;
+use codemason_agent::autofix::{TriggerKind, WatcherHeartbeat, request_label};
 use codemason_agent::project::RemoteKind;
 use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{
     AutofixMode, AutofixPanelView, AutofixWatcherView, NO_PROJECT_LABEL, READ_ERROR_TEXT,
-    autofix_view, is_watched, request_label,
+    autofix_view, is_watched,
 };
 use codemason_storage::{AutofixBinding, AutofixState, SessionRequest};
 
@@ -188,7 +188,7 @@ fn test_autofix_panel_row_reports_its_engagement() {
     );
     let row = &view.rows[0];
     assert_eq!(row.mode, AutofixMode::Paused);
-    assert_eq!(row.mode.label(), "paused");
+    assert_eq!(row.mode.word(), "paused");
     assert!(!row.watched, "a paused request is not polled");
     assert!(!is_watched(&paused(binding(9, RemoteKind::GitLab))));
     assert_eq!(row.headline(), "MR !9 - Fix 9");
@@ -451,20 +451,33 @@ fn test_autofix_panel_counts_only_the_wake_ups_that_fired() {
     );
     assert_eq!(
         view.rows[0].attempts,
-        [("ci", 2), ("conflict", 0), ("review", 0)]
+        [
+            (TriggerKind::Ci, 2),
+            (TriggerKind::Conflict, 0),
+            (TriggerKind::Review, 0)
+        ]
     );
     assert_eq!(view.rows[0].attempts_text(), "ci 2");
 }
 
+/// The label a row shows for `binding`: the shared label applied to its forge
+/// and number, as `autofix_view` does.
+fn label(binding: &AutofixBinding) -> String {
+    request_label(
+        RemoteKind::parse(&binding.request.forge),
+        binding.request.number,
+    )
+}
+
 #[test]
 fn test_autofix_panel_labels_a_gitlab_request_with_its_own_noun() {
-    let gitlab = request_label(&binding(5, RemoteKind::GitLab));
+    let gitlab = label(&binding(5, RemoteKind::GitLab));
     assert_eq!(gitlab, "MR !5");
-    let github = request_label(&binding(12, RemoteKind::GitHub));
+    let github = label(&binding(12, RemoteKind::GitHub));
     assert_eq!(github, "PR #12");
     let mut unknown = binding(3, RemoteKind::GitHub);
     unknown.request.forge = "unknown".to_string();
-    assert_eq!(request_label(&unknown), "request #3");
+    assert_eq!(label(&unknown), "request #3");
 }
 
 #[test]

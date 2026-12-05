@@ -167,6 +167,70 @@ struct PollBackoff {
     retry_at: tokio::time::Instant,
 }
 
+/// How Auto-fix treats a bound request.
+///
+/// One definition for every surface that names it - the panel's badge, the
+/// `autofix_status` tool, `/autofix status` and the session menu - so the four
+/// print the same [`Self::word`] and cannot drift apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AutofixMode {
+    /// Watching: a failed check, a conflict or a review wakes the session.
+    On,
+    /// Paused after too many attempts: waiting on the user.
+    Paused,
+    /// Turned off for this request: not watched at all.
+    Off,
+}
+
+impl AutofixMode {
+    /// The mode of an Auto-fix state's `(enabled, paused)` pair.
+    ///
+    /// # Arguments
+    ///
+    /// * `enabled` - whether Auto-fix is on for the request.
+    /// * `paused` - whether it is paused after too many attempts.
+    ///
+    /// # Returns
+    ///
+    /// `off` when Auto-fix is disabled, `paused` when it is paused, else `on`.
+    #[must_use]
+    pub const fn of(enabled: bool, paused: bool) -> Self {
+        match (enabled, paused) {
+            (false, _) => Self::Off,
+            (true, true) => Self::Paused,
+            (true, false) => Self::On,
+        }
+    }
+
+    /// The mode's word, as every surface prints it.
+    ///
+    /// # Returns
+    ///
+    /// `on`, `paused` or `off`.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Paused => "paused",
+            Self::Off => "off",
+        }
+    }
+
+    /// The mode's sort rank: watching first, then paused, then off.
+    ///
+    /// # Returns
+    ///
+    /// `0` for `on`, `1` for `paused`, `2` for `off`.
+    #[must_use]
+    pub const fn rank(self) -> u8 {
+        match self {
+            Self::On => 0,
+            Self::Paused => 1,
+            Self::Off => 2,
+        }
+    }
+}
+
 /// What woke a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TriggerKind {
@@ -179,6 +243,19 @@ pub enum TriggerKind {
 }
 
 impl TriggerKind {
+    /// Every kind, in the order the surfaces report them.
+    ///
+    /// The one list: the panel's attempt counts, the `autofix_status` tool and
+    /// `/autofix status` all read it, so a new kind is added here only.
+    ///
+    /// # Returns
+    ///
+    /// `ci`, `conflict`, `review`.
+    #[must_use]
+    pub const fn all() -> [Self; 3] {
+        [Self::Ci, Self::Conflict, Self::Review]
+    }
+
     /// The stored spelling: `ci`, `conflict` or `review`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -354,16 +431,28 @@ pub async fn fetch_job_log(
     }
 }
 
-/// A binding's request as a person reads it, e.g. `PR #7` (`#7` when the forge
-/// is one this build does not know).
-fn request_label(binding: &SessionRequest) -> String {
-    match RemoteKind::parse(&binding.forge) {
-        Some(kind) => {
-            let noun = kind.noun();
-            format!("{} {}{}", noun.short, noun.sigil, binding.number)
-        }
-        None => format!("#{}", binding.number),
-    }
+/// A request as a person reads it, named as its forge spells it: `PR #12`,
+/// `MR !5`, or `request #12` for a forge this build does not know.
+///
+/// The one label every surface prints - the panel's rows, the
+/// `autofix_status` tool, `/autofix status` and the wake-up prompt - so a new
+/// forge is named in one place.
+///
+/// # Arguments
+///
+/// * `kind` - the request's forge, or `None` when it is not recognised.
+/// * `number` - the request's number in that forge.
+///
+/// # Returns
+///
+/// The short label, e.g. `PR #12`.
+#[must_use]
+pub fn request_label(kind: Option<RemoteKind>, number: u64) -> String {
+    let (short, sigil) = kind.map_or(("request", '#'), |kind| {
+        let noun = kind.noun();
+        (noun.short, noun.sigil)
+    });
+    format!("{short} {sigil}{number}")
 }
 
 /// The key a binding's poll health is held under.
@@ -1748,7 +1837,7 @@ impl AutofixWatcher {
                 backed_off += 1;
                 problems.push(format!(
                     "{} ({}): not polled for another {}s after a failed poll",
-                    request_label(binding),
+                    request_label(RemoteKind::parse(&binding.forge), binding.number),
                     binding.repo,
                     wait.as_secs().max(1)
                 ));
