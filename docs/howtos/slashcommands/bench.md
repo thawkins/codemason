@@ -42,4 +42,4 @@ workflows and troubleshooting) is [docs/userdocs/bench.md](../../userdocs/bench.
 
 - `/model`  -  verify the provider and model a bench run will target
 - `/telemetry`  -  runtime metric counters recorded during runs
-- `cargo bench -p codemason-app-core` and friends for criterion micro-benchmarks
+- `cargo bench` micro-benchmarks run in CI only (`.github/workflows/ci_benchmarks.yml`)
