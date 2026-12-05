@@ -167,7 +167,7 @@ Two findings stand differently from their register entries:
   a pointer even though they are now focusable and ringed. Opening that card
   from keyboard focus belongs with M5's pane work, not with M4.
 
-**M5 is in progress**: M5.1-M5.4 are done and M5.5-M5.9 are open. Each done
+**M5 is in progress**: M5.1-M5.5 are done and M5.6-M5.9 are open. Each done
 task is verified with a test that fails when the fix is removed, except where
 noted:
 
@@ -205,18 +205,37 @@ noted:
   and `test_autofix_panel_section_heading_stays_on_one_line` (both red), plus
   `test_autofix_panel_header_reserves_room_for_its_value` for the rule itself,
   which adds a guarantee that did not exist before.
+- M5.5 the watcher header and **Check now** are drawn outside the scroll area,
+  the body is placed once into a `PaneLayout` and drawn through
+  `show_viewport`, and the empty state offers `/autofix on` as a Material chip
+  that puts the command in the prompt (`EMPTY_ACTION`, as the Messages pane's
+  starter actions do). `card_height` and the new `has_others_line` are the one
+  rule the card's surface and its layout both use, so an entry is placed where
+  it would have been drawn anyway. Tests:
+  `test_autofix_panel_header_stays_at_the_top_while_the_list_scrolls` (red on
+  the old order: `assertion left == right failed: the watcher strip stays where
+  it was`), `test_autofix_panel_lays_out_only_the_cards_on_screen` (red: `200
+  of 200 cards were laid out`) and
+  `test_autofix_panel_empty_state_offers_its_one_action`.
 
-Two notes on the tests themselves:
+Three notes on the tests themselves:
 
 - The bar test settles its frame before reading a height and allows half a row
   of slack: with the slot holding the width, the same two rows measured 44 pt
   and 47 pt from one run to the next. It fails at a whole extra row.
+- A scroll area animates towards its new offset and asks for frames while it
+  does, so `Harness::run` never settles after a wheel event; the two M5.5 tests
+  that scroll step a fixed number of frames (`scroll_pages`) instead. They also
+  read the *painted* position of a card rather than its accessibility node: a
+  card scrolled out of view is dropped from the tree by the un-virtualised body
+  as well, so the tree alone would have passed the scroll half of the pinned
+  header test without the list having moved.
 - Not caused by this work: `test_plugin_store_default_behavior`'s off-loop
   waits counted 500 x 10 ms and expired under a full workspace run; they wait
   to a 60 s deadline now.
 
 The binding fixes that landed before M4 closed M2.1, M2.3-M2.7 and M0.6;
-M5.5-M5.9 and M6-M9 are still open.
+M5.6-M5.9 and M6-M9 are still open.
 
 ## Findings register
 

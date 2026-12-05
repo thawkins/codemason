@@ -10,7 +10,8 @@ use codemason_app_core::app::App;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::{
-    AUTOFIX_LABEL, AUTOMERGE_FACT, CARD_HEIGHT, CHECK_NOW, CHECKING_NOW, EMPTY_TEXT, REMOVE,
+    AUTOFIX_LABEL, AUTOMERGE_FACT, CARD_HEIGHT, CHECK_NOW, CHECKING_NOW, EMPTY_ACTION, EMPTY_TEXT,
+    REMOVE,
 };
 use codemason_storage::{SessionRequest, Storage};
 use craft_keymap::Platform;
@@ -57,6 +58,15 @@ fn painted_texts(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
             _ => None,
         })
         .collect()
+}
+
+/// Where the text `needle` was painted, in the last frame: its top edge, or
+/// `None` when it was not painted at all.
+fn painted_top(rig: &Rig, needle: &str) -> Option<f32> {
+    painted_texts(rig.harness.output())
+        .into_iter()
+        .find(|(text, _)| text == needle)
+        .map(|(_, rect)| rect.top())
 }
 
 /// A scratch checkout named `name`: an empty directory with a `.git`
@@ -1187,5 +1197,172 @@ fn test_autofix_panel_section_heading_stays_on_one_line() {
         long.harness.get_all_by_label_contains(LONG).count(),
         2,
         "hovering the cut heading repeats it whole"
+    );
+}
+
+/// A window whose Auto-fix pane lists `count` requests of one project, so the
+/// body is taller than the pane and scrolls.
+fn rig_with_requests(count: u64) -> Rig {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let alpha = checkout(&format!("many-{count}"));
+    let requests = (1..=count)
+        .map(|number| {
+            let session = format!("s-many-{number}");
+            (
+                session.clone(),
+                alpha.clone(),
+                request(&session, "acme/app", number),
+            )
+        })
+        .collect::<Vec<_>>();
+    bind_all(&app.storage, &requests);
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    rig
+}
+
+/// Scroll the Auto-fix pane's list `pages` pages, the wheel sitting over the
+/// middle of the pane.
+fn scroll_pages(rig: &mut Rig, pages: f32) {
+    let list = rig
+        .harness
+        .get_by_role_and_label(Role::List, AUTOFIX_LABEL)
+        .rect();
+    rig.harness.hover_at(list.center());
+    rig.harness.run_steps(3);
+    rig.harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Page,
+        delta: egui::vec2(0.0, -pages),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    // The scroll area animates towards its new offset (and its scroll bar keeps
+    // asking for frames while it does), so run the frames it asks for rather
+    // than waiting for a still one.
+    rig.harness.run_steps(30);
+}
+
+#[test]
+fn test_autofix_panel_header_stays_at_the_top_while_the_list_scrolls() {
+    // E-08: the header (the watcher's state and the pane's only button) used to
+    // be drawn inside the scroll area, so it scrolled out of sight exactly when
+    // the reader was looking at a long list. It is pinned above the list now.
+    let mut rig = rig_with_requests(30);
+    let watcher = rig.harness.get_by_label("Watcher").rect();
+    let check = rig.harness.get_by_label(CHECK_NOW).rect();
+    assert!(
+        rig.harness.state().app().autofix_panel.rows.len() > 10,
+        "the list is taller than the pane, so it scrolls"
+    );
+    let before = painted_top(&rig, "PR #1").expect("the first card's label is painted");
+    scroll_pages(&mut rig, 100.0);
+    // The list itself moved: the first card is no longer painted where it was.
+    // The painted position is the measure rather than the accessibility tree,
+    // because a scrolled-out card is dropped from the tree by the virtualised
+    // body and by the un-virtualised one alike, which would pass this half of
+    // the test without the list having moved at all.
+    let after = painted_top(&rig, "PR #1");
+    assert!(
+        after.is_none_or(|top| top < before - 1.0),
+        "the list did not scroll: the first card is still at {after:?}, was at {before}"
+    );
+    rig.harness.get_by_label("Last poll");
+    // ...and the header, with the pane's only button under it, has not moved.
+    assert_eq!(
+        rig.harness.get_by_label("Watcher").rect(),
+        watcher,
+        "the watcher strip stays where it was"
+    );
+    assert_eq!(
+        rig.harness.get_by_label(CHECK_NOW).rect(),
+        check,
+        "Check now stays where it was"
+    );
+    assert!(
+        check.top() > watcher.top(),
+        "the button is still under the state it belongs to"
+    );
+}
+
+#[test]
+fn test_autofix_panel_lays_out_only_the_cards_on_screen() {
+    // E-08: the body drew every card each frame. Two hundred requests laid out
+    // two hundred cards to show the ten that fit; only the entries the viewport
+    // shows are drawn now.
+    let mut rig = rig_with_requests(200);
+    let rows = rig.harness.state().app().autofix_panel.rows.len();
+    assert_eq!(rows, 200, "the pane holds every watched request");
+    let laid = rig.harness.query_all_by_label_contains("PR #").count();
+    assert!(laid >= 1, "the pane draws the cards it can show");
+    assert!(
+        laid <= 40,
+        "{laid} of 200 cards were laid out: the pane draws the whole list"
+    );
+    // The far end of the list is not drawn until it is scrolled to, which is
+    // the other half of the claim: the pane is not merely drawing its first
+    // few cards.
+    let last = rig
+        .harness
+        .state()
+        .app()
+        .autofix_panel
+        .rows
+        .last()
+        .expect("two hundred rows")
+        .headline();
+    assert!(
+        rig.harness.query_by_label_contains(&last).is_none(),
+        "{last} is at the far end of the list, off screen"
+    );
+    scroll_pages(&mut rig, 100_000.0);
+    rig.harness.get_by_label_contains(&last);
+    let after = rig.harness.query_all_by_label_contains("PR #").count();
+    assert!(
+        after <= 40,
+        "{after} cards were laid out after scrolling to the last one"
+    );
+}
+
+#[test]
+fn test_autofix_panel_empty_state_offers_its_one_action() {
+    // E-08: the empty pane was two instruction labels with nothing to press.
+    // It offers the command its own hint names, as a Material chip that puts it
+    // in the prompt, leaving the sending to the reader.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    rig.harness.get_by_label_contains(EMPTY_TEXT);
+    let action = rig.harness.get_by_label(EMPTY_ACTION);
+    assert_eq!(
+        action.accesskit_node().role(),
+        Role::Button,
+        "the empty state's action is a control, not a line of text"
+    );
+    assert!(
+        action.rect().top() > rig.harness.get_by_label_contains(EMPTY_TEXT).rect().top(),
+        "the action sits under the lines that explain it"
+    );
+    action.click();
+    rig.harness.run();
+    let app = rig.harness.state().app();
+    assert_eq!(
+        app.session.input, EMPTY_ACTION,
+        "the action puts its command in the prompt"
+    );
+    assert!(
+        app.session.messages.is_empty(),
+        "the action stages the command rather than running it"
     );
 }

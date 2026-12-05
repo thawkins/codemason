@@ -13,12 +13,18 @@
 //!   age of its last poll with the numbers from that tick, and, once there is
 //!   a request to count, how many are watched and paused. Each strip fits the
 //!   pane's width, so the header never wraps one long sentence across ragged
-//!   lines, and a blank pane never says "nothing watched" twice;
+//!   lines, and a blank pane never says "nothing watched" twice. The header is
+//!   pinned above the list rather than scrolled with it: it describes what the
+//!   list is showing, so it must not scroll out of sight;
 //! - under the last-poll strip, a [`CHECK_NOW`] button that scans every watched
 //!   request at once (`App::check_autofix_now`) instead of waiting for the
-//!   watcher's next scheduled tick;
+//!   watcher's next scheduled tick. It is pinned with the header, because the
+//!   pane's one action may not scroll away from the reader;
 //! - one section per project ([`codemason_app_core::autofix_panel::AutofixSection`]),
-//!   headed by the project's name and how many requests it holds;
+//!   headed by the project's name and how many requests it holds, in a body
+//!   whose entries are laid out up front ([`PaneLayout`]) and drawn only where
+//!   they are on screen, so a pane watching two hundred requests lays out the
+//!   handful the reader can see;
 //! - one card per request Auto-fix is engaged with, built from Material card
 //!   and badge anatomy: a status line of a state dot, the request's label and
 //!   its Auto-fix mode as a badge at the card's right edge, then the request's
@@ -32,12 +38,17 @@
 //!   line that names them once instead of repeating a prefix on every row.
 //!
 //! With nothing watched it says what will fill the panel ([`EMPTY_TEXT`],
-//! [`EMPTY_HINT`]).
+//! [`EMPTY_HINT`]) and offers the one action that gets a request there: a
+//! Material chip labelled [`EMPTY_ACTION`] that puts `/autofix on` in the
+//! prompt, as the Messages pane's starter actions do, leaving the sending to
+//! the reader.
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
 
 use codemason_app_core::app::App;
-use codemason_app_core::autofix_panel::{AutofixMode, AutofixRow, AutofixWatcherView};
+use codemason_app_core::autofix_panel::{
+    AutofixMode, AutofixRow, AutofixSection, AutofixWatcherView,
+};
 use egui::{
     Align, Color32, CursorIcon, FontId, Label, Layout, Rect, Response, RichText, Role, Sense, Vec2,
     WidgetInfo,
@@ -47,6 +58,7 @@ use super::rows::label_panel;
 use crate::material::badge::{BadgeTone, badge_at};
 use crate::material::button::focusable_small_button;
 use crate::material::card::{self, CardKind, paint_card};
+use crate::material::chip::{self, ChipKind};
 use crate::material::feedback::plain_tooltip;
 use crate::material::list::{Disclosure, dense_item};
 use crate::material::menu::menu_item;
@@ -62,6 +74,14 @@ pub const EMPTY_TEXT: &str = "No pull or merge request is watched";
 
 /// The line under [`EMPTY_TEXT`]: where a request comes from.
 pub const EMPTY_HINT: &str = "Open a PR/MR, then /autofix on in its session.";
+
+/// The empty pane's one action: the command that starts Auto-fix for the open
+/// session's request, offered as a chip that puts it in the prompt.
+///
+/// It is the command [`EMPTY_HINT`] names, so the pane says one thing and
+/// offers the same thing rather than describing a path the reader must then
+/// retype.
+pub const EMPTY_ACTION: &str = "/autofix on";
 
 /// The button that polls the watched requests now, under the last-poll strip.
 pub const CHECK_NOW: &str = "Check now";
@@ -506,7 +526,8 @@ const LINE_GAP: f32 = space::XS;
 
 /// Height of the tallest card, in points: its inset twice, the status line and
 /// the three lines under it (title, location, remaining facts), each preceded
-/// by one [`LINE_GAP`] - which is what [`row`] allocates.
+/// by one [`LINE_GAP`] - which is what [`card_height`] returns for a card that
+/// has every line.
 ///
 /// A card omits the title or facts line it has nothing for; this is the height
 /// of one that has both, and [`SCROLL_UNIT`] is half of it.
@@ -525,6 +546,54 @@ pub const CARD_HEIGHT: f32 = 2.0f32.mul_add(
 /// `Ctrl+PageDown` then travels the same distance over the list as it did when
 /// a request was two dense rows.
 const SCROLL_UNIT: f32 = CARD_HEIGHT / 2.0;
+
+/// Whether the card draws its line of remaining facts, past where the request
+/// lives: [`trail_facts`] and [`lead_facts`] have something to say.
+///
+/// [`card_height`] and [`card`] both ask this one predicate, so the surface a
+/// card reserves and the lines it paints cannot disagree.
+///
+/// # Arguments
+///
+/// * `request` - the row to measure.
+///
+/// # Returns
+///
+/// `true` when the card has a facts line.
+fn has_others_line(request: &AutofixRow) -> bool {
+    request.mode == AutofixMode::Paused
+        || request.automerge
+        || (request.state != "open" && !request.state.is_empty())
+        || request.last_trigger.is_some()
+        || !request.attempts_text().is_empty()
+        || request.archived
+}
+
+/// How tall the card for `request` is, in points: its inset twice, the status
+/// line, where the request lives, and the title and facts lines it has
+/// anything for.
+///
+/// [`row`] allocates exactly this, and [`PaneLayout`] places every card in the
+/// body with it, so the layout's arithmetic and the drawn cards are one rule.
+///
+/// # Arguments
+///
+/// * `request` - the row to measure.
+///
+/// # Returns
+///
+/// The card's height; [`CARD_HEIGHT`] is the tallest it can be.
+fn card_height(request: &AutofixRow) -> f32 {
+    let mut height = CARD_INSET.mul_add(2.0, STATUS_HEIGHT);
+    if !request.title.trim().is_empty() {
+        height += LINE_GAP + TITLE_LINE;
+    }
+    height += LINE_GAP + SUPPORT_LINE;
+    if has_others_line(request) {
+        height += LINE_GAP + SUPPORT_LINE;
+    }
+    height
+}
 
 /// Where a request lives: `host/repo - branch`.
 ///
@@ -682,19 +751,16 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
     let title = request.title.trim();
     let location = location(request);
     // What the card says beside where the request lives: the flags that lead
-    // the description, then what has happened to it.
-    let mut others = lead_facts(request);
-    others.extend(trail_facts(request));
-    // Built up from the lines this card actually has, so `CARD_HEIGHT` is a
-    // claim the pane checks rather than the number it draws from.
-    let mut height = CARD_INSET.mul_add(2.0, STATUS_HEIGHT);
-    if !title.is_empty() {
-        height += LINE_GAP + TITLE_LINE;
-    }
-    height += LINE_GAP + SUPPORT_LINE;
-    if !others.is_empty() {
-        height += LINE_GAP + SUPPORT_LINE;
-    }
+    // the description, then what has happened to it. The line is drawn from
+    // [`has_others_line`], the same predicate [`card_height`] laid the card out
+    // with, so the surface and its text can never disagree about whether that
+    // line exists.
+    let others = has_others_line(request).then(|| {
+        let mut others = lead_facts(request);
+        others.extend(trail_facts(request));
+        others.join("  -  ")
+    });
+    let height = card_height(request);
     let (rect, mut response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
     // The card acts from the keyboard: `Enter` or `Space` on the focused card
@@ -773,10 +839,10 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
         y + LINE_GAP + SUPPORT_LINE / 2.0,
     );
     y += LINE_GAP + SUPPORT_LINE;
-    if !others.is_empty() {
+    if let Some(others) = &others {
         cut |= paint_line(
             ui,
-            &others.join("  -  "),
+            others,
             small,
             variant,
             left,
@@ -899,7 +965,177 @@ fn card_menu(ui: &egui::Ui, response: &Response, rect: Rect, palette: &Palette) 
     chosen
 }
 
+/// One entry of the pane's scrollable body.
+#[derive(Clone, Copy)]
+enum Slot<'a> {
+    /// A project's heading, with how many requests are listed under it.
+    Heading {
+        /// The project's name.
+        project: &'a str,
+        /// How many requests the section lists.
+        count: usize,
+    },
+    /// One request's card.
+    Card(&'a AutofixRow),
+}
+
+/// One entry of the body and where it sits in the scroll.
+struct Laid<'a> {
+    /// What to draw.
+    slot: Slot<'a>,
+    /// The entry's place in the body, counted from the first: what its widget
+    /// ids are salted with, so an entry keeps its identity while the set of
+    /// entries on screen changes.
+    index: usize,
+    /// Distance from the top of the body's content, in points.
+    top: f32,
+    /// How much room it takes, in points.
+    height: f32,
+}
+
+/// Where every entry of the pane's body sits, so a frame draws only the
+/// entries it can show instead of laying out the whole list.
+///
+/// The body used to be drawn by walking every section and every card each
+/// frame, so a pane watching two hundred requests drew two hundred cards to
+/// show the ten that fit (E-08). The heights come from the same rule the cards
+/// are drawn with ([`card_height`]) and the headings from the font they are set
+/// in, so an entry is placed where it would have landed anyway.
+struct PaneLayout<'a> {
+    /// Every entry, in drawing order, with its place in the scroll.
+    items: Vec<Laid<'a>>,
+    /// How tall the whole body is, in points.
+    total: f32,
+}
+
+impl<'a> PaneLayout<'a> {
+    /// Place every entry of `sections`, one under the last.
+    ///
+    /// The gaps are the ones the body has always had: one [`space::XS`] above
+    /// the first section and one [`space::LG`] between sections, one
+    /// [`space::SM`] under a heading and between two cards.
+    ///
+    /// # Arguments
+    ///
+    /// * `ui` - the ui whose fonts give a heading its height.
+    /// * `sections` - the sections to place, in drawing order.
+    ///
+    /// # Returns
+    ///
+    /// The layout, ready to clip to a viewport.
+    fn new(ui: &egui::Ui, sections: &[AutofixSection<'a>]) -> Self {
+        // A heading is one line set at `text_size::BODY` with an ellipsis, so
+        // its height is that font's row.
+        let heading_height = ui
+            .ctx()
+            .fonts_mut(|fonts| fonts.row_height(&FontId::proportional(text_size::BODY)));
+        let mut items = Vec::new();
+        let mut top = 0.0;
+        for (index, section) in sections.iter().enumerate() {
+            top += if index > 0 { space::LG } else { space::XS };
+            items.push(Laid {
+                slot: Slot::Heading {
+                    project: section.project,
+                    count: section.rows.len(),
+                },
+                index: items.len(),
+                top,
+                height: heading_height,
+            });
+            top += heading_height + space::SM;
+            for (position, request) in section.rows.iter().enumerate() {
+                if position > 0 {
+                    top += space::SM;
+                }
+                let height = card_height(request);
+                items.push(Laid {
+                    slot: Slot::Card(request),
+                    index: items.len(),
+                    top,
+                    height,
+                });
+                top += height;
+            }
+        }
+        Self { items, total: top }
+    }
+
+    /// How tall the body is, in points.
+    ///
+    /// # Returns
+    ///
+    /// The content height the scroll area is given.
+    fn total(&self) -> f32 {
+        self.total
+    }
+
+    /// The entries that `viewport` shows, in drawing order.
+    ///
+    /// # Arguments
+    ///
+    /// * `viewport` - the visible rectangle, in body coordinates from `0`.
+    ///
+    /// # Returns
+    ///
+    /// An iterator over the entries that overlap it.
+    fn visible<'b>(&'b self, viewport: &'b Rect) -> impl Iterator<Item = &'b Laid<'a>> {
+        self.items.iter().filter(move |item| {
+            item.top < viewport.bottom() && item.top + item.height > viewport.top()
+        })
+    }
+}
+
+/// Draw the pane's empty state: what will fill it, and the one action that gets
+/// a request there.
+///
+/// The action is a Material assist chip carrying [`EMPTY_ACTION`], the command
+/// [`EMPTY_HINT`] has just named. Pressing it puts that command in the prompt
+/// and moves the focus there, as the Messages pane's starter actions do, so the
+/// reader sends it rather than retyping it. It does not run the command itself:
+/// `/autofix on` acts on the open session, which the pane may not be describing
+/// the same way the prompt will.
+///
+/// The chip takes the keyboard focus and is registered as the frame's keyboard
+/// owner, so `Tab` reaches it, `Enter` or `Space` presses it, and the same
+/// `Enter` does not also send the prompt's draft.
+///
+/// # Arguments
+///
+/// * `ui` - the pane's body.
+/// * `app` - the App whose prompt the action fills.
+/// * `palette` - the colours to draw with.
+fn empty_state(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
+    ui.label(
+        RichText::new(EMPTY_TEXT)
+            .size(text_size::BODY)
+            .color(rgb(palette.m3.on_surface)),
+    );
+    ui.label(
+        RichText::new(EMPTY_HINT)
+            .size(text_size::SMALL)
+            .color(rgb(palette.m3.on_surface_variant)),
+    );
+    ui.add_space(space::SM);
+    let action = chip::chip(ui, palette, ChipKind::Assist, None, EMPTY_ACTION);
+    crate::panels::keyboard_owner::register(ui.ctx(), action.id);
+    if action.clicked() {
+        app.session.input = EMPTY_ACTION.to_string();
+        // The cursor goes to the end of what was put there, and the completion
+        // menus are rebuilt, so a menu opened for the old draft cannot act on
+        // the next `Enter`.
+        app.input_edited(EMPTY_ACTION.chars().count());
+        ui.ctx()
+            .memory_mut(|memory| memory.request_focus(crate::panels::prompt::prompt_id()));
+    }
+}
+
 /// Draw the Auto-fix panel into `ui`.
+///
+/// The watcher's header and the pane's one action are pinned above the body;
+/// the sections and their cards scroll under them. The body is placed once
+/// ([`PaneLayout`]) and only the entries the viewport shows are drawn, so the
+/// cost of a frame follows the pane's height rather than the number of requests
+/// Auto-fix watches.
 ///
 /// # Arguments
 ///
@@ -907,72 +1143,79 @@ fn card_menu(ui: &egui::Ui, response: &Response, rect: Rect, palette: &Palette) 
 /// * `app` - the App whose read view is drawn.
 /// * `palette` - the colours to draw with.
 pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
-    // Follow app-core's scroll offset only when it moves, so the wheel and
-    // the scroll bar stay egui's.
-    let offset = app.autofix_scroll_offset;
-    let offset_id = egui::Id::unique("codemason_autofix_scroll_offset");
-    let moved = ui.ctx().data_mut(|d| {
-        let last = d.get_temp_mut_or_insert_with(offset_id, || u16::MAX);
-        let moved = *last != offset;
-        *last = offset;
-        moved
-    });
-    let mut area = egui::ScrollArea::vertical()
-        .id_salt("autofix_rows")
-        .auto_shrink([false, false]);
-    if moved {
-        area = area.vertical_scroll_offset(f32::from(offset) * SCROLL_UNIT);
-    }
     let mut to_open: Option<String> = None;
     let mut to_remove: Option<String> = None;
-    let output = area.show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = space::XS / 2.0;
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(space::SM as i8, space::SM as i8))
-            .show(ui, |ui| {
-                header(ui, app, palette);
-                ui.add_space(space::SM);
-                problems(ui, app, palette);
-                if app.autofix_panel.rows.is_empty() {
-                    ui.label(
-                        RichText::new(EMPTY_TEXT)
-                            .size(text_size::BODY)
-                            .color(rgb(palette.m3.on_surface)),
+    let frame = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(space::SM as i8, space::SM as i8))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = space::XS / 2.0;
+            // The header is drawn outside the scroll area: it describes what
+            // the list is showing, and it holds the pane's only button, so
+            // neither may scroll away from the reader.
+            header(ui, app, palette);
+            ui.add_space(space::SM);
+            problems(ui, app, palette);
+            if app.autofix_panel.rows.is_empty() {
+                empty_state(ui, app, palette);
+                return;
+            }
+            // Follow app-core's scroll offset only when it moves, so the wheel
+            // and the scroll bar stay egui's.
+            let offset = app.autofix_scroll_offset;
+            let offset_id = egui::Id::unique("codemason_autofix_scroll_offset");
+            let moved = ui.ctx().data_mut(|d| {
+                let last = d.get_temp_mut_or_insert_with(offset_id, || u16::MAX);
+                let moved = *last != offset;
+                *last = offset;
+                moved
+            });
+            let mut area = egui::ScrollArea::vertical()
+                .id_salt("autofix_rows")
+                .auto_shrink([false, false]);
+            if moved {
+                area = area.vertical_scroll_offset(f32::from(offset) * SCROLL_UNIT);
+            }
+            // The rows are sectioned by project, so a session's request sits
+            // with the other requests of the same checkout.
+            let sections = app.autofix_panel.sections();
+            let layout = PaneLayout::new(ui, &sections);
+            area.show_viewport(ui, |ui, viewport| {
+                ui.set_height(layout.total());
+                for item in layout.visible(&viewport) {
+                    let top = ui.max_rect().top() + item.top;
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt(("autofix_slot", item.index))
+                            .max_rect(Rect::from_min_size(
+                                egui::pos2(ui.max_rect().left(), top),
+                                egui::vec2(ui.available_width(), item.height),
+                            ))
+                            .layout(Layout::top_down(Align::Min)),
                     );
-                    ui.label(
-                        RichText::new(EMPTY_HINT)
-                            .size(text_size::SMALL)
-                            .color(rgb(palette.m3.on_surface_variant)),
-                    );
-                    return;
-                }
-                // The rows are sectioned by project, so a session's request
-                // sits with the other requests of the same checkout.
-                for (index, section) in app.autofix_panel.sections().into_iter().enumerate() {
-                    ui.add_space(if index > 0 { space::LG } else { space::XS });
-                    section_heading(ui, section.project, section.rows.len(), palette);
-                    // Cards are whole surfaces, so they take the group gap
-                    // rather than the tight row gap: two cards that touch read
-                    // as one long surface.
-                    ui.add_space(space::SM);
-                    for (position, request) in section.rows.iter().enumerate() {
-                        if position > 0 {
-                            ui.add_space(space::SM);
+                    let ui = &mut child;
+                    match item.slot {
+                        Slot::Heading { project, count } => {
+                            section_heading(ui, project, count, palette);
                         }
-                        let outcome = row(ui, request, palette);
-                        if outcome.opened {
-                            to_open = Some(request.url.clone());
-                        }
-                        if let Some(session_id) = outcome.remove {
-                            to_remove = Some(session_id);
+                        Slot::Card(request) => {
+                            let outcome = row(ui, request, palette);
+                            if outcome.opened {
+                                to_open = Some(request.url.clone());
+                            }
+                            if let Some(session_id) = outcome.remove {
+                                to_remove = Some(session_id);
+                            }
                         }
                     }
                 }
             });
-    });
+        });
+    // The pane is one list region for a screen reader: its header names what
+    // the rows are, so the region covers both rather than only the rows that
+    // happen to be scrolled into view.
     label_panel(
         ui,
-        output.inner_rect,
+        frame.response.rect,
         "autofix_list",
         Role::List,
         AUTOFIX_LABEL,
