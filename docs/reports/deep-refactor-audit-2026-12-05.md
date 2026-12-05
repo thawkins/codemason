@@ -173,6 +173,8 @@ Checked and safe:
   - resvg and which;
   - `libc` in types, which ignores the workspace entry.
 
+- **IN-10 (found in the #174 review):** test scratch goes to the system temp directory, which AGENTS.md ("Temporary Files": no `/tmp`; use `target/temp`) rules out. There are 1,247 calls in 319 test files (`grep -rlE 'TempDir::new\(\)|tempdir\(\)|std::env::temp_dir\(\)' crates/*/tests tests | wc -l` at `3be1258b`; per-crate counts come from the same pattern with `grep -rc`). The largest are agent (456), app-core (149), research (136), tools-core (105), tools-extended (72) and tools-vcs (68). 136 of the calls are `std::env::temp_dir()` joins, which are often fixed names and so can collide across concurrent nextest processes. The canonical owner is a per-crate helper over `TempDir::new_in(<manifest>/../../target/temp/<crate>)`. app-core's `support::Scratch` and the cleanup fixtures already work this way. Effort: L, as one mechanical commit per crate.
+
 ---
 
 ## 5. Safe backlog (behaviour-preserving, frozen tests)
@@ -266,6 +268,7 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 | K. Small duplicates and dead code | AF-08 (part), AF-09 (agent), AF-12, AF-13, AC-09, AC2-06/07/08/11, GU-05, GU-07, GU-08, GU-09 (part), GU-12/13/14 | The suites pass unchanged; no test edits | each touched crate's suite | Proposed |
 | L. Infra | IN-01, IN-02, IN-03, IN-06, IN-07 (IN-04 and IN-05 after D-05) | Same build | `cargo build --locked`; `cargo bench --no-run`; a non-vacuity run of the bench guard | Proposed |
 | M. Monsters | section 5 monster rows, one function per commit | Same behaviour | each crate's suite, unchanged | Proposed |
+| T. Test scratch out of `/tmp` | IN-10 | Same assertions; only where fixtures live changes | Re-derive the count at the branch point; per crate, the suite passes unchanged and its count goes to 0; a guard script (`check-test-scratch.sh`) fails on a reintroduced call; non-vacuity: seed one call and show the guard fails | Proposed |
 | Z. Structural | section 6 (GU-09 rest, GU-10, AC-07, AF-08/09 app-core, the `slash.rs` move) | Every sanctioned test edit listed in advance, then approved; guard rewrites get a non-vacuity proof | full workspace suite | Blocked: needs approval of the test-edit list |
 | - | Section 7 | - | - | Owner decisions |
 | - | Section 8 | - | - | Deliberate |
@@ -278,6 +281,7 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 - **Car D:** Ownership recorded: one forge-predicate module, so the badge and the wake-up cannot drift.
 - **Car E:** Ownership recorded: the per-session fields move onto the session (or into one scoped swap helper).
 - **Car F:** Guard added: one overlay predicate tested over every dialog's `is_open`.
+- **Car T:** Guard added: a `scripts/check-*` grep over `crates/*/tests` and `tests/` for the system-temp calls. A source grep is justified here, because the rule is textual and nothing else enforces it.
 - **Cars G to M:** No guard justified unless the car finds one; the crate suites prove the results are unchanged.
 
 ---
