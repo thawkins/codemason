@@ -281,6 +281,11 @@ pub struct RequestInfo {
     /// it: a conflict with the target branch, or failed CI for the head
     /// commit. A list read reports neither and leaves this clean.
     pub problem: codemason_storage::RequestProblem,
+    /// Whether [`Self::problem`]'s `ci_failed` is a verdict this read reached
+    /// (`true`) or the clean default of a read that never saw the checks
+    /// (`false`). GitHub's checks are a second and third call, which can fail
+    /// while the request itself was read fine.
+    pub ci_known: bool,
     /// The head commit the CI result is about, when the read that produced
     /// this info reported one. Empty for a list read.
     pub head_sha: Option<String>,
@@ -320,6 +325,9 @@ impl RequestInfo {
                 conflict: github_conflicts(item),
                 ci_failed: false,
             },
+            // The pull request object carries no checks at all, so nothing
+            // here is a CI verdict; `get_request` makes the calls that are.
+            ci_known: false,
             head_sha: None,
         })
     }
@@ -356,8 +364,32 @@ impl RequestInfo {
                 conflict: gitlab_conflicts(item),
                 ci_failed: gitlab_ci_failed(item),
             },
+            // The head pipeline is in this same response, so the verdict is
+            // read whether or not it is about the commit being watched.
+            ci_known: true,
             head_sha: None,
         })
+    }
+
+    /// The problem a history refresh may store for this read, or `None` when
+    /// the read cannot describe the row honestly.
+    ///
+    /// A merged or closed request has no CI left to fail. A read that never saw
+    /// the checks has no verdict to report either: its `ci_failed` is the clean
+    /// default, not an answer, so storing it would erase a failure the row
+    /// already carries and dress a broken request as a healthy one. A conflict
+    /// is read from the request itself, so a conflicted row is stored either
+    /// way - it is drawn red regardless, and its CI is read again on the first
+    /// poll after the conflict clears.
+    #[must_use]
+    pub fn problem_to_store(&self) -> Option<codemason_storage::RequestProblem> {
+        if self.state != RequestState::Open {
+            return None;
+        }
+        if !self.ci_known && !self.problem.conflict {
+            return None;
+        }
+        Some(self.problem)
     }
 }
 
@@ -642,6 +674,11 @@ pub(crate) fn github_same_repo(pull: &Value, remote_path: &str) -> bool {
 /// Reads pull request `number` (GitHub) or merge request iid `number`
 /// (GitLab) of the repository at `remote`.
 ///
+/// GitHub's checks need further calls than the pull request itself. A check
+/// read that fails leaves [`RequestInfo::ci_known`] `false` rather than failing
+/// the whole read, so a caller may bind the request but must not store a CI
+/// verdict it never saw (see [`RequestInfo::problem_to_store`]).
+///
 /// # Errors
 ///
 /// Returns [`FetchError::RateLimited`] when the API's rate limit is
@@ -657,9 +694,11 @@ pub async fn get_request(
     // they need further calls. GitLab already answered on the same response.
     // A conflicting or closed request is not asked about at all. A check read
     // that fails for any reason but a rate limit (a token without the Checks
-    // permission, a transient 5xx) leaves CI unknown rather than losing the
-    // request that was already read: binding it and refreshing its history row
-    // do not depend on its checks.
+    // permission, a transient 5xx, a body that is not the list we asked for)
+    // leaves CI unknown rather than losing the request that was already read:
+    // binding it does not depend on its checks. Unknown is carried in
+    // [`RequestInfo::ci_known`], so a history refresh keeps the failure the row
+    // already reports instead of overwriting it with the clean default.
     if let RequestSource::GitHub(client) = source
         && info.state == RequestState::Open
         && !info.problem.conflict
@@ -667,14 +706,12 @@ pub async fn get_request(
         && !head_sha.is_empty()
     {
         match github_ci_failed(client, &remote.path, &head_sha).await {
-            Ok(failed) => info.problem.ci_failed = failed,
-            Err(e @ FetchError::RateLimited { .. }) => return Err(e),
-            // A malformed CI list leaves the CI state unknown, exactly as an
-            // unreadable one does: this read is advisory for the history row,
-            // and the Auto-fix watcher's own poll fails closed on it.
-            Err(e @ (FetchError::Malformed { .. } | FetchError::Other(_))) => {
-                tracing::debug!(error = %e, number, "request CI state unreadable");
+            Ok(failed) => {
+                info.problem.ci_failed = failed;
+                info.ci_known = true;
             }
+            Err(e @ FetchError::RateLimited { .. }) => return Err(e),
+            Err(e) => tracing::debug!(error = %e, number, "request CI state unreadable"),
         }
     }
     Ok(info)
@@ -1208,15 +1245,14 @@ impl PullRequestCounts {
                 }
             }
             // Why the request cannot land, so a session row can draw its
-            // badge red. Recorded for an open request only: a merged or
-            // closed one has no CI left to fail.
-            if info.state == RequestState::Open {
-                match self.storage.set_request_problems(
-                    &row.host,
-                    &row.repo,
-                    row.number,
-                    info.problem,
-                ) {
+            // badge red. A read that could not see the checks reports none:
+            // storing its clean default would erase the failure the row
+            // already carries.
+            if let Some(problem) = info.problem_to_store() {
+                match self
+                    .storage
+                    .set_request_problems(&row.host, &row.repo, row.number, problem)
+                {
                     Ok(n) => changed += n,
                     Err(e) => tracing::debug!(error = %e, "could not store request problems"),
                 }

@@ -17,10 +17,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use codemason_agent::agent::AgentInfo;
 use codemason_agent::autofix::{AutofixMode, TriggerKind, request_label};
 use codemason_agent::event::RequestIdentity;
 use codemason_agent::project::requests::{BindOutcome, BindTarget, RequestInfo, bind_session};
 use codemason_agent::project::{ProjectRemote, RemoteKind};
+use codemason_agent::session::processor::SessionProcessor;
 use codemason_storage::SessionRequest;
 
 use super::App;
@@ -697,6 +699,15 @@ fn no_autofix_argument(sub: &str, rest: &str) -> Result<(), String> {
 /// headless - in a product whose documentation says a bound request is
 /// watched.
 ///
+/// The returned handles carry a subscription to the watcher's wake-ups, taken
+/// here *before* the watcher's first poll. That order is the whole point: the
+/// watcher records an item as handled the moment it publishes it, so a wake-up
+/// nobody is listening for is not delivered later, it is lost - the item reads
+/// as already reported on every following poll and the corrective turn the user
+/// asked for never runs. A front end that starts a watcher must therefore call
+/// [`HeadlessAutofix::spawn_consumer`]; one that does not is better off never
+/// starting the watcher at all.
+///
 /// Returns the handles a caller needs to wake the watcher or read whether it
 /// is scanning now; the task itself runs for the life of the process.
 ///
@@ -721,6 +732,9 @@ pub fn start_headless_autofix(
     if tokio::runtime::Handle::try_current().is_err() {
         return None;
     }
+    // Before the watcher can publish anything, so its very first poll cannot
+    // run ahead of the subscription (see the note above).
+    let triggers = event_bus.subscribe();
     let counts = Arc::new(
         codemason_agent::project::requests::PullRequestCounts::new(
             Arc::clone(&storage),
@@ -729,7 +743,7 @@ pub fn start_headless_autofix(
         .with_github_hosts(config.vcs.github.hosts.clone()),
     );
     let watcher = codemason_agent::autofix::AutofixWatcher::new(
-        storage,
+        Arc::clone(&storage),
         event_bus,
         Arc::new(move |remote| counts.source_for(remote)),
         &config.vcs.autofix,
@@ -737,6 +751,8 @@ pub fn start_headless_autofix(
     let handles = HeadlessAutofix {
         wake: watcher.wake_handle(),
         polling: watcher.polling_handle(),
+        storage,
+        triggers,
     };
     // Runs for the life of the process, exactly as the GUI's does.
     drop(watcher.spawn());
@@ -744,12 +760,314 @@ pub fn start_headless_autofix(
 }
 
 /// The handles [`start_headless_autofix`] returns for a running watcher.
-#[derive(Clone)]
 pub struct HeadlessAutofix {
     /// Ask the watcher to poll now instead of waiting for its next tick.
     pub wake: Arc<tokio::sync::Notify>,
     /// Whether a poll is running right now.
     pub polling: Arc<std::sync::atomic::AtomicBool>,
+    /// The database the wake-ups are about, for the consumer's binding checks.
+    storage: Arc<codemason_storage::Storage>,
+    /// Wake-ups published by the watcher, subscribed when it was started.
+    triggers: tokio::sync::broadcast::Receiver<codemason_agent::event::Event>,
+}
+
+impl HeadlessAutofix {
+    /// Runs the corrective turns this watcher's wake-ups ask for, and returns
+    /// the handle that reports when they are done.
+    ///
+    /// A wake-up carrying a prompt is a request for a turn in its session, so
+    /// this runs one through the session processor - the same call the headless
+    /// prompt path makes - after checking the binding it was computed for is
+    /// still the binding (see [`App::handle_autofix_trigger`], whose rules the
+    /// GUI path shares). Wake-ups are serialised per session, so two for one
+    /// session run one after the other instead of as two concurrent turns, and
+    /// the ones the watcher publishes while a turn is running wait for it.
+    ///
+    /// A notice-only wake-up (`ready`, `paused`, `closed`) carries no prompt.
+    /// There is no window to draw it in headless, so it is logged and nothing
+    /// else happens: it is still recorded, so it is not re-published.
+    ///
+    /// # Arguments
+    ///
+    /// * `processor` - the session processor that will run the turns; the agent
+    ///   for each one is resolved from its cached configuration.
+    #[must_use]
+    pub fn spawn_consumer(self, processor: Arc<SessionProcessor>) -> HeadlessAutofixConsumer {
+        let Self {
+            storage,
+            mut triggers,
+            ..
+        } = self;
+        let pending = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let idle = Arc::new(tokio::sync::Notify::new());
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let turns: TurnGates = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let task = {
+            let pending = Arc::clone(&pending);
+            let idle = Arc::clone(&idle);
+            let started = Arc::clone(&started);
+            tokio::spawn(async move {
+                loop {
+                    match triggers.recv().await {
+                        Ok(codemason_agent::event::Event::AutofixTrigger {
+                            session_id,
+                            kind,
+                            prompt,
+                            request,
+                            ..
+                        }) => {
+                            if prompt.is_empty() {
+                                tracing::info!(
+                                    session_id = %session_id,
+                                    kind = %kind,
+                                    "autofix: notice recorded; headless has no window to show it in"
+                                );
+                                continue;
+                            }
+                            pending.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            tokio::spawn(run_headless_wakeup(
+                                Arc::clone(&processor),
+                                Arc::clone(&storage),
+                                Arc::clone(&turns),
+                                session_id,
+                                prompt,
+                                request,
+                                Arc::clone(&pending),
+                                Arc::clone(&idle),
+                                Arc::clone(&started),
+                            ));
+                        }
+                        Ok(_) => {}
+                        // A lagged receiver lost wake-ups: the bus dropped them,
+                        // not this consumer, and the watcher already recorded them
+                        // as reported. Say so instead of claiming they ran.
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                            tracing::warn!(
+                                dropped,
+                                "autofix: headless consumer fell behind and lost wake-ups"
+                            );
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            })
+        };
+        HeadlessAutofixConsumer {
+            pending,
+            started,
+            idle,
+            task,
+        }
+    }
+}
+
+/// One headless turn, plus the bookkeeping [`HeadlessAutofixConsumer::drain`]
+/// waits on.
+///
+/// A separate function rather than a closure so the per-session gate is one
+/// object: the binding checks run *inside* it, so a wake-up for a session whose
+/// binding changed while this one was queued is dropped rather than delivered
+/// into the wrong request's turn.
+#[allow(clippy::too_many_arguments)]
+async fn run_headless_wakeup(
+    processor: Arc<SessionProcessor>,
+    storage: Arc<codemason_storage::Storage>,
+    turns: TurnGates,
+    session_id: String,
+    prompt: String,
+    request: RequestIdentity,
+    pending: Arc<std::sync::atomic::AtomicUsize>,
+    idle: Arc<tokio::sync::Notify>,
+    started: Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let gate = {
+        let mut gates = turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(gates.entry(session_id.clone()).or_default())
+    };
+    let turn_gate = gate.lock().await;
+    if !autofix_is_on(&storage, &session_id) {
+        tracing::info!(session_id = %session_id, "autofix: wake-up dropped; Auto-fix is off");
+    } else if !bound_to_request(&storage, &session_id, &request) {
+        tracing::info!(
+            session_id = %session_id,
+            "autofix: wake-up dropped; the session is bound to another request"
+        );
+    } else {
+        started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let agent = headless_turn_agent(&processor);
+        match processor
+            .process_message(
+                &session_id,
+                &prompt,
+                &agent,
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            )
+            .await
+        {
+            Ok(_) => tracing::info!(session_id = %session_id, "autofix: wake-up ran a turn"),
+            Err(e) => {
+                tracing::warn!(error = %e, session_id = %session_id, "autofix: wake-up turn failed");
+            }
+        }
+    }
+    drop(turn_gate);
+    if pending.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+        idle.notify_waiters();
+    }
+}
+
+/// The agent a headless wake-up turn runs as: the configured default, with its
+/// default model, falling back to the general agent exactly as the HTTP surface
+/// does when resolution fails.
+fn headless_turn_agent(processor: &SessionProcessor) -> Arc<AgentInfo> {
+    let config = processor.load_config_cached();
+    codemason_agent::agent::resolve_agent_with_model(
+        &config.default_agent,
+        &config,
+        processor.provider_registry.as_ref(),
+    )
+    .unwrap_or_else(|e| {
+        tracing::warn!(
+            error = %e,
+            "autofix: agent resolution failed; using the general agent"
+        );
+        Arc::new(AgentInfo::new("general", "General-purpose agent"))
+    })
+}
+
+/// The handle [`HeadlessAutofix::spawn_consumer`] returns: what a one-shot front
+/// end drains before it exits.
+pub struct HeadlessAutofixConsumer {
+    /// Wake-ups taken from the bus whose turn has not finished.
+    pending: Arc<std::sync::atomic::AtomicUsize>,
+    /// How many wake-ups got past the binding checks and started a turn.
+    started: Arc<std::sync::atomic::AtomicUsize>,
+    /// Signalled when `pending` reaches zero.
+    idle: Arc<tokio::sync::Notify>,
+    /// The task reading the bus.
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl HeadlessAutofixConsumer {
+    /// How many wake-ups this consumer started a turn for.
+    ///
+    /// A wake-up dropped because Auto-fix was turned off, or because the session
+    /// had been bound to another request since the poll, is not one: those are
+    /// exactly the wake-ups that must not reach a turn, so counting them here
+    /// would hide the distinction the checks exist to make.
+    #[must_use]
+    pub fn turns_started(&self) -> usize {
+        self.started.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Waits until every wake-up this consumer has taken, or is about to take,
+    /// has finished - or `timeout` passes.
+    ///
+    /// A front end that runs one turn and exits (`cdmn run`) must call this
+    /// before it returns: a wake-up taken during that turn would otherwise stop
+    /// halfway through and its item would never be acted on, while the watcher
+    /// has already recorded it as reported.
+    ///
+    /// The count of taken wake-ups only rises once the consumer task has been
+    /// scheduled and read the bus, so "nothing pending" on its own is not yet
+    /// "nothing coming": a wake-up published a moment ago is still sitting in the
+    /// bus. The wait therefore keeps listening for a short quiet window after the
+    /// last wake-up settles, and returns only when nothing arrived in it.
+    ///
+    /// # Returns
+    ///
+    /// How many wake-ups were still unfinished when the wait ended; `0` means
+    /// everything was delivered.
+    pub async fn drain(&self, timeout: std::time::Duration) -> usize {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.idle.notified();
+            tokio::pin!(notified);
+            // Register before reading the count, so a turn that finishes between
+            // the two still wakes us.
+            notified.as_mut().enable();
+            let pending = self.pending.load(std::sync::atomic::Ordering::SeqCst);
+            if pending == 0 {
+                // Quiet window: give a wake-up published before the call but not
+                // yet read off the bus its chance to be counted.
+                match tokio::time::timeout_at(deadline, tokio::time::sleep(DRAIN_QUIET)).await {
+                    Ok(()) => {}
+                    Err(_elapsed) => {
+                        return self.pending.load(std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+                if self.pending.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                    return 0;
+                }
+                continue;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return self.pending.load(std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+/// How long [`HeadlessAutofixConsumer::drain`] keeps listening after the last
+/// wake-up settles, so a wake-up published just before the drain is not mistaken
+/// for no work at all.
+const DRAIN_QUIET: std::time::Duration = std::time::Duration::from_millis(250);
+
+impl Drop for HeadlessAutofixConsumer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// One gate per session: a wake-up holds it for the length of its turn.
+type TurnGates =
+    Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>>;
+
+/// Whether Auto-fix is still on and not paused for `session_id`.
+///
+/// A wake-up the watcher published before `/autofix off` or a pause landed is
+/// stale: the user has just said not to act on it. An unreadable state counts as
+/// off, so a broken database cannot start a turn. The GUI path asks the same
+/// question through [`App::autofix_still_on`], which delegates here.
+fn autofix_is_on(storage: &codemason_storage::Storage, session_id: &str) -> bool {
+    match storage.session_autofix(session_id) {
+        Ok(state) => state.is_some_and(|state| state.enabled && !state.paused),
+        Err(e) => {
+            tracing::warn!(error = %e, session_id, "autofix: state unreadable");
+            false
+        }
+    }
+}
+
+/// Whether `session_id` is bound to `request` right now, through the same
+/// top-level-session lookup the GUI path uses.
+fn bound_to_request(
+    storage: &codemason_storage::Storage,
+    session_id: &str,
+    request: &RequestIdentity,
+) -> bool {
+    let root = match storage.root_session_id(session_id) {
+        Ok(root) => root,
+        Err(e) => {
+            tracing::warn!(error = %e, session_id, "autofix: binding unreadable");
+            return false;
+        }
+    };
+    match storage.session_request(&root) {
+        Ok(Some(bound)) => {
+            bound.forge == request.forge
+                && bound.host == request.host
+                && bound.repo == request.repo
+                && bound.number == request.number
+        }
+        Ok(None) => false,
+        Err(e) => {
+            tracing::warn!(error = %e, session_id, "autofix: binding unreadable");
+            false
+        }
+    }
 }
 
 impl App {
@@ -1052,14 +1370,12 @@ impl App {
     /// Whether session `session_id` is still bound with Auto-fix on and not
     /// paused. An unreadable state counts as off: a wake-up is never sent on
     /// a guess.
+    ///
+    /// The rule lives in [`autofix_is_on`], which the headless consumer asks
+    /// too, so a wake-up is accepted and refused on the same grounds whichever
+    /// front end is running.
     pub(crate) fn autofix_still_on(&self, session_id: &str) -> bool {
-        match self.storage.session_autofix(session_id) {
-            Ok(state) => state.is_some_and(|state| state.enabled && !state.paused),
-            Err(e) => {
-                tracing::warn!(error = %e, session_id, "autofix: state unreadable");
-                false
-            }
-        }
+        autofix_is_on(&self.storage, session_id)
     }
 
     /// Whether session `session_id` is bound to `request` right now.
@@ -1070,20 +1386,11 @@ impl App {
     /// request's CI failure, reviewer text and branch into a turn about
     /// another request. An unreadable binding counts as "not this one", for
     /// the same reason [`App::autofix_still_on`] does.
+    ///
+    /// The comparison lives in [`bound_to_request`], shared with the headless
+    /// consumer.
     pub(crate) fn autofix_binding_is(&self, session_id: &str, request: &RequestIdentity) -> bool {
-        match self.session_request_of(session_id) {
-            Ok(Some(bound)) => {
-                bound.forge == request.forge
-                    && bound.host == request.host
-                    && bound.repo == request.repo
-                    && bound.number == request.number
-            }
-            Ok(None) => false,
-            Err(e) => {
-                tracing::warn!(error = %e, session_id, "autofix: binding unreadable");
-                false
-            }
-        }
+        bound_to_request(&self.storage, session_id, request)
     }
 
     /// Opens stored session `session_id` in the background, leaving the

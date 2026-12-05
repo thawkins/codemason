@@ -183,6 +183,25 @@ pub struct AutofixRow {
 }
 
 impl AutofixRow {
+    /// Whether this row is a **live** pause: waiting on the user to resume a
+    /// watch that still exists.
+    ///
+    /// The view keeps an enabled binding whose request has merged or closed, or
+    /// whose session is archived, so the user can still see and open it - but
+    /// with `watched == false`, and nothing clears its `paused` flag. Such a row
+    /// is not work waiting on anybody, so it is not counted as paused here; this
+    /// is the row-level twin of [`codemason_storage::AutofixBinding::is_paused`],
+    /// which the sidebar asks.
+    ///
+    /// # Returns
+    ///
+    /// `true` for a paused row of an open request on a session that is not
+    /// archived.
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        self.mode == AutofixMode::Paused && self.state == "open" && !self.archived
+    }
+
     /// The section heading this row is listed under: its project, or
     /// [`NO_PROJECT_LABEL`] when its session belongs to none.
     ///
@@ -348,11 +367,7 @@ impl AutofixPanelView {
     pub fn forget_session(&mut self, session_id: &str) {
         self.rows.retain(|row| row.session_id != session_id);
         self.watched_count = self.rows.iter().filter(|row| row.watched).count();
-        self.paused_count = self
-            .rows
-            .iter()
-            .filter(|row| row.mode == AutofixMode::Paused)
-            .count();
+        self.paused_count = self.rows.iter().filter(|row| row.is_paused()).count();
         // The rows that remain are still the ones the last read found, so a
         // failed read is still a failed read: `read_error` is untouched.
     }
@@ -365,6 +380,13 @@ impl AutofixPanelView {
     /// both. The panel's own [`Self::counts`] line covers every project; this
     /// covers the session in front of the user.
     ///
+    /// Only a live paused binding is counted as paused, the same rule
+    /// [`Self::paused_count`] uses: a binding whose request has been merged or
+    /// closed, or whose session is archived, is retained in the view with
+    /// `watched == false` and is not work waiting on anybody. Counting it would
+    /// tell the user to intervene on a request that needs nothing, so a session
+    /// with nothing watched and nothing paused says nothing at all.
+    ///
     /// # Arguments
     ///
     /// * `session_id` - the session whose bindings are summarized.
@@ -372,7 +394,8 @@ impl AutofixPanelView {
     /// # Returns
     ///
     /// e.g. `Auto-fix: 2 watched`, `Auto-fix: paused`; `None` when the session
-    /// has no binding, so a session that never used Auto-fix says nothing.
+    /// has no binding left to report, so a session that never used Auto-fix, or
+    /// whose only request has landed, says nothing.
     #[must_use]
     pub fn session_summary(&self, session_id: &str) -> Option<String> {
         let rows = self.rows.iter().filter(|row| row.session_id == session_id);
@@ -380,7 +403,7 @@ impl AutofixPanelView {
         for row in rows {
             if row.watched {
                 watched += 1;
-            } else {
+            } else if row.is_paused() {
                 paused += 1;
             }
         }
@@ -559,10 +582,7 @@ pub fn autofix_view(
             ))
     });
     let watched_count = rows.iter().filter(|row| row.watched).count();
-    let paused_count = rows
-        .iter()
-        .filter(|row| row.mode == AutofixMode::Paused)
-        .count();
+    let paused_count = rows.iter().filter(|row| row.is_paused()).count();
     AutofixPanelView {
         watcher: AutofixWatcherView::read(beat, now),
         rows,

@@ -263,12 +263,15 @@ fn test_autofix_status_tool_reads_off_the_runtime_thread() {
 
     let reads: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = Arc::default();
     let recorder = Arc::clone(&reads);
-    let _hook = ReadHook::install(Arc::new(move || {
-        recorder
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(std::thread::current().id());
-    }));
+    let _hook = ReadHook::install(
+        &storage,
+        Arc::new(move || {
+            recorder
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(std::thread::current().id());
+        }),
+    );
 
     runtime.block_on(async {
         let (text, meta) = run(&storage, json!({})).await;
@@ -289,18 +292,22 @@ fn test_autofix_status_tool_reads_off_the_runtime_thread() {
 }
 
 /// The storage read hook, uninstalled when it goes out of scope.
-struct ReadHook;
+///
+/// The hook belongs to the `Storage` it was installed on, so a database in
+/// another test that runs alongside this one neither records these reads nor
+/// clears the hook out from under it.
+struct ReadHook(Arc<Storage>);
 
 impl ReadHook {
-    /// Record the id of every thread that reads the Auto-fix bindings.
-    fn install(hook: Arc<dyn Fn() + Send + Sync>) -> Self {
-        codemason_storage::set_autofix_bindings_read_hook(Some(hook));
-        Self
+    /// Record the id of every thread that reads `storage`'s Auto-fix bindings.
+    fn install(storage: &Arc<Storage>, hook: Arc<dyn Fn() + Send + Sync>) -> Self {
+        storage.set_autofix_bindings_read_hook(Some(hook));
+        Self(Arc::clone(storage))
     }
 }
 
 impl Drop for ReadHook {
     fn drop(&mut self) {
-        codemason_storage::set_autofix_bindings_read_hook(None);
+        self.0.set_autofix_bindings_read_hook(None);
     }
 }

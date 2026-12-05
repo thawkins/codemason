@@ -597,9 +597,13 @@ fn refresh_storage_if_dirty(app: &mut App) {
                 // A binding that is on but neither polled nor paused is one
                 // whose request has merged, closed or been archived: Auto-fix
                 // is not doing anything with it, so the card says nothing.
+                // A pause counts only while it is live: `paused` is never
+                // cleared when the request lands or the session is archived,
+                // and the card must not send the user to resume a watch that
+                // no longer exists.
                 let (watched, paused) = if binding.is_watched() {
                     (true, false)
-                } else if binding.state.paused {
+                } else if binding.is_paused() {
                     (false, true)
                 } else {
                     continue;

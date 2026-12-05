@@ -365,6 +365,62 @@ async fn test_request_binding_github_ci_read_failure_keeps_the_request() {
     .expect("an unreadable check list does not lose the request");
     assert_eq!(info.number, 7);
     assert!(!info.problem.ci_failed);
+    assert!(!info.ci_known, "a refused check list is not a passing one");
+    assert!(
+        info.problem_to_store().is_none(),
+        "a refresh must keep the failure the row already reports rather than \
+         store `ci_failed: false` it never read"
+    );
+}
+
+#[tokio::test]
+async fn test_request_binding_github_malformed_check_list_is_not_a_clean_ci() {
+    // A 200 whose body is not the list we asked for is a malformed answer, not
+    // an empty one: the request still answers, but its CI is unknown, so the
+    // history refresh must not overwrite a known failure with the clean
+    // default.
+    let server = MockServer::start().await;
+    let mut pull = github_pull(7, "fix", "acme/app");
+    pull["head"]["sha"] = json!("abc");
+    pull["mergeable"] = json!(true);
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/commits/abc/check-runs"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "nope": [] })))
+        .mount(&server)
+        .await;
+    let source = RequestSource::GitHub(GitHubClient::with_base_url(
+        server.uri(),
+        "token".to_string(),
+    ));
+    let info = get_request(
+        &source,
+        &remote(RemoteKind::GitHub, "github.com", "acme/app"),
+        7,
+    )
+    .await
+    .expect("a malformed check list does not lose the request");
+    assert_eq!(info.number, 7);
+    assert!(!info.ci_known, "a malformed list is not a CI verdict");
+    assert!(info.problem_to_store().is_none());
+
+    // A conflict is read from the pull request itself, so it is still stored:
+    // that row is drawn red whether or not its checks could be read.
+    let conflicted = codemason_agent::project::requests::RequestInfo {
+        problem: codemason_storage::RequestProblem {
+            conflict: true,
+            ci_failed: false,
+        },
+        ..info
+    };
+    assert_eq!(
+        conflicted.problem_to_store().map(|p| p.conflict),
+        Some(true)
+    );
 }
 
 #[tokio::test]

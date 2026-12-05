@@ -31,6 +31,29 @@
 
 ### Changed
 
+- Changed: Auto-fix runs headless, in `cdmn run` and `cdmn serve`, not only
+  under the GUI. Both front ends started the watcher, but nothing consumed its
+  wake-ups, and the watcher records an item as reported the moment it publishes
+  it: a CI failure, a conflict or a reviewer comment was marked handled and no
+  corrective turn ever ran. `HeadlessAutofix::spawn_consumer` takes the wake-ups
+  and runs the turn each one asks for through the session processor, serialised
+  per session, with the agent resolved from the cached configuration as the HTTP
+  surface does. The subscription is taken before the watcher's first poll, so
+  the first poll cannot publish past it. Each wake-up is re-checked when it is
+  handled, against the rules the GUI path now shares (`autofix_is_on`,
+  `bound_to_request`): Auto-fix turned off or paused, or a session rebound to
+  another request since the poll, drops the wake-up instead of running a turn
+  for the wrong request. A notice-only wake-up (`ready`, `paused`, `closed`) is
+  logged, since headless has no window to draw it in, and is still recorded.
+  `cdmn run` drains the wake-ups it took before it exits - the watcher has
+  already recorded their items, so a turn cut off by process exit would never be
+  retried - and reports any still running. The drain keeps listening for a short
+  quiet window after the last wake-up settles, because a wake-up published just
+  before it is still sitting in the event bus rather than counted as taken, and
+  would otherwise be lost at exit exactly as if it had no consumer at all.
+  `HeadlessAutofixConsumer::turns_started` reports how many wake-ups were
+  admitted, and one the checks dropped is not one of them.
+
 - Changed: tests create their scratch directories and files under the
   workspace's git-ignored `target/temp/` instead of the system temp directory
   (`/tmp`). Each crate with such tests has a `tests/target_temp.rs` helper:

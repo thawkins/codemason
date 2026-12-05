@@ -2086,12 +2086,15 @@ async fn run_plain_interactive(
     let config_guard = config.read().await;
     // No `App` is built on this path either, so the watcher is started here:
     // a request bound from the plain interactive mode is polled like any
-    // other.
+    // other. It is started with its consumer in the same step, because a
+    // watcher nobody listens to records a wake-up as handled and the
+    // corrective turn never happens (`start_headless_autofix`).
     let _autofix = codemason_app_core::app::start_headless_autofix(
         Arc::clone(storage),
         Arc::clone(event_bus),
         &config_guard,
-    );
+    )
+    .map(|watcher| watcher.spawn_consumer(Arc::clone(session_processor)));
     agent::apply_fallback_thinking(
         Arc::make_mut(&mut resolved_agent),
         &config_guard,
@@ -2193,12 +2196,17 @@ async fn run_headless(
     let config_guard = config.read().await;
     // A headless run builds no `App`, so this is the only place the Auto-fix
     // watcher can start for it: a request bound by a tool call in this run is
-    // then polled like any other (see `start_headless_autofix`).
-    let _autofix = codemason_app_core::app::start_headless_autofix(
+    // then polled like any other (see `start_headless_autofix`). Its consumer
+    // runs the corrective turns a wake-up asks for, and the drain below gives
+    // them their chance to finish before this one-shot process exits - a
+    // wake-up taken during the turn would otherwise be dropped, with its item
+    // already recorded as handled.
+    let autofix = codemason_app_core::app::start_headless_autofix(
         Arc::clone(storage),
         Arc::clone(event_bus),
         &config_guard,
-    );
+    )
+    .map(|watcher| watcher.spawn_consumer(Arc::clone(session_processor)));
     agent::apply_fallback_thinking(
         Arc::make_mut(&mut resolved_agent),
         &config_guard,
@@ -2268,7 +2276,44 @@ async fn run_headless(
     // Tear down MCP connections so the stdio server children codemason
     // spawned are killed before this short-lived process exits.
     session_processor.shutdown_mcp().await;
+    drain_headless_autofix(autofix.as_ref()).await;
     Ok(())
+}
+
+/// How long a one-shot `cdmn run` waits for the turns its Auto-fix wake-ups
+/// started before it exits.
+///
+/// It is a ceiling on patience, not a turn timeout: the point is to let a
+/// wake-up taken during the run finish what it started, not to hold the process
+/// open indefinitely. Whatever is still running when this passes is reported,
+/// because its item is already recorded as handled and nothing else will.
+const HEADLESS_AUTOFIX_DRAIN: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Waits for the one-shot run's Auto-fix wake-ups to finish.
+///
+/// A process that exits with a wake-up halfway through has already had the
+/// watcher record the item as reported, so no later run would retry it. This is
+/// the drain [`run_headless`] needs and a long-lived front end does not.
+async fn drain_headless_autofix(
+    autofix: Option<&codemason_app_core::app::HeadlessAutofixConsumer>,
+) {
+    let Some(autofix) = autofix else {
+        return;
+    };
+    let unfinished = autofix.drain(HEADLESS_AUTOFIX_DRAIN).await;
+    if unfinished > 0 {
+        tracing::warn!(
+            unfinished,
+            ran = autofix.turns_started(),
+            "autofix: exiting with wake-up turns still running; \
+             their items are recorded as reported and will not be retried"
+        );
+    } else if autofix.turns_started() > 0 {
+        tracing::info!(
+            ran = autofix.turns_started(),
+            "autofix: wake-up turns finished before exit"
+        );
+    }
 }
 
 /// Serve the HTTP API on `addr` until the server exits.
@@ -2352,7 +2397,9 @@ async fn serve(
     // Auto-fix is a per-process background task, not a window feature: a bound
     // request is watched wherever a session runs. The GUI reaches the watcher
     // through `App`, but this front end builds none, so without this call
-    // Auto-fix never polled at all under `cdmn serve`.
+    // Auto-fix never polled at all under `cdmn serve`. Its consumer runs the
+    // corrective turns a wake-up asks for: a watcher nobody listens to records
+    // the item as handled and the turn never happens.
     let autofix = {
         let guard = config.read().await;
         codemason_app_core::app::start_headless_autofix(
@@ -2360,7 +2407,8 @@ async fn serve(
             Arc::clone(&event_bus),
             &guard,
         )
-    };
+    }
+    .map(|watcher| watcher.spawn_consumer(Arc::clone(&session_processor)));
     if autofix.is_none() {
         tracing::warn!("Auto-fix watcher not started: no async runtime for this front end");
     }

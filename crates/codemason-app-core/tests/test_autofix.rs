@@ -465,6 +465,7 @@ async fn test_autofix_bind_of_a_merged_request_warns_that_nothing_will_watch_it(
         state: RequestState::Merged,
         diff_stats: None,
         problem: codemason_storage::RequestProblem::default(),
+        ci_known: true,
         head_sha: None,
     };
     let notice = bind_message(

@@ -1509,6 +1509,58 @@ impl Drop for Scanning<'_> {
     }
 }
 
+/// Keeps this poll's merge claim young for as long as the merge runs.
+///
+/// [`Storage::reclaim_stale_autofix_claim`] withdraws a claim its owner left
+/// standing, and it can only tell a crash survivor from an in-flight merge by
+/// the claim's age. A merge has no short ceiling - the forge is asked over
+/// several calls, each with its own timeout - so an age-only window sized to
+/// the poll interval would let a second process withdraw a claim whose merge is
+/// still running and then merge the same commit itself, which is the very
+/// interleaving the claim exists to prevent. Renewing the claim on a fraction of
+/// that window keeps a live claim always younger than it; a process that died
+/// stops renewing, so its claim still ages out and the commit is mergeable
+/// again. This is a lease with a heartbeat, not a longer timeout: the recovery
+/// latency of a crash is unchanged.
+struct ClaimLease(tokio::task::JoinHandle<()>);
+
+impl ClaimLease {
+    /// Renews `claim` every `lease / 3` until dropped, or until the claim is no
+    /// longer ours (a rebind cleared it, the sweep withdrew it).
+    fn hold(
+        storage: Arc<Storage>,
+        claim: codemason_storage::AutofixClaim,
+        lease: Duration,
+    ) -> Self {
+        let every = (lease / 3).max(Duration::from_millis(1));
+        Self(tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(every);
+            // The first tick is immediate; the claim was just written, so skip
+            // it and let a full interval pass first.
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                match storage.renew_autofix_claim(&claim) {
+                    Ok(true) => {}
+                    // The row is gone: there is nothing left to keep alive, and
+                    // the merge's own withdrawal is matched on the token, so it
+                    // finds nothing either.
+                    Ok(false) => break,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "autofix: could not renew the merge claim");
+                    }
+                }
+            }
+        }))
+    }
+}
+
+impl Drop for ClaimLease {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// The message of a panic payload, for a log line and the heartbeat.
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     let text = payload
@@ -2105,12 +2157,18 @@ impl AutofixWatcher {
         // A claim left behind by a process that died between the claim and its
         // withdrawal would retire this commit for ever. Withdraw it before
         // claiming, so the poll gets a fair attempt at the head commit.
+        //
+        // The same window is the lease this poll renews while it merges, so a
+        // claim that is still being worked on is never old enough to sweep.
+        let lease = self.poll;
+        let window =
+            chrono::Duration::from_std(lease).unwrap_or_else(|_| chrono::Duration::minutes(5));
         match self.storage.reclaim_stale_autofix_claim(
             binding,
             &snap.head_sha,
             READY_KIND,
             MERGE_ITEM,
-            chrono::Duration::from_std(self.poll).unwrap_or_else(|_| chrono::Duration::minutes(5)),
+            window,
         ) {
             Ok(true) => tracing::info!(session_id, "autofix: withdrew a stale merge claim"),
             Ok(false) => {}
@@ -2131,7 +2189,12 @@ impl AutofixWatcher {
                 return None;
             }
         };
+        // The sweep's window is shorter than a merge can take, so the claim is
+        // renewed while the forge is asked: without this a second process could
+        // withdraw it mid-merge and merge the same commit again.
+        let renewal = ClaimLease::hold(Arc::clone(&self.storage), claim.clone(), lease);
         let outcome = merge_request(source, remote, binding.number, snap, &armed).await;
+        drop(renewal);
         // Every outcome that did not merge withdraws the claim, so a later poll
         // can try again: a transient 5xx, a timeout, a kill between claim and
         // merge, or a 200 that did not merge. Keeping it would retire this

@@ -7,14 +7,14 @@
 //! worker thread. These tests state that with the storage's read hook, which
 //! names the thread that reached `Storage::autofix_bindings`.
 //!
-//! The hook is process-wide, so each test that installs one clears it again
-//! when it ends (`cargo nextest` gives every test its own process; the guard
-//! keeps them independent under `cargo test` too).
+//! The hook belongs to the `Storage` the read goes through, so a test installs
+//! it on the app's own database: a database in another test that runs alongside
+//! this one neither records these reads nor clears the hook out from under it.
 
 use std::sync::{Arc, Mutex};
 
 use codemason_app_core::app::App;
-use codemason_storage::{SessionRequest, set_autofix_bindings_read_hook};
+use codemason_storage::{SessionRequest, Storage};
 
 #[path = "support/mod.rs"]
 mod support;
@@ -23,25 +23,25 @@ mod support;
 type Reads = Arc<Mutex<Vec<std::thread::ThreadId>>>;
 
 /// The storage read hook, uninstalled when it goes out of scope.
-struct ReadHook;
+struct ReadHook(Arc<Storage>);
 
 impl ReadHook {
-    /// Record the id of every thread that reads the Auto-fix bindings.
-    fn install(reads: &Reads) -> Self {
+    /// Record the id of every thread that reads `storage`'s Auto-fix bindings.
+    fn install(storage: &Arc<Storage>, reads: &Reads) -> Self {
         let reads = Arc::clone(reads);
-        set_autofix_bindings_read_hook(Some(Arc::new(move || {
+        storage.set_autofix_bindings_read_hook(Some(Arc::new(move || {
             reads
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(std::thread::current().id());
         })));
-        Self
+        Self(Arc::clone(storage))
     }
 }
 
 impl Drop for ReadHook {
     fn drop(&mut self) {
-        set_autofix_bindings_read_hook(None);
+        self.0.set_autofix_bindings_read_hook(None);
     }
 }
 
@@ -76,7 +76,7 @@ fn test_autofix_panel_refresh_does_not_query_on_the_calling_thread() {
     // the 30 s busy timeout.
     let mut app = app_watching_one_request();
     let reads: Reads = Arc::new(Mutex::new(Vec::new()));
-    let _hook = ReadHook::install(&reads);
+    let _hook = ReadHook::install(&app.storage, &reads);
 
     app.refresh_autofix_panel();
 
@@ -111,7 +111,7 @@ fn test_autofix_panel_reading_counts_as_pending_work() {
     // read until the window happened to wake for something else.
     let mut app = app_watching_one_request();
     let reads: Reads = Arc::new(Mutex::new(Vec::new()));
-    let _hook = ReadHook::install(&reads);
+    let _hook = ReadHook::install(&app.storage, &reads);
     assert!(
         !app.has_pending_work(),
         "the fixture starts with nothing outstanding"
