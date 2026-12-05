@@ -64,6 +64,17 @@ fn clear_prompt_context_cache_can_be_called() {
 
 #[test]
 fn disable_git_prompt_context_is_idempotent() {
+    // The switches are process-wide: hold the shared lock while they are off
+    // and turn them back on afterwards, even if this test panics, so no other
+    // test in the binary (`cargo test` runs them in one process) sees them off.
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            codemason_agent::agent::enable_prompt_context_for_test();
+        }
+    }
+    let _lock = crate::global_env_lock();
+    let _restore = Restore;
     codemason_agent::agent::disable_git_prompt_context();
     codemason_agent::agent::disable_git_prompt_context();
     codemason_agent::agent::disable_readme_prompt_context();

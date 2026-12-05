@@ -131,6 +131,18 @@ pub fn disable_git_prompt_context() {
     NO_GIT_CONTEXT.store(true, Ordering::Relaxed);
 }
 
+/// Turn git and README prompt context back on, undoing
+/// [`disable_git_prompt_context`] and [`disable_readme_prompt_context`].
+///
+/// Test-only: the switches are process-wide and the binary never turns them
+/// back on, so a test that flips them restores them for the tests that share
+/// its process (under `cargo test`, every test in the binary).
+#[doc(hidden)]
+pub fn enable_prompt_context_for_test() {
+    NO_GIT_CONTEXT.store(false, Ordering::Relaxed);
+    NO_README_CONTEXT.store(false, Ordering::Relaxed);
+}
+
 /// Disable automatic README prompt context injection.
 pub fn disable_readme_prompt_context() {
     NO_README_CONTEXT.store(true, Ordering::Relaxed);

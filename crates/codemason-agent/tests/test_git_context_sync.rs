@@ -28,6 +28,9 @@ fn git(dir: &Path, args: &[&str]) {
 
 #[test]
 fn test_git_context_sync_matches_the_agent_loops_sections() {
+    // Git context is a process-wide switch another test turns off (and back
+    // on) under this lock.
+    let _lock = crate::global_env_lock();
     let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp");
     std::fs::create_dir_all(&scratch).expect("scratch root");
     let repo = tempfile::Builder::new()
