@@ -371,7 +371,7 @@ measurement used `Color32::PLACEHOLDER` - an egui marker rather than a colour,
 but a literal the gate cannot tell apart. It measures with `TRANSPARENT` now
 (what `badge_size` uses), fixed in its own commit.
 
-**M7 is in progress**: M7.1 is done.
+**M7 is in progress**: M7.1 and M7.2 are done.
 
 - M7.1 the three places that read the database or ran a process on the thread
   the reader was waiting on:
@@ -401,7 +401,35 @@ but a literal the gate cannot tell apart. It measures with `TRANSPARENT` now
   allocated before its chip is drawn instead of filled afterwards (an elided
   galley stops just inside its ceiling, so the cut line's item was a few points
   narrower and could push the next item onto a second row), and the idle-shell
-  test settles the shell rather than asserting on its first frame.
+  test settles the shell rather than asserting on its first frame. The same
+  settle was needed in `test_pending_job_keeps_waking_and_its_result_lands_without_input`:
+  it asserted an idle shell on the first frame too, and failed once in a full
+  gate run (8274/8275) with the read still in flight. Verified by slowing
+  `read_panel` to 300 ms - red without the settle, green with it.
+
+- M7.2 the shared vocabulary of the four Auto-fix surfaces, each written once in
+  `codemason-agent::autofix` (the crate the tool and app-core both depend on):
+  - `TriggerKind::all()`. The attempt kinds were the panel's public
+    `ATTEMPT_KINDS`, a private `KINDS` in the `autofix_status` tool and an
+    inline `["ci", "conflict", "review"]` in `/autofix status`; the panel's
+    `AutofixRow::attempts` now holds the kinds rather than their stored
+    strings, so a count and its spelling cannot separate.
+  - `request_label(kind, number)` - `PR #12`, `MR !5`, `request #12` for a forge
+    this build does not know - replacing the panel's `request_label`, the tool's
+    `label`, the watcher's own copy and `label_of`/`label_for` in `app/autofix.rs`.
+    The watcher's copy said `#3` for an unknown forge where the pane said
+    `request #3`; both say the latter now, which is what the pane's test already
+    asserted.
+  - `AutofixMode::of(enabled, paused)` with `word()` and `rank()`, moved out of
+    the panel's view and re-exported from `autofix_panel` so the GUI keeps its
+    import. Each surface keeps the sentence around the word (the status
+    parenthetical, the menu's `(resume)`), which is why they may phrase it
+    differently but can no longer disagree on the word.
+
+  `tests/test_autofix_shared.rs` pins the three definitions: a kind dropped
+  from `all()`, a bare `#3` for an unknown forge and any mode word other than
+  `off` each fail it (all three red with that one line changed back). The panel,
+  tool, `/autofix status` and session-menu text tests are unchanged.
 
 ## Findings register
 
