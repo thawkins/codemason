@@ -390,6 +390,54 @@ fn running_subagent(app: &App, parent: &str, child: &str) -> codemason_agent::ta
 }
 
 #[tokio::test]
+async fn test_sessions_sidebar_caches_a_paused_binding_apart_from_a_watched_one() {
+    use codemason_app_core::sessions_sidebar_state::refresh_if_dirty;
+
+    // E-14: the sidebar cached only the requests the watcher *polls*, so a
+    // paused binding - Auto-fix on, waiting on the user - was in neither cache
+    // and the row card drew no Auto-fix icon at all. Paused bindings get their
+    // own set, from the same read, so the card can say "on, but waiting".
+    let (mut app, a, _b) = app_with_sidebar().await;
+    let request = codemason_storage::SessionRequest {
+        session_id: a.clone(),
+        forge: "github".to_string(),
+        host: "github.com".to_string(),
+        repo: "o/r".to_string(),
+        number: 7,
+        title: "Request 7".to_string(),
+        web_url: "https://github.com/o/r/pull/7".to_string(),
+        head_branch: "fix".to_string(),
+        state: "open".to_string(),
+    };
+    app.storage.set_session_request(&request).expect("bind");
+    app.storage.set_session_autofix(&a, true).expect("on");
+    let key = ("github.com".to_string(), "o/r".to_string(), 7);
+    app.sidebar.dirty = true;
+    refresh_if_dirty(&mut app);
+    assert!(app.sidebar.watched_requests.contains(&key));
+    assert!(!app.sidebar.paused_requests.contains(&key));
+
+    app.storage.set_autofix_paused(&a, true).expect("pause");
+    app.sidebar.dirty = true;
+    refresh_if_dirty(&mut app);
+    assert!(
+        !app.sidebar.watched_requests.contains(&key),
+        "a paused binding is not polled"
+    );
+    assert!(
+        app.sidebar.paused_requests.contains(&key),
+        "but it is still something Auto-fix is doing with the request"
+    );
+
+    // Turning Auto-fix off is not a pause: the card says nothing about it.
+    app.storage.set_session_autofix(&a, false).expect("off");
+    app.sidebar.dirty = true;
+    refresh_if_dirty(&mut app);
+    assert!(!app.sidebar.paused_requests.contains(&key));
+    assert!(!app.sidebar.watched_requests.contains(&key));
+}
+
+#[tokio::test]
 async fn test_sessions_sidebar_nests_running_subagents_under_their_parent() {
     use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows};
     let (mut app, a, _b) = app_with_sidebar().await;

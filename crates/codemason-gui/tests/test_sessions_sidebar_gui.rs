@@ -523,6 +523,39 @@ async fn test_sessions_sidebar_details_name_why_a_request_cannot_land() {
     );
 }
 
+#[tokio::test]
+async fn test_sessions_sidebar_details_name_why_without_counting_the_reasons() {
+    use codemason_gui::panels::sessions::session_details;
+
+    // E-11: the row said how *many* reasons there were as well as naming them,
+    // so "1 (2 cannot land: CI failed, merge conflict)" read as two requests
+    // failing when it is one request with two reasons. The reasons are named,
+    // never counted.
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 1);
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 12, "open")]);
+    app.sidebar.request_problems.insert(
+        ("github.com".to_string(), "o/r".to_string(), 12),
+        codemason_storage::RequestProblem {
+            conflict: true,
+            ci_failed: true,
+        },
+    );
+    let now = chrono::Utc::now().to_rfc3339();
+    let details = session_details(&app, &a, &now, None, None);
+    let line = details
+        .iter()
+        .find(|line| line.starts_with("Requests:"))
+        .expect("a request line");
+    assert!(
+        line.ends_with("(cannot land: CI failed, merge conflict)"),
+        "the reasons are named and not counted: {line:?}"
+    );
+    assert!(!line.contains("2 cannot land"), "{line:?}");
+}
+
 #[test]
 fn test_sessions_sidebar_backend_names() {
     use codemason_config::ExecutionBackendKind;

@@ -121,6 +121,14 @@ pub struct SidebarState {
     /// Cached requests the Auto-fix watcher polls (on, not paused, open,
     /// session not archived), keyed by `(host, repo, number)`.
     pub watched_requests: HashSet<RequestKey>,
+    /// Cached requests Auto-fix is engaged with but waiting on the user: on and
+    /// paused, keyed by `(host, repo, number)`.
+    ///
+    /// A paused binding is not polled, so it is not in
+    /// [`Self::watched_requests`], but it is very much something Auto-fix is
+    /// doing with the request: the row card says so instead of going silent the
+    /// moment the watcher stops.
+    pub paused_requests: HashSet<RequestKey>,
     /// Cached user-defined sections, in display order (SESSIONMENU FR-11).
     pub sections: Vec<SidebarSection>,
     /// Cached section id of each session placed in a section.
@@ -273,6 +281,7 @@ impl Default for SidebarState {
             request_stats: HashMap::new(),
             request_problems: HashMap::new(),
             watched_requests: HashSet::new(),
+            paused_requests: HashSet::new(),
             sections: Vec::new(),
             session_section: HashMap::new(),
             hidden: HashSet::new(),
@@ -551,14 +560,44 @@ fn refresh_storage_if_dirty(app: &mut App) {
         Ok(problems) => app.sidebar.request_problems = problems,
         Err(e) => tracing::warn!(error = %e, "session sidebar: request problems not read"),
     }
-    match app.storage.autofix_watch_list() {
-        Ok(watched) => {
-            app.sidebar.watched_requests = watched
-                .into_iter()
-                .map(|r| (r.host, r.repo, r.number))
-                .collect();
+    // One read answers both questions the row card asks about Auto-fix: which
+    // requests the watcher is polling, and which are paused waiting on the
+    // user. Two reads could disagree at the moment a binding paused between
+    // them, and the card would then say nothing about a request Auto-fix had
+    // just stopped on.
+    match app.storage.autofix_bindings() {
+        Ok(bindings) => {
+            let mut watched_requests = HashSet::new();
+            let mut paused_requests = HashSet::new();
+            for binding in bindings {
+                if !binding.state.enabled {
+                    continue;
+                }
+                // A binding that is on but neither polled nor paused is one
+                // whose request has merged, closed or been archived: Auto-fix
+                // is not doing anything with it, so the card says nothing.
+                let (watched, paused) = if binding.is_watched() {
+                    (true, false)
+                } else if binding.state.paused {
+                    (false, true)
+                } else {
+                    continue;
+                };
+                let key = (
+                    binding.request.host,
+                    binding.request.repo,
+                    binding.request.number,
+                );
+                if watched {
+                    watched_requests.insert(key);
+                } else if paused {
+                    paused_requests.insert(key);
+                }
+            }
+            app.sidebar.watched_requests = watched_requests;
+            app.sidebar.paused_requests = paused_requests;
         }
-        Err(e) => tracing::warn!(error = %e, "session sidebar: Auto-fix watch list not read"),
+        Err(e) => tracing::warn!(error = %e, "session sidebar: Auto-fix bindings not read"),
     }
     match app.storage.session_backends() {
         Ok(backends) => {

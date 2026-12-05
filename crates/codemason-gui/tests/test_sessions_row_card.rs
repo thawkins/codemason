@@ -473,7 +473,7 @@ fn test_sessions_card_shows_every_reason_beside_the_diff_and_the_watch() {
     }
     let icon = shapes.iter().find_map(|shape| match shape {
         egui::Shape::Text(text)
-            if text.fallback_color == palette.accent
+            if text.fallback_color == codemason_gui::palette::rgb(palette.m3.primary)
                 && text.pos.x > entry.right() - 40.0
                 && entry.contains_rect(text.galley.rect.translate(text.pos.to_vec2())) =>
         {
@@ -523,6 +523,158 @@ fn test_sessions_card_supporting_line_never_drops_a_reason() {
     assert!(
         narrow.rows <= REQUEST_ENTRY_MAX_SUPPORTING_ROWS,
         "a row of the request list stays inside the entry: {narrow:?}"
+    );
+}
+
+#[test]
+fn test_sessions_card_supporting_line_stops_at_the_rows_the_entry_has() {
+    // E-13: `REQUEST_ENTRY_MAX_SUPPORTING_ROWS` is a guarantee - the entry's
+    // height holds the headline and two rows of facts - but the layout kept
+    // wrapping, so two reasons in a narrow column reached a third row, drew
+    // outside `REQUEST_ENTRY_HEIGHT` and overlapped the request below. A reason
+    // that does not fit the last row is left to the ellipsis instead.
+    use codemason_gui::panels::sessions::{REQUEST_ENTRY_MAX_SUPPORTING_ROWS, supporting_line};
+
+    let width = 120.0;
+    let line = supporting_line(width, 44.0, &[70.0, 100.0], 78.0, 6.0);
+    assert_eq!(
+        line.rows, REQUEST_ENTRY_MAX_SUPPORTING_ROWS,
+        "the line never grows past the rows the entry has room for: {line:?}"
+    );
+    assert!(
+        line.labels.iter().all(|run| run.row < line.rows),
+        "every placed run is on one of those rows: {line:?}"
+    );
+    assert_eq!(line.labels.len(), 1, "the reason that fits is placed");
+    assert_eq!(line.elided, 1, "the one that does not is counted as cut");
+}
+
+#[test]
+fn test_sessions_row_count_column_is_sized_from_the_widest_count() {
+    // E-12: the column was sized from "88", so a three- or four-digit count
+    // started at the same place a two-digit one did and ran past the column
+    // into the backend icon beside it. It is sized from the widest count the
+    // list shows, so the widest number starts further left and is drawn whole.
+    let narrow = count_position(2);
+    let wide = count_position(1234);
+    assert!(
+        wide < narrow - 4.0,
+        "the four-digit column starts further left than the two-digit one: {wide} vs {narrow}"
+    );
+}
+
+/// The width of a row's request-count column, when the widest count in the list
+/// is `count`: where its count is painted, measured from the window's left edge
+/// (a wider column starts further left).
+fn count_position(count: usize) -> f32 {
+    let mut rig = rig();
+    let app = rig.harness.state_mut().app_mut();
+    let id = app.session.session_id.clone().expect("a session");
+    app.sidebar.request_totals.insert(id.clone(), count);
+    // Keep the count this test set: a refresh would re-read the two requests
+    // the session really has.
+    app.sidebar.dirty = false;
+    let _title = build_rows(app)
+        .iter()
+        .find_map(|row| match row {
+            SidebarRow::Session {
+                id: row_id, title, ..
+            } if *row_id == id => Some(title.clone()),
+            _ => None,
+        })
+        .expect("the session's row");
+    rig.harness.run();
+    let painted = painted_shapes(rig.harness.output());
+    let count = painted
+        .iter()
+        .find_map(|shape| match shape {
+            egui::Shape::Text(text) if text.galley.job.text == count.to_string() => Some(text),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the count `{count}` is painted"));
+    assert!(
+        !count.galley.elided,
+        "the count's own column holds it whole: {}",
+        count.galley.job.text
+    );
+    count.pos.x
+}
+
+#[test]
+fn test_sessions_row_count_room_is_its_own_column() {
+    // E-12's other half: the count is painted into its own column, so a column
+    // too narrow for the number elides it instead of letting it run over the
+    // backend icon beside it.
+    use codemason_gui::panels::sessions::count_room;
+
+    let slot = egui::Rect::from_min_size(egui::pos2(100.0, 0.0), egui::vec2(30.0, 14.0));
+    let icon = egui::Rect::from_min_size(slot.min, egui::Vec2::splat(slot.height()));
+    assert!(
+        (count_room(slot, icon) - 14.0).abs() < 0.01,
+        "the room is what the icon and its gap leave: {}",
+        count_room(slot, icon)
+    );
+    // A column with no room past its icon has nothing to paint into.
+    let tight = egui::Rect::from_min_size(slot.min, egui::Vec2::splat(14.0));
+    assert_eq!(
+        count_room(tight, icon),
+        0.0,
+        "a squeezed column never gives the count a negative width"
+    );
+}
+
+#[test]
+fn test_sessions_card_paused_request_keeps_the_autofix_icon() {
+    // E-14: the Auto-fix icon was drawn only while the watcher polled the
+    // request, so a paused binding - Auto-fix on, waiting on the user - drew
+    // nothing at all, which is the one place the card could have said "on, but
+    // waiting" and said nothing. It is drawn for a paused binding too, in a
+    // Material role rather than the window's accent.
+    let mut rig = rig();
+    let palette = codemason_gui::palette::palette_for(rig.harness.state().app(), &rig.harness.ctx);
+    let app = rig.harness.state_mut().app_mut();
+    let id = app.session.session_id.clone().expect("a session");
+    app.storage
+        .set_autofix_paused(&id, true)
+        .expect("pause the binding");
+    app.sidebar.dirty = true;
+    codemason_app_core::sessions_sidebar_state::refresh_if_dirty(app);
+    assert!(
+        app.sidebar.watched_requests.is_empty() && !app.sidebar.paused_requests.is_empty(),
+        "a paused binding is not polled, but it is still Auto-fix work"
+    );
+
+    let row = rig.harness.get_by_label(&rig.title).rect();
+    rig.harness.hover_at(row.center());
+    rig.harness.run_steps(60);
+
+    let label = entry_label(2);
+    let item = rig.harness.get_by_label_contains(&label);
+    let entry = item.rect();
+    let name = item
+        .accesskit_node()
+        .label()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        name.contains("Auto-fix paused, waiting on you"),
+        "the row says Auto-fix is waiting on the user: {name}"
+    );
+
+    let paused = codemason_gui::palette::rgb(palette.m3.tertiary);
+    let icon = painted_shapes(rig.harness.output())
+        .iter()
+        .any(|shape| match shape {
+            egui::Shape::Text(text) => {
+                text.fallback_color == paused
+                    && text.pos.x > entry.right() - 40.0
+                    && entry.contains_rect(text.galley.rect.translate(text.pos.to_vec2()))
+            }
+            _ => false,
+        });
+    assert!(
+        icon,
+        "the Auto-fix icon is drawn for a paused binding, in the theme's tertiary role"
     );
 }
 
