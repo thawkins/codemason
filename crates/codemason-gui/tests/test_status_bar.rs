@@ -236,6 +236,91 @@ fn test_status_bar_summary_never_overlaps_the_zoom_control() {
     }
 }
 
+/// The bar's own row height at `width`, over an App whose Auto-fix line for
+/// the focused session is `line`, or none when `line` is `None`.
+fn bar_height_with_autofix(width: f32, line: Option<&str>) -> f32 {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    app.session.session_id = Some("session-a".to_string());
+    if let Some(line) = line {
+        app.autofix_status
+            .insert("session-a".to_string(), line.to_string());
+    }
+    let mut harness = bar_harness(app);
+    harness.set_size(egui::vec2(width, 400.0));
+    harness.run();
+    harness
+        .get_by_label(codemason_gui::panels::status_bar::STATUS_BAR_LABEL)
+        .rect()
+        .height()
+}
+
+#[test]
+fn test_status_bar_autofix_line_never_grows_the_bar() {
+    // A wake-up summary quotes a forge's own words, which can be any length.
+    // The bar is laid out wrapped, so a longer line would take room from the
+    // items after it and push them onto a second row; the line has a fixed
+    // slot, so what it says cannot change the bar's rows.
+    let long = "CI failed on the review-thread check of pull request 12345 after three \
+                attempts, and the branch also conflicts with its target";
+    let short = "Auto-fix: 1 watched";
+    for width in [520.0, 700.0, 1600.0] {
+        let brief = bar_height_with_autofix(width, Some(short));
+        let quoted = bar_height_with_autofix(width, Some(long));
+        assert!(
+            (quoted - brief).abs() < 0.5,
+            "at {width} pt a long Auto-fix line made the bar {quoted} pt \
+             against {brief} pt for a short one"
+        );
+    }
+}
+
+#[test]
+fn test_status_bar_shows_a_watched_request_with_nothing_pending() {
+    // Auto-fix on with no wake-up yet used to show nothing at all: the bar
+    // only ever carried the last trigger. The binding itself is the fact, so
+    // a watched request with nothing pending says so.
+    use codemason_app_core::autofix_panel::{
+        ATTEMPT_KINDS, AutofixMode, AutofixPanelView, AutofixRow,
+    };
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    app.session.session_id = Some("session-a".to_string());
+    app.autofix_panel = AutofixPanelView {
+        watched_count: 1,
+        paused_count: 0,
+        rows: vec![AutofixRow {
+            session_id: "session-a".to_string(),
+            session_title: "Session".to_string(),
+            project_id: "project".to_string(),
+            project: "codemason".to_string(),
+            label: "PR #1".to_string(),
+            title: "Fix the thing".to_string(),
+            url: "https://github.com/owner/repo/pull/1".to_string(),
+            repo: "github.com/owner/repo".to_string(),
+            branch: "fix".to_string(),
+            state: "open".to_string(),
+            mode: AutofixMode::On,
+            watched: true,
+            archived: false,
+            last_trigger: None,
+            automerge: false,
+            attempts: ATTEMPT_KINDS.map(|kind| (kind, 0)),
+        }],
+        watcher: Default::default(),
+    };
+    assert!(app.autofix_status.is_empty(), "no wake-up to report");
+    let mut harness = bar_harness(app);
+    harness.run();
+    harness.get_by_label("Auto-fix: 1 watched");
+}
+
 /// The status bar alone over `app`, keeping the command the last frame
 /// returned, so a chip's click is seen without running (and persisting) it.
 fn bar_harness(app: App) -> Harness<'static, (App, Option<UiCommand>)> {

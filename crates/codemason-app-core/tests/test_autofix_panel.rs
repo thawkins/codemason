@@ -72,6 +72,18 @@ fn off(binding: AutofixBinding) -> AutofixBinding {
     }
 }
 
+/// `binding` rebound to `session`, keeping its number and its Auto-fix state,
+/// so one session can hold several requests.
+fn on(binding: AutofixBinding, session: &str) -> AutofixBinding {
+    AutofixBinding {
+        request: SessionRequest {
+            session_id: session.to_string(),
+            ..binding.request
+        },
+        ..binding
+    }
+}
+
 /// A live heartbeat for the given tick.
 fn heartbeat(now: chrono::DateTime<Utc>) -> WatcherHeartbeat {
     WatcherHeartbeat {
@@ -113,6 +125,56 @@ fn test_autofix_panel_lists_only_engaged_requests() {
     assert_eq!(view.watched_count, 1);
     assert_eq!(view.paused_count, 1);
     assert_eq!(view.counts(), "1 watched, 1 paused");
+}
+
+#[test]
+fn test_autofix_panel_session_summary_counts_the_focused_session() {
+    // The status bar has one line for the session in front of the user: its
+    // own bindings, not the whole panel's.
+    let view = autofix_view(
+        vec![
+            on(binding(1, RemoteKind::GitHub), "session-a"),
+            on(binding(2, RemoteKind::GitHub), "session-a"),
+            on(paused(binding(3, RemoteKind::GitLab)), "session-a"),
+            on(binding(4, RemoteKind::GitHub), "session-b"),
+        ],
+        None,
+        now(),
+        |_, _| 0,
+    );
+    assert_eq!(
+        view.session_summary("session-a").as_deref(),
+        Some("Auto-fix: 2 watched, 1 paused")
+    );
+    assert_eq!(
+        view.session_summary("session-b").as_deref(),
+        Some("Auto-fix: 1 watched"),
+        "each session is summarized on its own"
+    );
+    assert_eq!(
+        view.session_summary("session-c"),
+        None,
+        "a session with nothing bound says nothing"
+    );
+}
+
+#[test]
+fn test_autofix_panel_session_summary_says_paused_when_nothing_is_watched() {
+    // A paused binding is work waiting on the user, which is the one fact the
+    // line exists to carry; a count of paused ones would bury it.
+    let view = autofix_view(
+        vec![
+            on(paused(binding(3, RemoteKind::GitLab)), "session-a"),
+            on(paused(binding(5, RemoteKind::GitLab)), "session-a"),
+        ],
+        None,
+        now(),
+        |_, _| 0,
+    );
+    assert_eq!(
+        view.session_summary("session-a").as_deref(),
+        Some("Auto-fix: paused")
+    );
 }
 
 #[test]
@@ -412,21 +474,83 @@ fn test_autofix_panel_lists_the_watcher_problems() {
     assert_eq!(lines[2], "problem: github.com: no credentials");
 }
 
-#[test]
-fn test_autofix_panel_view_is_empty_until_the_panel_is_shown() {
-    // The panel's stored view is what the frame draws, and app-core only
-    // fills it while the panel is shown.
+#[tokio::test]
+async fn test_autofix_panel_view_refreshes_whether_or_not_the_panel_is_shown() {
+    // The status bar reads the same view for the focused session, so app-core
+    // fills it with the panel hidden too: Auto-fix switched on and nothing
+    // pending has no wake-up to report, and that is the case the bar exists
+    // for.
     let mut app = support::make_app();
-    assert_eq!(app.autofix_panel.rows.len(), 0);
+    app.execute_slash_command("/session list").await;
+    let id = app.session.session_id.clone().expect("session");
+    let request = SessionRequest {
+        session_id: id.clone(),
+        forge: "gitlab".to_string(),
+        host: "gitlab.example.com".to_string(),
+        repo: "group/project".to_string(),
+        number: 5,
+        title: "Fix the thing".to_string(),
+        web_url: "https://gitlab.example.com/group/project/-/merge_requests/5".to_string(),
+        head_branch: "fix".to_string(),
+        state: "open".to_string(),
+    };
+    app.storage.set_session_request(&request).expect("bind");
+    app.storage.set_session_autofix(&id, true).expect("on");
+
     assert!(!app.show_autofix_panel);
     app.refresh_autofix_panel();
-    assert_eq!(app.autofix_panel.rows.len(), 0);
+    assert_eq!(
+        app.autofix_panel.rows.len(),
+        1,
+        "read with the panel hidden"
+    );
+    assert_eq!(app.autofix_panel.counts(), "1 watched");
+    assert_eq!(
+        app.autofix_status_line().as_deref(),
+        Some("Auto-fix: 1 watched"),
+        "the bar speaks for the binding with nothing pending"
+    );
 
     app.set_autofix_panel_shown(true);
     assert!(app.show_autofix_panel);
-    assert_eq!(app.autofix_panel.counts(), "Nothing watched");
     app.set_autofix_panel_shown(false);
     assert!(!app.show_autofix_panel);
+}
+
+#[test]
+fn test_autofix_status_line_prefers_the_wakeup_over_the_count() {
+    // A wake-up summary names what happened; the count only says Auto-fix is
+    // on. With both available the bar keeps the specific one, and drops it
+    // when it would only repeat the bar's own status text.
+    let mut app = support::make_app();
+    app.session.session_id = Some("session-a".to_string());
+    app.autofix_panel = autofix_view(
+        vec![on(binding(1, RemoteKind::GitHub), "session-a")],
+        None,
+        now(),
+        |_, _| 0,
+    );
+    assert_eq!(
+        app.autofix_status_line().as_deref(),
+        Some("Auto-fix: 1 watched")
+    );
+
+    app.autofix_status
+        .insert("session-a".to_string(), "CI failed: 3 attempts".to_string());
+    assert_eq!(
+        app.autofix_status_line().as_deref(),
+        Some("CI failed: 3 attempts")
+    );
+
+    app.status = "CI failed: 3 attempts".to_string();
+    assert_eq!(
+        app.autofix_status_line().as_deref(),
+        Some("Auto-fix: 1 watched"),
+        "never the same words twice in one bar"
+    );
+
+    app.session.session_id = None;
+    assert_eq!(app.autofix_status_line(), None, "no session, no line");
 }
 
 #[tokio::test]

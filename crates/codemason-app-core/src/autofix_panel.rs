@@ -369,6 +369,47 @@ impl AutofixPanelView {
         text
     }
 
+    /// The state of one session's bindings, for the status bar.
+    ///
+    /// The bar has room for one line, so it says the one thing that decides
+    /// whether the user has to act: a bare `paused` when every binding is
+    /// waiting on them, the watched count otherwise, and both when there are
+    /// both. The panel's own [`Self::counts`] line covers every project; this
+    /// covers the session in front of the user.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session whose bindings are summarized.
+    ///
+    /// # Returns
+    ///
+    /// e.g. `Auto-fix: 2 watched`, `Auto-fix: paused`; `None` when the session
+    /// has no binding, so a session that never used Auto-fix says nothing.
+    #[must_use]
+    pub fn session_summary(&self, session_id: &str) -> Option<String> {
+        let rows = self.rows.iter().filter(|row| row.session_id == session_id);
+        let (mut watched, mut paused) = (0, 0);
+        for row in rows {
+            if row.watched {
+                watched += 1;
+            } else {
+                paused += 1;
+            }
+        }
+        if watched == 0 && paused == 0 {
+            return None;
+        }
+        let mut text = if watched == 0 {
+            "paused".to_string()
+        } else {
+            format!("{watched} watched")
+        };
+        if watched > 0 && paused > 0 {
+            text.push_str(&format!(", {paused} paused"));
+        }
+        Some(format!("Auto-fix: {text}"))
+    }
+
     /// The plain text of the view, for a copy or a test.
     ///
     /// # Returns

@@ -119,6 +119,41 @@ fn item(ui: &mut egui::Ui, text: impl Into<String>, color: Color32, strong: bool
     ui.label(rich);
 }
 
+/// One status item that cannot reflow the bar: given a slot of exactly
+/// `width` and cut with an ellipsis when it does not fit.
+///
+/// The bar is laid out wrapped, so a long item would otherwise take room from
+/// the items after it and push them onto a second row, growing the bar under
+/// every other control on it. A fixed slot means a long value and a short one
+/// take the same room, so the bar's rows do not depend on what a value happens
+/// to say.
+fn slotted_item(ui: &mut egui::Ui, text: impl Into<String>, width: f32, color: Color32) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text = drawable(ui.ctx(), &font, &text.into());
+    let rich = RichText::new(text).color(color);
+    ui.add_sized(
+        egui::vec2(width, ui.text_style_height(&egui::TextStyle::Body)),
+        egui::Label::new(rich).truncate(),
+    );
+}
+
+/// The widest count line [`AutofixPanelView::counts`] can put in the bar's
+/// Auto-fix slot, so the slot is measured from text that can really appear.
+const AUTOFIX_SLOT_SAMPLE: &str = "Auto-fix: 12 watched, 4 paused";
+
+/// The room the Auto-fix line is given, whatever it has to say.
+///
+/// A fixed slot, sized for [`AUTOFIX_SLOT_SAMPLE`]: the line either is the
+/// count for the focused session or a wake-up summary, which quotes a forge's
+/// own words and can be any length. One that does not fit is cut with an
+/// ellipsis, as the ribbon's status line is (`status_line_ui`).
+fn autofix_slot_width(ui: &egui::Ui) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    crate::material::text_galley(ui, AUTOFIX_SLOT_SAMPLE, font, Color32::PLACEHOLDER)
+        .size()
+        .x
+}
+
 /// A service the status bar shows as an on/off chip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
@@ -350,14 +385,9 @@ pub fn status_line_width(ui: &egui::Ui, app: &App, palette: &Palette, max: f32) 
 /// Returns the operation a clicked service chip asks for.
 fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand> {
     let mut command = None;
-    if let Some(summary) = app
-        .session
-        .session_id
-        .as_ref()
-        .and_then(|id| app.autofix_status.get(id))
-        .filter(|summary| **summary != app.status)
-    {
-        item(ui, summary.as_str(), palette.muted, false);
+    if let Some(line) = app.autofix_status_line() {
+        let width = autofix_slot_width(ui);
+        slotted_item(ui, line, width, palette.muted);
     }
     if let Some(deadline) = app
         .research_progress

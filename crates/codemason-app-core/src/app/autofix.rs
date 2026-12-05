@@ -1106,15 +1106,17 @@ impl App {
         }
     }
 
-    /// Re-read the Auto-fix panel's rows while it is shown.
+    /// Re-read the Auto-fix panel's rows.
     ///
     /// Reads the bindings and the watcher heartbeat (both small SQLite
     /// queries) at most once per [`AUTOFIX_PANEL_REFRESH`], so a frame does
     /// no database work of its own. Called from the housekeeping pass.
+    ///
+    /// It runs whether or not the panel is shown: the status bar reads the
+    /// same view for the focused session ([`App::autofix_status_line`]), and a
+    /// session with Auto-fix on but nothing pending is exactly the case that
+    /// has no wake-up to report.
     pub fn refresh_autofix_panel(&mut self) {
-        if !self.show_autofix_panel {
-            return;
-        }
         let due = self
             .autofix_panel_read_at
             .is_none_or(|at| at.elapsed() >= AUTOFIX_PANEL_REFRESH);
@@ -1147,5 +1149,30 @@ impl App {
                     })
             },
         );
+    }
+
+    /// The Auto-fix line the status bar shows for the focused session.
+    ///
+    /// The last wake-up's own summary wins when there is one: it names what
+    /// happened and when, which no count can. It is skipped when it merely
+    /// repeats the bar's own status text, so the bar never says the same thing
+    /// twice. With nothing pending, the session's bindings still speak
+    /// ([`AutofixPanelView::session_summary`]), so Auto-fix switched on and
+    /// quiet is visible instead of silent.
+    ///
+    /// # Returns
+    ///
+    /// e.g. `CI failed: 3 attempts`, `Auto-fix: 2 watched`; `None` when no
+    /// session is focused or it has nothing bound.
+    pub fn autofix_status_line(&self) -> Option<String> {
+        let id = self.session.session_id.as_deref()?;
+        if let Some(summary) = self
+            .autofix_status
+            .get(id)
+            .filter(|summary| **summary != self.status)
+        {
+            return Some(summary.clone());
+        }
+        self.autofix_panel.session_summary(id)
     }
 }
