@@ -72,6 +72,20 @@
 
 ### Fixed
 
+- Fixed: a wake-up prompt led with the request's title and put Auto-fix's guard
+  rail after it, so a title carrying a blank line could write an instruction
+  above ours and a model reading top-down met the request author's before the
+  real one. The guard rail now comes first, immediately after the `Auto-fix: `
+  headline, and the title and branch are quoted below it; the headline itself
+  carries only the trigger and the request number, never forge-chosen text. The
+  quote is also bounded, which it was not: each item is cut at 2 KiB with a
+  `... (cut)` marker, at most 20 items are quoted per wake-up, and the whole
+  prompt is held to 16 KiB, with the items that did not fit counted in one
+  `- N more not quoted` line. The guard rail, the request line and the ask are
+  spent from that budget before any quote, so truncation can never remove the
+  instruction - and the review that previously produced an 83 KiB prompt from
+  forty 64 KiB comments now produces one under the ceiling that still says what
+  it left out (AUTOFIXPLAN M3.1-M3.3).
 - Fixed: an edit whose `old_string` is indented with a non-ASCII space (an
   NBSP pasted from a web page) no longer panics the match cascade.
   `indent_shift` cut both indentation prefixes at a byte count taken from the

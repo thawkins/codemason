@@ -100,6 +100,45 @@ const MAX_PAGES: u32 = 10;
 /// complete: the thread that still holds someone else's comment can be the one
 /// the walk never reached.
 const REVIEW_REQUEST_BUDGET: u32 = 16;
+
+/// The most a wake-up prompt may reach, in bytes.
+///
+/// A wake-up quotes every item that is new since the last poll, and a busy
+/// request produces them in arbitrary volume: a hundred review comments, a
+/// check whose text is a whole stack trace, a job log tail. Unbounded, the
+/// prompt can outgrow the model's context exactly on the turn that has to
+/// land, and the session is woken to a request the provider rejects. The
+/// ceiling is deliberately generous - 16 KiB is thousands of words, far more
+/// than the work needs to start - and it is spent on the quoted items last,
+/// after the guard rail and the request's own description, so truncation can
+/// never take away the instruction.
+const MAX_PROMPT_BYTES: usize = 16 * 1024;
+
+/// The most one quoted item may reach, in bytes, before it is cut.
+///
+/// One item is a comment, a failed check's summary or a log tail. A single
+/// 64 KiB comment would otherwise spend the whole prompt's budget, so it is cut
+/// with [`CUT_MARKER`] and the rest of the items still get quoted.
+const MAX_ITEM_BYTES: usize = 2 * 1024;
+
+/// How many items one wake-up quotes, at most.
+///
+/// A prompt is built per trigger kind, so this is a per-kind cap: a review
+/// that collected forty comments while the watcher was down quotes the first
+/// twenty and says how many it left out, rather than waking the session with
+/// all forty and no room for the ask.
+const MAX_QUOTED_ITEMS: usize = 20;
+
+/// What a cut item ends with, so the model knows the quote is incomplete.
+const CUT_MARKER: &str = " ... (cut)";
+
+/// Room kept in the prompt budget for the "N more not quoted" line.
+///
+/// The marker is written only after the last kept item, so it is charged
+/// against the budget whether or not anything is left out; a run of digits and
+/// `-  more not quoted` is far under this.
+const OMITTED_MARKER_RESERVE: usize = 64;
+
 /// Stored spelling of the informational "nothing is outstanding" notice. It is
 /// not a [`TriggerKind`]: it carries no prompt and wakes nothing.
 pub const READY_KIND: &str = "ready";
@@ -2361,6 +2400,22 @@ fn quoted_branch(branch: &str) -> String {
 }
 
 /// The user-role message that wakes the session.
+///
+/// The model that reads this prompt then runs tools against the user's
+/// checkout, and every free-text part of it except this module's own words is
+/// chosen by whoever can comment on the bound request. Its shape is therefore
+/// fixed, and the order matters:
+///
+/// 1. one `Auto-fix: ` line naming what happened and which request. This is
+///    what `split_autofix_prompt` (in `codemason-app-core`) keys on to draw the
+///    wake-up as one collapsible row, so it must stay the first line and must
+///    carry no forge-chosen text;
+/// 2. the guard rail - never merge, never force-push, resolve the threads -
+///    **before** any forge-derived text, so nothing a commenter wrote can
+///    precede the instruction;
+/// 3. the request's title and branch, each folded onto one line;
+/// 4. the quoted items, capped by [`quote_details`];
+/// 5. what to do, and the reminder not to wait for CI.
 fn prompt(request: &str, snap: &Snapshot, kind: TriggerKind, details: &[String]) -> String {
     let short_sha: String = snap.head_sha.chars().take(10).collect();
     let (what, ask) = match kind {
@@ -2378,18 +2433,110 @@ fn prompt(request: &str, snap: &Snapshot, kind: TriggerKind, details: &[String])
     };
     // Both values are forge-derived and therefore attacker-controlled, so
     // neither may reach the prompt as more than one line: a title with a blank
-    // line in it would otherwise write text above the instruction that follows,
-    // and a branch with a backtick would close its code span.
+    // line in it would otherwise write text on a line of its own, and a branch
+    // with a backtick would close its code span.
     let title = inline(&snap.title);
     let branch = quoted_branch(&snap.source_branch);
-    format!(
-        "Auto-fix: {what} on {request} \"{title}\" (branch `{branch}`, commit {short_sha}).\n\n\
-         {}\n\n{ask} Never merge the {request} and never force-push; always resolve review \
-         threads once you have addressed them.\n\nWhen the work is done - or there is nothing \
-         to act on - end the turn. Auto-fix polls this {request} and wakes this session again \
-         when CI fails, the branch conflicts or someone comments, so never wait for CI \
-         yourself: no `gh run watch`, no `gh pr checks --watch`, no sleep or polling loop. \
-         Nothing new to do means stop, not watch.",
-        details.join("\n")
-    )
+    // The guard rail leads. It used to be the last sentence before the ask, so
+    // it followed the title: a request's author could put an instruction of
+    // their own above it and a model reading top-down met theirs first. The
+    // headline it now follows carries only this module's words and the
+    // binding's number, never a forge-chosen string.
+    let head = format!(
+        "Auto-fix: {what} on {request} (commit {short_sha}).\n\n\
+         Never merge the {request} and never force-push; always resolve review threads once you \
+         have addressed them.\n\n\
+         {request} \"{title}\" (branch `{branch}`)."
+    );
+    let tail = format!(
+        "{ask}\n\nWhen the work is done - or there is nothing to act on - end the turn. \
+         Auto-fix polls this {request} and wakes this session again when CI fails, the branch \
+         conflicts or someone comments, so never wait for CI yourself: no `gh run watch`, no \
+         `gh pr checks --watch`, no sleep or polling loop. Nothing new to do means stop, not watch."
+    );
+    // The quoted items are the only unbounded part, so they get what the fixed
+    // text leaves of the budget.
+    let budget = MAX_PROMPT_BYTES.saturating_sub(head.len() + tail.len() + 4);
+    let quoted = quote_details(details, budget);
+    let mut out = String::with_capacity(head.len() + quoted.len() + tail.len() + 4);
+    out.push_str(&head);
+    if !quoted.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(&quoted);
+    }
+    out.push_str("\n\n");
+    out.push_str(&tail);
+    out
+}
+
+/// `value` cut to at most `max` bytes, on a character boundary.
+///
+/// Cutting by byte count alone would split a multi-byte character and panic on
+/// the slice, so the cut walks back to the nearest boundary; `max` bytes of UTF-8
+/// always contain at least one character.
+fn floor_char_boundary(value: &str, max: usize) -> usize {
+    if value.len() <= max {
+        return value.len();
+    }
+    let mut end = max;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+/// One item, cut to [`MAX_ITEM_BYTES`] with [`CUT_MARKER`].
+fn cut_item(item: &str) -> String {
+    if item.len() <= MAX_ITEM_BYTES {
+        return item.to_string();
+    }
+    let end = floor_char_boundary(item, MAX_ITEM_BYTES);
+    let mut out = String::with_capacity(end + CUT_MARKER.len());
+    out.push_str(&item[..end]);
+    out.push_str(CUT_MARKER);
+    out
+}
+
+/// The items, quoted within `budget` bytes, and a line saying how many were
+/// not quoted.
+///
+/// Two things bound a wake-up: how many items it quotes
+/// ([`MAX_QUOTED_ITEMS`], which keeps a hundred-comment review readable) and
+/// how many bytes it may spend (`budget`, which keeps the prompt inside the
+/// model's context). Whichever bites first stops the list, and the rest are
+/// counted in one `- N more not quoted` line: the model then knows it is not
+/// seeing everything and can fetch the rest, instead of reading a truncated
+/// quote as the whole story.
+fn quote_details(details: &[String], budget: usize) -> String {
+    if details.is_empty() || budget <= OMITTED_MARKER_RESERVE {
+        return String::new();
+    }
+    // The marker is charged whether or not anything is left out, so the text
+    // plus the marker can never exceed the budget.
+    let spendable = budget - OMITTED_MARKER_RESERVE;
+    let mut kept = String::new();
+    let mut quoted = 0usize;
+    for item in details {
+        if quoted == MAX_QUOTED_ITEMS {
+            break;
+        }
+        let text = cut_item(item);
+        // +1 for the newline the kept items are joined with.
+        if kept.len() + text.len() + 1 > spendable {
+            break;
+        }
+        if quoted > 0 {
+            kept.push('\n');
+        }
+        kept.push_str(&text);
+        quoted += 1;
+    }
+    let left = details.len().saturating_sub(quoted);
+    if left > 0 {
+        if !kept.is_empty() {
+            kept.push('\n');
+        }
+        kept.push_str(&format!("- {left} more not quoted"));
+    }
+    kept
 }

@@ -89,7 +89,33 @@ is removed:
   state that a cap pauses the whole binding and that the pause notice names the
   kind.
 
-M2-M9 are not started.
+**M3 is complete** (M3.1-M3.3), verified with tests that each fail when the cap
+is removed (both cap tests were run red by widening `MAX_PROMPT_BYTES` and
+`MAX_QUOTED_ITEMS`: 83 029 bytes and forty quoted items, then green):
+
+- M3.1 `MAX_PROMPT_BYTES` (16 KiB), `MAX_ITEM_BYTES` (2 KiB, cut with
+  `... (cut)` on a character boundary) and `MAX_QUOTED_ITEMS` (20) bound
+  `prompt`'s quote through `quote_details`, which spends the fixed text first
+  and counts what it could not fit in one `- N more not quoted` line. Tests:
+  `test_autofix_watcher_prompt_is_capped_and_says_what_it_left_out` (40 x
+  65 536-char comments) and `test_autofix_watcher_prompt_quotes_at_most_twenty_items`
+  (the count cap, which the byte budget alone does not exercise).
+- M3.2 the guard rail is the second paragraph, before the title, the branch and
+  every quoted item; the headline carries only the trigger and the request
+  number, so no forge-chosen string precedes the instruction.
+  `test_autofix_watcher_prompt_keeps_a_hostile_title_on_its_own_line` now
+  asserts that order (its old assertion asserted the reverse, which was the
+  defect), and `inline`/`quoted_branch` still keep the title and branch on their
+  own single lines.
+- M3.3 `test_autofix_watcher_hostile_request_text_stays_inside_its_quote` drives
+  the whole path with a hostile title, a backtick branch and a review body that
+  opens with `Auto-fix:` and repeats the guard rail, and asserts exactly one
+  line opens an `Auto-fix: ` block (the property `split_autofix_prompt` keys on;
+  it lives in `codemason-app-core`, which `codemason-agent` does not depend on,
+  so the count is asserted directly).
+
+The binding fixes that landed before this milestone closed M2.1, M2.3-M2.7 and
+M0.6; the rest of M0 and M2, and M4-M9, are still open.
 
 ## Findings register
 

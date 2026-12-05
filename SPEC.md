@@ -2363,7 +2363,8 @@ one `Autofix` block (`split_autofix_prompt` splits it): that is the wake-up
 prompt the Auto-fix watcher sends the session, and the GUI draws it as one
 click-only row holding the prompt's first line, cut at the row's edge, with a
 `ChevronRight` / `ChevronDown` chevron at the row's end; opening it shows the
-rest of the prompt - the quoted details and the ask - as plain wrapped text. A
+rest of the prompt - the guard rail, the request's title and branch, the
+quoted details and the ask - as plain wrapped text. A
 headline carrying a newline is not the prompt's single-line headline, so such a
 text (a user's own message, or a prompt quoting a forge title with a line break
 in it) stays `Plain` and fully visible rather than hiding its continuation in a
