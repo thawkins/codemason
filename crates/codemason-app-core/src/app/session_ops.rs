@@ -3723,6 +3723,11 @@ impl App {
                 self.session.queue_next_pending = next_pending;
                 return;
             }
+            // The boundary is free, so a drain that waited for focus is no
+            // longer waiting: the check below sets it again if this session is
+            // still parked. Cleared here, not by `resume_queue_after_focus`, so
+            // a compaction or turn that holds the boundary keeps it set.
+            self.session.queue_awaits_focus = false;
             if !next_pending && self.session.input_queue.is_empty() {
                 return;
             }
@@ -3759,13 +3764,13 @@ impl App {
 
     /// Resume a queue drain that stopped at a slash command while the focused
     /// session was parked (audit AC3-04). Called on every housekeeping pass;
-    /// a no-op unless the drain is waiting for focus.
+    /// a no-op unless the drain is waiting for focus. The marker stays set
+    /// until the drain gets past its boundary guards, so a compaction started
+    /// in between only postpones the command to a later pass.
     pub async fn resume_queue_after_focus(&mut self) {
-        if !self.session.queue_awaits_focus {
-            return;
+        if self.session.queue_awaits_focus {
+            self.advance_input_queue().await;
         }
-        self.session.queue_awaits_focus = false;
-        self.advance_input_queue().await;
     }
 
     /// Dispatch one queued entry, routing a slash command back through the

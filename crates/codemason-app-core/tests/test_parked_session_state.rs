@@ -164,8 +164,17 @@ async fn test_parked_session_state_queued_slash_command_waits_for_focus() {
         "the focused view's `/` menu stays open (AC3-04)"
     );
 
-    // Once A is focused, the next housekeeping pass runs the command.
+    // Once A is focused, the next housekeeping pass runs the command - but
+    // not while a compaction holds the boundary, and the wait survives it.
     app.switch_to_session(&a).expect("focus A");
+    app.session.compact_in_progress = true;
+    app.resume_queue_after_focus().await;
+    assert_eq!(app.session.input_queue.len(), 1, "compaction holds it");
+    assert!(
+        app.session.queue_awaits_focus,
+        "a pass that could not dispatch keeps the command waiting"
+    );
+    app.session.compact_in_progress = false;
     app.resume_queue_after_focus().await;
     assert!(
         app.session.input_queue.is_empty(),
