@@ -734,3 +734,96 @@ fn test_autofix_dedup_releasing_the_merge_claim_keeps_the_ready_notice() {
         "the notice stays published once"
     );
 }
+
+#[test]
+fn test_autofix_wakeups_list_each_wakeup_with_its_reason() {
+    // The Auto-fix panel lists a request's wake-ups under its card, so each
+    // recorded wake-up carries the summary it was recorded with, and the items
+    // one wake-up covered are one entry rather than one per item.
+    let storage = bound("gitlab.example");
+    storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "ci",
+            &["check:1".to_string(), "check:2".to_string()],
+            "MR !7 auto-fix: CI failed (attempt 1/3)",
+            DedupScope::HeadCommit,
+        )
+        .expect("record the CI wake-up");
+    storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_B,
+            "review",
+            &note("note:501"),
+            "MR !7 auto-fix: new review comments (attempt 2/3)",
+            DedupScope::Ever,
+        )
+        .expect("record the review wake-up");
+    // A ready notice is not a wake-up: it wakes nothing and carries no prompt.
+    // It is recorded at a commit the session was not woken about, which is the
+    // only commit the notice is published for.
+    assert!(
+        storage
+            .record_autofix_ready_notice(
+                &request("gitlab.example"),
+                "cccccccccccccccccccccccccccccccccccccccc",
+                "ready",
+                "ready",
+                "MR !7 ready to merge",
+            )
+            .expect("notice"),
+        "the notice is published"
+    );
+
+    let wakeups = storage.autofix_wakeups("s", 10).expect("read the wake-ups");
+    let reasons: Vec<&str> = wakeups
+        .iter()
+        .map(|wakeup| wakeup.reason.as_str())
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            "MR !7 auto-fix: new review comments (attempt 2/3)",
+            "MR !7 auto-fix: CI failed (attempt 1/3)",
+        ],
+        "newest first, one entry per wake-up, and no ready notice"
+    );
+    assert_eq!(wakeups[0].kind, "review");
+    assert_eq!(wakeups[0].head_sha, SHA_B);
+    assert_eq!(wakeups[1].kind, "ci");
+    assert_eq!(wakeups[1].head_sha, SHA_A);
+
+    // The cap is the reader's: a card asking for the newest one gets only it.
+    let newest = storage.autofix_wakeups("s", 1).expect("read one");
+    assert_eq!(newest.len(), 1);
+    assert_eq!(newest[0].kind, "review");
+}
+
+#[test]
+fn test_autofix_wakeups_are_dropped_with_the_binding_they_describe() {
+    // The history describes one binding: rebinding the session to another
+    // request clears it, so the panel never lists one request's wake-ups under
+    // another's card.
+    let storage = bound("gitlab.example");
+    storage
+        .record_autofix_wakeup(
+            &request("gitlab.example"),
+            SHA_A,
+            "ci",
+            &note("check:1"),
+            "MR !7 auto-fix: CI failed (attempt 1/3)",
+            DedupScope::HeadCommit,
+        )
+        .expect("record");
+    assert_eq!(storage.autofix_wakeups("s", 10).expect("read").len(), 1);
+
+    let mut rebound = request("gitlab.example");
+    rebound.number = 8;
+    storage.set_session_request(&rebound).expect("rebind");
+    assert!(
+        storage.autofix_wakeups("s", 10).expect("read").is_empty(),
+        "the new binding starts with no wake-ups of its own"
+    );
+}

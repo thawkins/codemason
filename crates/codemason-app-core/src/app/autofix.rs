@@ -888,9 +888,10 @@ impl App {
 
     /// Re-read the Auto-fix panel's rows while it is shown.
     ///
-    /// Reads the bindings and the watcher heartbeat (both small SQLite
-    /// queries) at most once per [`AUTOFIX_PANEL_REFRESH`], so a frame does
-    /// no database work of its own. Called from the housekeeping pass.
+    /// Reads the bindings, each request's wake-ups and the watcher heartbeat
+    /// (all small SQLite queries) at most once per [`AUTOFIX_PANEL_REFRESH`],
+    /// so a frame does no database work of its own. Called from the
+    /// housekeeping pass.
     pub fn refresh_autofix_panel(&mut self) {
         if !self.show_autofix_panel {
             return;
@@ -924,6 +925,19 @@ impl App {
                     .unwrap_or_else(|e| {
                         tracing::warn!(error = %e, kind, "autofix panel: attempts unreadable");
                         0
+                    })
+            },
+            // One more than the panel lists, so the row can say that earlier
+            // wake-ups exist instead of ending silently at the cap.
+            |binding| {
+                storage
+                    .autofix_wakeups(
+                        &binding.request.session_id,
+                        crate::autofix_panel::WAKEUP_LIMIT + 1,
+                    )
+                    .unwrap_or_else(|e| {
+                        tracing::warn!(error = %e, "autofix panel: wake-ups unreadable");
+                        Vec::new()
                     })
             },
         );

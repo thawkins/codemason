@@ -28,6 +28,11 @@
 //!   one, and a right-click anywhere on the card opens its menu ([`REMOVE`]),
 //!   which stops Auto-fix watching the request behind a confirmation
 //!   (`App::open_autofix_remove`);
+//! - under each card, the request's wake-ups ([`WAKEUPS_LABEL`]): one dense
+//!   row per wake-up saying how long ago it fired and why
+//!   (`AutofixRow::wakeup_lines`), newest first, or [`NO_WAKEUPS`] when the
+//!   request has had none, so a card never leaves the reader guessing whether
+//!   it was ever woken;
 //! - the watcher's poll problems, when its last poll had any, under a count
 //!   line that names them once instead of repeating a prefix on every row.
 //!
@@ -70,6 +75,12 @@ pub const CHECK_NOW: &str = "Check now";
 /// command can never drift apart; the dialog it opens
 /// (`App::open_autofix_remove`) says what stays behind.
 pub const REMOVE: &str = "Remove";
+
+/// The caption above a card's wake-up lines.
+pub const WAKEUPS_LABEL: &str = "Wake-ups";
+
+/// The line under a card whose request has had no wake-up yet.
+pub const NO_WAKEUPS: &str = "No wake-ups yet";
 
 /// The Auto-fix pane's dock tab title: the pane name and how many requests
 /// Auto-fix watches, e.g. `Auto-fix (2)`.
@@ -701,6 +712,52 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
     }
 }
 
+/// Draw the wake-ups recorded for `request` under its card: [`WAKEUPS_LABEL`],
+/// then one dense row per wake-up (`5m - auto-fix: CI failed (attempt 1/3)`),
+/// newest first, or [`NO_WAKEUPS`] when the request has had none.
+///
+/// The rows are drawn outside the card rather than painted inside it, so each
+/// wake-up is a row of its own that assistive technology reads separately and
+/// announces whole (a painted line could only be cut at the card's edge). The
+/// card stays the one link to the request.
+///
+/// # Arguments
+///
+/// * `ui` - the pane's body.
+/// * `request` - the request whose card was just drawn.
+/// * `now` - the instant the wake-ups' ages are measured at.
+/// * `palette` - the colours to draw with.
+fn wakeups(
+    ui: &mut egui::Ui,
+    request: &AutofixRow,
+    now: chrono::DateTime<chrono::Utc>,
+    palette: &Palette,
+) {
+    let lines = request.wakeup_lines(now);
+    ui.add_space(space::XS);
+    ui.label(
+        RichText::new(WAKEUPS_LABEL)
+            .size(text_size::SMALL)
+            .strong()
+            .color(rgb(palette.m3.on_surface_variant)),
+    );
+    if lines.is_empty() {
+        dense_item(
+            ui,
+            palette,
+            CARD_INSET,
+            Disclosure::None,
+            None,
+            NO_WAKEUPS,
+            &[],
+        );
+        return;
+    }
+    for line in &lines {
+        dense_item(ui, palette, CARD_INSET, Disclosure::None, None, line, &[]);
+    }
+}
+
 /// Draw the Auto-fix panel into `ui`.
 ///
 /// # Arguments
@@ -757,11 +814,15 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                     // rather than the tight row gap: two cards that touch read
                     // as one long surface.
                     ui.add_space(space::SM);
+                    // One clock for the frame, so two cards woken at the same
+                    // instant never disagree about how long ago that was.
+                    let now = chrono::Utc::now();
                     for (position, request) in section.rows.iter().enumerate() {
                         if position > 0 {
                             ui.add_space(space::SM);
                         }
                         let outcome = row(ui, request, palette);
+                        wakeups(ui, request, now, palette);
                         if outcome.opened {
                             to_open = Some(request.url.clone());
                         }

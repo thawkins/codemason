@@ -1052,13 +1052,16 @@ impl App {
             // Bounded by the pane's content, so the view moves on the first
             // "up" after overshooting the end instead of after many. The
             // offset counts dense rows; each request draws two (link and
-            // supporting line) under its section heading, below the header
-            // strips, and `text_lines` has one line for each of those plus
-            // the attempt counts, so it is never shorter than the drawn
-            // content. The viewport height is the GUI's, so the bound may
-            // still sit up to one screen past the last card, which egui clamps.
-            let last = u16::try_from(self.autofix_panel.text_lines().len() + AUTOFIX_CHROME_ROWS)
-                .unwrap_or(u16::MAX);
+            // supporting line) plus its wake-up lines under its section
+            // heading, below the header strips, and `text_lines` has one line
+            // for each of those plus the attempt counts, so it is never shorter
+            // than the drawn content. The viewport height is the GUI's, so the
+            // bound may still sit up to one screen past the last card, which
+            // egui clamps.
+            let last = u16::try_from(
+                self.autofix_panel.text_lines(chrono::Utc::now()).len() + AUTOFIX_CHROME_ROWS,
+            )
+            .unwrap_or(u16::MAX);
             self.autofix_scroll_offset = self
                 .autofix_scroll_offset
                 .saturating_add(SCROLL_STEP_LINES)
