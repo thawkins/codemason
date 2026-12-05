@@ -17,8 +17,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use codemason_agent::agent::AgentInfo;
+use codemason_agent::autofix::{AutofixMode, TriggerKind, request_label};
+use codemason_agent::event::RequestIdentity;
 use codemason_agent::project::requests::{BindOutcome, BindTarget, RequestInfo, bind_session};
 use codemason_agent::project::{ProjectRemote, RemoteKind};
+use codemason_agent::session::processor::SessionProcessor;
 use codemason_storage::SessionRequest;
 
 use super::App;
@@ -28,6 +32,23 @@ use super::helpers::from_cmd;
 /// heartbeat while it is shown. The watcher stores its heartbeat once a poll
 /// (tens of seconds), so a slower read than the housekeeping pass is plenty.
 pub const AUTOFIX_PANEL_REFRESH: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What `/autofix bind` should look the request up by, decided on the thread
+/// that took the key.
+///
+/// The branch a session works on is in its checkout record, which is one
+/// indexed read; what a directory has checked out is a `git` process. The
+/// second is only asked for on the worker that needs the branch, so a key press
+/// never waits for git.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BindLookup {
+    /// This request number.
+    Number(u64),
+    /// This branch, as the session's own checkout record named it.
+    Branch(String),
+    /// Whatever the session's directory has checked out.
+    CheckedOutBranch,
+}
 
 /// `/autofix help` text.
 pub(crate) const AUTOFIX_HELP: &str = "## /autofix - Pull/merge request binding\n\n\
@@ -82,8 +103,16 @@ pub fn parse_request_ref(arg: &str, remote: &ProjectRemote) -> Result<u64, Strin
         let (before, after) = lower
             .split_once(marker)
             .ok_or_else(|| format!("`{arg}` is not a {} URL", noun.long))?;
+        // The repository is the whole path between the host and the marker, not
+        // a suffix of it: `https://github.com/x/acme/app/pull/12` ends with
+        // `/acme/app` but names another repository (and a different number 12).
         let repo = remote.path.to_ascii_lowercase();
-        if !before.ends_with(&format!("/{repo}")) {
+        let named = before
+            .split_once("://")
+            .and_then(|(_, rest)| rest.split_once('/'))
+            .map(|(_, path)| path.trim_end_matches('/'))
+            .unwrap_or_default();
+        if named != repo {
             return Err(format!("`{arg}` is not a {} of {}", noun.long, remote.path));
         }
         let digits = after.split(['/', '?', '#']).next().unwrap_or_default();
@@ -112,34 +141,43 @@ fn host_name(host: &str) -> &str {
 
 /// `PR #12` / `MR !5` for a stored binding.
 pub(crate) fn label_of(request: &SessionRequest) -> String {
-    let noun = RemoteKind::parse(&request.forge).map_or(
-        codemason_agent::project::RequestNoun {
-            short: "request",
-            long: "request",
-            sigil: '#',
-        },
-        RemoteKind::noun,
-    );
-    format!("{} {}{}", noun.short, noun.sigil, request.number)
+    request_label(RemoteKind::parse(&request.forge), request.number)
 }
 
 /// `PR #12` / `MR !5` for a looked-up request.
 fn label_for(kind: RemoteKind, info: &RequestInfo) -> String {
-    let noun = kind.noun();
-    format!("{} {}{}", noun.short, noun.sigil, info.number)
+    request_label(Some(kind), info.number)
 }
 
 /// The notice text for a finished `/autofix bind`.
-fn bind_message(kind: RemoteKind, branch: Option<&str>, outcome: &BindOutcome) -> String {
+///
+/// Public so its wording can be tested without a live forge: a request that is
+/// already merged or closed is bound but never polled (the watcher's watch
+/// list wants an `open` one), and the notice says so rather than reporting a
+/// plain success for a binding that can never fire.
+pub fn bind_message(kind: RemoteKind, branch: Option<&str>, outcome: &BindOutcome) -> String {
     let noun = kind.noun();
     match outcome {
-        BindOutcome::Bound(info) => format!(
-            "Bound to {} \"{}\" ({}) {}",
-            label_for(kind, info),
-            info.title,
-            info.state.as_str(),
-            info.web_url
-        ),
+        BindOutcome::Bound(info) => {
+            // A request that is already merged or closed is bound but never
+            // polled (`is_watched` wants `open`), so a plain success would
+            // describe a binding that can never fire.
+            let note = if info.state.as_str() == "open" {
+                String::new()
+            } else {
+                format!(
+                    " It is {}, so there is nothing to watch.",
+                    info.state.as_str()
+                )
+            };
+            format!(
+                "Bound to {} \"{}\" ({}) {}{note}",
+                label_for(kind, info),
+                info.title,
+                info.state.as_str(),
+                info.web_url
+            )
+        }
         BindOutcome::NoneOpen => format!(
             "No open {} has `{}` as its source branch.",
             noun.long,
@@ -165,13 +203,37 @@ fn bind_message(kind: RemoteKind, branch: Option<&str>, outcome: &BindOutcome) -
 const NO_LONGER_BOUND: &str = "this session is no longer bound to a pull or merge request";
 
 impl App {
-    /// The request the top-level session of `id` is bound to, if any.
-    pub(crate) fn session_request_of(&self, id: &str) -> Option<SessionRequest> {
-        let found = self
+    /// The request the top-level session of `id` is bound to.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(Some(request))` when it is bound, `Ok(None)` when it is not, and
+    /// `Err` when the binding could not be read. The three answers are kept
+    /// apart on purpose: an unreadable query reported as "not bound" lets a
+    /// broken database read as a session with nothing to remove, and every
+    /// surface that says so is wrong in the same way.
+    ///
+    /// # Errors
+    ///
+    /// Returns the storage error text when the binding could not be read.
+    pub(crate) fn session_request_of(&self, id: &str) -> Result<Option<SessionRequest>, String> {
+        let root = self
             .storage
             .root_session_id(id)
-            .and_then(|root| self.storage.session_request(&root));
-        match found {
+            .map_err(|e| format!("the session binding could not be read: {e}"))?;
+        self.storage
+            .session_request(&root)
+            .map_err(|e| format!("the session binding could not be read: {e}"))
+    }
+
+    /// The request the top-level session of `id` is bound to, logging a failed
+    /// read instead of reporting it.
+    ///
+    /// Only for a surface that has nowhere to put an error and whose worst case
+    /// is a missing menu row; anything that reports to the reader calls
+    /// [`App::session_request_of`] and says what went wrong.
+    pub(crate) fn session_request_logged(&self, id: &str) -> Option<SessionRequest> {
+        match self.session_request_of(id) {
             Ok(request) => request,
             Err(e) => {
                 tracing::warn!(error = %e, session_id = id, "could not read session binding");
@@ -188,26 +250,31 @@ impl App {
             .ok_or_else(|| "no session is open".to_string())
     }
 
-    /// The branch session `id` works on: its checkout's branch, else the
-    /// branch checked out in its directory.
-    fn session_branch(&self, id: &str) -> Option<String> {
-        if let Some(branch) = self
-            .storage
+    /// The branch session `id`'s own checkout record names, if it names one.
+    ///
+    /// This is the record a session started with `/session new --branch`
+    /// carries, and it answers without asking the checkout. A session opened on
+    /// a plain directory has no branch here: what that directory has checked out
+    /// is a `git` process, which [`current_branch`] reads on the worker that
+    /// needs it rather than on the thread the reader pressed the key on.
+    fn recorded_branch(&self, id: &str) -> Option<String> {
+        self.storage
             .session_checkout(id)
             .unwrap_or_else(|e| {
                 tracing::debug!(error = %e, id, "autofix: session checkout unreadable");
                 None
             })
             .and_then(|c| c.branch)
-        {
-            return Some(branch);
-        }
-        let dir = if self.session.directory.as_os_str().is_empty() {
-            self.cwd_path.as_path()
+    }
+
+    /// The directory whose checkout answers for the focused session's branch
+    /// when its record names none.
+    fn branch_directory(&self) -> std::path::PathBuf {
+        if self.session.directory.as_os_str().is_empty() {
+            self.cwd_path.clone()
         } else {
-            self.session.directory.as_path()
-        };
-        current_branch(dir)
+            self.session.directory.clone()
+        }
     }
 
     /// The focused project's remote and an API client for it.
@@ -236,11 +303,12 @@ impl App {
 
     /// Runs a bind lookup off the UI thread and reports the result as a
     /// notice in session `notice_session`.
-    fn spawn_bind(&self, notice_session: String, target: BindTarget) -> Result<(), String> {
+    fn spawn_bind(&self, notice_session: String, lookup: BindLookup) -> Result<(), String> {
         let (remote, source) = self.autofix_source()?;
         let runtime = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
         let storage = Arc::clone(&self.storage);
         let events = Arc::clone(&self.event_bus);
+        let directory = self.branch_directory();
         let autofix_default = self
             .session_processor
             .load_config_cached()
@@ -248,6 +316,26 @@ impl App {
             .autofix
             .default_on();
         runtime.spawn(async move {
+            let target = match lookup {
+                BindLookup::Number(number) => BindTarget::Number(number),
+                BindLookup::Branch(branch) => BindTarget::Branch(branch),
+                BindLookup::CheckedOutBranch => {
+                    // Reading a checkout's branch is a `git` process: it runs
+                    // here, not on the thread that asked for the bind.
+                    match current_branch(&directory) {
+                        Some(branch) => BindTarget::Branch(branch),
+                        None => {
+                            events.publish(codemason_agent::event::Event::AgentNotice {
+                                session_id: notice_session,
+                                message: "This session is not on a branch; use \
+                                          /autofix bind <number>."
+                                    .to_string(),
+                            });
+                            return;
+                        }
+                    }
+                }
+            };
             let branch = match &target {
                 BindTarget::Branch(branch) => Some(branch.clone()),
                 BindTarget::Number(_) => None,
@@ -293,17 +381,28 @@ impl App {
         })?;
         let noun = remote.kind.noun();
         if arg.is_empty() {
-            let branch = self
-                .session_branch(&id)
-                .ok_or("this session is not on a branch; use /autofix bind <number>")?;
-            self.spawn_bind(id, BindTarget::Branch(branch.clone()))?;
-            return Ok(format!(
-                "Looking for the open {} of `{branch}`...",
-                noun.long
-            ));
+            // The session's own record answers for a session started on a
+            // branch; when it names none, the directory's checkout does, and
+            // reading that is a `git` process the bind's worker runs (D-01).
+            return match self.recorded_branch(&id) {
+                Some(branch) => {
+                    self.spawn_bind(id, BindLookup::Branch(branch.clone()))?;
+                    Ok(format!(
+                        "Looking for the open {} of `{branch}`...",
+                        noun.long
+                    ))
+                }
+                None => {
+                    self.spawn_bind(id, BindLookup::CheckedOutBranch)?;
+                    Ok(format!(
+                        "Looking for the open {} of this session's branch...",
+                        noun.long
+                    ))
+                }
+            };
         }
         let number = parse_request_ref(arg, &remote)?;
-        self.spawn_bind(id, BindTarget::Number(number))?;
+        self.spawn_bind(id, BindLookup::Number(number))?;
         Ok(format!(
             "Looking up {} {}{number}...",
             noun.short, noun.sigil
@@ -362,7 +461,7 @@ impl App {
             .storage
             .root_session_id(session_id)
             .map_err(|e| e.to_string())?;
-        let Some(request) = self.session_request_of(session_id) else {
+        let Some(request) = self.session_request_of(session_id)? else {
             return Ok(None);
         };
         let removed = self
@@ -375,6 +474,9 @@ impl App {
         self.autofix_status.remove(&root);
         self.sidebar.dirty = true;
         self.autofix_panel_read_at = None;
+        // The card goes with the dialog that removed it: the app knows the
+        // request is no longer watched, so it does not need a read to tell it.
+        self.autofix_panel.forget_session(&root);
         Ok(Some(label_of(&request)))
     }
 
@@ -396,9 +498,16 @@ impl App {
     /// * `session_id` - the bound session whose request the menu was opened
     ///   on; the panel's cards carry root session ids already.
     pub fn open_autofix_remove(&mut self, session_id: &str) {
-        let Some(request) = self.session_request_of(session_id) else {
-            self.status = "autofix: nothing to remove (not bound)".to_string();
-            return;
+        let request = match self.session_request_of(session_id) {
+            Ok(Some(request)) => request,
+            Ok(None) => {
+                self.status = "autofix: nothing to remove (not bound)".to_string();
+                return;
+            }
+            Err(e) => {
+                self.status = format!("autofix: {e}");
+                return;
+            }
         };
         self.open_row_action(super::RowAction::RemoveAutofix {
             session_id: session_id.to_string(),
@@ -422,12 +531,20 @@ impl App {
     /// `/autofix status`.
     fn autofix_status(&self) -> Result<String, String> {
         let id = self.autofix_session_id()?;
-        if let Some(request) = self.session_request_of(&id) {
+        if let Some(request) = self.session_request_of(&id)? {
             let state = self
                 .storage
                 .session_autofix(&request.session_id)
                 .map_err(|e| e.to_string())?
                 .unwrap_or_default();
+            // The watcher skips an archived session's binding, so a report that
+            // leaves this out says "Auto-fix: on" for a request nothing polls -
+            // the one answer the panel and `autofix_status` both already give.
+            let archived = self
+                .storage
+                .get_session(&request.session_id)
+                .map_err(|e| format!("the session's archive state could not be read: {e}"))?
+                .is_some_and(|row| row.archived_at.is_some());
             return Ok(format!(
                 "Bound to {} \"{}\" ({} on {}, last seen {})\n\n{}\n\n{}",
                 label_of(&request),
@@ -436,28 +553,55 @@ impl App {
                 request.forge,
                 request.state,
                 request.web_url,
-                autofix_lines(&self.storage, &request, &state)
+                autofix_lines(&self.storage, &request, &state, archived)
             ));
         }
-        // Not bound: offer the branch's open request, if there is one.
-        let Some(branch) = self.session_branch(&id) else {
-            return Ok("Not bound. This session is not on a branch.".to_string());
-        };
-        match self.spawn_bind_offer(id, branch.clone()) {
+        // Not bound: offer the branch's open request, if there is one. The
+        // session's own record names the branch for a session started on one;
+        // otherwise what the directory has checked out does, and the worker
+        // reads that (`git`, off this thread).
+        let branch = self.recorded_branch(&id);
+        let named = branch
+            .as_deref()
+            .map_or_else(|| "this session's branch".to_string(), |b| format!("`{b}`"));
+        match self.spawn_bind_offer(id, branch) {
             Ok(()) => Ok(format!(
-                "Not bound. Looking for an open request on `{branch}`..."
+                "Not bound. Looking for an open request on {named}..."
             )),
-            Err(reason) => Ok(format!("Not bound ({reason}).")),
+            // The session is genuinely not bound, and the lookup that would
+            // offer one failed. Reporting only the reassuring half is how "no
+            // credentials" came to read as "nothing to bind".
+            Err(reason) => Err(format!(
+                "Not bound, and looking for an open request on {named} failed: {reason}"
+            )),
         }
     }
 
-    /// Looks for open requests of `branch` without binding, and reports how
-    /// to bind one.
-    fn spawn_bind_offer(&self, notice_session: String, branch: String) -> Result<(), String> {
+    /// Looks for open requests of the session's branch without binding, and
+    /// reports how to bind one.
+    ///
+    /// # Arguments
+    ///
+    /// * `notice_session` - the session the answer is published to.
+    /// * `branch` - the branch its checkout record names, or `None` to read the
+    ///   one its directory has checked out (`git`, on the worker).
+    fn spawn_bind_offer(
+        &self,
+        notice_session: String,
+        branch: Option<String>,
+    ) -> Result<(), String> {
         let (remote, source) = self.autofix_source()?;
         let runtime = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
         let events = Arc::clone(&self.event_bus);
+        let directory = self.branch_directory();
         runtime.spawn(async move {
+            let Some(branch) = branch.or_else(|| current_branch(&directory)) else {
+                events.publish(codemason_agent::event::Event::AgentNotice {
+                    session_id: notice_session,
+                    message: "Not bound. This session is not on a branch.".to_string(),
+                });
+                return;
+            };
             let noun = remote.kind.noun();
             let message = match codemason_agent::project::requests::open_requests_for_branch(
                 &source, &remote, &branch,
@@ -497,23 +641,432 @@ impl App {
         let result = match sub {
             "" | "status" => self.autofix_status(),
             "bind" => self.autofix_bind(rest),
-            "unbind" => self.autofix_unbind(),
-            "on" | "off" => self
-                .autofix_session_id()
-                .and_then(|id| self.set_session_autofix(&id, sub == "on")),
+            "unbind" => no_autofix_argument(sub, rest).and_then(|()| self.autofix_unbind()),
+            "on" | "off" => no_autofix_argument(sub, rest).and_then(|()| {
+                self.autofix_session_id()
+                    .and_then(|id| self.set_session_autofix(&id, sub == "on"))
+            }),
+            // Its own argument is not part of the command: `/autofix help me`
+            // asks for help with `me`, and gets the help text.
+            "help" => Ok(AUTOFIX_HELP.to_string()),
             other => Err(format!(
                 "unknown subcommand `{other}` (/autofix help lists them)"
             )),
         };
         let shown = if sub.is_empty() { "status" } else { sub };
-        match result {
-            Ok(text) => {
-                self.append_assistant_text(&from_cmd(&format!("autofix {shown}"), &text));
-                self.status = format!("autofix: {shown}");
-            }
-            Err(message) => self.status = format!("autofix: {message}"),
-        }
+        // Every arm reports its failure in the transcript, not only in the
+        // status line: a status line is replaced by the next one, so
+        // `/autofix bind nonsense` said nothing that could still be read a
+        // moment later.
+        let body = match result {
+            Ok(text) => text,
+            Err(message) => format!("[err] {message}"),
+        };
+        self.append_assistant_text(&from_cmd(&format!("autofix {shown}"), &body));
+        self.status = format!("autofix: {shown}");
         self.sidebar.dirty = true;
+    }
+}
+
+/// Refuses a trailing argument `rest` for subcommand `sub`, which takes none.
+///
+/// `/autofix unbind now` used to unbind, dropping the word it did not read. A
+/// subcommand that takes no argument says so instead of acting on a guess.
+///
+/// # Arguments
+///
+/// * `sub` - the subcommand, for the message.
+/// * `rest` - everything after it.
+///
+/// # Errors
+///
+/// Returns a message naming the argument it will not ignore.
+fn no_autofix_argument(sub: &str, rest: &str) -> Result<(), String> {
+    if rest.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "`/autofix {sub}` takes no argument (got `{rest}`); /autofix help lists the subcommands"
+    ))
+}
+
+/// Starts Auto-fix polling for a process that has no [`App`] in front of it.
+///
+/// Auto-fix is a per-process background task, not a window feature: a bound
+/// request is watched wherever a session runs. The GUI reaches the watcher
+/// through [`App::start_autofix_watcher`], but `cdmn serve` and `cdmn run`
+/// build no `App`, and leaving them out meant Auto-fix never polled at all
+/// headless - in a product whose documentation says a bound request is
+/// watched.
+///
+/// The returned handles carry a subscription to the watcher's wake-ups, taken
+/// here *before* the watcher's first poll. That order is the whole point: the
+/// watcher records an item as handled the moment it publishes it, so a wake-up
+/// nobody is listening for is not delivered later, it is lost - the item reads
+/// as already reported on every following poll and the corrective turn the user
+/// asked for never runs. A front end that starts a watcher must therefore call
+/// [`HeadlessAutofix::spawn_consumer`]; one that does not is better off never
+/// starting the watcher at all.
+///
+/// Returns the handles a caller needs to wake the watcher or read whether it
+/// is scanning now; the task itself runs for the life of the process.
+///
+/// # Arguments
+///
+/// * `storage` - bindings and trigger records.
+/// * `event_bus` - where triggers are published.
+/// * `config` - the loaded configuration; `vcs.autofix` sets the cadence and
+///   the attempt cap, `vcs.github.hosts` the enterprise endpoints.
+///
+/// # Returns
+///
+/// `None` when there is no async runtime to spawn the watcher on (the caller
+/// is not in a position to poll, and nothing was started); otherwise the wake
+/// and polling handles.
+#[must_use]
+pub fn start_headless_autofix(
+    storage: Arc<codemason_storage::Storage>,
+    event_bus: Arc<codemason_agent::event::EventBus>,
+    config: &codemason_config::Config,
+) -> Option<HeadlessAutofix> {
+    if tokio::runtime::Handle::try_current().is_err() {
+        return None;
+    }
+    // Before the watcher can publish anything, so its very first poll cannot
+    // run ahead of the subscription (see the note above).
+    let triggers = event_bus.subscribe();
+    let counts = Arc::new(
+        codemason_agent::project::requests::PullRequestCounts::new(
+            Arc::clone(&storage),
+            Arc::clone(&event_bus),
+        )
+        .with_github_hosts(config.vcs.github.hosts.clone()),
+    );
+    let watcher = codemason_agent::autofix::AutofixWatcher::new(
+        Arc::clone(&storage),
+        event_bus,
+        Arc::new(move |remote| counts.source_for(remote)),
+        &config.vcs.autofix,
+    );
+    let handles = HeadlessAutofix {
+        wake: watcher.wake_handle(),
+        polling: watcher.polling_handle(),
+        storage,
+        triggers,
+    };
+    // Runs for the life of the process, exactly as the GUI's does.
+    drop(watcher.spawn());
+    Some(handles)
+}
+
+/// The handles [`start_headless_autofix`] returns for a running watcher.
+pub struct HeadlessAutofix {
+    /// Ask the watcher to poll now instead of waiting for its next tick.
+    pub wake: Arc<tokio::sync::Notify>,
+    /// Whether a poll is running right now.
+    pub polling: Arc<std::sync::atomic::AtomicBool>,
+    /// The database the wake-ups are about, for the consumer's binding checks.
+    storage: Arc<codemason_storage::Storage>,
+    /// Wake-ups published by the watcher, subscribed when it was started.
+    triggers: tokio::sync::broadcast::Receiver<codemason_agent::event::Event>,
+}
+
+impl HeadlessAutofix {
+    /// Runs the corrective turns this watcher's wake-ups ask for, and returns
+    /// the handle that reports when they are done.
+    ///
+    /// A wake-up carrying a prompt is a request for a turn in its session, so
+    /// this runs one through the session processor - the same call the headless
+    /// prompt path makes - after checking the binding it was computed for is
+    /// still the binding (see [`App::handle_autofix_trigger`], whose rules the
+    /// GUI path shares). Wake-ups are serialised per session, so two for one
+    /// session run one after the other instead of as two concurrent turns, and
+    /// the ones the watcher publishes while a turn is running wait for it.
+    ///
+    /// A notice-only wake-up (`ready`, `paused`, `closed`) carries no prompt.
+    /// There is no window to draw it in headless, so it is logged and nothing
+    /// else happens: it is still recorded, so it is not re-published.
+    ///
+    /// # Arguments
+    ///
+    /// * `processor` - the session processor that will run the turns; the agent
+    ///   for each one is resolved from its cached configuration.
+    #[must_use]
+    pub fn spawn_consumer(self, processor: Arc<SessionProcessor>) -> HeadlessAutofixConsumer {
+        let Self {
+            storage,
+            mut triggers,
+            ..
+        } = self;
+        let pending = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let idle = Arc::new(tokio::sync::Notify::new());
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let turns: TurnGates = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let task = {
+            let pending = Arc::clone(&pending);
+            let idle = Arc::clone(&idle);
+            let started = Arc::clone(&started);
+            tokio::spawn(async move {
+                loop {
+                    match triggers.recv().await {
+                        Ok(codemason_agent::event::Event::AutofixTrigger {
+                            session_id,
+                            kind,
+                            prompt,
+                            request,
+                            ..
+                        }) => {
+                            if prompt.is_empty() {
+                                tracing::info!(
+                                    session_id = %session_id,
+                                    kind = %kind,
+                                    "autofix: notice recorded; headless has no window to show it in"
+                                );
+                                continue;
+                            }
+                            pending.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            tokio::spawn(run_headless_wakeup(
+                                Arc::clone(&processor),
+                                Arc::clone(&storage),
+                                Arc::clone(&turns),
+                                session_id,
+                                prompt,
+                                request,
+                                Arc::clone(&pending),
+                                Arc::clone(&idle),
+                                Arc::clone(&started),
+                            ));
+                        }
+                        Ok(_) => {}
+                        // A lagged receiver lost wake-ups: the bus dropped them,
+                        // not this consumer, and the watcher already recorded them
+                        // as reported. Say so instead of claiming they ran.
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                            tracing::warn!(
+                                dropped,
+                                "autofix: headless consumer fell behind and lost wake-ups"
+                            );
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            })
+        };
+        HeadlessAutofixConsumer {
+            pending,
+            started,
+            idle,
+            task,
+        }
+    }
+}
+
+/// One headless turn, plus the bookkeeping [`HeadlessAutofixConsumer::drain`]
+/// waits on.
+///
+/// A separate function rather than a closure so the per-session gate is one
+/// object: the binding checks run *inside* it, so a wake-up for a session whose
+/// binding changed while this one was queued is dropped rather than delivered
+/// into the wrong request's turn.
+#[allow(clippy::too_many_arguments)]
+async fn run_headless_wakeup(
+    processor: Arc<SessionProcessor>,
+    storage: Arc<codemason_storage::Storage>,
+    turns: TurnGates,
+    session_id: String,
+    prompt: String,
+    request: RequestIdentity,
+    pending: Arc<std::sync::atomic::AtomicUsize>,
+    idle: Arc<tokio::sync::Notify>,
+    started: Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let gate = {
+        let mut gates = turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(gates.entry(session_id.clone()).or_default())
+    };
+    let turn_gate = gate.lock().await;
+    if !autofix_is_on(&storage, &session_id) {
+        tracing::info!(session_id = %session_id, "autofix: wake-up dropped; Auto-fix is off");
+    } else if !bound_to_request(&storage, &session_id, &request) {
+        tracing::info!(
+            session_id = %session_id,
+            "autofix: wake-up dropped; the session is bound to another request"
+        );
+    } else {
+        started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let agent = headless_turn_agent(&processor);
+        match processor
+            .process_message(
+                &session_id,
+                &prompt,
+                &agent,
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            )
+            .await
+        {
+            Ok(_) => tracing::info!(session_id = %session_id, "autofix: wake-up ran a turn"),
+            Err(e) => {
+                tracing::warn!(error = %e, session_id = %session_id, "autofix: wake-up turn failed");
+            }
+        }
+    }
+    drop(turn_gate);
+    if pending.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+        idle.notify_waiters();
+    }
+}
+
+/// The agent a headless wake-up turn runs as: the configured default, with its
+/// default model, falling back to the general agent exactly as the HTTP surface
+/// does when resolution fails.
+fn headless_turn_agent(processor: &SessionProcessor) -> Arc<AgentInfo> {
+    let config = processor.load_config_cached();
+    codemason_agent::agent::resolve_agent_with_model(
+        &config.default_agent,
+        &config,
+        processor.provider_registry.as_ref(),
+    )
+    .unwrap_or_else(|e| {
+        tracing::warn!(
+            error = %e,
+            "autofix: agent resolution failed; using the general agent"
+        );
+        Arc::new(AgentInfo::new("general", "General-purpose agent"))
+    })
+}
+
+/// The handle [`HeadlessAutofix::spawn_consumer`] returns: what a one-shot front
+/// end drains before it exits.
+pub struct HeadlessAutofixConsumer {
+    /// Wake-ups taken from the bus whose turn has not finished.
+    pending: Arc<std::sync::atomic::AtomicUsize>,
+    /// How many wake-ups got past the binding checks and started a turn.
+    started: Arc<std::sync::atomic::AtomicUsize>,
+    /// Signalled when `pending` reaches zero.
+    idle: Arc<tokio::sync::Notify>,
+    /// The task reading the bus.
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl HeadlessAutofixConsumer {
+    /// How many wake-ups this consumer started a turn for.
+    ///
+    /// A wake-up dropped because Auto-fix was turned off, or because the session
+    /// had been bound to another request since the poll, is not one: those are
+    /// exactly the wake-ups that must not reach a turn, so counting them here
+    /// would hide the distinction the checks exist to make.
+    #[must_use]
+    pub fn turns_started(&self) -> usize {
+        self.started.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Waits until every wake-up this consumer has taken, or is about to take,
+    /// has finished - or `timeout` passes.
+    ///
+    /// A front end that runs one turn and exits (`cdmn run`) must call this
+    /// before it returns: a wake-up taken during that turn would otherwise stop
+    /// halfway through and its item would never be acted on, while the watcher
+    /// has already recorded it as reported.
+    ///
+    /// The count of taken wake-ups only rises once the consumer task has been
+    /// scheduled and read the bus, so "nothing pending" on its own is not yet
+    /// "nothing coming": a wake-up published a moment ago is still sitting in the
+    /// bus. The wait therefore keeps listening for a short quiet window after the
+    /// last wake-up settles, and returns only when nothing arrived in it.
+    ///
+    /// # Returns
+    ///
+    /// How many wake-ups were still unfinished when the wait ended; `0` means
+    /// everything was delivered.
+    pub async fn drain(&self, timeout: std::time::Duration) -> usize {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.idle.notified();
+            tokio::pin!(notified);
+            // Register before reading the count, so a turn that finishes between
+            // the two still wakes us.
+            notified.as_mut().enable();
+            let pending = self.pending.load(std::sync::atomic::Ordering::SeqCst);
+            if pending == 0 {
+                // Quiet window: give a wake-up published before the call but not
+                // yet read off the bus its chance to be counted.
+                match tokio::time::timeout_at(deadline, tokio::time::sleep(DRAIN_QUIET)).await {
+                    Ok(()) => {}
+                    Err(_elapsed) => {
+                        return self.pending.load(std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+                if self.pending.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                    return 0;
+                }
+                continue;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return self.pending.load(std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+/// How long [`HeadlessAutofixConsumer::drain`] keeps listening after the last
+/// wake-up settles, so a wake-up published just before the drain is not mistaken
+/// for no work at all.
+const DRAIN_QUIET: std::time::Duration = std::time::Duration::from_millis(250);
+
+impl Drop for HeadlessAutofixConsumer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// One gate per session: a wake-up holds it for the length of its turn.
+type TurnGates =
+    Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>>;
+
+/// Whether Auto-fix is still on and not paused for `session_id`.
+///
+/// A wake-up the watcher published before `/autofix off` or a pause landed is
+/// stale: the user has just said not to act on it. An unreadable state counts as
+/// off, so a broken database cannot start a turn. The GUI path asks the same
+/// question through [`App::autofix_still_on`], which delegates here.
+fn autofix_is_on(storage: &codemason_storage::Storage, session_id: &str) -> bool {
+    match storage.session_autofix(session_id) {
+        Ok(state) => state.is_some_and(|state| state.enabled && !state.paused),
+        Err(e) => {
+            tracing::warn!(error = %e, session_id, "autofix: state unreadable");
+            false
+        }
+    }
+}
+
+/// Whether `session_id` is bound to `request` right now, through the same
+/// top-level-session lookup the GUI path uses.
+fn bound_to_request(
+    storage: &codemason_storage::Storage,
+    session_id: &str,
+    request: &RequestIdentity,
+) -> bool {
+    let root = match storage.root_session_id(session_id) {
+        Ok(root) => root,
+        Err(e) => {
+            tracing::warn!(error = %e, session_id, "autofix: binding unreadable");
+            return false;
+        }
+    };
+    match storage.session_request(&root) {
+        Ok(Some(bound)) => {
+            bound.forge == request.forge
+                && bound.host == request.host
+                && bound.repo == request.repo
+                && bound.number == request.number
+        }
+        Ok(None) => false,
+        Err(e) => {
+            tracing::warn!(error = %e, session_id, "autofix: binding unreadable");
+            false
+        }
     }
 }
 
@@ -572,14 +1125,23 @@ impl App {
             self.start_autofix_watcher();
             return self.autofix_wake.is_some();
         };
-        let scanning = self
-            .autofix_polling
-            .as_ref()
-            .is_some_and(|polling| polling.load(std::sync::atomic::Ordering::SeqCst));
-        if !scanning {
+        if !self.autofix_scanning() {
             wake.notify_one();
         }
         true
+    }
+
+    /// Whether the watcher is in the middle of a poll right now.
+    ///
+    /// # Returns
+    ///
+    /// `true` while a scan runs, so the pane can say so and refuse a second
+    /// one that would only be told about the first.
+    #[must_use]
+    pub fn autofix_scanning(&self) -> bool {
+        self.autofix_polling
+            .as_ref()
+            .is_some_and(|polling| polling.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     /// Turns Auto-fix on or off for the request session `id` is bound to.
@@ -593,7 +1155,7 @@ impl App {
     /// Returns a message when the session is not bound or the write fails.
     pub(crate) fn set_session_autofix(&mut self, id: &str, on: bool) -> Result<String, String> {
         let request = self
-            .session_request_of(id)
+            .session_request_of(id)?
             .ok_or("this session is not bound to a pull or merge request (/autofix bind)")?;
         // `false`: the binding was removed (by another window or process)
         // after it was read above, so nothing was written (audit AF-03).
@@ -651,7 +1213,7 @@ impl App {
     /// Returns a message when the session is not bound or a write fails.
     pub(crate) fn toggle_session_automerge(&mut self, id: &str) -> Result<String, String> {
         let request = self
-            .session_request_of(id)
+            .session_request_of(id)?
             .ok_or("this session is not bound to a pull or merge request (/autofix bind)")?;
         let on = !self
             .storage
@@ -700,12 +1262,17 @@ impl App {
     /// * `kind` - `ci`, `conflict`, `review`, `paused`, `closed` or `ready`.
     /// * `summary` - the status line.
     /// * `prompt` - the message to send; empty for the notice-only kinds.
+    /// * `request` - the request the watcher computed this for. The session's
+    ///   binding can have changed since (a background bind, `/autofix bind`,
+    ///   an unbind): a wake-up whose identity is no longer the binding is
+    ///   dropped rather than delivered into a turn about another request.
     pub fn handle_autofix_trigger(
         &mut self,
         session_id: &str,
         kind: &str,
         summary: &str,
         prompt: &str,
+        request: &RequestIdentity,
     ) {
         // A wake-up the watcher published before `/autofix off`, a pause or an
         // unbind landed is stale: the user has just said not to act on it.
@@ -714,6 +1281,17 @@ impl App {
                 session_id,
                 kind,
                 "autofix: trigger dropped; Auto-fix is off"
+            );
+            return;
+        }
+        // The binding itself can have been replaced between publish and
+        // handle. Delivering then would put the previous request's CI failure,
+        // reviewer text and branch into a turn about the new one.
+        if !prompt.is_empty() && !self.autofix_binding_is(session_id, request) {
+            tracing::info!(
+                session_id,
+                kind,
+                "autofix: trigger dropped; the session is bound to another request"
             );
             return;
         }
@@ -792,14 +1370,27 @@ impl App {
     /// Whether session `session_id` is still bound with Auto-fix on and not
     /// paused. An unreadable state counts as off: a wake-up is never sent on
     /// a guess.
+    ///
+    /// The rule lives in [`autofix_is_on`], which the headless consumer asks
+    /// too, so a wake-up is accepted and refused on the same grounds whichever
+    /// front end is running.
     pub(crate) fn autofix_still_on(&self, session_id: &str) -> bool {
-        match self.storage.session_autofix(session_id) {
-            Ok(state) => state.is_some_and(|state| state.enabled && !state.paused),
-            Err(e) => {
-                tracing::warn!(error = %e, session_id, "autofix: state unreadable");
-                false
-            }
-        }
+        autofix_is_on(&self.storage, session_id)
+    }
+
+    /// Whether session `session_id` is bound to `request` right now.
+    ///
+    /// The watcher computes a wake-up against a binding it read a moment ago,
+    /// and a background bind, `/autofix bind` or an unbind can replace that
+    /// binding before the handler runs. Delivering then would put the previous
+    /// request's CI failure, reviewer text and branch into a turn about
+    /// another request. An unreadable binding counts as "not this one", for
+    /// the same reason [`App::autofix_still_on`] does.
+    ///
+    /// The comparison lives in [`bound_to_request`], shared with the headless
+    /// consumer.
+    pub(crate) fn autofix_binding_is(&self, session_id: &str, request: &RequestIdentity) -> bool {
+        bound_to_request(&self.storage, session_id, request)
     }
 
     /// Opens stored session `session_id` in the background, leaving the
@@ -816,17 +1407,34 @@ impl App {
 
 /// The Auto-fix part of `/autofix status`: on/off, paused, last poll, last
 /// trigger, and attempts per kind at the last-seen head commit.
+///
+/// # Arguments
+///
+/// * `storage` - bindings, state and attempt counts.
+/// * `request` - the session's binding.
+/// * `state` - its Auto-fix state.
+/// * `archived` - whether the bound session is archived. The watcher skips an
+///   archived session's binding, so "Auto-fix: on" alone would describe a
+///   request nothing polls.
 fn autofix_lines(
     storage: &codemason_storage::Storage,
     request: &SessionRequest,
     state: &codemason_storage::AutofixState,
+    archived: bool,
 ) -> String {
-    let mode = match (state.enabled, state.paused) {
-        (false, _) => "off (/autofix on to turn it on)",
-        (true, true) => "paused, waiting on you (/autofix on to resume)",
-        (true, false) => "on",
+    let mode = AutofixMode::of(state.enabled, state.paused);
+    let mode_text = match mode {
+        AutofixMode::On => mode.word().to_string(),
+        AutofixMode::Paused => format!("{}, waiting on you (/autofix on to resume)", mode.word()),
+        AutofixMode::Off => format!("{} (/autofix on to turn it on)", mode.word()),
     };
-    let mut lines = vec![format!("Auto-fix: {mode}")];
+    let mut lines = vec![format!("Auto-fix: {mode_text}")];
+    if archived {
+        lines.push(
+            "Session archived: nothing is watched until it is restored (/session unarchive)"
+                .to_string(),
+        );
+    }
     if let Some(at) = &state.last_polled_at {
         lines.push(format!("Last poll: {at}"));
     }
@@ -835,17 +1443,18 @@ fn autofix_lines(
     }
     if let Some(sha) = &state.head_sha {
         let short: String = sha.chars().take(10).collect();
-        let counts: Vec<String> = ["ci", "conflict", "review"]
+        let counts: Vec<String> = TriggerKind::all()
             .iter()
-            .map(
-                |kind| match storage.autofix_attempts(&request.session_id, sha, kind) {
+            .map(|kind| {
+                let kind = kind.as_str();
+                match storage.autofix_attempts(&request.session_id, sha, kind) {
                     Ok(n) => format!("{kind} {n}"),
                     Err(e) => {
                         tracing::warn!(error = %e, kind, "autofix: attempts unreadable");
                         format!("{kind} ?")
                     }
-                },
-            )
+                }
+            })
             .collect();
         lines.push(format!("Attempts at {short}: {}", counts.join(", ")));
     }
@@ -880,9 +1489,11 @@ fn current_branch(dir: &Path) -> Option<String> {
 impl App {
     /// Show or hide the Auto-fix panel.
     ///
-    /// Showing it reads the watched requests and the watcher's state at once
-    /// ([`App::refresh_autofix_panel`]), so the first frame draws real rows.
-    /// Hiding it drops a text selection or context menu in it.
+    /// Showing it starts a fresh read of the watched requests and the
+    /// watcher's state ([`App::refresh_autofix_panel`]), so the pane draws the
+    /// read before it rather than waiting for the next tick; the fresh one
+    /// lands a pass later. Hiding it drops a text selection or context menu in
+    /// it.
     ///
     /// # Arguments
     ///
@@ -900,61 +1511,146 @@ impl App {
         }
     }
 
-    /// Re-read the Auto-fix panel's rows while it is shown.
+    /// Apply the Auto-fix panel read a worker has finished, and start the next
+    /// one.
     ///
-    /// Reads the bindings, each request's wake-ups and the watcher heartbeat
-    /// (all small SQLite queries) at most once per [`AUTOFIX_PANEL_REFRESH`],
-    /// so a frame does no database work of its own. Called from the
-    /// housekeeping pass.
+    /// Nothing here reads the database. The bindings, each request's wake-ups,
+    /// the watcher heartbeat and the attempt counts are queries on the
+    /// connection the watcher and every other window write through, so a
+    /// contended write parks the reader for as long as the storage busy timeout
+    /// (30 s): running them on the draw thread is a frozen window. A worker
+    /// thread reads them ([`crate::autofix_panel::read_panel`]) and leaves the
+    /// result in [`App::autofix_panel_read`]; this pass moves a finished read
+    /// into [`App::autofix_panel`] and starts the next one once every
+    /// [`AUTOFIX_PANEL_REFRESH`]. Called from the housekeeping pass, one read at
+    /// a time.
+    ///
+    /// It runs whether or not the panel is shown: the status bar reads the
+    /// same view for the focused session ([`App::autofix_status_line`]), and a
+    /// session with Auto-fix on but nothing pending is exactly the case that
+    /// has no wake-up to report.
     pub fn refresh_autofix_panel(&mut self) {
-        if !self.show_autofix_panel {
-            return;
-        }
+        self.apply_autofix_panel_read();
         let due = self
             .autofix_panel_read_at
             .is_none_or(|at| at.elapsed() >= AUTOFIX_PANEL_REFRESH);
-        if !due {
+        // One read at a time: a second would only race the first into the slot,
+        // and the state it describes is already on its way.
+        if !due || self.autofix_panel_reading() {
             return;
         }
         self.autofix_panel_read_at = Some(std::time::Instant::now());
-        let bindings = match self.storage.autofix_bindings() {
-            Ok(bindings) => bindings,
-            Err(e) => {
-                tracing::debug!(error = %e, "autofix panel: bindings not read");
-                return;
-            }
-        };
-        let beat = codemason_agent::autofix::WatcherHeartbeat::load(&self.storage);
         let storage = Arc::clone(&self.storage);
-        self.autofix_panel = crate::autofix_panel::autofix_view(
-            bindings,
-            beat.as_ref(),
-            chrono::Utc::now(),
-            |binding, kind| {
-                let Some(sha) = &binding.state.head_sha else {
-                    return 0;
-                };
-                storage
-                    .autofix_attempts(&binding.request.session_id, sha, kind)
-                    .unwrap_or_else(|e| {
-                        tracing::warn!(error = %e, kind, "autofix panel: attempts unreadable");
-                        0
-                    })
-            },
-            // One more than the panel lists, so the row can say that earlier
-            // wake-ups exist instead of ending silently at the cap. The whole
-            // request is handed over, not just its session id: the bindings were
-            // read above, and a rebind since then would otherwise list the
-            // replacement request's wake-ups under the card drawn for the old
-            // one.
-            |binding| {
-                storage
-                    .autofix_wakeups(&binding.request, crate::autofix_panel::WAKEUP_LIMIT + 1)
-                    .unwrap_or_else(|e| {
-                        tracing::warn!(error = %e, "autofix panel: wake-ups unreadable");
-                        Vec::new()
-                    })
-            },
-        );
+        let watcher = self.autofix_panel.watcher.clone();
+        let slot = Arc::clone(&self.autofix_panel_read);
+        // A plain thread, not `spawn_blocking`: the read can sit for the whole
+        // storage busy timeout, and a pane that redraws every two seconds has no
+        // business holding a tokio worker for that; nor does it need a runtime
+        // to exist, so a headless `App` without one still fills its pane.
+        std::thread::spawn(move || {
+            let read = crate::autofix_panel::read_panel(&storage, watcher);
+            *slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(read);
+        });
+    }
+
+    /// Whether the panel's rows are being read off the draw thread, or a
+    /// finished read has landed and the pass has not applied it yet.
+    ///
+    /// `true` from the moment [`App::refresh_autofix_panel`] hands the read to
+    /// its worker until [`App::refresh_autofix_panel`] applies the result.
+    #[must_use]
+    pub fn autofix_panel_reading(&self) -> bool {
+        Arc::strong_count(&self.autofix_panel_read) > 1
+            || self
+                .autofix_panel_read
+                .lock()
+                .map_or(true, |slot| slot.is_some())
+    }
+
+    /// Move a finished panel read into place, if one has landed.
+    ///
+    /// A failed bindings read keeps the watcher section the panel already had
+    /// (the heartbeat is a different read, which may well have succeeded) and
+    /// clears the rows: the rows from the read before it can no longer be shown
+    /// as current, and a pane that drew them anyway would say the watcher is
+    /// watching requests it may no longer be watching.
+    fn apply_autofix_panel_read(&mut self) {
+        let landed = {
+            let mut slot = self
+                .autofix_panel_read
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot.take()
+        };
+        let Some(read) = landed else {
+            return;
+        };
+        if let Some(bindings) = &read.bindings {
+            // A summary describes the moment a wake-up fired, so it is dropped
+            // once the fact behind it is no longer true; this is the one place
+            // that sees every binding, so it is where that is noticed.
+            self.forget_spent_autofix_summaries(bindings);
+        }
+        self.autofix_panel = read.view;
+    }
+
+    /// Drop the status bar's Auto-fix summaries whose fact has stopped being
+    /// true.
+    ///
+    /// A summary is written when a wake-up fires and describes that moment:
+    /// `CI failed: 3 attempts`, `PR #67 ready to merge`. Turning Auto-fix off,
+    /// binding and unbinding clear it themselves, because each of those is a
+    /// key the reader presses; a request that is merged or closed, or a session
+    /// that is archived, happens without anyone pressing anything here, and the
+    /// bar used to go on reporting it until the session was rebound. The
+    /// bindings the panel has just read are exactly the fact to test a summary
+    /// against, so this runs on that read and not on a poll of its own.
+    ///
+    /// A paused binding keeps its summary: pausing happens *because* of the
+    /// wake-up, so that summary is the newest true thing about the request.
+    ///
+    /// # Arguments
+    ///
+    /// * `bindings` - every binding, as the panel just read them.
+    fn forget_spent_autofix_summaries(&mut self, bindings: &[codemason_storage::AutofixBinding]) {
+        if self.autofix_status.is_empty() {
+            return;
+        }
+        let live: std::collections::HashSet<&str> = bindings
+            .iter()
+            .filter(|binding| {
+                binding.state.enabled && binding.request.state == "open" && !binding.archived
+            })
+            .map(|binding| binding.request.session_id.as_str())
+            .collect();
+        self.autofix_status
+            .retain(|session_id, _| live.contains(session_id.as_str()));
+    }
+
+    /// The Auto-fix line the status bar shows for the focused session.
+    ///
+    /// The last wake-up's own summary wins when there is one: it names what
+    /// happened and when, which no count can. It is skipped when it merely
+    /// repeats the bar's own status text, so the bar never says the same thing
+    /// twice. With nothing pending, the session's bindings still speak
+    /// ([`AutofixPanelView::session_summary`]), so Auto-fix switched on and
+    /// quiet is visible instead of silent.
+    ///
+    /// # Returns
+    ///
+    /// e.g. `CI failed: 3 attempts`, `Auto-fix: 2 watched`; `None` when no
+    /// session is focused or it has nothing bound.
+    pub fn autofix_status_line(&self) -> Option<String> {
+        let id = self.session.session_id.as_deref()?;
+        if let Some(summary) = self
+            .autofix_status
+            .get(id)
+            .filter(|summary| **summary != self.status)
+        {
+            return Some(summary.clone());
+        }
+        self.autofix_panel.session_summary(id)
     }
 }

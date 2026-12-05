@@ -1049,19 +1049,24 @@ impl App {
             self.context_scroll_offset =
                 self.context_scroll_offset.saturating_add(SCROLL_STEP_LINES);
         } else if self.show_autofix_panel {
-            // Bounded by the pane's content, so the view moves on the first
-            // "up" after overshooting the end instead of after many. The
-            // offset counts dense rows; each request draws two (link and
-            // supporting line) plus its wake-up lines under its section
-            // heading, below the header strips, and `text_lines` has one line
-            // for each of those plus the attempt counts, so it is never shorter
-            // than the drawn content. The viewport height is the GUI's, so the
-            // bound may still sit up to one screen past the last card, which
-            // egui clamps.
-            let last = u16::try_from(
-                self.autofix_panel.text_lines(chrono::Utc::now()).len() + AUTOFIX_CHROME_ROWS,
-            )
-            .unwrap_or(u16::MAX);
+            // Bounded by how far the pane can really scroll, which is the GUI's
+            // measurement of its own content and scroll area
+            // (`App::autofix_scroll_max`), so a press that reaches the bottom
+            // stops there rather than walking an estimate for several presses
+            // while the view does not move (E-10).
+            //
+            // Before any frame has drawn the pane there is no such measurement,
+            // and an estimate is all there is: `text_lines` gives each request
+            // two rows (its link and its supporting line) plus its wake-up lines
+            // under its section heading, below the header strips, and has one
+            // line for each of those plus the attempt counts, so it is never
+            // shorter than the drawn content.
+            let last = self.autofix_scroll_max.unwrap_or_else(|| {
+                u16::try_from(
+                    self.autofix_panel.text_lines(chrono::Utc::now()).len() + AUTOFIX_CHROME_ROWS,
+                )
+                .unwrap_or(u16::MAX)
+            });
             self.autofix_scroll_offset = self
                 .autofix_scroll_offset
                 .saturating_add(SCROLL_STEP_LINES)

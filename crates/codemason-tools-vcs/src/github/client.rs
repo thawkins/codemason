@@ -306,11 +306,14 @@ impl GitHubClient {
 
         match classify_status(status.as_u16(), rate_remaining) {
             VcsStatus::RateLimited => {
-                let reset_str = headers
-                    .get("x-ratelimit-reset")
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("unknown");
-                bail!("GitHub rate limit exceeded. Resets at epoch {reset_str}. Path: {path}");
+                // The wait is carried as data, not only as words: Auto-fix
+                // waits exactly as long as the forge asked instead of polling
+                // back into the same refusal.
+                return Err(crate::vcs_error::RateLimited {
+                    message: format!("GitHub rate limit exceeded. Path: {path}"),
+                    retry_after: crate::vcs_error::retry_after_hint(headers),
+                }
+                .into());
             }
             VcsStatus::PermissionDenied => {
                 bail!("GitHub permission denied for {path}. Check your token scopes.");

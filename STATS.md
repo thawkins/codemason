@@ -1,6 +1,71 @@
 # Project Statistics
 
-**Version:** 1.0.187
+**Version:** 1.0.188
+
+> **The Auto-fix pane answers the keyboard, milestone 4 (unreleased).** No
+> crate is added or removed: five commits change five `codemason-gui` sources
+> and add one, `panels/keyboard_owner.rs` (+89). `material::button` gains
+> `focusable_small_button` (+62) so **Check now** takes focus, `Enter` or
+> `Space` and a ring; `panels::keyboard_owner` records which pane control is
+> acting from the keyboard so `panels::prompt` routes that frame as
+> `Focus::Widget` - without it the same `Enter` that opened a card also
+> submitted the prompt's draft; `panels::autofix` opens the card's **Remove**
+> menu on `Shift+F10` and gives a cut header value back on hover;
+> `panels/messages.rs` makes a wake-up row focusable (`Sense::click()` in
+> place of `Sense::CLICK`) and hands a cut headline to
+> `material::feedback::plain_tooltip`; `panels/sessions.rs` records the
+> session-card request rows. Four test files carry the pins
+> (`test_autofix_panel_gui.rs` +178, `test_autofix_row.rs` +159,
+> `test_material_button.rs` +29, `test_sessions_row_card.rs` +38). Measured on
+> this branch at `1.0.188`: **925,617** Rust lines in **2,425** files (from
+> **924,920** in **2,424**). `cargo nextest run -p codemason-agent
+> -p codemason-storage -p codemason-app-core -p codemason-gui` passes
+> **8,230** tests (1 skipped) and `cargo test --doc --workspace` **343**;
+> `cargo clippy --workspace --all-targets`, `cargo fmt --all -- --check`, the
+> nine `scripts/check-*` guards and `scripts/check-doc-links.py` are clean.
+> README.md and QUICKSTART.md describe the keyboard access; SPEC.md is
+> unchanged (no user-facing command or tool moved).
+
+> **Auto-fix acts on the request it was told about, leads with its own guard
+> rail, and the watcher runs in every front end (unreleased).** No crate is
+> added or removed. Two feature commits, one lint fix and this documentation
+> pass. `crates/codemason-agent/src/autofix.rs`
+> (+804) grows the review-thread and check-suite reads, a fail-closed readiness
+> gate over lists the poll could not finish, a per-poll review-thread request
+> budget and per-binding backoff that honours the forge's own `Retry-After`;
+> `crates/codemason-storage/src/storage.rs` (+263) holds the wake-up dedup per
+> commit and reason, the merged/closed lifecycle notice and
+> `prune_autofix_history`; `crates/codemason-types/src/event/mod.rs` gains
+> `RequestIdentity`, which `Event::AutofixTrigger` now carries so a wake-up
+> computed for a replaced binding is dropped (`App::autofix_binding_is`);
+> `crates/codemason-tools-vcs/src/vcs_error.rs` (+63) classifies a forge failure
+> and carries a typed `RateLimited { retry_after }`; `codemason-config` gains
+> `storage.retention.autofix_days` (30) and `autofix_commits` (50), and
+> `src/main.rs` starts `start_headless_autofix` beside every headless event
+> subscription and prunes the Auto-fix tables on the pass that already prunes
+> messages. Six binding defects are fixed with a test each, and the wake-up
+> prompt now leads with Auto-fix's own guard rail - the request's title and
+> branch, chosen by whoever can open a pull request, are quoted below it - and
+> is bounded: each quoted item is cut at 2 KiB with a `... (cut)` marker on a
+> character boundary, at most 20 items are quoted, the whole prompt is held to
+> 16 KiB, and the items that did not fit are counted in one
+> `- N more not quoted` line. The new
+> `test_autofix_headless.rs` and the tests added to `test_autofix_watcher.rs`,
+> `test_autofix.rs`, `test_autofix_dedup.rs` and `test_vcs_error_classifier.rs`
+> lock the surfaces, and `docs/plans/autofixplan.md` is the plan the work
+> follows. Measured on this branch merged with `origin/main` (PR #176, the
+> `target/temp` test scratch space) at `1.0.188`: **924,920** Rust lines in
+> **2,424** files, **17,422** test attributes across **1,354**
+> `tests/test_*.rs` files behind 20 `tests/all.rs` roots, 19 workspace crates
+> and 64 spec directories carrying a `SPEC.md`. The 16 extra files against the
+> branch's own count are main's `tests/target_temp.rs` helpers, which carry no
+> tests.
+> `cargo nextest run --workspace --no-fail-fast` passes **17,230** tests (16
+> skipped) and `cargo test --doc --workspace` **343**;
+> `cargo clippy --workspace --all-targets`, `cargo fmt --check`,
+> `scripts/check-doc-links.py` and the thirteen `scripts/check-*` guards are
+> clean (`check-bench-regression.sh` stops for want of a criterion baseline in
+> this tree, not on a regression).
 
 > **Deep-refactor car D (unreleased).** No crate is added or removed. Four
 > Auto-fix fixes: the attempt-cap pause is guarded by the binding

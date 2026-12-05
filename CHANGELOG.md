@@ -48,6 +48,28 @@
 
 ### Changed
 
+- Changed: Auto-fix runs headless, in `cdmn run` and `cdmn serve`, not only
+  under the GUI. Both front ends started the watcher, but nothing consumed its
+  wake-ups, and the watcher records an item as reported the moment it publishes
+  it: a CI failure, a conflict or a reviewer comment was marked handled and no
+  corrective turn ever ran. `HeadlessAutofix::spawn_consumer` takes the wake-ups
+  and runs the turn each one asks for through the session processor, serialised
+  per session, with the agent resolved from the cached configuration as the HTTP
+  surface does. The subscription is taken before the watcher's first poll, so
+  the first poll cannot publish past it. Each wake-up is re-checked when it is
+  handled, against the rules the GUI path now shares (`autofix_is_on`,
+  `bound_to_request`): Auto-fix turned off or paused, or a session rebound to
+  another request since the poll, drops the wake-up instead of running a turn
+  for the wrong request. A notice-only wake-up (`ready`, `paused`, `closed`) is
+  logged, since headless has no window to draw it in, and is still recorded.
+  `cdmn run` drains the wake-ups it took before it exits - the watcher has
+  already recorded their items, so a turn cut off by process exit would never be
+  retried - and reports any still running. The drain keeps listening for a short
+  quiet window after the last wake-up settles, because a wake-up published just
+  before it is still sitting in the event bus rather than counted as taken, and
+  would otherwise be lost at exit exactly as if it had no consumer at all.
+  `HeadlessAutofixConsumer::turns_started` reports how many wake-ups were
+  admitted, and one the checks dropped is not one of them.
 - Changed: dependency versions that were written out in a single crate's
   manifest are declared once in the workspace table - `flate2`, `tar`, `resvg`,
   `which` and a new tree-sitter section - and every member adopts them
@@ -141,6 +163,88 @@
 
 ### Fixed
 
+- Fixed: a wake-up prompt led with the request's title and put Auto-fix's guard
+  rail after it, so a title carrying a blank line could write an instruction
+  above ours and a model reading top-down met the request author's before the
+  real one. The guard rail now comes first, immediately after the `Auto-fix: `
+  headline, and the title and branch are quoted below it; the headline itself
+  carries only the trigger and the request number, never forge-chosen text. The
+  quote is also bounded, which it was not: each item is cut at 2 KiB with a
+  `... (cut)` marker, at most 20 items are quoted per wake-up, and the whole
+  prompt is held to 16 KiB, with the items that did not fit counted in one
+  `- N more not quoted` line. The guard rail, the request line and the ask are
+  spent from that budget before any quote, so truncation can never remove the
+  instruction - and the review that previously produced an 83 KiB prompt from
+  forty 64 KiB comments now produces one under the ceiling that still says what
+  it left out (AUTOFIXPLAN M3.1-M3.3).
+- Fixed: the Auto-fix pane could not be used without a pointer. **Check
+  now** was a click-only small button, which is deliberately outside the Tab
+  ring; `Remove` existed only behind a right-click; and the request card, the
+  request rows in a session row's card and the transcript's wake-up row were
+  each announced as something to activate while nothing acted on `Enter` (the
+  wake-up row sensed `Sense::CLICK`, which is not focusable at all, so it
+  could not even be reached). The pane's button is now
+  `material::button::focusable_small_button` - the same button with the focus
+  and the Material focus ring - the card's menu opens on `Shift+F10` as it
+  does on a right-click and gives its one item the focus, so `Enter` chooses
+  it and `Esc` closes it, the wake-up row and the request row draw the same
+  focus ring, and all of them register with the new
+  `panels::keyboard_owner`. That record is what keeps the `Enter` that
+  presses a control from also running the prompt's draft, which is why `Tab`,
+  `Shift+Tab`, `Enter` and `Space` stay in egui's input while one of those
+  controls holds the focus. A cut wake-up headline and a cut header value now
+  give their whole text back in the Material tooltip (AUTOFIXPLAN M4.1-M4.4).
+- Fixed: Auto-fix's colours did not come from the window's Material roles, so a
+  theme's own roles never reached them. The pane's row swatch, its header state
+  colours and the status bar's Auto-fix line were the legacy semantic fields
+  (`success`, `warning`, `muted`), and a merged request was drawn in a
+  categorical literal on the sidebar while its card's badge filled with
+  `tertiary_container` - two colours for one state. They now name roles:
+  `primary` while Auto-fix watches, `tertiary` while it waits on the reader,
+  `on_surface_variant` once nothing watches, and the merged icon reads its
+  colour from the badge it belongs to (a solid `tertiary`), so the two cannot
+  drift apart again. The card's line heights follow the window's type size
+  instead of four written-down points (18, 20, 16, 8) and a hand-tightened
+  inset, so a reader who sets their text larger gets a taller card rather than
+  14-point text in rows sized for a 14-point scale; the header strips and the
+  pane's other lines are the new `material::strip` component, which owns the
+  elision and the one tooltip; and the status bar's Auto-fix state is a dense
+  assist chip with the Auto-fix icon, cut to its fixed slot and whole on hover,
+  whose press shows the pane (`UiCommand::AutofixPanel`) instead of being a
+  control that looks pressable and does nothing (AUTOFIXPLAN M6.1-M6.4).
+- Fixed: the Auto-fix pane and a session row's request facts said things they
+  could not check, and lost what they did know. A header state or count that
+  wrapped, a tab count that counted bindings rather than the rows the pane
+  shows, a request number elided out of its own column, a supporting line that
+  ran to a third row, a **Check now** that took a second click while a poll ran,
+  a scroll that ignored the wheel, and a sidebar request read that failed and
+  then drew as "nothing wrong" are all corrected: the header is three pinned
+  strips, the tab counts the pane's rows (paused included), the number's column
+  is sized from the widest count in the set, the supporting line stops at the
+  documented two rows with a `...` and the rest counted, the button is disabled
+  and says `Checking...` while it scans, the keyboard continues from where the
+  wheel left the list, and a request whose state could not be read reads `?`
+  with `data unavailable` - a different claim from "clean" (AUTOFIXPLAN
+  M5.1-M5.9).
+- Fixed: a branch's open requests were counted, and `autofix_add` bound one,
+  from a comparison that failed after a repository rename.
+  `open_requests_for_branch` and `autofix_add` asked whether a request came from
+  the repository it targets by comparing its head with the remote's
+  `owner/name`, but after a rename `origin` still carries the old path while the
+  forge's response carries the new one: the repository's own open request then
+  dropped out of the count (a session row read `0`) and `autofix_add` could open
+  a second, duplicate request. The answer is in the response, so the head and
+  base repositories are now compared with each other - by id when both are
+  present, by name otherwise - and the remote's path is read only when the
+  response omits the base repository (AUTOFIXPLAN M0.5, M7.2, M7.3).
+- Fixed: the GitHub check-suites and statuses reads asked for
+  `.../check-suites?&per_page=100&page=1`. The caller supplied a path already
+  ending in `?` and the list helper appended its own separator; the doubled
+  separator still parsed, and the same mistake in the other direction
+  (`.../discussions&per_page=100`, a GitLab caller that forgot its `?`) read as
+  one very long path segment. `requests::page_url` is now the only place a page
+  URL is built: it chooses `?` or `&` and adds neither after a path that already
+  ends in one, for both forges (AUTOFIXPLAN M7.3).
 - Fixed: the six status-bar service toggles (GCF, activity log, autopilot, edit
   log, telemetry, YOLO) now run their `/command on|off` arm instead of a copy
   of it, so a click reports exactly what the typed command reports. The copies
@@ -421,6 +525,77 @@ editing.
     screen together.
 
 ### Fixed
+
+- Fixed: six ways an Auto-fix binding acted on the wrong request or described a
+  watch that was not happening. A wake-up used to carry only the session id, so
+  a `RequestIdentity` replaced between publish and handle delivered the previous
+  request's CI failure, reviewer text and branch into a turn about the new one;
+  `Event::AutofixTrigger` now carries the `RequestIdentity` it was computed for
+  and the handler drops one whose binding is no longer that request
+  (`App::autofix_binding_is`), an unreadable binding counting as "not this one".
+  `/autofix status` reported `Auto-fix: on` for an archived session, which the
+  watcher skips, so the line claimed a watch that was not happening; it now adds
+  `Session archived: nothing is watched until it is restored`.
+  `/autofix unbind now` silently ignored its argument while every other arm
+  refused one; `unbind`, `on` and `off` now refuse an argument and `help <arg>`
+  stays accepted, because its argument is part of the command.
+  `parse_request_ref` compared the repository with `ends_with`, so
+  `https://github.com/x/acme/app/pull/12` bound to `acme/app` although it names
+  `x/acme/app`; the whole path between the host and the marker is compared now.
+  Binding a request that is already merged or closed said plain success for a
+  binding the watcher never polls - the notice now ends
+  `It is merged, so there is nothing to watch.`
+  And `App::session_request_of` returned `None` for a binding it could not read,
+  so a broken read reached the reader as "not bound"; it returns a `Result` and
+  the surfaces that report to the reader name which failure it was, while a
+  screen with nowhere to put an error uses `App::session_request_logged`.
+
+- Fixed: seven ways Auto-fix could stall, spam or double-report a request.
+  A watcher now runs in every front end rather than only the GUI: `serve`,
+  `cdmn run` (headless and plain interactive) and `cdmn run <prompt>` each start
+  `autofix::start_headless_autofix` next to their event subscription, so
+  `autofix_status` reports `running` and the heartbeat is fresh there instead of
+  `never_started`. A front end with no async runtime gets `None` and says so
+  rather than pretending a watcher exists.
+  One tick is wrapped in `catch_unwind`, and the "scanning" flag is cleared by
+  an RAII guard that runs on unwind, so a panic is logged, the loop continues
+  and **Check now** still works; the tick is scheduled against an `Instant`
+  deadline (`last_start + poll`), so a slow forge no longer stretches every
+  other binding's interval, and a tick that overruns its budget names the
+  bindings it did not reach in the heartbeat's problems.
+  A binding whose poll fails is backed off rather than asked again next period
+  (doubling per consecutive failure to an hour), and a rate-limited response
+  waits exactly as long as the forge asked: `Retry-After` and
+  `x-ratelimit-reset` are now carried out of the GitHub/GitLab clients as a
+  typed `vcs_error::RateLimited { retry_after }` instead of a phrase to parse
+  out of the message, and `FetchError::RateLimited` carries the wait so the
+  watcher can honour it. The first poll that reads the request clears the
+  backoff.
+  An attempt cap still pauses the whole binding, but the items that tripped it
+  are now recorded before the pause, so `/autofix on` no longer re-wakes the
+  session about the identical unchanged commit for ever - only genuinely new
+  work, or a new commit, does. The pause notice names the kind that tripped it.
+  A merged or closed request is announced once even with two processes polling
+  one database: the notice is an `autofix_events` row
+  (`Storage::record_autofix_lifecycle_notice`), so the second writer publishes
+  nothing.
+  Readiness is fail-closed against lists the poll could not finish.
+  `requests::github_list_complete` reports whether a list was read to its end,
+  and a review or inline-comment list still full at the page cap is treated as
+  *unread* rather than as "nothing is outstanding" - 1001 reviews whose last
+  asks for changes no longer reads as green. The review-thread walk now shares a
+  per-poll request budget across its thread pages and each thread's comment
+  pages, so one busy request cannot spend a thousand requests and starve the
+  others. A request that is otherwise landable but can never be reported ready
+  says why in the watcher's problems (`cannot report ready - ...`), including a
+  GitLab project whose CI is optional and whose commit therefore has no
+  pipeline.
+  Auto-fix's own tables are pruned on the startup pass that already prunes
+  messages: `Storage::prune_autofix_history` expires `autofix_events` rows older
+  than `storage.retention.autofix_days` (30) and `session_request_history` rows
+  for requests the forge last reported merged or closed that no binding
+  references, keeping the newest `storage.retention.autofix_commits` (50)
+  commits per session and always the commit a binding is on now.
 
 - Fixed: four ways a teardown could destroy or mis-report something it had not
   actually checked.

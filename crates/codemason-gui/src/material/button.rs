@@ -138,7 +138,9 @@ const SMALL_PADDING: f32 = 12.0;
 /// It is outlined, or filled `secondary_container` when it is a toggle in its
 /// on state, with its label in the small text size. It senses clicks only and
 /// so never takes the keyboard focus: a focusable button would share Enter
-/// with the prompt, which sends the draft.
+/// with the prompt, which sends the draft. A control a panel offers as its own
+/// action is drawn with [`focusable_small_button`] instead, which registers
+/// itself so that it keeps the `Enter` it takes.
 ///
 /// # Arguments
 ///
@@ -157,6 +159,59 @@ pub fn small_button(
     label: &str,
     selected: Option<bool>,
 ) -> Response {
+    small_button_in(ui, palette, label, selected, Sense::CLICK)
+}
+
+/// Draw a small button that takes the keyboard focus, for a panel's own action.
+///
+/// It is [`small_button`] with the focus: `Tab` reaches it, the Material focus
+/// ring shows where it is, and `Enter` or `Space` on it presses it. Use it for a
+/// control a reader must be able to run without a pointer. The panel that draws
+/// it also registers its id with [`crate::panels::keyboard_owner`], without
+/// which the same `Enter` would send the prompt's draft as well.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; a disabled ui draws a disabled button.
+/// * `palette` - the colours.
+/// * `label` - the button's text, also its accessible name.
+/// * `selected` - `Some(on)` for a toggle, reported to accessibility as
+///   toggled; `None` for a plain button.
+///
+/// # Returns
+///
+/// The button's response; `clicked()` is true when it was pressed, by the
+/// pointer or by `Enter`/`Space` on the focused button.
+pub fn focusable_small_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    selected: Option<bool>,
+) -> Response {
+    small_button_in(ui, palette, label, selected, Sense::click())
+}
+
+/// [`small_button`] with the sense its caller chose: `Sense::CLICK` for a
+/// click-only button, `Sense::click()` to add the focus and the focus ring.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; a disabled ui draws a disabled button.
+/// * `palette` - the colours.
+/// * `label` - the button's text, also its accessible name.
+/// * `selected` - `Some(on)` for a toggle, `None` for a plain button.
+/// * `sense` - how the button is reached; its focus is what the ring reports.
+///
+/// # Returns
+///
+/// The button's response.
+fn small_button_in(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    selected: Option<bool>,
+    sense: Sense,
+) -> Response {
     let m3 = &palette.m3;
     let on = selected == Some(true);
     let content = if on {
@@ -168,7 +223,7 @@ pub fn small_button(
     let font = super::label_font(ui.ctx(), crate::metrics::text_size::SMALL);
     let text = text_galley(ui, label, font, content);
     let width = SMALL_PADDING + text.size().x + SMALL_PADDING;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, SMALL_HEIGHT), Sense::CLICK);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, SMALL_HEIGHT), sense);
     response.widget_info(|| match selected {
         Some(on) => WidgetInfo::selected(Role::Button, ui.is_enabled(), on, label),
         None => WidgetInfo::labeled(Role::Button, ui.is_enabled(), label),
@@ -197,5 +252,8 @@ pub fn small_button(
     let y = rect.center().y - text.size().y / 2.0;
     ui.painter()
         .galley(egui::pos2(rect.left() + SMALL_PADDING, y), text, content);
+    // A click-only button never holds the focus, so the ring draws only for the
+    // focusable variant.
+    paint_focus_ring(ui, &response, radius, palette);
     response
 }

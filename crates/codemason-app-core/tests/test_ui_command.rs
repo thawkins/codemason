@@ -117,6 +117,21 @@ async fn test_ui_command_autopilot_off_stops_the_run() {
     assert!(!app.session.autopilot_enabled, "autopilot was turned off");
 }
 
+/// The status bar's Auto-fix chip is an assist chip, so its press has to reach
+/// the pane that carries the same facts in full.
+#[tokio::test]
+async fn test_ui_command_autofix_panel_shows_the_pane() {
+    let mut app = support::make_app();
+    app.set_autofix_panel_shown(false);
+
+    app.run_ui_command(UiCommand::AutofixPanel).await;
+
+    assert!(
+        app.show_autofix_panel,
+        "the chip's press brings the Auto-fix pane to the front"
+    );
+}
+
 /// An operation that leaves the status line alone must also leave its expiry
 /// state alone. `UiCommand::Template` only asks the frontend to open a dialog,
 /// so it is the one arm that changes no status: arming a timer for the status

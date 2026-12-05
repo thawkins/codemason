@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use codemason_agent::event::Event;
 use codemason_agent::project::requests::{
-    BASE_INTERVAL, PullRequestCounts, RefreshOutcome, RequestSource, fetch_request_counts,
+    BASE_INTERVAL, FetchError, PullRequestCounts, RefreshOutcome, RequestSource,
+    fetch_request_counts,
 };
 use codemason_agent::project::{Project, ProjectRemote, RemoteKind};
 use codemason_storage::SessionCheckout;
@@ -117,6 +118,70 @@ async fn test_pull_request_counts_github_groups_by_branch_across_pages() {
     assert_eq!(counts.get("feature/b"), Some(&1));
     assert_eq!(counts.get("other"), Some(&97));
     assert_eq!(counts.len(), 3);
+}
+
+#[tokio::test]
+async fn test_pull_request_counts_malformed_page_is_not_zero_counts() {
+    // An empty array is a real answer ("no requests"), so a successful read that
+    // carries something else - a proxy error page as JSON, a truncated body -
+    // must fail the fetch rather than read as zero for every branch. Otherwise
+    // one bad response erases every count (and the red "cannot land" badges)
+    // until the next good poll.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "message": "Bad Gateway" })))
+        .mount(&server)
+        .await;
+
+    let error = fetch_request_counts(&github(&server), &remote(RemoteKind::GitHub, "acme/app"))
+        .await
+        .expect_err("a body that is not a list is not an empty list");
+    assert!(
+        matches!(error, FetchError::Malformed { .. }),
+        "named as a malformed response, not as a plain failure: {error}"
+    );
+}
+
+#[tokio::test]
+async fn test_pull_request_counts_malformed_page_keeps_the_last_known_counts() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [] })))
+        .mount(&server)
+        .await;
+    let m = managers();
+    let project = project_with_sessions(
+        &m,
+        "malformed",
+        RemoteKind::GitHub,
+        &["feature/busy", "feature/quiet"],
+    );
+    for (branch, known) in [("feature/busy", 3), ("feature/quiet", 0)] {
+        m.storage
+            .set_branch_pr_count(&project.id, branch, Some(known))
+            .expect("last known count");
+    }
+    let service = PullRequestCounts::new(m.storage.clone(), m.events.clone());
+
+    let outcome = service.refresh_with(&project, Some(&github(&server))).await;
+
+    assert_eq!(
+        outcome,
+        RefreshOutcome::Failed {
+            rate_limited: false
+        },
+        "the read failed, so nothing is published as an update"
+    );
+    assert_eq!(
+        stored_counts(&m),
+        vec![
+            ("feature/busy".to_string(), Some(3)),
+            ("feature/quiet".to_string(), Some(0)),
+        ],
+        "a malformed response leaves the cached counts alone"
+    );
 }
 
 #[tokio::test]

@@ -85,12 +85,21 @@ fn default_fixture_app(kind: StoreKind) -> App {
     )
 }
 
+/// How long a test waits for an off-loop worker to deposit its result.
+///
+/// A deadline, not a budget: each wait returns the moment the result lands.
+/// It is generous because these workers do filesystem work while the rest of
+/// the workspace's tests run beside them - a counted wait of 5 s expired under
+/// that load while the same test passed in a tenth of a second alone.
+const RESULT_DEADLINE: Duration = Duration::from_secs(60);
+
 /// Drive the off-loop fetch for `kind` against `stores`, then apply the result.
 async fn drive_fetch(app: &mut App, kind: StoreKind, stores: &PluginStoresConfig) {
     app.spawn_plugin_store_fetch_with_stores(kind, stores);
 
+    let deadline = std::time::Instant::now() + RESULT_DEADLINE;
     let mut delivered = false;
-    for _ in 0..300 {
+    while std::time::Instant::now() < deadline {
         if support::store_fetch_landed(app) {
             delivered = true;
             break;
@@ -105,8 +114,9 @@ async fn drive_fetch(app: &mut App, kind: StoreKind, stores: &PluginStoresConfig
 /// Bounded wait for the off-loop install worker to deposit its result, then
 /// drain it through the poll.
 fn drain_install(app: &mut App) {
+    let deadline = std::time::Instant::now() + RESULT_DEADLINE;
     let mut delivered = false;
-    for _ in 0..500 {
+    while std::time::Instant::now() < deadline {
         if app
             .plugin_store_install_result
             .lock()

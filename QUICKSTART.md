@@ -1515,12 +1515,24 @@ or someone else comments - a review comment, a
 /autofix unbind          # forget the PR/MR
 ```
 
+A URL must name this project's repository exactly, so a link into a fork is
+refused rather than bound by name. Binding a request that is already merged or
+closed is allowed but says so - the watcher only polls an open one - and
+`/autofix status` adds `Session archived: nothing is watched until it is
+restored` for a binding whose session is archived. Only `help` takes an
+argument: `/autofix unbind now` is an error, not a bare unbind.
+
 In the GUI, the Auto-fix panel (`Alt+X`) lists every request Auto-fix watches,
 each card followed by that request's wake-ups with the reason each one fired
 (`5m - auto-fix: CI failed (attempt 1/3)`, newest first, or `No wake-ups yet`),
 and a right-click on a request's card offers **Remove**, which does the same as
 `/autofix unbind` for that request after asking first. The request itself is
-left open: nothing is merged, closed or pushed.
+left open: nothing is merged, closed or pushed. The pane works without a
+pointer: `Tab` reaches each card and the **Check now** button, `Enter` or
+`Space` opens the request (or runs the scan), and `Shift+F10` on a focused card
+opens **Remove** with its item focused, so `Enter` asks and `Esc` cancels.
+Text the pane has to cut - a long request title, a header value - gives its
+whole self back when the pointer rests on it.
 
 A PR or MR the agent opens with `github_create_pr` or `gitlab_create_mr`, or
 with `gh pr create` / `glab mr create` in a shell command, is bound
@@ -1541,7 +1553,13 @@ stops when the request is merged or closed, and never merges or force-pushes;
 its wake-up asks the agent to resolve the review threads it has addressed, and
 to end the turn when the work is done or there was nothing to act on - it does
 not wait for CI itself, because Auto-fix wakes the session again on its next
-poll.
+poll. Its prompt opens with Auto-fix's own instruction, above the request's
+title and branch, because whoever can open a pull request chooses that title;
+and a long or hostile review is cut at 2 KiB an item, 20 items and 16 KiB in
+all, with what was left out counted, so a comment cannot crowd the instruction
+out. A wake-up belongs to the request it was computed for: if the session is
+rebound to a different PR/MR before it arrives, it is dropped, so a CI failure
+about the old request never lands in a turn about the new one.
 To have codemason merge it for you, pick **Auto-merge: on** in the session
 row's menu: once the request is ready (checks green on the latest commit, no
 conflicts, every review thread resolved, and the forge says it can merge) it

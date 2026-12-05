@@ -7,11 +7,12 @@
 mod support;
 
 use codemason_app_core::app::App;
+use codemason_app_core::autofix_panel::{AutofixPanelView, AutofixWatcherView, READ_ERROR_TEXT};
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::{
-    AUTOFIX_LABEL, AUTOMERGE_FACT, CARD_HEIGHT, CHECK_NOW, EMPTY_TEXT, NO_WAKEUPS, REMOVE,
-    WAKEUPS_LABEL,
+    AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, CHECKING_NOW, EMPTY_ACTION, EMPTY_TEXT, NO_WAKEUPS,
+    REMOVE, WAKEUPS_LABEL, card_max_height,
 };
 use codemason_storage::{DedupScope, SessionRequest, Storage};
 use craft_keymap::Platform;
@@ -60,6 +61,15 @@ fn painted_texts(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
         .collect()
 }
 
+/// Where the text `needle` was painted, in the last frame: its top edge, or
+/// `None` when it was not painted at all.
+fn painted_top(rig: &Rig, needle: &str) -> Option<f32> {
+    painted_texts(rig.harness.output())
+        .into_iter()
+        .find(|(text, _)| text == needle)
+        .map(|(_, rect)| rect.top())
+}
+
 /// A scratch checkout named `name`: an empty directory with a `.git`
 /// directory, so it is a project root of its own.
 fn checkout(name: &str) -> String {
@@ -80,7 +90,13 @@ fn bind_all(storage: &Storage, requests: &[(String, String, SessionRequest)]) {
 }
 
 /// A shell over `app`.
-fn rig_of(runtime: tokio::runtime::Runtime, app: App) -> Rig {
+///
+/// The App's Auto-fix panel is read before the window is built: the read runs
+/// on a worker thread (`App::refresh_autofix_panel`), so a fixture that bound
+/// its requests a moment ago would otherwise be drawn from a read that has not
+/// landed, and the pane's first frames would show the state before it.
+fn rig_of(runtime: tokio::runtime::Runtime, mut app: App) -> Rig {
+    support::read_autofix_panel(&mut app);
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
     let shell = Shell::new(app)
@@ -125,6 +141,29 @@ fn rig() -> Rig {
     app.set_autofix_panel_shown(true);
     let mut rig = rig_of(runtime, app);
     // The first frames build the dock's left column and front the Auto-fix tab.
+    rig.harness.run_steps(3);
+    rig
+}
+
+/// A window whose Auto-fix pane lists one request in a project called `name`.
+fn rig_with_project(name: &str) -> Rig {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let session = format!("s-{}", name.len());
+    bind_all(
+        &app.storage,
+        &[(
+            session.clone(),
+            checkout(name),
+            request(&session, "acme/app", 1),
+        )],
+    );
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
     rig.harness.run_steps(3);
     rig
 }
@@ -389,16 +428,73 @@ fn test_autofix_panel_card_layout_keeps_the_mode_off_a_long_title() {
     );
     // It is exactly the tallest card, the one with every line it can have: a
     // paused request with no title would be shorter, so this card pins the
-    // height `CARD_HEIGHT` claims. `SCROLL_UNIT` is half of it, so a card
-    // counted twice here would scroll a scan past the request it aimed at.
+    // height `card_max_height` claims. The pane's scroll unit is half of it, so
+    // a card counted twice here would scroll a scan past the request it aimed
+    // at. The height is measured from the window's type size rather than
+    // written down, so it is asked of the same context that drew the card.
+    let tallest = card_max_height(&rig.harness.ctx);
     assert!(
-        (card.height() - CARD_HEIGHT).abs() < 0.5,
-        "the card allocates CARD_HEIGHT ({CARD_HEIGHT}): {card:?}"
+        (card.height() - tallest).abs() < 0.5,
+        "the card allocates the tallest card's height ({tallest}): {card:?}"
     );
     let badge_is_painted = texts
         .iter()
         .any(|(text, rect)| text.starts_with("paused") && card.contains_rect(*rect));
     assert!(badge_is_painted, "the badge is inside the card");
+}
+
+#[test]
+fn test_autofix_panel_card_grows_with_the_text_size() {
+    // M6.2: the card's lines were four raw point constants, so a window whose
+    // text is set larger drew its text in rows sized for the scale as written
+    // and the rows either crowded the text or left it adrift. Every height is
+    // now measured from the fonts the card draws with, so the same geometry
+    // assertion holds at a larger text size, and the card is taller for it.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let alpha = checkout("larger-text");
+    bind_all(
+        &app.storage,
+        &[(
+            "s-paused-large".to_string(),
+            alpha,
+            request_titled("s-paused-large", "acme/app", 7, "Fix the thing"),
+        )],
+    );
+    app.storage
+        .set_autofix_paused("s-paused-large", true)
+        .expect("pause the request");
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    let brief = card_max_height(&rig.harness.ctx);
+
+    // A body text style far larger than the M3 body size the pane is written
+    // against: the reader's own text size, in effect.
+    rig.harness.ctx.all_styles_mut(|style| {
+        style.text_styles.insert(
+            egui::TextStyle::Body,
+            egui::FontId::proportional(2.0 * codemason_gui::metrics::text_size::BODY),
+        );
+    });
+    rig.harness.run_steps(3);
+    let larger = card_max_height(&rig.harness.ctx);
+    assert!(
+        larger > brief + 1.0,
+        "the card's height follows the text size: {brief} pt at the M3 scale, \
+         {larger} pt with the body text at twice it"
+    );
+    // The pane agrees with the measurement: it lays one paused request out as
+    // the taller card, so the layout and the drawn surface are still one rule.
+    let card = rig.harness.get_by_label_contains("PR #7").rect();
+    assert!(
+        (card.height() - larger).abs() < 0.5,
+        "the drawn card is the height the taller scale claims ({larger}): {card:?}"
+    );
 }
 
 #[test]
@@ -836,6 +932,365 @@ fn test_autofix_panel_card_menu_stays_with_its_request_when_cards_reorder() {
     );
 }
 
+/// Press `key` with `modifiers`, as egui-winit sends a press and release.
+fn press(rig: &mut Rig, key: egui::Key, modifiers: egui::Modifiers) {
+    for pressed in [true, false] {
+        rig.harness.event(egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers,
+        });
+    }
+    rig.harness.run();
+}
+
+#[test]
+fn test_autofix_panel_check_now_is_reachable_from_the_keyboard() {
+    // Finding E-01: the pane's only button was a click-only `small_button`, so
+    // nothing reached it without a pointer. It takes the focus now, and the pane
+    // records it, so the `Enter` that presses it presses nothing else: without
+    // that record the same press also sends the prompt's draft.
+    let mut rig = rig();
+    // A draft the App would run if the press reached it: forwarded, this `Enter`
+    // would execute `/help` and leave its help text in the transcript.
+    rig.harness.state_mut().app_mut().session.input = "/help".to_string();
+    rig.harness.run();
+
+    rig.harness.get_by_label(CHECK_NOW).focus();
+    rig.harness.run();
+    assert!(
+        rig.harness.get_by_label(CHECK_NOW).is_focused(),
+        "Tab reaches the pane's one action"
+    );
+    // It is a Tab ring, not a one-off placement: Tab walks off the button and
+    // Shift+Tab walks back to it.
+    press(&mut rig, egui::Key::Tab, egui::Modifiers::NONE);
+    assert!(
+        !rig.harness.get_by_label(CHECK_NOW).is_focused(),
+        "Tab walks past the button"
+    );
+    press(&mut rig, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert!(
+        rig.harness.get_by_label(CHECK_NOW).is_focused(),
+        "Shift+Tab walks back to it"
+    );
+
+    press(&mut rig, egui::Key::Enter, egui::Modifiers::NONE);
+    let app = rig.harness.state().app();
+    assert!(
+        app.autofix_wake.is_some(),
+        "Enter starts the scan the button offers"
+    );
+    assert!(
+        app.status
+            .starts_with("autofix: checking the watched requests now"),
+        "the status names the scan, got {:?}",
+        app.status
+    );
+    assert!(
+        app.session.messages.is_empty(),
+        "the Enter that pressed the button did not also run the prompt's draft"
+    );
+    assert_eq!(
+        app.session.input, "/help",
+        "and it left the draft where it was"
+    );
+}
+
+#[test]
+fn test_autofix_panel_check_now_says_when_a_scan_is_running() {
+    // A click while a poll runs is folded into the running tick or dropped, so
+    // a button that still reads **Check now** and still takes a press looks
+    // like it did nothing. It is disabled and says what it is doing instead.
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut rig = rig();
+    let polling = Arc::new(AtomicBool::new(true));
+    rig.harness.state_mut().app_mut().autofix_polling = Some(Arc::clone(&polling));
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .get_by_label(CHECKING_NOW)
+            .accesskit_node()
+            .is_disabled(),
+        "no second scan mid-tick"
+    );
+    assert!(
+        rig.harness.query_by_label(CHECK_NOW).is_none(),
+        "the label says what it is doing"
+    );
+
+    // The watcher parks again, and the pane offers the scan once more.
+    polling.store(false, Ordering::SeqCst);
+    rig.harness.run();
+    assert!(
+        !rig.harness
+            .get_by_label(CHECK_NOW)
+            .accesskit_node()
+            .is_disabled(),
+        "a parked watcher can be asked for a scan"
+    );
+    assert!(
+        rig.harness.query_by_label(CHECKING_NOW).is_none(),
+        "and the button is its own name again"
+    );
+}
+
+#[test]
+fn test_autofix_panel_check_now_names_the_real_cause_when_it_cannot_scan() {
+    // A press with no async runtime to run the watcher on used to report "no
+    // watcher is running", which names a watcher that may well be running and
+    // sends the reader to the wrong place. The mapping from what the scan did
+    // to what the bar says is asserted here rather than through a frame: every
+    // window this harness can drive supplies a runtime, so the refusing branch
+    // is unreachable from one.
+    let refused = codemason_gui::panels::autofix::check_now_status(false);
+    assert!(
+        refused.contains("no async runtime"),
+        "the line names the missing runtime, got {refused:?}"
+    );
+    assert!(
+        !refused.contains("no watcher"),
+        "it does not name a watcher that may be running: {refused:?}"
+    );
+    let asked = codemason_gui::panels::autofix::check_now_status(true);
+    assert!(
+        asked.starts_with("autofix: checking the watched requests now"),
+        "the other outcome still names the scan, got {asked:?}"
+    );
+}
+
+#[test]
+fn test_autofix_panel_card_menu_opens_from_the_keyboard() {
+    // Finding E-02: `Remove` existed only behind a right-click, so the pane's
+    // only mutating action was mouse-only. `Shift+F10` on the focused card opens
+    // the same menu the right-click opens, its item takes the focus, `Enter`
+    // chooses it (which asks first) and `Esc` cancels the question.
+    let mut rig = rig();
+    rig.harness.get_by_label_contains("PR #1 - Fix 1").focus();
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .get_by_label_contains("PR #1 - Fix 1")
+            .is_focused(),
+        "precondition: the card the menu belongs to holds the keyboard"
+    );
+
+    press(&mut rig, egui::Key::F10, egui::Modifiers::SHIFT);
+    let item = rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
+    assert_eq!(
+        rig.harness.query_all_by_role(Role::MenuItem).count(),
+        1,
+        "the card's menu holds one item, from the keyboard as from the pointer"
+    );
+    assert!(
+        item.is_focused(),
+        "the menu the keyboard opened gives its one item the focus"
+    );
+
+    press(&mut rig, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(
+        rig.harness.state().app().row_action_confirm.is_some(),
+        "Enter chooses Remove, which asks before it acts"
+    );
+    assert!(
+        rig.harness
+            .state()
+            .app()
+            .storage
+            .session_request("s-a1")
+            .expect("read the binding")
+            .is_some(),
+        "choosing Remove has decided nothing yet"
+    );
+
+    press(&mut rig, egui::Key::Escape, egui::Modifiers::NONE);
+    let app = rig.harness.state().app();
+    assert!(app.row_action_confirm.is_none(), "Esc cancels the question");
+    assert!(
+        app.storage
+            .session_request("s-a1")
+            .expect("read the binding")
+            .is_some(),
+        "a cancelled question leaves the request watched"
+    );
+}
+
+#[test]
+fn test_autofix_panel_card_opens_from_the_keyboard() {
+    // Finding E-03: the card is focusable and announced as a link, but its only
+    // activation path was the pointer. `Enter` on the focused card now opens the
+    // request, and the pane records the card so that the same `Enter` does not
+    // also send the prompt's draft.
+    let mut rig = rig();
+    // A draft the App would run if the press reached it: forwarded, this `Enter`
+    // would execute `/help` and leave its help text in the transcript.
+    rig.harness.state_mut().app_mut().session.input = "/help".to_string();
+    rig.harness.get_by_label_contains("PR #1 - Fix 1").focus();
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .get_by_label_contains("PR #1 - Fix 1")
+            .is_focused(),
+        "Tab reaches a request card"
+    );
+
+    press(&mut rig, egui::Key::Enter, egui::Modifiers::NONE);
+    let app = rig.harness.state().app();
+    let log = app.sidebar.launch_log.clone().expect("the launch log");
+    assert_eq!(log.len(), 1, "Enter on the focused card opens one page");
+    assert_eq!(log[0].args, ["https://github.com/acme/app/pull/1"]);
+    assert!(
+        app.session.messages.is_empty(),
+        "the Enter that opened the request did not also run the prompt's draft"
+    );
+    assert_eq!(
+        app.session.input, "/help",
+        "and it left the draft where it was"
+    );
+}
+
+#[test]
+fn test_autofix_panel_header_value_gives_the_whole_number_on_hover() {
+    // Finding E-07: a header value is cut at the pane's edge with nothing to say
+    // what it cut, so a narrow pane loses the counts unrecoverably.
+    let mut rig = rig();
+    let counts = rig.harness.state().app().autofix_panel.counts();
+    assert_eq!(
+        rig.harness.query_all_by_label(&counts).count(),
+        1,
+        "the strip states the counts once"
+    );
+    let value = rig.harness.get_by_label(&counts).rect();
+    rig.harness.hover_at(value.center());
+    rig.harness.run();
+    assert_eq!(
+        rig.harness.query_all_by_label(&counts).count(),
+        2,
+        "hovering the value repeats it whole"
+    );
+}
+
+#[test]
+fn test_autofix_panel_cadence_omits_an_unknown_attempt_cap() {
+    // E-07: `cadence` printed `pauses after 0` when the cap was not known,
+    // which is a setting the watcher never had.
+    use codemason_app_core::autofix_panel::AutofixWatcherView;
+    let running = |max_attempts| AutofixWatcherView {
+        running: true,
+        poll_secs: Some(60),
+        max_attempts,
+        ..Default::default()
+    };
+    assert_eq!(
+        codemason_gui::panels::autofix::cadence(&running(Some(3))),
+        "every 60s, pauses after 3"
+    );
+    assert_eq!(
+        codemason_gui::panels::autofix::cadence(&running(None)),
+        "every 60s",
+        "an unknown cap is not a cap of zero"
+    );
+    assert_eq!(
+        codemason_gui::panels::autofix::cadence(&AutofixWatcherView::default()),
+        "",
+        "a watcher that never ran has no cadence"
+    );
+}
+
+#[test]
+fn test_autofix_panel_header_reserves_room_for_its_value() {
+    // E-07: the caption was never elided, so at a narrow width it kept its
+    // room and the value - the fact the strip exists to state - truncated to
+    // nothing. The caption now gives way to a minimum for the value.
+    use codemason_gui::material::strip::{VALUE_MIN_WIDTH, caption_room};
+    let wide = caption_room(300.0, 8.0);
+    assert!(
+        (300.0 - wide - 8.0 - VALUE_MIN_WIDTH).abs() < 0.001,
+        "a roomy strip leaves the value its minimum, got {wide} for the caption"
+    );
+    let narrow = caption_room(80.0, 8.0);
+    assert!(
+        80.0 - narrow - 8.0 >= 40.0,
+        "a pane too narrow for both splits what it has, got {narrow} for the caption"
+    );
+    assert_eq!(
+        caption_room(10.0, 8.0),
+        0.0,
+        "a caption never takes a negative room"
+    );
+}
+
+/// The height of the section heading whose text starts with `prefix`.
+fn heading_height(rig: &Rig, prefix: &str) -> f32 {
+    painted_texts(rig.harness.output())
+        .into_iter()
+        .find(|(text, _)| text.starts_with(prefix))
+        .map(|(_, rect)| rect.height())
+        .unwrap_or_else(|| panic!("no painted text starts with {prefix}"))
+}
+
+#[test]
+fn test_autofix_panel_section_heading_stays_on_one_line() {
+    // E-07: a long project name wrapped the section heading over two or more
+    // lines and broke the rhythm between sections. It is cut with an ellipsis
+    // instead, and the hover gives it back whole.
+    const LONG: &str = "a-project-whose-name-is-far-too-long-for-this-narrow-pane";
+    let short = rig_with_project("shorty");
+    let mut long = rig_with_project(LONG);
+    let one_line = heading_height(&short, "shorty");
+    let cut = heading_height(&long, "a-project-");
+    assert!(
+        (cut - one_line).abs() < 1.0,
+        "the heading is one line: {cut} pt against {one_line} pt"
+    );
+
+    // Nothing is lost by the cut: the heading's name is the whole of it, and
+    // the hover repeats it.
+    let heading = long.harness.get_by_label_contains(LONG).rect();
+    assert_eq!(
+        long.harness.get_all_by_label_contains(LONG).count(),
+        1,
+        "the heading states its name once"
+    );
+    long.harness.hover_at(heading.center());
+    long.harness.run();
+    assert_eq!(
+        long.harness.get_all_by_label_contains(LONG).count(),
+        2,
+        "hovering the cut heading repeats it whole"
+    );
+}
+
+/// A window whose Auto-fix pane lists `count` requests of one project, so the
+/// body is taller than the pane and scrolls.
+fn rig_with_requests(count: u64) -> Rig {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let alpha = checkout(&format!("many-{count}"));
+    let requests = (1..=count)
+        .map(|number| {
+            let session = format!("s-many-{number}");
+            (
+                session.clone(),
+                alpha.clone(),
+                request(&session, "acme/app", number),
+            )
+        })
+        .collect::<Vec<_>>();
+    bind_all(&app.storage, &requests);
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    rig
+}
+
 /// A window whose Auto-fix pane lists one request `wakeup`ed once: the
 /// watcher's own record, with the summary it stores.
 fn rig_with_a_wakeup() -> Rig {
@@ -863,6 +1318,289 @@ fn rig_with_a_wakeup() -> Rig {
     let mut rig = rig_of(runtime, app);
     rig.harness.run_steps(3);
     rig
+}
+
+/// Scroll the Auto-fix pane's list `pages` pages, the wheel sitting over the
+/// middle of the pane.
+fn scroll_pages(rig: &mut Rig, pages: f32) {
+    let list = rig
+        .harness
+        .get_by_role_and_label(Role::List, AUTOFIX_LABEL)
+        .rect();
+    rig.harness.hover_at(list.center());
+    rig.harness.run_steps(3);
+    rig.harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Page,
+        delta: egui::vec2(0.0, -pages),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    // The scroll area animates towards its new offset (and its scroll bar keeps
+    // asking for frames while it does), so run the frames it asks for rather
+    // than waiting for a still one.
+    rig.harness.run_steps(30);
+}
+
+#[test]
+fn test_autofix_panel_header_stays_at_the_top_while_the_list_scrolls() {
+    // E-08: the header (the watcher's state and the pane's only button) used to
+    // be drawn inside the scroll area, so it scrolled out of sight exactly when
+    // the reader was looking at a long list. It is pinned above the list now.
+    let mut rig = rig_with_requests(30);
+    let watcher = rig.harness.get_by_label("Watcher").rect();
+    let check = rig.harness.get_by_label(CHECK_NOW).rect();
+    assert!(
+        rig.harness.state().app().autofix_panel.rows.len() > 10,
+        "the list is taller than the pane, so it scrolls"
+    );
+    let before = painted_top(&rig, "PR #1").expect("the first card's label is painted");
+    scroll_pages(&mut rig, 100.0);
+    // The list itself moved: the first card is no longer painted where it was.
+    // The painted position is the measure rather than the accessibility tree,
+    // because a scrolled-out card is dropped from the tree by the virtualised
+    // body and by the un-virtualised one alike, which would pass this half of
+    // the test without the list having moved at all.
+    let after = painted_top(&rig, "PR #1");
+    assert!(
+        after.is_none_or(|top| top < before - 1.0),
+        "the list did not scroll: the first card is still at {after:?}, was at {before}"
+    );
+    rig.harness.get_by_label("Last poll");
+    // ...and the header, with the pane's only button under it, has not moved.
+    assert_eq!(
+        rig.harness.get_by_label("Watcher").rect(),
+        watcher,
+        "the watcher strip stays where it was"
+    );
+    assert_eq!(
+        rig.harness.get_by_label(CHECK_NOW).rect(),
+        check,
+        "Check now stays where it was"
+    );
+    assert!(
+        check.top() > watcher.top(),
+        "the button is still under the state it belongs to"
+    );
+}
+
+#[test]
+fn test_autofix_panel_lays_out_only_the_cards_on_screen() {
+    // E-08: the body drew every card each frame. Two hundred requests laid out
+    // two hundred cards to show the ten that fit; only the entries the viewport
+    // shows are drawn now.
+    let mut rig = rig_with_requests(200);
+    let rows = rig.harness.state().app().autofix_panel.rows.len();
+    assert_eq!(rows, 200, "the pane holds every watched request");
+    let laid = rig.harness.query_all_by_label_contains("PR #").count();
+    assert!(laid >= 1, "the pane draws the cards it can show");
+    assert!(
+        laid <= 40,
+        "{laid} of 200 cards were laid out: the pane draws the whole list"
+    );
+    // The far end of the list is not drawn until it is scrolled to, which is
+    // the other half of the claim: the pane is not merely drawing its first
+    // few cards.
+    let last = rig
+        .harness
+        .state()
+        .app()
+        .autofix_panel
+        .rows
+        .last()
+        .expect("two hundred rows")
+        .headline();
+    assert!(
+        rig.harness.query_by_label_contains(&last).is_none(),
+        "{last} is at the far end of the list, off screen"
+    );
+    scroll_pages(&mut rig, 100_000.0);
+    rig.harness.get_by_label_contains(&last);
+    let after = rig.harness.query_all_by_label_contains("PR #").count();
+    assert!(
+        after <= 40,
+        "{after} cards were laid out after scrolling to the last one"
+    );
+}
+
+#[test]
+fn test_autofix_panel_scroll_keys_continue_from_the_wheel() {
+    // E-10: the wheel and `App::autofix_scroll_offset` were two independent
+    // positions, reconciled only when app-core moved one. After a wheel scroll
+    // the first Ctrl+PageDown jumped back to where the keyboard thought it was,
+    // and at the bottom the key walked an estimate for several presses while
+    // nothing moved.
+    let mut rig = rig_with_requests(30);
+    let room = rig
+        .harness
+        .state()
+        .app()
+        .autofix_scroll_max
+        .expect("the pane measured itself as it drew");
+    assert!(room > 0, "the list is taller than the pane: {room}");
+
+    // The wheel moves the list, and the pane reports where it left it.
+    let before = painted_top(&rig, "PR #1").expect("the first card is painted");
+    scroll_pages(&mut rig, 2.0);
+    let wheeled = rig.harness.state().app().autofix_scroll_offset;
+    assert!(
+        wheeled > 0,
+        "the wheel's position is the pane's offset, not app-core's last one"
+    );
+    let after = painted_top(&rig, "PR #1");
+    assert!(
+        after.is_none_or(|top| top < before - 1.0),
+        "the wheel moved the list: {after:?} vs {before}"
+    );
+
+    // A page down carries on from there rather than from where the keyboard last
+    // was: one step, measured from the wheel's position.
+    press(&mut rig, egui::Key::PageDown, egui::Modifiers::CTRL);
+    let stepped = rig.harness.state().app().autofix_scroll_offset;
+    assert!(
+        stepped > wheeled,
+        "Ctrl+PageDown continues from the wheel: {stepped} after {wheeled}"
+    );
+    let top = painted_top(&rig, "PR #1");
+    assert!(
+        top.is_none_or(|top| top < after.unwrap_or(f32::MAX) - 1.0),
+        "and the list moved on from where the wheel left it: {top:?}"
+    );
+
+    // Walking to the bottom stops on the press that reaches it.
+    for _ in 0..20 {
+        press(&mut rig, egui::Key::PageDown, egui::Modifiers::CTRL);
+    }
+    let bottom = rig.harness.state().app().autofix_scroll_offset;
+    let room = rig
+        .harness
+        .state()
+        .app()
+        .autofix_scroll_max
+        .expect("measured");
+    let last = rig
+        .harness
+        .state()
+        .app()
+        .autofix_panel
+        .rows
+        .last()
+        .expect("rows")
+        .label
+        .clone();
+    assert!(room > 0, "the list still scrolls: {room}");
+    assert_eq!(bottom, room, "the key stops at the pane's own bottom");
+    // The last card is on screen there: the list reached its end, not a
+    // fraction of it.
+    rig.harness.get_by_label_contains(&last);
+}
+
+#[test]
+fn test_autofix_panel_states_a_read_it_could_not_make() {
+    // E-09: a bindings read that failed was a `debug!` line, so the pane went on
+    // drawing the read before it - or, with no rows to draw, the empty state,
+    // which claims nothing is watched. It states what it could not read instead.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    rig.harness.get_by_label_contains(EMPTY_TEXT);
+
+    // The next read fails. The housekeeping pass would re-read and succeed, so
+    // the read is pinned as just done: the pane is drawing an unreadable view,
+    // which is what this test is about.
+    let app = rig.harness.state_mut().app_mut();
+    app.autofix_panel = AutofixPanelView::unreadable(
+        AutofixWatcherView::default(),
+        "database is locked".to_string(),
+    );
+    app.autofix_panel_read_at = Some(std::time::Instant::now());
+    rig.harness.run_steps(2);
+
+    rig.harness.get_by_label_contains(READ_ERROR_TEXT);
+    rig.harness.get_by_label_contains("database is locked");
+    assert!(
+        rig.harness.query_by_label_contains(EMPTY_TEXT).is_none(),
+        "an unreadable pane is not an empty one"
+    );
+}
+
+#[test]
+fn test_autofix_panel_empty_state_offers_its_one_action() {
+    // E-08: the empty pane was two instruction labels with nothing to press.
+    // It offers the command its own hint names, as a Material chip that puts it
+    // in the prompt, leaving the sending to the reader.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    rig.harness.get_by_label_contains(EMPTY_TEXT);
+    let action = rig.harness.get_by_label(EMPTY_ACTION);
+    assert_eq!(
+        action.accesskit_node().role(),
+        Role::Button,
+        "the empty state's action is a control, not a line of text"
+    );
+    assert!(
+        action.rect().top() > rig.harness.get_by_label_contains(EMPTY_TEXT).rect().top(),
+        "the action sits under the lines that explain it"
+    );
+    action.click();
+    rig.harness.run();
+    let app = rig.harness.state().app();
+    assert_eq!(
+        app.session.input, EMPTY_ACTION,
+        "the action puts its command in the prompt"
+    );
+    assert!(
+        app.session.messages.is_empty(),
+        "the action stages the command rather than running it"
+    );
+}
+
+#[test]
+fn test_autofix_panel_row_swatch_speaks_in_the_m3_state_roles() {
+    // M6.1: the row's state swatch used the legacy semantic colours, so a
+    // theme's Material roles never reached it. It now names the same three
+    // roles the sessions sidebar paints the same Auto-fix states in: the
+    // primary role while the watcher polls, the tertiary role while Auto-fix
+    // waits on the reader, and `on_surface_variant` once nothing is watching.
+    use codemason_app_core::theme_tokens::ThemeCatalog;
+    use codemason_gui::palette::{Palette, rgb};
+    use codemason_gui::panels::autofix::row_colour;
+
+    let catalog = ThemeCatalog::builtin();
+    for name in catalog.names() {
+        let palette = Palette::from_tokens(&catalog.get(name).expect("listed theme"));
+        assert_eq!(
+            row_colour(true, false, false, &palette),
+            rgb(palette.m3.primary),
+            "{name}: a watched request is drawn in the primary role"
+        );
+        assert_eq!(
+            row_colour(true, true, false, &palette),
+            rgb(palette.m3.tertiary),
+            "{name}: a paused request is drawn in the tertiary role"
+        );
+        assert_eq!(
+            row_colour(false, false, false, &palette),
+            rgb(palette.m3.on_surface_variant),
+            "{name}: an unwatched request is drawn in the muted role"
+        );
+        assert_eq!(
+            row_colour(true, false, true, &palette),
+            rgb(palette.m3.on_surface_variant),
+            "{name}: a request whose session is archived is drawn muted"
+        );
+    }
 }
 
 #[test]

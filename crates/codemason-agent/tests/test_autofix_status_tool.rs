@@ -152,6 +152,21 @@ async fn test_autofix_status_tool_reports_watcher_heartbeat() {
     assert_eq!(beat.poll_secs, 60);
     assert!(beat.is_live(chrono::Utc::now()));
 
+    // The next tick is due one period after the last one started, and that
+    // tick may then run for a whole budget before it stores a new heartbeat -
+    // so a watcher polling through a slow forge still reads as running. The
+    // budget at the default 60 s period is 3 x 60 = 180 s.
+    let grace = 60 + 180;
+    let at = |secs: i64| chrono::Utc::now() + chrono::Duration::seconds(secs);
+    assert!(
+        beat.is_live(at(grace)),
+        "still live until the due tick's whole budget is spent"
+    );
+    assert!(
+        !beat.is_live(at(grace + 5)),
+        "past the budget it is stopped"
+    );
+
     let (text, meta) = run(&storage, json!({})).await;
     assert_eq!(meta["watcher"]["state"], "running");
     assert_eq!(meta["watcher"]["pid"], std::process::id());
@@ -226,4 +241,73 @@ fn test_autofix_status_tool_renders_an_unreadable_attempt_as_unknown() {
         text.contains("1/?/0 at abcdef0123"),
         "the unreadable count is `?`, not `0`: {text}"
     );
+}
+
+#[test]
+fn test_autofix_status_tool_reads_off_the_runtime_thread() {
+    // D-01: `execute` ran the bindings query, the heartbeat and one query per
+    // attempt kind per request inside its own `async fn`, so a contended write
+    // (the storage busy timeout is 30 s) parked the runtime worker running it -
+    // and on a current-thread runtime, which is what a headless single-core
+    // front end gets, it parked everything.
+    //
+    // The runtime here is current-thread, so the thread that drives it is this
+    // one: a query that runs on it is a query that blocks the runtime.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    bind(&storage, "watched", "github", 7, "open");
+    storage.set_session_autofix("watched", true).expect("on");
+
+    let reads: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = Arc::default();
+    let recorder = Arc::clone(&reads);
+    let _hook = ReadHook::install(
+        &storage,
+        Arc::new(move || {
+            recorder
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(std::thread::current().id());
+        }),
+    );
+
+    runtime.block_on(async {
+        let (text, meta) = run(&storage, json!({})).await;
+        assert_eq!(meta["watched_count"], 1, "the report is the real one");
+        assert!(text.contains("PR #7"), "{text}");
+    });
+
+    let threads = reads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(threads.len(), 1, "one execute, one read of the bindings");
+    assert_ne!(
+        threads[0],
+        std::thread::current().id(),
+        "the bindings were read on the thread driving the runtime"
+    );
+}
+
+/// The storage read hook, uninstalled when it goes out of scope.
+///
+/// The hook belongs to the `Storage` it was installed on, so a database in
+/// another test that runs alongside this one neither records these reads nor
+/// clears the hook out from under it.
+struct ReadHook(Arc<Storage>);
+
+impl ReadHook {
+    /// Record the id of every thread that reads `storage`'s Auto-fix bindings.
+    fn install(storage: &Arc<Storage>, hook: Arc<dyn Fn() + Send + Sync>) -> Self {
+        storage.set_autofix_bindings_read_hook(Some(hook));
+        Self(Arc::clone(storage))
+    }
+}
+
+impl Drop for ReadHook {
+    fn drop(&mut self) {
+        self.0.set_autofix_bindings_read_hook(None);
+    }
 }

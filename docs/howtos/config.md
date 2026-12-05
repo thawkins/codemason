@@ -1996,6 +1996,15 @@ so an untouched `codemason.json` round-trips byte-identically.
 | ----- | ---- | ------- | ----------- |
 | `retention.enabled` | `bool` | `false` | Run age-based message expiry at startup and permit `/db prune` / `codemason db prune`. |
 | `retention.message_days` | `u32` | `14` | Days a message is kept. Must be `>= 1`; a zero-day window is rejected because it would empty the store on every start. |
+| `retention.autofix_days` | `u32` | `30` | Days an Auto-fix event row is kept. The commit a binding is currently on is never expired, whatever its age. |
+| `retention.autofix_commits` | `u32` | `50` | Newest commits per session whose Auto-fix rows are kept whatever their age, so a quiet binding does not lose its short history. |
+
+**Auto-fix bookkeeping is pruned whatever `enabled` says.** Auto-fix records one
+row per item it acted on per commit (`autofix_events`) plus a row per request it
+has ever bound (`session_request_history`); neither is a transcript, so both are
+expired on the same startup pass. Requests a binding still references, and the
+commit a binding is on now, are never removed - dropping those would make the
+watcher re-wake the session about work it already has.
 
 **Sessions are kept.** The prune deletes from `messages_fts`,
 `message_fts_keys` and `messages` in one transaction and never touches

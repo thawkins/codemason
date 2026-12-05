@@ -1,0 +1,89 @@
+//! The panel controls that act from the keyboard, recorded so the window-wide
+//! key handling leaves their keys alone.
+//!
+//! A control drawn with [`egui::Sense::click`] is Tab-reachable, and egui
+//! presses it on `Enter` and `Space` while it has the focus. Those two are
+//! window-wide bindings as well: `Enter` sends the prompt's draft and `Space`
+//! types a space into it. Without a record of which control holds the keyboard,
+//! a reader pressing `Enter` on a request card would open the request *and*
+//! send a draft.
+//!
+//! A panel therefore calls [`register`] for each control it draws that acts from
+//! the keyboard, and the prompt's input handling asks [`holds_keyboard`] before
+//! this frame's keys are routed. While one of them holds the focus the frame is
+//! routed as a widget focus, which keeps `Tab`, `Shift+Tab`, `Enter` and `Space`
+//! in egui's own input for the control the reader can see focused.
+//!
+//! [`crate::panels::plan_widget`] and [`crate::panels::question_widget`] keep the
+//! equivalent record for the controls they own, because they also have to name
+//! the plan or question a press belongs to. This module is the shared record for
+//! the rest of the panels.
+
+use egui::{Id, IdSet};
+
+/// The temporary-memory id of the record.
+///
+/// # Returns
+///
+/// The id [`holds_keyboard`] reads and [`register`] writes.
+fn record_id() -> Id {
+    Id::unique("codemason_panel_keyboard_controls")
+}
+
+/// The controls the panels had on the frame that last drew them.
+///
+/// Recorded per frame and read by [`holds_keyboard`] before the next frame's
+/// keys are routed, so a press belongs to the control the reader saw focused
+/// rather than to whatever egui has already moved on to.
+#[derive(Debug, Clone, Default)]
+struct Controls {
+    /// The egui frame the record was written in, so a new frame starts a new
+    /// record and a control that stopped being drawn leaves no stop behind.
+    frame: u64,
+    /// The egui ids of every control the draws registered.
+    ids: IdSet,
+}
+
+/// Record that `id` is a panel control that acts from the keyboard.
+///
+/// Call it on every frame the control is drawn, because the record is per
+/// frame: a control that scrolled out of view, or whose pane closed, must stop
+/// owning the keyboard.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose temporary memory holds the record.
+/// * `id` - the egui id of the control, as drawn.
+pub fn register(ctx: &egui::Context, id: Id) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| {
+        let mut record = d
+            .get_temp::<Controls>(record_id())
+            .filter(|record| record.frame == frame)
+            .unwrap_or(Controls {
+                frame,
+                ..Controls::default()
+            });
+        record.ids.insert(id);
+        d.insert_temp(record_id(), record);
+    });
+}
+
+/// Whether a control recorded by [`register`] holds the keyboard focus.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose temporary memory holds the record the
+///   last draws wrote.
+///
+/// # Returns
+///
+/// `true` while one of the panels' own controls had the focus.
+#[must_use]
+pub fn holds_keyboard(ctx: &egui::Context) -> bool {
+    let Some(focused) = ctx.memory(|m| m.focused()) else {
+        return false;
+    };
+    ctx.data(|d| d.get_temp::<Controls>(record_id()))
+        .is_some_and(|record| record.ids.contains(&focused))
+}

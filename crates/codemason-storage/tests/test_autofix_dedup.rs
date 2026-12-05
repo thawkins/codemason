@@ -736,6 +736,154 @@ fn test_autofix_dedup_releasing_the_merge_claim_keeps_the_ready_notice() {
 }
 
 #[test]
+fn test_autofix_dedup_a_stale_merge_claim_can_be_reclaimed() {
+    // A process killed between claiming the merge and withdrawing it leaves the
+    // claim standing, and with no recovery path the head commit could never be
+    // merged again: every poll finds the claim and says nothing. The sweep
+    // withdraws it once it is older than the poll interval.
+    let storage = bound("gitlab.example");
+    let claim = |s: &Storage| {
+        s.claim_autofix_merge(
+            &request("gitlab.example"),
+            SHA_A,
+            "ready",
+            "merge",
+            "MR !7 auto-merge started",
+        )
+        .expect("claim")
+    };
+    assert!(claim(&storage).is_some(), "the first attempt is claimed");
+    assert!(
+        claim(&storage).is_none(),
+        "and only claimed once while it stands"
+    );
+
+    // Young claims are not stale, so the sweep leaves them alone.
+    assert!(
+        !storage
+            .reclaim_stale_autofix_claim(
+                &request("gitlab.example"),
+                SHA_A,
+                "ready",
+                "merge",
+                chrono::Duration::minutes(5),
+            )
+            .expect("sweep"),
+        "a fresh claim is not a crash survivor"
+    );
+    assert!(claim(&storage).is_none(), "the fresh claim still stands");
+
+    // Once the claim is older than the interval it is withdrawn, and the commit
+    // can be attempted again.
+    assert!(
+        storage
+            .reclaim_stale_autofix_claim(
+                &request("gitlab.example"),
+                SHA_A,
+                "ready",
+                "merge",
+                chrono::Duration::zero(),
+            )
+            .expect("sweep"),
+        "an old claim is withdrawn"
+    );
+    assert!(
+        claim(&storage).is_some(),
+        "a crashed attempt does not retire the commit"
+    );
+}
+
+#[test]
+fn test_autofix_dedup_a_stale_claim_at_an_old_commit_is_left_alone() {
+    // The sweep only recovers the *head* commit's claim. Claims at older
+    // commits are history: withdrawing one would let a poll merge a commit the
+    // request has moved on from.
+    let storage = bound("gitlab.example");
+    storage
+        .claim_autofix_merge(
+            &request("gitlab.example"),
+            SHA_A,
+            "ready",
+            "merge",
+            "MR !7 auto-merge started",
+        )
+        .expect("claim")
+        .expect("the claim");
+    assert!(
+        !storage
+            .reclaim_stale_autofix_claim(
+                &request("gitlab.example"),
+                SHA_B,
+                "ready",
+                "merge",
+                chrono::Duration::zero(),
+            )
+            .expect("sweep"),
+        "another commit's claim is not this commit's to withdraw"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Pruning the Auto-fix bookkeeping.
+// ---------------------------------------------------------------------------
+
+/// Records one CI wake-up at `sha` for `storage`'s binding.
+fn wake(storage: &Storage, host: &str, sha: &str, item: &str) {
+    storage
+        .new_autofix_items("s", sha, "ci", &note(item), DedupScope::HeadCommit)
+        .expect("preliminary read");
+    storage
+        .record_autofix_wakeup(
+            &request(host),
+            sha,
+            "ci",
+            &note(item),
+            "woke",
+            DedupScope::HeadCommit,
+        )
+        .expect("record");
+}
+
+#[test]
+fn test_autofix_prune_keeps_the_current_binding_and_drops_older_commits() {
+    // A binding accumulates one row per item per commit for ever, so the prune
+    // has to bound it - without ever dropping the rows of the commit the
+    // binding is on now, because those are what stop the poll re-waking the
+    // session about work it already has.
+    let storage = bound("gitlab.example.com");
+    wake(&storage, "gitlab.example.com", SHA_A, "job:1");
+    wake(&storage, "gitlab.example.com", SHA_B, "job:2");
+    // The binding moved on to SHA_B, which is what protects it.
+    storage
+        .record_autofix_poll(&request("gitlab.example.com"), "open", "Fix", SHA_B)
+        .expect("poll");
+
+    // A zero window expires every row on age alone, so only the protections can
+    // keep anything: the commit window of 1 and the current binding's commit.
+    let (events, _) = storage
+        .prune_autofix_history(chrono::Duration::zero(), 1)
+        .expect("prune");
+    assert_eq!(events, 1, "the older commit's rows are expired");
+
+    // The current commit's row survives, so the item is still deduped.
+    assert!(
+        storage
+            .new_autofix_items("s", SHA_B, "ci", &note("job:2"), DedupScope::HeadCommit)
+            .expect("preliminary read")
+            .is_empty(),
+        "the commit the binding is on keeps its rows whatever the window"
+    );
+    // And the expired commit's row is gone, so nothing claims it is settled.
+    assert!(
+        !storage
+            .new_autofix_items("s", SHA_A, "ci", &note("job:1"), DedupScope::HeadCommit)
+            .expect("preliminary read")
+            .is_empty(),
+        "an expired row no longer claims its item was acted on"
+    );
+}
+
+#[test]
 fn test_autofix_wakeups_list_each_wakeup_with_its_reason() {
     // The Auto-fix panel lists a request's wake-ups under its card, so each
     // recorded wake-up carries the summary it was recorded with, and the items
@@ -838,6 +986,42 @@ fn test_autofix_wakeups_are_dropped_with_the_binding_they_describe() {
             .expect("read")
             .is_empty(),
         "the new binding starts with no wake-ups of its own"
+    );
+}
+
+#[test]
+fn test_autofix_prune_keeps_the_newest_commits_by_age_window() {
+    // The commit window is what keeps a quiet binding's recent history: with a
+    // generous age window nothing is old enough to be a candidate at all.
+    let storage = bound("gitlab.example.com");
+    for sha in [SHA_A, SHA_B] {
+        wake(&storage, "gitlab.example.com", sha, "job:1");
+    }
+    let (events, _) = storage
+        .prune_autofix_history(chrono::Duration::days(30), 1)
+        .expect("prune");
+    assert_eq!(events, 0, "nothing is older than the window");
+}
+
+#[test]
+fn test_autofix_prune_does_not_remove_a_live_binding_or_its_history() {
+    let storage = bound("gitlab.example.com");
+    wake(&storage, "gitlab.example.com", SHA_A, "job:1");
+    let before = storage.session_request_history("s").expect("history").len();
+    assert_eq!(before, 1, "binding the request recorded it in the history");
+
+    let (_, history) = storage
+        .prune_autofix_history(chrono::Duration::zero(), 0)
+        .expect("prune");
+    assert_eq!(history, 0, "a request a binding still references is kept");
+    assert!(
+        storage.session_autofix("s").expect("read").is_some(),
+        "and the binding itself is untouched"
+    );
+    assert_eq!(
+        storage.session_request_history("s").expect("history").len(),
+        before,
+        "the history row a live binding owns is not pruned"
     );
 }
 

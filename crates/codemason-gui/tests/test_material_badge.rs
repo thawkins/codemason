@@ -12,11 +12,12 @@ use codemason_gui::palette::Palette;
 use codemason_gui::theme::{AA_CONTRAST, contrast_ratio};
 use egui_kittest::kittest::Queryable;
 
-const TONES: [BadgeTone; 6] = [
+const TONES: [BadgeTone; 7] = [
     BadgeTone::Success,
     BadgeTone::Primary,
     BadgeTone::Secondary,
     BadgeTone::Tertiary,
+    BadgeTone::TertiarySolid,
     BadgeTone::Error,
     BadgeTone::Neutral,
 ];

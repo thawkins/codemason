@@ -248,9 +248,14 @@ per-project state lives in `.codemason/`. Start with
    when it has never been woken); a click opens the request in the browser, and
    a right-click anywhere on the card offers **Remove**, which stops Auto-fix
    watching it behind a confirmation (the same unbinding `/autofix unbind` does;
-   the request itself is left open) - plus the watcher's own
+   the request itself is left open), and the pane answers the keyboard the same
+   way - `Tab` reaches the card, `Enter` or `Space` opens the request,
+   `Shift+F10` opens **Remove** with its item focused, and a headline or header
+   value the pane had to cut gives its whole text back on hover - plus the
+   watcher's own
   state, any poll problems, and under the last-poll strip a **Check now**
-  button that scans every request the watcher would poll at once instead of
+  button that takes focus and runs on `Enter` or `Space`, scanning every
+  request the watcher would poll at once instead of
   waiting for its next scheduled poll), agents and teams. Each left-column tab
   title carries what its pane holds, in parentheses: `Context (42%)` (the share
   of the context window the last request used), `Auto-fix (2)` (the requests
@@ -424,15 +429,29 @@ per-project state lives in `.codemason/`. Start with
   also reported for a merge request whose pipeline is optional. That verdict
   is fail-closed - an unknown reviewer identity or an unreadable review-thread
   list is never reported as ready - and a plain conversation comment does not
-  hold it back. A request the agent creates is watched from the
+  hold it back. A wake-up belongs to the request it was computed for: if the
+  session is rebound (a background bind, `/autofix bind`, an unbind) before it
+  is handled, it is dropped rather than delivered, so a CI failure or a comment
+  about `#12` never lands in a session that now watches `#14`. `/autofix
+  status` also says when a binding belongs to an archived session (`Session
+  archived: nothing is watched...`), which the watcher skips, and binding a
+  request that is already merged or closed says so instead of claiming a watch.
+  A request the agent creates is watched from the
   start (`vcs.autofix.default_on: false` binds it unwatched). With
   **Auto-merge** on (session menu, `e`), that same ready verdict merges the
   request at the checked commit with the repository's default method and
   deletes its branch (never a fork's); the Auto-fix panel card shows
-  `auto-merge on`. Wake-up prompts quote reviewer and CI text verbatim, so an
-  `@path` or `@url` in a comment is never expanded into the prompt, and a
-  wake-up arrives in the transcript as one collapsed row - the prompt's first
-  line with a chevron at its end - that opens to the rest of the prompt. Project
+  `auto-merge on`. A wake-up prompt opens with Auto-fix's own instruction:
+  anyone who can open a pull request chooses its title, so the title and the
+  branch are quoted below the guard rail and never above it, and the headline
+  carries only the trigger and the request number. Wake-up prompts quote
+  reviewer and CI text verbatim, so an `@path` or `@url` in a comment is never
+  expanded into the prompt, and they are bounded - each item cut at 2 KiB with
+  a `... (cut)` marker, at most 20 items quoted, 16 KiB in all - with the
+  items that did not fit counted in one `- N more not quoted` line, so a
+  truncated quote cannot read as the whole story. A wake-up arrives in the
+  transcript as one collapsed row - the prompt's first line with a chevron at
+  its end - that opens to the rest of the prompt. Project
 
   headings and multi-selections
   (`v` or `Ctrl`+click) have their own menus; a project's `Properties` sets

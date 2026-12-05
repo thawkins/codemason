@@ -108,6 +108,8 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 
 use crate::dialogs::image_view::ImageRef;
 use crate::icons::{Icon, icon_label};
+use crate::material::feedback::plain_tooltip;
+use crate::material::paint_focus_ring;
 use crate::metrics::{radius, space, text_size};
 use crate::palette::Palette;
 use crate::panels::code_block::{CodeAction, code_block_ui};
@@ -2451,7 +2453,9 @@ fn more_control(ui: &mut egui::Ui, id: egui::Id, palette: &Palette) -> bool {
 /// edge, with a disclosure chevron at its end - that opens to the rest of the
 /// prompt as plain wrapped text.
 ///
-/// The row is click-only and keeps its open flag under `id` through
+/// The row is a control: a click opens and closes it, and so do `Enter` and
+/// `Space` while `Tab` has given it the focus (drawn with the Material focus
+/// ring). It keeps its open flag under `id` through
 /// [`row_open`]/[`set_row_open`], so [`collapse_all`] closes it like every other
 /// disclosure. It starts collapsed: wake-ups arrive repeatedly and the
 /// transcript has to stay scannable.
@@ -2486,9 +2490,17 @@ fn autofix_ui(ui: &mut egui::Ui, id: egui::Id, headline: &str, details: &str, pa
             text_width,
             egui::TextStyle::Body,
         );
+    // Whether the row cuts the headline, read before the galley is painted (the
+    // painter takes it by value).
+    let elided = galley.elided;
     let row = ui.text_style_height(&egui::TextStyle::Body);
     let height = row.max(galley.size().y).max(chevron.size().y);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::CLICK);
+    // `Sense::click()` rather than `Sense::CLICK`: the row is a control, so
+    // `Tab` reaches it and `Enter` or `Space` on it opens it exactly as a click
+    // does. The pane records it so that the same `Enter` opens this row rather
+    // than also sending the prompt's draft.
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    crate::panels::keyboard_owner::register(ui.ctx(), response.id);
     if ui.is_rect_visible(rect) {
         ui.painter().galley(
             pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
@@ -2503,8 +2515,17 @@ fn autofix_ui(ui: &mut egui::Ui, id: egui::Id, headline: &str, details: &str, pa
             chevron,
             palette.muted,
         );
+        paint_focus_ring(ui, &response, egui::CornerRadius::same(radius::XS), palette);
     }
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, headline));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), headline));
+    // The row paints its own galley, so `egui` has no elided tooltip for it: a
+    // headline cut at the row's edge is given back whole on the hover, which is
+    // the only way a reader with a pointer sees what was cut.
+    let response = if elided {
+        plain_tooltip(response, palette, headline)
+    } else {
+        response
+    };
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_expanded(open));
     if response.clicked() {

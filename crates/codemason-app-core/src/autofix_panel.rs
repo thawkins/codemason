@@ -20,14 +20,16 @@
 //! `codemason-storage` for the binding and wake-up types.
 
 use chrono::{DateTime, Utc};
-use codemason_agent::autofix::WatcherHeartbeat;
+use codemason_agent::autofix::{TriggerKind, WatcherHeartbeat, request_label};
 use codemason_agent::project::RemoteKind;
-use codemason_storage::{AutofixBinding, AutofixWakeup};
+use codemason_storage::{AutofixBinding, AutofixWakeup, Storage};
 
 use crate::sessions_sidebar_state::relative_age;
 
-/// The attempt kinds the watcher counts, in reporting order.
-pub const ATTEMPT_KINDS: [&str; 3] = ["ci", "conflict", "review"];
+/// How Auto-fix treats a bound request, re-exported from
+/// [`codemason_agent::autofix`] so the pane and the rest of the app print the
+/// same word.
+pub use codemason_agent::autofix::AutofixMode;
 
 /// How many of a request's most recent wake-ups a row carries, so a long
 /// history cannot grow a card without bound. A row whose request has more says
@@ -49,65 +51,13 @@ pub const NO_WAKEUPS: &str = "No wake-ups yet";
 /// The section a request whose session has no project is listed under.
 pub const NO_PROJECT_LABEL: &str = "No project";
 
-/// How Auto-fix treats a bound request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum AutofixMode {
-    /// Watching: a failed check, a conflict or a review wakes the session.
-    On,
-    /// Paused after too many attempts: waiting on the user.
-    Paused,
-    /// Turned off for this request: not watched at all.
-    Off,
-}
-
-impl AutofixMode {
-    /// The mode of `binding`.
-    ///
-    /// # Arguments
-    ///
-    /// * `binding` - the binding to read.
-    ///
-    /// # Returns
-    ///
-    /// `off` when Auto-fix is disabled, `paused` when it is paused, else `on`.
-    #[must_use]
-    pub fn of(binding: &AutofixBinding) -> Self {
-        match (binding.state.enabled, binding.state.paused) {
-            (false, _) => Self::Off,
-            (true, true) => Self::Paused,
-            (true, false) => Self::On,
-        }
-    }
-
-    /// The mode's name, as `/autofix status` and the `autofix_status` tool
-    /// report it.
-    ///
-    /// # Returns
-    ///
-    /// `on`, `off` or `paused`.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::On => "on",
-            Self::Paused => "paused",
-            Self::Off => "off",
-        }
-    }
-
-    /// The mode's sort rank: watching first, then paused, then off.
-    ///
-    /// # Returns
-    ///
-    /// `0` for `on`, `1` for `paused`, `2` for `off`.
-    #[must_use]
-    const fn rank(self) -> u8 {
-        match self {
-            Self::On => 0,
-            Self::Paused => 1,
-            Self::Off => 2,
-        }
-    }
-}
+/// What the pane (and the view's plain text) says when the bindings could not
+/// be read.
+///
+/// It names what could not be read rather than that something went wrong: the
+/// rows are missing because the read failed, not because nothing is watched,
+/// and the reader needs to know which of the two they are looking at.
+pub const READ_ERROR_TEXT: &str = "Could not read the Auto-fix bindings";
 
 /// Whether the watcher polls `binding`: Auto-fix on, not paused, the request
 /// open when last seen, the session not archived.
@@ -122,25 +72,6 @@ impl AutofixMode {
 #[must_use]
 pub fn is_watched(binding: &AutofixBinding) -> bool {
     binding.is_watched()
-}
-
-/// `PR #12` / `MR !5`, named as the request's forge spells it.
-///
-/// # Arguments
-///
-/// * `binding` - the binding whose request is labelled.
-///
-/// # Returns
-///
-/// The short label, e.g. `PR #12`; `request #12` for an unknown forge.
-#[must_use]
-pub fn request_label(binding: &AutofixBinding) -> String {
-    let (short, sigil) =
-        RemoteKind::parse(&binding.request.forge).map_or(("request", '#'), |kind| {
-            let noun = kind.noun();
-            (noun.short, noun.sigil)
-        });
-    format!("{short} {sigil}{}", binding.request.number)
 }
 
 /// What the running watcher last did, as the panel reports it.
@@ -268,8 +199,8 @@ pub struct AutofixRow {
     pub last_trigger: Option<String>,
     /// Whether Auto-merge is on: the request is merged once it is ready.
     pub automerge: bool,
-    /// Wake-ups per kind at the commit last seen, [`ATTEMPT_KINDS`] order.
-    pub attempts: [(&'static str, u32); 3],
+    /// Wake-ups per kind at the commit last seen, [`TriggerKind::all`] order.
+    pub attempts: [(TriggerKind, u32); 3],
     /// The request's most recent wake-ups, newest first, at most
     /// [`WAKEUP_LIMIT`] of them.
     pub wakeups: Vec<AutofixWakeup>,
@@ -278,6 +209,25 @@ pub struct AutofixRow {
 }
 
 impl AutofixRow {
+    /// Whether this row is a **live** pause: waiting on the user to resume a
+    /// watch that still exists.
+    ///
+    /// The view keeps an enabled binding whose request has merged or closed, or
+    /// whose session is archived, so the user can still see and open it - but
+    /// with `watched == false`, and nothing clears its `paused` flag. Such a row
+    /// is not work waiting on anybody, so it is not counted as paused here; this
+    /// is the row-level twin of [`codemason_storage::AutofixBinding::is_paused`],
+    /// which the sidebar asks.
+    ///
+    /// # Returns
+    ///
+    /// `true` for a paused row of an open request on a session that is not
+    /// archived.
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        self.mode == AutofixMode::Paused && self.state == "open" && !self.archived
+    }
+
     /// The section heading this row is listed under: its project, or
     /// [`NO_PROJECT_LABEL`] when its session belongs to none.
     ///
@@ -358,7 +308,7 @@ impl AutofixRow {
         self.attempts
             .iter()
             .filter(|(_, count)| *count > 0)
-            .map(|(kind, count)| format!("{kind} {count}"))
+            .map(|(kind, count)| format!("{} {count}", kind.as_str()))
             .collect::<Vec<_>>()
             .join("  ")
     }
@@ -458,9 +408,42 @@ pub struct AutofixPanelView {
     pub watched_count: usize,
     /// How many of `rows` are paused, waiting on the user.
     pub paused_count: usize,
+    /// Why the bindings could not be read, when the last read failed.
+    ///
+    /// A failed read leaves no rows: the ones from the read before it can no
+    /// longer be shown as current, and a pane that drew them anyway would say
+    /// the watcher is watching requests it may no longer be watching. The pane
+    /// states what it could not read instead, and this is where the reason it
+    /// has to state comes from.
+    pub read_error: Option<String>,
 }
 
 impl AutofixPanelView {
+    /// The view of a pane whose bindings could not be read.
+    ///
+    /// The watcher's own state is kept: it comes from the heartbeat, which is a
+    /// different read that may well have succeeded, so the pane can still say
+    /// whether the watcher is running while it says it cannot see the list.
+    ///
+    /// # Arguments
+    ///
+    /// * `watcher` - the watcher's state, as last read.
+    /// * `error` - why the bindings could not be read.
+    ///
+    /// # Returns
+    ///
+    /// A view with no rows, so nothing is claimed about the requests.
+    #[must_use]
+    pub fn unreadable(watcher: AutofixWatcherView, error: String) -> Self {
+        Self {
+            watcher,
+            rows: Vec::new(),
+            watched_count: 0,
+            paused_count: 0,
+            read_error: Some(error),
+        }
+    }
+
     /// The count line under the panel's heading.
     ///
     /// # Returns
@@ -478,7 +461,80 @@ impl AutofixPanelView {
         text
     }
 
+    /// Drop the row of session `session_id` and count the rest again.
+    ///
+    /// The app calls this where it has just removed a binding itself
+    /// ([`App::remove_autofix_binding`](crate::app::App::remove_autofix_binding)):
+    /// it already knows the request is no longer watched, so the card can go
+    /// with the dialog that removed it instead of waiting for a read to
+    /// confirm what the app just did.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session whose row to drop; every other row,
+    ///   including its project heading's order, is left as it is.
+    pub fn forget_session(&mut self, session_id: &str) {
+        self.rows.retain(|row| row.session_id != session_id);
+        self.watched_count = self.rows.iter().filter(|row| row.watched).count();
+        self.paused_count = self.rows.iter().filter(|row| row.is_paused()).count();
+        // The rows that remain are still the ones the last read found, so a
+        // failed read is still a failed read: `read_error` is untouched.
+    }
+
+    /// The state of one session's bindings, for the status bar.
+    ///
+    /// The bar has room for one line, so it says the one thing that decides
+    /// whether the user has to act: a bare `paused` when every binding is
+    /// waiting on them, the watched count otherwise, and both when there are
+    /// both. The panel's own [`Self::counts`] line covers every project; this
+    /// covers the session in front of the user.
+    ///
+    /// Only a live paused binding is counted as paused, the same rule
+    /// [`Self::paused_count`] uses: a binding whose request has been merged or
+    /// closed, or whose session is archived, is retained in the view with
+    /// `watched == false` and is not work waiting on anybody. Counting it would
+    /// tell the user to intervene on a request that needs nothing, so a session
+    /// with nothing watched and nothing paused says nothing at all.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session whose bindings are summarized.
+    ///
+    /// # Returns
+    ///
+    /// e.g. `Auto-fix: 2 watched`, `Auto-fix: paused`; `None` when the session
+    /// has no binding left to report, so a session that never used Auto-fix, or
+    /// whose only request has landed, says nothing.
+    #[must_use]
+    pub fn session_summary(&self, session_id: &str) -> Option<String> {
+        let rows = self.rows.iter().filter(|row| row.session_id == session_id);
+        let (mut watched, mut paused) = (0, 0);
+        for row in rows {
+            if row.watched {
+                watched += 1;
+            } else if row.is_paused() {
+                paused += 1;
+            }
+        }
+        if watched == 0 && paused == 0 {
+            return None;
+        }
+        let mut text = if watched == 0 {
+            "paused".to_string()
+        } else {
+            format!("{watched} watched")
+        };
+        if watched > 0 && paused > 0 {
+            text.push_str(&format!(", {paused} paused"));
+        }
+        Some(format!("Auto-fix: {text}"))
+    }
+
     /// The plain text of the view, for a copy or a test.
+    ///
+    /// An unreadable view says so where the count line would be: "Nothing
+    /// watched" would be a claim about the requests, and a failed read is not
+    /// the same fact as no request being watched.
     ///
     /// # Arguments
     ///
@@ -493,7 +549,11 @@ impl AutofixPanelView {
     /// bounds its scroll offset.
     #[must_use]
     pub fn text_lines(&self, now: DateTime<Utc>) -> Vec<String> {
-        let mut lines = vec![self.watcher.summary(), self.counts()];
+        let mut lines = vec![self.watcher.summary()];
+        match &self.read_error {
+            Some(error) => lines.push(format!("{}: {error}", READ_ERROR_TEXT)),
+            None => lines.push(self.counts()),
+        }
         for problem in &self.watcher.problems {
             lines.push(format!("problem: {problem}"));
         }
@@ -503,7 +563,7 @@ impl AutofixPanelView {
                 lines.push(format!(
                     "{} [{} {}]",
                     row.headline(),
-                    row.mode.label(),
+                    row.mode.word(),
                     row.state
                 ));
                 lines.push(row.details());
@@ -604,11 +664,11 @@ pub fn autofix_view(
 ) -> AutofixPanelView {
     let mut rows: Vec<AutofixRow> = Vec::new();
     for binding in bindings {
-        let mode = AutofixMode::of(&binding);
+        let mode = AutofixMode::of(binding.state.enabled, binding.state.paused);
         if mode == AutofixMode::Off {
             continue;
         }
-        let counts = ATTEMPT_KINDS.map(|kind| (kind, attempts(&binding, kind)));
+        let counts = TriggerKind::all().map(|kind| (kind, attempts(&binding, kind.as_str())));
         let mut recent = wakeups(&binding);
         let more_wakeups = recent.len() > WAKEUP_LIMIT;
         recent.truncate(WAKEUP_LIMIT);
@@ -617,7 +677,10 @@ pub fn autofix_view(
             session_title: binding.session_title.clone(),
             project_id: binding.project_id.clone(),
             project: binding.project_name.clone(),
-            label: request_label(&binding),
+            label: request_label(
+                RemoteKind::parse(&binding.request.forge),
+                binding.request.number,
+            ),
             title: binding.request.title.clone(),
             url: binding.request.web_url.clone(),
             repo: format!("{}/{}", binding.request.host, binding.request.repo),
@@ -652,14 +715,97 @@ pub fn autofix_view(
             ))
     });
     let watched_count = rows.iter().filter(|row| row.watched).count();
-    let paused_count = rows
-        .iter()
-        .filter(|row| row.mode == AutofixMode::Paused)
-        .count();
+    let paused_count = rows.iter().filter(|row| row.is_paused()).count();
     AutofixPanelView {
         watcher: AutofixWatcherView::read(beat, now),
         rows,
         watched_count,
         paused_count,
+        read_error: None,
+    }
+}
+
+/// One completed read of the panel's rows.
+///
+/// The read is done off the draw thread and left here; the housekeeping pass
+/// applies it ([`App::refresh_autofix_panel`](crate::app::App::refresh_autofix_panel)).
+/// A frame must never run it itself: every query goes through the connection
+/// the watcher writes through, and a write holding that lock parks the reader
+/// for as long as the storage busy timeout (30 s), which on the draw thread is
+/// a frozen window.
+#[derive(Debug, Clone)]
+pub struct PanelRead {
+    /// The rows and the watcher state, as the read found them.
+    pub view: AutofixPanelView,
+    /// The bindings the read saw, or `None` when it could not read them.
+    ///
+    /// The status bar's summaries are tested against the bindings that still
+    /// stand (`App::forget_spent_autofix_summaries`), and a failed read is no
+    /// evidence that a summary has stopped being true.
+    pub bindings: Option<Vec<AutofixBinding>>,
+}
+
+/// Read everything the panel draws.
+///
+/// Runs on the thread
+/// [`App::refresh_autofix_panel`](crate::app::App::refresh_autofix_panel)
+/// starts, so it may block: see [`PanelRead`].
+///
+/// # Arguments
+///
+/// * `storage` - the database to read.
+/// * `watcher` - the watcher state the panel last drew. A bindings read that
+///   failed keeps it, because the heartbeat is a different read that may well
+///   have succeeded.
+///
+/// # Returns
+///
+/// The view to draw, and the bindings it was built from (or `None` when they
+/// could not be read).
+#[must_use]
+pub fn read_panel(storage: &Storage, watcher: AutofixWatcherView) -> PanelRead {
+    let bindings = match storage.autofix_bindings() {
+        Ok(bindings) => bindings,
+        Err(e) => {
+            tracing::warn!(error = %e, "autofix panel: bindings not read");
+            return PanelRead {
+                view: AutofixPanelView::unreadable(watcher, e.to_string()),
+                bindings: None,
+            };
+        }
+    };
+    let beat = WatcherHeartbeat::load(storage);
+    let view = autofix_view(
+        bindings.clone(),
+        beat.as_ref(),
+        Utc::now(),
+        |binding, kind| {
+            let Some(sha) = &binding.state.head_sha else {
+                return 0;
+            };
+            storage
+                .autofix_attempts(&binding.request.session_id, sha, kind)
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, kind, "autofix panel: attempts unreadable");
+                    0
+                })
+        },
+        // One more than the panel lists, so the row can say that earlier
+        // wake-ups exist instead of ending silently at the cap. The whole
+        // request is handed over, not just its session id: the bindings were
+        // read above, and a rebind since then would otherwise list the
+        // replacement request's wake-ups under the card drawn for the old one.
+        |binding| {
+            storage
+                .autofix_wakeups(&binding.request, WAKEUP_LIMIT + 1)
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "autofix panel: wake-ups unreadable");
+                    Vec::new()
+                })
+        },
+    );
+    PanelRead {
+        view,
+        bindings: Some(bindings),
     }
 }

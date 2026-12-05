@@ -4,7 +4,10 @@
 #[path = "support_material.rs"]
 mod support_material;
 
-use codemason_gui::material::chip::{ChipKind, DENSE_HEIGHT, HEIGHT, chip, chip_dense};
+use codemason_gui::icons::Icon;
+use codemason_gui::material::chip::{
+    ChipKind, DENSE_HEIGHT, HEIGHT, chip, chip_dense, chip_dense_capped, chip_dense_width,
+};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 #[test]
@@ -108,4 +111,62 @@ fn test_material_chip_dense_never_takes_the_keyboard_focus() {
     harness.run();
     assert_eq!(*harness.state(), 1, "the click still lands");
     assert!(harness.ctx.memory(|m| m.focused()).is_none());
+}
+
+#[test]
+fn test_material_chip_capped_dense_chip_fits_the_room_it_is_given() {
+    // A row that must not reflow sizes a chip's slot with `chip_dense_width`
+    // and draws it with `chip_dense_capped`, so the two must agree: a chip
+    // measured wider than it draws leaves a gap, and one that draws wider than
+    // it was capped overflows the row it was cut for.
+    let palette = support_material::palette();
+    let sample = "Auto-fix: 12 watched, 4 paused";
+    let long = "Auto-fix: CI failed on the review-thread check of pull request 12345 \
+                after three attempts";
+    let measured = std::sync::Arc::new(std::sync::Mutex::new(0.0));
+    let room = std::sync::Arc::clone(&measured);
+    let harness = support_material::builder()
+        .with_size(egui::vec2(800.0, 120.0))
+        .build_ui(move |ui| {
+            let width = chip_dense_width(ui, ChipKind::Assist, Some(Icon::Autofix), sample);
+            *room.lock().expect("recording") = width;
+            // The widest line the slot was measured for fits it exactly.
+            let chip = chip_dense_capped(
+                ui,
+                &palette,
+                ChipKind::Assist,
+                Some(Icon::Autofix),
+                sample,
+                width,
+            );
+            assert!(
+                (chip.rect.width() - width).abs() < 0.5,
+                "the measured width {width} is the width it draws: {:?}",
+                chip.rect
+            );
+            // A line longer than the slot is cut to it, and keeps its whole
+            // text as its accessible name.
+            let cut = chip_dense_capped(
+                ui,
+                &palette,
+                ChipKind::Assist,
+                Some(Icon::Autofix),
+                long,
+                width,
+            );
+            assert!(
+                cut.rect.width() <= width + 0.5,
+                "a longer line is cut to the slot {width}: {:?}",
+                cut.rect
+            );
+            assert!(
+                (cut.rect.height() - DENSE_HEIGHT).abs() < 0.5,
+                "a capped chip is still a dense chip: {:?}",
+                cut.rect
+            );
+        });
+    let width = *measured.lock().expect("recorded");
+    assert!(width > 0.0, "the sample was measured");
+    // The whole label is what a screen reader hears, however much of it fits.
+    harness.get_by_label(long);
 }

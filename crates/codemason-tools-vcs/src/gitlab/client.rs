@@ -179,7 +179,14 @@ impl GitLabClient {
         // Shared shape rule (T-308); GitLab sends no `x-ratelimit-remaining`
         // header, so a 403 is always a permission denial here.
         match classify_status(status.as_u16(), None) {
-            VcsStatus::RateLimited => bail!("GitLab rate limit exceeded. Path: {path}"),
+            VcsStatus::RateLimited => {
+                // The wait is carried as data; see the GitHub client.
+                return Err(crate::vcs_error::RateLimited {
+                    message: format!("GitLab rate limit exceeded. Path: {path}"),
+                    retry_after: crate::vcs_error::retry_after_hint(resp.headers()),
+                }
+                .into());
+            }
             VcsStatus::Unauthorized => bail!(
                 "GitLab authentication failed. Run /gitlab setup to update your Personal Access Token."
             ),

@@ -5,12 +5,12 @@
 //! to prove the panel is emptied and refilled through `App` alone.
 
 use chrono::{Duration, TimeZone, Utc};
-use codemason_agent::autofix::WatcherHeartbeat;
+use codemason_agent::autofix::{TriggerKind, WatcherHeartbeat, request_label};
 use codemason_agent::project::RemoteKind;
 use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{
-    AutofixMode, AutofixWatcherView, MORE_WAKEUPS, NO_PROJECT_LABEL, NO_WAKEUPS, WAKEUP_LIMIT,
-    WAKEUPS_LABEL, autofix_view, is_watched, request_label,
+    AutofixMode, AutofixPanelView, AutofixWatcherView, MORE_WAKEUPS, NO_PROJECT_LABEL, NO_WAKEUPS,
+    READ_ERROR_TEXT, WAKEUP_LIMIT, WAKEUPS_LABEL, autofix_view, is_watched,
 };
 use codemason_storage::{AutofixBinding, AutofixState, AutofixWakeup, SessionRequest};
 
@@ -73,6 +73,18 @@ fn off(binding: AutofixBinding) -> AutofixBinding {
     }
 }
 
+/// `binding` rebound to `session`, keeping its number and its Auto-fix state,
+/// so one session can hold several requests.
+fn on(binding: AutofixBinding, session: &str) -> AutofixBinding {
+    AutofixBinding {
+        request: SessionRequest {
+            session_id: session.to_string(),
+            ..binding.request
+        },
+        ..binding
+    }
+}
+
 /// A live heartbeat for the given tick.
 fn heartbeat(now: chrono::DateTime<Utc>) -> WatcherHeartbeat {
     WatcherHeartbeat {
@@ -124,6 +136,58 @@ fn test_autofix_panel_lists_only_engaged_requests() {
 }
 
 #[test]
+fn test_autofix_panel_session_summary_counts_the_focused_session() {
+    // The status bar has one line for the session in front of the user: its
+    // own bindings, not the whole panel's.
+    let view = autofix_view(
+        vec![
+            on(binding(1, RemoteKind::GitHub), "session-a"),
+            on(binding(2, RemoteKind::GitHub), "session-a"),
+            on(paused(binding(3, RemoteKind::GitLab)), "session-a"),
+            on(binding(4, RemoteKind::GitHub), "session-b"),
+        ],
+        None,
+        now(),
+        |_, _| 0,
+        |_| Vec::new(),
+    );
+    assert_eq!(
+        view.session_summary("session-a").as_deref(),
+        Some("Auto-fix: 2 watched, 1 paused")
+    );
+    assert_eq!(
+        view.session_summary("session-b").as_deref(),
+        Some("Auto-fix: 1 watched"),
+        "each session is summarized on its own"
+    );
+    assert_eq!(
+        view.session_summary("session-c"),
+        None,
+        "a session with nothing bound says nothing"
+    );
+}
+
+#[test]
+fn test_autofix_panel_session_summary_says_paused_when_nothing_is_watched() {
+    // A paused binding is work waiting on the user, which is the one fact the
+    // line exists to carry; a count of paused ones would bury it.
+    let view = autofix_view(
+        vec![
+            on(paused(binding(3, RemoteKind::GitLab)), "session-a"),
+            on(paused(binding(5, RemoteKind::GitLab)), "session-a"),
+        ],
+        None,
+        now(),
+        |_, _| 0,
+        |_| Vec::new(),
+    );
+    assert_eq!(
+        view.session_summary("session-a").as_deref(),
+        Some("Auto-fix: paused")
+    );
+}
+
+#[test]
 fn test_autofix_panel_row_reports_its_engagement() {
     let view = autofix_view(
         vec![paused(binding(9, RemoteKind::GitLab))],
@@ -134,7 +198,7 @@ fn test_autofix_panel_row_reports_its_engagement() {
     );
     let row = &view.rows[0];
     assert_eq!(row.mode, AutofixMode::Paused);
-    assert_eq!(row.mode.label(), "paused");
+    assert_eq!(row.mode.word(), "paused");
     assert!(!row.watched, "a paused request is not polled");
     assert!(!is_watched(&paused(binding(9, RemoteKind::GitLab))));
     assert_eq!(row.headline(), "MR !9 - Fix 9");
@@ -188,6 +252,39 @@ fn test_autofix_panel_sections_the_rows_by_project() {
     assert_eq!(lines[6], NO_WAKEUPS);
     assert_eq!(lines[7], "zeta");
     assert_eq!(lines[8], "PR #2 - Fix 2 [on open]");
+}
+
+#[test]
+fn test_autofix_panel_forgets_a_row_the_app_removed_itself() {
+    // Remove takes the card out of the pane with the dialog that answered it,
+    // and the counts follow: the pane is not left saying it watches one more
+    // request than it lists.
+    let mut view = autofix_view(
+        vec![
+            binding(1, RemoteKind::GitHub),
+            paused(binding(2, RemoteKind::GitHub)),
+        ],
+        None,
+        now(),
+        |_, _| 0,
+        |_| Vec::new(),
+    );
+    assert_eq!(view.counts(), "1 watched, 1 paused");
+
+    view.forget_session("session-2");
+
+    assert_eq!(view.rows.len(), 1, "the removed row is gone");
+    assert_eq!(view.rows[0].label, "PR #1", "and the other row stays");
+    assert_eq!(view.watched_count, 1);
+    assert_eq!(view.paused_count, 0, "the paused count is the rows' own");
+    assert_eq!(view.counts(), "1 watched");
+
+    view.forget_session("session-2");
+    assert_eq!(
+        view.rows.len(),
+        1,
+        "forgetting a row twice is not a failure"
+    );
 }
 
 #[test]
@@ -378,9 +475,22 @@ fn test_autofix_panel_counts_only_the_wake_ups_that_fired() {
     );
     assert_eq!(
         view.rows[0].attempts,
-        [("ci", 2), ("conflict", 0), ("review", 0)]
+        [
+            (TriggerKind::Ci, 2),
+            (TriggerKind::Conflict, 0),
+            (TriggerKind::Review, 0)
+        ]
     );
     assert_eq!(view.rows[0].attempts_text(), "ci 2");
+}
+
+/// The label a row shows for `binding`: the shared label applied to its forge
+/// and number, as `autofix_view` does.
+fn label(binding: &AutofixBinding) -> String {
+    request_label(
+        RemoteKind::parse(&binding.request.forge),
+        binding.request.number,
+    )
 }
 
 /// A wake-up recorded at `fired_at`, stored the way the watcher stores it:
@@ -487,14 +597,14 @@ fn test_autofix_panel_names_a_wakeup_recorded_without_a_reason() {
 }
 
 #[test]
-fn test_autofix_panel_lists_a_gitlab_request_with_its_own_noun() {
-    let gitlab = request_label(&binding(5, RemoteKind::GitLab));
+fn test_autofix_panel_labels_a_gitlab_request_with_its_own_noun() {
+    let gitlab = label(&binding(5, RemoteKind::GitLab));
     assert_eq!(gitlab, "MR !5");
-    let github = request_label(&binding(12, RemoteKind::GitHub));
+    let github = label(&binding(12, RemoteKind::GitHub));
     assert_eq!(github, "PR #12");
     let mut unknown = binding(3, RemoteKind::GitHub);
     unknown.request.forge = "unknown".to_string();
-    assert_eq!(request_label(&unknown), "request #3");
+    assert_eq!(label(&unknown), "request #3");
 }
 
 #[test]
@@ -537,21 +647,188 @@ fn test_autofix_panel_lists_the_watcher_problems() {
     assert_eq!(lines[2], "problem: github.com: no credentials");
 }
 
-#[test]
-fn test_autofix_panel_view_is_empty_until_the_panel_is_shown() {
-    // The panel's stored view is what the frame draws, and app-core only
-    // fills it while the panel is shown.
+#[tokio::test]
+async fn test_autofix_panel_view_refreshes_whether_or_not_the_panel_is_shown() {
+    // The status bar reads the same view for the focused session, so app-core
+    // fills it with the panel hidden too: Auto-fix switched on and nothing
+    // pending has no wake-up to report, and that is the case the bar exists
+    // for.
     let mut app = support::make_app();
-    assert_eq!(app.autofix_panel.rows.len(), 0);
+    app.execute_slash_command("/session list").await;
+    let id = app.session.session_id.clone().expect("session");
+    let request = SessionRequest {
+        session_id: id.clone(),
+        forge: "gitlab".to_string(),
+        host: "gitlab.example.com".to_string(),
+        repo: "group/project".to_string(),
+        number: 5,
+        title: "Fix the thing".to_string(),
+        web_url: "https://gitlab.example.com/group/project/-/merge_requests/5".to_string(),
+        head_branch: "fix".to_string(),
+        state: "open".to_string(),
+    };
+    app.storage.set_session_request(&request).expect("bind");
+    app.storage.set_session_autofix(&id, true).expect("on");
+
     assert!(!app.show_autofix_panel);
-    app.refresh_autofix_panel();
-    assert_eq!(app.autofix_panel.rows.len(), 0);
+    support::read_autofix_panel(&mut app);
+    assert_eq!(
+        app.autofix_panel.rows.len(),
+        1,
+        "read with the panel hidden"
+    );
+    assert_eq!(app.autofix_panel.counts(), "1 watched");
+    assert_eq!(
+        app.autofix_status_line().as_deref(),
+        Some("Auto-fix: 1 watched"),
+        "the bar speaks for the binding with nothing pending"
+    );
 
     app.set_autofix_panel_shown(true);
     assert!(app.show_autofix_panel);
-    assert_eq!(app.autofix_panel.counts(), "Nothing watched");
     app.set_autofix_panel_shown(false);
     assert!(!app.show_autofix_panel);
+}
+
+#[test]
+fn test_autofix_panel_states_a_read_it_could_not_make() {
+    // E-09: a bindings read that failed was a `debug!` line and nothing else, so
+    // the pane went on drawing the read before it - or, once those rows had
+    // gone, "Nothing watched" - both of which are claims it cannot check.
+    let watcher = AutofixWatcherView::read(Some(&heartbeat(now())), now());
+    let view = AutofixPanelView::unreadable(watcher.clone(), "database is locked".to_string());
+    assert!(
+        view.rows.is_empty(),
+        "no row outlives the read that produced it"
+    );
+    assert_eq!(view.watched_count, 0);
+    assert_eq!(view.paused_count, 0);
+    assert_eq!(
+        view.session_summary("session-1"),
+        None,
+        "the status bar claims nothing for a session it could not read"
+    );
+    assert_eq!(
+        view.watcher, watcher,
+        "the watcher's heartbeat is a different read, and it stands"
+    );
+    let lines = view.text_lines(now());
+    assert_eq!(lines[0], watcher.summary());
+    assert_eq!(
+        lines[1],
+        format!("{READ_ERROR_TEXT}: database is locked"),
+        "the view says what could not be read and why"
+    );
+    assert!(
+        !lines.iter().any(|line| line == "Nothing watched"),
+        "an unreadable pane never reports an empty one: {lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_status_summary_is_dropped_when_the_binding_stops_being_true() {
+    // E-09: a summary describes the moment a wake-up fired (`CI failed: 3
+    // attempts`). It was cleared in exactly three places - bind, unbind and
+    // Auto-fix on/off - so a request merged by someone else, or a session
+    // archived, left the bar reporting it until the binding was replaced.
+    let mut app = support::make_app();
+    app.execute_slash_command("/session list").await;
+    let focused = app.session.session_id.clone().expect("session");
+    let directory = app.session.directory.display().to_string();
+    let second = "session-summary-merge".to_string();
+    app.storage
+        .create_session(&second, &directory)
+        .expect("second session");
+    for session in [&focused, &second] {
+        app.storage
+            .set_session_request(&SessionRequest {
+                session_id: session.clone(),
+                forge: "github".to_string(),
+                host: "github.com".to_string(),
+                repo: "owner/repo".to_string(),
+                number: 7,
+                title: "Fix the thing".to_string(),
+                web_url: "https://github.com/owner/repo/pull/7".to_string(),
+                head_branch: "fix".to_string(),
+                state: "open".to_string(),
+            })
+            .expect("bind");
+        app.storage.set_session_autofix(session, true).expect("on");
+        app.autofix_status
+            .insert(session.clone(), "CI failed: 3 attempts".to_string());
+    }
+    support::read_autofix_panel(&mut app);
+    assert_eq!(
+        app.autofix_status_line().as_deref(),
+        Some("CI failed: 3 attempts"),
+        "the summary stands while the request is open"
+    );
+
+    // The session is archived and the other request is merged, neither of which
+    // anyone here pressed a key for.
+    app.storage.archive_session(&focused).expect("archive");
+    app.storage
+        .set_session_request(&SessionRequest {
+            session_id: second.clone(),
+            forge: "github".to_string(),
+            host: "github.com".to_string(),
+            repo: "owner/repo".to_string(),
+            number: 7,
+            title: "Fix the thing".to_string(),
+            web_url: "https://github.com/owner/repo/pull/7".to_string(),
+            head_branch: "fix".to_string(),
+            state: "merged".to_string(),
+        })
+        .expect("merge");
+    support::read_autofix_panel(&mut app);
+
+    assert!(
+        app.autofix_status.is_empty(),
+        "every spent summary is dropped: {:?}",
+        app.autofix_status
+    );
+    assert_ne!(
+        app.autofix_status_line().as_deref(),
+        Some("CI failed: 3 attempts"),
+        "the bar no longer reports a wake-up that has been resolved"
+    );
+}
+
+#[test]
+fn test_autofix_status_line_prefers_the_wakeup_over_the_count() {
+    // A wake-up summary names what happened; the count only says Auto-fix is
+    // on. With both available the bar keeps the specific one, and drops it
+    // when it would only repeat the bar's own status text.
+    let mut app = support::make_app();
+    app.session.session_id = Some("session-a".to_string());
+    app.autofix_panel = autofix_view(
+        vec![on(binding(1, RemoteKind::GitHub), "session-a")],
+        None,
+        now(),
+        |_, _| 0,
+        |_| Vec::new(),
+    );
+    assert_eq!(
+        app.autofix_status_line().as_deref(),
+        Some("Auto-fix: 1 watched")
+    );
+
+    app.autofix_status
+        .insert("session-a".to_string(), "CI failed: 3 attempts".to_string());
+    assert_eq!(
+        app.autofix_status_line().as_deref(),
+        Some("CI failed: 3 attempts")
+    );
+
+    app.status = "CI failed: 3 attempts".to_string();
+    assert_eq!(
+        app.autofix_status_line().as_deref(),
+        Some("Auto-fix: 1 watched"),
+        "never the same words twice in one bar"
+    );
+
+    app.session.session_id = None;
+    assert_eq!(app.autofix_status_line(), None, "no session, no line");
 }
 
 #[tokio::test]
@@ -621,6 +898,9 @@ async fn test_autofix_panel_scroll_reaches_the_last_card_of_a_long_list() {
     const DRAWN_ROWS: usize = 1 + REQUESTS * 4;
     let mut app = support::make_app();
     app.set_autofix_panel_shown(true);
+    // The view below is the one the keys act on: wait out the read the show
+    // started, so it cannot land on top of it.
+    support::wait_for_autofix_panel_read(&mut app);
     app.autofix_panel = autofix_view(
         (1..=REQUESTS as u64).map(|n| binding(n, RemoteKind::GitHub)),
         Some(&heartbeat(now())),
@@ -636,6 +916,41 @@ async fn test_autofix_panel_scroll_reaches_the_last_card_of_a_long_list() {
         app.autofix_scroll_offset >= u16::try_from(DRAWN_ROWS).expect("small"),
         "the last card's rows must be reachable ({DRAWN_ROWS} drawn): {}",
         app.autofix_scroll_offset
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_panel_scroll_stops_at_the_pane_measured_bottom() {
+    use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
+    // E-10: the bound was an estimate of the pane's height in rows, so a list
+    // that fits in fewer rows than the estimate let Ctrl+PageDown walk past the
+    // end for several presses while nothing moved. The GUI measures the pane
+    // every frame it draws it, and that measurement is the bound.
+    let mut app = support::make_app();
+    app.set_autofix_panel_shown(true);
+    support::wait_for_autofix_panel_read(&mut app);
+    app.autofix_panel = autofix_view(
+        (1..=20).map(|n| binding(n, RemoteKind::GitHub)),
+        Some(&heartbeat(now())),
+        now(),
+        |_, _| 0,
+        |_| Vec::new(),
+    );
+    app.autofix_scroll_max = Some(7);
+    for _ in 0..20 {
+        app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL))
+            .await;
+    }
+    assert_eq!(
+        app.autofix_scroll_offset, 7,
+        "the key stops where the pane stops, on the press that reaches it"
+    );
+    // The row estimate is no longer what bounds it: that would be two rows per
+    // request or more, well past a pane this tall.
+    let estimate = app.autofix_panel.text_lines(now()).len() + 4;
+    assert!(
+        usize::from(app.autofix_scroll_offset) < estimate,
+        "the estimate no longer bounds the offset: {estimate}"
     );
 }
 
@@ -676,6 +991,7 @@ fn app_watching(session: &str, directory: &str, number: u64) -> App {
         .set_session_autofix(session, true)
         .expect("autofix on");
     app.set_autofix_panel_shown(true);
+    support::read_autofix_panel(&mut app);
     app
 }
 

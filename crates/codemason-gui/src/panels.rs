@@ -25,6 +25,7 @@ pub mod code_block;
 pub mod context;
 pub mod diff;
 pub mod empty_state;
+pub mod keyboard_owner;
 pub mod log;
 pub mod memory;
 pub mod mermaid;

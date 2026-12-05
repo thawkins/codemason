@@ -1004,6 +1004,8 @@ async fn dispatch_command(mut cli: Cli, ctx: CommandContext<'_>) -> Result<After
                 &ctx.provider_registry,
                 ctx.session_manager,
                 &ctx.session_processor,
+                &ctx.storage,
+                &ctx.event_bus,
             )
             .await;
         }
@@ -1144,6 +1146,8 @@ async fn run_default_mode(cli: &Cli, ctx: CommandContext<'_>) -> Result<()> {
             &ctx.provider_registry,
             ctx.session_manager,
             &ctx.session_processor,
+            &ctx.storage,
+            &ctx.event_bus,
         )
         .await?;
     } else {
@@ -1194,6 +1198,8 @@ async fn run_prompt_command(
     provider_registry: &Arc<provider::ProviderRegistry>,
     session_manager: &Arc<SessionManager>,
     session_processor: &Arc<SessionProcessor>,
+    storage: &Arc<Storage>,
+    event_bus: &Arc<EventBus>,
 ) -> Result<AfterCommand> {
     // FR-013 CLI parity: a `/new` prompt is executed by the same
     // scaffold engine as `codemason new`, not sent to the LLM. The
@@ -1211,6 +1217,8 @@ async fn run_prompt_command(
         provider_registry,
         session_manager,
         session_processor,
+        storage,
+        event_bus,
     )
     .await?;
     Ok(AfterCommand::CheckpointWal)
@@ -1579,7 +1587,8 @@ fn load_startup_config(cli: &Cli) -> Result<Config> {
     Ok(config)
 }
 
-/// Prune messages past the opt-in retention window on a blocking thread.
+/// Prune messages past the opt-in retention window on a blocking thread, and
+/// the Auto-fix bookkeeping that shares the pass.
 fn spawn_message_retention(config: &Config, storage: &Arc<Storage>) {
     {
         let retention = config.storage.retention;
@@ -1604,6 +1613,26 @@ fn spawn_message_retention(config: &Config, storage: &Arc<Storage>) {
                 }
             });
         }
+        // Auto-fix bookkeeping is pruned whether or not message retention is
+        // on: it is machine-written dedup and history, never a transcript, so
+        // it has no reason to wait for the user to opt in to message expiry.
+        let days = i64::from(retention.autofix_days);
+        let keep = usize::try_from(retention.autofix_commits).unwrap_or(usize::MAX);
+        let storage = Arc::clone(storage);
+        tokio::task::spawn_blocking(move || {
+            match chrono::Duration::try_days(days)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("autofix retention window out of range: {days} days")
+                })
+                .and_then(|window| storage.prune_autofix_history(window, keep))
+            {
+                Ok((0, 0)) => tracing::debug!(days, keep, "Auto-fix history: nothing to prune"),
+                Ok((events, history)) => {
+                    tracing::info!(events, history, days, keep, "Pruned Auto-fix history");
+                }
+                Err(e) => tracing::warn!(error = %e, days, "Auto-fix history prune failed"),
+            }
+        });
     }
 }
 
@@ -2047,12 +2076,25 @@ async fn run_plain_interactive(
     provider_registry: &Arc<provider::ProviderRegistry>,
     session_manager: &Arc<SessionManager>,
     session_processor: &Arc<SessionProcessor>,
+    storage: &Arc<Storage>,
+    event_bus: &Arc<EventBus>,
 ) -> Result<()> {
     tracing::info!("Starting interactive mode (plain, no GUI)");
     use tokio::io::AsyncBufReadExt;
 
     let mut resolved_agent = resolved_agent.clone();
     let config_guard = config.read().await;
+    // No `App` is built on this path either, so the watcher is started here:
+    // a request bound from the plain interactive mode is polled like any
+    // other. It is started with its consumer in the same step, because a
+    // watcher nobody listens to records a wake-up as handled and the
+    // corrective turn never happens (`start_headless_autofix`).
+    let _autofix = codemason_app_core::app::start_headless_autofix(
+        Arc::clone(storage),
+        Arc::clone(event_bus),
+        &config_guard,
+    )
+    .map(|watcher| watcher.spawn_consumer(Arc::clone(session_processor)));
     agent::apply_fallback_thinking(
         Arc::make_mut(&mut resolved_agent),
         &config_guard,
@@ -2146,10 +2188,25 @@ async fn run_headless(
     provider_registry: &Arc<provider::ProviderRegistry>,
     session_manager: &Arc<SessionManager>,
     session_processor: &Arc<SessionProcessor>,
+    storage: &Arc<Storage>,
+    event_bus: &Arc<EventBus>,
 ) -> Result<()> {
     tracing::info!("Starting headless run mode");
     let mut resolved_agent = resolved_agent.clone();
     let config_guard = config.read().await;
+    // A headless run builds no `App`, so this is the only place the Auto-fix
+    // watcher can start for it: a request bound by a tool call in this run is
+    // then polled like any other (see `start_headless_autofix`). Its consumer
+    // runs the corrective turns a wake-up asks for, and the drain below gives
+    // them their chance to finish before this one-shot process exits - a
+    // wake-up taken during the turn would otherwise be dropped, with its item
+    // already recorded as handled.
+    let autofix = codemason_app_core::app::start_headless_autofix(
+        Arc::clone(storage),
+        Arc::clone(event_bus),
+        &config_guard,
+    )
+    .map(|watcher| watcher.spawn_consumer(Arc::clone(session_processor)));
     agent::apply_fallback_thinking(
         Arc::make_mut(&mut resolved_agent),
         &config_guard,
@@ -2219,7 +2276,44 @@ async fn run_headless(
     // Tear down MCP connections so the stdio server children codemason
     // spawned are killed before this short-lived process exits.
     session_processor.shutdown_mcp().await;
+    drain_headless_autofix(autofix.as_ref()).await;
     Ok(())
+}
+
+/// How long a one-shot `cdmn run` waits for the turns its Auto-fix wake-ups
+/// started before it exits.
+///
+/// It is a ceiling on patience, not a turn timeout: the point is to let a
+/// wake-up taken during the run finish what it started, not to hold the process
+/// open indefinitely. Whatever is still running when this passes is reported,
+/// because its item is already recorded as handled and nothing else will.
+const HEADLESS_AUTOFIX_DRAIN: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Waits for the one-shot run's Auto-fix wake-ups to finish.
+///
+/// A process that exits with a wake-up halfway through has already had the
+/// watcher record the item as reported, so no later run would retry it. This is
+/// the drain [`run_headless`] needs and a long-lived front end does not.
+async fn drain_headless_autofix(
+    autofix: Option<&codemason_app_core::app::HeadlessAutofixConsumer>,
+) {
+    let Some(autofix) = autofix else {
+        return;
+    };
+    let unfinished = autofix.drain(HEADLESS_AUTOFIX_DRAIN).await;
+    if unfinished > 0 {
+        tracing::warn!(
+            unfinished,
+            ran = autofix.turns_started(),
+            "autofix: exiting with wake-up turns still running; \
+             their items are recorded as reported and will not be retried"
+        );
+    } else if autofix.turns_started() > 0 {
+        tracing::info!(
+            ran = autofix.turns_started(),
+            "autofix: wake-up turns finished before exit"
+        );
+    }
 }
 
 /// Serve the HTTP API on `addr` until the server exits.
@@ -2300,6 +2394,24 @@ async fn serve(
     };
     let orchestrator_registry = codemason_agent::orchestrator::AgentRegistry::new();
     let coordinator = codemason_agent::orchestrator::Coordinator::new(orchestrator_registry);
+    // Auto-fix is a per-process background task, not a window feature: a bound
+    // request is watched wherever a session runs. The GUI reaches the watcher
+    // through `App`, but this front end builds none, so without this call
+    // Auto-fix never polled at all under `cdmn serve`. Its consumer runs the
+    // corrective turns a wake-up asks for: a watcher nobody listens to records
+    // the item as handled and the turn never happens.
+    let autofix = {
+        let guard = config.read().await;
+        codemason_app_core::app::start_headless_autofix(
+            Arc::clone(&storage),
+            Arc::clone(&event_bus),
+            &guard,
+        )
+    }
+    .map(|watcher| watcher.spawn_consumer(Arc::clone(&session_processor)));
+    if autofix.is_none() {
+        tracing::warn!("Auto-fix watcher not started: no async runtime for this front end");
+    }
     let state = codemason_server::routes::AppState {
         event_bus,
         config,

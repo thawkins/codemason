@@ -958,6 +958,8 @@ mod test_pull_request_counts;
 
 #[path = "test_autofix_add_tool.rs"]
 mod test_autofix_add_tool;
+#[path = "test_autofix_shared.rs"]
+mod test_autofix_shared;
 #[path = "test_autofix_status_tool.rs"]
 mod test_autofix_status_tool;
 #[path = "test_autofix_watcher.rs"]
