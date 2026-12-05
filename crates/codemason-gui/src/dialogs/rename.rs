@@ -21,7 +21,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::input_event::Key;
 
 use super::{material_actions, material_hint, material_modal, plain};
-use crate::material::text_field::outlined_bound_field;
+use crate::material::text_field::outlined_bound_field_with_id;
 use crate::metrics::space;
 use crate::palette::palette_for;
 
@@ -33,6 +33,14 @@ pub const CANCEL: &str = "Cancel";
 
 /// Label, and accessible name, of the name field.
 pub const NAME_LABEL: &str = "Session name";
+
+/// The editor id of the name field. Its own, not the label's: the Rename and
+/// New session dialogs share the label, and a shared id would share egui's
+/// undo history between them (audit GU-15).
+#[must_use]
+pub fn name_field_id() -> egui::Id {
+    egui::Id::unique(("rename_dialog", NAME_LABEL))
+}
 
 /// Width of the dialog's content, in points.
 const WIDTH: f32 = 440.0;
@@ -95,9 +103,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             } else {
                 format!("Currently: {current}")
             };
-            outlined_bound_field(
+            outlined_bound_field_with_id(
                 ui,
                 &palette,
+                name_field_id(),
                 NAME_LABEL,
                 &mut dialog.name,
                 Some(&supporting),

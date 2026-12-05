@@ -1938,6 +1938,7 @@ fn draw_blocks(
                     outcome: *outcome,
                     secret: *secret,
                 };
+                question_widget::forget(ui.ctx(), session, request_id);
                 question_widget::settled_ui(ui, palette, &block);
             }
             // A plan awaiting review is drawn as its own card, with the four

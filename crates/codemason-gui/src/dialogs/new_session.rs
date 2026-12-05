@@ -27,7 +27,9 @@ use codemason_app_core::input_event::Key;
 use codemason_app_core::new_session_dialog::Field;
 
 use super::{material_actions, material_hint, material_modal, plain};
-use crate::material::text_field::{focus_led_by, outlined_bound_field};
+use crate::material::text_field::{
+    focus_led_by, outlined_bound_field, outlined_bound_field_with_id,
+};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -39,6 +41,14 @@ pub const CANCEL: &str = "Cancel";
 
 /// Label, and accessible name, of the name field.
 pub const NAME_LABEL: &str = "Session name";
+
+/// The editor id of the name field. Its own, not the label's: the Rename and
+/// New session dialogs share the label, and a shared id would share egui's
+/// undo history between them (audit GU-15).
+#[must_use]
+pub fn name_field_id() -> egui::Id {
+    egui::Id::unique(("new_session_dialog", NAME_LABEL))
+}
 
 /// Label, and accessible name, of the branch field.
 pub const BRANCH_LABEL: &str = "Branch";
@@ -119,8 +129,16 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     .color(rgb(palette.m3.on_surface_variant)),
             );
             ui.add_space(space::SM);
-            let name =
-                outlined_bound_field(ui, &palette, NAME_LABEL, &mut dialog.name, None, false, 0);
+            let name = outlined_bound_field_with_id(
+                ui,
+                &palette,
+                name_field_id(),
+                NAME_LABEL,
+                &mut dialog.name,
+                None,
+                false,
+                0,
+            );
             let branch = dialog.branch.as_mut().map(|branch| {
                 ui.add_space(space::SM);
                 outlined_bound_field(ui, &palette, BRANCH_LABEL, branch, None, false, 0)

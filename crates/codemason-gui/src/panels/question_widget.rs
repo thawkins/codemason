@@ -285,6 +285,44 @@ fn state_id(session: &str, request_id: &str) -> Id {
     Id::unique(("question_widget_state", session, request_id))
 }
 
+/// Drop one question's editing state from egui memory: its selection and
+/// typed draft, and the answer editor's caret and undo history.
+///
+/// Called when the question is answered here and whenever its settled record
+/// is drawn, so a draft - a credential, for a secret question - does not stay
+/// in memory for the life of the process once the question is over (audit
+/// GU-02). Forgetting a question that holds nothing is a no-op.
+///
+/// # Arguments
+///
+/// * `ctx` - the context whose memory holds the state.
+/// * `session` - the asking session's id.
+/// * `request_id` - the question's request id.
+pub fn forget(ctx: &egui::Context, session: &str, request_id: &str) {
+    ctx.data_mut(|d| {
+        d.remove::<WidgetState>(state_id(session, request_id));
+        d.remove::<egui::text_edit::TextEditState>(answer_field_id(session, request_id));
+    });
+}
+
+/// Test hook: the draft one question still holds in egui memory, and whether
+/// its answer editor's state (caret, undo history) is still stored
+/// (`tests/test_question_secret_answer.rs`, audit GU-02).
+#[doc(hidden)]
+#[must_use]
+pub fn held_state_for_test(
+    ctx: &egui::Context,
+    session: &str,
+    request_id: &str,
+) -> (Option<String>, bool) {
+    let draft = ctx.data(|d| {
+        d.get_temp::<WidgetState>(state_id(session, request_id))
+            .map(|state| state.draft)
+    });
+    let editor = egui::TextEdit::load_state(ctx, answer_field_id(session, request_id)).is_some();
+    (draft, editor)
+}
+
 /// The editor id of one question's answer field, so several answer fields
 /// drawn at once each keep their own editor, cursor and focus.
 ///
@@ -510,7 +548,13 @@ pub fn pending_ui(
             choice
         })
         .inner;
-    ui.ctx().data_mut(|d| d.insert_temp(key, state));
+    if choice.is_some() {
+        // Answered: its draft (a credential, for a secret question) and the
+        // editor's undo history must not outlive it in egui memory.
+        forget(ui.ctx(), session, block.request_id);
+    } else {
+        ui.ctx().data_mut(|d| d.insert_temp(key, state));
+    }
     ui.ctx().data_mut(|d| d.insert_temp(focus_id(), focus));
     choice.map(|choice| QuestionAction {
         request_id: block.request_id.to_string(),
