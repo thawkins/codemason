@@ -20,7 +20,7 @@
 use chrono::{DateTime, Utc};
 use codemason_agent::autofix::WatcherHeartbeat;
 use codemason_agent::project::RemoteKind;
-use codemason_storage::AutofixBinding;
+use codemason_storage::{AutofixBinding, Storage};
 
 /// The attempt kinds the watcher counts, in reporting order.
 pub const ATTEMPT_KINDS: [&str; 3] = ["ci", "conflict", "review"];
@@ -410,6 +410,30 @@ impl AutofixPanelView {
         text
     }
 
+    /// Drop the row of session `session_id` and count the rest again.
+    ///
+    /// The app calls this where it has just removed a binding itself
+    /// ([`App::remove_autofix_binding`](crate::app::App::remove_autofix_binding)):
+    /// it already knows the request is no longer watched, so the card can go
+    /// with the dialog that removed it instead of waiting for a read to
+    /// confirm what the app just did.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session whose row to drop; every other row,
+    ///   including its project heading's order, is left as it is.
+    pub fn forget_session(&mut self, session_id: &str) {
+        self.rows.retain(|row| row.session_id != session_id);
+        self.watched_count = self.rows.iter().filter(|row| row.watched).count();
+        self.paused_count = self
+            .rows
+            .iter()
+            .filter(|row| row.mode == AutofixMode::Paused)
+            .count();
+        // The rows that remain are still the ones the last read found, so a
+        // failed read is still a failed read: `read_error` is untouched.
+    }
+
     /// The state of one session's bindings, for the status bar.
     ///
     /// The bar has room for one line, so it says the one thing that decides
@@ -619,5 +643,77 @@ pub fn autofix_view(
         watched_count,
         paused_count,
         read_error: None,
+    }
+}
+
+/// One completed read of the panel's rows.
+///
+/// The read is done off the draw thread and left here; the housekeeping pass
+/// applies it ([`App::refresh_autofix_panel`](crate::app::App::refresh_autofix_panel)).
+/// A frame must never run it itself: every query goes through the connection
+/// the watcher writes through, and a write holding that lock parks the reader
+/// for as long as the storage busy timeout (30 s), which on the draw thread is
+/// a frozen window.
+#[derive(Debug, Clone)]
+pub struct PanelRead {
+    /// The rows and the watcher state, as the read found them.
+    pub view: AutofixPanelView,
+    /// The bindings the read saw, or `None` when it could not read them.
+    ///
+    /// The status bar's summaries are tested against the bindings that still
+    /// stand (`App::forget_spent_autofix_summaries`), and a failed read is no
+    /// evidence that a summary has stopped being true.
+    pub bindings: Option<Vec<AutofixBinding>>,
+}
+
+/// Read everything the panel draws.
+///
+/// Runs on the thread
+/// [`App::refresh_autofix_panel`](crate::app::App::refresh_autofix_panel)
+/// starts, so it may block: see [`PanelRead`].
+///
+/// # Arguments
+///
+/// * `storage` - the database to read.
+/// * `watcher` - the watcher state the panel last drew. A bindings read that
+///   failed keeps it, because the heartbeat is a different read that may well
+///   have succeeded.
+///
+/// # Returns
+///
+/// The view to draw, and the bindings it was built from (or `None` when they
+/// could not be read).
+#[must_use]
+pub fn read_panel(storage: &Storage, watcher: AutofixWatcherView) -> PanelRead {
+    let bindings = match storage.autofix_bindings() {
+        Ok(bindings) => bindings,
+        Err(e) => {
+            tracing::warn!(error = %e, "autofix panel: bindings not read");
+            return PanelRead {
+                view: AutofixPanelView::unreadable(watcher, e.to_string()),
+                bindings: None,
+            };
+        }
+    };
+    let beat = WatcherHeartbeat::load(storage);
+    let view = autofix_view(
+        bindings.clone(),
+        beat.as_ref(),
+        Utc::now(),
+        |binding, kind| {
+            let Some(sha) = &binding.state.head_sha else {
+                return 0;
+            };
+            storage
+                .autofix_attempts(&binding.request.session_id, sha, kind)
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, kind, "autofix panel: attempts unreadable");
+                    0
+                })
+        },
+    );
+    PanelRead {
+        view,
+        bindings: Some(bindings),
     }
 }

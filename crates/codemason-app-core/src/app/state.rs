@@ -3955,6 +3955,15 @@ pub struct App {
     /// watcher's state, refreshed by `App::refresh_autofix_panel` while the
     /// panel is shown so a frame only draws.
     pub autofix_panel: crate::autofix_panel::AutofixPanelView,
+    /// The Auto-fix panel's next read, while a worker thread is making it and
+    /// after it has finished but before the pass has applied it.
+    ///
+    /// The worker holds a clone of this `Arc` for as long as it reads, so
+    /// `Arc::strong_count > 1` is exactly "a read is in flight" and
+    /// [`App::has_pending_work`] counts it: the pass is what moves a finished
+    /// read into `autofix_panel`, so the window must not sleep while one is
+    /// outstanding.
+    pub autofix_panel_read: Arc<std::sync::Mutex<Option<crate::autofix_panel::PanelRead>>>,
     /// When the Auto-fix panel was last refreshed, which paces the refresh.
     pub autofix_panel_read_at: Option<std::time::Instant>,
     /// Log entries displayed in the log panel.

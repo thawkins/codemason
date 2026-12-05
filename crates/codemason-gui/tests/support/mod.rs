@@ -119,6 +119,32 @@ pub fn let_answer_delay_elapse(app: &mut App) {
     app.advance_permission_clock_for_tests(PAST_ANSWER_DELAY);
 }
 
+/// Read the Auto-fix panel's rows and wait for the read to land, as
+/// `codemason-app-core`'s helper of the same name does.
+///
+/// `App::refresh_autofix_panel` hands the read to a worker thread, so a window
+/// built over a fixture asserts on rows that were read rather than on rows
+/// that are still being read.
+///
+/// # Arguments
+///
+/// * `app` - the application whose Auto-fix panel to read.
+#[allow(dead_code)]
+pub fn read_autofix_panel(app: &mut App) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        app.refresh_autofix_panel();
+        if !app.autofix_panel_reading() {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the Auto-fix panel read never landed"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
 /// Makes `root` a permitted session root for `app`, as a `dirs.allowed_roots`
 /// entry would, by injecting a config into the processor's cache.
 ///

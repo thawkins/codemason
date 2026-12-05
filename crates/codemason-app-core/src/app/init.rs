@@ -230,6 +230,7 @@ impl App {
             show_context_panel: false,
             show_autofix_panel: false,
             autofix_panel: crate::autofix_panel::AutofixPanelView::default(),
+            autofix_panel_read: std::sync::Arc::new(std::sync::Mutex::new(None)),
             autofix_panel_read_at: None,
             log_entries: Vec::new(),
             log_line_cache: Vec::new(),

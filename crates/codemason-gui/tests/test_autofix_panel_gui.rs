@@ -90,7 +90,13 @@ fn bind_all(storage: &Storage, requests: &[(String, String, SessionRequest)]) {
 }
 
 /// A shell over `app`.
-fn rig_of(runtime: tokio::runtime::Runtime, app: App) -> Rig {
+///
+/// The App's Auto-fix panel is read before the window is built: the read runs
+/// on a worker thread (`App::refresh_autofix_panel`), so a fixture that bound
+/// its requests a moment ago would otherwise be drawn from a read that has not
+/// landed, and the pane's first frames would show the state before it.
+fn rig_of(runtime: tokio::runtime::Runtime, mut app: App) -> Rig {
+    support::read_autofix_panel(&mut app);
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
     let shell = Shell::new(app)

@@ -1356,6 +1356,42 @@ fn record_schema_version(tx: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The function [`Storage::autofix_bindings`] calls before it reads.
+///
+/// The panel's refresh and the `autofix_status` tool both start their work at
+/// that one read, and the property both must keep is that the thread doing it
+/// is neither the one drawing a window nor the one driving an async runtime.
+/// A query cannot be made slow on demand, so a test states the property by
+/// observing which thread arrives here; nothing in production installs a hook.
+static AUTOFIX_BINDINGS_READ_HOOK: std::sync::OnceLock<
+    std::sync::Mutex<Option<std::sync::Arc<dyn Fn() + Send + Sync>>>,
+> = std::sync::OnceLock::new();
+
+/// Install (or, with `None`, clear) the hook [`Storage::autofix_bindings`]
+/// calls before it reads the bindings.
+///
+/// For tests that assert which thread performs the read; see
+/// [`AUTOFIX_BINDINGS_READ_HOOK`].
+#[doc(hidden)]
+pub fn set_autofix_bindings_read_hook(hook: Option<std::sync::Arc<dyn Fn() + Send + Sync>>) {
+    let slot = AUTOFIX_BINDINGS_READ_HOOK.get_or_init(Default::default);
+    match slot.lock() {
+        Ok(mut installed) => *installed = hook,
+        // A poisoned lock here is a test's panic, not state: overwrite it.
+        Err(poisoned) => *poisoned.into_inner() = hook,
+    }
+}
+
+/// Call the installed bindings-read hook, if any, without holding its lock
+/// while it runs (the hook may itself install one).
+fn autofix_bindings_read_hook() -> Option<std::sync::Arc<dyn Fn() + Send + Sync>> {
+    let slot = AUTOFIX_BINDINGS_READ_HOOK.get()?;
+    match slot.lock() {
+        Ok(installed) => installed.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    }
+}
+
 impl Storage {
     /// Acquire the internal connection lock for raw SQL access.
     ///
@@ -3100,6 +3136,9 @@ impl Storage {
     ///
     /// Returns an error if the query fails.
     pub fn autofix_bindings(&self) -> Result<Vec<AutofixBinding>> {
+        if let Some(hook) = autofix_bindings_read_hook() {
+            hook();
+        }
         let conn = lock_conn_read!(self)?;
         let mut stmt = conn.prepare_cached(
             "SELECT r.session_id, r.forge, r.host, r.repo, r.number, r.title, r.web_url, \

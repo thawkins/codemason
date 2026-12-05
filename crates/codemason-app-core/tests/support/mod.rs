@@ -113,6 +113,39 @@ pub fn make_app_with_storage(storage: Arc<Storage>) -> App {
     app
 }
 
+/// Read the Auto-fix panel's rows and wait for the read to land.
+///
+/// `App::refresh_autofix_panel` hands the read to a worker thread, so a test
+/// that asserts on the pane's rows waits here instead of sleeping: the helper
+/// applies a finished read and returns as soon as the panel is no longer
+/// reading. A read already in flight when it is called describes the state
+/// from before the test set the fixture up, so it is waited out first and the
+/// view the test reads is the one made afterwards.
+#[allow(dead_code)]
+pub fn read_autofix_panel(app: &mut App) {
+    wait_for_autofix_panel_read(app);
+    app.autofix_panel_read_at = None;
+    app.refresh_autofix_panel();
+    wait_for_autofix_panel_read(app);
+}
+
+/// Apply the Auto-fix panel read in flight, if any, and wait for it to land.
+#[allow(dead_code)]
+pub fn wait_for_autofix_panel_read(app: &mut App) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        app.refresh_autofix_panel();
+        if !app.autofix_panel_reading() {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the Auto-fix panel read never landed"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
 /// Makes `root` a permitted session root for `app`, as a `dirs.allowed_roots`
 /// entry would, by injecting a config into the processor's cache.
 ///

@@ -422,6 +422,9 @@ impl App {
         self.autofix_status.remove(&root);
         self.sidebar.dirty = true;
         self.autofix_panel_read_at = None;
+        // The card goes with the dialog that removed it: the app knows the
+        // request is no longer watched, so it does not need a read to tell it.
+        self.autofix_panel.forget_session(&root);
         Ok(Some(label_of(&request)))
     }
 
@@ -1095,9 +1098,11 @@ fn current_branch(dir: &Path) -> Option<String> {
 impl App {
     /// Show or hide the Auto-fix panel.
     ///
-    /// Showing it reads the watched requests and the watcher's state at once
-    /// ([`App::refresh_autofix_panel`]), so the first frame draws real rows.
-    /// Hiding it drops a text selection or context menu in it.
+    /// Showing it starts a fresh read of the watched requests and the
+    /// watcher's state ([`App::refresh_autofix_panel`]), so the pane draws the
+    /// read before it rather than waiting for the next tick; the fresh one
+    /// lands a pass later. Hiding it drops a text selection or context menu in
+    /// it.
     ///
     /// # Arguments
     ///
@@ -1115,60 +1120,89 @@ impl App {
         }
     }
 
-    /// Re-read the Auto-fix panel's rows.
+    /// Apply the Auto-fix panel read a worker has finished, and start the next
+    /// one.
     ///
-    /// Reads the bindings and the watcher heartbeat (both small SQLite
-    /// queries) at most once per [`AUTOFIX_PANEL_REFRESH`], so a frame does
-    /// no database work of its own. Called from the housekeeping pass.
+    /// Nothing here reads the database. The bindings, the watcher heartbeat and
+    /// the attempt counts are queries on the connection the watcher and every
+    /// other window write through, so a contended write parks the reader for as
+    /// long as the storage busy timeout (30 s): running them on the draw thread
+    /// is a frozen window. A worker thread reads them
+    /// ([`crate::autofix_panel::read_panel`]) and leaves the result in
+    /// [`App::autofix_panel_read`]; this pass moves a finished read into
+    /// [`App::autofix_panel`] and starts the next one once every
+    /// [`AUTOFIX_PANEL_REFRESH`]. Called from the housekeeping pass, one read at
+    /// a time.
     ///
     /// It runs whether or not the panel is shown: the status bar reads the
     /// same view for the focused session ([`App::autofix_status_line`]), and a
     /// session with Auto-fix on but nothing pending is exactly the case that
     /// has no wake-up to report.
     pub fn refresh_autofix_panel(&mut self) {
+        self.apply_autofix_panel_read();
         let due = self
             .autofix_panel_read_at
             .is_none_or(|at| at.elapsed() >= AUTOFIX_PANEL_REFRESH);
-        if !due {
+        // One read at a time: a second would only race the first into the slot,
+        // and the state it describes is already on its way.
+        if !due || self.autofix_panel_reading() {
             return;
         }
         self.autofix_panel_read_at = Some(std::time::Instant::now());
-        let bindings = match self.storage.autofix_bindings() {
-            Ok(bindings) => bindings,
-            Err(e) => {
-                tracing::warn!(error = %e, "autofix panel: bindings not read");
-                // The rows from the read before this one are no longer current,
-                // so they go rather than standing in for what could not be read.
-                // The watcher's state stays: the heartbeat is a different read,
-                // and it is what the pane's header is about.
-                let watcher = std::mem::take(&mut self.autofix_panel.watcher);
-                self.autofix_panel =
-                    crate::autofix_panel::AutofixPanelView::unreadable(watcher, e.to_string());
-                return;
-            }
-        };
-        // A summary describes the moment a wake-up fired, so it is dropped once
-        // the fact behind it is no longer true; this is the one place that sees
-        // every binding, so it is where that is noticed.
-        self.forget_spent_autofix_summaries(&bindings);
-        let beat = codemason_agent::autofix::WatcherHeartbeat::load(&self.storage);
         let storage = Arc::clone(&self.storage);
-        self.autofix_panel = crate::autofix_panel::autofix_view(
-            bindings,
-            beat.as_ref(),
-            chrono::Utc::now(),
-            |binding, kind| {
-                let Some(sha) = &binding.state.head_sha else {
-                    return 0;
-                };
-                storage
-                    .autofix_attempts(&binding.request.session_id, sha, kind)
-                    .unwrap_or_else(|e| {
-                        tracing::warn!(error = %e, kind, "autofix panel: attempts unreadable");
-                        0
-                    })
-            },
-        );
+        let watcher = self.autofix_panel.watcher.clone();
+        let slot = Arc::clone(&self.autofix_panel_read);
+        // A plain thread, not `spawn_blocking`: the read can sit for the whole
+        // storage busy timeout, and a pane that redraws every two seconds has no
+        // business holding a tokio worker for that; nor does it need a runtime
+        // to exist, so a headless `App` without one still fills its pane.
+        std::thread::spawn(move || {
+            let read = crate::autofix_panel::read_panel(&storage, watcher);
+            *slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(read);
+        });
+    }
+
+    /// Whether the panel's rows are being read off the draw thread, or a
+    /// finished read has landed and the pass has not applied it yet.
+    ///
+    /// `true` from the moment [`App::refresh_autofix_panel`] hands the read to
+    /// its worker until [`App::refresh_autofix_panel`] applies the result.
+    #[must_use]
+    pub fn autofix_panel_reading(&self) -> bool {
+        Arc::strong_count(&self.autofix_panel_read) > 1
+            || self
+                .autofix_panel_read
+                .lock()
+                .map_or(true, |slot| slot.is_some())
+    }
+
+    /// Move a finished panel read into place, if one has landed.
+    ///
+    /// A failed bindings read keeps the watcher section the panel already had
+    /// (the heartbeat is a different read, which may well have succeeded) and
+    /// clears the rows: the rows from the read before it can no longer be shown
+    /// as current, and a pane that drew them anyway would say the watcher is
+    /// watching requests it may no longer be watching.
+    fn apply_autofix_panel_read(&mut self) {
+        let landed = {
+            let mut slot = self
+                .autofix_panel_read
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot.take()
+        };
+        let Some(read) = landed else {
+            return;
+        };
+        if let Some(bindings) = &read.bindings {
+            // A summary describes the moment a wake-up fired, so it is dropped
+            // once the fact behind it is no longer true; this is the one place
+            // that sees every binding, so it is where that is noticed.
+            self.forget_spent_autofix_summaries(bindings);
+        }
+        self.autofix_panel = read.view;
     }
 
     /// Drop the status bar's Auto-fix summaries whose fact has stopped being

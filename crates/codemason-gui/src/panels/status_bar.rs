@@ -384,21 +384,32 @@ fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand>
         // the rest of its slot empty; a long one is cut with an ellipsis and
         // the hover gives it back whole.
         let slot_width = autofix_slot_width(ui);
+        // The slot is taken before the chip is drawn, and the chip is drawn
+        // inside it, so the item costs the same whatever the line says. Filling
+        // the room left over with space afterwards was a few points short
+        // whenever the line was cut - an elided galley stops just inside its
+        // ceiling - and a few points is enough to move the item after this one
+        // onto a row of its own.
+        let (slot, _) = ui.allocate_exact_size(
+            egui::vec2(
+                (slot_width - ui.spacing().item_spacing.x).max(0.0),
+                crate::material::chip::DENSE_HEIGHT,
+            ),
+            egui::Sense::hover(),
+        );
+        let mut slot_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(slot)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
         let chip = chip_dense_capped(
-            ui,
+            &mut slot_ui,
             palette,
             ChipKind::Assist,
             Some(Icon::Autofix),
             &line,
-            slot_width,
+            slot.width(),
         );
-        // A short line takes less than its slot, so the rest of the slot is
-        // filled with space: the bar's rows then cost the same whatever the
-        // line says, which is what the slot exists for.
-        let rest = slot_width - chip.rect.width() - ui.spacing().item_spacing.x;
-        if rest > 0.0 {
-            ui.add_space(rest);
-        }
         if plain_tooltip(chip, palette, &line).clicked() {
             command = Some(UiCommand::AutofixPanel);
         }

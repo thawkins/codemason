@@ -18,7 +18,9 @@
 //! Not counted (they land on the next wake of any kind): the OTLP exporter's
 //! failure notices, the periodic memory and code-index stat refreshes, and
 //! the connector status snapshot. They report external state and have no
-//! job to wait for.
+//! job to wait for. The Auto-fix panel's read is counted, because the pass is
+//! what applies it and the pane would otherwise draw a read that has finished
+//! until the window happened to wake for something else.
 //!
 //! Depends on nothing beyond the App's own state.
 
@@ -125,7 +127,8 @@ impl App {
             || option_outstanding(&self.active_tasks_reconcile_result)
             || queue_outstanding(&self.subagent_launch_results)
             || queue_outstanding(&self.startup_notices)
-            || queue_outstanding(&self.pending_project_sessions);
+            || queue_outstanding(&self.pending_project_sessions)
+            || self.autofix_panel_reading();
         let sessions = std::iter::once(&self.session)
             .chain(self.background.iter())
             .any(session_outstanding);

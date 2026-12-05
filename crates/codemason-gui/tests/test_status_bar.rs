@@ -245,6 +245,11 @@ fn bar_height_with_autofix(width: f32, line: Option<&str>) -> f32 {
         support::make_app()
     };
     app.session.session_id = Some("session-a".to_string());
+    // The bar's height is what this measures, and the model label is the
+    // widest item on it: one is long enough to wrap at these widths, and which
+    // one a fresh `App` resolves depends on a config cache the first App in the
+    // process fills. Pin it, so the measurement is about the Auto-fix line.
+    app.session.selected_model = Some("pinned/model".to_string());
     if let Some(line) = line {
         app.autofix_status
             .insert("session-a".to_string(), line.to_string());

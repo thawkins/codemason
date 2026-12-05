@@ -240,6 +240,38 @@ fn test_autofix_panel_sections_the_rows_by_project() {
 }
 
 #[test]
+fn test_autofix_panel_forgets_a_row_the_app_removed_itself() {
+    // Remove takes the card out of the pane with the dialog that answered it,
+    // and the counts follow: the pane is not left saying it watches one more
+    // request than it lists.
+    let mut view = autofix_view(
+        vec![
+            binding(1, RemoteKind::GitHub),
+            paused(binding(2, RemoteKind::GitHub)),
+        ],
+        None,
+        now(),
+        |_, _| 0,
+    );
+    assert_eq!(view.counts(), "1 watched, 1 paused");
+
+    view.forget_session("session-2");
+
+    assert_eq!(view.rows.len(), 1, "the removed row is gone");
+    assert_eq!(view.rows[0].label, "PR #1", "and the other row stays");
+    assert_eq!(view.watched_count, 1);
+    assert_eq!(view.paused_count, 0, "the paused count is the rows' own");
+    assert_eq!(view.counts(), "1 watched");
+
+    view.forget_session("session-2");
+    assert_eq!(
+        view.rows.len(),
+        1,
+        "forgetting a row twice is not a failure"
+    );
+}
+
+#[test]
 fn test_autofix_panel_lists_a_projectless_session_under_no_project() {
     // A session whose project record is gone still has a request: it is
     // listed under `No project` rather than dropped or given a blank heading.
@@ -499,7 +531,7 @@ async fn test_autofix_panel_view_refreshes_whether_or_not_the_panel_is_shown() {
     app.storage.set_session_autofix(&id, true).expect("on");
 
     assert!(!app.show_autofix_panel);
-    app.refresh_autofix_panel();
+    support::read_autofix_panel(&mut app);
     assert_eq!(
         app.autofix_panel.rows.len(),
         1,
@@ -585,7 +617,7 @@ async fn test_autofix_status_summary_is_dropped_when_the_binding_stops_being_tru
         app.autofix_status
             .insert(session.clone(), "CI failed: 3 attempts".to_string());
     }
-    app.refresh_autofix_panel();
+    support::read_autofix_panel(&mut app);
     assert_eq!(
         app.autofix_status_line().as_deref(),
         Some("CI failed: 3 attempts"),
@@ -608,8 +640,7 @@ async fn test_autofix_status_summary_is_dropped_when_the_binding_stops_being_tru
             state: "merged".to_string(),
         })
         .expect("merge");
-    app.autofix_panel_read_at = None;
-    app.refresh_autofix_panel();
+    support::read_autofix_panel(&mut app);
 
     assert!(
         app.autofix_status.is_empty(),
@@ -721,6 +752,9 @@ async fn test_autofix_panel_scroll_reaches_the_last_card_of_a_long_list() {
     // of one row per request stopped Ctrl+PageDown halfway down a long list.
     let mut app = support::make_app();
     app.set_autofix_panel_shown(true);
+    // The view below is the one the keys act on: wait out the read the show
+    // started, so it cannot land on top of it.
+    support::wait_for_autofix_panel_read(&mut app);
     app.autofix_panel = autofix_view(
         (1..=20).map(|n| binding(n, RemoteKind::GitHub)),
         Some(&heartbeat(now())),
@@ -747,6 +781,7 @@ async fn test_autofix_panel_scroll_stops_at_the_pane_measured_bottom() {
     // every frame it draws it, and that measurement is the bound.
     let mut app = support::make_app();
     app.set_autofix_panel_shown(true);
+    support::wait_for_autofix_panel_read(&mut app);
     app.autofix_panel = autofix_view(
         (1..=20).map(|n| binding(n, RemoteKind::GitHub)),
         Some(&heartbeat(now())),
@@ -805,6 +840,7 @@ fn app_watching(session: &str, directory: &str, number: u64) -> App {
         .set_session_autofix(session, true)
         .expect("autofix on");
     app.set_autofix_panel_shown(true);
+    support::read_autofix_panel(&mut app);
     app
 }
 
