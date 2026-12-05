@@ -245,9 +245,13 @@ per-project state lives in `.codemason/`. Start with
    column; a click opens the request in the browser, and a right-click anywhere
    on the card offers **Remove**, which stops Auto-fix watching it behind a
    confirmation (the same unbinding `/autofix unbind` does; the request itself is
-   left open) - plus the watcher's own
+   left open), and the pane answers the keyboard the same way - `Tab` reaches
+   the card, `Enter` or `Space` opens the request, `Shift+F10` opens **Remove**
+   with its item focused, and a headline or header value the pane had to cut
+   gives its whole text back on hover - plus the watcher's own
   state, any poll problems, and under the last-poll strip a **Check now**
-  button that scans every request the watcher would poll at once instead of
+  button that takes focus and runs on `Enter` or `Space`, scanning every
+  request the watcher would poll at once instead of
   waiting for its next scheduled poll), agents and teams. Each left-column tab
   title carries what its pane holds, in parentheses: `Context (42%)` (the share
   of the context window the last request used), `Auto-fix (2)` (the requests

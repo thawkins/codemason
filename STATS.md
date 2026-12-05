@@ -2,6 +2,30 @@
 
 **Version:** 1.0.188
 
+> **The Auto-fix pane answers the keyboard, milestone 4 (unreleased).** No
+> crate is added or removed: five commits change five `codemason-gui` sources
+> and add one, `panels/keyboard_owner.rs` (+89). `material::button` gains
+> `focusable_small_button` (+62) so **Check now** takes focus, `Enter` or
+> `Space` and a ring; `panels::keyboard_owner` records which pane control is
+> acting from the keyboard so `panels::prompt` routes that frame as
+> `Focus::Widget` - without it the same `Enter` that opened a card also
+> submitted the prompt's draft; `panels::autofix` opens the card's **Remove**
+> menu on `Shift+F10` and gives a cut header value back on hover;
+> `panels/messages.rs` makes a wake-up row focusable (`Sense::click()` in
+> place of `Sense::CLICK`) and hands a cut headline to
+> `material::feedback::plain_tooltip`; `panels/sessions.rs` records the
+> session-card request rows. Four test files carry the pins
+> (`test_autofix_panel_gui.rs` +178, `test_autofix_row.rs` +159,
+> `test_material_button.rs` +29, `test_sessions_row_card.rs` +38). Measured on
+> this branch at `1.0.188`: **925,617** Rust lines in **2,425** files (from
+> **924,920** in **2,424**). `cargo nextest run -p codemason-agent
+> -p codemason-storage -p codemason-app-core -p codemason-gui` passes
+> **8,230** tests (1 skipped) and `cargo test --doc --workspace` **343**;
+> `cargo clippy --workspace --all-targets`, `cargo fmt --all -- --check`, the
+> nine `scripts/check-*` guards and `scripts/check-doc-links.py` are clean.
+> README.md and QUICKSTART.md describe the keyboard access; SPEC.md is
+> unchanged (no user-facing command or tool moved).
+
 > **Auto-fix acts on the request it was told about, leads with its own guard
 > rail, and the watcher runs in every front end (unreleased).** No crate is
 > added or removed. Two feature commits, one lint fix and this documentation

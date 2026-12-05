@@ -1525,7 +1525,12 @@ argument: `/autofix unbind now` is an error, not a bare unbind.
 In the GUI, the Auto-fix panel (`Alt+X`) lists every request Auto-fix watches,
 and a right-click on a request's card offers **Remove**, which does the same as
 `/autofix unbind` for that request after asking first. The request itself is
-left open: nothing is merged, closed or pushed.
+left open: nothing is merged, closed or pushed. The pane works without a
+pointer: `Tab` reaches each card and the **Check now** button, `Enter` or
+`Space` opens the request (or runs the scan), and `Shift+F10` on a focused card
+opens **Remove** with its item focused, so `Enter` asks and `Esc` cancels.
+Text the pane has to cut - a long request title, a header value - gives its
+whole self back when the pointer rests on it.
 
 A PR or MR the agent opens with `github_create_pr` or `gitlab_create_mr`, or
 with `gh pr create` / `glab mr create` in a shell command, is bound
