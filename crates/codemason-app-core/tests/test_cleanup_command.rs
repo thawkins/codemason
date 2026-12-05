@@ -24,7 +24,9 @@ fn fixture_dir(name: &str) -> PathBuf {
         .join(name);
     let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
     std::fs::create_dir_all(&dir).expect("fixture dir");
-    dir.canonicalize().expect("canonical")
+    // Not `Path::canonicalize`: on Windows it adds the `\\?\` prefix, which
+    // `git worktree add` cannot create directories under.
+    codemason_agent::project::worktree::comparable_path(&dir)
 }
 
 /// `support::make_app()` with its launch directory (`cwd_path` and the launch

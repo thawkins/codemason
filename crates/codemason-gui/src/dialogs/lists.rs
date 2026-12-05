@@ -137,6 +137,7 @@ pub fn show_mcp_discover(ctx: &egui::Context, app: &mut App) -> bool {
                     &rows,
                     &hints,
                     selected,
+                    super::pickers::LIST_SHARE,
                     |_, _| (),
                 );
             }
@@ -221,6 +222,7 @@ pub fn show_plugins_list(ctx: &egui::Context, app: &mut App) -> bool {
                 &rows,
                 &hints,
                 selected,
+                super::pickers::LIST_SHARE,
                 |_, _| (),
             );
             if let Some(feedback) = &feedback {
@@ -315,6 +317,7 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
                 &rows,
                 &hints,
                 cursor,
+                super::pickers::LIST_SHARE,
                 |i, ui| {
                     if active[i] {
                         badge(ui, &palette, BadgeTone::Primary, ACTIVE_MARK);

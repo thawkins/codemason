@@ -445,11 +445,7 @@ impl PromptInput {
             // draft (spec `userquestion` FR-023, TC-012). Anywhere else in the
             // widget the prompt still takes typed text, as it does from a
             // focused button (see `types_into_prompt` above).
-            if other_focused
-                || crate::panels::question_widget::holds_keyboard(ctx).is_some()
-                || crate::panels::plan_widget::holds_keyboard(ctx)
-                || crate::panels::keyboard_owner::holds_keyboard(ctx)
-            {
+            if other_focused || widget_owns_keys {
                 return Focus::Widget {
                     has_selection: focused_has_selection(ctx),
                 };

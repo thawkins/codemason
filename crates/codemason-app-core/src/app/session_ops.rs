@@ -5526,10 +5526,6 @@ impl App {
             chrono::DateTime::parse_from_rfc3339(&session.created_at)
                 .ok()
                 .map(|dt| dt.with_timezone(&chrono::Utc));
-        // Map the primary session's short_sid to the current agent name
-        let short_sid = short_session_id(session_id);
-        self.sid_to_display_name
-            .insert(short_sid, self.session.agent_name.clone());
         self.session.messages = messages;
         // Structural change: restored messages replace the current timeline,
         // so the per-message render cache must be rebuilt from scratch.
@@ -5547,6 +5543,12 @@ impl App {
             .insert(short_sid, self.session.agent_name.clone());
         let mut restored_logs: Vec<(u32, u32, String, String)> = Vec::new();
         let mut step_counter = 0u32;
+        let tool_sid = self
+            .session
+            .session_id
+            .as_deref()
+            .map(short_session_id)
+            .unwrap_or_default();
         for msg in &self.session.messages {
             for part in &msg.parts {
                 if let MessagePart::ToolCall {
@@ -5558,14 +5560,8 @@ impl App {
                     // For restoration, treat each tool call as a unique step.1
                     step_counter += 1;
                     let substep = 1u32;
-                    let short_sid = self
-                        .session
-                        .session_id
-                        .as_deref()
-                        .map(short_session_id)
-                        .unwrap_or_default();
                     self.tool_step_map
-                        .insert(call_id.clone(), (short_sid, step_counter, substep));
+                        .insert(call_id.clone(), (tool_sid.clone(), step_counter, substep));
                     let icon = match state.status {
                         codemason_agent::message::ToolCallStatus::Completed => "[ok]",
                         codemason_agent::message::ToolCallStatus::Error => "[x]",
@@ -5576,12 +5572,6 @@ impl App {
             }
         }
         for (step, substep, tool, icon) in restored_logs {
-            let _short_sid = self
-                .session
-                .session_id
-                .as_deref()
-                .map(short_session_id)
-                .unwrap_or_default();
             self.push_log_no_agent(
                 LogLevel::Tool,
                 format!("[{step}.{substep}] {tool} {icon} (restored)"),

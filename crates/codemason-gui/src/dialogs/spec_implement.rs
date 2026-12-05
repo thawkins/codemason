@@ -31,10 +31,10 @@
 use codemason_app_core::app::spec_menu::{SpecEntry, spec_index};
 use egui::Id;
 
-use crate::dialogs::{DIALOG_CHROME, body_height, material_hint, material_modal_response};
+use crate::dialogs::pickers::entry_list_with;
+use crate::dialogs::{material_hint, material_modal_response};
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::dialog_actions;
-use crate::material::list::list_item;
 use crate::metrics::space;
 use crate::palette::Palette;
 
@@ -151,34 +151,26 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecPick> {
                      specs/<name>/SPEC.md to this project.",
                 );
             } else {
-                let height = body_height(ui.ctx(), LIST_SHARE, DIALOG_CHROME);
                 material_hint(ui, palette, SPECS_LABEL);
                 ui.add_space(space::SM);
-                egui::ScrollArea::vertical()
-                    .max_height(height)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            for (index, spec) in state.specs.iter().enumerate() {
-                                let item = list_item(
-                                    ui,
-                                    palette,
-                                    &spec.id,
-                                    Some(&spec.hint()),
-                                    None,
-                                    index == state.selected,
-                                );
-                                let usable = spec.implementable();
-                                if usable && item.double_clicked() {
-                                    clicked = Some(index);
-                                    implement = true;
-                                } else if item.clicked() {
-                                    clicked = Some(index);
-                                }
-                            }
-                        });
-                    });
+                let rows: Vec<String> = state.specs.iter().map(|s| s.id.clone()).collect();
+                let hints: Vec<Option<String>> =
+                    state.specs.iter().map(|s| Some(s.hint())).collect();
+                if let Some((index, double)) = entry_list_with(
+                    ui,
+                    palette,
+                    SPECS_LABEL,
+                    &rows,
+                    &hints,
+                    state.selected,
+                    LIST_SHARE,
+                    |_, _| (),
+                ) {
+                    clicked = Some(index);
+                    // A double click on a spec `/spec impl` refuses only
+                    // selects it.
+                    implement = double && state.specs[index].implementable();
+                }
             }
             if let Some(index) = clicked {
                 state.selected = index;

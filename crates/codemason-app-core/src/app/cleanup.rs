@@ -73,7 +73,9 @@
 use std::path::{Path, PathBuf};
 
 use codemason_agent::project::Project;
-use codemason_agent::project::worktree::{list_worktrees, remove_worktree, worktree_is_dirty};
+use codemason_agent::project::worktree::{
+    comparable_path, list_worktrees, remove_worktree, worktree_is_dirty,
+};
 use codemason_agent::team::{TeamStatus, TeamStore, blocking_members};
 use codemason_types::event::Event;
 
@@ -419,9 +421,10 @@ impl App {
                 }
             };
             for listing in listings {
+                let listed = comparable_path(&listing.path);
                 let owned = recorded
                     .iter()
-                    .any(|row| Path::new(&row.path) == listing.path.as_path());
+                    .any(|row| comparable_path(Path::new(&row.path)) == listed);
                 let link = if owned {
                     WorktreeLink::Session
                 } else {
@@ -496,9 +499,10 @@ impl App {
     /// * `directories_in_use` - the directories open views work in, as
     ///   [`Self::directories_in_use`] returns them.
     fn path_in_use(path: &std::path::Path, directories_in_use: &[PathBuf]) -> bool {
+        let path = comparable_path(path);
         directories_in_use
             .iter()
-            .any(|dir| path_is_within(dir, path))
+            .any(|dir| path_is_within(&comparable_path(dir), &path))
     }
 
     /// The directories the focused and every parked session are working in.
@@ -839,14 +843,14 @@ impl App {
             .session_worktrees_all()
             .map_err(|e| e.to_string())?
             .iter()
-            .any(|row| Path::new(&row.path) == path);
+            .any(|row| comparable_path(Path::new(&row.path)) == comparable_path(path));
         if owned {
             return Err("a session on record owns it again; it is not an orphan".to_string());
         }
         let registered = list_worktrees(project)
             .map_err(|e| e.to_string())?
             .iter()
-            .any(|listing| listing.path == path);
+            .any(|listing| comparable_path(&listing.path) == comparable_path(path));
         if !registered {
             return Err("git no longer lists it as a worktree of this project".to_string());
         }
@@ -873,7 +877,7 @@ impl App {
             .session_worktrees(&project.id)
             .map_err(|e| e.to_string())?
             .iter()
-            .any(|row| Path::new(&row.path) == path);
+            .any(|row| comparable_path(Path::new(&row.path)) == comparable_path(path));
         if !owned {
             return Err("no longer a session worktree of this project".to_string());
         }
@@ -917,7 +921,7 @@ impl App {
         let unused = self
             .prunable_worktree_paths(&project.id)?
             .iter()
-            .any(|candidate| candidate == path);
+            .any(|candidate| comparable_path(candidate) == comparable_path(path));
         if !unused {
             return Err("no longer unused: a live session uses it again".to_string());
         }
