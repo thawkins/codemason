@@ -46,7 +46,7 @@ fn test_watchdog_timeout_defaults_to_300_seconds() {
 /// default rather than arming a zero-length window.
 #[test]
 fn test_watchdog_timeout_round_trips_and_zero_falls_back() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
     let store = TeamStore::create("rt-team", "lead-1", &workspace, true).expect("create team");
@@ -118,7 +118,7 @@ fn test_manager_seeds_timeout_from_team_settings() {
 
     // A team whose config names a window gets exactly that window.
     let bus = Arc::new(codemason_agent::event::EventBus::new(16));
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
     let store = TeamStore::create("wd-seed-2", "lead-1", &workspace, true).expect("create team");

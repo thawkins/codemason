@@ -848,7 +848,7 @@ fn joined_text(app: &codemason_app_core::app::App) -> String {
 fn temp_dir(tag: &str) -> std::path::PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
+    let dir = crate::test_temp_root().join(format!(
         "codemason-tui-deep-{}-{}-{}",
         std::process::id(),
         tag,

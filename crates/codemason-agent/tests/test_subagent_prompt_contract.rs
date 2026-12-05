@@ -32,7 +32,7 @@ use codemason_config::Config;
 /// The section runs to the next `## ` heading, so an assertion here cannot be
 /// satisfied by text belonging to a later part of the prompt.
 fn sub_agent_block(config: &Config) -> String {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let mut agent = AgentInfo::new("general", "General-purpose agent");
     agent.mode = AgentMode::Primary;
 
@@ -336,7 +336,7 @@ fn the_prompt_uses_the_same_vocabulary_as_the_tool_descriptions() {
 /// contract would spend tokens on a capability it does not have.
 #[test]
 fn the_contract_block_is_scoped_to_primary_agents() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let mut agent = AgentInfo::new("explore", "Exploration agent");
     agent.mode = AgentMode::Subagent;
 

@@ -29,7 +29,14 @@ fn big_input(bytes: usize) -> String {
 fn test_hook_process_limits_pre_tool_hook_is_killed_at_its_timeout() {
     let hooks = hook(HookTrigger::PreToolUse, "sleep 20", 1);
     let started = Instant::now();
-    let result = run_pre_tool_use_hooks(&hooks, &std::env::temp_dir(), "Write", "{}", "sess", None);
+    let result = run_pre_tool_use_hooks(
+        &hooks,
+        &crate::test_temp_root(),
+        "Write",
+        "{}",
+        "sess",
+        None,
+    );
     assert!(
         started.elapsed() < Duration::from_secs(10),
         "returned after {:?}",
@@ -50,7 +57,7 @@ fn test_hook_process_limits_large_input_still_runs_the_guard() {
     );
     let result = run_pre_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "Write",
         &big_input(200 * 1024),
         "sess",
@@ -68,7 +75,7 @@ fn test_hook_process_limits_hook_ignoring_stdin_while_printing_does_not_deadlock
     let started = Instant::now();
     let result = run_pre_tool_use_hooks(
         &hooks,
-        &std::env::temp_dir(),
+        &crate::test_temp_root(),
         "Write",
         &big_input(300 * 1024),
         "sess",
@@ -84,7 +91,7 @@ fn test_hook_process_limits_hook_ignoring_stdin_while_printing_does_not_deadlock
 
 #[tokio::test]
 async fn test_hook_process_limits_post_tool_hook_does_not_outlive_its_timeout() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let marker = dir.path().join("late");
     let command = format!(
         "sleep 3; echo late > '{}'",

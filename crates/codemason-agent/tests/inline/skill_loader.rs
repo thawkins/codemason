@@ -1,6 +1,11 @@
 //! Tests for loader.rs (M8/T8.4).
 //! Compiled as a submodule via #[path], super::* resolves to the source module.
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 use std::path::PathBuf;
 
@@ -315,7 +320,7 @@ fn test_multiline_body() {
 
 #[test]
 fn test_discover_skills_from_project_dir() {
-    let tmp = std::env::temp_dir().join("codemason_test_discover_project");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discover_project");
     let _ = std::fs::remove_dir_all(&tmp);
 
     let skills_dir = tmp.join(".codemason").join("skills");
@@ -344,7 +349,7 @@ fn test_discover_skills_from_project_dir() {
 
 #[test]
 fn test_discover_skills_empty_working_dir() {
-    let tmp = std::env::temp_dir().join("codemason_test_discover_empty");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discover_empty");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).expect("create temp dir");
 
@@ -362,7 +367,7 @@ fn test_discover_skills_nonexistent_dir() {
 
 #[test]
 fn test_discover_skills_monorepo_nested() {
-    let tmp = std::env::temp_dir().join("codemason_test_discover_monorepo");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discover_monorepo");
     let _ = std::fs::remove_dir_all(&tmp);
 
     // Subdirectory with its own .codemason/skills/
@@ -392,7 +397,7 @@ fn test_discover_skills_monorepo_nested() {
 
 #[test]
 fn test_discover_skills_multiple() {
-    let tmp = std::env::temp_dir().join("codemason_test_discover_multi");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discover_multi");
     let _ = std::fs::remove_dir_all(&tmp);
 
     let skills_dir = tmp.join(".codemason").join("skills");
@@ -423,7 +428,7 @@ fn test_discover_skills_multiple() {
 
 #[test]
 fn test_discover_skills_skips_non_directories() {
-    let tmp = std::env::temp_dir().join("codemason_test_discover_skip_files");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discover_skip_files");
     let _ = std::fs::remove_dir_all(&tmp);
 
     let skills_dir = tmp.join(".codemason").join("skills");
@@ -450,7 +455,7 @@ fn test_discover_skills_skips_non_directories() {
 
 #[test]
 fn test_discover_skills_with_extra_files() {
-    let tmp = std::env::temp_dir().join("codemason_test_discover_extras");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discover_extras");
     let _ = std::fs::remove_dir_all(&tmp);
 
     let skill_dir = tmp.join(".codemason").join("skills").join("deploy");
@@ -484,7 +489,7 @@ fn test_discover_skills_with_extra_files() {
 
 #[test]
 fn test_discover_skills_extra_dirs() {
-    let tmp = std::env::temp_dir().join("codemason_test_discover_extra");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discover_extra");
     let _ = std::fs::remove_dir_all(&tmp);
 
     // Create an extra dir with a skill
@@ -523,7 +528,7 @@ fn test_discover_skills_extra_dirs() {
 
 #[test]
 fn test_discover_skills_extra_dirs_overridden_by_project() {
-    let tmp = std::env::temp_dir().join("codemason_test_discover_extra_override");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discover_extra_override");
     let _ = std::fs::remove_dir_all(&tmp);
 
     // Extra dir has a skill called "deploy"
@@ -561,7 +566,7 @@ fn test_discover_skills_extra_dirs_overridden_by_project() {
 
 #[test]
 fn test_discover_skills_extra_dirs_nonexistent() {
-    let tmp = std::env::temp_dir().join("codemason_test_discover_extra_noexist");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discover_extra_noexist");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).expect("create tmp");
 
@@ -574,7 +579,7 @@ fn test_discover_skills_extra_dirs_nonexistent() {
 
 #[test]
 fn test_discover_skills_agents_project_dir() {
-    let tmp = std::env::temp_dir().join("codemason_test_discover_agents_project");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discover_agents_project");
     let _ = std::fs::remove_dir_all(&tmp);
 
     let skill_dir = tmp.join(".agents").join("skills").join("mcp-builder");
@@ -603,7 +608,7 @@ fn test_discover_skills_agents_project_dir() {
 #[test]
 fn test_discover_skills_all_openskills_project_variants() {
     // .agent/, .agents/, and .claude/ skills dirs are all scanned.
-    let tmp = std::env::temp_dir().join("codemason_test_discover_openskills_variants");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discover_openskills_variants");
     let _ = std::fs::remove_dir_all(&tmp);
 
     for (dir_name, skill_name) in [
@@ -638,7 +643,7 @@ fn test_discover_skills_all_openskills_project_variants() {
 
 #[test]
 fn test_discovery_roots_include_agents_skills_project_and_global() {
-    let tmp = std::env::temp_dir().join("codemason_test_discovery_roots_agents");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discovery_roots_agents");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).expect("create tmp");
 
@@ -677,7 +682,7 @@ fn test_discovery_roots_include_agents_skills_project_and_global() {
 fn test_discovery_roots_agents_project_precedes_codemason_project() {
     // `.agents/skills/` sits before `.codemason/skills/` so a `.codemason` pack wins a
     // name clash (higher scope), while `.agents` still overrides the user scope.
-    let tmp = std::env::temp_dir().join("codemason_test_discovery_roots_order");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discovery_roots_order");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).expect("create tmp");
 
@@ -702,7 +707,7 @@ fn test_discovery_roots_agents_project_precedes_codemason_project() {
 
 #[test]
 fn test_discovery_roots_includes_extra_dirs_as_personal() {
-    let tmp = std::env::temp_dir().join("codemason_test_discovery_roots_extra");
+    let tmp = target_temp::test_temp_root().join("codemason_test_discovery_roots_extra");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).expect("create tmp");
 

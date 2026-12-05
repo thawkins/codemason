@@ -21,7 +21,7 @@ impl Drop for CwdGuard {
 /// Enter a fresh temp working directory with an empty `.codemason/`.
 fn enter_temp_dir() -> (CwdGuard, tempfile::TempDir) {
     let original = std::env::current_dir().expect("cwd");
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     std::env::set_current_dir(temp.path()).expect("set cwd");
     std::fs::create_dir_all(temp.path().join(".codemason")).expect("create .codemason");
     (CwdGuard(original), temp)

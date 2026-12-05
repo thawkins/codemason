@@ -217,7 +217,7 @@ fn make_processor(probe: SlowProbe) -> SessionProcessor {
 #[tokio::test]
 async fn test_tool_task_is_aborted_with_its_turn() {
     let _loop_telemetry = crate::loop_telemetry_shared();
-    let dir = tempfile::tempdir().expect("session dir");
+    let dir = crate::test_temp_dir().expect("session dir");
     let started = Arc::new(AtomicBool::new(false));
     let dropped = Arc::new(AtomicBool::new(false));
     let processor = Arc::new(make_processor(SlowProbe {

@@ -489,7 +489,7 @@ async fn test_skill_manage_reports_a_stale_entry_when_it_applies_the_restriction
     // drives the tool end to end and proves it reported by observing that the
     // ledger already holds the entry when the test asks for it again.
     reset_unresolved_allowed_tools_for_test();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let skill_dir = tmp.path().join(".codemason/skills/fr029-typo");
     std::fs::create_dir_all(&skill_dir).expect("mkdir skill");
     std::fs::write(

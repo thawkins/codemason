@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 #[test]
@@ -30,7 +35,7 @@ fn test_archive_manifest_serialization() {
 
 #[test]
 fn test_sha256_file_empty() {
-    let temp_dir = tempfile::tempdir().unwrap();
+    let temp_dir = target_temp::test_temp_dir().unwrap();
     let file_path = temp_dir.path().join("empty.txt");
     fs::write(&file_path, b"").unwrap();
 
@@ -44,7 +49,7 @@ fn test_sha256_file_empty() {
 
 #[test]
 fn test_sha256_file_content() {
-    let temp_dir = tempfile::tempdir().unwrap();
+    let temp_dir = target_temp::test_temp_dir().unwrap();
     let file_path = temp_dir.path().join("test.txt");
     fs::write(&file_path, b"hello world").unwrap();
 

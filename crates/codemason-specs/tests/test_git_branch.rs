@@ -27,6 +27,8 @@ fn test_spec_branch_name_with_underscores() {
 
 #[test]
 fn test_create_spec_branch_not_a_repo() {
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let tmp = TempDir::new().expect("tempdir");
     // No git init - should return NotARepo.
     let result = create_spec_branch("test-spec", tmp.path());
@@ -37,7 +39,7 @@ fn test_create_spec_branch_not_a_repo() {
 
 #[test]
 fn test_create_spec_branch_success() {
-    let tmp = TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     init_git_repo(tmp.path());
 
     let result = create_spec_branch("my-feature", tmp.path());
@@ -57,7 +59,7 @@ fn test_create_spec_branch_success() {
 
 #[test]
 fn test_create_spec_branch_already_exists() {
-    let tmp = TempDir::new().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     init_git_repo(tmp.path());
 
     // Create the branch first.

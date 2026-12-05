@@ -14,7 +14,7 @@ use codemason_tools_extended::archdoc::{LocalAcquisitionBudget, acquire_local};
 fn test_nfr004_local_acquisition_of_100_files_is_within_budget() {
     let dir = tempfile::Builder::new()
         .prefix("govcreate-nfr004")
-        .tempdir()
+        .tempdir_in(crate::test_temp_root())
         .expect("tempdir");
     let src = dir.path().join("src");
     std::fs::create_dir(&src).expect("mkdir");

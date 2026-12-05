@@ -31,6 +31,20 @@
 
 ### Changed
 
+- Changed: tests create their scratch directories and files under the
+  workspace's git-ignored `target/temp/` instead of the system temp directory
+  (`/tmp`). Each crate with such tests has a `tests/target_temp.rs` helper:
+  `test_temp_dir()` is a drop-in for `tempfile::TempDir::new()` /
+  `tempfile::tempdir()` (deleted on drop), and `test_temp_root()` replaces
+  `std::env::temp_dir()` and roots `NamedTempFile::new_in` and
+  `Builder::tempdir_in`. Tests that need a directory outside any repository or
+  project keep the system temp directory, each with a comment saying why: "not
+  a repo" git tests (one created a real `spec/test-spec` branch in the
+  workspace when pointed at `target/temp`), code-index scans (the workspace
+  `.gitignore` ignores `target/`), lookups that search parent folders for
+  `.codemason/`, `AGENTS.md`, blueprints, memories and MCP config, and paths
+  that must lie outside a sandboxed root.
+
 - Changed: a Material consistency pass over the GUI dialogs, checked by
   rendering all 34 of them in `document-light` and `document-dark`.
   - Two-option confirmations (`/quit`, the database and compaction prunes,
@@ -76,8 +90,11 @@
   kills the agent run. The tool watchdog fired at 5000 s while the question card
   waits 6000 s before answering with its default; the deadline is now one
   constant, `codemason_types::question::ANSWER_TIMEOUT`, shared by the card and
-  the askpass broker, and `TOOL_WATCHDOG_TIMEOUT` is derived from it plus five
-  minutes (6300 s) (deep-refactor audit 2026-12-05, AG3-01).
+  the askpass broker, and the watchdog now keeps a call alive for that deadline
+  plus five minutes (`TOOL_QUESTION_WINDOW`) past every question it raises -
+  also a sudo prompt that appears late in a long Bash call. The 5000 s base for
+  a call that asks nothing is unchanged (deep-refactor audit 2026-12-05,
+  AG3-01).
 - Fixed: a team quality-gate hook given more stdin than the pipe holds, which
   never reads it, now times out after 30 s. The stdin write finished before the
   timer started, so it blocked for ever; it now runs alongside the timed wait

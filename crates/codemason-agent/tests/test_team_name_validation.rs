@@ -36,7 +36,7 @@ const MALICIOUS: &[&str] = &[
 ];
 
 fn temp_workdir() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = crate::test_temp_dir().expect("temp dir");
     std::fs::create_dir_all(dir.path().join(".codemason")).expect("project .codemason");
     dir
 }

@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 use crate::analysis::{AnalysisEngine, AnalysisResult, SourceBody};
 use crate::session::{NoopObserver, SessionObserver};
@@ -269,7 +274,7 @@ async fn iterative_researcher_node_compresses_with_compression_engine() {
 
 #[tokio::test]
 async fn iterative_researcher_node_persists_sources_to_vault() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let project_root = tmp.path();
     let vault = SourceVault::open(project_root, "vault-run").unwrap();
 

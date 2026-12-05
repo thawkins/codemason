@@ -4,6 +4,10 @@
 //! from INFERRED) and FR-021 (no existing sub-command is altered - this
 //! test verifies the new method is additive).
 
+// These tests use the system temp dir on purpose: indexing honours the
+// workspace .gitignore, which ignores target/, so a project under
+// target/temp would index nothing.
+
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::graph::BuildResult;
 use codemason_codeindex::types::CodeIndexConfig;

@@ -216,8 +216,9 @@ Tool execution is gated by the multi-layered permission system:
 - A permission prompt times out to **deny** (safe default).
 
 A tool task that neither finishes nor panics is killed at the tool watchdog
-timeout (`TOOL_WATCHDOG_TIMEOUT` = 6300 s, five minutes past the 6000 s a
-question waits for its answer) and the whole run is terminated with
+timeout (`TOOL_WATCHDOG_TIMEOUT` = 5000 s, extended to five minutes past the
+6000 s answer deadline of any question the call raises) and the whole run is
+terminated with
 status `error`; an ordinary task join failure is logged and skipped instead.
 
 ---
@@ -256,7 +257,7 @@ spawned tool task; `ToolCallBatch` at step end) -> `MessageEnd`.
 | 5 | User cancel | `FinishReason::Cancelled`, partial message persisted |
 | 6 | Human interrupt (`Esc` during a `/loop` run) | `HumanIntervention` -> status `interrupted`; takes precedence over budget at safe points |
 | 7 | Unrecoverable provider error (prep or stream stage) | status `error`, `Err` returned |
-| 8 | Tool watchdog | tool stalls past 6300 s -> run terminated |
+| 8 | Tool watchdog | tool stalls past 5000 s (longer while its question is open) -> run terminated |
 
 Not terminations: the one-shot sub-agent summary nudge, and verification
 failures that still have steps remaining (they become the next observation).

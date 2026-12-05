@@ -8,6 +8,12 @@
 // helper is loaded once per child (AGENTS-LANGUAGE.md, "Test Organization").
 #![allow(clippy::duplicate_mod)]
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[path = "target_temp.rs"]
+mod target_temp;
+#[allow(unused_imports)]
+pub use target_temp::{test_temp_dir, test_temp_root};
+
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 #[path = "../../codemason-app-core/tests/term_events/mod.rs"]

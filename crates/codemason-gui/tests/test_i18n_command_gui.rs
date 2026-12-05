@@ -87,7 +87,7 @@ fn enter_isolated_project() -> (
     let guard = test_lock();
     let env_guard = EnvGuard::new();
 
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     unsafe { std::env::set_var("XDG_CONFIG_HOME", temp.path().join(".config")) };
     unsafe { std::env::remove_var("CODEMASON_CONFIG") };
     unsafe { std::env::remove_var("CODEMASON_CONFIG_CONTENT") };

@@ -93,7 +93,7 @@ fn test_env_token_blank_is_ignored() {
 #[test]
 #[serial_test::serial]
 fn test_stored_token_reads_config_file() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let dir = temp.path().join("codemason");
     std::fs::create_dir_all(&dir).expect("config dir");
     std::fs::write(dir.join("github_token"), "ghu_stored\n").expect("write token");
@@ -113,7 +113,7 @@ fn test_stored_token_reads_config_file() {
 #[test]
 #[serial_test::serial]
 fn test_resolve_github_token_prefers_env_then_stored() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let dir = temp.path().join("codemason");
     std::fs::create_dir_all(&dir).expect("config dir");
     std::fs::write(dir.join("github_token"), "ghp_from_file").expect("write token");
@@ -181,7 +181,7 @@ fn test_resolve_from_stored_keeps_app_token_when_gh_disabled() {
 #[test]
 #[serial_test::serial]
 fn test_resolve_github_token_defers_app_token_to_gh_cli() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let dir = temp.path().join("codemason");
     std::fs::create_dir_all(&dir).expect("config dir");
     // Synthetic GitHub App token: the shape of the real stored credential.

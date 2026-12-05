@@ -96,7 +96,7 @@ fn test_fr006_system_prompt_names_both_spellings() {
     };
     use codemason_config::Config;
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let agent = AgentInfo::new("general", "g");
     let config = Config::default();
 

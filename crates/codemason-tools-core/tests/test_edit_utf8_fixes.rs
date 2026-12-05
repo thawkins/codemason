@@ -10,7 +10,6 @@ use codemason_tools_core::edit::EditTool;
 use codemason_tools_core::multiedit::MultiEditTool;
 use codemason_tools_core::{Tool, ToolContext};
 use serde_json::json;
-use tempfile::TempDir;
 
 /// Serialise the shared read-timestamp map across tests in this binary.
 fn test_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -45,7 +44,7 @@ fn write_file_bytes(dir: &Path, name: &str, content: &[u8]) -> PathBuf {
 #[tokio::test]
 async fn test_edit_preserves_crlf_via_flexible_lane_on_eol_mismatch() {
     let _guard = test_lock();
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "crlf2.txt", "alpha\r\nbeta\r\ngamma\r\n");
     let c = ctx(tmp.path());
     let input = json!({
@@ -73,7 +72,7 @@ async fn test_edit_preserves_crlf_via_flexible_lane_on_eol_mismatch() {
 #[tokio::test]
 async fn test_edit_bom_round_trip() {
     let _guard = test_lock();
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file_bytes(
         tmp.path(),
         "bom.txt",
@@ -107,7 +106,7 @@ async fn test_edit_bom_round_trip() {
 #[tokio::test]
 async fn test_multiedit_bom_round_trip() {
     let _guard = test_lock();
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file_bytes(tmp.path(), "bom2.txt", b"\xef\xbb\xbfalpha\nbeta\n");
     let c = ctx(tmp.path());
     let input = json!({
@@ -132,7 +131,7 @@ async fn test_multiedit_bom_round_trip() {
 #[tokio::test]
 async fn test_edit_rejects_non_utf8_with_precise_message() {
     let _guard = test_lock();
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = tmp.path().join("binary.bin");
     fs::write(&path, [0x66, 0x6f, 0x6f, 0xff, 0xfe]).expect("write invalid UTF-8");
     let c = ctx(tmp.path());

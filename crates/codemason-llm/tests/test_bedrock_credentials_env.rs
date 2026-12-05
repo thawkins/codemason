@@ -89,7 +89,7 @@ fn test_resolve_aws_credentials_profile_from_file() {
     let _guard = env_lock();
     clear_aws_env();
 
-    let mut file = tempfile::NamedTempFile::new().expect("tempfile");
+    let mut file = tempfile::NamedTempFile::new_in(crate::test_temp_root()).expect("tempfile");
     file.write_all(
         b"[work]\naws_access_key_id = AKIAPROFILE\naws_secret_access_key = profilesecret\nregion = eu-west-3\n",
     )

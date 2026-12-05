@@ -79,7 +79,7 @@ impl Drop for LaunchEnv {
 fn enter_empty_project() -> (MutexGuard<'static, ()>, LaunchEnv, tempfile::TempDir) {
     let guard = crate::global_env_lock();
     let env = LaunchEnv::new();
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     // SAFETY: see `LaunchEnv::drop`; the lock makes this single-threaded.
     unsafe { std::env::set_var("XDG_CONFIG_HOME", temp.path().join(".config")) };
     unsafe { std::env::remove_var("CODEMASON_CONFIG") };

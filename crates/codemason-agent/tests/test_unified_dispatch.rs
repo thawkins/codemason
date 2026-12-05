@@ -281,7 +281,7 @@ fn make_processor(
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     };
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     Ok(Harness {
         processor,
         working_dir: tmp.path().to_path_buf(),
@@ -467,7 +467,7 @@ async fn test_schema_violation_stops_before_hooks_and_permissions() -> Result<()
     let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
-    let marker_dir = tempfile::tempdir().expect("marker dir");
+    let marker_dir = crate::test_temp_dir().expect("marker dir");
     let marker = marker_dir.path().join("hook-ran");
     // A `pre_tool_use` hook that records that it ran, for every tool.
     let config = serde_json::json!({

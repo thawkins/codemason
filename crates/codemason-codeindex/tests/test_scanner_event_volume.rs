@@ -11,6 +11,10 @@
 //! The scan now counts skip reasons and reports them in one summary line, so
 //! the event count must stay flat as the number of skipped files grows.
 
+// These tests use the system temp dir on purpose: indexing honours the
+// workspace .gitignore, which ignores target/, so a project under
+// target/temp would index nothing.
+
 use std::path::PathBuf;
 
 use codemason_codeindex::scanner::scan_directory;

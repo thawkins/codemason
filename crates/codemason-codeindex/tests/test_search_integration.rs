@@ -7,7 +7,7 @@ use codemason_codeindex::search::{FtsIndex, FtsSymbol};
 /// Mimic how `full_reindex` adds symbols: `remove_file` + `add_symbols` per file
 #[test]
 fn test_incremental_add_many_files() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let fts_path = dir.path().join("fts");
     let fts = FtsIndex::open(&fts_path).unwrap();
 

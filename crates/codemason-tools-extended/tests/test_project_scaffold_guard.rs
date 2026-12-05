@@ -18,7 +18,7 @@ use codemason_tools_extended::project_scaffold::{
 fn temp_target(name: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix(name)
-        .tempdir()
+        .tempdir_in(crate::test_temp_root())
         .expect("tempdir")
 }
 

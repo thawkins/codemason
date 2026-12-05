@@ -18,7 +18,7 @@
 //!    that the task is not deleted.
 //!
 //! `#[cfg(unix)]` is not needed: every fixture lives in its own
-//! `tempfile::tempdir()`, so nothing is written into the repository.
+//! `crate::test_temp_dir()`, so nothing is written into the repository.
 
 use std::sync::Arc;
 
@@ -52,7 +52,7 @@ fn team_with_task(
     std::path::PathBuf,
     TaskStore,
 ) {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().to_path_buf();
     std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
     let store = TeamStore::create(name, LEAD, &workspace, true).expect("create team");

@@ -48,7 +48,7 @@ async fn test_router_save_confirm_persists_and_activates() {
         left_pane_focused: true,
         error: None,
     });
-    let config_path = std::env::temp_dir().join(format!(
+    let config_path = crate::test_temp_root().join(format!(
         "codemason-router-save-confirm-{}.json",
         std::process::id()
     ));
@@ -148,7 +148,7 @@ async fn test_router_save_cancel_does_not_persist() {
         left_pane_focused: true,
         error: None,
     });
-    let config_path = std::env::temp_dir().join(format!(
+    let config_path = crate::test_temp_root().join(format!(
         "codemason-router-save-cancel-{}.json",
         std::process::id()
     ));

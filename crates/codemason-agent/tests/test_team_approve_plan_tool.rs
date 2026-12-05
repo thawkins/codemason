@@ -21,7 +21,7 @@
 //! 6. The member's `plan_request_id` is cleared once the verdict is sent, so a
 //!    later approval cannot be correlated with a stale plan.
 //!
-//! Every fixture lives in its own `tempfile::tempdir()`, so nothing is written
+//! Every fixture lives in its own `crate::test_temp_dir()`, so nothing is written
 //! into the repository.
 
 use codemason_agent::team::{Mailbox, MemberStatus, PlanStatus, TeamMember, TeamStore};
@@ -40,7 +40,7 @@ const TEAMMATE_ID: &str = "tm-001";
 /// directory.
 fn workspace_with_plan_pending_teammate()
 -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().to_path_buf();
     std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
     let mut store = TeamStore::create("alpha", LEAD, &workspace, true).expect("create team");

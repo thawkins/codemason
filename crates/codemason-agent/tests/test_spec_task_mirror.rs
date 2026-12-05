@@ -48,7 +48,7 @@ fn base_ctx() -> ToolContext {
 /// Create a one-task spec (`T-001`) under a fresh temp specs root and return the
 /// matching `SpecManager`.
 async fn spec_manager_with_task() -> (SpecManager, tempfile::TempDir) {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let specs_root = tmp.path();
 
     let id = codemason_specs::spec::SpecId::new("testspec").expect("valid id");

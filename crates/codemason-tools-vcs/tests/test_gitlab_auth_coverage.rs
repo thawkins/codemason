@@ -117,7 +117,7 @@ impl Drop for EnvRestore {
 /// GitLab env layer cleared, all under the process lock.
 fn with_isolated_env<T>(f: impl FnOnce(&PathBuf) -> T) -> T {
     let _lock = crate::global_env_lock();
-    let home = tempfile::tempdir().expect("tempdir");
+    let home = crate::test_temp_dir().expect("tempdir");
     let home_str = home.path().to_string_lossy().to_string();
     let _restore = EnvRestore::apply(&[
         ("HOME", Some(home_str.clone())),

@@ -51,7 +51,7 @@ const NEWER: &str = "# Progress Fixture\n\n## Executive Summary\n\nRetrieval red
 
 /// A manager over a temp root holding `progspec` with the two fixture reports.
 fn fixture() -> (TempDir, ResearchManager) {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_report(&research_root, "progspec", "2025-01-10", OLDER);
     write_report(&research_root, "progspec", "2025-02-14", NEWER);

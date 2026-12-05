@@ -20,6 +20,12 @@
 // provider-configured and a provider-free environment render the same deck
 // (spec `diffdeck` FR-021).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[path = "target_temp.rs"]
+mod target_temp;
+#[allow(unused_imports)]
+pub use target_temp::{test_temp_dir, test_temp_root};
+
 // Crate-root shims: `src/session/fallback.rs` (included by
 // `test_session_fallback.rs` below via `#[path]`) refers to `crate::document`
 // and `crate::source`, which must exist at this binary's root. The prelude file

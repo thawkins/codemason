@@ -2,11 +2,16 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 #[test]
 fn test_workspace_files_skips_build_and_session_dirs() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let root = dir.path();
     std::fs::write(root.join("top.txt"), "root").expect("root file");
     std::fs::create_dir_all(root.join("src/sub")).expect("src dir");
@@ -32,7 +37,7 @@ fn test_workspace_files_skips_build_and_session_dirs() {
 
 #[test]
 fn test_compute_change_summary_counts_match_induced_changes() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let root = dir.path();
     std::fs::write(root.join("a.txt"), "original\n").expect("a");
     std::fs::create_dir_all(root.join("sub")).expect("sub");
@@ -71,7 +76,7 @@ fn test_compute_change_summary_counts_match_induced_changes() {
 
 #[test]
 fn test_rollback_restores_captured_contents() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let root = dir.path();
     std::fs::write(root.join("a.txt"), "original\n").expect("a");
     let snapshot = take_snapshot("s1", "m1", &[root.join("a.txt")]).expect("snap");
@@ -102,6 +107,8 @@ fn test_rollback_restores_captured_contents() {
 
 #[tokio::test]
 async fn test_git_state_is_none_outside_a_repository() {
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let dir = tempfile::tempdir().expect("tempdir");
     assert!(
         git_state(dir.path()).await.is_none(),
@@ -111,7 +118,7 @@ async fn test_git_state_is_none_outside_a_repository() {
 
 #[test]
 fn test_capture_without_snapshot_yields_empty_summary() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     std::fs::write(dir.path().join("x.txt"), "content\n").expect("x");
     let capture = LoopCapture {
         snapshot: None,

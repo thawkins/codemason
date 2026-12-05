@@ -99,7 +99,7 @@ async fn test_team_create_no_name_shows_usage() {
 #[allow(clippy::await_holding_lock)]
 async fn test_team_show_no_name_lists_all_registered_teams() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -135,7 +135,7 @@ async fn test_team_show_no_name_lists_all_registered_teams() {
 #[allow(clippy::await_holding_lock)]
 async fn test_team_show_no_name_empty_registry_message() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -183,7 +183,7 @@ async fn test_team_show_no_name_empty_registry_message() {
 #[allow(clippy::await_holding_lock)]
 async fn test_team_show_loads_named_team_details() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -219,7 +219,7 @@ async fn test_team_show_loads_named_team_details() {
 #[allow(clippy::await_holding_lock)]
 async fn test_teams_alias_show_loads_named_team_details() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -245,7 +245,7 @@ async fn test_teams_alias_show_loads_named_team_details() {
 #[allow(clippy::await_holding_lock)]
 async fn test_teams_alias_show_no_name_lists_all_registered_teams() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -388,7 +388,7 @@ async fn test_team_delete_no_name_shows_usage() {
 #[allow(clippy::await_holding_lock)]
 async fn test_team_delete_removes_existing_team() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -421,7 +421,7 @@ async fn test_team_delete_removes_existing_team() {
 #[allow(clippy::await_holding_lock)]
 async fn test_team_delete_active_team_clears_session_state() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -464,7 +464,7 @@ async fn test_team_delete_active_team_clears_session_state() {
 #[allow(clippy::await_holding_lock)]
 async fn test_team_delete_active_team_blocked_when_teammates_working() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -503,7 +503,7 @@ async fn test_team_delete_active_team_blocked_when_teammates_working() {
 #[allow(clippy::await_holding_lock)]
 async fn test_team_create_sets_active_team() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     // Change into the temp dir so the project-local team is created there.
     std::env::set_current_dir(tmp.path()).unwrap();
@@ -568,7 +568,7 @@ async fn test_team_tasks_no_active_team() {
 #[allow(clippy::await_holding_lock)]
 async fn test_team_tasks_renders_table_with_status() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -637,7 +637,7 @@ async fn test_team_clear_no_active_team() {
 #[allow(clippy::await_holding_lock)]
 async fn test_team_clear_removes_tasks_for_active_team() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -870,7 +870,7 @@ async fn test_event_teammate_spawned_deduplicates() {
 #[allow(clippy::await_holding_lock)]
 async fn test_event_teammate_spawned_hydrates_session_id_from_store() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -909,7 +909,7 @@ async fn test_event_teammate_spawned_hydrates_session_id_from_store() {
 #[allow(clippy::await_holding_lock)]
 async fn test_event_tool_result_team_create_updates_active_team_and_panel() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -1114,6 +1114,8 @@ async fn test_event_teammate_message_increments_receiver_counter() {
 #[allow(clippy::await_holding_lock)]
 async fn test_event_teammate_spawned_binds_team_manager() {
     let _cwd_guard = crate::global_env_lock();
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let tmp = tempfile::tempdir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
@@ -1476,7 +1478,7 @@ async fn test_team_focus_cycle_with_no_members_clears_stale_focus() {
 #[allow(clippy::await_holding_lock)]
 async fn test_team_create_slash_rejects_traversal_names() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -1514,7 +1516,7 @@ async fn test_team_create_slash_rejects_traversal_names() {
 #[allow(clippy::await_holding_lock)]
 async fn test_team_delete_slash_rejects_traversal_names() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -1628,7 +1630,7 @@ async fn test_team_delete_refuses_persisted_live_member_without_force() {
     // deleted with no check at all. Its persisted roster is now read, so a live
     // member refuses the delete even when the in-memory roster is empty.
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -1665,7 +1667,7 @@ async fn test_team_delete_force_removes_a_live_roster_and_says_so() {
     // actions. It removes the parked team in one step and the success message
     // states what was forced, so the operator is not left guessing.
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -1699,7 +1701,7 @@ async fn test_team_delete_accepts_the_force_flag_before_the_name() {
     // `delete --force <name>` confirms the same delete instead of sending
     // `--force` to the store as part of the name.
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -1730,7 +1732,7 @@ async fn test_team_delete_of_a_parked_roster_needs_the_explicit_force() {
     // to refuse), but removal is still permanent, so it takes the explicit
     // `--force` rather than a bare `delete`.
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -1784,7 +1786,7 @@ async fn test_team_delete_removes_a_parked_team_without_a_second_step() {
     // named team, so one `--force` removes a parked team and a second one has
     // nothing left to delete rather than removing a different team.
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -1824,7 +1826,7 @@ async fn test_team_delete_confirmation_does_not_carry_to_another_team() {
     // FR-045: arming one team's delete must never authorise another team's. A
     // `delete` for a different name disarms the first and confirms the second.
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();
@@ -1866,7 +1868,7 @@ async fn test_team_delete_active_team_live_member_needs_force_and_confirmation()
     // The active-team path keeps the FR-022 refusal; the explicit `--force`
     // is the confirmation and removes the team in one step (T-043, FR-045).
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();

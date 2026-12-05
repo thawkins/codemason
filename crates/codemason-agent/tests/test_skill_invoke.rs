@@ -137,7 +137,7 @@ use std::path::Path;
 
 #[tokio::test]
 async fn test_invoke_skill_loads_body_on_demand() {
-    let tmp = std::env::temp_dir().join("codemason_test_invoke_on_demand");
+    let tmp = crate::test_temp_root().join("codemason_test_invoke_on_demand");
     let _ = std::fs::remove_dir_all(&tmp);
 
     let skill_dir = tmp.join(".codemason").join("skills").join("deploy");
@@ -175,7 +175,7 @@ async fn test_invoke_skill_loads_body_on_demand() {
 
 #[tokio::test]
 async fn test_invoke_skill_caches_body_from_disk() {
-    let tmp = std::env::temp_dir().join("codemason_test_invoke_cache");
+    let tmp = crate::test_temp_root().join("codemason_test_invoke_cache");
     let _ = std::fs::remove_dir_all(&tmp);
 
     let skill_dir = tmp.join(".codemason").join("skills").join("deploy");

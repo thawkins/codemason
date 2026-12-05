@@ -33,7 +33,7 @@ fn fixture(
     };
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let bus = Arc::new(EventBus::new(256));
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     (ExtractionEngine::new(config), storage, bus, dir)
 }
 

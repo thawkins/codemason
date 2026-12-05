@@ -24,7 +24,7 @@ struct Sandbox {
 
 impl Sandbox {
     fn new() -> Self {
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp = crate::test_temp_dir().expect("tempdir");
         let original_cwd = env::current_dir().expect("cwd");
         let original_xdg = env::var("XDG_CONFIG_HOME").ok();
         // SAFETY: Rust 2024 makes `set_var` unsafe; this test target opts in

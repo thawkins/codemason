@@ -9,7 +9,7 @@ use tokio::fs;
 
 #[tokio::test]
 async fn test_create_spec_dir() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let id = SpecId::new("my-spec").unwrap();
     let spec_md = "# Test Spec\n";
     let plan_md = "# Plan\n";
@@ -27,7 +27,7 @@ async fn test_create_spec_dir() {
 
 #[tokio::test]
 async fn test_create_spec_dir_already_exists() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let id = SpecId::new("my-spec").unwrap();
     fs::create_dir(tmp.path().join("my-spec")).await.unwrap();
     let result = SpecIo::create_spec_dir(tmp.path(), &id, "x", "y").await;
@@ -36,7 +36,7 @@ async fn test_create_spec_dir_already_exists() {
 
 #[tokio::test]
 async fn test_atomic_write() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = tmp.path().join("test.txt");
     SpecIo::atomic_write(&path, "hello world").await.unwrap();
     assert_eq!(fs::read_to_string(&path).await.unwrap(), "hello world");
@@ -46,7 +46,7 @@ async fn test_atomic_write() {
 
 #[tokio::test]
 async fn test_read_file() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = tmp.path().join("data.md");
     fs::write(&path, "content").await.unwrap();
     let data = SpecIo::read_file(&path).await.unwrap();
@@ -55,7 +55,7 @@ async fn test_read_file() {
 
 #[tokio::test]
 async fn test_spec_exists() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let id = SpecId::new("exists").unwrap();
     assert!(!SpecIo::spec_exists(tmp.path(), &id).await);
     fs::create_dir(tmp.path().join("exists")).await.unwrap();
@@ -64,7 +64,7 @@ async fn test_spec_exists() {
 
 #[tokio::test]
 async fn test_discover_specs() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     // Create two valid specs and one invalid directory
     let id1 = SpecId::new("spec-one").unwrap();
@@ -86,7 +86,7 @@ async fn test_discover_specs() {
 
 #[tokio::test]
 async fn test_read_spec() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let id = SpecId::new("read-test").unwrap();
     SpecIo::create_spec_dir(root, &id, "# Read Test\n", "# Plan\n")
@@ -100,7 +100,7 @@ async fn test_read_spec() {
 
 #[tokio::test]
 async fn test_read_spec_not_found() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let id = SpecId::new("missing").unwrap();
     let result = SpecIo::read_spec(tmp.path(), &id).await;
     assert!(matches!(result, Err(SpecError::NotFound(_))));
@@ -108,7 +108,7 @@ async fn test_read_spec_not_found() {
 
 #[tokio::test]
 async fn test_write_spec() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let id = SpecId::new("write-test").unwrap();
     let mut spec = Spec::new(id.clone(), "Write Test");
@@ -151,7 +151,7 @@ async fn test_extract_status() {
 
 #[tokio::test]
 async fn test_read_spec_loads_feedback_md() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let id = SpecId::new("feedback-test").unwrap();
     SpecIo::create_spec_dir(root, &id, "# Test\n", "# Plan\n")
@@ -169,7 +169,7 @@ async fn test_read_spec_loads_feedback_md() {
 
 #[tokio::test]
 async fn test_read_spec_without_feedback_md_defaults_empty() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let id = SpecId::new("no-feedback").unwrap();
     SpecIo::create_spec_dir(root, &id, "# Test\n", "# Plan\n")
@@ -181,7 +181,7 @@ async fn test_read_spec_without_feedback_md_defaults_empty() {
 
 #[tokio::test]
 async fn test_write_spec_persists_feedback_md() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let id = SpecId::new("write-feedback").unwrap();
     let mut spec = Spec::new(id.clone(), "Write Test");
@@ -200,7 +200,7 @@ async fn test_write_spec_persists_feedback_md() {
 
 #[tokio::test]
 async fn test_write_spec_omits_feedback_md_when_empty() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let id = SpecId::new("no-write-feedback").unwrap();
     let mut spec = Spec::new(id.clone(), "Write Test");
@@ -215,7 +215,7 @@ async fn test_write_spec_omits_feedback_md_when_empty() {
 
 #[tokio::test]
 async fn test_discover_specs_loads_feedback_md() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let id = SpecId::new("disc-feedback").unwrap();
     SpecIo::create_spec_dir(root, &id, "# Test\n", "# Plan\n")
@@ -257,7 +257,7 @@ fn test_spec_new_feedback_md_empty() {
 
 #[tokio::test]
 async fn test_discover_specs_includes_spec_only_directory() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     fs::create_dir_all(root.join("spec-only")).await.unwrap();
     fs::write(root.join("spec-only/SPEC.md"), "# Spec Only\n")
@@ -275,7 +275,7 @@ async fn test_discover_specs_includes_spec_only_directory() {
 
 #[tokio::test]
 async fn test_read_spec_without_plan_md_succeeds() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let id = SpecId::new("no-plan").unwrap();
     fs::create_dir_all(root.join("no-plan")).await.unwrap();
@@ -291,7 +291,7 @@ async fn test_read_spec_without_plan_md_succeeds() {
 
 #[tokio::test]
 async fn test_write_spec_omits_plan_md_when_empty() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let id = SpecId::new("no-write-plan").unwrap();
     let mut spec = Spec::new(id.clone(), "No Plan");
@@ -305,7 +305,7 @@ async fn test_write_spec_omits_plan_md_when_empty() {
 
 #[tokio::test]
 async fn test_write_spec_keeps_existing_plan_md_when_in_memory_empty() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let id = SpecId::new("keep-plan").unwrap();
     SpecIo::create_spec_dir(root, &id, "# Spec\n", "# Existing Plan\n")

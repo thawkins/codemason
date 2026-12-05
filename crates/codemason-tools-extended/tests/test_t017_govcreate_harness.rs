@@ -212,7 +212,7 @@ fn test_t017_nested_folder_with_unsupported_files_gathers_supported_only() {
     // FR-005/FR-006 regression guard: a folder tree containing a supported
     // markdown file, a nested supported file, and two unsupported files must
     // gather the supported content and record the exclusions, never fail.
-    let root = std::env::temp_dir().join(format!("govdoc-t017-acq-{}", std::process::id()));
+    let root = crate::test_temp_root().join(format!("govdoc-t017-acq-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("nested")).expect("mkdir nested");
     std::fs::write(root.join("top.md"), "# Top\nTop-level content.").expect("write top");

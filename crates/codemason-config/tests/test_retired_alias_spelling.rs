@@ -44,7 +44,7 @@ struct ConfigFileGuard {
 
 impl ConfigFileGuard {
     fn new(contents: &str) -> Self {
-        let temp = TempDir::new().expect("tempdir");
+        let temp = crate::test_temp_dir().expect("tempdir");
         let path = temp.path().join("codemason.json");
         fs::write(&path, contents).expect("write config file");
         let keys = vec![

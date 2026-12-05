@@ -50,7 +50,7 @@ fn stub_manager(
     Arc<EventBus>,
 ) {
     let bus = Arc::new(EventBus::new(256));
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
 
@@ -83,7 +83,7 @@ fn manager_with_bogus_dir(
     lead_session: &str,
 ) -> (Arc<TeamManager>, tempfile::TempDir) {
     let bus = Arc::new(EventBus::new(256));
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let bogus = tmp.path().join("does-not-exist").join(team_name);
     let processor = stub_processor(bus.clone());
     let manager = Arc::new(TeamManager::new(
@@ -107,7 +107,7 @@ fn load_member(team_dir: &std::path::Path, agent_id: &str) -> TeamMember {
 
 /// An isolated `TaskStore` in its own team directory.
 fn task_store() -> (tempfile::TempDir, TaskStore) {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     std::fs::create_dir_all(tmp.path().join(".codemason")).expect("create .codemason");
     let store = TeamStore::create("tasks-team", "lead", tmp.path(), true).expect("create team");
     let team_dir = store.dir.clone();
@@ -400,7 +400,7 @@ fn mailbox_message_validation_rejects_empty_fields() {
 /// `Mailbox::mark_read` returns `false` for a message id that does not exist.
 #[test]
 fn mailbox_mark_read_unknown_id_returns_false() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let mbox = Mailbox::open(tmp.path(), "tm-001").expect("open");
     mbox.push(MailboxMessage::new(
         "tm-002",
@@ -428,7 +428,7 @@ async fn run_team_hook_with_configured_hook_returns_feedback() {
 
     // A single-token executable script (no shell metacharacters) that prints a
     // message and exits 2 (the block/feedback protocol).
-    let script_dir = tempfile::tempdir().expect("script dir");
+    let script_dir = crate::test_temp_dir().expect("script dir");
     let script = manager_support::write_exit2_gate(script_dir.path());
 
     let mut store = TeamStore::load(&manager.team_dir).expect("load");
@@ -453,7 +453,7 @@ async fn run_team_hook_with_configured_hook_returns_feedback() {
 
 #[tokio::test]
 async fn mailbox_blocking_wrappers_round_trip() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let mbox = Mailbox::open(tmp.path(), "tm-001").expect("open");
 
     mbox.push_blocking(MailboxMessage::new(
@@ -520,7 +520,7 @@ async fn mailbox_blocking_wrappers_round_trip() {
 
 #[test]
 fn notifier_registration_round_trip() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let notify = Arc::new(tokio::sync::Notify::new());
     // Register then deregister - both are best-effort map mutations.
     register_notifier(tmp.path(), "tm-001", Arc::clone(&notify));

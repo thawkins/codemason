@@ -139,7 +139,7 @@ fn test_catalog_does_not_include_bodies() {
 
 #[test]
 fn test_catalog_does_not_touch_skill_body_files() {
-    let tmp = std::env::temp_dir().join("codemason_test_catalog_no_touch");
+    let tmp = crate::test_temp_root().join("codemason_test_catalog_no_touch");
     let _ = std::fs::remove_dir_all(&tmp);
 
     let secret_dir = tmp.join(".codemason").join("skills").join("secret");

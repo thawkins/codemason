@@ -33,7 +33,7 @@ fn restore_config_home(original: Option<String>) {
 #[test]
 #[serial_test::serial]
 fn test_creates_default_project_config_when_none_exists() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let codemason_dir = temp.path().join(".codemason");
     let project_config = codemason_dir.join("codemason.json");
 
@@ -105,7 +105,7 @@ fn test_creates_default_project_config_when_none_exists() {
 #[test]
 #[serial_test::serial]
 fn test_does_not_overwrite_existing_project_config() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let codemason_dir = temp.path().join(".codemason");
     let project_config = codemason_dir.join("codemason.json");
 
@@ -155,7 +155,7 @@ fn test_does_not_overwrite_existing_project_config() {
 #[test]
 #[serial_test::serial]
 fn test_does_not_create_default_when_global_config_exists() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let fake_config = temp.path().join("fake_config");
     let global_dir = fake_config.join("codemason");
     let global_config = global_dir.join("codemason.json");

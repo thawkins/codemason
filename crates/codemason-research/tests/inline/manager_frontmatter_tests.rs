@@ -2,12 +2,16 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
-use tempfile::TempDir;
 
 #[tokio::test]
 async fn complete_gathering_preserves_sources_count_and_queries() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await

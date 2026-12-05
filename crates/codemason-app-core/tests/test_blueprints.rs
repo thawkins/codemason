@@ -7,7 +7,7 @@ use codemason_app_core::app::blueprints::{
 };
 
 fn temp_blueprint_root() -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let root = dir
         .path()
         .join(".codemason")

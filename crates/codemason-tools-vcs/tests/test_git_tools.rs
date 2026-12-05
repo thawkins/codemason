@@ -36,7 +36,7 @@ async fn test_git_status_clean() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitStatusTool;
@@ -58,7 +58,7 @@ async fn test_git_status_modified() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("README.md"), "# Hello\n\nWorld").unwrap();
 
@@ -82,7 +82,7 @@ async fn test_git_status_untracked() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("new_file.txt"), "new content").unwrap();
 
@@ -106,7 +106,7 @@ async fn test_git_status_staged() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("staged.txt"), "staged content").unwrap();
     run_shell("git add staged.txt", tmp.path());
@@ -131,7 +131,7 @@ async fn test_git_status_short_format() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("README.md"), "# Hello\n\nWorld").unwrap();
 
@@ -159,7 +159,7 @@ async fn test_git_log_basic() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitLogTool;
@@ -184,7 +184,7 @@ async fn test_git_log_author_filter() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitLogTool;
@@ -210,7 +210,7 @@ async fn test_git_diff_working() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("README.md"), "# Hello\n\nWorld").unwrap();
 
@@ -233,7 +233,7 @@ async fn test_git_diff_staged() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("staged.txt"), "staged content").unwrap();
     run_shell("git add staged.txt", tmp.path());
@@ -259,7 +259,7 @@ async fn test_git_diff_stat() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("README.md"), "# Hello\n\nWorld\n\nMore").unwrap();
 
@@ -282,7 +282,7 @@ async fn test_git_diff_no_changes() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitDiffTool;
@@ -308,7 +308,7 @@ async fn test_git_branch_list() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     run_shell("git checkout -b feature-branch", tmp.path());
 
@@ -349,7 +349,7 @@ async fn test_git_branch_short_format() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitBranchTool;
@@ -374,7 +374,7 @@ async fn test_git_show_head() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitShowTool;
@@ -402,7 +402,7 @@ async fn test_git_show_stat_false() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitShowTool;
@@ -428,7 +428,7 @@ async fn test_git_remote_list_empty() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitRemoteTool;
@@ -450,7 +450,7 @@ async fn test_git_remote_add_and_list() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitRemoteTool;
@@ -485,7 +485,7 @@ async fn test_git_remote_remove() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitRemoteTool;
@@ -522,7 +522,7 @@ async fn test_git_tag_list_empty() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitTagTool;
@@ -544,7 +544,7 @@ async fn test_git_tag_create_and_list() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitTagTool;
@@ -576,7 +576,7 @@ async fn test_git_tag_delete() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     run_shell("git tag v1.0.0", tmp.path());
 
@@ -602,7 +602,7 @@ async fn test_git_tag_show() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     run_shell("git tag -a v1.0.0 -m 'Release'", tmp.path());
 
@@ -635,7 +635,7 @@ async fn test_git_add_paths() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("new.txt"), "new content").unwrap();
 
@@ -670,7 +670,7 @@ async fn test_git_add_all() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("a.txt"), "a").unwrap();
     fs::write(tmp.path().join("b.txt"), "b").unwrap();
@@ -698,7 +698,7 @@ async fn test_git_commit_basic() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("commit.txt"), "commit me").unwrap();
     run_shell("git add commit.txt", tmp.path());
@@ -722,7 +722,7 @@ async fn test_git_commit_all() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("tracked.txt"), "tracked").unwrap();
     run_shell("git add tracked.txt", tmp.path());
@@ -756,7 +756,7 @@ async fn test_git_reset_unstage_paths() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("staged.txt"), "staged").unwrap();
     run_shell("git add staged.txt", tmp.path());
@@ -780,7 +780,7 @@ async fn test_git_reset_mixed() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("file.txt"), "content").unwrap();
     run_shell("git add file.txt", tmp.path());
@@ -813,7 +813,7 @@ async fn test_git_checkout_branch() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     run_shell("git checkout -b feature", tmp.path());
 
@@ -836,7 +836,7 @@ async fn test_git_checkout_create_branch() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let tool = GitCheckoutTool;
@@ -861,7 +861,7 @@ async fn test_git_checkout_restore_paths() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     fs::write(tmp.path().join("README.md"), "# Modified").unwrap();
 
@@ -888,7 +888,7 @@ async fn test_git_stash_push_and_pop() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     // Create a tracked file then modify it so stash has something to save
     fs::write(tmp.path().join("stash.txt"), "original").unwrap();
@@ -949,7 +949,7 @@ async fn test_git_stash_list() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
     // Create a tracked file then modify it so stash has something to save
     fs::write(tmp.path().join("stash.txt"), "original").unwrap();
@@ -982,7 +982,7 @@ async fn test_git_cherry_pick_basic() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     // Create a commit on a side branch
@@ -1031,7 +1031,7 @@ async fn test_git_cherry_pick_no_commit() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     // Create a commit on a side branch
@@ -1083,7 +1083,7 @@ async fn test_git_clone_basic() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     // Create a bare repo to clone from
     let bare_dir = tmp.path().join("source.git");
     fs::create_dir(&bare_dir).unwrap();
@@ -1138,7 +1138,7 @@ async fn test_git_push_and_fetch() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
 
     // Create bare remote
     let bare_dir = tmp.path().join("remote.git");
@@ -1207,7 +1207,7 @@ async fn test_git_pull_fast_forward() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
 
     // Create bare remote
     let bare_dir = tmp.path().join("remote.git");
@@ -1278,7 +1278,7 @@ async fn test_git_fetch_prune() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
 
     let bare_dir = tmp.path().join("remote.git");
     fs::create_dir(&bare_dir).unwrap();
@@ -1332,7 +1332,7 @@ async fn test_git_merge_fast_forward() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     // Create a feature branch with one commit
@@ -1376,7 +1376,7 @@ async fn test_git_merge_no_ff() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     // Create a feature branch with one commit
@@ -1421,7 +1421,7 @@ async fn test_git_merge_squash() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     // Create a feature branch with two commits
@@ -1472,7 +1472,7 @@ async fn test_git_merge_ff_only_abort() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     // Create a feature branch with one commit (diverges from main)

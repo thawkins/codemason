@@ -63,7 +63,7 @@ impl SkillProject {
     fn new() -> Self {
         let guard = test_lock();
         let cwd = CwdGuard::new();
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp = crate::test_temp_dir().expect("tempdir");
 
         let codemason_dir = temp.path().join(".codemason");
         std::fs::create_dir_all(&codemason_dir).expect("create .codemason");

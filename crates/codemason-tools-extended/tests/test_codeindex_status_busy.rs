@@ -33,7 +33,7 @@ fn make_ctx(idx: Arc<CodeIndex>) -> codemason_tools_extended::ToolContext {
 }
 
 fn open_index() -> CodeIndex {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let config = CodeIndexConfig {
         enabled: true,
         project_root: dir.path().to_path_buf(),

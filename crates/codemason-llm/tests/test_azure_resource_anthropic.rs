@@ -45,7 +45,8 @@ async fn test_azure_anthropic_branch_uses_api_key_header() {
         ]
     }"#;
 
-    let mut file = tempfile::NamedTempFile::new().expect("tempfile creation");
+    let mut file =
+        tempfile::NamedTempFile::new_in(crate::test_temp_root()).expect("tempfile creation");
     file.write_all(json.as_bytes()).expect("write");
     file.flush().expect("flush");
 
@@ -82,7 +83,8 @@ async fn test_azure_anthropic_create_client_branches_correctly() {
         ]
     }"#;
 
-    let mut file = tempfile::NamedTempFile::new().expect("tempfile creation");
+    let mut file =
+        tempfile::NamedTempFile::new_in(crate::test_temp_root()).expect("tempfile creation");
     file.write_all(json.as_bytes()).expect("write");
     file.flush().expect("flush");
 
@@ -131,7 +133,8 @@ async fn test_azure_openai_branch_unchanged() {
         ]
     }"#;
 
-    let mut file = tempfile::NamedTempFile::new().expect("tempfile creation");
+    let mut file =
+        tempfile::NamedTempFile::new_in(crate::test_temp_root()).expect("tempfile creation");
     file.write_all(json.as_bytes()).expect("write");
     file.flush().expect("flush");
 
@@ -225,7 +228,8 @@ async fn test_azure_anthropic_stream_uses_the_shared_accumulator_for_parallel_ca
             ]
         }}"#
     );
-    let mut file = tempfile::NamedTempFile::new().expect("tempfile creation");
+    let mut file =
+        tempfile::NamedTempFile::new_in(crate::test_temp_root()).expect("tempfile creation");
     file.write_all(json.as_bytes()).expect("write");
     file.flush().expect("flush");
 

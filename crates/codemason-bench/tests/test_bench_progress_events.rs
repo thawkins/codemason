@@ -12,7 +12,7 @@ use codemason_bench::{
 
 #[test]
 fn test_bench_progress_events_survive_the_end_of_the_run() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = crate::test_temp_dir().expect("tempdir");
     init_suite(root.path(), "humaneval", false, false).expect("init humaneval");
     let selection =
         resolve_selected_model("anthropic/claude-sonnet-4-20250514").expect("resolve model");

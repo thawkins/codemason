@@ -2,13 +2,27 @@
 
 **Version:** 1.0.187
 
+> **Test scratch space under `target/temp` (unreleased).** No crate or public
+> API is added or removed; only test code changes. 16 crates gain a
+> `tests/target_temp.rs` helper (`test_temp_dir()`, `test_temp_root()`), wired
+> into each `tests/all.rs`. About 1,050 `TempDir::new()` / `tempdir()` calls,
+> 128 `std::env::temp_dir()` sites and 9 `NamedTempFile` sites move from `/tmp`
+> to `target/temp`; the tests that need a directory outside any repository
+> (git "not a repo", code-index scans, parent-folder lookups, sandbox escapes)
+> keep the system temp dir with a comment. Of 17,188 tests, the last full run
+> failed only the tests since exempted; those crates then re-ran clean, and
+> `cargo clippy --workspace --all-targets` is clean. README.md, SPEC.md and
+> QUICKSTART.md are unchanged (no user-facing behaviour moved).
+
 > **Deep-refactor car C (unreleased).** No crate is added or removed. One
 > shared user-answer deadline (`codemason_types::question::ANSWER_TIMEOUT`) now
-> sets the question card, the askpass broker and the tool watchdog (5000 s ->
-> 6300 s); a team hook's stdin write runs inside its timeout; and the sync and
-> async git-context builders share one command list and formatter. Two new test
-> files (`test_answer_deadline.rs`, `test_git_context_sync.rs`) and one new test
-> in `test_hook_failure_ledger.rs` lock them.
+> sets the question card and the askpass broker, and the tool watchdog keeps a
+> call alive for `TOOL_QUESTION_WINDOW` past every question it raises (the
+> 5000 s base is unchanged); a team hook's stdin write runs inside its timeout;
+> and the sync and async git-context builders share one command list and
+> formatter. Two new test files (`test_answer_deadline.rs`,
+> `test_git_context_sync.rs`) and one new test in `test_hook_failure_ledger.rs`
+> lock them.
 
 > **Deep-refactor car B (unreleased).** No crate or public API is added or
 > removed. Two panics on non-ASCII input are fixed: an NBSP-indented

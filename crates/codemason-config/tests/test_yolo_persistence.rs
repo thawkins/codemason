@@ -61,7 +61,7 @@ fn test_yolo_defaults_to_false() {
 #[test]
 #[serial_test::serial]
 fn test_yolo_round_trips_through_config() {
-    let temp = tempfile::tempdir().expect("temp dir");
+    let temp = crate::test_temp_dir().expect("temp dir");
     let path = write_config(temp.path(), r#"{ "yolo": true }"#);
 
     unsafe { std::env::set_var("CODEMASON_CONFIG", &path) };
@@ -76,7 +76,7 @@ fn test_yolo_round_trips_through_config() {
 #[serial_test::serial]
 fn test_yolo_persist_helper_updates_global_config_file() {
     let _guard = EnvGuard::new();
-    let temp = tempfile::tempdir().expect("temp dir");
+    let temp = crate::test_temp_dir().expect("temp dir");
 
     // Redirect the user-global config dir into the tempdir and clear the env
     // overrides so `Config::load` resolves the global file we can inspect.
@@ -136,7 +136,7 @@ fn test_yolo_true_is_serialized() {
 #[serial_test::serial]
 fn test_yolo_persist_preserves_unrelated_and_unknown_keys() {
     let _guard = EnvGuard::new();
-    let temp = tempfile::tempdir().expect("temp dir");
+    let temp = crate::test_temp_dir().expect("temp dir");
     unsafe { std::env::set_var("XDG_CONFIG_HOME", temp.path().join(".config")) };
     unsafe { std::env::remove_var("CODEMASON_CONFIG") };
     unsafe { std::env::remove_var("CODEMASON_CONFIG_CONTENT") };
@@ -170,7 +170,7 @@ fn test_yolo_persist_is_atomic_and_leaves_no_temp_files() {
     use codemason_config::Config;
 
     let _guard = EnvGuard::new();
-    let temp = tempfile::tempdir().expect("temp dir");
+    let temp = crate::test_temp_dir().expect("temp dir");
     unsafe { std::env::set_var("XDG_CONFIG_HOME", temp.path().join(".config")) };
     unsafe { std::env::remove_var("CODEMASON_CONFIG") };
     unsafe { std::env::remove_var("CODEMASON_CONFIG_CONTENT") };

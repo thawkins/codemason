@@ -9,7 +9,7 @@ use tempfile::NamedTempFile;
 
 /// Helper: write `content` to a temporary file and return the path.
 fn temp_file(content: &str) -> NamedTempFile {
-    let mut file = NamedTempFile::new().expect("tempfile creation");
+    let mut file = NamedTempFile::new_in(crate::test_temp_root()).expect("tempfile creation");
     file.write_all(content.as_bytes()).expect("write");
     file.flush().expect("flush");
     file

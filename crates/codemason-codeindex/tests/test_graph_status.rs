@@ -5,6 +5,10 @@
 //! counts after a graph build, and reports an empty (zeroed) graph before
 //! the graph has been built.
 
+// These tests use the system temp dir on purpose: indexing honours the
+// workspace .gitignore, which ignores target/, so a project under
+// target/temp would index nothing.
+
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::types::CodeIndexConfig;
 use std::fs;

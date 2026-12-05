@@ -7,7 +7,7 @@ fn fts_open_refuses_a_symlinked_index_directory() {
     use codemason_codeindex::search::FtsIndex;
     use std::os::unix::fs::symlink;
 
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::test_temp_dir().unwrap();
     let victim = root.path().join("victim");
     std::fs::create_dir_all(&victim).unwrap();
     std::fs::write(victim.join("keep.txt"), "important").unwrap();

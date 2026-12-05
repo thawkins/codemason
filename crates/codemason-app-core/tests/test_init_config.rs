@@ -40,7 +40,7 @@ async fn test_slash_init_config_creates_default_global_config() {
     let mut app = support::make_app();
     app.session.session_id = Some("test-session".to_string());
 
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let original_xdg = with_temp_xdg_config_home(&temp);
 
     // The global config path will be <temp>/fake_config/codemason/codemason.json
@@ -85,7 +85,7 @@ async fn test_slash_init_config_skips_when_config_exists() {
     let mut app = support::make_app();
     app.session.session_id = Some("test-session".to_string());
 
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let original_xdg = with_temp_xdg_config_home(&temp);
 
     let config_dir = temp.path().join("fake_config").join("codemason");
@@ -123,7 +123,7 @@ async fn test_slash_init_config_produces_status_message() {
     let mut app = support::make_app();
     app.session.session_id = Some("test-session".to_string());
 
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let original_xdg = with_temp_xdg_config_home(&temp);
 
     app.execute_slash_command("/init config").await;

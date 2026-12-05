@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 use crate::source_vault::{NewVaultSource, SourceVault};
 use std::sync::Mutex;
@@ -2156,7 +2161,7 @@ async fn gather_emits_fetch_failed_for_short_content() {
 
 #[tokio::test]
 async fn gather_uses_vault_sources_when_available() {
-    let tmp = tempfile::TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let vault_root = tmp.path().join("vault");
     let vault = SourceVault::open_with_root(&vault_root, "run-2026-001").unwrap();
     vault
@@ -2231,7 +2236,7 @@ async fn gather_uses_vault_sources_when_available() {
 
 #[tokio::test]
 async fn gather_falls_back_to_search_when_vault_has_no_matches() {
-    let tmp = tempfile::TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let vault_root = tmp.path().join("vault");
     let vault = SourceVault::open_with_root(&vault_root, "run-2026-empty").unwrap();
 
@@ -2291,7 +2296,7 @@ async fn gather_falls_back_to_search_when_vault_has_no_matches() {
 
 #[tokio::test]
 async fn gather_skips_search_when_vault_has_sufficient_sources() {
-    let tmp = tempfile::TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let vault_root = tmp.path().join("vault");
     let vault = SourceVault::open_with_root(&vault_root, "run-2026-sufficient").unwrap();
 
@@ -2359,7 +2364,7 @@ async fn gather_skips_search_when_vault_has_sufficient_sources() {
 
 #[tokio::test]
 async fn gather_falls_back_to_search_when_vault_is_below_threshold() {
-    let tmp = tempfile::TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let vault_root = tmp.path().join("vault");
     let vault = SourceVault::open_with_root(&vault_root, "run-2026-below").unwrap();
     vault
@@ -2434,7 +2439,7 @@ async fn gather_falls_back_to_search_when_vault_is_below_threshold() {
 
 #[tokio::test]
 async fn gather_emits_vault_sufficient_event() {
-    let tmp = tempfile::TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let vault_root = tmp.path().join("vault");
     let vault = SourceVault::open_with_root(&vault_root, "run-2026-event").unwrap();
 
@@ -2532,7 +2537,7 @@ impl crate::page_summarizer::PageSummarizer for FakeSummarizer {
 
 #[tokio::test]
 async fn gather_stores_summarized_source_in_vault_with_url_and_timestamp() {
-    let tmp = tempfile::TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let vault_root = tmp.path().join("vault");
     let vault = SourceVault::open_with_root(&vault_root, "run-2026-summary").unwrap();
 

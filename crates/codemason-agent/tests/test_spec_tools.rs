@@ -82,7 +82,7 @@ async fn test_spec_coverage_not_configured() {
 
 #[tokio::test]
 async fn test_spec_read_happy_path() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let specs_root = tmp.path();
 
     let id = codemason_specs::spec::SpecId::new("testspec").unwrap();
@@ -107,7 +107,7 @@ async fn test_spec_read_happy_path() {
 
 #[tokio::test]
 async fn test_spec_list_happy_path() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let specs_root = tmp.path();
 
     let id = codemason_specs::spec::SpecId::new("testspec").unwrap();
@@ -128,7 +128,7 @@ async fn test_spec_list_happy_path() {
 
 #[tokio::test]
 async fn test_spec_task_update_happy_path() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let specs_root = tmp.path();
 
     let id = codemason_specs::spec::SpecId::new("testspec").unwrap();
@@ -162,7 +162,7 @@ async fn test_spec_task_update_happy_path() {
 
 #[tokio::test]
 async fn test_spec_search_happy_path() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let specs_root = tmp.path();
 
     let id = codemason_specs::spec::SpecId::new("testspec").unwrap();
@@ -186,7 +186,7 @@ async fn test_spec_search_happy_path() {
 
 #[tokio::test]
 async fn test_spec_search_no_results() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let specs_root = tmp.path();
 
     let id = codemason_specs::spec::SpecId::new("testspec").unwrap();
@@ -211,7 +211,7 @@ async fn test_spec_search_no_results() {
 
 #[tokio::test]
 async fn test_spec_coverage_happy_path() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let specs_root = tmp.path();
 
     let id = codemason_specs::spec::SpecId::new("testspec").unwrap();
@@ -257,7 +257,7 @@ async fn test_spec_coverage_happy_path() {
 
 #[tokio::test]
 async fn test_spec_coverage_invalid_id() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let specs_root = tmp.path();
 
     let mgr = SpecManager::new(specs_root);
@@ -274,7 +274,7 @@ async fn test_spec_coverage_invalid_id() {
 
 #[tokio::test]
 async fn test_spec_task_update_status_transitions() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let specs_root = tmp.path();
 
     let id = codemason_specs::spec::SpecId::new("testspec").unwrap();
@@ -322,7 +322,7 @@ async fn test_spec_task_update_status_transitions() {
 
 #[tokio::test]
 async fn test_spec_list_with_status_filter() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let specs_root = tmp.path();
 
     // Create two specs with different statuses
@@ -361,7 +361,7 @@ async fn test_spec_list_with_status_filter() {
 
 #[tokio::test]
 async fn test_spec_read_with_invalid_id() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let specs_root = tmp.path();
 
     let mgr = SpecManager::new(specs_root);
@@ -376,7 +376,7 @@ async fn test_spec_read_with_invalid_id() {
 
 #[tokio::test]
 async fn test_spec_read_nonexistent_spec() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let specs_root = tmp.path();
 
     let mgr = SpecManager::new(specs_root);

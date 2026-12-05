@@ -202,7 +202,7 @@ fn spawn_server(
         model_id: "qwen3:latest".to_string(),
     });
     let agent = Arc::new(agent);
-    let dir = std::env::temp_dir();
+    let dir = crate::test_temp_root();
     let handle = tokio::spawn(serve(processor, bus, agent, dir, srv_rd, srv_wr));
 
     (BufReader::new(cli_rd).lines(), cli_wr, handle)

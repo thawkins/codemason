@@ -948,7 +948,7 @@ fn extract_hooks_star_matcher_is_omitted() {
 
 #[test]
 fn manifest_reads_claude_hooks_json_file() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let root = dir.path();
     std::fs::create_dir_all(root.join("hooks")).expect("mkdir");
     std::fs::create_dir_all(root.join(".claude-plugin")).expect("mkdir");
@@ -1000,7 +1000,7 @@ fn manifest_reads_claude_hooks_json_file() {
 
 #[test]
 fn manifest_reads_root_hooks_json_file() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let root = dir.path();
     std::fs::create_dir_all(root.join(".claude-plugin")).expect("mkdir");
     std::fs::write(

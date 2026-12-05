@@ -37,7 +37,7 @@ fn ctx(dir: &Path) -> ToolContext {
 }
 
 fn tmp_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = crate::test_temp_root().join(format!(
         "codemason_path_traversal_test_{}_{}",
         std::process::id(),
         std::time::SystemTime::now()

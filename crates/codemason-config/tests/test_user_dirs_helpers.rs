@@ -23,7 +23,7 @@ struct EnvGuard {
 
 impl EnvGuard {
     fn new() -> Self {
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp = crate::test_temp_dir().expect("tempdir");
         let root = temp.path().to_path_buf();
         let keys = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "HOME"];
         let saved = keys.iter().map(|k| (*k, std::env::var(k).ok())).collect();

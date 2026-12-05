@@ -27,7 +27,7 @@ struct TempDir(std::path::PathBuf);
 
 impl TempDir {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = crate::test_temp_root().join(format!(
             "codemason_mf_cache_test_{}_{}",
             std::process::id(),
             std::time::SystemTime::now()

@@ -364,7 +364,7 @@ fn make_processor(
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     };
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     Ok(Harness {
         processor,
         working_dir: tmp.path().to_path_buf(),
@@ -543,7 +543,7 @@ async fn run_probe_inner(
     // A directory of this case's own: the probe step names a path inside it,
     // which the harness turns into the session's working directory, so nothing
     // here reads or writes the repository.
-    let harness_dir = tempfile::tempdir().expect("harness dir");
+    let harness_dir = crate::test_temp_dir().expect("harness dir");
     let event_bus = Arc::new(EventBus::new(4096));
 
     // The prompt's answer must be published *while* the turn runs, so the

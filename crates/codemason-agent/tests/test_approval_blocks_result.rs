@@ -251,7 +251,7 @@ fn make_processor_deny(
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     });
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let path = tmp.path().to_path_buf();
     Ok((processor, path, captured, tmp))
 }
@@ -490,7 +490,7 @@ async fn test_approved_write_executes_and_returns_success() -> Result<()> {
             last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
             pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
         });
-        let tmp = tempfile::tempdir().expect("tmpdir");
+        let tmp = crate::test_temp_dir().expect("tmpdir");
         let path = tmp.path().to_path_buf();
         (proc, path, captured, tmp)
     };

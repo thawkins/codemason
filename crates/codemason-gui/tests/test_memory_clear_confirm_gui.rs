@@ -19,8 +19,6 @@
 #[path = "../../codemason-app-core/tests/support/mod.rs"]
 mod support;
 
-use tempfile::TempDir;
-
 use codemason_agent::storage::Storage;
 use codemason_app_core::app::App;
 
@@ -91,7 +89,7 @@ fn project_memory_count(app: &App, dir: &std::path::Path) -> u64 {
 /// `/memory clear` must open the dialog and remove nothing.
 #[tokio::test]
 async fn test_memory_clear_opens_confirmation_without_deleting() {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let _guard = with_cwd(dir.path());
 
     let mut app = make_app();

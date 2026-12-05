@@ -142,7 +142,7 @@ fn test_guard_contained_join_refuses_escapes() {
 /// though the *lexical* path is already contained.
 #[test]
 fn test_guard_contained_join_detects_a_symlink_escape() {
-    let base = std::env::temp_dir().join(format!("codemason-guard-{}", std::process::id()));
+    let base = crate::test_temp_root().join(format!("codemason-guard-{}", std::process::id()));
     let root = base.join("root");
     let outside = base.join("outside");
     std::fs::create_dir_all(&root).expect("create root");
@@ -166,7 +166,7 @@ fn test_guard_contained_join_detects_a_symlink_escape() {
 /// refused, while a plain path (existing or not) is accepted.
 #[test]
 fn test_guard_reject_symlink_components() {
-    let base = std::env::temp_dir().join(format!("codemason-symcomp-{}", std::process::id()));
+    let base = crate::test_temp_root().join(format!("codemason-symcomp-{}", std::process::id()));
     let root = base.join("root");
     let outside = base.join("outside");
     std::fs::create_dir_all(&root).expect("create root");
@@ -196,7 +196,7 @@ fn test_guard_reject_symlink_components() {
 /// deepest-existing-ancestor check even when the leaf is not a symlink.
 #[test]
 fn test_guard_reject_symlink_escape_catches_symlinked_ancestor() {
-    let base = std::env::temp_dir().join(format!("codemason-symesc-{}", std::process::id()));
+    let base = crate::test_temp_root().join(format!("codemason-symesc-{}", std::process::id()));
     let root = base.join("root");
     let outside = base.join("outside");
     std::fs::create_dir_all(&root).expect("create root");

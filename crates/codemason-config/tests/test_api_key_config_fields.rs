@@ -111,7 +111,7 @@ fn test_api_key_merge_overlay_overrides_base() {
 #[test]
 fn test_api_key_load_file_parses_value() {
     for field in FIELDS {
-        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = crate::test_temp_dir().expect("temp dir");
         let path = dir.path().join("codemason.json");
         let mut object = serde_json::Map::new();
         object.insert(
@@ -134,7 +134,7 @@ fn test_api_key_load_file_parses_value() {
 #[test]
 fn test_api_key_load_file_omitted_defaults_to_none() {
     for field in FIELDS {
-        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = crate::test_temp_dir().expect("temp dir");
         let path = dir.path().join("codemason.json");
         std::fs::write(
             &path,
