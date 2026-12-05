@@ -141,6 +141,12 @@
 
 ### Fixed
 
+- Fixed: the six status-bar service toggles (GCF, activity log, autopilot, edit
+  log, telemetry, YOLO) now run their `/command on|off` arm instead of a copy
+  of it, so a click reports exactly what the typed command reports. The copies
+  had drifted: the telemetry toggle said `telemetry: on` where `/telemetry on`
+  says `telemetry: enabled`, with different wording in the transcript, and the
+  YOLO notice dropped its last line (deep-refactor audit 2026-12-05, AC-06).
 - Fixed: the reset run when a team is closed or removed is now one
   `SessionView::forget_team`, replacing six hand-written copies that had
   drifted. Deleting a team leader from its row left the session's swarm state
