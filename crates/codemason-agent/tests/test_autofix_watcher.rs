@@ -1489,9 +1489,8 @@ async fn test_autofix_watcher_survives_a_panicking_poll() {
     let uri = server.uri();
     let counted = Arc::clone(&calls);
     let sources: SourceResolver = Arc::new(move |_| {
-        if counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-            panic!("the forge blew up");
-        }
+        let call = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(call != 0, "the forge blew up");
         Some(RequestSource::GitHub(GitHubClient::with_base_url(
             uri.clone(),
             "t".to_string(),
@@ -2535,9 +2534,17 @@ async fn test_autofix_watcher_backs_off_a_binding_whose_poll_failed() {
         github_watcher(&storage, &server).with_poll_interval(std::time::Duration::from_millis(40));
     github_pull_failing(&server, 500, &[]).await;
 
-    assert!(watcher.tick().await.is_empty());
+    assert_eq!(
+        watcher.tick().await.len(),
+        0,
+        "the first poll fires nothing"
+    );
     assert_eq!(pull_requests_read(&server).await, 1, "the first poll asks");
-    assert!(watcher.tick().await.is_empty());
+    assert_eq!(
+        watcher.tick().await.len(),
+        0,
+        "a poll refuted inside the backoff window fires nothing"
+    );
     assert_eq!(
         pull_requests_read(&server).await,
         1,
@@ -2554,7 +2561,11 @@ async fn test_autofix_watcher_backs_off_a_binding_whose_poll_failed() {
 
     // The window is one poll period doubled, so it does end.
     tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-    assert!(watcher.tick().await.is_empty());
+    assert_eq!(
+        watcher.tick().await.len(),
+        0,
+        "the failure is still a failure, so nothing fires"
+    );
     assert_eq!(
         pull_requests_read(&server).await,
         2,
@@ -2570,7 +2581,11 @@ async fn test_autofix_watcher_honours_the_forge_retry_after() {
         github_watcher(&storage, &server).with_poll_interval(std::time::Duration::from_millis(40));
     github_pull_failing(&server, 429, &[("retry-after", "120")]).await;
 
-    assert!(watcher.tick().await.is_empty());
+    assert_eq!(
+        watcher.tick().await.len(),
+        0,
+        "the first poll fires nothing"
+    );
     assert_eq!(pull_requests_read(&server).await, 1);
 
     // The wait is the forge's own 120 s, not the local doubling: a poll that
@@ -2583,7 +2598,11 @@ async fn test_autofix_watcher_honours_the_forge_retry_after() {
         "the forge's own wait is used: {:?}",
         beat.problems
     );
-    assert!(watcher.tick().await.is_empty());
+    assert_eq!(
+        watcher.tick().await.len(),
+        0,
+        "a 429 is not retried before the wait it named"
+    );
     assert_eq!(
         pull_requests_read(&server).await,
         1,
@@ -2734,7 +2753,11 @@ async fn test_autofix_watcher_gitlab_says_why_it_cannot_report_ready() {
     // would sit silent for ever.
     gitlab_mr(&server, SHA_A, Value::Null, json!([])).await;
 
-    assert!(watcher.tick().await.is_empty());
+    assert_eq!(
+        watcher.tick().await.len(),
+        0,
+        "a head commit with no pipeline is not a green verdict"
+    );
     let beat = codemason_agent::autofix::WatcherHeartbeat::load(&storage).expect("heartbeat");
     assert!(
         beat.problems
