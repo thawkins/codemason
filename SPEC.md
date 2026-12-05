@@ -2770,7 +2770,13 @@ to the session that owns them (its own id, a sub-agent's parent, or a
 teammate's lead); work for a background session runs the normal handlers
 with that session swapped into focus, so background sessions keep running
 and their permission requests queue on them rather than opening a dialog.
-Each session carries its own directory, model, permission queue, pending
+The swap (`App::enter_background`/`leave_background`) points `cwd_path` at
+the parked session's directory while its handlers run, and restores the
+focused view's status line and expiry timer, `/` and `@` menus and Teams
+popup afterwards, so parked work never changes what the user is looking at.
+A parked session's queued slash command waits in its queue until the
+session is focused, because slash commands act on the focused view and
+project. Each session carries its own directory, model, permission queue, pending
 questions and settled question records, and run state; a background
 session's question is drawn as a card in *its own* transcript, so it is
 seen when that session is focused and never blocks the window or appears on

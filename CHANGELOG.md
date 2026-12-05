@@ -86,6 +86,26 @@
 
 ### Fixed
 
+- Fixed: work for a parked session no longer changes the focused view or runs
+  in the focused project. `App` handles a parked session's events and polls by
+  swapping it into `self.session`, but app-level fields kept following the
+  swap: a parked `team_create` result or `TeammateSpawned` event looked its
+  team up in the focused project (so the team strip never appeared) and opened
+  the focused Teams popup; a parked turn ending cleared the focused status
+  timer, so a short-lived status never went back to "ready"; dispatching a
+  parked queued message closed the focused `@` menu and resolved its `@`
+  references in the focused directory; and a parked queued slash command ran
+  against the focused project's commands and closed the focused `/` menu. Both
+  background swap sites now go through one scoped helper
+  (`App::enter_background`/`leave_background`) that saves and restores the
+  status, its expiry timer, the `/` and `@` menus, the Teams popup and
+  `cwd_path`, and points `cwd_path` at the parked session's directory
+  meanwhile. A parked session's queued slash command now waits in the queue
+  until that session is focused, then runs on the next housekeeping pass. An
+  answer to a sub-agent's question from another surface now settles it: the
+  question was accepted from any session but the answer only from the focused
+  one, so it waited for the timeout sweep, which then sent a second answer
+  (deep-refactor audit 2026-12-05, AC3-03..AC3-06, AC2-01..AC2-03).
 - Fixed: Auto-fix's attempt-cap pause lands only on the request it polled.
   It paused by session id after an unguarded read, so a rebind during the poll
   paused the new request, an `/autofix off` mid-poll still got a pause and a

@@ -6,8 +6,9 @@
 //! written against `self.session`, so work for a background session reuses
 //! them unchanged: the background view is swapped into `self.session`, the
 //! handler runs, and the views are swapped back. The swap is two pointer-sized
-//! moves of the view's fields, and the global status line is restored after
-//! it so background work never overwrites what the user is reading.
+//! moves of the view's fields, and the focused view's app-level state (the
+//! status line, the open menus, `cwd_path`) is restored after it so
+//! background work never changes what the user is reading.
 //!
 //! Global UI (dialogs, panels, the status bar) only ever reads `self.session`,
 //! so a permission request from a background session queues on that session
@@ -28,6 +29,18 @@ use super::state::App;
 
 /// Agent a leader whose task was never seen (after a restart) resumes as.
 const DEFAULT_LEADER_AGENT: &str = "team-leader";
+
+/// The focused view's `App` state that a background swap must not change,
+/// saved by `App::enter_background` and restored by `App::leave_background`.
+struct FocusedUi {
+    status: String,
+    status_set_at: Option<std::time::Instant>,
+    status_snapshot: String,
+    slash_menu: Option<super::state::SlashMenuState>,
+    file_menu: Option<super::state::FileMenuState>,
+    show_teams: bool,
+    cwd_path: PathBuf,
+}
 
 /// The refusal a reset gives a session with work still in flight. It names the
 /// work rather than saying only "running", because a reset can now be refused
@@ -445,6 +458,57 @@ impl App {
         }
     }
 
+    /// Swaps the background session at `index` in for its events or polls.
+    ///
+    /// The handlers were written for the focused session, and some `App`
+    /// fields they touch mean "the focused view" or "the focused project":
+    /// the status line and its expiry timer, the open `/` and `@` menus, the
+    /// Teams popup, and `cwd_path`. Those are saved here and put back by
+    /// [`App::leave_background`], and `cwd_path` points at the parked
+    /// session's directory meanwhile, so its swarm, team and `@` lookups act
+    /// on its own project (audit AC3-01..AC3-06, AC2-01, AC2-02). Only
+    /// `cwd_path` moves: the focused project's services stay loaded.
+    fn enter_background(&mut self, index: usize) -> FocusedUi {
+        let saved = FocusedUi {
+            status: self.status.clone(),
+            status_set_at: self.status_set_at,
+            status_snapshot: self.status_snapshot.clone(),
+            slash_menu: self.slash_menu.take(),
+            file_menu: self.file_menu.take(),
+            show_teams: self.show_teams,
+            cwd_path: self.cwd_path.clone(),
+        };
+        self.swap_with_background(index);
+        if !self.session.directory.as_os_str().is_empty() {
+            self.cwd_path = self.session.directory.clone();
+        }
+        self.in_background_swap = true;
+        saved
+    }
+
+    /// Swaps the background session at `index` back out and restores the
+    /// focused view's state that [`App::enter_background`] saved.
+    fn leave_background(&mut self, index: usize, saved: FocusedUi) {
+        self.in_background_swap = false;
+        self.swap_with_background(index);
+        let FocusedUi {
+            status,
+            status_set_at,
+            status_snapshot,
+            slash_menu,
+            file_menu,
+            show_teams,
+            cwd_path,
+        } = saved;
+        self.status = status;
+        self.status_set_at = status_set_at;
+        self.status_snapshot = status_snapshot;
+        self.slash_menu = slash_menu;
+        self.file_menu = file_menu;
+        self.show_teams = show_teams;
+        self.cwd_path = cwd_path;
+    }
+
     /// Runs `f` with the session `origin` in `self.session`, swapping a
     /// background session in and back out, so output from a long-running
     /// job lands in the session that started it (`/bench run`, `/new`,
@@ -642,9 +706,8 @@ impl App {
 
     /// Applies `event` to the background session at `index`.
     async fn handle_background_event(&mut self, index: usize, event: Event) {
-        let status = self.status.clone();
         let failed = matches!(event, Event::AgentError { .. });
-        self.swap_with_background(index);
+        let saved = self.enter_background(index);
         let was_processing = self.session.is_processing;
         let was_waiting = self.session.attention() == Attention::Waiting;
         self.handle_focused_event(event).await;
@@ -675,8 +738,7 @@ impl App {
         if let Some(kind) = kind {
             self.notify_attention(kind);
         }
-        self.swap_with_background(index);
-        self.status = status;
+        self.leave_background(index, saved);
     }
 
     /// Fires `on_notification` hooks for the session in `self.session`
@@ -712,16 +774,7 @@ impl App {
     /// autopilot results land while they are not focused.
     pub async fn poll_background_sessions(&mut self) {
         for index in 0..self.background.len() {
-            let status = self.status.clone();
-            self.swap_with_background(index);
-            // These polls act on the parked session's project (its swarm's
-            // team store, the team a decomposition creates), so they run in
-            // its directory, not the focused one (audit AC3-01/AC3-02). Only
-            // `cwd_path` moves: the focused project's services stay loaded.
-            let focused_cwd = self.cwd_path.clone();
-            if !self.session.directory.as_os_str().is_empty() {
-                self.cwd_path = self.session.directory.clone();
-            }
+            let saved = self.enter_background(index);
             self.poll_rollback_result();
             self.poll_compaction_result();
             self.poll_pending_swarm().await;
@@ -729,9 +782,7 @@ impl App {
             self.poll_swarm_unblock();
             self.poll_swarm_completion().await;
             self.poll_autopilot_continue();
-            self.cwd_path = focused_cwd;
-            self.swap_with_background(index);
-            self.status = status;
+            self.leave_background(index, saved);
         }
     }
 
@@ -1978,6 +2029,7 @@ impl App {
         self.session.plan_approval_pending = None;
         self.session.input_queue.clear();
         self.session.queue_next_pending = false;
+        self.session.queue_awaits_focus = false;
         self.session.pending_send_after_compact = None;
         self.session.last_input_tokens = 0;
         self.session.unread = false;
