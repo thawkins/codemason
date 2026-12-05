@@ -1448,7 +1448,7 @@ pub const ROW_ACTION_CANCEL_HINT: &str = "Esc cancels";
 #[must_use]
 pub fn row_action_outcome_hint(action: &RowAction) -> String {
     format!(
-        "Enter on {} performs * Enter on No cancels * Esc cancels",
+        "Enter on {} performs  Enter on Cancel changes nothing  Esc cancels",
         action.confirm_label()
     )
 }

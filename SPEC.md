@@ -1968,7 +1968,7 @@ rows. Each is covered by a regression suite wired into its crate's `tests/all.rs
 |-------|------|
 | `crates/codemason-agent/tests/test_compaction_history_filter.rs` | `session::history::drop_superseded_summaries` — the request-side filter that collapses consecutive `Role::Compaction` summaries so only the newest reaches the transcript builder |
 | `crates/codemason-storage/tests/test_compaction_prune.rs` | `Storage::delete_compaction_messages(session, keep)` — deletes all but the newest *N* summaries and returns the count, which also backs `--dry-run`; `Storage::count_compaction_messages` shares the candidate query so a dry run and the delete cannot disagree |
-| `crates/codemason-app-core/tests/test_slash_compact_prune.rs` | `/compact prune [--all] [--dry-run]` — `prune` deletes the superseded summaries, `--all` deletes every summary behind a confirmation dialog that opens on `No`, `--dry-run` reports the count and deletes nothing |
+| `crates/codemason-app-core/tests/test_slash_compact_prune.rs` | `/compact prune [--all] [--dry-run]` — `prune` deletes the superseded summaries, `--all` deletes every summary behind a confirmation dialog that opens on `Cancel`, `--dry-run` reports the count and deletes nothing |
 
 ### 5.5 Thinking Configuration
 
@@ -2026,7 +2026,7 @@ Rules:
 
 Surfaces: the startup pass (on `spawn_blocking`, so it never stalls startup),
 `cdmn db prune [--days N] [--dry-run]`, and `/db prune [--days N] [--dry-run]`
-in the GUI. A real GUI prune asks for confirmation and the dialog opens on `No`,
+in the GUI. A real GUI prune asks for confirmation and the dialog opens on `Cancel`,
 so a stray `Enter` deletes nothing.
 
 See `docs/sqlite.md` for the storage-level detail (pragma table and the
@@ -2261,7 +2261,12 @@ modes (`cdmn run`, `serve`, ACP) are unchanged, and `--no-tui` keeps the plain
 stdin/stdout mode. The window opens maximized the first time and then restores
 its size, position and maximized state (`gui-window.json`); the dock layout is
 persisted in `gui-layout.json` and shortcut overrides in `gui-keys.json`, all in
-the codemason config directory. The font stack bundles Roboto Flex Regular and
+the codemason config directory. Dialogs follow one Material layout: headline,
+body, any error (`material::dialog::dialog_error`, Body Medium in the `error`
+role), the action row (confirming action rightmost), then the key hint. In a
+two-option confirmation the filled button is the one `Enter` picks, so the
+emphasis follows app-core's cursor rather than always marking the confirming
+answer. The font stack bundles Roboto Flex Regular and
 Medium (static wght 400 and 500 instances, the Material Design 3 typeface) for
 proportional text and its bold weight (SIL Open Font License 1.1,
 `crates/codemason-gui/assets/fonts/RobotoFlex-LICENSE.txt`), Inter Regular and
@@ -3192,7 +3197,7 @@ repository and does not use ETags.
 | `/gcf on\|off\|show\|help` | Toggle GCF token-efficient tool-result encoding; `show` reports state and source |
 | `/compact` | Summarise and compact the conversation history (one-shot LLM summarisation; FR-009). `/compress` is a deprecated alias |
 | `/memory` | Structured-memory panel and summary: `/memory` / `/memory show` (same), `/memory clear` (a `Yes`/`No` dialog clears this project's memories), `/memory help` |
-| `/db` | Session database: `/db prune [--days N] [--dry-run]` deletes messages older than the retention window (the session row is kept; a real prune arms a `Yes`/`No` dialog that opens on `No`), `/db help` (also the bare form) |
+| `/db` | Session database: `/db prune [--days N] [--dry-run]` deletes messages older than the retention window (the session row is kept; a real prune arms a `Delete` / `Cancel` dialog that opens on `Cancel`), `/db help` (also the bare form) |
 | `/theme` | Switch the window's colour theme while it runs. A bare `/theme` opens the theme picker (Up/Down or a click previews, Enter keeps, `e` opens the editor on the highlighted row, Esc restores); `/theme list` reports the current theme and the catalog; `/theme <name>`, `/theme system`, `/theme dark` and `/theme light` switch directly. The `theme` config key sets the theme at startup (`"system"` when unset or unknown); choosing a theme (`/theme <name>`, Enter in the picker, or the command palette) writes it to the user-global config, so the choice survives a restart. Each picker row's edit button opens the theme editor (edit colours with a live preview; Save, Cancel edit, Reset to default) |
 | `/verbosity` | Set how much the transcript shows: `/verbosity low\|medium\|high` (default `low`); a bare `/verbosity` reports it. The `verbosity` config key sets the startup level; `/verbosity` does not write it |
 | `/thinking-display` | Set how thinking text shows: `/thinking-display show\|hide\|collapse` (expanded, hidden, collapsed; default collapsed); a bare form reports it. The `thinking_display` config key (`collapsed`, `expanded`, `hidden`) sets the startup mode. Distinct from `/thinking`, which sets the model's thinking level |

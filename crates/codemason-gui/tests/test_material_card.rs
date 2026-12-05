@@ -2,6 +2,10 @@
 //! shadow, the shared corner radius, and the surface `paint_card` draws for a
 //! caller that lays its own content out.
 
+// Layout values are compared exactly on purpose: the drawing is
+// deterministic, and a tolerance would hide an off-by-a-fraction drift.
+#![allow(clippy::float_cmp)]
+
 #[path = "support_material.rs"]
 mod support_material;
 

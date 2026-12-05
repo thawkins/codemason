@@ -80,10 +80,6 @@ pub const SAVE: &str = "Save";
 /// The notice dialog's only button (Enter).
 pub const NOTICE_OK: &str = "OK";
 
-/// The `/db prune` dialog's No button, shared by every two-option
-/// confirmation whose default answer leaves everything unchanged.
-pub const NO: &str = "No";
-
 /// The `/db prune` dialog's confirming button: it deletes messages.
 pub const PRUNE_DELETE: &str = "Delete";
 
@@ -258,9 +254,9 @@ pub fn show_router_save(ctx: &egui::Context, app: &mut App) -> bool {
                     if total == 1 { "entry" } else { "entries" }
                 ),
             );
-            super::material_hint(ui, &palette, "Enter save  Esc cancel");
-            ui.add_space(crate::metrics::space::LG);
             super::material_actions(ui, &palette, &[(SAVE, ENTER), (CANCEL, ESC)], true);
+            ui.add_space(crate::metrics::space::LG);
+            super::material_hint(ui, &palette, "Enter save  Esc cancel");
         },
     );
     true
@@ -344,10 +340,7 @@ pub fn show_db_prune(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                &format!(
-                    "Left/Right move * Enter on {PRUNE_DELETE} deletes * Enter on {NO} cancels \
-                     * Esc cancels"
-                ),
+                &format!("Left/Right move  Enter on {PRUNE_DELETE} deletes  Esc cancels"),
             );
         },
     );
@@ -430,10 +423,7 @@ pub fn show_quit(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                &format!(
-                    "Left/Right move * Enter on {QUIT_ACTION} quits * Enter on {QUIT_CANCEL} \
-                     cancels * Esc cancels"
-                ),
+                &format!("Left/Right move  Enter on {QUIT_ACTION} quits  Esc cancels"),
             );
         },
     );
@@ -476,10 +466,7 @@ pub fn show_compact_prune(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                &format!(
-                    "Left/Right move * Enter on {COMPACT_DELETE} deletes * Enter on {NO} \
-                     cancels * Esc cancels"
-                ),
+                &format!("Left/Right move  Enter on {COMPACT_DELETE} deletes  Esc cancels"),
             );
         },
     );
@@ -514,7 +501,7 @@ pub fn row_action_title(app: &App) -> Option<String> {
 /// `confirm` is the confirming button's label: the action's own verb (`Delete`,
 /// `Clear memory`, `Kill`) rather than a generic `Yes`, because the dialog's
 /// most dangerous click is the one whose label should say what it does. The
-/// cancelling button is [`NO`]; [`two_option_actions`] takes the label for a
+/// cancelling button is [`CANCEL`]; [`two_option_actions`] takes the label for a
 /// dialog that names it something else. The hint names whichever option the
 /// App's cursor is on, so the reader always knows what Enter will do.
 ///
@@ -525,7 +512,7 @@ pub fn row_action_title(app: &App) -> Option<String> {
 /// * `confirm` - the confirming button's label.
 /// * `yes_selected` - whether the App's cursor is on the confirming option.
 fn yes_no_actions(ui: &mut egui::Ui, palette: &Palette, confirm: &str, yes_selected: bool) {
-    two_option_actions(ui, palette, confirm, NO, yes_selected);
+    two_option_actions(ui, palette, confirm, CANCEL, yes_selected);
 }
 
 /// [`yes_no_actions`] with the cancelling button's label chosen by the caller:
@@ -533,7 +520,7 @@ fn yes_no_actions(ui: &mut egui::Ui, palette: &Palette, confirm: &str, yes_selec
 /// than as `No` names it.
 ///
 /// Both buttons move the App's two-option cursor to themselves (Right toggles
-/// it) before sending Enter, and the hint says which one Enter will pick.
+/// it) before sending Enter, and the one Enter will pick is drawn filled.
 ///
 /// # Arguments
 ///
@@ -561,20 +548,29 @@ fn two_option_actions(
     } else {
         &[enter]
     };
-    material_hint(
-        ui,
-        palette,
-        &format!("Selected: {}", if yes_selected { confirm } else { cancel }),
-    );
-    ui.add_space(space::MD);
-    action_row(
+    // The filled button is the one Enter picks: the emphasis follows the
+    // App's cursor, so the dialog never shows one answer as the default
+    // while Enter gives the other.
+    let (yes_kind, no_kind) = if yes_selected {
+        (ButtonKind::Filled, ButtonKind::Text)
+    } else {
+        (ButtonKind::Text, ButtonKind::Filled)
+    };
+    ui.add_space(space::SM);
+    let responses = action_row(
         ui,
         palette,
         &[
-            (confirm, ButtonKind::Filled, yes_keys, true),
-            (cancel, ButtonKind::Text, no_keys, true),
+            (confirm, yes_kind, yes_keys, true),
+            (cancel, no_kind, no_keys, true),
         ],
     );
+    // The fill tells a sighted reader which answer Enter picks; assistive
+    // technology reads the same fact as the button's selected state.
+    for (response, selected) in responses.iter().zip([yes_selected, !yes_selected]) {
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_selected(selected));
+    }
 }
 
 /// Draw the `/memory clear` confirmation (`App::memory_clear_confirm_open`).
@@ -607,10 +603,7 @@ pub fn show_memory_clear(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                &format!(
-                    "Left/Right move * Enter on {MEMORY_CLEAR_ACTION} clears * Enter on {NO} \
-                     cancels * Esc cancels"
-                ),
+                &format!("Left/Right move  Enter on {MEMORY_CLEAR_ACTION} clears  Esc cancels"),
             );
         },
     );
@@ -653,10 +646,7 @@ pub fn show_queue_clear(ctx: &egui::Context, app: &mut App) -> bool {
             material_hint(
                 ui,
                 &palette,
-                &format!(
-                    "Left/Right move * Enter on {QUEUE_CLEAR_ACTION} clears * Enter on {NO} \
-                     cancels * Esc cancels"
-                ),
+                &format!("Left/Right move  Enter on {QUEUE_CLEAR_ACTION} clears  Esc cancels"),
             );
         },
     );

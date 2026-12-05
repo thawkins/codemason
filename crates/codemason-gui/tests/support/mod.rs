@@ -100,7 +100,7 @@ pub fn make_app() -> App {
 /// Past this, the pending question's answer delay has elapsed, so its widget's
 /// controls can answer it (spec `userquestion` FR-018).
 #[allow(dead_code)]
-pub const PAST_ANSWER_DELAY: std::time::Duration = std::time::Duration::from_millis(1_000);
+pub const PAST_ANSWER_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Draw the pending questions once so app-core stamps each one's first-shown
 /// instant, then move the frozen test clock past

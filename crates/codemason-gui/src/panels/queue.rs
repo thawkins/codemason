@@ -113,7 +113,7 @@ fn queue_list(ui: &mut egui::Ui, app: &mut App) {
             crate::dialogs::material_hint(
                 ui,
                 &palette,
-                "^/v move * Enter move up * Del remove * Esc close",
+                "^/v move  Enter move up  Del remove  Esc close",
             );
         }
     });
@@ -195,7 +195,7 @@ fn queue_menu(ctx: &egui::Context, app: &App) {
                     crate::dialogs::material_hint(
                         ui,
                         &palette,
-                        "^/v move * Enter select * Esc close",
+                        "^/v move  Enter select  Esc close",
                     );
                 });
                 // The menu surface is the column the rows are in, so they

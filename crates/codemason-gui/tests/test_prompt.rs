@@ -8,6 +8,10 @@
 //! runtime that it does not enter while the harness runs, because the shell
 //! drives `App::handle_key` with `Handle::block_on`.
 
+// Layout values are compared exactly on purpose: the drawing is
+// deterministic, and a tolerance would hide an off-by-a-fraction drift.
+#![allow(clippy::float_cmp)]
+
 #[path = "support/mod.rs"]
 mod support;
 
@@ -646,7 +650,7 @@ fn test_queue_menu_rows_are_material_items_with_the_cursor_selected() {
         "only the cursor's row is the menu's current row"
     );
     // The hint is Material small type rather than the plain weak line.
-    menu.get_by_label("^/v move * Enter select * Esc close");
+    menu.get_by_label("^/v move  Enter select  Esc close");
 
     // An empty queue leaves `Next` disabled, so a stray Enter cannot act on
     // it, and the row is disabled in the menu too.
