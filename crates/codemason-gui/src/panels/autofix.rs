@@ -66,6 +66,11 @@ pub const EMPTY_HINT: &str = "Open a PR/MR, then /autofix on in its session.";
 /// The button that polls the watched requests now, under the last-poll strip.
 pub const CHECK_NOW: &str = "Check now";
 
+/// [`CHECK_NOW`]'s label while a poll runs: the pane says what it is doing and
+/// offers no second scan, because a click mid-tick is either folded into the
+/// running one or dropped without a word.
+pub const CHECKING_NOW: &str = "Checking...";
+
 /// The one entry of a card's right-click menu: stop watching the request.
 ///
 /// It is the panel's own verb for `/autofix unbind`, so the pane and the
@@ -241,10 +246,20 @@ fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     // the focus, so `Tab` reaches it and `Enter` or `Space` presses it, and the
     // pane records it so that the same `Enter` presses this button instead of
     // also sending the prompt's draft.
+    //
+    // While a poll runs the button is disabled and says so: a click then is
+    // folded into the running tick or dropped (`App::check_autofix_now`), and a
+    // button that looks pressable while nothing happens is a button that lies.
+    let scanning = app.autofix_scanning();
     let asked = if view.watched_count > 0 {
-        let check = focusable_small_button(ui, palette, CHECK_NOW, None);
-        crate::panels::keyboard_owner::register(ui.ctx(), check.id);
-        check.clicked()
+        let mut pressed = false;
+        ui.add_enabled_ui(!scanning, |ui| {
+            let label = if scanning { CHECKING_NOW } else { CHECK_NOW };
+            let check = focusable_small_button(ui, palette, label, None);
+            crate::panels::keyboard_owner::register(ui.ctx(), check.id);
+            pressed = check.clicked();
+        });
+        pressed
     } else {
         false
     };
@@ -269,11 +284,29 @@ fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     // the App mutably. It runs on the watcher's own task, so the frame is not
     // held while the forge APIs are queried.
     if asked {
-        app.status = if app.check_autofix_now() {
-            format!("autofix: checking the watched requests now ({CHECK_NOW})")
-        } else {
-            "autofix: no watcher is running, so nothing was checked".to_string()
-        };
+        app.status = check_now_status(app.check_autofix_now());
+    }
+}
+
+/// The status line a press on [`CHECK_NOW`] leaves, from what the scan did.
+///
+/// # Arguments
+///
+/// * `asked` - whether [`App::check_autofix_now`] could ask for the scan.
+///
+/// # Returns
+///
+/// The line for the status bar.
+#[must_use]
+pub fn check_now_status(asked: bool) -> String {
+    if asked {
+        format!("autofix: checking the watched requests now ({CHECK_NOW})")
+    } else {
+        // The only way the wake handle stays absent after a start is that
+        // there is no async runtime to run the watcher on, so name that: "no
+        // watcher is running" described a watcher that may well be running
+        // and sent the reader looking in the wrong place.
+        "autofix: no async runtime in this window, so nothing was checked".to_string()
     }
 }
 

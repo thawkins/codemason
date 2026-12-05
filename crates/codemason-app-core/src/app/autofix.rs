@@ -732,14 +732,23 @@ impl App {
             self.start_autofix_watcher();
             return self.autofix_wake.is_some();
         };
-        let scanning = self
-            .autofix_polling
-            .as_ref()
-            .is_some_and(|polling| polling.load(std::sync::atomic::Ordering::SeqCst));
-        if !scanning {
+        if !self.autofix_scanning() {
             wake.notify_one();
         }
         true
+    }
+
+    /// Whether the watcher is in the middle of a poll right now.
+    ///
+    /// # Returns
+    ///
+    /// `true` while a scan runs, so the pane can say so and refuse a second
+    /// one that would only be told about the first.
+    #[must_use]
+    pub fn autofix_scanning(&self) -> bool {
+        self.autofix_polling
+            .as_ref()
+            .is_some_and(|polling| polling.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     /// Turns Auto-fix on or off for the request session `id` is bound to.

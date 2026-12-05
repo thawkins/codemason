@@ -10,7 +10,7 @@ use codemason_app_core::app::App;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::{
-    AUTOFIX_LABEL, AUTOMERGE_FACT, CARD_HEIGHT, CHECK_NOW, EMPTY_TEXT, REMOVE,
+    AUTOFIX_LABEL, AUTOMERGE_FACT, CARD_HEIGHT, CHECK_NOW, CHECKING_NOW, EMPTY_TEXT, REMOVE,
 };
 use codemason_storage::{SessionRequest, Storage};
 use craft_keymap::Platform;
@@ -899,6 +899,69 @@ fn test_autofix_panel_check_now_is_reachable_from_the_keyboard() {
     assert_eq!(
         app.session.input, "/help",
         "and it left the draft where it was"
+    );
+}
+
+#[test]
+fn test_autofix_panel_check_now_says_when_a_scan_is_running() {
+    // A click while a poll runs is folded into the running tick or dropped, so
+    // a button that still reads **Check now** and still takes a press looks
+    // like it did nothing. It is disabled and says what it is doing instead.
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut rig = rig();
+    let polling = Arc::new(AtomicBool::new(true));
+    rig.harness.state_mut().app_mut().autofix_polling = Some(Arc::clone(&polling));
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .get_by_label(CHECKING_NOW)
+            .accesskit_node()
+            .is_disabled(),
+        "no second scan mid-tick"
+    );
+    assert!(
+        rig.harness.query_by_label(CHECK_NOW).is_none(),
+        "the label says what it is doing"
+    );
+
+    // The watcher parks again, and the pane offers the scan once more.
+    polling.store(false, Ordering::SeqCst);
+    rig.harness.run();
+    assert!(
+        !rig.harness
+            .get_by_label(CHECK_NOW)
+            .accesskit_node()
+            .is_disabled(),
+        "a parked watcher can be asked for a scan"
+    );
+    assert!(
+        rig.harness.query_by_label(CHECKING_NOW).is_none(),
+        "and the button is its own name again"
+    );
+}
+
+#[test]
+fn test_autofix_panel_check_now_names_the_real_cause_when_it_cannot_scan() {
+    // A press with no async runtime to run the watcher on used to report "no
+    // watcher is running", which names a watcher that may well be running and
+    // sends the reader to the wrong place. The mapping from what the scan did
+    // to what the bar says is asserted here rather than through a frame: every
+    // window this harness can drive supplies a runtime, so the refusing branch
+    // is unreachable from one.
+    let refused = codemason_gui::panels::autofix::check_now_status(false);
+    assert!(
+        refused.contains("no async runtime"),
+        "the line names the missing runtime, got {refused:?}"
+    );
+    assert!(
+        !refused.contains("no watcher"),
+        "it does not name a watcher that may be running: {refused:?}"
+    );
+    let asked = codemason_gui::panels::autofix::check_now_status(true);
+    assert!(
+        asked.starts_with("autofix: checking the watched requests now"),
+        "the other outcome still names the scan, got {asked:?}"
     );
 }
 
