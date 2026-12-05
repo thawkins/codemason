@@ -45,7 +45,7 @@ mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 # Reads an SVG's own size before it is rasterised (crate::image_load), so a
 # huge SVG is drawn at a capped size. 0.45.1 is egui_extras' version: no
 # new crates.
-resvg = { version = "0.45.1", default-features = false }
+resvg = { workspace = true }
 # JPEG, GIF and WebP too: transcript images (attachments, images in replies)
 # come in those formats; the workspace default is PNG only.
 image = { workspace = true, features = ["jpeg", "gif", "webp"] }
