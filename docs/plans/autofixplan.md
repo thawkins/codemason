@@ -167,7 +167,7 @@ Two findings stand differently from their register entries:
   a pointer even though they are now focusable and ringed. Opening that card
   from keyboard focus belongs with M5's pane work, not with M4.
 
-**M5 is in progress**: M5.1-M5.8 are done and M5.9 is open. Each done
+**M5 is done**: M5.1-M5.9 are complete. Each done
 task is verified with a test that fails when the fix is removed, except where
 noted:
 
@@ -268,6 +268,26 @@ noted:
   `test_sessions_sidebar_caches_a_paused_binding_apart_from_a_watched_one`.
   The card test that asserts the icon is painted now looks for
   `m3.primary` rather than the old `palette.accent`.
+- M5.9 the sidebar's request reads logged their failures and nothing else, and
+  a request with no recorded problem reads as clean, so a failed read and a
+  healthy request drew the same badge: a red one silently disappeared on the
+  frame the read failed. Those two reads (`session_request_histories`,
+  `request_problems`) now record that they were not made
+  (`SidebarState::requests_unreadable`, cleared by the next read that works),
+  and the row states that instead of a fact: `PrState::Unavailable` draws the
+  count column as `?` in `palette.info`, and `request_landing` (which replaced
+  `newest_request_problem`) makes the row's requests fact read
+  `REQUESTS_UNAVAILABLE_TEXT` (`data unavailable`) rather than a number or
+  `cannot land`. A session with no request keeps its quiet badge (nothing for a
+  failed read to hide), and merged or paused still outrank it, because the
+  reads that failed do not carry those facts and the user can act on them.
+  Tests: `test_sessions_sidebar_notes_a_request_state_it_could_not_read`
+  (red with the flag never set: `the row must not read a failed read as a
+  healthy request`) drives a real failed read by renaming
+  `session_request_history` out from under the query and restoring it, and
+  `test_sessions_sidebar_says_when_the_request_state_could_not_be_read` (red
+  with the unreadable branch returning `Clean`: `left: Active`) asserts the
+  badge state, the `?` count, the colour and the row's words.
 
 Three notes on the tests themselves:
 
@@ -286,7 +306,7 @@ Three notes on the tests themselves:
   to a 60 s deadline now.
 
 The binding fixes that landed before M4 closed M2.1, M2.3-M2.7 and M0.6;
-M5.9 and M6-M9 are still open.
+M6-M9 are still open.
 
 ## Findings register
 
