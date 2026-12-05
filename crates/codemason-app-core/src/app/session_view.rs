@@ -115,6 +115,10 @@ pub struct SessionView {
     /// entry, which is why it fires exactly once. Cleared on session reset
     /// (NFR-005).
     pub queue_next_pending: bool,
+    /// A queued slash command reached the front while this session was
+    /// parked. Slash commands act on the focused view and project, so the
+    /// drain stops and resumes once the session is focused (audit AC3-04).
+    pub queue_awaits_focus: bool,
     /// User message queued while auto-compaction runs: `(text, image_paths)`.
     pub pending_send_after_compact: Option<(String, Vec<std::path::PathBuf>)>,
     // ---- S3a: agent run lifecycle ----
@@ -431,6 +435,7 @@ impl SessionView {
             last_prompt: String::new(),
             input_queue: VecDeque::new(),
             queue_next_pending: false,
+            queue_awaits_focus: false,
             pending_send_after_compact: None,
             session_id: None,
             agent_name,

@@ -3708,6 +3708,10 @@ pub struct App {
     /// snapshot - if anything else changed the status in the meantime the
     /// timer is silently cleared without overwriting the new status.
     pub status_snapshot: String,
+    /// True while a background session is swapped into `session` for its
+    /// events or polls (see `App::enter_background`). Work that would act on
+    /// the focused view, such as a queued slash command, waits for focus.
+    pub in_background_swap: bool,
     /// Latest quota usage percentage from provider rate-limit headers (0.0-100.0).
     /// `None` if the provider has not returned rate-limit information yet.
     pub quota_percent: Option<f32>,

@@ -2,6 +2,15 @@
 
 **Version:** 1.0.187
 
+> **Deep-refactor car D (unreleased).** No crate is added or removed. Four
+> Auto-fix fixes: the attempt-cap pause is guarded by the binding
+> (`Storage::pause_autofix_if_current`), the GitLab legacy `cannot_be_merged`
+> verdict wakes a session, the toggles report a removed binding, and Auto-merge
+> leaves the branch to a repository that deletes it. The badge and the watcher
+> now share one conflict predicate per forge and one `github_list`; storage's
+> four copies of the binding check are one helper. One new test file
+> (`test_autofix_pause_guard.rs`) and two new watcher tests lock them.
+
 > **Test scratch space under `target/temp` (unreleased).** No crate or public
 > API is added or removed; only test code changes. 16 crates gain a
 > `tests/target_temp.rs` helper (`test_temp_dir()`, `test_temp_root()`), wired
@@ -13,6 +22,16 @@
 > failed only the tests since exempted; those crates then re-ran clean, and
 > `cargo clippy --workspace --all-targets` is clean. README.md, SPEC.md and
 > QUICKSTART.md are unchanged (no user-facing behaviour moved).
+
+> **Deep-refactor car C (unreleased).** No crate is added or removed. One
+> shared user-answer deadline (`codemason_types::question::ANSWER_TIMEOUT`) now
+> sets the question card and the askpass broker, and the tool watchdog keeps a
+> call alive for `TOOL_QUESTION_WINDOW` past every question it raises (the
+> 5000 s base is unchanged); a team hook's stdin write runs inside its timeout;
+> and the sync and async git-context builders share one command list and
+> formatter. Two new test files (`test_answer_deadline.rs`,
+> `test_git_context_sync.rs`) and one new test in `test_hook_failure_ledger.rs`
+> lock them.
 
 > **Deep-refactor car B (unreleased).** No crate or public API is added or
 > removed. Two panics on non-ASCII input are fixed: an NBSP-indented

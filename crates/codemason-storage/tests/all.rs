@@ -48,6 +48,8 @@ mod test_activity_termination;
 mod test_activity_tool_call;
 #[path = "test_autofix_dedup.rs"]
 mod test_autofix_dedup;
+#[path = "test_autofix_pause_guard.rs"]
+mod test_autofix_pause_guard;
 #[path = "test_automation_runs_table.rs"]
 mod test_automation_runs_table;
 #[path = "test_automerge_column_migration.rs"]

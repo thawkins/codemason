@@ -103,6 +103,64 @@
 
 ### Fixed
 
+- Fixed: work for a parked session no longer changes the focused view or runs
+  in the focused project. `App` handles a parked session's events and polls by
+  swapping it into `self.session`, but app-level fields kept following the
+  swap: a parked `team_create` result or `TeammateSpawned` event looked its
+  team up in the focused project (so the team strip never appeared) and opened
+  the focused Teams popup; a parked turn ending cleared the focused status
+  timer, so a short-lived status never went back to "ready"; dispatching a
+  parked queued message closed the focused `@` menu and resolved its `@`
+  references in the focused directory; and a parked queued slash command ran
+  against the focused project's commands and closed the focused `/` menu. Both
+  background swap sites now go through one scoped helper
+  (`App::enter_background`/`leave_background`) that saves and restores the
+  status, its expiry timer, the `/` and `@` menus, the Teams popup and
+  `cwd_path`, and points `cwd_path` at the parked session's directory
+  meanwhile. A parked session's queued slash command now waits in the queue
+  until that session is focused, then runs on the next housekeeping pass. An
+  answer to a sub-agent's question from another surface now settles it: the
+  question was accepted from any session but the answer only from the focused
+  one, so it waited for the timeout sweep, which then sent a second answer
+  (deep-refactor audit 2026-12-05, AC3-03..AC3-06, AC2-01..AC2-03).
+- Fixed: Auto-fix's attempt-cap pause lands only on the request it polled.
+  It paused by session id after an unguarded read, so a rebind during the poll
+  paused the new request, an `/autofix off` mid-poll still got a pause and a
+  "paused" notice, and two processes both paused and both announced it. The new
+  `Storage::pause_autofix_if_current` re-checks the binding in one transaction,
+  and the notice is published only when that call paused it. The binding check
+  every guarded Auto-fix write repeats is now one private helper instead of
+  four copies (deep-refactor audit 2026-12-05, AF-02, AF-07).
+- Fixed: a GitLab merge request that reports only the legacy
+  `merge_status: cannot_be_merged` now wakes its session about the conflict.
+  The request badge already counted it, so the badge was red while Auto-fix
+  never acted; the badge and the watcher now call the same `github_conflicts`
+  / `gitlab_conflicts` and the same paginated `github_list` (AG3-12).
+- Fixed: `/autofix on|off` and the Auto-merge toggle say "this session is no
+  longer bound to a pull or merge request" when the binding was removed between
+  their read and their write, instead of reporting success (AF-03).
+- Fixed: Auto-merge no longer reports "branch not deleted" on a repository
+  that deletes head branches itself: it reads `delete_branch_on_merge` from the
+  settings it already fetches and leaves the delete to GitHub (AF-05).
+- Fixed: an unanswered `AskUserQuestion` (or sudo password prompt) no longer
+  kills the agent run. The tool watchdog fired at 5000 s while the question card
+  waits 6000 s before answering with its default; the deadline is now one
+  constant, `codemason_types::question::ANSWER_TIMEOUT`, shared by the card and
+  the askpass broker, and the watchdog now keeps a call alive for that deadline
+  plus five minutes (`TOOL_QUESTION_WINDOW`) past every question it raises -
+  also a sudo prompt that appears late in a long Bash call. The 5000 s base for
+  a call that asks nothing is unchanged (deep-refactor audit 2026-12-05,
+  AG3-01).
+- Fixed: a team quality-gate hook given more stdin than the pipe holds, which
+  never reads it, now times out after 30 s. The stdin write finished before the
+  timer started, so it blocked for ever; it now runs alongside the timed wait
+  (AG3-05).
+- Fixed: the synchronous git context (a prompt built without a cached git
+  section, such as the `/context` view's first frame) matches what the agent
+  loop sends: the same five commands (origin HEAD and top authors were missing),
+  one formatter, a one-second deadline per command with the process killed past
+  it, and the `NO_GIT_CONTEXT` switch honoured. The asynchronous collector now
+  kills a git process that times out instead of leaving it running (AG3-04).
 - Fixed: `scripts/check-bench-regression.sh` treated the existence of any
   `target/criterion` directory as a saved baseline, so a tree whose only results
   came from another bench reported `bench run failed` - exit 1, a hard failure in

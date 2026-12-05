@@ -156,6 +156,8 @@ mod test_acp_update_parsing;
 #[path = "test_activity_writer.rs"]
 mod test_activity_writer;
 
+#[path = "test_answer_deadline.rs"]
+mod test_answer_deadline;
 #[path = "test_auto_claim_tasks.rs"]
 mod test_auto_claim_tasks;
 
@@ -330,6 +332,8 @@ mod test_gcf_primer;
 #[path = "test_gcf_raw_consumers.rs"]
 mod test_gcf_raw_consumers;
 
+#[path = "test_git_context_sync.rs"]
+mod test_git_context_sync;
 #[path = "test_goal_engine.rs"]
 mod test_goal_engine;
 
