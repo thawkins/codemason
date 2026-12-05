@@ -167,8 +167,56 @@ Two findings stand differently from their register entries:
   a pointer even though they are now focusable and ringed. Opening that card
   from keyboard focus belongs with M5's pane work, not with M4.
 
-The binding fixes that landed before this milestone closed M2.1, M2.3-M2.7 and
-M0.6; the rest of M0 and M2, and M5-M9, are still open.
+**M5 is in progress**: M5.1-M5.4 are done and M5.5-M5.9 are open. Each done
+task is verified with a test that fails when the fix is removed, except where
+noted:
+
+- M5.1 the status bar's Auto-fix line gets a fixed slot (`slotted_item`,
+  `autofix_slot_width`) measured from `Auto-fix: 12 watched, 4 paused`,
+  because `Label::truncate()` alone elides to `available_width`, which in a
+  wrapped row is the whole row: the line still wrapped (44 pt against 24 pt at
+  520 pt). `App::autofix_status_line` falls back to
+  `AutofixPanelView::session_summary` for the focused session, so Auto-fix on
+  with nothing pending reads `Auto-fix: 2 watched` / `Auto-fix: paused`
+  instead of nothing, and `refresh_autofix_panel` reads whether or not the
+  panel is shown so that line is never reading a view only the panel kept
+  fresh. Tests: `test_status_bar_autofix_line_never_grows_the_bar` (red with
+  `item`), `test_status_bar_shows_a_watched_request_with_nothing_pending`,
+  `test_autofix_panel_session_summary_*` and
+  `test_autofix_status_line_prefers_the_wakeup_over_the_count`.
+- M5.2 `pr_badge` decides paused before failing, so a request whose Auto-fix
+  waits on the user is amber rather than red, and `session_fields` names
+  "cannot land" whenever the newest request has a problem rather than only
+  when the badge is red, so the row's card carries both facts. Test:
+  `test_sessions_row_badge_puts_a_paused_binding_before_a_failing_one` (red on
+  the old order: `left: Failing, right: Paused`).
+- M5.3 **Check now** is disabled and reads `Checking...` while
+  `App::autofix_scanning` reports a poll in flight, and the refusing branch
+  says `no async runtime in this window` rather than `no watcher is running`.
+  Tests: `test_autofix_panel_check_now_says_when_a_scan_is_running` (red) and
+  `test_autofix_panel_check_now_names_the_real_cause_when_it_cannot_scan`,
+  which asserts `check_now_status` directly: every window the kittest harness
+  drives supplies a runtime, so the refusing branch cannot be reached from a
+  frame.
+- M5.4 the header keeps `STRIP_VALUE_MIN_WIDTH` (72 pt) for its value and
+  elides the caption instead (`caption_room`), both with a hover; a section
+  heading is one line with a hover; `cadence` omits the cap when it is
+  unknown. Tests: `test_autofix_panel_cadence_omits_an_unknown_attempt_cap`
+  and `test_autofix_panel_section_heading_stays_on_one_line` (both red), plus
+  `test_autofix_panel_header_reserves_room_for_its_value` for the rule itself,
+  which adds a guarantee that did not exist before.
+
+Two notes on the tests themselves:
+
+- The bar test settles its frame before reading a height and allows half a row
+  of slack: with the slot holding the width, the same two rows measured 44 pt
+  and 47 pt from one run to the next. It fails at a whole extra row.
+- Not caused by this work: `test_plugin_store_default_behavior`'s off-loop
+  waits counted 500 x 10 ms and expired under a full workspace run; they wait
+  to a 60 s deadline now.
+
+The binding fixes that landed before M4 closed M2.1, M2.3-M2.7 and M0.6;
+M5.5-M5.9 and M6-M9 are still open.
 
 ## Findings register
 
