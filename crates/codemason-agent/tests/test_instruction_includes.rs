@@ -231,3 +231,39 @@ fn test_relative_path_resolves_from_included_file_dir() {
         "relative include from sub-dir: {content}"
     );
 }
+
+/// A line that is `@` and a lone quote is an empty quoted path: it stays
+/// literal, like `@""`, and the rest of the file still loads (deep-refactor
+/// audit 2026-12-05, AG3-03). It used to slice `[1..0]` and panic, which the
+/// agent loop swallowed, dropping every project instruction from the prompt.
+#[test]
+fn test_lone_quote_include_stays_literal() {
+    // Scratch under the workspace's git-ignored `target/temp` (AGENTS.md:
+    // no `/tmp`). The markers are unique so text an enclosing instruction
+    // file might contribute cannot satisfy the assertions.
+    let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/test_instruction_includes");
+    fs::create_dir_all(&scratch).unwrap();
+    for line in ["@\"", "@'"] {
+        let dir = TempDir::new_in(&scratch).unwrap();
+        fs::write(
+            dir.path().join("AGENTS.md"),
+            format!("lone-quote-marker-before\n{line}\nlone-quote-marker-after\n"),
+        )
+        .unwrap();
+
+        let content = load(dir.path());
+        assert!(
+            content.contains("lone-quote-marker-before"),
+            "{line}: {content}"
+        );
+        assert!(
+            content.contains(&format!("\n{line}\n")),
+            "{line} is kept literally: {content}"
+        );
+        assert!(
+            content.contains("lone-quote-marker-after"),
+            "{line}: {content}"
+        );
+    }
+}

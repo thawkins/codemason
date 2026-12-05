@@ -159,6 +159,8 @@ mod test_read_sections;
 #[path = "test_read_tool.rs"]
 mod test_read_tool;
 
+#[path = "test_replace_non_ascii_indent.rs"]
+mod test_replace_non_ascii_indent;
 #[path = "test_schema_validation.rs"]
 mod test_schema_validation;
 

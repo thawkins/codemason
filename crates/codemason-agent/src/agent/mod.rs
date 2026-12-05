@@ -322,9 +322,14 @@ pub async fn collect_prompt_context(working_dir: &Path) -> (String, String, Stri
     let (git, readme) = tokio::join!(git, readme);
 
     let wd = working_dir.to_path_buf();
+    // A failed load leaves the prompt without project instructions, so it is
+    // logged rather than swallowed: a panic here once dropped them silently.
     let agents_md = tokio::task::spawn_blocking(move || collect_agents_md_content(&wd))
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "loading the project instructions failed; none are sent");
+            String::new()
+        });
 
     let wd2 = working_dir.to_path_buf();
     let file_tree = tokio::task::spawn_blocking(move || build_file_tree(&wd2, 2))
@@ -1968,11 +1973,16 @@ fn parse_include_directive(line: &str) -> IncludeLine {
     // `@foo.md <!-- legacy -->`.
     let rest = strip_trailing_html_comment(rest);
 
-    let target = if (rest.starts_with('"') && rest.ends_with('"'))
-        || (rest.starts_with('\'') && rest.ends_with('\''))
+    let target = if rest.len() >= 2
+        && ((rest.starts_with('"') && rest.ends_with('"'))
+            || (rest.starts_with('\'') && rest.ends_with('\'')))
     {
         // Quoted form - allow spaces inside, take everything between quotes.
         &rest[1..rest.len() - 1]
+    } else if rest == "\"" || rest == "'" {
+        // A lone quote both opens and closes an empty quoted path, like `""`:
+        // literal below. It used to slice `[1..0]` and panic (audit AG3-03).
+        ""
     } else {
         // Unquoted form - a trailing `<!-- ... -->` was already stripped;
         // what remains is the path.

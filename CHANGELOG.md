@@ -72,6 +72,15 @@
 
 ### Fixed
 
+- Fixed: an edit whose `old_string` is indented with a non-ASCII space (an
+  NBSP pasted from a web page) no longer panics the match cascade.
+  `indent_shift` cut both indentation prefixes at a byte count taken from the
+  shorter one, which could land inside a multi-byte character; it now treats
+  such prefixes as no uniform shift (deep-refactor audit 2026-12-05, AG3-02).
+- Fixed: an instruction-file line that is `@` and a lone quote (`@"` or `@'`)
+  is kept literally, like `@""`. It sliced `[1..0]` and panicked; in the agent
+  loop the panic was swallowed and every project instruction dropped out of
+  the prompt, so a failed instruction load is now also logged (AG3-03).
 - Fixed: the root cause of the frequent mid-task stalls on Ollama Cloud
   (`Stall detected. ... finish=stop output_tokens=24`). The native Ollama
   encoder wrote each step that narrated before calling a tool as two assistant
