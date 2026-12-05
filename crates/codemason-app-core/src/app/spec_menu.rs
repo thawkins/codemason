@@ -11,10 +11,10 @@
 //! [`spec_index`] reads what a dialog needs to offer a choice at all: every
 //! spec under the focused session's `specs/` root with its status and title.
 //! It is a plain directory read (a dialog draws inside the window's frame,
-//! where the async spec manager would need the runtime re-entered around it).
-//! It lists each immediate subdirectory holding a readable `SPEC.md`, as
-//! `SpecIo::discover_specs` does, except that a `SPEC.md` whose status cannot
-//! be read is listed as `Draft` here, where `discover_specs` skips it.
+//! where the async spec manager would need the runtime re-entered around it),
+//! and it finds what `SpecIo::discover_specs` finds: an immediate
+//! subdirectory holding a readable `SPEC.md`, listed as `Draft` when its
+//! status cannot be read.
 
 use codemason_specs::SpecIo;
 use codemason_specs::spec::{SpecId, SpecStatus};
