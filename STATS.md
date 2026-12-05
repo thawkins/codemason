@@ -29,11 +29,13 @@
 > `test_autofix_headless.rs` and the tests added to `test_autofix_watcher.rs`,
 > `test_autofix.rs`, `test_autofix_dedup.rs` and `test_vcs_error_classifier.rs`
 > lock the surfaces, and `docs/plans/autofixplan.md` is the plan the work
-> follows. Measured on the tree after merging `origin/main` at `1.0.188` and
-> the prompt-safety commit: **923,925** Rust lines in **2,408** files,
-> **17,422** test attributes across **1,354** `tests/test_*.rs` files behind 20
-> `tests/all.rs` roots, 19 workspace crates and 64 spec directories carrying a
-> `SPEC.md`.
+> follows. Measured on this branch merged with `origin/main` (PR #176, the
+> `target/temp` test scratch space) at `1.0.188`: **924,920** Rust lines in
+> **2,424** files, **17,422** test attributes across **1,354**
+> `tests/test_*.rs` files behind 20 `tests/all.rs` roots, 19 workspace crates
+> and 64 spec directories carrying a `SPEC.md`. The 16 extra files against the
+> branch's own count are main's `tests/target_temp.rs` helpers, which carry no
+> tests.
 > `cargo nextest run --workspace --no-fail-fast` passes **17,230** tests (16
 > skipped) and `cargo test --doc --workspace` **343**;
 > `cargo clippy --workspace --all-targets`, `cargo fmt --check`,
