@@ -143,7 +143,7 @@ fn body() -> String {
 /// output), `read` extracts the body / spec title, and `list` enumerates specs.
 #[tokio::test]
 async fn local_gatherer_drives_agent_local_tool_methods() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let registry = registry_of(vec![
         Arc::new(StubTool {
             name: "Glob",
@@ -209,7 +209,7 @@ async fn local_gatherer_drives_agent_local_tool_methods() {
 /// A `wikipedia` engine is captured as an encyclopedia summary without a fetch.
 #[tokio::test]
 async fn web_gather_captures_mf_search_source_fallback() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let registry = registry_of(vec![
         Arc::new(StubTool {
             name: "mf_search",
@@ -251,7 +251,7 @@ async fn web_gather_captures_mf_search_source_fallback() {
 /// adapter re-runs readability on the raw HTML and ACCEPTS a real article.
 #[tokio::test]
 async fn web_gather_legacy_webfetch_verify_accepts_article() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let article = format!(
         "<html><head><title>widget guide</title></head><body><article><h1>widget</h1><p>{}</p></article></body></html>",
         "widget engine details. ".repeat(50)
@@ -297,7 +297,7 @@ async fn web_gather_legacy_webfetch_verify_accepts_article() {
 /// bailing before any head-metadata fetch.
 #[tokio::test]
 async fn web_gather_legacy_webfetch_verify_rejects_non_article() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let registry = registry_of(vec![
         Arc::new(StubTool {
             name: "websearch",

@@ -61,7 +61,7 @@ fn temp_team(prefix: &str) -> TempTeam {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("unix time")
         .as_nanos();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let store = TeamStore::create(&format!("{prefix}-{nanos}"), "sess-1", tmp.path(), false)
         .expect("create team");
     TempTeam {

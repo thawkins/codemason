@@ -11,7 +11,7 @@ mod support;
 #[allow(clippy::await_holding_lock)]
 async fn test_forcecleanup_modal_confirm_flow() {
     let _cwd_guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let original_dir = std::env::current_dir().unwrap();
     std::env::set_current_dir(tmp.path()).unwrap();
     std::fs::create_dir_all(tmp.path().join(".codemason/teams")).unwrap();

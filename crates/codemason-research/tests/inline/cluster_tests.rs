@@ -2,10 +2,15 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 fn tmp_root() -> (tempfile::TempDir, ResearchName) {
-    let dir = tempfile::TempDir::new().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let name = ResearchName::new("cluster-test").expect("valid name");
     (dir, name)
 }

@@ -645,7 +645,7 @@ fn write_hook_script(dir: &TempDir, name: &str, body: &str) -> String {
 
 #[test]
 fn test_fixture_pre_tool_use_exit_0_allow() {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let script = write_hook_script(
         &dir,
         "allow.sh",
@@ -684,7 +684,7 @@ fn test_fixture_pre_tool_use_exit_0_allow() {
 
 #[test]
 fn test_fixture_pre_tool_use_exit_0_deny() {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let script = write_hook_script(
         &dir,
         "deny.sh",
@@ -719,7 +719,7 @@ fn test_fixture_pre_tool_use_exit_0_deny() {
 
 #[test]
 fn test_fixture_pre_tool_use_exit_0_modified_input() {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let script = write_hook_script(
         &dir,
         "modify.sh",
@@ -757,7 +757,7 @@ fn test_fixture_pre_tool_use_exit_0_modified_input() {
 
 #[test]
 fn test_fixture_pre_tool_use_exit_1_warns_and_allows() {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let script = write_hook_script(
         &dir,
         "warn.sh",
@@ -809,7 +809,7 @@ fn test_fixture_pre_tool_use_exit_1_warns_and_allows() {
 
 #[test]
 fn test_fixture_pre_tool_use_exit_2_blocks() {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     // Exit 2 with stdout allow - stdout JSON must be ignored (FR-003).
     let script = write_hook_script(
         &dir,
@@ -849,7 +849,7 @@ fn test_fixture_pre_tool_use_exit_2_blocks() {
 
 #[test]
 fn test_fixture_pre_tool_use_exit_3_falls_through() {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let script = write_hook_script(
         &dir,
         "error.sh",
@@ -887,7 +887,7 @@ fn test_fixture_pre_tool_use_exit_3_falls_through() {
 
 #[test]
 fn test_fixture_pre_tool_use_exit_2_takes_precedence_over_allow_in_same_stdout() {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     // The hook writes allow JSON to stdout but exits with code 2.
     // FR-003: exit code 2 takes absolute precedence over stdout JSON.
     let script = write_hook_script(
@@ -925,7 +925,7 @@ fn test_fixture_pre_tool_use_exit_2_takes_precedence_over_allow_in_same_stdout()
 
 #[test]
 fn test_fixture_pre_tool_use_multiple_hooks_first_blocks() {
-    let dir = TempDir::new().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let allow_script = write_hook_script(
         &dir,
         "allow.sh",

@@ -197,7 +197,7 @@ struct TempConfigDir {
 /// Callers must already hold `cwd_lock()`: this mutates cwd and
 /// `XDG_CONFIG_HOME`.
 fn enter_temp_config_dir() -> TempConfigDir {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     std::env::set_current_dir(temp.path()).expect("set cwd");
     let xdg = XdgGuard::set(temp.path());
     let codemason_dir = temp.path().join(".codemason");

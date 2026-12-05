@@ -2,13 +2,17 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 use crate::status::ResearchStatus;
-use tempfile::TempDir;
 
 #[tokio::test]
 async fn atomic_write_then_read_round_trips() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let path = tmp.path().join("note.md");
     ResearchIo::atomic_write(&path, "hello").await.unwrap();
     let read = ResearchIo::read_file(&path).await.unwrap();
@@ -17,7 +21,7 @@ async fn atomic_write_then_read_round_trips() {
 
 #[tokio::test]
 async fn atomic_write_creates_parent_dirs() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let path = tmp.path().join("nested/deep/file.md");
     ResearchIo::atomic_write(&path, "x").await.unwrap();
     assert!(path.is_file());
@@ -291,7 +295,7 @@ fn index_includes_one_row_per_item() {
 
 #[tokio::test]
 async fn remove_item_returns_not_found_for_missing_dir() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let name = ResearchName::new("rust-async").unwrap();
     let err = ResearchIo::remove_item(tmp.path(), &name)
         .await
@@ -301,7 +305,7 @@ async fn remove_item_returns_not_found_for_missing_dir() {
 
 #[tokio::test]
 async fn remove_item_deletes_existing_dir() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let name = ResearchName::new("rust-async").unwrap();
     let dir = ResearchIo::item_dir(tmp.path(), &name);
     tokio::fs::create_dir_all(&dir).await.unwrap();
@@ -311,7 +315,7 @@ async fn remove_item_deletes_existing_dir() {
 
 #[tokio::test]
 async fn create_item_dirs_makes_sources_subdir() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let name = ResearchName::new("rust-async").unwrap();
     ResearchIo::create_item_dirs(tmp.path(), &name)
         .await

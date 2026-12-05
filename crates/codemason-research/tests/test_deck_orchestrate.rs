@@ -45,7 +45,7 @@ const NEWER: &str = "# Deck Fixture\n\n## Executive Summary\n\nRetrieval reduces
 
 /// A manager over a temp root holding `deckspec` with the two fixture reports.
 fn fixture() -> (TempDir, ResearchManager) {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_report(&research_root, "deckspec", "2025-01-10", OLDER);
     write_report(&research_root, "deckspec", "2025-02-14", NEWER);
@@ -112,7 +112,7 @@ async fn test_deck_default_path_is_named_for_the_generation_day() {
 
 #[tokio::test]
 async fn test_deck_refuses_unknown_item_and_creates_nothing() {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     std::fs::create_dir_all(&research_root).expect("the root is creatable");
     let manager = ResearchManager::new(&research_root);
@@ -135,7 +135,7 @@ async fn test_deck_refuses_unknown_item_and_creates_nothing() {
 
 #[tokio::test]
 async fn test_deck_refuses_item_with_one_report_and_names_the_count() {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_report(&research_root, "deckspec", "2025-01-10", OLDER);
     let manager = ResearchManager::new(&research_root);
@@ -165,7 +165,7 @@ async fn test_deck_refuses_item_with_one_report_and_names_the_count() {
 
 #[tokio::test]
 async fn test_deck_refuses_legacy_only_item_naming_the_scheme() {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     let item = item_dir(&research_root, "deckspec");
     std::fs::create_dir_all(&item).expect("the item directory is creatable");
@@ -189,7 +189,7 @@ async fn test_deck_refuses_legacy_only_item_naming_the_scheme() {
 async fn test_deck_uses_legacy_report_as_the_baseline() {
     // FR-012: `RESEARCH.md` is the oldest report, so `--to` the only dated
     // report pairs it with the legacy file as the baseline.
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     let item = item_dir(&research_root, "deckspec");
     std::fs::create_dir_all(&item).expect("the item directory is creatable");
@@ -515,7 +515,7 @@ async fn test_deck_include_old_adds_slides_for_unchanged_elements() {
 
 #[tokio::test]
 async fn test_deck_identical_reports_still_write_the_no_changes_deck() {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_report(&research_root, "deckspec", "2025-01-10", NEWER);
     write_report(&research_root, "deckspec", "2025-02-14", NEWER);

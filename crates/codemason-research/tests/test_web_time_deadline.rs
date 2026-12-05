@@ -9,8 +9,6 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use tempfile::TempDir;
-
 use codemason_research::{
     DEFAULT_WEB_PHASE_TIMEOUT_SECS, InputConfig, LocalConfig, ResearchManager, ResearchSession,
     SessionConfig, SessionEvent, SessionObserver, WebConfig, WebFetchTool, WebFetchedPage,
@@ -150,7 +148,7 @@ async fn test_web_deadline_returns_partial_sources_and_proceeds() {
         Arc::new(MixedFetch { fast: fast_urls }),
     );
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -270,7 +268,7 @@ async fn test_web_time_zero_disables_the_deadline() {
         Arc::new(MixedFetch { fast: fast_urls }),
     );
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -366,7 +364,7 @@ async fn test_phase_start_notification_emitted_once_with_deadline() {
         }),
     );
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -444,7 +442,7 @@ async fn test_phase_start_notification_absent_when_deadline_disabled() {
         }),
     );
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);

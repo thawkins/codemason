@@ -33,7 +33,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = crate::test_temp_dir().expect("temp dir");
         let bp_dir = dir
             .path()
             .join(".codemason")

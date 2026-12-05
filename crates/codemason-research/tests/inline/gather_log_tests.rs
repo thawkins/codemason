@@ -2,11 +2,16 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 #[test]
 fn gather_log_writes_considered_and_rejected_records() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = target_temp::test_temp_dir().unwrap();
     let log = GatherLog::new(dir.path(), "my research").unwrap();
     log.log_event(&serde_json::json!({"event": "gather_start", "topic": "t"}))
         .unwrap();
@@ -60,7 +65,7 @@ fn gather_log_writes_considered_and_rejected_records() {
 
 #[test]
 fn new_does_not_create_the_file_until_the_first_append() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = target_temp::test_temp_dir().unwrap();
     let log = GatherLog::new(dir.path(), "lazy").unwrap();
     assert!(!log.path().exists());
     log.flush().unwrap();
@@ -73,7 +78,7 @@ fn new_does_not_create_the_file_until_the_first_append() {
 
 #[test]
 fn gather_summary_flushes_without_explicit_flush() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = target_temp::test_temp_dir().unwrap();
     let log = GatherLog::new(dir.path(), "flush-test").unwrap();
     log.log_url("u", "q", "considered", "t", "tool", "engine", None, None)
         .unwrap();

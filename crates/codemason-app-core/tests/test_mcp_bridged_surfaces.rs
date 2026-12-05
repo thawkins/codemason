@@ -74,6 +74,8 @@ fn enter_project() -> (
 ) {
     let guard = test_lock();
     let env_guard = EnvGuard::new();
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let temp = tempfile::tempdir().expect("tempdir");
     unsafe { std::env::set_var("XDG_CONFIG_HOME", temp.path().join(".config")) };
     unsafe { std::env::remove_var("CODEMASON_CONFIG") };

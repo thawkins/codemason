@@ -27,7 +27,7 @@ fn test_ctx(working_dir: PathBuf) -> ToolContext {
 
 #[tokio::test]
 async fn test_apply_patch_add_file() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let tool = ApplyPatchTool;
 
@@ -50,7 +50,7 @@ async fn test_apply_patch_add_file() {
 
 #[tokio::test]
 async fn test_apply_patch_update_file() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let path = root.join("app.rs");
     std::fs::write(&path, "fn main() {\n    println!(\"hi\");\n}\n").unwrap();
@@ -74,7 +74,7 @@ async fn test_apply_patch_update_file() {
 
 #[tokio::test]
 async fn test_apply_patch_delete_file() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let path = root.join("obsolete.txt");
     std::fs::write(&path, "old").unwrap();
@@ -94,7 +94,7 @@ async fn test_apply_patch_delete_file() {
 
 #[tokio::test]
 async fn test_apply_patch_move_file() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let src = root.join("old.rs");
     let dst = root.join("new.rs");
@@ -116,7 +116,7 @@ async fn test_apply_patch_move_file() {
 
 #[tokio::test]
 async fn test_apply_patch_multi_file() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let first = root.join("a.txt");
     let second = root.join("sub/b.txt");
@@ -140,7 +140,7 @@ async fn test_apply_patch_multi_file() {
 
 #[tokio::test]
 async fn test_apply_patch_dry_run_does_not_write() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let path = root.join("keep.rs");
     std::fs::write(&path, "fn keep() {}\n").unwrap();
@@ -164,7 +164,7 @@ async fn test_apply_patch_dry_run_does_not_write() {
 
 #[tokio::test]
 async fn test_apply_patch_rejects_absolute_path() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let tool = ApplyPatchTool;
 
@@ -183,7 +183,7 @@ async fn test_apply_patch_rejects_absolute_path() {
 
 #[tokio::test]
 async fn test_apply_patch_invalid_hunk_prefix_fails() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let path = root.join("x.rs");
     std::fs::write(&path, "fn x() {}\n").unwrap();
@@ -204,7 +204,7 @@ async fn test_apply_patch_invalid_hunk_prefix_fails() {
 
 #[tokio::test]
 async fn test_apply_patch_rejects_crlf_context_mismatch() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let path = root.join("crlf.txt");
     std::fs::write(&path, "alpha\nbeta\ngamma\n").unwrap();
@@ -281,7 +281,7 @@ fn read_log_lines(log_dir: &std::path::Path) -> Vec<serde_json::Value> {
 #[allow(clippy::await_holding_lock)]
 async fn test_apply_patch_log_success_writes_jsonl() {
     let _guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let log_dir = root.join("log").join("editlog");
     set_edit_log_enabled(true);
@@ -323,7 +323,7 @@ async fn test_apply_patch_log_success_writes_jsonl() {
 #[allow(clippy::await_holding_lock)]
 async fn test_apply_patch_log_failure_writes_jsonl() {
     let _guard = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let root = tmp.path();
     let log_dir = root.join("log").join("editlog");
     set_edit_log_enabled(true);

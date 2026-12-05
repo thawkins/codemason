@@ -90,7 +90,7 @@ fn test_activity_log_runtime_defaults_to_true() {
 #[test]
 #[serial_test::serial]
 fn test_activity_log_round_trips_through_config() {
-    let temp = tempfile::tempdir().expect("temp dir");
+    let temp = crate::test_temp_dir().expect("temp dir");
     let path = write_config(temp.path(), r#"{ "activity_log": false }"#);
 
     unsafe { std::env::set_var("CODEMASON_CONFIG", &path) };
@@ -108,7 +108,7 @@ fn test_activity_log_round_trips_through_config() {
 #[serial_test::serial]
 fn test_activity_log_persist_helper_updates_config_file() {
     let _guard = EnvGuard::new();
-    let temp = tempfile::tempdir().expect("temp dir");
+    let temp = crate::test_temp_dir().expect("temp dir");
     let project = temp.path().join("project");
     std::fs::create_dir_all(&project).expect("create project dir");
 
@@ -249,7 +249,7 @@ fn test_activity_log_toggle_off_survives_restart_from_another_directory() {
     // any project config are used: the write happens in the first, the
     // "restart" loads in the second.
     let _guard = EnvGuard::new();
-    let temp = tempfile::tempdir().expect("temp dir");
+    let temp = crate::test_temp_dir().expect("temp dir");
     let global_dir = temp.path().join(".config");
     unsafe { std::env::set_var("XDG_CONFIG_HOME", &global_dir) };
     unsafe { std::env::remove_var("CODEMASON_CONFIG") };
@@ -310,7 +310,7 @@ fn test_edit_log_toggle_off_survives_restart_from_another_directory() {
     // on-then-off: a stale `true` left in a project file would flip the
     // indicator back on at the next start.
     let _guard = EnvGuard::new();
-    let temp = tempfile::tempdir().expect("temp dir");
+    let temp = crate::test_temp_dir().expect("temp dir");
     let global_dir = temp.path().join(".config");
     unsafe { std::env::set_var("XDG_CONFIG_HOME", &global_dir) };
     unsafe { std::env::remove_var("CODEMASON_CONFIG") };

@@ -2,14 +2,13 @@
 //! project root -> global directory -> project subdirectories
 
 use std::fs;
-use tempfile::TempDir;
 
 /// When no local instruction file exists in the project root or subdirectories,
 /// the global directory file should be loaded.
 #[test]
 fn test_global_fallback_when_no_local_files() {
-    let working_dir = TempDir::new().unwrap();
-    let global_dir = TempDir::new().unwrap();
+    let working_dir = crate::test_temp_dir().unwrap();
+    let global_dir = crate::test_temp_dir().unwrap();
     let global_path = global_dir.path().join("codemason");
     fs::create_dir_all(&global_path).unwrap();
     fs::write(global_path.join("AGENTS.md"), "Global instructions").unwrap();
@@ -44,8 +43,8 @@ fn test_global_fallback_when_no_local_files() {
 /// it should take priority over the global directory file.
 #[test]
 fn test_project_root_takes_priority_over_global() {
-    let working_dir = TempDir::new().unwrap();
-    let global_dir = TempDir::new().unwrap();
+    let working_dir = crate::test_temp_dir().unwrap();
+    let global_dir = crate::test_temp_dir().unwrap();
     let global_path = global_dir.path().join("codemason");
     fs::create_dir_all(&global_path).unwrap();
     fs::write(global_path.join("AGENTS.md"), "Global instructions").unwrap();
@@ -79,8 +78,8 @@ fn test_project_root_takes_priority_over_global() {
 /// over the subdirectory file.
 #[test]
 fn test_global_takes_priority_over_subdirectory() {
-    let working_dir = TempDir::new().unwrap();
-    let global_dir = TempDir::new().unwrap();
+    let working_dir = crate::test_temp_dir().unwrap();
+    let global_dir = crate::test_temp_dir().unwrap();
     let global_path = global_dir.path().join("codemason");
     fs::create_dir_all(&global_path).unwrap();
     fs::write(global_path.join("AGENTS.md"), "Global instructions").unwrap();
@@ -112,8 +111,8 @@ fn test_global_takes_priority_over_subdirectory() {
 /// the project root AGENTS.md should be loaded.
 #[test]
 fn test_root_agents_md_beats_global_claude_md() {
-    let working_dir = TempDir::new().unwrap();
-    let global_dir = TempDir::new().unwrap();
+    let working_dir = crate::test_temp_dir().unwrap();
+    let global_dir = crate::test_temp_dir().unwrap();
     let global_path = global_dir.path().join("codemason");
     fs::create_dir_all(&global_path).unwrap();
     fs::write(global_path.join("CLAUDE.md"), "Global claude instructions").unwrap();
@@ -142,8 +141,8 @@ fn test_root_agents_md_beats_global_claude_md() {
 /// The full priority chain: root AGENTS.md > root CLAUDE.md > global > subdirectory
 #[test]
 fn test_full_priority_chain() {
-    let working_dir = TempDir::new().unwrap();
-    let global_dir = TempDir::new().unwrap();
+    let working_dir = crate::test_temp_dir().unwrap();
+    let global_dir = crate::test_temp_dir().unwrap();
     let global_path = global_dir.path().join("codemason");
     fs::create_dir_all(&global_path).unwrap();
 
@@ -198,7 +197,7 @@ fn test_full_priority_chain() {
 /// the shallowest subdirectory file should be loaded.
 #[test]
 fn test_subdirectory_fallback_when_no_root_or_global() {
-    let working_dir = TempDir::new().unwrap();
+    let working_dir = crate::test_temp_dir().unwrap();
     let subdir = working_dir.path().join("src");
     fs::create_dir_all(&subdir).unwrap();
     fs::write(subdir.join("AGENTS.md"), "Subdirectory instructions").unwrap();
@@ -225,7 +224,7 @@ fn test_subdirectory_fallback_when_no_root_or_global() {
 /// (e.g. `assets/config/AGENTS.md`), the root file must be loaded.
 #[test]
 fn test_root_agents_md_beats_subdirectory_agents_md() {
-    let working_dir = TempDir::new().unwrap();
+    let working_dir = crate::test_temp_dir().unwrap();
 
     // Subdirectory AGENTS.md (depth > 0)
     let subdir = working_dir.path().join("assets").join("config");

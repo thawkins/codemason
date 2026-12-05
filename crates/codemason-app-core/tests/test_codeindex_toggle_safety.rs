@@ -24,7 +24,7 @@ const GLOBAL: &str = r#"{ "tavily_api_key": "USER-SECRET", "username": "me" }"#;
 /// Enter a temp project whose `.codemason/codemason.json` holds `project`, with
 /// [`GLOBAL`] as the user-global config.
 fn enter(project: &str) -> (CwdGuard, support::GlobalConfigGuard, tempfile::TempDir) {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let global = support::GlobalConfigGuard::install(temp.path(), GLOBAL);
     let original = std::env::current_dir().expect("cwd");
     std::fs::create_dir_all(temp.path().join(".codemason")).expect(".codemason");

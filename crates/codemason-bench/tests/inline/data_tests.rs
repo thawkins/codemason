@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::{
     BcMbppFullRecord, BenchCaseFixture, BenchDataManifest, BenchDataSource, BenchInitMode,
     HumanEvalFullRecord, MANIFEST_VERSION, bc_mbpp_fixture_from_record, build_mbpp_test_code,
@@ -776,7 +781,7 @@ fn test_download_url_bytes_cached_reuses_existing_cache_file() {
 /// full build fails without touching the network.
 #[test]
 fn test_failed_full_rebuild_keeps_the_existing_data() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = target_temp::test_temp_dir().expect("tempdir");
     super::init_suite_mode(
         root.path(),
         "apps",
@@ -796,7 +801,7 @@ fn test_failed_full_rebuild_keeps_the_existing_data() {
 /// full dataset (AUD-B-5): it rebuilds, which for `apps` fails.
 #[test]
 fn test_full_init_does_not_reuse_sample_data() {
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = target_temp::test_temp_dir().expect("tempdir");
     super::init_suite_mode(
         root.path(),
         "apps",

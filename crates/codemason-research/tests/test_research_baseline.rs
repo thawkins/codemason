@@ -17,7 +17,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
-use tempfile::TempDir;
 
 /// Fake search tool that returns hits whose titles contain the query keywords.
 /// This ensures the default relevance filter retains them for any baseline topic.
@@ -155,7 +154,7 @@ fn source_body_bytes(sources: &[Source]) -> usize {
 
 #[tokio::test]
 async fn research_baseline_three_topics() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     std::fs::create_dir_all(&research_root).unwrap();
 

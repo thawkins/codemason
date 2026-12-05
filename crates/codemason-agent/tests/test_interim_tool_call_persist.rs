@@ -231,7 +231,7 @@ fn make_processor(
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
     };
-    Ok((processor, tempfile::tempdir()?))
+    Ok((processor, crate::test_temp_dir()?))
 }
 
 fn make_agent() -> AgentInfo {
@@ -270,7 +270,7 @@ async fn test_interim_save_persists_tool_call_parts_mid_run() -> Result<()> {
     let storage = processor.session_manager.storage().clone();
     let session = processor
         .session_manager
-        .create_session(tempfile::tempdir()?.path().to_path_buf())
+        .create_session(crate::test_temp_dir()?.path().to_path_buf())
         .expect("session created");
     let child_session_id = session.id.clone();
     let agent = Arc::new(make_agent());

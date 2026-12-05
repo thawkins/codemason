@@ -257,7 +257,7 @@ fn test_structure_summary_empty_structure_is_one_sentence() {
 
 #[tokio::test]
 async fn test_write_govcreate_spec_creates_directory_and_files() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let dir = SpecCommand::write_govcreate_spec(
         temp.path(),
         temp.path(),
@@ -279,7 +279,7 @@ async fn test_write_govcreate_spec_creates_directory_and_files() {
 
 #[tokio::test]
 async fn test_write_govcreate_spec_refuses_existing_without_force() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let existing = temp.path().join("specs").join("payments-arch");
     std::fs::create_dir_all(&existing).expect("create existing spec dir");
     std::fs::write(existing.join("SPEC.md"), "original").expect("seed SPEC.md");
@@ -311,7 +311,7 @@ async fn test_write_govcreate_spec_refuses_existing_without_force() {
 
 #[tokio::test]
 async fn test_write_govcreate_spec_overwrites_with_force() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let existing = temp.path().join("specs").join("payments-arch");
     std::fs::create_dir_all(&existing).expect("create existing spec dir");
     std::fs::write(existing.join("SPEC.md"), "original").expect("seed SPEC.md");
@@ -335,7 +335,7 @@ async fn test_write_govcreate_spec_overwrites_with_force() {
 
 #[tokio::test]
 async fn test_write_govcreate_spec_writes_atomically_without_tmp_leftovers() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let dir = SpecCommand::write_govcreate_spec(
         temp.path(),
         temp.path(),
@@ -368,7 +368,7 @@ async fn test_write_govcreate_spec_writes_atomically_without_tmp_leftovers() {
 /// `create_dir_all` plus three file writes with no containment check.
 #[tokio::test]
 async fn test_write_govcreate_spec_refuses_an_escaping_target_folder() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let root = temp.path().join("project");
     std::fs::create_dir_all(&root).expect("project dir");
     let escaping = root.join("../../../escaped-specs");
@@ -402,7 +402,7 @@ async fn test_write_govcreate_spec_refuses_an_escaping_target_folder() {
 /// A target folder inside the invoking root still succeeds.
 #[tokio::test]
 async fn test_write_govcreate_spec_accepts_a_contained_target_folder() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     let root = temp.path().join("project");
     std::fs::create_dir_all(&root).expect("project dir");
     let nested = root.join("docs");

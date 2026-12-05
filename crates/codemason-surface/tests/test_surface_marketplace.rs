@@ -13,7 +13,7 @@ use codemason_surface::marketplace::{MarketplaceSource, MarketplaceSourceError, 
 fn workdir(tag: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix(&format!("codemason-surface-mp-{tag}-"))
-        .tempdir()
+        .tempdir_in(crate::test_temp_root())
         .expect("tempdir")
 }
 

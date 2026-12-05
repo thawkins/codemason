@@ -924,7 +924,7 @@ fn recorded_calls(reply: &Message) -> Vec<(String, String, Option<String>)> {
 async fn test_the_agent_loop_refuses_a_before_call_and_appends_its_refusal() -> Result<()> {
     let _loop_telemetry = crate::loop_telemetry_shared();
     // A directory of this case's own, so nothing reads or writes the repository.
-    let dir = tempfile::tempdir().expect("session dir");
+    let dir = crate::test_temp_dir().expect("session dir");
 
     // Two pairs, one from each half of the table: `write` -> `Write` differs by
     // letter case only, so the call is canonicalised and then refused for its

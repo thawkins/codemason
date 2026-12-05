@@ -66,7 +66,7 @@ fn teammate_ctx(team_name: &str) -> TeamContext {
 
 #[tokio::test]
 async fn test_team_caller_teammate_cannot_cleanup_team() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = team(tmp.path(), "alpha");
     let c = ctx("alpha-tm-sess", tmp.path(), Some(teammate_ctx("alpha")));
 
@@ -80,7 +80,7 @@ async fn test_team_caller_teammate_cannot_cleanup_team() {
 
 #[tokio::test]
 async fn test_team_caller_teammate_cannot_approve_own_plan() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     team(tmp.path(), "alpha");
     let c = ctx("alpha-tm-sess", tmp.path(), Some(teammate_ctx("alpha")));
 
@@ -96,7 +96,7 @@ async fn test_team_caller_teammate_cannot_approve_own_plan() {
 
 #[tokio::test]
 async fn test_team_caller_outsider_cannot_message_as_lead() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     team(tmp.path(), "alpha");
     let c = ctx("stranger", tmp.path(), None);
 
@@ -112,7 +112,7 @@ async fn test_team_caller_outsider_cannot_message_as_lead() {
 
 #[tokio::test]
 async fn test_team_caller_teammate_cannot_read_other_teams_mailbox() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     team(tmp.path(), "alpha");
     team(tmp.path(), "beta");
     let c = ctx("alpha-tm-sess", tmp.path(), Some(teammate_ctx("alpha")));
@@ -126,7 +126,7 @@ async fn test_team_caller_teammate_cannot_read_other_teams_mailbox() {
 
 #[tokio::test]
 async fn test_team_caller_lead_resolved_from_config_without_context() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     team(tmp.path(), "alpha");
     // No team context yet (e.g. the same step that created the team): the
     // lead is recognised from `lead_session_id` in config.json.

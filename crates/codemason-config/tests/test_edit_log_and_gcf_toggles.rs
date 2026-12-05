@@ -19,7 +19,7 @@ struct Sandbox {
 
 impl Sandbox {
     fn new() -> Self {
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp = crate::test_temp_dir().expect("tempdir");
         let original_cwd = env::current_dir().expect("cwd");
         let keys = [
             "XDG_CONFIG_HOME",

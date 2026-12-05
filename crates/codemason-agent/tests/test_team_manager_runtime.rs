@@ -288,7 +288,7 @@ async fn run_hook_feedback_path_returns_stdout() {
     // Instead use a tiny shell script written to a temp dir and executed by path.
     let (manager, _tmp, _bus) = team_manager("hook-feedback", "lead-1", true);
     let ledger_dir = manager.team_dir.clone();
-    let script_dir = tempfile::tempdir().expect("tempdir");
+    let script_dir = crate::test_temp_dir().expect("tempdir");
     let script = manager_support::write_exit2_gate(script_dir.path());
 
     let outcome = run_hook(&ledger_dir, HookEvent::TaskCompleted, &script, &[], None).await;

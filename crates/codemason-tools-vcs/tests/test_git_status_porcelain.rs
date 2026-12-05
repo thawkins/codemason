@@ -91,7 +91,7 @@ fn assert_paths(meta: &Value, mode: &str) {
 #[tokio::test]
 async fn test_git_status_porcelain_v2_exact_paths() {
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     build_repo(tmp.path());
 
     let out = GitStatusTool
@@ -106,7 +106,7 @@ async fn test_git_status_porcelain_v2_exact_paths() {
 #[tokio::test]
 async fn test_git_status_short_exact_paths() {
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     build_repo(tmp.path());
 
     let out = GitStatusTool
@@ -148,7 +148,7 @@ fn build_quoted_repo(dir: &Path) {
 #[tokio::test]
 async fn test_git_status_porcelain_decodes_quoted_paths() {
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     build_quoted_repo(tmp.path());
 
     for short in [false, true] {

@@ -11,7 +11,7 @@
 //!    dependencies in both the rendered text and the metadata.
 //! 5. The tool is read-only: it never mutates `tasks.json`.
 //!
-//! Every fixture lives in its own `tempfile::tempdir()`, so nothing is written
+//! Every fixture lives in its own `crate::test_temp_dir()`, so nothing is written
 //! into the repository.
 
 use codemason_agent::team::{Task, TaskStatus, TaskStore, TeamStore};
@@ -26,7 +26,7 @@ const LEAD: &str = "lead";
 /// Returns the tempdir (keep it alive), the workspace path the tool context
 /// uses, and the team directory.
 fn workspace_with_team(name: &str) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().to_path_buf();
     std::fs::create_dir_all(workspace.join(".codemason")).expect("create .codemason");
     let store = TeamStore::create(name, LEAD, &workspace, true).expect("create team");

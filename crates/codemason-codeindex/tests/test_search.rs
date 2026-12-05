@@ -211,7 +211,7 @@ fn test_sanitize_query_escapes_special_chars() {
 
 #[test]
 fn test_open_on_disk() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let fts_path = dir.path().join("fts");
     let fts = FtsIndex::open(&fts_path).unwrap();
     fts.add_symbols(&sample_symbols()).unwrap();

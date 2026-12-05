@@ -62,7 +62,7 @@ fn test_merge_default_overlay_preserves_base() {
 #[test]
 #[serial_test::serial]
 fn test_experimental_round_trips_through_config_load() {
-    let temp = tempfile::tempdir().expect("temp dir");
+    let temp = crate::test_temp_dir().expect("temp dir");
     let codemason_dir = temp.path().join(".codemason");
     std::fs::create_dir_all(&codemason_dir).expect("create .codemason dir");
     let path = codemason_dir.join("codemason.json");

@@ -18,7 +18,6 @@ use std::time::SystemTime;
 use codemason_tools_core::edit::EditTool;
 use codemason_tools_core::{Tool, ToolContext};
 use serde_json::json;
-use tempfile::TempDir;
 
 /// Serialise all tests in this binary - the shared context holds a
 /// global timestamp map and parallel runs would race on it.
@@ -65,7 +64,7 @@ fn record_read(c: &ToolContext, path: &Path) {
 #[tokio::test]
 async fn t14_smoke_exact_mismatch_and_stale_behaviour() {
     let _guard = test_lock();
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let path = write_file(tmp.path(), "smoke.txt", "alpha\nbeta\ngamma\n");
     let c = ctx(tmp.path());
 

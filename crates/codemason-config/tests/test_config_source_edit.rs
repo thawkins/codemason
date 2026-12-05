@@ -26,7 +26,7 @@ impl Isolated {
             "CODEMASON_CONFIG_CONTENT",
         ];
         let prev = keys.iter().map(|k| (*k, std::env::var_os(k))).collect();
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = crate::test_temp_dir().expect("tempdir");
         // SAFETY: `#[serial]` keeps env mutation single-threaded.
         unsafe {
             std::env::set_var("XDG_CONFIG_HOME", tmp.path().join(".config"));

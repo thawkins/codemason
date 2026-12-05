@@ -71,7 +71,7 @@ fn meta<'a>(out: &'a codemason_agent::tool::ToolOutput, key: &str) -> &'a Value 
 #[tokio::test]
 async fn cancel_reports_the_current_status_not_a_cancellation() {
     let mgr = manager(4);
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let entry = mgr
         .spawn_background("parent", "explore", "do it", None, dir.path(), None)
         .await
@@ -121,7 +121,7 @@ async fn cancel_reports_the_current_status_not_a_cancellation() {
 #[tokio::test]
 async fn cancel_of_a_finished_task_reports_its_real_status() {
     let mgr = manager(4);
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     // No provider is configured in the stub processor, so the spawned loop
     // settles as `failed` on its own and drops its cancel flag with it.
     let entry = mgr

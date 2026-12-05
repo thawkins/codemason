@@ -38,7 +38,7 @@ fn test_should_ignore_node_modules() {
 
 #[test]
 fn test_watcher_receives_create_event() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let (tx, rx) = mpsc::channel();
     let _watcher = CodeWatcher::new(dir.path(), tx).unwrap();
 
@@ -76,7 +76,7 @@ fn test_watcher_receives_create_event() {
 
 #[test]
 fn test_watcher_filters_git_events() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let git_dir = dir.path().join(".git");
     fs::create_dir_all(&git_dir).unwrap();
 
@@ -98,7 +98,7 @@ fn test_watcher_filters_git_events() {
 
 #[test]
 fn test_watcher_receives_delete_event() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     let file_path = dir.path().join("delete_me.rs");
     fs::write(&file_path, "fn delete() {}").unwrap();
 

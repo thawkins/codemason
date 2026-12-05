@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 use tempfile::TempDir;
 
@@ -11,7 +16,7 @@ fn sample_name() -> ResearchName {
 
 #[tokio::test]
 async fn create_then_list_returns_item() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     let item = mgr
         .create("rust-async", "Rust Async", "async/await idioms")
@@ -28,7 +33,7 @@ async fn create_then_list_returns_item() {
 
 #[tokio::test]
 async fn create_rejects_duplicate_with_fr016_error() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -44,7 +49,7 @@ async fn create_rejects_duplicate_with_fr016_error() {
 
 #[tokio::test]
 async fn show_returns_not_found_with_suggestions_for_close_match() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -60,7 +65,7 @@ async fn show_returns_not_found_with_suggestions_for_close_match() {
 
 #[tokio::test]
 async fn delete_then_list_excludes_item() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -72,7 +77,7 @@ async fn delete_then_list_excludes_item() {
 
 #[tokio::test]
 async fn delete_missing_item_returns_not_found() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     let err = mgr.delete("ghost").await.unwrap_err();
     assert!(matches!(err, ResearchError::NotFound(_, _)));
@@ -80,7 +85,7 @@ async fn delete_missing_item_returns_not_found() {
 
 #[tokio::test]
 async fn archive_marks_status_archived_and_excludes_from_default_list() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -95,7 +100,7 @@ async fn archive_marks_status_archived_and_excludes_from_default_list() {
 
 #[tokio::test]
 async fn search_finds_matching_text_in_research_md() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -107,7 +112,7 @@ async fn search_finds_matching_text_in_research_md() {
 
 #[tokio::test]
 async fn search_returns_empty_for_empty_query() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     let hits = mgr.search("", 10).await.unwrap();
     assert_eq!(hits, [] as [crate::manager::SearchHit; 0]);
@@ -115,7 +120,7 @@ async fn search_returns_empty_for_empty_query() {
 
 #[tokio::test]
 async fn save_and_load_state_round_trips() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let manager = ResearchManager::new(tmp.path().join("research"));
     manager
         .create("rust-async", "Rust Async", "async/await")
@@ -133,7 +138,7 @@ async fn save_and_load_state_round_trips() {
 
 #[tokio::test]
 async fn continue_item_adds_follow_up_sub_question() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let manager = ResearchManager::new(tmp.path().join("research"));
     manager
         .create("rust-async", "Rust Async", "async/await")
@@ -165,7 +170,7 @@ async fn continue_item_adds_follow_up_sub_question() {
 
 #[tokio::test]
 async fn refresh_index_writes_index_md_with_one_row() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -183,7 +188,7 @@ async fn refresh_index_writes_index_md_with_one_row() {
 
 #[tokio::test]
 async fn g001_refresh_index_writes_index_json_cache() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "async/await")
         .await
@@ -207,7 +212,7 @@ async fn g001_refresh_index_writes_index_json_cache() {
 
 #[tokio::test]
 async fn g001_cache_regenerated_after_delete() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -226,7 +231,7 @@ async fn g001_cache_regenerated_after_delete() {
 
 #[tokio::test]
 async fn g001_cache_regenerated_after_archive() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -241,7 +246,7 @@ async fn g001_cache_regenerated_after_archive() {
 
 #[tokio::test]
 async fn g001_cache_contains_one_line_summary() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "async/await")
         .await
@@ -308,7 +313,7 @@ async fn g001_cache_contains_one_line_summary() {
 
 #[tokio::test]
 async fn g002_search_uses_cache_and_matches_full_scan() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "async/await")
         .await
@@ -328,7 +333,7 @@ async fn g002_search_uses_cache_and_matches_full_scan() {
 
 #[tokio::test]
 async fn g002_search_falls_back_when_cache_missing() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "async/await")
         .await
@@ -344,7 +349,7 @@ async fn g002_search_falls_back_when_cache_missing() {
 
 #[tokio::test]
 async fn g003_search_falls_back_when_cache_stale_after_manual_edit() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "async/await")
         .await
@@ -373,7 +378,7 @@ async fn g003_search_falls_back_when_cache_stale_after_manual_edit() {
 
 #[tokio::test]
 async fn g003_search_falls_back_when_cache_has_stale_item_set() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "async/await")
         .await
@@ -390,7 +395,7 @@ async fn g003_search_falls_back_when_cache_has_stale_item_set() {
 
 #[tokio::test]
 async fn g003_search_falls_back_when_research_md_modified_after_cache() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "async/await")
         .await
@@ -492,7 +497,7 @@ fn extract_snippet_does_not_panic_on_byte_boundary() {
 /// RS-02: write a body whose lowercase form is longer than the original
 /// (U+0130 lowercases to two chars, 3 bytes) and return the manager.
 async fn manager_with_length_changing_body() -> (TempDir, ResearchManager) {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     let item = mgr
         .create("rust-async", "Rust Async", "topic")
@@ -545,7 +550,7 @@ async fn search_snippet_contains_match_when_lowercase_changes_length_cached() {
 
 /// A research item whose body is `body` (frontmatter kept so it still lists).
 async fn manager_with_body(body: &str) -> (TempDir, ResearchManager) {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     let item = mgr.create("greek", "Greek", "topic").await.unwrap();
     let path = ResearchIo::resolve_research_md(tmp.path(), &item.name, item.created_at)
@@ -625,7 +630,7 @@ fn union_with_existing_sorts_and_dedupes() {
 
 #[tokio::test]
 async fn write_document_persists_body_and_supports_files() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = target_temp::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     let name = ResearchName::new("rust-async").unwrap();
     mgr.create("rust-async", "Rust Async", "topic")

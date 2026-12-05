@@ -12,7 +12,6 @@
 //! `@<path>` expansion is wired in.
 
 use std::fs;
-use tempfile::TempDir;
 
 /// Load the discovered instruction file for a working dir and return its
 /// expanded content.
@@ -25,7 +24,7 @@ fn load(dir: &std::path::Path) -> String {
 /// A simple `@<path>` include is replaced by the included file's content.
 #[test]
 fn test_simple_include_expansion() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     fs::write(
         dir.path().join("conventions.md"),
         "Be excellent to each other.\n",
@@ -42,7 +41,7 @@ fn test_simple_include_expansion() {
 /// appears in the final expansion.
 #[test]
 fn test_nested_transitive_include() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     fs::write(dir.path().join("c.md"), "from C\n").unwrap();
     fs::write(dir.path().join("b.md"), "from B\n@c.md\n").unwrap();
     fs::write(dir.path().join("AGENTS.md"), "from A\n@b.md\n").unwrap();
@@ -56,7 +55,7 @@ fn test_nested_transitive_include() {
 /// A direct self-include is detected as a cycle and skipped with a marker.
 #[test]
 fn test_cycle_direct_self_include() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     fs::write(dir.path().join("AGENTS.md"), "start\n@AGENTS.md\nend\n").unwrap();
 
     let content = load(dir.path());
@@ -68,7 +67,7 @@ fn test_cycle_direct_self_include() {
 /// A mutual include (A<->B) is detected and does not loop forever.
 #[test]
 fn test_cycle_mutual_include() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     fs::write(dir.path().join("a.md"), "A\n@b.md\n").unwrap();
     fs::write(dir.path().join("b.md"), "B\n@a.md\n").unwrap();
     fs::write(dir.path().join("AGENTS.md"), "@a.md\n").unwrap();
@@ -83,7 +82,7 @@ fn test_cycle_mutual_include() {
 /// A missing included file produces a marker comment, not a panic.
 #[test]
 fn test_missing_include_emits_marker() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     fs::write(
         dir.path().join("AGENTS.md"),
         "# Rules\n@does-not-exist.md\n",
@@ -99,8 +98,8 @@ fn test_missing_include_emits_marker() {
 /// rejected with a marker and its content is NOT inlined.
 #[test]
 fn test_path_escape_rejected() {
-    let dir = TempDir::new().unwrap();
-    let outside = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
+    let outside = crate::test_temp_dir().unwrap();
     fs::write(outside.path().join("secret.md"), "TOP SECRET\n").unwrap();
 
     // Build a `../<outside_dir_name>/secret.md` path from the working dir.
@@ -122,7 +121,7 @@ fn test_path_escape_rejected() {
 /// An absolute include path is rejected outright.
 #[test]
 fn test_absolute_path_rejected() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     fs::write(dir.path().join("AGENTS.md"), "@/etc/hostname\n").unwrap();
 
     let content = load(dir.path());
@@ -133,7 +132,7 @@ fn test_absolute_path_rejected() {
 /// treated as a cycle (diamond include is fine).
 #[test]
 fn test_diamond_include_is_not_a_cycle() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     fs::write(dir.path().join("shared.md"), "SHARED\n").unwrap();
     fs::write(dir.path().join("left.md"), "LEFT\n@shared.md\n").unwrap();
     fs::write(dir.path().join("right.md"), "RIGHT\n@shared.md\n").unwrap();
@@ -151,7 +150,7 @@ fn test_diamond_include_is_not_a_cycle() {
 /// untouched (no false-positive expansion) because `@` is not in column 0.
 #[test]
 fn test_directive_inside_heading_left_untouched() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     fs::write(
         dir.path().join("AGENTS.md"),
         "## The @mention mechanism is great\n",
@@ -166,7 +165,7 @@ fn test_directive_inside_heading_left_untouched() {
 /// NOT treated as an include directive.
 #[test]
 fn test_leading_double_at_escapes_to_literal() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     fs::write(dir.path().join("conventions.md"), "INCLUDED\n").unwrap();
     fs::write(
         dir.path().join("AGENTS.md"),
@@ -190,7 +189,7 @@ fn test_leading_double_at_escapes_to_literal() {
 /// be in the first column).
 #[test]
 fn test_indented_at_is_not_a_directive() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     fs::write(dir.path().join("conventions.md"), "SHOULD NOT APPEAR\n").unwrap();
     fs::write(dir.path().join("AGENTS.md"), "  @conventions.md\n").unwrap();
 
@@ -202,7 +201,7 @@ fn test_indented_at_is_not_a_directive() {
 /// A double-quoted target allows spaces in the path.
 #[test]
 fn test_quoted_include_with_spaces() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     fs::write(dir.path().join("with spaces.md"), "QUOTED CONTENT\n").unwrap();
     fs::write(dir.path().join("AGENTS.md"), "@\"with spaces.md\"\n").unwrap();
 
@@ -215,7 +214,7 @@ fn test_quoted_include_with_spaces() {
 /// not always the project root.
 #[test]
 fn test_relative_path_resolves_from_included_file_dir() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_temp_dir().unwrap();
     fs::create_dir_all(dir.path().join("docs").join("sub")).unwrap();
     fs::write(
         dir.path().join("docs").join("sub").join("leaf.md"),

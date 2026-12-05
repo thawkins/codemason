@@ -1,6 +1,11 @@
 //! Bash tool tests (M8/T8.3).
 //! Compiled as a submodule of bash via #[path].
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 // -- Safe command tests ----------------------------------------------
@@ -111,7 +116,7 @@ fn test_directory_escape_home() {
 #[test]
 fn test_directory_escape_absolute() {
     // Use a real temporary directory so canonicalize() works properly.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = target_temp::test_temp_dir().expect("tempdir");
     let wd = tmp.path();
     // Multi-segment absolute path outside wd should be detected.
     assert!(is_directory_escape_attempt("cd /etc/passwd", wd));
@@ -503,7 +508,7 @@ async fn test_bash_tool_timeout_returns_error_with_partial_output() {
 
     let tool = BashTool;
 
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = target_temp::test_temp_dir().expect("tempdir");
     let ctx = ToolContext {
         session_id: "test-timeout-session".to_string(),
         working_dir: tmp.path().to_path_buf(),

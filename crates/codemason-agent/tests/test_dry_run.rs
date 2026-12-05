@@ -36,7 +36,7 @@ fn dry_run_inputs(dir: &TempDir, config_path: Option<PathBuf>) -> DryRunInputs {
 
 #[tokio::test]
 async fn test_dry_run_known_good_ready_exit_0() {
-    let dir = TempDir::new().expect("failed to create temp dir");
+    let dir = crate::test_temp_dir().expect("failed to create temp dir");
     // Use an explicit provider config with no required environment variables so
     // the provider section is READY regardless of the host environment.
     let config = r#"
@@ -65,7 +65,7 @@ async fn test_dry_run_known_good_ready_exit_0() {
 
 #[tokio::test]
 async fn test_dry_run_broken_mcp_blocked_exit_1() {
-    let dir = TempDir::new().expect("failed to create temp dir");
+    let dir = crate::test_temp_dir().expect("failed to create temp dir");
     // A reachable loopback address on a port that is almost certainly closed.
     let config = r#"
 {
@@ -107,7 +107,7 @@ async fn test_dry_run_broken_mcp_blocked_exit_1() {
 
 #[tokio::test]
 async fn test_dry_run_missing_skill_warning_exit_0() {
-    let dir = TempDir::new().expect("failed to create temp dir");
+    let dir = crate::test_temp_dir().expect("failed to create temp dir");
     let missing_dir = dir.path().join("missing-skills");
     // The directory is intentionally absent.
     assert!(!missing_dir.exists());

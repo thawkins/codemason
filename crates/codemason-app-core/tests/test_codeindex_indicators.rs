@@ -23,7 +23,7 @@ use codemason_codeindex::types::CodeIndexConfig;
 /// Open an in-memory CodeIndex and attach it to the app, mirroring how the
 /// real app attaches the index after `/codeindex on`.
 fn attach_in_memory_index(app: &mut App) -> Arc<CodeIndex> {
-    let dir = tempfile::TempDir::new().expect("temp dir");
+    let dir = crate::test_temp_dir().expect("temp dir");
     let config = CodeIndexConfig {
         enabled: true,
         project_root: dir.path().to_path_buf(),

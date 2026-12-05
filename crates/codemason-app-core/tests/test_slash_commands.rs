@@ -209,7 +209,7 @@ impl TempConfigDir {
 /// Callers must already hold `cwd_lock()`: this mutates cwd and
 /// `XDG_CONFIG_HOME`.
 fn enter_temp_config_dir() -> TempConfigDir {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     std::env::set_current_dir(temp.path()).expect("set cwd");
     let xdg = XdgGuard::set(temp.path());
     let codemason_dir = temp.path().join(".codemason");
@@ -229,6 +229,8 @@ fn enter_temp_config_dir() -> TempConfigDir {
 fn enter_with_cwd() -> CwdGuard {
     let lock = cwd_lock();
     let prev = std::env::current_dir().expect("current dir");
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let temp = tempfile::TempDir::new().expect("tempdir");
     std::env::set_current_dir(temp.path()).expect("set_current_dir");
     CwdGuard {
@@ -3577,7 +3579,7 @@ fn test_config_save_picker_key_navigation_and_restore() {
     use codemason_config::Config;
 
     let _lock = cwd_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
 
     // Write two distinct global configs.
@@ -3695,7 +3697,7 @@ fn test_config_restore_invalidates_config_cache() {
     use codemason_config::Config;
 
     let _lock = cwd_lock();
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     fs::write(dir.join("codemason.json"), r#"{"defaultAgent":"coder"}"#).expect("write");
     let backup = Config::backup_global_config(Some(dir)).expect("backup");
@@ -3735,7 +3737,7 @@ async fn test_config_save_picker_intercepts_keys_in_handle_key_event() {
     // into the input box while the picker is open.
     use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let dir = tmp.path();
     fs::write(dir.join("codemason.json"), r#"{"defaultAgent":"coder"}"#).expect("write");
 
@@ -4749,7 +4751,7 @@ async fn test_slash_spawn_builtin_agent_launches_detached() {
 /// configured", because the display list was rebuilt from `cfg.mcp` alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_slash_mcp_list_includes_plugin_contributed_servers() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let root = dir.path();
 
     // Minimal enabled plugin with an external `mcp.json` (the Claude shape).
@@ -4829,7 +4831,7 @@ async fn test_mcp_display_servers_merges_and_preserves_status() {
         codemason_agent::McpServerConfig::default(),
     );
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let merged = codemason_app_core::app::mcp_display_servers_for_tests(
         &previous,
         &configured,
@@ -4860,7 +4862,7 @@ async fn test_mcp_display_servers_applies_live_status_to_new_server() {
     let mut live = HashMap::new();
     live.insert("live".to_string(), McpStatus::Connected);
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let merged =
         codemason_app_core::app::mcp_display_servers_for_tests(&[], &configured, dir.path(), &live);
 
@@ -4942,7 +4944,7 @@ async fn test_slash_mcp_list_prints_client_derived_status() {
     // The tempdir cwd has no `.codemason/plugins`, so the `/mcp list` refresh
     // cannot reintroduce a plugin server; the seeded entry is enough to prove
     // the refresh preserves client-derived status.
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let _guard = with_cwd(dir.path());
     let mut app = make_app();
     // `cwd_path` is captured when the App is built, so re-point it at the
@@ -5463,7 +5465,7 @@ async fn test_mcp_servers_settled_on_terminal_servers() {
 async fn test_slash_mcp_list_shows_tool_counts_not_tool_names() {
     use codemason_agent::mcp::{McpClient, McpToolDef};
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let _guard = with_cwd(dir.path());
     let mut app = make_app();
     app.cwd_path = dir.path().to_path_buf();
@@ -5538,7 +5540,7 @@ async fn test_slash_mcp_list_shows_transport_and_endpoint() {
     use codemason_agent::mcp::{McpServer, McpStatus};
     use codemason_agent::{McpServerConfig, McpTransport};
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let _guard = with_cwd(dir.path());
     let mut app = make_app();
     app.cwd_path = dir.path().to_path_buf();
@@ -5606,7 +5608,7 @@ async fn test_disconnect_drops_mcp_tools_from_registry() {
     use codemason_agent::event::Event;
     use codemason_agent::mcp::{McpClient, McpToolDef};
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let _guard = with_cwd(dir.path());
     let mut app = make_app();
     app.cwd_path = dir.path().to_path_buf();

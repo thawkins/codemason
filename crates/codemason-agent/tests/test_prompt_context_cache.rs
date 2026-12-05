@@ -17,7 +17,7 @@ async fn prompt_context_cache_key_is_deterministic_for_same_path() {
     // Two consecutive calls return identical (git, readme, agents_md,
     // file_tree) tuples when nothing has changed on disk and the TTL has
     // not expired.
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let path = tmp.path();
     let a = collect_prompt_context(path).await;
     let b = collect_prompt_context(path).await;
@@ -31,6 +31,8 @@ async fn prompt_context_cache_key_is_deterministic_for_same_path() {
 async fn prompt_context_cache_handles_missing_files() {
     // An empty temp directory has no AGENTS.md / README / git, so the
     // returned strings should be empty.
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
     let tmp = tempfile::tempdir().expect("tempdir");
     let (git, readme, agents_md, _file_tree) = collect_prompt_context(tmp.path()).await;
     assert_eq!(git, "");
@@ -42,7 +44,7 @@ async fn prompt_context_cache_handles_missing_files() {
 
 #[tokio::test]
 async fn prompt_context_component_dispatches_correctly() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     let path = tmp.path();
     let git = prompt_context_component(path, PromptContextComponent::Git).await;
     let readme = prompt_context_component(path, PromptContextComponent::Readme).await;

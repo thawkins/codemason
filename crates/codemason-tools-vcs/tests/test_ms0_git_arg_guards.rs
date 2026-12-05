@@ -39,7 +39,7 @@ async fn test_git_checkout_rejects_option_like_branch() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let err = GitCheckoutTool
@@ -59,7 +59,7 @@ async fn test_git_checkout_rejects_option_like_source() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let err = GitCheckoutTool
@@ -86,7 +86,7 @@ async fn test_git_cherry_pick_rejects_option_like_commit() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let err = GitCherryPickTool
@@ -110,7 +110,7 @@ async fn test_git_add_rejects_option_like_path() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let err = GitAddTool
@@ -134,7 +134,7 @@ async fn test_git_remote_rejects_option_like_name_and_url() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let name_err = GitRemoteTool
@@ -168,7 +168,7 @@ async fn test_git_remote_remove_rejects_option_like_name() {
     // process-global `PATH` to a recording shim, which would poison this
     // test's own `git` invocations in a shared test binary.
     let _env_lock = crate::global_env_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     setup_git_repo(tmp.path());
 
     let err = GitRemoteTool

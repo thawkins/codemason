@@ -395,7 +395,7 @@ fn toolchain_render_json_report_escapes_pipes_in_version_text() {
 // ===========================================================================
 
 fn blueprint_fixture() -> (tempfile::TempDir, Vec<BlueprintInfo>) {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let root = dir.path().join(".codemason/blueprints/teams");
     std::fs::create_dir_all(root.join("demo")).expect("create blueprint");
     std::fs::write(
@@ -460,7 +460,7 @@ fn blueprints_render_detail_returns_none_for_an_unknown_name() {
 
 #[test]
 fn blueprints_render_detail_tolerates_a_missing_readme_and_manifests() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let root = dir.path().join(".codemason/blueprints/teams");
     std::fs::create_dir_all(root.join("bare")).expect("create blueprint");
     let found = list_installed_blueprints(&root);
@@ -647,7 +647,7 @@ fn clipboard_image_to_temp_writes_a_private_png_and_rejects_bad_input() {
 
 #[test]
 fn clipboard_prune_removes_only_old_paste_files() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let old = dir.path().join("codemason_paste_old.png");
     let fresh = dir.path().join("codemason_paste_fresh.png");
     let other = dir.path().join("unrelated.png");
@@ -669,7 +669,7 @@ fn clipboard_prune_removes_only_old_paste_files() {
 
 #[test]
 fn clipboard_prune_of_a_missing_directory_is_a_no_op() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let missing = dir.path().join("nope");
     let removed =
         clipboard::prune_clipboard_temp_files_in(&missing, Duration::from_hours(1)).expect("prune");
@@ -827,7 +827,7 @@ fn backend_panel_switch_by_selector_accepts_kinds_and_rejects_unknown_ids() {
 
 #[test]
 fn skillgen_writes_the_skill_and_reference_files() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let result = codemason_app_core::app::skillgen::generate_graphify_skill_in(dir.path())
         .expect("generate skill");
     assert_eq!(result.dest, dir.path().join("graphify"));
@@ -1229,7 +1229,7 @@ async fn reverse_hook_covers_help_bad_repo_and_bad_depth() {
 /// because the lock is already held by the caller.
 fn enter_project_pair() -> (slash_support::EnvGuard, tempfile::TempDir) {
     let env = slash_support::EnvGuard::new();
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = crate::test_temp_dir().expect("tempdir");
     unsafe { std::env::set_var("XDG_CONFIG_HOME", temp.path().join(".config")) };
     unsafe { std::env::remove_var("CODEMASON_CONFIG") };
     unsafe { std::env::remove_var("CODEMASON_CONFIG_CONTENT") };

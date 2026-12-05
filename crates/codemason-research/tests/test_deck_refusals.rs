@@ -84,7 +84,7 @@ fn snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 
 /// A manager over a temp root holding `deckspec` with one valid report pair.
 fn fixture() -> (TempDir, ResearchManager) {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_report(&research_root, "deckspec", "2025-01-10", REPORT_OLDER);
     write_report(&research_root, "deckspec", "2025-02-14", REPORT_NEWER);
@@ -145,7 +145,7 @@ async fn test_deck_refusal_for_a_missing_item_leaves_the_root_untouched() {
 
 #[tokio::test]
 async fn test_deck_refusal_names_the_one_report_found() {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_report(&research_root, "oneshot", "2025-02-01", REPORT_OLDER);
     let manager = ResearchManager::new(&research_root);
@@ -172,7 +172,7 @@ async fn test_deck_refusal_names_the_one_report_found() {
 
 #[tokio::test]
 async fn test_deck_refusal_for_an_empty_item_names_zero_reports() {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     let item = item_dir(&research_root, "emptyitem");
     std::fs::create_dir_all(&item).expect("the item directory is creatable");
@@ -189,7 +189,7 @@ async fn test_deck_refusal_for_an_empty_item_names_zero_reports() {
 
 #[tokio::test]
 async fn test_deck_refusal_for_a_legacy_only_item_names_the_scheme() {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_file(&research_root, "legacyonly", "RESEARCH.md", REPORT_OLDER);
     let manager = ResearchManager::new(&research_root);
@@ -306,7 +306,7 @@ async fn test_deck_refusal_keeps_the_existing_deck_byte_identical_for_an_inverte
 
 #[tokio::test]
 async fn test_deck_refusal_for_a_non_utf8_report_names_the_path_and_the_reason() {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_report(&research_root, "frozen", "2025-01-10", REPORT_OLDER);
     // Latin-1 bytes: valid text for its author, invalid UTF-8 for us.
@@ -347,7 +347,7 @@ async fn test_deck_refusal_for_a_non_utf8_report_names_the_path_and_the_reason()
 
 #[tokio::test]
 async fn test_deck_refusal_for_a_report_without_recognised_sections_names_the_path() {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_report(&research_root, "corrupt", "2025-01-05", REPORT_OLDER);
     write_report(
@@ -382,7 +382,7 @@ async fn test_deck_refusal_for_an_unreadable_report_names_the_path_and_the_reaso
     // The pair is chosen from the directory listing, so the read is the first
     // place an unreadable file is noticed (FR-019). A directory named like a
     // report is listed like any other entry and cannot be read as a file.
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_report(&research_root, "dangling", "2025-01-10", REPORT_OLDER);
     let newer = item_dir(&research_root, "dangling").join("RESEARCH-2025-02-14.md");
@@ -576,7 +576,7 @@ async fn test_deck_filter_rejecting_every_element_writes_no_slide() {
 async fn test_deck_default_pair_is_the_two_most_recent_reports() {
     // Three dated reports plus the legacy baseline: the default pair is the two
     // greatest stamps, and the legacy file is not part of it (FR-006, FR-012).
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_file(&research_root, "series", "RESEARCH.md", REPORT_OLDER);
     write_report(&research_root, "series", "2025-01-10", REPORT_OLDER);
@@ -603,7 +603,7 @@ async fn test_deck_default_refuses_when_only_the_legacy_report_and_one_dated_rep
     // One legacy baseline plus one dated report is two reports, so the default
     // FR-006 pair needs two *dated* reports and is refused (FR-011), while the
     // count reported is the two files that do exist.
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_file(&research_root, "halflegacy", "RESEARCH.md", REPORT_OLDER);
     write_report(&research_root, "halflegacy", "2025-02-14", REPORT_NEWER);
@@ -628,7 +628,7 @@ async fn test_deck_default_refuses_when_only_the_legacy_report_and_one_dated_rep
 
 #[tokio::test]
 async fn test_deck_uses_the_legacy_report_as_the_older_side_of_an_explicit_pair() {
-    let dir = TempDir::new().expect("a temp directory is creatable");
+    let dir = crate::test_temp_dir().expect("a temp directory is creatable");
     let research_root = root(&dir);
     write_file(&research_root, "legacypair", "RESEARCH.md", REPORT_OLDER);
     write_report(&research_root, "legacypair", "2025-02-14", REPORT_NEWER);

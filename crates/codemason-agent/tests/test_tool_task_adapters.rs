@@ -75,7 +75,7 @@ fn multiedit_alias_identity_and_schema_are_forwarded() {
 
 #[tokio::test]
 async fn multiedit_alias_normalises_legacy_params_and_warns() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = dir.path().join("a.txt");
     std::fs::write(&path, "hello world\n").expect("write");
 
@@ -111,7 +111,7 @@ async fn multiedit_alias_normalises_legacy_params_and_warns() {
 
 #[tokio::test]
 async fn multiedit_alias_canonical_key_wins_over_legacy() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let canonical = dir.path().join("canonical.txt");
     let legacy = dir.path().join("legacy.txt");
     std::fs::write(&canonical, "one\n").expect("write canonical");
@@ -151,7 +151,7 @@ async fn multiedit_alias_canonical_key_wins_over_legacy() {
 
 #[tokio::test]
 async fn multiedit_alias_passthrough_when_edits_key_is_absent() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let alias = registry.get("multiedit").expect("multiedit alias");
     let ctx = ctx_in(dir.path());
@@ -172,7 +172,7 @@ async fn multiedit_alias_passthrough_when_edits_key_is_absent() {
 
 #[tokio::test]
 async fn core_read_adapter_executes_through_default_registry() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = dir.path().join("readme.txt");
     std::fs::write(&path, "alpha\nbeta\n").expect("write");
 
@@ -192,7 +192,7 @@ async fn core_read_adapter_executes_through_default_registry() {
 
 #[tokio::test]
 async fn core_write_adapter_then_read_roundtrips() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = ctx_in(dir.path());
 
@@ -223,7 +223,7 @@ async fn core_write_adapter_then_read_roundtrips() {
 
 #[tokio::test]
 async fn extended_mf_version_adapter_executes_without_network() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let tool = registry.get("mf_version").expect("mf_version registered");
     assert_eq!(tool.name(), "mf_version");
@@ -238,7 +238,7 @@ async fn extended_mf_version_adapter_executes_without_network() {
 
 #[tokio::test]
 async fn extended_task_list_adapter_uses_the_storage_backend() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let storage = Arc::new(codemason_agent::storage::Storage::open_in_memory().expect("storage"));
     storage
         .create_session("sess-1", "target/temp")
@@ -269,7 +269,7 @@ async fn extended_task_list_adapter_uses_the_storage_backend() {
 
 #[tokio::test]
 async fn extended_task_tool_without_storage_errors_cleanly() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let registry = create_default_registry();
     let ctx = ctx_in(dir.path());
     // No storage wired into the context.
@@ -298,7 +298,7 @@ fn vcs_adapter_is_registered_and_advertises_its_identity() {
 
 #[tokio::test]
 async fn vcs_adapter_executes_git_status_in_a_local_repo() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     // Initialise a throwaway repo so `git_status` has something harmless to read.
     let status = std::process::Command::new("git")
         .arg("init")
@@ -375,7 +375,7 @@ async fn suspend_and_resume_unknown_task_rejected() {
 #[tokio::test]
 async fn spawn_sync_without_a_provider_fails_fast() {
     let mgr = manager(4);
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     // The in-memory processor has an empty provider registry, so the sub-agent
     // turn cannot build a client and the synchronous spawn returns an error.
     let err = mgr
@@ -388,7 +388,7 @@ async fn spawn_sync_without_a_provider_fails_fast() {
 #[tokio::test]
 async fn spawn_background_without_a_provider_records_a_failure() {
     let mgr = manager(4);
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let entry = mgr
         .spawn_background("p", "explore", "do it", None, dir.path(), None)
         .await

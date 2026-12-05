@@ -40,7 +40,7 @@ fn test_spec_roundtrip_dash_placeholders_parse_as_empty() {
 
 #[tokio::test]
 async fn test_spec_roundtrip_task_update_preserves_placeholders_and_prose() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let id = SpecId::new("rt").unwrap();
     SpecIo::create_spec_dir(tmp.path(), &id, "# RT\n", PLAN)
         .await
@@ -68,7 +68,7 @@ async fn test_spec_roundtrip_task_update_preserves_placeholders_and_prose() {
 
 #[tokio::test]
 async fn test_spec_roundtrip_audit_trail_survives_reload() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let id = SpecId::new("audit").unwrap();
     SpecIo::create_spec_dir(tmp.path(), &id, "---\nstatus: draft\n---\n\n# A\n", "")
         .await
@@ -95,7 +95,7 @@ async fn test_spec_roundtrip_audit_trail_survives_reload() {
 
 #[tokio::test]
 async fn test_spec_roundtrip_transition_preserves_other_frontmatter_keys() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let id = SpecId::new("fm").unwrap();
     let spec_md = "---\nstatus: draft\nresearch: [auth-study]\nowner: carol\n---\n\n# FM\n";
     SpecIo::create_spec_dir(tmp.path(), &id, spec_md, "")
@@ -117,7 +117,7 @@ async fn test_spec_roundtrip_transition_preserves_other_frontmatter_keys() {
 
 #[tokio::test]
 async fn test_spec_roundtrip_research_multiline_list() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let id = SpecId::new("rl").unwrap();
     let spec_md = "---\nstatus: draft\nresearch:\n  - one\n  - two\n---\n\n# RL\n";
     SpecIo::create_spec_dir(tmp.path(), &id, spec_md, "")
@@ -129,7 +129,7 @@ async fn test_spec_roundtrip_research_multiline_list() {
 
 #[tokio::test]
 async fn test_spec_roundtrip_discover_skips_unreadable_spec() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let good = SpecId::new("good").unwrap();
     SpecIo::create_spec_dir(tmp.path(), &good, "# Good\n", "")
         .await
@@ -145,7 +145,7 @@ async fn test_spec_roundtrip_discover_skips_unreadable_spec() {
 
 #[tokio::test]
 async fn test_spec_roundtrip_completed_at_persists_and_clears() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let id = SpecId::new("ts").unwrap();
     SpecIo::create_spec_dir(tmp.path(), &id, "# TS\n", PLAN)
         .await
@@ -214,7 +214,7 @@ fn test_spec_roundtrip_status_cell_parsing() {
 
 #[tokio::test]
 async fn test_spec_roundtrip_yaml_comments_do_not_end_lists() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let id = SpecId::new("cm").unwrap();
     let spec_md = "---\nstatus: draft\nreviewers:\n  - alice\n# second reviewer below\n  - bob\n\
 research:\n  - one\n# note\n  - two\n---\n\n# CM\n";
@@ -254,7 +254,7 @@ async fn test_spec_roundtrip_legacy_task_id_header_is_normalised() {
 |---|---|---|---|---|---|\n\
 | T-001 | A | FR-001 | S | High | - |\n\
 | T-002 | B | FR-001 | S | High | T-001 |\n";
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let id = SpecId::new("legacy").unwrap();
     SpecIo::create_spec_dir(tmp.path(), &id, "# L\n", plan)
         .await
@@ -281,7 +281,7 @@ async fn test_spec_roundtrip_unrelated_table_in_tasks_section_untouched() {
 | T-001 | Security review | Alice |\n";
     let plan = format!("{PLAN}\n## Tasks appendix\n");
     let plan = plan.replace("\nTrailing prose", &format!("\n{review}\nTrailing prose"));
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let id = SpecId::new("rev").unwrap();
     SpecIo::create_spec_dir(tmp.path(), &id, "# R\n", &plan)
         .await

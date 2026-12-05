@@ -7,11 +7,10 @@
 use codemason_research::{ResearchItem, ResearchManager, ResearchName, ResearchStatus, Source};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tempfile::TempDir;
 
 #[tokio::test]
 async fn full_create_list_show_delete_flow() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
 
     // Create
@@ -43,7 +42,7 @@ async fn full_create_list_show_delete_flow() {
 
 #[tokio::test]
 async fn create_rejects_duplicate_with_fr016_error() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -59,7 +58,7 @@ async fn create_rejects_duplicate_with_fr016_error() {
 
 #[tokio::test]
 async fn write_document_persists_supports_files_and_index() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -152,7 +151,7 @@ async fn write_document_persists_supports_files_and_index() {
 
 #[tokio::test]
 async fn archive_then_default_list_excludes_item() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -169,7 +168,7 @@ async fn archive_then_default_list_excludes_item() {
 
 #[tokio::test]
 async fn not_found_suggests_closest_match_per_fr018() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -183,7 +182,7 @@ async fn not_found_suggests_closest_match_per_fr018() {
 
 #[tokio::test]
 async fn search_finds_text_across_research_items() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let mgr = ResearchManager::new(tmp.path());
     mgr.create("rust-async", "Rust Async", "topic")
         .await
@@ -285,7 +284,7 @@ async fn session_uses_analysis_engine_to_synthesize_findings() {
         }
     }
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let f = tmp.path().join("notes.md");
@@ -464,7 +463,7 @@ async fn session_writes_supporting_files_with_actual_web_bodies() {
         }
     }
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let manager = ResearchManager::new(&research_root);
@@ -632,7 +631,7 @@ async fn session_renders_synthesis_error_note_and_fallback_findings() {
         }
     }
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
     let f = tmp.path().join("notes.md");
@@ -764,7 +763,7 @@ async fn session_persists_synthesize_result_to_run_log() {
         }
     }
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     let log_dir = tmp.path().join("log").join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
@@ -946,7 +945,7 @@ async fn competitive_mode_produces_comparison_table_and_entity_profiles() {
         }
     }
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = crate::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 

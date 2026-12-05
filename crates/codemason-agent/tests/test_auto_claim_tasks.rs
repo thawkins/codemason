@@ -21,7 +21,7 @@
 //! (`set_member_status_auto_claiming`) and the team-tool path
 //! (`set_member_status_in_auto_claiming`) - and assert they agree.
 //!
-//! Every test uses its own `tempfile::tempdir()`, so nothing is written into the
+//! Every test uses its own `crate::test_temp_dir()`, so nothing is written into the
 //! repository and no two files share a scratch directory.
 
 use codemason_agent::team::{

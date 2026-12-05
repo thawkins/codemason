@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 
 /// Build one expected Markdown table row from its four cell values,
@@ -208,7 +213,7 @@ fn version_probe_args_override_covers_dotnet() {
 #[cfg(unix)]
 #[test]
 fn probe_version_args_all_lines_keeps_every_line() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let script = write_script(
         &dir,
         "list-multi",
@@ -239,7 +244,7 @@ fn write_script(dir: &tempfile::TempDir, name: &str, body: &str) -> std::path::P
 #[cfg(unix)]
 #[test]
 fn probe_version_captures_first_stdout_line() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let script = write_script(
         &dir,
         "versioned",
@@ -257,7 +262,7 @@ fn probe_version_captures_first_stdout_line() {
 #[cfg(unix)]
 #[test]
 fn probe_version_falls_back_to_stderr() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let script = write_script(&dir, "versioned-err", "echo 'Erlang style version' >&2");
     assert_eq!(
         probe_version_args(script.to_string_lossy().as_ref(), &["-version"]),
@@ -277,7 +282,7 @@ fn probe_version_reports_unknown_on_failure() {
         "spawn failure must map to Unknown"
     );
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let script = write_script(&dir, "silent-failure", "exit 1");
     assert_eq!(
         probe_version_args(script.to_string_lossy().as_ref(), &["--version"]),
@@ -291,7 +296,7 @@ fn probe_version_reports_unknown_on_failure() {
 #[cfg(unix)]
 #[test]
 fn probe_version_times_out_and_kills_child() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let script = write_script(&dir, "sleeper", "sleep 30");
     let started = std::time::Instant::now();
     let result = probe_version_args(script.to_string_lossy().as_ref(), &["--version"]);
@@ -598,7 +603,7 @@ fn render_json_report_summary_parity_with_markdown() {
 #[cfg(unix)]
 #[test]
 fn resolve_in_dirs_finds_executable_skips_plain_file() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let exe = dir.path().join("mytool");
     std::fs::write(&exe, b"#!/bin/sh\n").expect("write exe");
     {
@@ -627,8 +632,8 @@ fn resolve_in_dirs_finds_executable_skips_plain_file() {
 #[cfg(unix)]
 #[test]
 fn resolve_in_dirs_searches_dirs_in_order() {
-    let first = tempfile::tempdir().expect("tempdir first");
-    let second = tempfile::tempdir().expect("tempdir second");
+    let first = target_temp::test_temp_dir().expect("tempdir first");
+    let second = target_temp::test_temp_dir().expect("tempdir second");
     let exe = first.path().join("firsttool");
     std::fs::write(&exe, b"#!/bin/sh\n").expect("write");
     {
@@ -651,7 +656,7 @@ fn resolve_in_dirs_searches_dirs_in_order() {
 /// only bare command names are probed (FR-007).
 #[test]
 fn resolve_in_dirs_rejects_pathed_or_empty_commands() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = target_temp::test_temp_dir().expect("tempdir");
     let dirs = vec![dir.path().to_path_buf()];
     assert_eq!(resolve_in_dirs("", &dirs), None);
     assert_eq!(resolve_in_dirs("/bin/sh", &dirs), None);

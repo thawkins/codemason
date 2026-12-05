@@ -31,7 +31,7 @@ fn fixture() -> (
     let processor = stub_processor(bus.clone());
     let agents = Arc::new(AgentManager::new(bus, Arc::clone(&processor), 4, 300));
     assert!(processor.agent_manager.set(agents).is_ok());
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     std::fs::create_dir_all(tmp.path().join(".codemason")).expect(".codemason");
     TeamStore::create("bind-a", "lead-sess", tmp.path(), true).expect("create team");
     (processor, tmp)
@@ -75,7 +75,7 @@ async fn test_team_binding_teammate_or_no_team_binds_nothing() {
 async fn test_team_binding_without_agent_manager_is_a_no_op() {
     let bus = Arc::new(EventBus::new(64));
     let processor = stub_processor(bus);
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = crate::test_temp_dir().expect("tempdir");
     std::fs::create_dir_all(tmp.path().join(".codemason")).expect(".codemason");
     TeamStore::create("bind-a", "lead-sess", tmp.path(), true).expect("create team");
     processor.ensure_team_manager(Some(&lead()), tmp.path(), &model());

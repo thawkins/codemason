@@ -84,7 +84,7 @@ fn test_hook_process_limits_hook_ignoring_stdin_while_printing_does_not_deadlock
 
 #[tokio::test]
 async fn test_hook_process_limits_post_tool_hook_does_not_outlive_its_timeout() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let marker = dir.path().join("late");
     let command = format!(
         "sleep 3; echo late > '{}'",

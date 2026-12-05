@@ -6,7 +6,7 @@ use codemason_types::guard::{open_new_owner_only, open_owner_only};
 
 #[test]
 fn open_owner_only_creates_and_truncates_a_writable_file() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = dir.path().join("owner.json");
 
     let mut file = open_owner_only(&path).expect("first create");
@@ -34,7 +34,7 @@ fn open_owner_only_creates_and_truncates_a_writable_file() {
 
 #[test]
 fn open_new_owner_only_refuses_an_existing_path() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = dir.path().join("fresh.json");
 
     let mut file = open_new_owner_only(&path).expect("first create");
@@ -59,7 +59,7 @@ fn open_new_owner_only_refuses_an_existing_path() {
 
 #[test]
 fn open_owner_only_reports_the_underlying_io_error_for_a_missing_directory() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_temp_dir().expect("tempdir");
     let path = dir.path().join("no-such-subdir").join("file.json");
     let err = open_owner_only(&path).expect_err("missing parent directory must fail");
     assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
