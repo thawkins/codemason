@@ -30,6 +30,23 @@ use super::helpers::from_cmd;
 /// (tens of seconds), so a slower read than the housekeeping pass is plenty.
 pub const AUTOFIX_PANEL_REFRESH: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// What `/autofix bind` should look the request up by, decided on the thread
+/// that took the key.
+///
+/// The branch a session works on is in its checkout record, which is one
+/// indexed read; what a directory has checked out is a `git` process. The
+/// second is only asked for on the worker that needs the branch, so a key press
+/// never waits for git.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BindLookup {
+    /// This request number.
+    Number(u64),
+    /// This branch, as the session's own checkout record named it.
+    Branch(String),
+    /// Whatever the session's directory has checked out.
+    CheckedOutBranch,
+}
+
 /// `/autofix help` text.
 pub(crate) const AUTOFIX_HELP: &str = "## /autofix - Pull/merge request binding\n\n\
 | Subcommand | Description |\n|---|---|\n\
@@ -235,26 +252,31 @@ impl App {
             .ok_or_else(|| "no session is open".to_string())
     }
 
-    /// The branch session `id` works on: its checkout's branch, else the
-    /// branch checked out in its directory.
-    fn session_branch(&self, id: &str) -> Option<String> {
-        if let Some(branch) = self
-            .storage
+    /// The branch session `id`'s own checkout record names, if it names one.
+    ///
+    /// This is the record a session started with `/session new --branch`
+    /// carries, and it answers without asking the checkout. A session opened on
+    /// a plain directory has no branch here: what that directory has checked out
+    /// is a `git` process, which [`current_branch`] reads on the worker that
+    /// needs it rather than on the thread the reader pressed the key on.
+    fn recorded_branch(&self, id: &str) -> Option<String> {
+        self.storage
             .session_checkout(id)
             .unwrap_or_else(|e| {
                 tracing::debug!(error = %e, id, "autofix: session checkout unreadable");
                 None
             })
             .and_then(|c| c.branch)
-        {
-            return Some(branch);
-        }
-        let dir = if self.session.directory.as_os_str().is_empty() {
-            self.cwd_path.as_path()
+    }
+
+    /// The directory whose checkout answers for the focused session's branch
+    /// when its record names none.
+    fn branch_directory(&self) -> std::path::PathBuf {
+        if self.session.directory.as_os_str().is_empty() {
+            self.cwd_path.clone()
         } else {
-            self.session.directory.as_path()
-        };
-        current_branch(dir)
+            self.session.directory.clone()
+        }
     }
 
     /// The focused project's remote and an API client for it.
@@ -283,11 +305,12 @@ impl App {
 
     /// Runs a bind lookup off the UI thread and reports the result as a
     /// notice in session `notice_session`.
-    fn spawn_bind(&self, notice_session: String, target: BindTarget) -> Result<(), String> {
+    fn spawn_bind(&self, notice_session: String, lookup: BindLookup) -> Result<(), String> {
         let (remote, source) = self.autofix_source()?;
         let runtime = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
         let storage = Arc::clone(&self.storage);
         let events = Arc::clone(&self.event_bus);
+        let directory = self.branch_directory();
         let autofix_default = self
             .session_processor
             .load_config_cached()
@@ -295,6 +318,26 @@ impl App {
             .autofix
             .default_on();
         runtime.spawn(async move {
+            let target = match lookup {
+                BindLookup::Number(number) => BindTarget::Number(number),
+                BindLookup::Branch(branch) => BindTarget::Branch(branch),
+                BindLookup::CheckedOutBranch => {
+                    // Reading a checkout's branch is a `git` process: it runs
+                    // here, not on the thread that asked for the bind.
+                    match current_branch(&directory) {
+                        Some(branch) => BindTarget::Branch(branch),
+                        None => {
+                            events.publish(codemason_agent::event::Event::AgentNotice {
+                                session_id: notice_session,
+                                message: "This session is not on a branch; use \
+                                          /autofix bind <number>."
+                                    .to_string(),
+                            });
+                            return;
+                        }
+                    }
+                }
+            };
             let branch = match &target {
                 BindTarget::Branch(branch) => Some(branch.clone()),
                 BindTarget::Number(_) => None,
@@ -340,17 +383,28 @@ impl App {
         })?;
         let noun = remote.kind.noun();
         if arg.is_empty() {
-            let branch = self
-                .session_branch(&id)
-                .ok_or("this session is not on a branch; use /autofix bind <number>")?;
-            self.spawn_bind(id, BindTarget::Branch(branch.clone()))?;
-            return Ok(format!(
-                "Looking for the open {} of `{branch}`...",
-                noun.long
-            ));
+            // The session's own record answers for a session started on a
+            // branch; when it names none, the directory's checkout does, and
+            // reading that is a `git` process the bind's worker runs (D-01).
+            return match self.recorded_branch(&id) {
+                Some(branch) => {
+                    self.spawn_bind(id, BindLookup::Branch(branch.clone()))?;
+                    Ok(format!(
+                        "Looking for the open {} of `{branch}`...",
+                        noun.long
+                    ))
+                }
+                None => {
+                    self.spawn_bind(id, BindLookup::CheckedOutBranch)?;
+                    Ok(format!(
+                        "Looking for the open {} of this session's branch...",
+                        noun.long
+                    ))
+                }
+            };
         }
         let number = parse_request_ref(arg, &remote)?;
-        self.spawn_bind(id, BindTarget::Number(number))?;
+        self.spawn_bind(id, BindLookup::Number(number))?;
         Ok(format!(
             "Looking up {} {}{number}...",
             noun.short, noun.sigil
@@ -504,30 +558,52 @@ impl App {
                 autofix_lines(&self.storage, &request, &state, archived)
             ));
         }
-        // Not bound: offer the branch's open request, if there is one.
-        let Some(branch) = self.session_branch(&id) else {
-            return Ok("Not bound. This session is not on a branch.".to_string());
-        };
-        match self.spawn_bind_offer(id, branch.clone()) {
+        // Not bound: offer the branch's open request, if there is one. The
+        // session's own record names the branch for a session started on one;
+        // otherwise what the directory has checked out does, and the worker
+        // reads that (`git`, off this thread).
+        let branch = self.recorded_branch(&id);
+        let named = branch
+            .as_deref()
+            .map_or_else(|| "this session's branch".to_string(), |b| format!("`{b}`"));
+        match self.spawn_bind_offer(id, branch) {
             Ok(()) => Ok(format!(
-                "Not bound. Looking for an open request on `{branch}`..."
+                "Not bound. Looking for an open request on {named}..."
             )),
             // The session is genuinely not bound, and the lookup that would
             // offer one failed. Reporting only the reassuring half is how "no
             // credentials" came to read as "nothing to bind".
             Err(reason) => Err(format!(
-                "Not bound, and looking for an open request on `{branch}` failed: {reason}"
+                "Not bound, and looking for an open request on {named} failed: {reason}"
             )),
         }
     }
 
-    /// Looks for open requests of `branch` without binding, and reports how
-    /// to bind one.
-    fn spawn_bind_offer(&self, notice_session: String, branch: String) -> Result<(), String> {
+    /// Looks for open requests of the session's branch without binding, and
+    /// reports how to bind one.
+    ///
+    /// # Arguments
+    ///
+    /// * `notice_session` - the session the answer is published to.
+    /// * `branch` - the branch its checkout record names, or `None` to read the
+    ///   one its directory has checked out (`git`, on the worker).
+    fn spawn_bind_offer(
+        &self,
+        notice_session: String,
+        branch: Option<String>,
+    ) -> Result<(), String> {
         let (remote, source) = self.autofix_source()?;
         let runtime = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
         let events = Arc::clone(&self.event_bus);
+        let directory = self.branch_directory();
         runtime.spawn(async move {
+            let Some(branch) = branch.or_else(|| current_branch(&directory)) else {
+                events.publish(codemason_agent::event::Event::AgentNotice {
+                    session_id: notice_session,
+                    message: "Not bound. This session is not on a branch.".to_string(),
+                });
+                return;
+            };
             let noun = remote.kind.noun();
             let message = match codemason_agent::project::requests::open_requests_for_branch(
                 &source, &remote, &branch,

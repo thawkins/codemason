@@ -84,6 +84,21 @@ fn checkout_without_remote(name: &str) -> PathBuf {
     dir.canonicalize().expect("canonical dir")
 }
 
+/// [`checkout_without_remote`] with `branch` checked out, so only `git` can say
+/// which branch the directory is on.
+fn checkout_on_branch(name: &str, branch: &str) -> PathBuf {
+    let dir = checkout_without_remote(name);
+    let status = std::process::Command::new("git")
+        .args(["checkout", "--quiet", "-b", branch])
+        .current_dir(&dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .status()
+        .expect("git checkout");
+    assert!(status.success(), "git checkout -b {branch}");
+    dir
+}
+
 #[test]
 fn test_autofix_parse_request_ref_numbers_and_urls() {
     let github = remote(RemoteKind::GitHub, "acme/app");
@@ -190,6 +205,42 @@ async fn test_autofix_status_shows_binding_and_unbind_clears_it() {
 
     app.execute_slash_command("/autofix unbind").await;
     assert!(last_message(&app).contains("not bound"));
+}
+
+#[tokio::test]
+async fn test_autofix_status_does_not_read_the_checked_out_branch_itself() {
+    // D-01: `/autofix status` resolved the session's branch before it answered.
+    // For a session with no checkout record the answer is in the directory, and
+    // reading it is a `git symbolic-ref` process - run, until this was fixed, on
+    // the thread that took the key. The command therefore cannot name a branch
+    // it has not read: it speaks of "this session's branch", and the worker that
+    // does read it names it in its notice.
+    let mut app = support::make_app();
+    let dir = checkout_on_branch("deferred-branch", "autofix-deferred");
+    app.storage
+        .create_session("s-deferred", &dir.display().to_string())
+        .expect("session");
+    app.session.session_id = Some("s-deferred".to_string());
+    app.session.directory = dir;
+    assert!(
+        app.storage
+            .session_checkout("s-deferred")
+            .expect("read")
+            .and_then(|checkout| checkout.branch)
+            .is_none(),
+        "the fixture's session has no recorded branch"
+    );
+
+    app.execute_slash_command("/autofix status").await;
+    let status = last_message(&app);
+    assert!(
+        status.contains("this session's branch"),
+        "the reply cannot name a branch it has not read: {status}"
+    );
+    assert!(
+        !status.contains("autofix-deferred"),
+        "the reply named the checked-out branch, so it read git before answering: {status}"
+    );
 }
 
 #[tokio::test]
