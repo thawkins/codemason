@@ -167,7 +167,7 @@ Two findings stand differently from their register entries:
   a pointer even though they are now focusable and ringed. Opening that card
   from keyboard focus belongs with M5's pane work, not with M4.
 
-**M5 is in progress**: M5.1-M5.5 are done and M5.6-M5.9 are open. Each done
+**M5 is in progress**: M5.1-M5.8 are done and M5.9 is open. Each done
 task is verified with a test that fails when the fix is removed, except where
 noted:
 
@@ -218,6 +218,57 @@ noted:
   of 200 cards were laid out`) and
   `test_autofix_panel_empty_state_offers_its_one_action`.
 
+- M5.6 a bindings read that failed now clears the rows (the read before it is
+  no longer current), keeps the watcher's own state (its heartbeat is a
+  different read) and draws a stated row,
+  `AutofixPanelView::unreadable` + `READ_ERROR_TEXT`, instead of the old rows
+  or the empty state's "nothing is watched". The status-bar summary is written
+  when a wake-up fires, so `refresh_autofix_panel` now drops every summary
+  whose binding is no longer on, open and unarchived
+  (`forget_spent_autofix_summaries`): a request merged or closed by someone
+  else, or a session archived, used to leave the bar reporting it until the
+  session was rebound. Tests:
+  `test_autofix_panel_states_a_read_it_could_not_make` (red with the error
+  line removed: `left: "Nothing watched"`) and
+  `test_autofix_status_summary_is_dropped_when_the_binding_stops_being_true`
+  (red with the prune removed), plus the pane's own
+  `test_autofix_panel_states_a_read_it_could_not_make`, which drives the
+  unreadable view through a frame because a kittest window's storage cannot be
+  made to fail a read.
+- M5.7 the pane's scroll is one position again: it pushes `App`'s offset into
+  the scroll area only when app-core moved it (the keyboard), and writes back
+  where the area settled plus `content - viewport` as
+  `App::autofix_scroll_max`, which is the bound `Ctrl+PageDown` uses. The
+  row estimate (`text_lines().len() + 4`) stays only for a run with no window
+  to measure the pane, where nothing scrolls anyway. Tests:
+  `test_autofix_panel_scroll_keys_continue_from_the_wheel` (red without the
+  write-back: `the pane measured itself as it drew`) and
+  `test_autofix_panel_scroll_stops_at_the_pane_measured_bottom` (red with the
+  estimate restored: `left: 47, right: 7`, which is the 20-request panel it
+  used to walk past).
+- M5.8 four things a list row said that a reader could not use: the row
+  tooltip counted the reasons as well as naming them (E-11), the
+  request-count column was sized from `"88"` and painted unclipped (E-12),
+  `supporting_line` wrapped past `REQUEST_ENTRY_MAX_SUPPORTING_ROWS` (E-13),
+  and the Auto-fix icon was drawn only while polling, in the window's accent
+  (E-14). The count column is now measured from the widest count the list
+  shows (`count_column`, `count_column_text`) and the number is painted into
+  its own column (`count_room`), the supporting line stops at the documented
+  rows with the rest counted in `SupportingLine::elided` and drawn as an
+  ellipsis, and `autofix_colour` paints the icon for a paused binding too, in
+  `primary` while polling and `tertiary` while paused, from
+  `Sidebar::paused_requests`, which is filled from the same
+  `autofix_bindings` read as `watched_requests`. Tests, one per assertion:
+  `test_sessions_sidebar_details_name_why_without_counting_the_reasons`,
+  `test_sessions_row_count_column_is_sized_from_the_widest_count` and
+  `test_sessions_row_count_room_is_its_own_column`,
+  `test_sessions_card_supporting_line_stops_at_the_rows_the_entry_has` (red:
+  `rows: 3`, two labels and `elided: 0`) and
+  `test_sessions_card_paused_request_keeps_the_autofix_icon`, plus
+  `test_sessions_sidebar_caches_a_paused_binding_apart_from_a_watched_one`.
+  The card test that asserts the icon is painted now looks for
+  `m3.primary` rather than the old `palette.accent`.
+
 Three notes on the tests themselves:
 
 - The bar test settles its frame before reading a height and allows half a row
@@ -235,7 +286,7 @@ Three notes on the tests themselves:
   to a 60 s deadline now.
 
 The binding fixes that landed before M4 closed M2.1, M2.3-M2.7 and M0.6;
-M5.6-M5.9 and M6-M9 are still open.
+M5.9 and M6-M9 are still open.
 
 ## Findings register
 
