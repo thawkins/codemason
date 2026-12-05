@@ -127,6 +127,12 @@ fn test_pending_job_keeps_waking_and_its_result_lands_without_input() {
         app.session.messages = vec![Message::user_text(SESSION, "before compaction")];
     });
     harness.run();
+    // The Auto-fix panel's first read lands on a later pass (see
+    // `test_idle_shell_requests_no_repaint`), so the shell is idle only once
+    // that pass has run: otherwise this assertion measures that read still
+    // being in flight and reports its 200 ms wake as a job's.
+    support::read_autofix_panel(harness.state_mut().app_mut());
+    harness.run();
     assert_eq!(repaint_delay(&harness), Duration::MAX);
 
     // A compaction job starts: it holds its result slot while it runs.
