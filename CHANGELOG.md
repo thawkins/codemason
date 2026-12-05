@@ -141,6 +141,19 @@
 
 ### Fixed
 
+- Fixed: four GUI defects (deep-refactor audit 2026-12-05, car F). The
+  Template dialog was in neither overlay gate, so it was drawn over the quit
+  confirmation and took its `Esc`, and keymap bindings and native-menu items
+  ran behind it; both gates now read one `dialogs::overlay_open` list, and the
+  dialog is hidden while the quit question is asked (GU-01, GU-06). A click in
+  the GitLab setup's URL or token field kept the old selection, so the next
+  keystroke replaced the stale range (`Ctrl+A`, click, type replaced the whole
+  URL); a click now drops it, as the other setup steps do (AC-01). The draft
+  typed into a question - a credential, for the sudo prompt - and its editor's
+  undo history stayed in egui memory for the life of the process; they are
+  dropped when the question is answered or settles (GU-02). The Rename and New
+  session dialogs both label their field "Session name", and the label was the
+  editor id, so they shared one undo history; each now has its own id (GU-15).
 - Fixed: work for a parked session no longer changes the focused view or runs
   in the focused project. `App` handles a parked session's events and polls by
   swapping it into `self.session`, but app-level fields kept following the

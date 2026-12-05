@@ -323,6 +323,31 @@ pub fn locks_prompt(app: &App) -> bool {
         || app.compact_prune_confirm_open
 }
 
+/// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
+/// Cleanup, the two Spec dialogs, the diff overlay or the Template dialog.
+///
+/// Both the key router and the native-menu gate read this one list, so a
+/// new overlay cannot be added to one and missed by the other (the Template
+/// dialog was missing from both, audit GU-01/GU-06).
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose memory holds the dialogs' state.
+///
+/// # Returns
+///
+/// `true` while any of those overlays is open.
+#[must_use]
+pub fn overlay_open(ctx: &egui::Context) -> bool {
+    about::is_open(ctx)
+        || swarm::is_open(ctx)
+        || cleanup::is_open(ctx)
+        || spec_create::is_open(ctx)
+        || spec_implement::is_open(ctx)
+        || diff_view::is_open(ctx)
+        || template::is_open(ctx)
+}
+
 /// Draw the active dialog ([`active`]), if any.
 ///
 /// # Arguments

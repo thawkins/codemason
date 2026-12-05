@@ -2471,3 +2471,32 @@ fn test_provider_dialog_draws_each_field_caret_where_the_step_holds_it() {
          ({at_start}..{at_end})"
     );
 }
+
+#[test]
+fn test_new_session_and_rename_name_fields_keep_their_own_editor_state() {
+    // Deep-refactor audit 2026-12-05, GU-15: both dialogs label their field
+    // "Session name", and the label was the editor id, so they shared one
+    // editor state - Ctrl+Z in one could restore text typed in the other.
+    let (_rt, _events, mut harness) = rig(|app| {
+        new_session(app);
+    });
+    harness.run();
+    type_key(&mut harness, egui::Key::X, Some("x"));
+    harness.run();
+    assert!(
+        egui::TextEdit::load_state(
+            &harness.ctx,
+            codemason_gui::dialogs::new_session::name_field_id()
+        )
+        .is_some(),
+        "the New session field keeps its editor state"
+    );
+    assert!(
+        egui::TextEdit::load_state(
+            &harness.ctx,
+            codemason_gui::dialogs::rename::name_field_id()
+        )
+        .is_none(),
+        "the Rename field shares none of it"
+    );
+}

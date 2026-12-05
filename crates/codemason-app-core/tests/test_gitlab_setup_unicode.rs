@@ -190,3 +190,24 @@ async fn test_gitlab_setup_paste_over_a_reversed_selection_replaces_it() {
         );
     }
 }
+
+/// A click moves the caret and drops the selection, so the next keystroke
+/// inserts at the click instead of replacing the stale range (deep-refactor
+/// audit 2026-12-05, AC-01: Ctrl+A, click, type replaced the whole field).
+async fn click_then_type(active: u8) {
+    let mut app = support::make_app();
+    app.provider_setup = Some(gitlab_setup_selecting(active, "abcdef", 6, Some((0, 6))));
+    app.provider_setup_set_caret(active, 2);
+    press(&mut app, KeyCode::Char('x')).await;
+    assert_eq!(field(&app), ("abxcdef".to_string(), 3));
+}
+
+#[tokio::test]
+async fn test_gitlab_setup_url_click_drops_the_selection() {
+    Box::pin(click_then_type(0)).await;
+}
+
+#[tokio::test]
+async fn test_gitlab_setup_token_click_drops_the_selection() {
+    Box::pin(click_then_type(1)).await;
+}

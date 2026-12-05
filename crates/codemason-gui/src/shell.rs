@@ -434,13 +434,7 @@ impl Shell {
     /// holds the keyboard only the built-in items run (Quit still asks the
     /// window to close). Without attached sources the clicks are dropped.
     fn run_native_menu(&mut self, ctx: &egui::Context) {
-        let modal = dialogs::locks_prompt(&self.app)
-            || dialogs::about::is_open(ctx)
-            || dialogs::swarm::is_open(ctx)
-            || dialogs::cleanup::is_open(ctx)
-            || dialogs::spec_create::is_open(ctx)
-            || dialogs::spec_implement::is_open(ctx)
-            || dialogs::diff_view::is_open(ctx);
+        let modal = dialogs::locks_prompt(&self.app) || dialogs::overlay_open(ctx);
         let Some((native, layout)) = self.native_menu.as_mut() else {
             return;
         };
@@ -622,13 +616,13 @@ impl Shell {
                     .runtime
                     .block_on(self.app.spec_impl_from_menu(&pick.id));
             }
+            if let Some(pick) = dialogs::template::show(ui.ctx(), &palette, &self.app) {
+                self.app
+                    .apply_template(&pick.name, &pick.text, &pick.placeholders);
+            }
         }
         dialogs::show(ui.ctx(), &mut self.app);
         dialogs::image_view::show(ui.ctx(), &palette);
-        if let Some(pick) = dialogs::template::show(ui.ctx(), &palette, &self.app) {
-            self.app
-                .apply_template(&pick.name, &pick.text, &pick.placeholders);
-        }
         if matches!(self.frame, craft_window::policy::Frame::Integrated(_)) {
             crate::title_bar::resize_edges(ui.ctx());
         }
@@ -1205,7 +1199,7 @@ impl Shell {
         clipboard::attach_pasted_images(ui.ctx(), &mut self.app);
         let focus = self.prompt.prepare(ui.ctx(), &mut self.app);
         dialogs::prepare(ui.ctx(), &mut self.app);
-        // While the About, Swarm or Spec dialog or the diff overlay is up, keys
+        // While an overlay dialog (`dialogs::overlay_open`) is up, keys
         // stay with it (Esc closes the dialog, not the turn). The quit
         // confirmation is app-core's own modal: `locks_prompt` reports it, so
         // the prompt hands every key to `App::handle_key`, which serves the
@@ -1214,13 +1208,7 @@ impl Shell {
         // a dialog that is not on screen and the answer could not be given at
         // all. The confirmation still takes every key: it is app-core's modal,
         // served first.
-        let overlay_holds_keys = !self.app.quit_confirm_open
-            && (dialogs::about::is_open(ui.ctx())
-                || dialogs::swarm::is_open(ui.ctx())
-                || dialogs::cleanup::is_open(ui.ctx())
-                || dialogs::spec_create::is_open(ui.ctx())
-                || dialogs::spec_implement::is_open(ui.ctx())
-                || dialogs::diff_view::is_open(ui.ctx()));
+        let overlay_holds_keys = !self.app.quit_confirm_open && dialogs::overlay_open(ui.ctx());
         if !overlay_holds_keys {
             self.route_keys(ui.ctx(), focus);
         }

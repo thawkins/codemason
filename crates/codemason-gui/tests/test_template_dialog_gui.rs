@@ -137,3 +137,46 @@ fn test_template_dialog_esc_closes_without_applying() {
         "Esc applies nothing"
     );
 }
+
+#[test]
+fn test_template_dialog_yields_to_the_quit_confirmation() {
+    // Deep-refactor audit 2026-12-05, GU-01: the Template dialog was outside
+    // both overlay gates, so it was drawn over the quit confirmation and took
+    // its Esc. Now it is hidden while the question is asked, untouched.
+    let scratch = Scratch::new("quit");
+    let (_runtime, mut harness) = opened(scratch.dir.dir());
+    harness.state_mut().app_mut().request_quit();
+    harness.run();
+    assert!(
+        harness.query_all_by_label("greet").next().is_none(),
+        "the Template dialog is not drawn over the quit confirmation"
+    );
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(
+        !harness.state().app().quit_confirm_open,
+        "Esc answers the quit confirmation"
+    );
+    assert!(is_open(&harness.ctx), "the Template dialog comes back");
+}
+
+#[test]
+fn test_template_dialog_counts_as_an_overlay() {
+    // GU-06: one predicate serves the key router and the native-menu gate,
+    // so every overlay dialog, the Template dialog included, is in it.
+    let scratch = Scratch::new("overlay");
+    let (_runtime, harness) = opened(scratch.dir.dir());
+    assert!(codemason_gui::dialogs::overlay_open(&harness.ctx));
+    let ctx = egui::Context::default();
+    assert!(!codemason_gui::dialogs::overlay_open(&ctx));
+    for open in [
+        codemason_gui::dialogs::about::open,
+        codemason_gui::dialogs::swarm::open,
+        codemason_gui::dialogs::spec_create::open,
+        codemason_gui::dialogs::diff_view::open,
+    ] {
+        let ctx = egui::Context::default();
+        open(&ctx);
+        assert!(codemason_gui::dialogs::overlay_open(&ctx));
+    }
+}
