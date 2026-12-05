@@ -366,16 +366,21 @@ impl RequestInfo {
 ///
 /// `mergeable` is `null` until GitHub has computed it, and `mergeable_state`
 /// is a separate hint, so both are read: a request is conflicting when the
-/// forge says it cannot merge, or names the state `dirty`. The Auto-fix
-/// watcher reads the same pair, so a red badge and a wake-up agree.
-fn github_conflicts(item: &Value) -> bool {
+/// forge says it cannot merge, or names the state `dirty`. This is the one
+/// definition of the predicate: the sidebar's red badge and the Auto-fix
+/// watcher's conflict trigger both call it, so they agree by construction.
+#[must_use]
+pub(crate) fn github_conflicts(item: &Value) -> bool {
     item["mergeable"] == Value::Bool(false) || item["mergeable_state"] == "dirty"
 }
 
 /// Whether a GitLab merge request object reports a conflict with its target
 /// branch: `has_conflicts`, or the `conflict` merge status (GitLab renamed
-/// `merge_status` to `detailed_merge_status`, so both are read).
-fn gitlab_conflicts(item: &Value) -> bool {
+/// `merge_status` to `detailed_merge_status`, so both are read). One
+/// definition, so the red badge and the Auto-fix watcher's conflict trigger
+/// cannot disagree about a merge request.
+#[must_use]
+pub(crate) fn gitlab_conflicts(item: &Value) -> bool {
     item["has_conflicts"] == Value::Bool(true)
         || item["detailed_merge_status"] == "conflict"
         || item["merge_status"] == "cannot_be_merged"
@@ -426,7 +431,7 @@ async fn github_ci_failed(
     }
     let suites = github_list(
         client,
-        &format!("/repos/{repo}/commits/{head_sha}/check-suites?"),
+        &format!("/repos/{repo}/commits/{head_sha}/check-suites"),
         Some("check_suites"),
     )
     .await?;
@@ -438,7 +443,7 @@ async fn github_ci_failed(
     }
     let statuses = github_list(
         client,
-        &format!("/repos/{repo}/commits/{head_sha}/statuses?"),
+        &format!("/repos/{repo}/commits/{head_sha}/statuses"),
         None,
     )
     .await?;
@@ -455,14 +460,14 @@ async fn github_ci_failed(
 }
 
 /// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages. `path`
-/// already has a query string; `key` names the array inside an object
-/// response (`check_runs`), `None` for a bare array.
+/// is the endpoint, with a query string or without one; `key` names the array
+/// inside an object response (`check_runs`), `None` for a bare array.
 ///
 /// This is the one paginated-list helper both `autofix` and this module use, so
 /// the `?`/`&` separator and the malformed-body rule are written once. A
-/// caller may pass a path that already carries `?filter=latest` or that ends in
-/// `?`; the separator is chosen here, so a caller cannot build
-/// `.../check-suites?&per_page=100`.
+/// caller may pass a path that already carries a query (`?filter=latest`) or
+/// that ends in `?`; the separator is chosen in [`page_url`], so a
+/// caller cannot build `.../check-suites?&per_page=100`.
 ///
 /// # Errors
 ///
@@ -496,10 +501,9 @@ pub(crate) async fn github_list_complete(
     path: &str,
     key: Option<&str>,
 ) -> std::result::Result<(Vec<Value>, bool), FetchError> {
-    let separator = if path.contains('?') { '&' } else { '?' };
     let mut all = Vec::new();
     for page in 1..=MAX_PAGES {
-        let url = format!("{path}{separator}per_page={PER_PAGE}&page={page}");
+        let url = page_url(path, page);
         let body = client
             .get(&url)
             .await
@@ -512,6 +516,25 @@ pub(crate) async fn github_list_complete(
         }
     }
     Ok((all, false))
+}
+
+/// The URL of one page of a list endpoint `path`.
+///
+/// The `?`/`&` separator is chosen here rather than by the caller, and a path
+/// that already ends in `?` or `&` adds none of its own: the one thing a
+/// caller can get wrong about a paginated list - `.../check-suites?` becoming
+/// `.../check-suites?&per_page=100&page=1`, or a GitLab path that forgot its
+/// `?` becoming `.../discussions&per_page=100` - is not expressible. Both the
+/// GitHub and the GitLab list readers page through this function.
+pub(crate) fn page_url(path: &str, page: u32) -> String {
+    let separator = if path.ends_with('?') || path.ends_with('&') {
+        ""
+    } else if path.contains('?') {
+        "&"
+    } else {
+        "?"
+    };
+    format!("{path}{separator}per_page={PER_PAGE}&page={page}")
 }
 
 /// The open pull/merge requests of the repository at `remote` whose source
@@ -579,22 +602,35 @@ pub async fn open_requests_for_branch(
         .collect())
 }
 
-/// Whether pull request `item` comes from the repository it targets rather
-/// than from a fork.
+/// Whether pull request `pull` comes from the repository it targets
+/// (`remote_path`, its `owner/name`) rather than from a fork.
 ///
-/// The head and base repository ids are compared when the response carries
-/// them: after a rename `origin` still names the old `owner/name` (the API
-/// redirects), while the response names the new one, so comparing with
-/// `path` would leave the repository's own pull request out and let
-/// `autofix_add` try to open a duplicate. Without ids, the head repository's
-/// name is compared with `path`.
-fn github_same_repo(item: &Value, path: &str) -> bool {
-    let head = &item["head"]["repo"];
-    match (head["id"].as_u64(), item["base"]["repo"]["id"].as_u64()) {
-        (Some(head_id), Some(base_id)) => head_id == base_id,
-        _ => head["full_name"]
-            .as_str()
-            .is_some_and(|name| name.eq_ignore_ascii_case(path)),
+/// The head and base repositories are compared first, because that answer is
+/// in the response itself: by id when it carries both ids, by name otherwise.
+/// Comparing the head with the remote's `owner/name` instead goes wrong after a
+/// rename, where `origin` still names the old `owner/name` while the response
+/// names the new one - the repository's own pull request then drops out of the
+/// count and `autofix_add` opens a duplicate. Only a response that omits
+/// `base.repo` (a deleted fork, or a trimmed body) is read against
+/// `remote_path`, and an absent head repository is never this one.
+///
+/// This is the one definition of the predicate: `requests` uses it to count a
+/// branch's requests in this repository, and `autofix` uses it to decide
+/// whether a merged pull request's source branch is the repository's own (a
+/// fork's branch is not deleted).
+#[must_use]
+pub(crate) fn github_same_repo(pull: &Value, remote_path: &str) -> bool {
+    let head = &pull["head"]["repo"];
+    let base = &pull["base"]["repo"];
+    if let (Some(head_id), Some(base_id)) = (head["id"].as_u64(), base["id"].as_u64()) {
+        return head_id == base_id;
+    }
+    let Some(head_name) = head["full_name"].as_str() else {
+        return false;
+    };
+    match base["full_name"].as_str() {
+        Some(base_name) => head_name.eq_ignore_ascii_case(base_name),
+        None => head_name.eq_ignore_ascii_case(remote_path),
     }
 }
 

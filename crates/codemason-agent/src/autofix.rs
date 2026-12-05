@@ -77,15 +77,16 @@ use serde_json::Value;
 use tokio::sync::Notify;
 
 use crate::event::{Event, EventBus, RequestIdentity};
-use crate::project::requests::{FetchError, RequestInfo, RequestSource, RequestState};
+use crate::project::requests::{
+    FetchError, RequestInfo, RequestSource, RequestState, github_conflicts, github_list,
+    github_list_complete, github_same_repo, gitlab_conflicts,
+};
 use crate::project::{ProjectRemote, RemoteKind};
 
 /// Lines of a failed job's log included in a wake-up prompt.
 const LOG_TAIL_LINES: usize = 40;
 /// Largest job log read, in bytes; only its tail is used.
 const LOG_LIMIT_BYTES: usize = 4 * 1024 * 1024;
-/// Items per page; the maximum both APIs allow.
-const PER_PAGE: usize = 100;
 /// Pages read per list endpoint per poll.
 const MAX_PAGES: u32 = 10;
 /// Requests one poll may spend walking a pull request's review threads.
@@ -489,33 +490,6 @@ fn push_kind(
     }
 }
 
-/// Every item of a paginated GitHub list, up to [`MAX_PAGES`] pages.
-///
-/// The one paginated-list helper lives in
-/// [`crate::project::requests::github_list`] so this module and the
-/// request-count read share its separator rule and its malformed-body rule
-/// (a missing array fails the poll closed rather than reading as "no items").
-async fn github_list(
-    client: &codemason_tools_vcs::github::client::GitHubClient,
-    path: &str,
-    key: Option<&str>,
-) -> Result<Vec<Value>, FetchError> {
-    crate::project::requests::github_list(client, path, key).await
-}
-
-/// [`github_list`], also reporting whether the list was read to its end.
-///
-/// See [`crate::project::requests::github_list_complete`]: a list still full at
-/// the page cap has items this poll never saw, and a readiness verdict cannot
-/// be drawn from it.
-async fn github_list_complete(
-    client: &codemason_tools_vcs::github::client::GitHubClient,
-    path: &str,
-    key: Option<&str>,
-) -> Result<(Vec<Value>, bool), FetchError> {
-    crate::project::requests::github_list_complete(client, path, key).await
-}
-
 /// The GraphQL node id of a REST review comment.
 ///
 /// A comment whose `node_id` is missing is not an error: it simply cannot be in
@@ -782,7 +756,10 @@ async fn github_review_threads(
 }
 
 /// Every item of a paginated GitLab list, following `x-next-page`, up to
-/// [`MAX_PAGES`] pages. `path` already has a query string.
+/// [`MAX_PAGES`] pages. `path` is the endpoint, with a query string or without
+/// one: the separator is chosen by [`crate::project::requests::page_url`], so a
+/// caller that forgets a `?` gets the query it meant rather than a path
+/// segment (`.../discussions&per_page=100`).
 async fn gitlab_list(
     client: &codemason_tools_vcs::gitlab::GitLabClient,
     path: &str,
@@ -790,7 +767,7 @@ async fn gitlab_list(
     let mut all = Vec::new();
     let mut page = 1;
     for _ in 0..MAX_PAGES {
-        let url = format!("{path}&per_page={PER_PAGE}&page={page}");
+        let url = crate::project::requests::page_url(path, page);
         let (body, next) = client
             .get_paged(&url)
             .await
@@ -987,9 +964,10 @@ async fn github_snapshot(
     let forge_mergeable = pull["mergeable"] == Value::Bool(true)
         && pull["mergeable_state"] == "clean"
         && pull["draft"] != Value::Bool(true);
-    let mut conflicted = false;
-    if pull["mergeable"] == Value::Bool(false) || pull["mergeable_state"] == "dirty" {
-        conflicted = true;
+    // The conflict trigger reads the same predicate the sidebar's red badge
+    // does, so a request that cannot land is both drawn red and woken for.
+    let conflicted = github_conflicts(&pull);
+    if conflicted {
         push_kind(
             &mut items,
             TriggerKind::Conflict,
@@ -1151,7 +1129,7 @@ async fn github_snapshot(
         && changes_requested == 0
         && reviews_read;
     let mut snap = snapshot(info, head_sha, items, ready);
-    snap.same_repo = github_same_repo(&pull);
+    snap.same_repo = github_same_repo(&pull, &remote.path);
     // A request that is otherwise landable but can never be reported ready
     // says why, rather than sitting silent for ever: an unreadable
     // review-thread walk, a review list longer than one poll reads, or a thread
@@ -1175,18 +1153,6 @@ async fn github_snapshot(
         });
     }
     Ok(snap)
-}
-
-/// Whether pull request `pull`'s head repository is its base repository, by
-/// id, else by name; unknown counts as a fork.
-fn github_same_repo(pull: &Value) -> bool {
-    let (head, base) = (&pull["head"]["repo"], &pull["base"]["repo"]);
-    match (head["id"].as_u64(), base["id"].as_u64()) {
-        (Some(head), Some(base)) => head == base,
-        _ => head["full_name"]
-            .as_str()
-            .is_some_and(|name| Some(name) == base["full_name"].as_str()),
-    }
 }
 
 async fn gitlab_snapshot(
@@ -1260,9 +1226,9 @@ async fn gitlab_snapshot(
         mr["merge_status"] == "can_be_merged" && mr["has_conflicts"] != Value::Bool(true)
     } && mr["draft"] != Value::Bool(true)
         && mr["work_in_progress"] != Value::Bool(true);
-    let mut conflicted = false;
-    if mr["detailed_merge_status"] == "conflict" || mr["has_conflicts"] == Value::Bool(true) {
-        conflicted = true;
+    // As on GitHub, the conflict trigger and the red badge read one predicate.
+    let conflicted = gitlab_conflicts(&mr);
+    if conflicted {
         push_kind(
             &mut items,
             TriggerKind::Conflict,
@@ -1286,7 +1252,7 @@ async fn gitlab_snapshot(
     };
     let discussions = gitlab_list(
         client,
-        &format!("/projects/{project}/merge_requests/{number}/discussions?"),
+        &format!("/projects/{project}/merge_requests/{number}/discussions"),
     )
     .await?;
     let mut comments = Vec::new();

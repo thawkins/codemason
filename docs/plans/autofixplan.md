@@ -371,7 +371,7 @@ measurement used `Color32::PLACEHOLDER` - an egui marker rather than a colour,
 but a literal the gate cannot tell apart. It measures with `TRANSPARENT` now
 (what `badge_size` uses), fixed in its own commit.
 
-**M7 is in progress**: M7.1 and M7.2 are done.
+**M7 is in progress**: M7.1, M7.2 and M7.3 are done.
 
 - M7.1 the three places that read the database or ran a process on the thread
   the reader was waiting on:
@@ -430,6 +430,44 @@ but a literal the gate cannot tell apart. It measures with `TRANSPARENT` now
   from `all()`, a bare `#3` for an unknown forge and any mode word other than
   `off` each fail it (all three red with that one line changed back). The panel,
   tool, `/autofix status` and session-menu text tests are unchanged.
+
+- M7.3 the shared list reader and the shared predicates, now defined once in
+  `codemason-agent::project::requests` and imported by `autofix`. M0.5's
+  `?&per_page` construction is the first of these and is closed by the same
+  change:
+  - one paginated-list reader, `github_list` / `github_list_complete`, whose
+    `page_url` picks the `?`/`&` separator so neither caller writes one.
+    `autofix`'s two private copies are gone (they were wrappers around these),
+    and its `gitlab_list` pages through the same `page_url`: a GitLab path
+    ending in a caller-written `?` used to become
+    `.../discussions?&per_page=100`, and a path that forgot it became
+    `.../discussions&per_page=100` - a path segment rather than a query. The
+    `PER_PAGE` constant lives in one place again.
+  - one `github_conflicts` - `mergeable == false` or `mergeable_state ==
+    "dirty"` - which the sidebar's red badge already read and `github_snapshot`
+    re-spelled inline.
+  - one `gitlab_conflicts`, and the watcher reads it too. `merge_status ==
+    "cannot_be_merged"` (what an installation without `detailed_merge_status`
+    reports) turned the badge red but never woke the session, so the request sat
+    red and silent while Auto-fix "watched" it.
+  - one `github_same_repo`, comparing the head and base repository **from the
+    response** (by id, else by name) rather than the head against `origin`'s
+    `owner/name`, and reading that name only when the response omits
+    `base.repo`. A rename whose response carries no repository ids kept the
+    repository's own request out of the branch count, and let `autofix_add`
+    open a duplicate.
+  - the API-error classifier was already single (`FetchError::from_api`, called
+    from both modules); that item was checked rather than changed.
+
+  Tests: `test_request_binding_github_ci_lists_page_with_one_query_string` pins
+  the three GitHub list URLs it sends (`filter=latest&per_page=100&page=1`, then
+  `per_page=100&page=1` for the suites and the statuses) - a wiremock
+  `query_param` matcher cannot tell `?&` from `?`, so it asserts on
+  `received_requests` - and
+  `test_autofix_watcher_gitlab_legacy_merge_status_conflict_wakes` pins the
+  legacy-spelling wake plus the `/discussions?per_page=100&page=1` query, and
+  `test_request_binding_github_open_requests_after_a_rename_without_ids` the
+  name fallback. All three are red with the shared definitions put back.
 
 ## Findings register
 

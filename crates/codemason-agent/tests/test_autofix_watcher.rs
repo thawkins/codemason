@@ -569,6 +569,63 @@ async fn test_autofix_watcher_gitlab_pipeline_conflict_and_notes() {
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_gitlab_legacy_merge_status_conflict_wakes() {
+    // A self-managed GitLab that predates `detailed_merge_status` reports a
+    // conflict only as `merge_status: cannot_be_merged` (and may omit
+    // `has_conflicts`). The sidebar's red badge read that spelling but the
+    // watcher did not, so the request sat red and silent for ever. Both now
+    // read one predicate, so the wake-up and the badge cannot disagree.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+
+    get(
+        &server,
+        &format!("{project}/merge_requests/7"),
+        json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": SHA_A,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "merge_status": "cannot_be_merged",
+            "head_pipeline": { "id": 90, "status": "success", "sha": SHA_A }
+        }),
+    )
+    .await;
+    get(&server, "/api/v4/user", json!({ "username": "bot" })).await;
+    get(
+        &server,
+        &format!("{project}/merge_requests/7/discussions"),
+        json!([]),
+    )
+    .await;
+
+    let fired = triggers(&watcher.tick().await);
+    let kinds: Vec<&str> = fired.iter().map(|(k, _, _)| k.as_str()).collect();
+    assert_eq!(kinds, ["conflict"], "{fired:?}");
+    assert!(
+        fired[0].2.contains("`fix` conflicts with `main`"),
+        "{}",
+        fired[0].2
+    );
+
+    // The discussion list is paged by the shared helper, so the query starts
+    // with `per_page`, not with a `&` appended to a path that has no `?`.
+    let urls: Vec<String> = server
+        .received_requests()
+        .await
+        .expect("requests")
+        .iter()
+        .map(|r| r.url.to_string())
+        .collect();
+    assert!(
+        urls.iter()
+            .any(|u| u.ends_with("/merge_requests/7/discussions?per_page=100&page=1")),
+        "the discussions list carries a real query string: {urls:?}"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_review_comment_does_not_re_fire_on_a_new_commit() {
     // The answer to a review comment is a commit. Deduping the comment per
     // head commit therefore presented the comment it answered as new on
