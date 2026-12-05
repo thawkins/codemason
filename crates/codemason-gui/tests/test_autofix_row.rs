@@ -11,7 +11,7 @@ use codemason_app_core::app::App;
 use codemason_gui::palette::palette_for;
 use codemason_gui::panels::messages::{MessagesView, collapse_all};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 const HEADLINE: &str = "Auto-fix: CI failed on PR \"Fix the flaky test\" (branch `fix-flaky`, \
                         commit 0123456789).";
@@ -95,5 +95,125 @@ async fn test_autofix_row_closes_with_the_global_collapse() {
     assert!(
         harness.query_by_label_contains(DETAILS).is_none(),
         "collapse all closes an opened wake-up row"
+    );
+}
+
+/// Press `key` and draw the frame, as egui-winit sends a press and release.
+fn press(harness: &mut Harness<'static, State>, key: egui::Key) {
+    for pressed in [true, false] {
+        harness.event(egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    harness.run();
+}
+
+/// Every shape the last frame painted, flattened out of its clip groups.
+fn painted_shapes(output: &egui::FullOutput) -> Vec<egui::Shape> {
+    let mut shapes = Vec::new();
+    for clipped in &output.shapes {
+        match &clipped.shape {
+            egui::Shape::Vec(inner) => shapes.extend(inner.iter().cloned()),
+            shape => shapes.push(shape.clone()),
+        }
+    }
+    shapes
+}
+
+/// A window drawing the same wake-up with its whole ui disabled.
+fn disabled_harness() -> Harness<'static, State> {
+    let mut app = support::make_app();
+    app.session.messages = vec![Message::user_text("s1", prompt())];
+    Harness::builder()
+        .with_size(egui::vec2(800.0, 600.0))
+        .with_max_steps(64)
+        .build_ui_state(
+            |ui, state: &mut State| {
+                let palette = palette_for(&state.app, ui.ctx());
+                ui.add_enabled_ui(false, |ui| {
+                    state.view.show(ui, &mut state.app, &palette);
+                });
+            },
+            State {
+                app,
+                view: MessagesView::default(),
+            },
+        )
+}
+
+#[tokio::test]
+async fn test_autofix_row_opens_from_the_keyboard() {
+    // Finding E-03: the row sensed `Sense::CLICK`, which is not focusable, so a
+    // keyboard reader could not reach the wake-up at all. It is a control now:
+    // `Tab` reaches it and `Enter` opens it as a click does.
+    let mut harness = wake_up_harness();
+    harness.run();
+
+    harness.get_by_label(HEADLINE).focus();
+    harness.run();
+    assert!(
+        harness.get_by_label(HEADLINE).is_focused(),
+        "Tab reaches the wake-up row"
+    );
+
+    press(&mut harness, egui::Key::Enter);
+    harness.get_by_label_contains(DETAILS);
+
+    press(&mut harness, egui::Key::Enter);
+    assert!(
+        harness.query_by_label_contains(DETAILS).is_none(),
+        "Enter closes an opened row again, as a click does"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_row_shows_the_focus_ring_and_reports_its_ui() {
+    let mut harness = wake_up_harness();
+    harness.run();
+    harness.get_by_label(HEADLINE).focus();
+    harness.run();
+
+    // A row reached by `Tab` is drawn with the Material focus ring, whose colour
+    // is the theme's `secondary` role, grown around the row's own rect - so it is
+    // matched to this row rather than to any stroke of that colour.
+    let row = harness.get_by_label(HEADLINE).rect();
+    let palette = palette_for(&harness.state().app, &harness.ctx);
+    let secondary = codemason_gui::palette::rgb(palette.m3.secondary);
+    let ring = painted_shapes(&harness.output())
+        .iter()
+        .any(|shape| match shape {
+            egui::Shape::Rect(rect) => {
+                rect.stroke.color == secondary
+                    && rect.stroke.width > 0.0
+                    && (rect.rect.center() - row.center()).length() < 1.0
+                    && (rect.rect.width() - row.width()).abs() > 1.0
+            }
+            _ => false,
+        });
+    assert!(ring, "the focused row draws the focus ring");
+    assert!(
+        !harness
+            .get_by_label(HEADLINE)
+            .accesskit_node()
+            .is_disabled(),
+        "an enabled ui draws an enabled row"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_row_reports_the_ui_it_is_drawn_in() {
+    // A wake-up inside a disabled region must not announce itself as pressable.
+    let mut harness = disabled_harness();
+    harness.run();
+    assert!(
+        harness
+            .get_by_label(HEADLINE)
+            .accesskit_node()
+            .is_disabled(),
+        "a row drawn in a disabled ui says so"
     );
 }

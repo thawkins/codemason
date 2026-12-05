@@ -609,6 +609,10 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
     }
     let (rect, mut response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    // The card acts from the keyboard: `Enter` or `Space` on the focused card
+    // opens the request, so the pane records it and the same `Enter` does not
+    // also send the prompt's draft.
+    crate::panels::keyboard_owner::register(ui.ctx(), response.id);
     // The card is one link with one name: the request and its mode. Everything
     // else it draws is the link's description, so a screen reader hears one
     // node and one action, and the painted lines are never announced twice.

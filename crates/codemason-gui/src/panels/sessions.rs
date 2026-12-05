@@ -128,7 +128,7 @@ use crate::material::feedback::{
 use crate::material::icon_button::{
     Activity, PaintedIcon, activity_indicator, painted_icon_button,
 };
-use crate::material::{elided_galley, icon_galley, state_opacity};
+use crate::material::{elided_galley, icon_galley, paint_focus_ring, state_opacity};
 use crate::metrics::{radius, text_size};
 use crate::palette::{Palette, rgb};
 use crate::styled_text::drawable;
@@ -1759,6 +1759,12 @@ fn request_entry(
             ink.content.gamma_multiply(state_opacity(&response)),
         ),
     );
+    // A request reached by `Tab` shows the Material focus ring, as the pane's
+    // own cards do, so a keyboard reader can see which request `Enter` opens.
+    paint_focus_ring(ui, &response, CornerRadius::same(radius::SM), palette);
+    // The row acts from the keyboard, so the pane records it: without that the
+    // `Enter` that opens the request would also send the prompt's draft.
+    crate::panels::keyboard_owner::register(ui.ctx(), response.id);
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(name));
     response

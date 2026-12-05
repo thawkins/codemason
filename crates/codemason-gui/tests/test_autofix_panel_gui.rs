@@ -856,7 +856,9 @@ fn test_autofix_panel_check_now_is_reachable_from_the_keyboard() {
     // records it, so the `Enter` that presses it presses nothing else: without
     // that record the same press also sends the prompt's draft.
     let mut rig = rig();
-    rig.harness.state_mut().app_mut().session.input = "a draft".to_string();
+    // A draft the App would run if the press reached it: forwarded, this `Enter`
+    // would execute `/help` and leave its help text in the transcript.
+    rig.harness.state_mut().app_mut().session.input = "/help".to_string();
     rig.harness.run();
 
     rig.harness.get_by_label(CHECK_NOW).focus();
@@ -890,9 +892,13 @@ fn test_autofix_panel_check_now_is_reachable_from_the_keyboard() {
         "the status names the scan, got {:?}",
         app.status
     );
+    assert!(
+        app.session.messages.is_empty(),
+        "the Enter that pressed the button did not also run the prompt's draft"
+    );
     assert_eq!(
-        app.session.input, "a draft",
-        "the Enter that pressed the button did not also send the prompt's draft"
+        app.session.input, "/help",
+        "and it left the draft where it was"
     );
 }
 
@@ -949,5 +955,39 @@ fn test_autofix_panel_card_menu_opens_from_the_keyboard() {
             .expect("read the binding")
             .is_some(),
         "a cancelled question leaves the request watched"
+    );
+}
+
+#[test]
+fn test_autofix_panel_card_opens_from_the_keyboard() {
+    // Finding E-03: the card is focusable and announced as a link, but its only
+    // activation path was the pointer. `Enter` on the focused card now opens the
+    // request, and the pane records the card so that the same `Enter` does not
+    // also send the prompt's draft.
+    let mut rig = rig();
+    // A draft the App would run if the press reached it: forwarded, this `Enter`
+    // would execute `/help` and leave its help text in the transcript.
+    rig.harness.state_mut().app_mut().session.input = "/help".to_string();
+    rig.harness.get_by_label_contains("PR #1 - Fix 1").focus();
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .get_by_label_contains("PR #1 - Fix 1")
+            .is_focused(),
+        "Tab reaches a request card"
+    );
+
+    press(&mut rig, egui::Key::Enter, egui::Modifiers::NONE);
+    let app = rig.harness.state().app();
+    let log = app.sidebar.launch_log.clone().expect("the launch log");
+    assert_eq!(log.len(), 1, "Enter on the focused card opens one page");
+    assert_eq!(log[0].args, ["https://github.com/acme/app/pull/1"]);
+    assert!(
+        app.session.messages.is_empty(),
+        "the Enter that opened the request did not also run the prompt's draft"
+    );
+    assert_eq!(
+        app.session.input, "/help",
+        "and it left the draft where it was"
     );
 }

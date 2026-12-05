@@ -703,3 +703,41 @@ fn test_sessions_card_shows_the_latest_five_of_a_long_list() {
         );
     }
 }
+
+#[test]
+fn test_sessions_card_request_row_shows_the_focus_ring() {
+    // Finding E-03: a request row in the card is a focusable list item, but
+    // nothing drew its focus, so a keyboard reader could not see which request
+    // `Enter` opens. It draws the Material focus ring now.
+    let mut rig = rig();
+    let row = rig.harness.get_by_label(&rig.title).rect();
+    rig.harness.hover_at(row.center());
+    rig.harness.run_steps(60);
+
+    let name = entry_label(2);
+    rig.harness.get_by_label_contains(&name).focus();
+    rig.harness.run();
+    assert!(
+        rig.harness.get_by_label_contains(&name).is_focused(),
+        "Tab reaches a request in the card"
+    );
+
+    let item = rig.harness.get_by_label_contains(&name).rect();
+    let palette = codemason_gui::palette::palette_for(rig.harness.state().app(), &rig.harness.ctx);
+    let secondary = codemason_gui::palette::rgb(palette.m3.secondary);
+    // The Material focus ring is the theme's `secondary` stroke grown around the
+    // control's own rect, so it is matched to this request rather than to any
+    // stroke of the same colour elsewhere in the card.
+    let ring = painted_shapes(&rig.harness.output())
+        .iter()
+        .any(|shape| match shape {
+            egui::Shape::Rect(rect) => {
+                rect.stroke.color == secondary
+                    && rect.stroke.width > 0.0
+                    && (rect.rect.center() - item.center()).length() < 1.0
+                    && (rect.rect.width() - item.width()).abs() > 1.0
+            }
+            _ => false,
+        });
+    assert!(ring, "the focused request draws the focus ring");
+}
