@@ -214,6 +214,30 @@ editing.
 
 ### Fixed
 
+- Fixed: six ways an Auto-fix binding acted on the wrong request or described a
+  watch that was not happening. A wake-up used to carry only the session id, so
+  a `RequestIdentity` replaced between publish and handle delivered the previous
+  request's CI failure, reviewer text and branch into a turn about the new one;
+  `Event::AutofixTrigger` now carries the `RequestIdentity` it was computed for
+  and the handler drops one whose binding is no longer that request
+  (`App::autofix_binding_is`), an unreadable binding counting as "not this one".
+  `/autofix status` reported `Auto-fix: on` for an archived session, which the
+  watcher skips, so the line claimed a watch that was not happening; it now adds
+  `Session archived: nothing is watched until it is restored`.
+  `/autofix unbind now` silently ignored its argument while every other arm
+  refused one; `unbind`, `on` and `off` now refuse an argument and `help <arg>`
+  stays accepted, because its argument is part of the command.
+  `parse_request_ref` compared the repository with `ends_with`, so
+  `https://github.com/x/acme/app/pull/12` bound to `acme/app` although it names
+  `x/acme/app`; the whole path between the host and the marker is compared now.
+  Binding a request that is already merged or closed said plain success for a
+  binding the watcher never polls - the notice now ends
+  `It is merged, so there is nothing to watch.`
+  And `App::session_request_of` returned `None` for a binding it could not read,
+  so a broken read reached the reader as "not bound"; it returns a `Result` and
+  the surfaces that report to the reader name which failure it was, while a
+  screen with nowhere to put an error uses `App::session_request_logged`.
+
 - Fixed: seven ways Auto-fix could stall, spam or double-report a request.
   A watcher now runs in every front end rather than only the GUI: `serve`,
   `cdmn run` (headless and plain interactive) and `cdmn run <prompt>` each start
@@ -261,6 +285,7 @@ editing.
   references, keeping the newest `storage.retention.autofix_commits` (50)
   commits per session and always the commit a binding is on now.
 
+- Fixed: four ways a teardown could destroy or mis-report something it had not
   actually checked.
   `App::cleanup_selected` cached each project's unused-worktree inventory for
   the whole pass, so a pass over two worktrees of one project answered the

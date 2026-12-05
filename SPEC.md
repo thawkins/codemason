@@ -2991,8 +2991,16 @@ the `autofix_add` tool pushes the current branch, opens (or reuses) its
 request against the branch it came from and turns Auto-fix on;
 `/autofix bind [number|#n|!n|url]` binds an existing one, or with no
 argument the session branch's single open request (a URL must be on the
-project remote's host and name its repository); `/autofix status`
-offers the branch's open requests when the session is not bound. A GitHub
+project remote's host and name *exactly* its repository path: the whole path
+between the host and the `/pull/`/`/-/merge_requests/` marker is compared, so
+`https://github.com/x/acme/app/pull/12` is refused for `acme/app`). A request
+that is already merged or closed is bound but never polled, so the notice says
+so (`It is merged, so there is nothing to watch.`) instead of reporting a plain
+success. `/autofix status`
+offers the branch's open requests when the session is not bound, and reports a
+failed lookup as such rather than as nothing to bind. `unbind`, `on` and `off`
+refuse an argument (`/autofix unbind now` is an error, not a bare unbind);
+`help` accepts one, since its argument is part of the command. A GitHub
 Enterprise host uses its `api_url` and `GH_ENTERPRISE_TOKEN`; a GitHub host
 that is neither github.com nor configured, or a GitLab host other than the
 configured instance, gets no API client. Wording follows the host: PR / `#`
@@ -3160,7 +3168,14 @@ have `note:501` - or unbound and then bound to the second host - sees that
 host's note, and the attempt streak - keyed the same way - starts again.
 Re-binding the request already bound keeps the history. Each kind with new
 items
-publishes `Event::AutofixTrigger { session_id, kind, summary, prompt }`. The
+publishes `Event::AutofixTrigger { session_id, kind, summary, prompt, request }`,
+where `request` is the `RequestIdentity` (`forge`, `host`, `repo`, `number`) the
+wake-up was computed against. The handler drops a wake-up whose identity is no
+longer the session's binding (`App::autofix_binding_is`), because a background
+bind, `/autofix bind` or an unbind can land between the poll and the handler and
+delivering then would put the previous request's CI failure, reviewer text and
+branch into a turn about the new one; an unreadable binding counts as "not this
+one", for the same reason an unreadable Auto-fix state counts as off. The
 GUI sends the prompt to the session as a user message, or queues it when
 the session is busy; the queue obeys the same capacity as a typed submission
 (`inputqueue` FR-004/FR-015), so an unresponsive session does not collect
@@ -3203,7 +3218,10 @@ read only the states each forge sends: `open`; `opened`/`locked`, `merged`,
 keeps a finished request in the poll set. The status bar shows
 the focused session's latest Auto-fix summary, e.g. `PR #67 auto-fix: CI
 failed (attempt 2/3)`; `/autofix status` shows the binding, on/off/paused,
-last poll, last trigger and attempt counts. `Pinned` stays listed while the
+last poll, last trigger and attempt counts, and says
+`Session archived: nothing is watched until it is restored` for a binding whose
+session is archived, which the watcher skips - without that line `Auto-fix: on`
+would describe a watch that is not happening. `Pinned` stays listed while the
 sidebar is filtered, as the drag-to-pin drop target. GitHub review comments come
 from the REST API, which has no resolved state, so each comment wakes the
 session at most once. After every poll the watcher stores a heartbeat
@@ -3218,7 +3236,7 @@ repository and does not use ETags.
 |---------|-------------|
 | `/quit` / `/exit` | Ask to exit codemason, naming the open sessions; `Quit` exits, `Cancel` does not |
 | `/session` | Multiple sessions: `[list] \| list --all \| list --archived \| new [path] [--project <name>] [--branch <branch>] \| switch <id-or-title> \| close \| rename <title> \| pin \| archive \| unarchive <id-or-title> \| unread [id-or-title] \| fork [id-or-title] \| delete <id-or-title> \| section [<name> \| --none \| new <name> \| rename <name> \| delete [name]] \| help` (specs `MULTISESSION`, `projects`, `SESSIONMENU`) |
-| `/autofix` | Pull/merge request binding and Auto-fix: `[status] \| bind [number\|url] \| unbind \| on \| off \| help` (spec `SESSIONMENU`, section 6.1c) |
+| `/autofix` | Pull/merge request binding and Auto-fix: `[status] \| bind [number\|url] \| unbind \| on \| off \| help [topic]`; only `help` accepts an argument, the other subcommands refuse one (spec `SESSIONMENU`, section 6.1c) |
 | `/project` | Projects: `[show [name]] \| list \| add <path-or-url> \| rename <name> \| model <provider>/<model>\|current\|clear \| refresh \| prune \| remove <name> \| help` (spec `projects`) |
 | `/provider` | Open provider setup dialog (always allows editing the stored key) |
 | `/model` | Select model (jumps to model list when a provider is already configured) |

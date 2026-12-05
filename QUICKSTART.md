@@ -1515,6 +1515,13 @@ or someone else comments - a review comment, a
 /autofix unbind          # forget the PR/MR
 ```
 
+A URL must name this project's repository exactly, so a link into a fork is
+refused rather than bound by name. Binding a request that is already merged or
+closed is allowed but says so - the watcher only polls an open one - and
+`/autofix status` adds `Session archived: nothing is watched until it is
+restored` for a binding whose session is archived. Only `help` takes an
+argument: `/autofix unbind now` is an error, not a bare unbind.
+
 In the GUI, the Auto-fix panel (`Alt+X`) lists every request Auto-fix watches,
 and a right-click on a request's card offers **Remove**, which does the same as
 `/autofix unbind` for that request after asking first. The request itself is
@@ -1539,7 +1546,9 @@ stops when the request is merged or closed, and never merges or force-pushes;
 its wake-up asks the agent to resolve the review threads it has addressed, and
 to end the turn when the work is done or there was nothing to act on - it does
 not wait for CI itself, because Auto-fix wakes the session again on its next
-poll.
+poll. A wake-up belongs to the request it was computed for: if the session is
+rebound to a different PR/MR before it arrives, it is dropped, so a CI failure
+about the old request never lands in a turn about the new one.
 To have codemason merge it for you, pick **Auto-merge: on** in the session
 row's menu: once the request is ready (checks green on the latest commit, no
 conflicts, every review thread resolved, and the forge says it can merge) it

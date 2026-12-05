@@ -1,6 +1,34 @@
 # Project Statistics
 
-**Version:** 1.0.187
+**Version:** 1.0.188
+
+> **Auto-fix acts on the request it was told about, and the watcher runs in every
+> front end (unreleased).** No crate is added or removed. One feature commit, one
+> lint fix and this documentation pass. `crates/codemason-agent/src/autofix.rs`
+> (+804) grows the review-thread and check-suite reads, a fail-closed readiness
+> gate over lists the poll could not finish, a per-poll review-thread request
+> budget and per-binding backoff that honours the forge's own `Retry-After`;
+> `crates/codemason-storage/src/storage.rs` (+263) holds the wake-up dedup per
+> commit and reason, the merged/closed lifecycle notice and
+> `prune_autofix_history`; `crates/codemason-types/src/event/mod.rs` gains
+> `RequestIdentity`, which `Event::AutofixTrigger` now carries so a wake-up
+> computed for a replaced binding is dropped (`App::autofix_binding_is`);
+> `crates/codemason-tools-vcs/src/vcs_error.rs` (+63) classifies a forge failure
+> and carries a typed `RateLimited { retry_after }`; `codemason-config` gains
+> `storage.retention.autofix_days` (30) and `autofix_commits` (50), and
+> `src/main.rs` starts `start_headless_autofix` beside every headless event
+> subscription and prunes the Auto-fix tables on the pass that already prunes
+> messages. Six binding defects are fixed with a test each; the new
+> `test_autofix_headless.rs` and the tests added to `test_autofix_watcher.rs`,
+> `test_autofix.rs`, `test_autofix_dedup.rs` and `test_vcs_error_classifier.rs`
+> lock the surfaces, and `docs/plans/autofixplan.md` is the plan the work
+> follows. Measured on the merged
+> tree at `1.0.188`: **923,111** Rust lines in **2,407** files, **17,203** test
+> attributes across **1,353** `tests/test_*.rs` files behind 20 `tests/all.rs`
+> roots, 19 workspace crates and 63 spec directories carrying a `SPEC.md`.
+> `cargo nextest run` passes **17,216** tests and `cargo test --doc --workspace`
+> **343**; `cargo clippy --workspace --all-targets`, `cargo fmt --check` and the
+> `scripts/check-*` guards are clean.
 
 > **The root cause of the Ollama Cloud stalls (unreleased).** No crate, file or
 > public API is added or removed. `2f623695` changes the wire encoders in

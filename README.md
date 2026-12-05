@@ -421,7 +421,14 @@ per-project state lives in `.codemason/`. Start with
   also reported for a merge request whose pipeline is optional. That verdict
   is fail-closed - an unknown reviewer identity or an unreadable review-thread
   list is never reported as ready - and a plain conversation comment does not
-  hold it back. A request the agent creates is watched from the
+  hold it back. A wake-up belongs to the request it was computed for: if the
+  session is rebound (a background bind, `/autofix bind`, an unbind) before it
+  is handled, it is dropped rather than delivered, so a CI failure or a comment
+  about `#12` never lands in a session that now watches `#14`. `/autofix
+  status` also says when a binding belongs to an archived session (`Session
+  archived: nothing is watched...`), which the watcher skips, and binding a
+  request that is already merged or closed says so instead of claiming a watch.
+  A request the agent creates is watched from the
   start (`vcs.autofix.default_on: false` binds it unwatched). With
   **Auto-merge** on (session menu, `e`), that same ready verdict merges the
   request at the checked commit with the repository's default method and
