@@ -895,3 +895,59 @@ fn test_autofix_panel_check_now_is_reachable_from_the_keyboard() {
         "the Enter that pressed the button did not also send the prompt's draft"
     );
 }
+
+#[test]
+fn test_autofix_panel_card_menu_opens_from_the_keyboard() {
+    // Finding E-02: `Remove` existed only behind a right-click, so the pane's
+    // only mutating action was mouse-only. `Shift+F10` on the focused card opens
+    // the same menu the right-click opens, its item takes the focus, `Enter`
+    // chooses it (which asks first) and `Esc` cancels the question.
+    let mut rig = rig();
+    rig.harness.get_by_label_contains("PR #1 - Fix 1").focus();
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .get_by_label_contains("PR #1 - Fix 1")
+            .is_focused(),
+        "precondition: the card the menu belongs to holds the keyboard"
+    );
+
+    press(&mut rig, egui::Key::F10, egui::Modifiers::SHIFT);
+    let item = rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
+    assert_eq!(
+        rig.harness.query_all_by_role(Role::MenuItem).count(),
+        1,
+        "the card's menu holds one item, from the keyboard as from the pointer"
+    );
+    assert!(
+        item.is_focused(),
+        "the menu the keyboard opened gives its one item the focus"
+    );
+
+    press(&mut rig, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(
+        rig.harness.state().app().row_action_confirm.is_some(),
+        "Enter chooses Remove, which asks before it acts"
+    );
+    assert!(
+        rig.harness
+            .state()
+            .app()
+            .storage
+            .session_request("s-a1")
+            .expect("read the binding")
+            .is_some(),
+        "choosing Remove has decided nothing yet"
+    );
+
+    press(&mut rig, egui::Key::Escape, egui::Modifiers::NONE);
+    let app = rig.harness.state().app();
+    assert!(app.row_action_confirm.is_none(), "Esc cancels the question");
+    assert!(
+        app.storage
+            .session_request("s-a1")
+            .expect("read the binding")
+            .is_some(),
+        "a cancelled question leaves the request watched"
+    );
+}

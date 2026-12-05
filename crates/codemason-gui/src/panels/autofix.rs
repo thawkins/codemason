@@ -39,7 +39,8 @@
 use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{AutofixMode, AutofixRow, AutofixWatcherView};
 use egui::{
-    Align, Color32, CursorIcon, FontId, Label, Layout, RichText, Role, Sense, Vec2, WidgetInfo,
+    Align, Color32, CursorIcon, FontId, Label, Layout, Rect, Response, RichText, Role, Sense, Vec2,
+    WidgetInfo,
 };
 
 use super::rows::label_panel;
@@ -698,18 +699,112 @@ fn card(ui: &mut egui::Ui, request: &AutofixRow, palette: &Palette) -> RowOutcom
         response = response.on_hover_text(format!("{name}\n{description}"));
     }
     // The menu's contents are drawn only while it is open, so a closed menu
-    // costs one hover-and-secondary-click check per card. The popup is a menu
-    // with `CloseOnClick`, so choosing the item closes it; nothing here has to.
-    let mut remove = false;
-    response.container_context_menu(|ui| {
-        if menu_item(ui, palette, None, REMOVE, None).clicked() {
-            remove = true;
-        }
-    });
+    // costs one hover-and-secondary-click check per card.
+    let remove = card_menu(ui, &response, rect, palette);
     RowOutcome {
         opened: response.clicked(),
         remove: remove.then(|| request.session_id.clone()),
     }
+}
+
+/// The card's one-entry menu, opened the same way by the pointer and by the
+/// keyboard.
+///
+/// A right-click opens it at the pointer. `Shift+F10` on the focused card opens
+/// it at the card and gives its item the focus, so the pane's only mutating
+/// action is reachable without a pointer: `Enter` chooses `Remove`, which asks
+/// before it acts, and `Esc` closes the menu. Both paths draw the same items, so
+/// they cannot drift apart.
+///
+/// # Arguments
+///
+/// * `ui` - the ui the card was drawn in, for its input and its context.
+/// * `response` - the card's response, which is what the menu belongs to.
+/// * `rect` - the card's rectangle, the anchor a key-opened menu uses.
+/// * `palette` - the colours.
+///
+/// # Returns
+///
+/// `true` when the menu's item was chosen this frame.
+fn card_menu(ui: &egui::Ui, response: &Response, rect: Rect, palette: &Palette) -> bool {
+    let ctx = ui.ctx();
+    // The keyboard path the session rows have (spec SESSIONMENU, SPEC.md 6.1c):
+    // the menu that a right-click opens is the menu `Shift+F10` opens. The press
+    // is read from the frame's events, so the modifier that opened the menu is
+    // the one the event carries rather than the keyboard's current state.
+    let held = response.id.with("autofix_menu_by_key");
+    let mut by_key = ctx.data(|d| d.get_temp::<bool>(held).unwrap_or(false));
+    if response.has_focus()
+        && ui.input(|i| {
+            i.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::F10,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.shift
+                )
+            })
+        })
+    {
+        by_key = true;
+    }
+    // A click anywhere, and `Esc`, dismiss a menu the keyboard opened, as they
+    // dismiss the session rows' menu. The popup closes by itself as well, but
+    // the pane keeps the state that opened it, so it says so here instead of
+    // reopening the menu on the next frame.
+    if by_key && ui.input(|i| i.key_pressed(egui::Key::Escape) || i.pointer.any_click()) {
+        by_key = false;
+    }
+    ctx.data_mut(|d| {
+        if by_key {
+            d.insert_temp(held, true);
+        } else {
+            d.remove::<bool>(held);
+        }
+    });
+    // A right-click opens the menu and a primary click closes it, as it did
+    // through `container_context_menu`; a key press says which way it goes.
+    let open = if by_key || response.container_secondary_clicked() {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if response.clicked() {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    // A menu the keyboard opened is anchored to the card, because there is no
+    // pointer to follow: anchored to the pointer instead, it would draw not at
+    // all with the pointer outside the window. The pointer's own menu opens
+    // where it was clicked.
+    let popup = if by_key {
+        egui::Popup::menu(response).anchor(egui::PopupAnchor::Position(rect.left_bottom()))
+    } else {
+        egui::Popup::menu(response).at_pointer_fixed()
+    };
+    let chosen = popup
+        .open_memory(open)
+        .frame(crate::material::menu::menu_frame(palette))
+        .show(|ui| {
+            let item = menu_item(ui, palette, None, REMOVE, None);
+            // The menu the keyboard opened gives its one item the focus, so
+            // `Enter` presses it, and the pane records the item so that the same
+            // `Enter` presses this item rather than also sending the prompt's
+            // draft.
+            if by_key {
+                item.request_focus();
+            }
+            crate::panels::keyboard_owner::register(ui.ctx(), item.id);
+            item.clicked()
+        })
+        .is_some_and(|done| done.inner);
+    if chosen {
+        // The item is chosen: the menu has done its work, and the next frame
+        // must not reopen it.
+        ctx.data_mut(|d| d.remove::<bool>(held));
+    }
+    chosen
 }
 
 /// Draw the Auto-fix panel into `ui`.
