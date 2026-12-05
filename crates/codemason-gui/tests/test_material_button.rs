@@ -105,3 +105,32 @@ fn test_material_small_button_reports_a_toggle_state() {
         None
     );
 }
+
+/// Finding E-01: a panel's own action is a small button that takes the focus,
+/// so `Tab` reaches it and `Enter` or `Space` presses it, where `small_button`
+/// is click-only.
+#[test]
+fn test_material_focusable_small_button_takes_the_keyboard_and_presses_on_enter() {
+    use codemason_gui::material::button::focusable_small_button;
+    let palette = support_material::palette();
+    let mut harness = support_material::builder().build_ui_state(
+        move |ui, clicks: &mut u32| {
+            if focusable_small_button(ui, &palette, "Check now", None).clicked() {
+                *clicks += 1;
+            }
+        },
+        0,
+    );
+    harness.get_by_label("Check now").focus();
+    harness.run();
+    assert!(
+        harness.get_by_label("Check now").is_focused(),
+        "the focusable variant is in the Tab ring"
+    );
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(*harness.state(), 1, "Enter presses the focused button");
+    harness.key_press(egui::Key::Space);
+    harness.run();
+    assert_eq!(*harness.state(), 2, "Space presses it too");
+}

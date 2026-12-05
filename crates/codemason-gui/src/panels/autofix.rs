@@ -44,7 +44,7 @@ use egui::{
 
 use super::rows::label_panel;
 use crate::material::badge::{BadgeTone, badge_at};
-use crate::material::button::small_button;
+use crate::material::button::focusable_small_button;
 use crate::material::card::{self, CardKind, paint_card};
 use crate::material::list::{Disclosure, dense_item};
 use crate::material::menu::menu_item;
@@ -228,7 +228,18 @@ fn header(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     // watcher reads `autofix_watch_list`, which skips a paused, archived,
     // merged or closed binding, so a pane holding only those would offer a
     // scan that polls nothing and then report it as done.
-    let asked = view.watched_count > 0 && small_button(ui, palette, CHECK_NOW, None).clicked();
+    //
+    // The pane's one action is reachable without a pointer: the button takes
+    // the focus, so `Tab` reaches it and `Enter` or `Space` presses it, and the
+    // pane records it so that the same `Enter` presses this button instead of
+    // also sending the prompt's draft.
+    let asked = if view.watched_count > 0 {
+        let check = focusable_small_button(ui, palette, CHECK_NOW, None);
+        crate::panels::keyboard_owner::register(ui.ctx(), check.id);
+        check.clicked()
+    } else {
+        false
+    };
     // The count strip only says something once there is a request to count:
     // with nothing watched the body's own empty state already says so, and
     // two lines stating the same fact on a near-blank pane is one too many.

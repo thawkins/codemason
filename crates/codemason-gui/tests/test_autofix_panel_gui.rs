@@ -834,3 +834,64 @@ fn test_autofix_panel_card_menu_stays_with_its_request_when_cards_reorder() {
         "the request that moved into the slot is untouched"
     );
 }
+
+/// Press `key` with `modifiers`, as egui-winit sends a press and release.
+fn press(rig: &mut Rig, key: egui::Key, modifiers: egui::Modifiers) {
+    for pressed in [true, false] {
+        rig.harness.event(egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers,
+        });
+    }
+    rig.harness.run();
+}
+
+#[test]
+fn test_autofix_panel_check_now_is_reachable_from_the_keyboard() {
+    // Finding E-01: the pane's only button was a click-only `small_button`, so
+    // nothing reached it without a pointer. It takes the focus now, and the pane
+    // records it, so the `Enter` that presses it presses nothing else: without
+    // that record the same press also sends the prompt's draft.
+    let mut rig = rig();
+    rig.harness.state_mut().app_mut().session.input = "a draft".to_string();
+    rig.harness.run();
+
+    rig.harness.get_by_label(CHECK_NOW).focus();
+    rig.harness.run();
+    assert!(
+        rig.harness.get_by_label(CHECK_NOW).is_focused(),
+        "Tab reaches the pane's one action"
+    );
+    // It is a Tab ring, not a one-off placement: Tab walks off the button and
+    // Shift+Tab walks back to it.
+    press(&mut rig, egui::Key::Tab, egui::Modifiers::NONE);
+    assert!(
+        !rig.harness.get_by_label(CHECK_NOW).is_focused(),
+        "Tab walks past the button"
+    );
+    press(&mut rig, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert!(
+        rig.harness.get_by_label(CHECK_NOW).is_focused(),
+        "Shift+Tab walks back to it"
+    );
+
+    press(&mut rig, egui::Key::Enter, egui::Modifiers::NONE);
+    let app = rig.harness.state().app();
+    assert!(
+        app.autofix_wake.is_some(),
+        "Enter starts the scan the button offers"
+    );
+    assert!(
+        app.status
+            .starts_with("autofix: checking the watched requests now"),
+        "the status names the scan, got {:?}",
+        app.status
+    );
+    assert_eq!(
+        app.session.input, "a draft",
+        "the Enter that pressed the button did not also send the prompt's draft"
+    );
+}
