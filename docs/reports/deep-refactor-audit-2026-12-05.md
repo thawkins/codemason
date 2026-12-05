@@ -173,7 +173,15 @@ Checked and safe:
   - resvg and which;
   - `libc` in types, which ignores the workspace entry.
 
-- **IN-10 (found in the #174 review):** test scratch goes to the system temp directory, which AGENTS.md ("Temporary Files": no `/tmp`; use `target/temp`) rules out. There are 1,247 calls in 319 test files (`grep -rlE 'TempDir::new\(\)|tempdir\(\)|std::env::temp_dir\(\)' crates/*/tests tests | wc -l` at `3be1258b`; per-crate counts come from the same pattern with `grep -rc`). The largest are agent (456), app-core (149), research (136), tools-core (105), tools-extended (72) and tools-vcs (68). 136 of the calls are `std::env::temp_dir()` joins, which are often fixed names and so can collide across concurrent nextest processes. The canonical owner is a per-crate helper over `TempDir::new_in(<manifest>/../../target/temp/<crate>)`. app-core's `support::Scratch` and the cleanup fixtures already work this way. Effort: L, as one mechanical commit per crate.
+- **IN-10 (found in the #174 review):** test scratch goes to the system temp directory, which AGENTS.md ("Temporary Files": no `/tmp`; use `target/temp`) rules out. Counts are at `3be1258b`, with `P='TempDir::new\(\)|tempdir\(\)|std::env::temp_dir\(\)'`:
+  - **1,247 calls:** `grep -rhoE "$P" crates/*/tests tests | wc -l`.
+  - **319 files:** `grep -rlE "$P" crates/*/tests tests | wc -l`.
+  - **Per crate:** `grep -rhoE "$P" crates/<crate>/tests | wc -l`. The largest are agent (456), app-core (149), research (136), tools-core (105), tools-extended (72) and tools-vcs (68).
+  - **Against a commit rather than the working tree,** the same counts come from `git grep -hoE "$P" <commit> -- ':(glob)crates/*/tests/**' ':(glob)tests/**'`. A plain `crates/*/tests` pathspec does not recurse in `git grep`.
+
+  136 of the calls are `std::env::temp_dir()` joins (`grep -rhoE 'std::env::temp_dir\(\)' crates/*/tests tests | wc -l`). These often use fixed names, so they can collide across concurrent nextest processes.
+
+  The canonical owner is one helper per crate in its `tests/all.rs` over `tempfile::Builder::new().prefix(..).tempdir_in(<target/temp>)`. app-core and gui already have it: `scratch_tempdir` at `crates/codemason-app-core/tests/all.rs:718` and `crates/codemason-gui/tests/all.rs:273`, rooted at `codemason_app_core::app::workspace_scratch_dir()`. Effort: L, as one mechanical commit per crate.
 
 ---
 
