@@ -778,21 +778,6 @@ fn slash_id() -> Id {
     Id::unique("codemason_dialog_slash")
 }
 
-/// Queue a slash command line, run as if typed: the shell runs the queue
-/// after drawing ([`take_slash_commands`]), in order, keeping the draft.
-///
-/// # Arguments
-///
-/// * `ctx` - the frame's context.
-/// * `line` - the command line, e.g. `/plugins remove <id>`.
-pub fn send_slash(ctx: &egui::Context, line: String) {
-    ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Vec<String>>(slash_id())
-            .push(line);
-    });
-    ctx.request_repaint();
-}
-
 /// Take the slash commands the dialogs queued this frame.
 ///
 /// # Arguments

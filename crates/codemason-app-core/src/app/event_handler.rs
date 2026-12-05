@@ -1106,17 +1106,13 @@ impl App {
         }
     }
 
-    /// Handle [`Event::ToolCallStart`] for the focused session.
-    fn on_tool_call_start(&mut self, session_id: &str, call_id: &str, tool: &str) {
-        let is_primary = self.is_current_session(session_id);
-        if is_primary {
-            self.session.stream_in_bytes += (call_id.len() + tool.len()) as u64;
-            telemetry_counters::increment_tool_invocations(1);
-        }
-        // Get the current step count from the event bus (single source of truth)
+    /// Tags tool call `call_id` of `session_id` with its `[step.substep]`
+    /// number and records it in `tool_step_map`.
+    ///
+    /// The step is the event bus's (the single source of truth); the substep
+    /// counts tool calls within that step and restarts at 1 when it changes.
+    fn next_tool_step(&mut self, session_id: &str, call_id: &str) -> (u32, u32) {
         let step = self.event_bus.current_step(session_id) as u32;
-        let short_sid = short_session_id(session_id);
-        // Check if step changed - if so, reset substep counter to 0
         let last_step = self
             .last_step_per_session
             .get(session_id)
@@ -1128,7 +1124,6 @@ impl App {
             self.last_step_per_session
                 .insert(session_id.to_string(), step);
         }
-        // Increment sub-step counter for this session
         let substep = self
             .substep_counter_per_session
             .entry(session_id.to_string())
@@ -1137,8 +1132,19 @@ impl App {
         let current_substep = *substep;
         self.tool_step_map.insert(
             call_id.to_string(),
-            (short_sid.clone(), step, current_substep),
+            (short_session_id(session_id), step, current_substep),
         );
+        (step, current_substep)
+    }
+
+    /// Handle [`Event::ToolCallStart`] for the focused session.
+    fn on_tool_call_start(&mut self, session_id: &str, call_id: &str, tool: &str) {
+        let is_primary = self.is_current_session(session_id);
+        if is_primary {
+            self.session.stream_in_bytes += (call_id.len() + tool.len()) as u64;
+            telemetry_counters::increment_tool_invocations(1);
+        }
+        let (step, current_substep) = self.next_tool_step(session_id, call_id);
         if is_primary {
             self.add_tool_call_part(tool, call_id);
 
@@ -1220,29 +1226,7 @@ impl App {
             // step count (which counts every ToolCallStart). Rebuild
             // the tag and log the missing line now.
             if !self.tool_step_map.contains_key(&entry.call_id) {
-                let step = self.event_bus.current_step(session_id) as u32;
-                let short_sid = short_session_id(session_id);
-                let last_step = self
-                    .last_step_per_session
-                    .get(session_id)
-                    .copied()
-                    .unwrap_or(0);
-                if step != last_step {
-                    self.substep_counter_per_session
-                        .insert(session_id.to_string(), 0);
-                    self.last_step_per_session
-                        .insert(session_id.to_string(), step);
-                }
-                let substep = self
-                    .substep_counter_per_session
-                    .entry(session_id.to_string())
-                    .or_insert(0);
-                *substep += 1;
-                let current_substep = *substep;
-                self.tool_step_map.insert(
-                    entry.call_id.clone(),
-                    (short_sid.clone(), step, current_substep),
-                );
+                let (step, current_substep) = self.next_tool_step(session_id, &entry.call_id);
                 let (agent_tag, agent_prefix, log_session_id) =
                     self.tracked_log_context(session_id, is_primary);
                 let message = format!(
@@ -1542,19 +1526,10 @@ impl App {
             // of this session's transcript is the assistant message carrying
             // the `AskUserQuestion` call, so the widget is drawn directly after
             // it rather than after everything the reply says once the answer
-            // returns. A background session asks against its own transcript,
-            // which is the list the frontend draws when that session is
-            // focused.
-            let anchor = match self
-                .background
-                .iter()
-                .find(|view| view.session_id.as_deref() == Some(session_id))
-            {
-                Some(view) => view.messages.last().map(|m| m.id.clone()),
-                // The focused session (or one this window has not seen yet):
-                // its own transcript is the list drawn when it is focused.
-                None => self.session.messages.last().map(|m| m.id.clone()),
-            };
+            // returns. A background session's event is handled while its view
+            // is swapped in (`handle_background_event`), so `self.session` is
+            // always the asking session's own transcript here.
+            let anchor = self.session.messages.last().map(|m| m.id.clone());
             self.session.questions.push(
                 PendingQuestion::new(QuestionRequest {
                     id: request_id.to_string(),
@@ -1658,17 +1633,9 @@ impl App {
         //
         // Anchor it where it was written - the last message of this session's
         // transcript is the assistant message carrying the plan - so the widget
-        // is drawn directly after it. A background session plans against its
-        // own transcript, which is the list the frontend draws when that
-        // session is focused.
-        let anchor = match self
-            .background
-            .iter()
-            .find(|view| view.session_id == self.session.session_id)
-        {
-            Some(view) => view.messages.last().map(|m| m.id.clone()),
-            None => self.session.messages.last().map(|m| m.id.clone()),
-        };
+        // is drawn directly after it. A background session's event is handled
+        // while its view is swapped in, so `self.session` is its transcript.
+        let anchor = self.session.messages.last().map(|m| m.id.clone());
         self.session.plan_approval_pending = Some(PlanApprovalState {
             plan_text: summary.to_string(),
             anchor,
@@ -3736,17 +3703,6 @@ impl App {
             );
             self.arm_status_expiry();
         }
-    }
-
-    /// Returns the session id for a team member by agent id, if known.
-    /// Used to attribute team-related log entries to the teammate's own
-    /// output-view overlay.
-    pub fn team_member_session_id_by_agent_id(&self, agent_id: &str) -> Option<String> {
-        self.session
-            .team_members
-            .iter()
-            .find(|m| m.agent_id == agent_id)
-            .and_then(|m| m.session_id.clone())
     }
 
     /// Returns `true` when the session belongs to a tracked sub-agent task or

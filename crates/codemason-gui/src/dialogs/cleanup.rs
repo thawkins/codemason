@@ -55,6 +55,17 @@ pub const NOTHING_TO_CLEAN: &str =
 /// is not a clean tree.
 pub const SCAN_INCOMPLETE: &str = "The scan could not read everything:";
 
+/// [`SCAN_INCOMPLETE`] followed by one `- <problem>` line per group the scan
+/// could not read.
+fn incomplete_text(problems: &[String]) -> String {
+    let mut text = String::from(SCAN_INCOMPLETE);
+    for problem in problems {
+        text.push_str("\n- ");
+        text.push_str(problem);
+    }
+    text
+}
+
 /// The headings the dialog lists, in order, each with its kind.
 const SECTIONS: [CleanupKind; 3] = [CleanupKind::Worktree, CleanupKind::Swarm, CleanupKind::Team];
 
@@ -174,12 +185,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<CleanupChoice> {
                 let text = if state.problems.is_empty() {
                     NOTHING_TO_CLEAN.to_string()
                 } else {
-                    let mut text = String::from(SCAN_INCOMPLETE);
-                    for problem in &state.problems {
-                        text.push_str("\n- ");
-                        text.push_str(problem);
-                    }
-                    text
+                    incomplete_text(&state.problems)
                 };
                 ui.label(
                     egui::RichText::new(text)
@@ -265,11 +271,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<CleanupChoice> {
             // The list is only part of the tree when a group could not be read:
             // say so, or an incomplete scan reads as a complete one.
             if !state.problems.is_empty() {
-                let mut text = String::from(SCAN_INCOMPLETE);
-                for problem in &state.problems {
-                    text.push_str("\n- ");
-                    text.push_str(problem);
-                }
+                let text = incomplete_text(&state.problems);
                 crate::material::dialog::dialog_error(ui, &palette, &text);
                 ui.add_space(space::XS);
             }

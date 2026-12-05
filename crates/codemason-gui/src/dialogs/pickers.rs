@@ -80,7 +80,7 @@ const WIDTH: f32 = 440.0;
 
 /// Tallest a picker's list grows before it scrolls, as a share of the
 /// window.
-const LIST_SHARE: f32 = 0.6;
+pub(crate) const LIST_SHARE: f32 = 0.6;
 
 /// Draw `rows` as a Material list labelled `label`, with `selected`
 /// highlighted and a trailing slot per row.
@@ -93,6 +93,8 @@ const LIST_SHARE: f32 = 0.6;
 /// * `rows` - the row texts, also each row's accessible name.
 /// * `hints` - a supporting line per row, or `None` for a one-line row.
 /// * `selected` - the highlighted row.
+/// * `share` - the tallest the list grows before it scrolls, as a share of
+///   the window.
 /// * `slot` - draws a row's trailing slot; its `(row, ui)` value is
 ///   returned per row.
 ///
@@ -106,10 +108,11 @@ pub(crate) fn entry_list_with(
     rows: &[String],
     hints: &[Option<String>],
     selected: usize,
+    share: f32,
     mut slot: impl FnMut(usize, &mut egui::Ui),
 ) -> Option<(usize, bool)> {
     let mut clicked = None;
-    let height = super::body_height(ui.ctx(), LIST_SHARE, DIALOG_CHROME);
+    let height = super::body_height(ui.ctx(), share, DIALOG_CHROME);
     let list = egui::ScrollArea::vertical()
         .max_height(height)
         .auto_shrink([false, true])
@@ -184,6 +187,7 @@ pub fn show_history(ctx: &egui::Context, app: &mut App) -> bool {
                 &rows,
                 &hints,
                 selected,
+                LIST_SHARE,
                 |_, _| (),
             );
             ui.add_space(space::LG);
@@ -267,6 +271,7 @@ pub fn show_theme(ctx: &egui::Context, app: &mut App) -> bool {
                 &rows,
                 &hints,
                 selected,
+                LIST_SHARE,
                 |i, ui| {
                     if i > 0 && theme_edit_button(ui, &palette, &rows[i]).clicked() {
                         edit = Some(i);
@@ -388,6 +393,7 @@ pub fn show_config_saves(ctx: &egui::Context, app: &mut App) -> bool {
                 &rows,
                 &hints,
                 selected,
+                LIST_SHARE,
                 |_, _| (),
             );
             ui.add_space(space::LG);

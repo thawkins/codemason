@@ -33,8 +33,7 @@ impl RenameDialog {
     /// when it is blank.
     #[must_use]
     pub fn session_name(&self) -> Option<String> {
-        let name = self.name.text().trim();
-        (!name.is_empty()).then(|| name.to_string())
+        self.name.trimmed_text()
     }
 
     /// Puts the caret where a click on the name field landed, in characters
@@ -68,12 +67,8 @@ pub fn open(app: &mut App, session_id: &str) -> Result<(), String> {
         .ok_or_else(|| "that session no longer exists".to_string())?
         .title;
     let mut name = InputField::with_text(current.clone());
-    // Select the title so typing replaces it. The blank-field guard predates
-    // `InputField::select_all` dropping the collapsed anchor it used to leave
-    // on empty text; it is now redundant (deep-refactor audit AC-08).
-    if !name.is_empty() {
-        name.select_all();
-    }
+    // Select the title so typing replaces it.
+    name.select_all();
     app.sidebar.rename = Some(RenameDialog {
         session_id: session_id.to_string(),
         current,
@@ -127,13 +122,6 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
         Key::Enter => confirm(app),
         _ => {
             dialog.name.handle_key(key);
-            // Redundant since `InputField::select_all` drops the collapsed
-            // anchor it used to leave on empty text, which made a cleared
-            // name lose its first typed character (deep-refactor audit
-            // AC-08).
-            if dialog.name.is_empty() {
-                dialog.name.clear_selection();
-            }
             dialog.error = None;
         }
     }
@@ -149,9 +137,7 @@ pub fn handle_paste(app: &mut App, text: &str) -> bool {
     let Some(dialog) = app.sidebar.rename.as_mut() else {
         return false;
     };
-    for c in text.chars().filter(|c| !c.is_control()) {
-        dialog.name.insert_char(c);
-    }
+    dialog.name.insert_pasted(text);
     dialog.error = None;
     true
 }

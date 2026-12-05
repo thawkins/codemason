@@ -98,7 +98,7 @@
 
 use codemason_app_core::app::QuestionOutcome;
 use codemason_types::strutil::format_mmss;
-use egui::{CornerRadius, Id, IdSet, RichText, WidgetInfo};
+use egui::{CornerRadius, Id, RichText, WidgetInfo};
 
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
@@ -398,9 +398,8 @@ struct ControlFocus {
     /// The egui frame the record was written in, so a new frame starts a new
     /// record and a question that stopped being drawn leaves no stop behind.
     frame: u64,
-    /// The egui ids of every control the draw registered.
-    controls: IdSet,
-    /// The request each control's question belongs to.
+    /// The request each registered control's question belongs to; its keys
+    /// are the egui ids of every control the draw registered.
     owner: std::collections::HashMap<Id, String>,
 }
 
@@ -432,7 +431,6 @@ impl ControlFocus {
     /// * `control` - the egui id of the option row, button or field.
     /// * `request_id` - the question that control belongs to.
     fn add(&mut self, control: Id, request_id: &str) {
-        self.controls.insert(control);
         self.owner.insert(control, request_id.to_string());
     }
 
@@ -448,10 +446,7 @@ impl ControlFocus {
     /// The question's request id, or `None` for a widget this module never
     /// drew.
     fn owner_of(&self, control: Id) -> Option<&str> {
-        self.controls
-            .contains(&control)
-            .then(|| self.owner.get(&control).map(String::as_str))
-            .flatten()
+        self.owner.get(&control).map(String::as_str)
     }
 }
 

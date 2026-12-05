@@ -269,6 +269,42 @@ pub async fn run_git_output_async(args: Vec<String>, cwd: std::path::PathBuf) ->
     .context("git task panicked")?
 }
 
+/// The branch HEAD is on in `dir`, by its full ref name with `refs/heads/`
+/// removed; `None` on a detached HEAD.
+///
+/// `rev-parse --abbrev-ref` and `symbolic-ref --short` both shorten to the
+/// shortest *unambiguous* name, so a tag or remote ref named like the branch
+/// turns `fix` into `heads/fix`, which is then pushed and looked up as a
+/// branch that does not exist. The Auto-fix panel and the `autofix_add` tool
+/// both read the branch here so the rule lives in one place.
+///
+/// # Errors
+///
+/// Returns an error when git cannot be run.
+pub fn current_branch(dir: &std::path::Path) -> Result<Option<String>> {
+    let output = run_git_output(&["symbolic-ref", "-q", "HEAD"], dir)?;
+    // `-q` exits 1 with no output on a detached HEAD.
+    if !output.success {
+        return Ok(None);
+    }
+    let full = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok(full
+        .strip_prefix("refs/heads/")
+        .filter(|branch| !branch.is_empty())
+        .map(str::to_string))
+}
+
+/// Async wrapper around [`current_branch`], run on the blocking pool.
+///
+/// # Errors
+///
+/// Returns an error when git cannot be run or the blocking task panics.
+pub async fn current_branch_async(dir: std::path::PathBuf) -> Result<Option<String>> {
+    tokio::task::spawn_blocking(move || current_branch(&dir))
+        .await
+        .context("git task panicked")?
+}
+
 /// Async wrapper around [`run_git`] for use inside async tool `execute` bodies.
 ///
 /// # Errors

@@ -200,6 +200,22 @@ impl InputField {
         self.cursor += added;
     }
 
+    /// Insert pasted `text` at the cursor, replacing any active selection and
+    /// dropping control characters (a pasted newline or tab has no place in a
+    /// one-line field).
+    pub fn insert_pasted(&mut self, text: &str) {
+        let kept: String = text.chars().filter(|c| !c.is_control()).collect();
+        self.insert_str(&kept);
+    }
+
+    /// The text with surrounding whitespace removed, or `None` when that
+    /// leaves nothing.
+    #[must_use]
+    pub fn trimmed_text(&self) -> Option<String> {
+        let text = self.text.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    }
+
     /// Delete the character before the cursor.
     pub fn backspace(&mut self) {
         if let Some((s, e)) = self.selection_range() {

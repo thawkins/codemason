@@ -82,16 +82,14 @@ impl NewSessionDialog {
     /// branch field is blank.
     #[must_use]
     pub fn branch_name(&self) -> Option<String> {
-        let branch = self.branch.as_ref()?.text().trim();
-        (!branch.is_empty()).then(|| branch.to_string())
+        self.branch.as_ref()?.trimmed_text()
     }
 
     /// The name to give the session: the field's text, trimmed, or `None`
     /// when it is blank.
     #[must_use]
     pub fn session_name(&self) -> Option<String> {
-        let name = self.name.text().trim();
-        (!name.is_empty()).then(|| name.to_string())
+        self.name.trimmed_text()
     }
 
     /// The field with the keyboard, for editing; `None` while the branch
@@ -251,9 +249,7 @@ pub fn handle_paste(app: &mut App, text: &str) -> bool {
         return false;
     };
     if let Some(field) = dialog.focused_field_mut() {
-        for c in text.chars().filter(|c| !c.is_control()) {
-            field.insert_char(c);
-        }
+        field.insert_pasted(text);
     }
     dialog.error = None;
     true

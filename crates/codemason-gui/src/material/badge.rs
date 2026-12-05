@@ -149,7 +149,7 @@ pub fn badge_at(
 ) -> egui::Rect {
     let size = badge_size(ui, label);
     let rect = egui::Rect::from_min_size(egui::pos2(right - size.x, centre_y - size.y / 2.0), size);
-    paint_badge_in(ui, palette, tone, label, rect);
+    paint_badge(ui, palette, tone, label, rect);
     rect
 }
 
@@ -159,7 +159,7 @@ pub fn badge_at(
 /// list item whose description states the same fact - and a second node saying
 /// it again would be read twice. The rectangle is [`badge_size`]'s, placed by
 /// the caller. [`badge_at`] anchors the same drawing by its right edge; both
-/// end at [`paint_badge_in`], so a badge looks the same however it was placed.
+/// draw here, so a badge looks the same however it was placed.
 ///
 /// # Arguments
 ///
@@ -169,25 +169,6 @@ pub fn badge_at(
 /// * `label` - the badge's text.
 /// * `rect` - where the badge goes.
 pub fn paint_badge(
-    ui: &egui::Ui,
-    palette: &Palette,
-    tone: BadgeTone,
-    label: &str,
-    rect: egui::Rect,
-) {
-    paint_badge_in(ui, palette, tone, label, rect);
-}
-
-/// Draw the badge's pill and label into `rect`.
-///
-/// # Arguments
-///
-/// * `ui` - the ui to paint in.
-/// * `palette` - the colours.
-/// * `tone` - the badge's colour family.
-/// * `label` - the badge's text.
-/// * `rect` - where the badge goes.
-fn paint_badge_in(
     ui: &egui::Ui,
     palette: &Palette,
     tone: BadgeTone,

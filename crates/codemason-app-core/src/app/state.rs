@@ -3305,25 +3305,6 @@ impl PluginStoreBrowser {
         self.category_scroll = next.min(max);
     }
 
-    /// Scroll the result viewport by moving the result cursor `delta` rows (spec
-    /// `catnav` FR-013, mirroring the result list's wheel behaviour).
-    ///
-    /// The result list is cursor-driven: the renderer draws the block cursor and
-    /// lets the list keep that row visible, so moving the cursor by a small step is
-    /// exactly how the wheel scrolls the result column. The cursor is clamped to the
-    /// filtered set, and the active category is left untouched.
-    pub fn scroll_results_by(&mut self, delta: i16) {
-        let rows = self.filtered.len();
-        if rows == 0 {
-            return;
-        }
-        self.cursor = if delta.is_negative() {
-            self.cursor.saturating_sub(delta.unsigned_abs() as usize)
-        } else {
-            self.cursor.saturating_add(delta as usize).min(rows - 1)
-        };
-    }
-
     /// Clear the category filter to `ALL` and re-derive the results (spec `catnav`
     /// FR-015).
     pub fn category_clear(&mut self) {
