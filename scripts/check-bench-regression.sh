@@ -25,8 +25,16 @@ fi
 CRITERION_DIR="target/criterion"
 BASELINE_NAME="main"
 
-if [[ ! -d "${CRITERION_DIR}" ]]; then
-    echo "check-bench-regression: no criterion results directory found at ${CRITERION_DIR}" >&2
+# Criterion keeps a saved baseline at `<criterion>/<benchmark>/<baseline>` (or
+# `<criterion>/<group>/<benchmark>/<baseline>` for a grouped bench), so a
+# criterion directory left behind by some other bench says nothing about this
+# one. Testing the directory alone reported "bench run failed" (exit 1, a hard
+# failure in `pre-flight.sh`) on a tree whose only results were stale
+# directories from an unrelated bench and where no `main` baseline had ever been
+# saved - the state the exit-2 contract exists to describe.
+baseline_dir="$(find "${CRITERION_DIR}" -mindepth 2 -maxdepth 3 -type d -name "${BASELINE_NAME}" -print -quit 2>/dev/null || true)"
+if [[ -z "${baseline_dir}" ]]; then
+    echo "check-bench-regression: no '${BASELINE_NAME}' baseline found under ${CRITERION_DIR}" >&2
     echo "run: cargo bench -p codemason-bench --bench agent_loop -- --save-baseline ${BASELINE_NAME}" >&2
     exit 2
 fi
