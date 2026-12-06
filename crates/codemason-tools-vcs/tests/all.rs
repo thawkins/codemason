@@ -41,6 +41,9 @@ pub fn global_env_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+#[path = "test_http_client_origin.rs"]
+mod test_http_client_origin;
+
 #[path = "test_api_error_handling.rs"]
 mod test_api_error_handling;
 

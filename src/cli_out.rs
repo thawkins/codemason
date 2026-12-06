@@ -7,7 +7,7 @@
 //! `tracing` and return instead of panicking.
 //!
 //! This module re-exports that one implementation so the binary's call sites
-//! (`crate::cli_out::…`, `use crate::cli_out::cliprintln;`) keep working, and so
+//! (`crate::cli_out::...`, `use crate::cli_out::cliprintln;`) keep working, and so
 //! a library crate's own CLI entry point can share the exact same code.
 //!
 //! These helpers exist only for the CLI presentation surface

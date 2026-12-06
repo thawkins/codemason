@@ -250,8 +250,8 @@ fn quoted_len(s: &str) -> Option<usize> {
 /// Git wraps a path holding a space (short format), a control character, a
 /// quote, a backslash or, under the default `core.quotePath`, a non-ASCII byte
 /// in double quotes with C-style escapes: `\t`, `\n`, `\"`, `\\` and the like,
-/// and `\ooo` octal for raw bytes (`caf\303\251` is `café` in UTF-8). Anything
-/// not wrapped in quotes is returned unchanged.
+/// and `\ooo` octal for raw bytes (`caf\303\251` is `caf` plus U+00E9 in UTF-8).
+/// Anything not wrapped in quotes is returned unchanged.
 fn unquote_path(raw: &str) -> String {
     let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
         return raw.to_string();

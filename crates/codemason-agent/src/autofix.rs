@@ -265,18 +265,18 @@ impl TriggerKind {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Ci => "ci",
-            Self::Conflict => "conflict",
-            Self::Review => "review",
+            Self::Ci => codemason_types::autofix_text::CI_KEY,
+            Self::Conflict => codemason_types::autofix_text::CONFLICT_KEY,
+            Self::Review => codemason_types::autofix_text::REVIEW_KEY,
         }
     }
 
     /// Status-line wording, e.g. `CI failed`.
     const fn label(self) -> &'static str {
         match self {
-            Self::Ci => "CI failed",
-            Self::Conflict => "merge conflict",
-            Self::Review => "new review comments or discussion notes",
+            Self::Ci => codemason_types::autofix_text::CI_LABEL,
+            Self::Conflict => codemason_types::autofix_text::CONFLICT_LABEL,
+            Self::Review => codemason_types::autofix_text::REVIEW_LABEL,
         }
     }
 
@@ -498,7 +498,11 @@ async fn job_log(
             Ok((!tail.trim().is_empty()).then(|| codemason_types::sanitize::redact_secrets(&tail)))
         }
         Err(e) => {
-            tracing::debug!(error = %e, ?log, "autofix: job log unavailable");
+            tracing::debug!(
+                error = %codemason_types::sanitize::redact_secrets(&e.to_string()),
+                ?log,
+                "autofix: job log unavailable"
+            );
             match FetchError::from_api(&e) {
                 limited @ FetchError::RateLimited { .. } => Err(limited),
                 _ => Ok(None),
@@ -529,6 +533,61 @@ pub fn request_label(kind: Option<RemoteKind>, number: u64) -> String {
         (noun.short, noun.sigil)
     });
     format!("{short} {sigil}{number}")
+}
+
+/// The wake-up attempt count of `session_id` at `sha` for one kind.
+///
+/// The one read the panel, the `autofix_status` tool and `/autofix status` all
+/// make, so the "unreadable is never zero" rule is stated once.
+///
+/// # Arguments
+///
+/// * `storage` - the database to read.
+/// * `session_id` - the bound session.
+/// * `sha` - the head commit the counts belong to.
+/// * `kind` - the trigger kind's stored spelling (see [`TriggerKind::as_str`]).
+///
+/// # Returns
+///
+/// The count, or `None` when it could not be read: "nothing tried yet" is a
+/// claim the caller cannot check, so an unreadable count is never reported as
+/// `0`.
+#[must_use]
+pub fn attempt_count(storage: &Storage, session_id: &str, sha: &str, kind: &str) -> Option<u32> {
+    match storage.autofix_attempts(session_id, sha, kind) {
+        Ok(n) => Some(n),
+        Err(e) => {
+            tracing::warn!(error = %e, kind, "autofix: attempts unreadable");
+            None
+        }
+    }
+}
+
+/// Every trigger kind's attempt count at `sha`, in [`TriggerKind::all`] order.
+///
+/// # Arguments
+///
+/// * `storage` - the database to read.
+/// * `session_id` - the bound session.
+/// * `sha` - the head commit the counts belong to.
+///
+/// # Returns
+///
+/// One `(stored spelling, count)` pair per kind; a count that could not be read
+/// is `None` (see [`attempt_count`]).
+#[must_use]
+pub fn attempt_counts(
+    storage: &Storage,
+    session_id: &str,
+    sha: &str,
+) -> Vec<(&'static str, Option<u32>)> {
+    TriggerKind::all()
+        .into_iter()
+        .map(|kind| {
+            let key = kind.as_str();
+            (key, attempt_count(storage, session_id, sha, key))
+        })
+        .collect()
 }
 
 /// The key a binding's poll health is held under.
@@ -676,7 +735,7 @@ async fn github_thread_comments(
                     return Err(classified);
                 }
                 tracing::debug!(
-                    error = %e,
+                    error = %codemason_types::sanitize::redact_secrets(&e.to_string()),
                     "autofix: GitHub review-thread comments unreadable past the first page"
                 );
                 return Ok(None);
@@ -770,7 +829,7 @@ async fn github_review_threads(
                     return Err(classified);
                 }
                 tracing::debug!(
-                    error = %e,
+                    error = %codemason_types::sanitize::redact_secrets(&e.to_string()),
                     "autofix: GitHub review-thread state unavailable; resolved threads are not detected"
                 );
                 return Ok(ReviewThreads::default());
@@ -874,7 +933,10 @@ fn identity(result: anyhow::Result<Value>, field: &str) -> Result<Option<String>
                 Err(FetchError::from_api(&e))
             }
             FetchError::Other(text) => {
-                tracing::debug!(error = %text, "autofix: token user unknown; reviews skipped");
+                tracing::debug!(
+                    error = %codemason_types::sanitize::redact_secrets(&text),
+                    "autofix: token user unknown; reviews skipped"
+                );
                 Ok(None)
             }
         },
@@ -1490,14 +1552,17 @@ fn snapshot(
 ///
 /// # Errors
 ///
-/// Returns the forge's (redacted) reason when the merge itself fails.
+/// Returns the forge's failure as a [`FetchError`], like every other call on
+/// this path, so a rate-limited merge feeds the same per-binding backoff a
+/// failed poll does. Its text is **not** redacted here: the caller redacts it
+/// before it reaches a log, a notice or a prompt.
 pub async fn merge_request(
     source: &RequestSource,
     remote: &ProjectRemote,
     number: u64,
     snap: &Snapshot,
     still_armed: &(dyn Fn() -> bool + Send + Sync),
-) -> Result<MergeOutcome, String> {
+) -> Result<MergeOutcome, FetchError> {
     let redact = |e: &anyhow::Error| {
         let text = codemason_types::sanitize::redact_secrets(&format!("{e:#}"));
         text.chars().take(300).collect::<String>()
@@ -1526,8 +1591,12 @@ pub async fn merge_request(
                     }
                 }
                 // The API's default then applies; the merge says if it is not
-                // allowed.
-                Err(e) => tracing::debug!(error = %e, "autofix: merge settings unreadable"),
+                // allowed. The error can embed the forge's response body, so the
+                // log gets the redacted text.
+                Err(e) => tracing::debug!(
+                    error = %codemason_types::sanitize::redact_secrets(&format!("{e:#}")),
+                    "autofix: merge settings unreadable"
+                ),
             }
             if !still_armed() {
                 return Ok(MergeOutcome::Cancelled);
@@ -1535,7 +1604,7 @@ pub async fn merge_request(
             let answer = client
                 .put(&format!("/repos/{repo}/pulls/{number}/merge"), &body)
                 .await
-                .map_err(|e| redact(&e))?;
+                .map_err(|e| FetchError::from_api(&e))?;
             // A 200 is not a merge. GitHub answers `{"merged": false,
             // "message": "Merge conflict"}` with that status, so the body is
             // the verdict and a non-true `merged` must never reach the branch
@@ -1578,7 +1647,7 @@ pub async fn merge_request(
                     }),
                 )
                 .await
-                .map_err(|e| redact(&e))?;
+                .map_err(|e| FetchError::from_api(&e))?;
             // As on GitHub: a 200 carrying the merge request still `opened`
             // is not a merge, and GitLab does that when the source branch
             // cannot be removed or a check raced the call.
@@ -1784,6 +1853,21 @@ impl WatcherHeartbeat {
         now.signed_duration_since(last.with_timezone(&chrono::Utc))
             .num_seconds()
             <= grace
+    }
+
+    /// The watcher's state word at `now`, as `autofix_status` and the panel
+    /// report it.
+    ///
+    /// # Returns
+    ///
+    /// `running` when [`Self::is_live`], else `stopped`.
+    #[must_use]
+    pub fn state_word(&self, now: chrono::DateTime<chrono::Utc>) -> &'static str {
+        if self.is_live(now) {
+            "running"
+        } else {
+            "stopped"
+        }
     }
 }
 
@@ -2125,7 +2209,10 @@ impl AutofixWatcher {
             return Vec::new();
         }
         let Some(source) = (self.sources)(&remote) else {
-            tracing::debug!(session_id = %binding.session_id, "autofix: no credentials");
+            // A binding with no credentials silently stops watching, so this is a
+            // misconfiguration worth a `warn` - the same level as its sibling
+            // "poll failed" problem, which also only lands in the report.
+            tracing::warn!(session_id = %binding.session_id, "autofix: no credentials");
             problems.push(format!(
                 "{request} ({}): no {} credentials for {}",
                 binding.repo, kind, binding.host
@@ -2140,7 +2227,12 @@ impl AutofixWatcher {
                 if matches!(e, FetchError::RateLimited { .. }) {
                     scope.rate_limited.insert(host);
                 }
-                tracing::warn!(error = %e, session_id = %binding.session_id, "autofix: poll failed");
+                // `FetchError::Other` embeds the forge's response body, so the log
+                // gets the redacted text the report is built from, not the raw
+                // error.
+                let text = codemason_types::sanitize::redact_secrets(&e.to_string());
+                let short: String = text.chars().take(200).collect();
+                tracing::warn!(error = %short, session_id = %binding.session_id, "autofix: poll failed");
                 // A forge that refused the call or answered with a failure is
                 // not helped by being asked again next period. The wait is the
                 // forge's own when it named one, else a doubling backoff.
@@ -2149,8 +2241,6 @@ impl AutofixWatcher {
                     _ => None,
                 };
                 let wait = self.record_backoff(binding, hint);
-                let text = codemason_types::sanitize::redact_secrets(&e.to_string());
-                let short: String = text.chars().take(200).collect();
                 problems.push(format!(
                     "{request} ({}): {short} (next poll in {}s)",
                     binding.repo,
@@ -2365,12 +2455,34 @@ impl AutofixWatcher {
             Ok(MergeOutcome::Merged(Some(note))) => {
                 ("merged", format!("{request} merged by auto-merge; {note}"))
             }
-            Ok(MergeOutcome::Failed(reason)) | Err(reason) => {
+            Ok(MergeOutcome::Failed(reason)) => {
                 // The claim is gone, so the next poll tries the forge again;
                 // the *notice* is recorded once per commit, through the same
                 // dedup the ready notice uses, so a request that keeps failing
                 // says so once instead of on every interval.
                 let summary = format!("{request} auto-merge failed: {reason}");
+                return self.failure_notice(binding, &snap.head_sha, &summary);
+            }
+            Err(e) => {
+                // A **rate-limited** merge backs the binding off exactly as a
+                // failed poll does: the forge said its budget is gone, so asking
+                // again next period only spends more of it. Any other refusal (a
+                // 405 "merging is not allowed", a conflict) leaves the poll
+                // period alone - the poll itself just succeeded, and the next one
+                // still has to see this request's new CI failures and comments.
+                let note = match &e {
+                    FetchError::RateLimited { retry_after, .. } => {
+                        let wait = self.record_backoff(binding, *retry_after);
+                        format!(" (next poll in {}s)", wait.as_secs().max(1))
+                    }
+                    _ => String::new(),
+                };
+                // `FetchError` embeds the forge's response body, so the log, the
+                // notice and the prompt all get the redacted text.
+                let text = codemason_types::sanitize::redact_secrets(&e.to_string());
+                let short: String = text.chars().take(200).collect();
+                tracing::warn!(error = %short, session_id, "autofix: auto-merge failed");
+                let summary = format!("{request} auto-merge failed: {short}{note}");
                 return self.failure_notice(binding, &snap.head_sha, &summary);
             }
         };
@@ -2624,9 +2736,14 @@ impl AutofixWatcher {
                 }
                 Some(_) | None => None,
             };
+            // A reviewer's comment is attacker-controlled free text (anyone who
+            // can open a request against the bound repository writes it), so it is
+            // redacted like a CI log tail before it leaves this function: the text
+            // is both sent to the model and stored as the session's message.
+            let text = codemason_types::sanitize::redact_secrets(&item.text);
             details.push(match log {
-                Some(log) => format!("{}, log tail:\n```\n{log}\n```", item.text),
-                None => item.text.clone(),
+                Some(log) => format!("{}, log tail:\n```\n{log}\n```", text),
+                None => text,
             });
         }
         // Dedup is decided again inside this write, in one immediate
@@ -2728,16 +2845,19 @@ fn quoted_branch(branch: &str) -> String {
 /// 4. the quoted items, capped by [`quote_details`];
 /// 5. what to do, and the reminder not to wait for CI.
 fn prompt(request: &str, snap: &Snapshot, kind: TriggerKind, details: &[String]) -> String {
-    let short_sha: String = snap.head_sha.chars().take(10).collect();
+    let short_sha = codemason_types::strutil::short_prefix(&snap.head_sha, 10);
     let (what, ask) = match kind {
-        TriggerKind::Ci => ("CI failed", "Find the cause, fix it, then commit and push."),
+        TriggerKind::Ci => (
+            codemason_types::autofix_text::CI_LABEL,
+            "Find the cause, fix it, then commit and push.",
+        ),
         TriggerKind::Conflict => (
-            "the branch has merge conflicts",
+            codemason_types::autofix_text::CONFLICT_HEADLINE,
             "Merge or rebase onto the target branch, resolve the conflicts, run the \
              tests, then commit and push.",
         ),
         TriggerKind::Review => (
-            "there are new review comments or discussion notes",
+            codemason_types::autofix_text::REVIEW_HEADLINE,
             "Address each comment with a code change where one is needed, then commit \
              and push. Reply to a comment only if asked.",
         ),
@@ -2746,7 +2866,7 @@ fn prompt(request: &str, snap: &Snapshot, kind: TriggerKind, details: &[String])
     // neither may reach the prompt as more than one line: a title with a blank
     // line in it would otherwise write text on a line of its own, and a branch
     // with a backtick would close its code span.
-    let title = inline(&snap.title);
+    let title = inline(&codemason_types::sanitize::redact_secrets(&snap.title));
     let branch = quoted_branch(&snap.source_branch);
     // The guard rail leads. It used to be the last sentence before the ask, so
     // it followed the title: a request's author could put an instruction of
@@ -2780,28 +2900,12 @@ fn prompt(request: &str, snap: &Snapshot, kind: TriggerKind, details: &[String])
     out
 }
 
-/// `value` cut to at most `max` bytes, on a character boundary.
-///
-/// Cutting by byte count alone would split a multi-byte character and panic on
-/// the slice, so the cut walks back to the nearest boundary; `max` bytes of UTF-8
-/// always contain at least one character.
-fn floor_char_boundary(value: &str, max: usize) -> usize {
-    if value.len() <= max {
-        return value.len();
-    }
-    let mut end = max;
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    end
-}
-
 /// One item, cut to [`MAX_ITEM_BYTES`] with [`CUT_MARKER`].
 fn cut_item(item: &str) -> String {
     if item.len() <= MAX_ITEM_BYTES {
         return item.to_string();
     }
-    let end = floor_char_boundary(item, MAX_ITEM_BYTES);
+    let end = codemason_types::strutil::floor_char_boundary(item, MAX_ITEM_BYTES);
     let mut out = String::with_capacity(end + CUT_MARKER.len());
     out.push_str(&item[..end]);
     out.push_str(CUT_MARKER);

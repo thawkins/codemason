@@ -113,6 +113,34 @@ fn no_wakeups(_: &AutofixBinding) -> Vec<AutofixWakeup> {
 }
 
 #[test]
+fn test_autofix_panel_row_is_paused_agrees_with_the_binding_it_was_built_from() {
+    // A row carries no binding, so its `is_paused` re-states the storage
+    // predicate over the fields it does carry. The two field sets can only drift
+    // silently, so the parity is pinned here: every combination a merged or
+    // closed request, an archived session and a pause can make.
+    let states = ["open", "merged", "closed"];
+    for state in states {
+        for archived in [false, true] {
+            for paused in [false, true] {
+                let mut subject = binding(1, RemoteKind::GitHub);
+                subject.request.state = state.to_string();
+                subject.archived = archived;
+                subject.state.paused = paused;
+                let expected = subject.is_paused();
+                let view = autofix_view(vec![subject.clone()], None, now(), |_, _| 0, no_wakeups);
+                let row = view.rows.first().expect("an engaged request is listed");
+                assert_eq!(
+                    row.is_paused(),
+                    expected,
+                    "state {state}, archived {archived}, paused {paused}: the row and the binding \
+                     disagree about whether the user is being waited on"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn test_autofix_panel_lists_only_engaged_requests() {
     // An `off` binding is not watched at all, so it is left out; a paused one
     // is still a request Auto-fix is engaged with and stays listed.
@@ -956,15 +984,13 @@ async fn test_autofix_panel_scroll_stops_at_the_pane_measured_bottom() {
 
 #[test]
 fn test_autofix_watcher_view_defaults_to_never_started() {
+    // `App` stores the view, so the type must be nameable from the app crate
+    // path the GUI uses; the default view and the app's own field are pinned
+    // here once rather than in a second, re-export-only test.
     let view = AutofixWatcherView::default();
     assert_eq!(view.state(), "never_started");
     assert_eq!(view.summary(), "Watcher never started");
-}
 
-#[test]
-fn test_autofix_panel_helpers_are_reachable_from_the_app_module() {
-    // `App` stores the view, so the type must be nameable from the app crate
-    // path the GUI uses.
     let mut app: App = support::make_app();
     app.autofix_panel = autofix_view(Vec::new(), None, now(), |_, _| 0, no_wakeups);
     assert_eq!(
@@ -998,11 +1024,9 @@ fn app_watching(session: &str, directory: &str, number: u64) -> App {
 /// A scratch checkout named `name`, so the session is a project root of its
 /// own rather than a directory of this repository's work tree.
 fn checkout(name: &str) -> String {
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/temp/codemason-app-core-autofix-panel")
-        .join(name);
-    std::fs::create_dir_all(dir.join(".git")).expect("create scratch checkout");
-    dir.display().to_string()
+    support::scratch_checkout("codemason-app-core-autofix-panel", name)
+        .display()
+        .to_string()
 }
 
 #[tokio::test]

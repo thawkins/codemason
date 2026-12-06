@@ -96,9 +96,11 @@ pub struct SidebarState {
     pub pinned: HashSet<String>,
     /// Cached ids of sessions marked unread in storage (SESSIONMENU FR-08).
     pub unread: HashSet<String>,
-    /// Cached bound sessions, each with whether Auto-fix is paused waiting
-    /// on the user (SESSIONMENU FR-22).
-    pub bound: HashMap<String, bool>,
+    /// Cached bound sessions, each with whether Auto-fix is **paused** waiting
+    /// on the user (SESSIONMENU FR-22). The key is the bound session and the
+    /// value is "paused", so read it through [`SidebarState::is_bound`] and
+    /// [`SidebarState::is_autofix_paused`] rather than at the call site.
+    pub bound_paused: HashMap<String, bool>,
     /// Cached number of pull/merge requests each session has had (created
     /// or bound); sessions with none are absent.
     pub request_totals: HashMap<String, usize>,
@@ -282,7 +284,7 @@ impl Default for SidebarState {
             groups: Vec::new(),
             pinned: HashSet::new(),
             unread: HashSet::new(),
-            bound: HashMap::new(),
+            bound_paused: HashMap::new(),
             request_totals: HashMap::new(),
             backends: HashMap::new(),
             default_backend: ExecutionBackendKind::Local,
@@ -328,6 +330,36 @@ struct Persisted {
 }
 
 impl SidebarState {
+    /// Whether session `id` is bound to a pull or merge request.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the session id.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the session currently watches a request, whatever Auto-fix
+    /// is doing with it.
+    #[must_use]
+    pub fn is_bound(&self, id: &str) -> bool {
+        self.bound_paused.contains_key(id)
+    }
+
+    /// Whether session `id`'s Auto-fix is paused waiting on the user.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the session id.
+    ///
+    /// # Returns
+    ///
+    /// `true` for a bound session whose [`Self::bound_paused`] value is `true`;
+    /// `false` for an unbound session and one whose Auto-fix is still running.
+    #[must_use]
+    pub fn is_autofix_paused(&self, id: &str) -> bool {
+        self.bound_paused.get(id) == Some(&true)
+    }
+
     /// Loads the persisted layout, falling back to defaults.
     ///
     /// # Arguments
@@ -549,7 +581,7 @@ fn refresh_storage_if_dirty(app: &mut App) {
         return;
     }
     match app.storage.bound_sessions() {
-        Ok(bound) => app.sidebar.bound = bound,
+        Ok(bound) => app.sidebar.bound_paused = bound,
         Err(e) => tracing::warn!(error = %e, "session sidebar: bound sessions not read"),
     }
     // A read that fails leaves the row no business claiming the request is

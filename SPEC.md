@@ -1392,6 +1392,7 @@ delay**, and **origin-scoped credential attachment**.
 | `read_body_capped` / `MAX_FETCH_BODY_BYTES` / `MAX_CRAWL_PAGE_BYTES` | `codemason-tools-extended::masterfetch` | responses are streamed under a byte budget; `crawl_urls` is SSRF-validated at the tool boundary |
 | Credential env seeding | binary startup | every credential env var is registered with the secret registry before any log can be written |
 | `redact_secrets` on tool output | `codemason-tools-core::bash`, `codemason-tools-vcs::github_actions` | bash partial/completed output and CI log excerpts are redacted before they reach the model or the session store |
+| `redact_secrets` on Auto-fix wake-up text | `codemason-agent::autofix` | the quoted reviewer comment, the CI log tail and the request's own title are redacted before they reach the model, the session notice or the log, inside the 2 KiB per-item cut |
 | `is_allowed_request_header` | `codemason-tools-extended::http_request` | only `accept`, `accept-language`, `content-type` and `user-agent` may be set; routing, hop-by-hop and credential headers are refused |
 | `mask` | `codemason-gui::dialogs::provider` | the provider-setup dialog masks the API key and the GitLab PAT |
 | `check_path_within_workspace` | `codemason-tools-extended::ToolContext` | `pdf_write` confines its output path |
@@ -1402,7 +1403,7 @@ delay**, and **origin-scoped credential attachment**.
 | `MAX_MESSAGE_BYTES` / `validate_hook_command` / `HOOK_TIMEOUT` | `codemason-agent::team` | mailbox messages are size-capped, team hook commands are validated, hooks time out at 30 s with a process-group kill, and feedback is capped |
 | `positive_duration_secs` / checked arithmetic | `codemason-types::cron` | `CronSchedule` returns `None` instead of panicking on an invariant violation and uses `checked_mul` / `saturating_mul` |
 | `split_bash_command` substitution depth | `codemason-agent::session::permissions` | a `;`/`&&` inside `$( ... )` does not split the command into a separately-judged sub-command |
-| `same_origin_as` | `codemason-tools-vcs::github` | the Bearer token is attached only when the resolved URL matches the configured API origin |
+| `same_origin` / `same_origin_as` | `codemason-tools-vcs::http_client`, `::github`, `::gitlab` | the Bearer token and the GitLab `PRIVATE-TOKEN` are attached only when the resolved URL matches the configured origin (`GitHubClient::get`, `GitLabClient::get_paged`), and the shared client follows a redirect only when it stays on the origin the chain started from (at most five hops), so a custom credential header cannot be replayed cross-host |
 
 ### 4.6d Defence in Depth
 

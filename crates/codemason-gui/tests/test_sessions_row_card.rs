@@ -924,14 +924,14 @@ fn test_sessions_row_badge_puts_a_paused_binding_before_a_failing_one() {
 
     let app = rig.harness.state().app();
     let palette = codemason_gui::palette::palette_for(app, &rig.harness.ctx);
-    let badge = codemason_gui::panels::sessions::pr_badge(app, &id);
+    let badge = codemason_gui::panels::sessions::request_badge(app, &id);
     assert_eq!(
         badge.state,
-        codemason_gui::panels::sessions::PrState::Paused,
+        codemason_gui::panels::sessions::RequestState::Paused,
         "paused outranks a request that cannot land"
     );
     assert_eq!(
-        codemason_gui::panels::sessions::pr_colour(badge.state, &palette),
+        codemason_gui::panels::sessions::request_colour(badge.state, &palette),
         palette.warning,
         "amber: the work is waiting on the user"
     );

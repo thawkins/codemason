@@ -14,7 +14,7 @@ use codemason_storage::{AutofixBinding, Storage};
 use serde_json::{Value, json};
 
 use super::{Tool, ToolContext, ToolOutput};
-use crate::autofix::{AutofixMode, TriggerKind, WatcherHeartbeat, request_label};
+use crate::autofix::{AutofixMode, WatcherHeartbeat, request_label};
 use crate::project::RemoteKind;
 
 /// Read-only tool listing watched Auto-fix requests and the watcher state.
@@ -24,20 +24,11 @@ pub struct AutofixStatusTool;
 fn request_json(storage: &Storage, binding: &AutofixBinding) -> Value {
     let request = &binding.request;
     let attempts: serde_json::Map<String, Value> = match &binding.state.head_sha {
-        Some(sha) => TriggerKind::all()
-            .iter()
-            .map(|kind| {
-                // An unreadable count is `null`, never 0: "nothing tried
-                // yet" is a claim the tool could not check.
-                let n = match storage.autofix_attempts(&request.session_id, sha, kind.as_str()) {
-                    Ok(n) => json!(n),
-                    Err(e) => {
-                        tracing::warn!(error = %e, "autofix_status: attempts unreadable");
-                        Value::Null
-                    }
-                };
-                (kind.as_str().to_string(), n)
-            })
+        Some(sha) => crate::autofix::attempt_counts(storage, &request.session_id, sha)
+            .into_iter()
+            // An unreadable count is `null`, never 0: "nothing tried yet" is a
+            // claim the tool could not check.
+            .map(|(kind, n)| (kind.to_string(), n.map_or(Value::Null, |n| json!(n))))
             .collect(),
         None => serde_json::Map::new(),
     };
@@ -72,11 +63,7 @@ fn watcher_json(beat: Option<&WatcherHeartbeat>) -> Value {
     match beat {
         None => json!({ "state": "never_started" }),
         Some(beat) => {
-            let state = if beat.is_live(chrono::Utc::now()) {
-                "running"
-            } else {
-                "stopped"
-            };
+            let state = beat.state_word(chrono::Utc::now());
             json!({
                 "state": state,
                 "pid": beat.pid,
@@ -169,7 +156,7 @@ pub fn render(report: &Value) -> String {
                 count("ci"),
                 count("conflict"),
                 count("review"),
-                sha.chars().take(10).collect::<String>()
+                codemason_types::strutil::short_prefix(sha, 10)
             ),
             None => "-".to_string(),
         };
@@ -249,17 +236,18 @@ impl Tool for AutofixStatusTool {
         // `async fn` that runs them itself parks a runtime worker for exactly
         // as long, and a current-thread runtime for that long does nothing at
         // all.
-        let report = tokio::task::spawn_blocking(move || report(&storage, &settings, all))
+        let payload = tokio::task::spawn_blocking(move || json_report(&storage, &settings, all))
             .await
             .context("the Auto-fix report could not be read")??;
         Ok(ToolOutput {
-            content: render(&report),
-            metadata: Some(report),
+            content: render(&payload),
+            metadata: Some(payload),
         })
     }
 }
 
-/// Read everything `autofix_status` reports.
+/// Read everything `autofix_status` reports, as the JSON payload [`render`]
+/// draws its text from.
 ///
 /// Runs on the blocking thread [`AutofixStatusTool::execute`] hands it to, so
 /// it may block; see there.
@@ -274,7 +262,7 @@ impl Tool for AutofixStatusTool {
 /// # Errors
 ///
 /// Returns an error when the bindings cannot be read.
-fn report(
+fn json_report(
     storage: &Storage,
     settings: &codemason_config::VcsAutofixConfig,
     all: bool,

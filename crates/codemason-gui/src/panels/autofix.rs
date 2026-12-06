@@ -397,68 +397,14 @@ fn section_heading(ui: &mut egui::Ui, project: &str, count: usize, palette: &Pal
 /// "github.com/acme/app - fix/1", "merged", "CI failed", "ci 2"]`. Where the
 /// request lives is always one part, so the list is never empty.
 fn facts(request: &AutofixRow) -> Vec<String> {
-    let mut parts = lead_facts(request);
-    parts.push(location(request));
-    parts.extend(trail_facts(request));
+    let mut parts = request.lead_facts();
+    parts.push(request.location());
+    parts.extend(request.trail_facts());
     parts
 }
 
-/// The flags that lead a request's description, before where it lives: the
-/// facts a reader must never lose to a cut.
-///
-/// # Arguments
-///
-/// * `request` - the row to describe.
-///
-/// # Returns
-///
-/// `"waiting on you"` for a paused request, then [`AUTOMERGE_FACT`] when it
-/// will be merged without asking; empty when it has neither.
-fn lead_facts(request: &AutofixRow) -> Vec<String> {
-    let mut parts = Vec::new();
-    if request.mode == AutofixMode::Paused {
-        parts.push("waiting on you".to_string());
-    }
-    // Early, because the line is cut from the right: a request that will be
-    // merged without asking must say so on its card whatever else it says.
-    if request.automerge {
-        parts.push(AUTOMERGE_FACT.to_string());
-    }
-    parts
-}
-
-/// The facts that follow where a request lives, in reading order: the state it
-/// is in once it is no longer open, what woke it last, its wake-up counts, and
-/// whether its session is archived.
-///
-/// # Arguments
-///
-/// * `request` - the row to describe.
-///
-/// # Returns
-///
-/// The trailing facts, e.g. `["merged", "CI failed", "ci 2"]`; empty when the
-/// request has nothing to say past where it is.
-fn trail_facts(request: &AutofixRow) -> Vec<String> {
-    let mut parts = Vec::new();
-    if request.state != "open" && !request.state.is_empty() {
-        parts.push(request.state.clone());
-    }
-    if let Some(trigger) = &request.last_trigger {
-        parts.push(trigger.clone());
-    }
-    let attempts = request.attempts_text();
-    if !attempts.is_empty() {
-        parts.push(attempts);
-    }
-    if request.archived {
-        parts.push("session archived".to_string());
-    }
-    parts
-}
-
-/// The card's Auto-merge indicator.
-pub const AUTOMERGE_FACT: &str = "auto-merge on";
+/// The card's Auto-merge indicator, the same word every other surface prints.
+pub use codemason_types::autofix_text::AUTOMERGE_FACT;
 
 /// Space between the lines of a card, in points.
 const LINE_GAP: f32 = space::XS;
@@ -684,10 +630,6 @@ fn has_others_line(request: &AutofixRow) -> bool {
 ///
 /// The one fact that always earns a supporting line of its own, so it can be
 /// read whole rather than cut behind the flags that lead the [`facts`].
-fn location(request: &AutofixRow) -> String {
-    format!("{} - {}", request.repo, request.branch)
-}
-
 /// The card's Auto-fix mode as a badge tone: the primary container while the
 /// watcher polls it, the tertiary container while it waits on the reader, and
 /// the neutral role once it is off.
@@ -844,15 +786,15 @@ fn card(
         palette,
     );
     let title = request.title.trim();
-    let location = location(request);
+    let location = request.location();
     // What the card says beside where the request lives: the flags that lead
     // the description, then what has happened to it. The line is drawn from
     // [`has_others_line`], the same predicate [`CardGeometry::height`] laid the
     // card out with, so the surface and its text can never disagree about
     // whether that line exists.
     let others = has_others_line(request).then(|| {
-        let mut others = lead_facts(request);
-        others.extend(trail_facts(request));
+        let mut others = request.lead_facts();
+        others.extend(request.trail_facts());
         others.join("  -  ")
     });
     let height = geometry.height(request);

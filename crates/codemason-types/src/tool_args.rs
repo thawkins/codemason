@@ -163,7 +163,7 @@ fn json_kind(value: &Value) -> &'static str {
 /// The JSON schema for a tool that takes no parameters.
 ///
 /// A parameterless tool (`codeindex_status`, `bash_reset`, `mf_version`,
-/// `tool_info`, `commands_info`, …) must still publish a schema, because the
+/// `tool_info`, `commands_info`, ...) must still publish a schema, because the
 /// registry validates every tool definition and a model reads the schema to
 /// learn that the call takes nothing. The shape is always the same - an object
 /// that admits no properties - so it is written once here rather than

@@ -486,7 +486,7 @@ fn last_user_message_is_tool_results(messages: &[crate::llm::ChatMessage]) -> bo
 
 /// Build a concise, TUI-log-friendly summary of a router classification.
 ///
-/// SEC: the raw prompt is deliberately NOT accepted here — it is user-supplied
+/// SEC: the raw prompt is deliberately NOT accepted here - it is user-supplied
 /// and may carry secrets; only the derived classification is logged.
 fn format_classification_summary(
     result: &super::router_classifier::ClassificationResult,

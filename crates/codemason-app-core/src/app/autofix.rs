@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use codemason_agent::agent::AgentInfo;
-use codemason_agent::autofix::{AutofixMode, TriggerKind, request_label};
+use codemason_agent::autofix::request_label;
 use codemason_agent::event::RequestIdentity;
 use codemason_agent::project::requests::{BindOutcome, BindTarget, RequestInfo, bind_session};
 use codemason_agent::project::{ProjectRemote, RemoteKind};
@@ -27,6 +27,7 @@ use codemason_storage::SessionRequest;
 
 use super::App;
 use super::helpers::from_cmd;
+use crate::autofix_panel::AutofixMode;
 
 /// How often the Auto-fix panel re-reads the bindings and the watcher
 /// heartbeat while it is shown. The watcher stores its heartbeat once a poll
@@ -84,10 +85,7 @@ pub fn parse_request_ref(arg: &str, remote: &ProjectRemote) -> Result<u64, Strin
     let arg = arg.trim();
     let noun = remote.kind.noun();
     if arg.contains("://") {
-        let marker = match remote.kind {
-            RemoteKind::GitHub => "/pull/",
-            RemoteKind::GitLab => "/-/merge_requests/",
-        };
+        let marker = noun.url_marker;
         let lower = arg.to_ascii_lowercase();
         let url_host = lower
             .split_once("://")
@@ -162,14 +160,7 @@ pub fn bind_message(kind: RemoteKind, branch: Option<&str>, outcome: &BindOutcom
             // A request that is already merged or closed is bound but never
             // polled (`is_watched` wants `open`), so a plain success would
             // describe a binding that can never fire.
-            let note = if info.state.as_str() == "open" {
-                String::new()
-            } else {
-                format!(
-                    " It is {}, so there is nothing to watch.",
-                    info.state.as_str()
-                )
-            };
+            let note = closed_note(info.state.as_str(), "watch");
             format!(
                 "Bound to {} \"{}\" ({}) {}{note}",
                 label_for(kind, info),
@@ -201,6 +192,24 @@ pub fn bind_message(kind: RemoteKind, branch: Option<&str>, outcome: &BindOutcom
 /// What `/autofix on|off` and the Auto-merge toggle report when the binding
 /// they read was removed before their write landed.
 const NO_LONGER_BOUND: &str = "this session is no longer bound to a pull or merge request";
+
+/// The error a command returns when the session has no bound request, naming
+/// the command that binds one.
+pub(crate) const NOT_BOUND: &str =
+    "this session is not bound to a pull or merge request (/autofix bind)";
+
+/// The tail of a confirmation when the bound request is not open.
+///
+/// A merged or closed request is bound but never polled, so a plain success
+/// would describe a binding that can never fire. `verb` is the work there is
+/// nothing to do (`watch`, `merge`).
+fn closed_note(state: &str, verb: &str) -> String {
+    if state == "open" {
+        String::new()
+    } else {
+        format!(" It is {state}, so there is nothing to {verb}.")
+    }
+}
 
 impl App {
     /// The request the top-level session of `id` is bound to.
@@ -1144,6 +1153,41 @@ impl App {
             .is_some_and(|polling| polling.load(std::sync::atomic::Ordering::SeqCst))
     }
 
+    /// Writes one per-request Auto-fix setting with the bookkeeping every such
+    /// write shares.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the request the session is bound to, as read above.
+    /// * `write` - the storage call, given the request's own session id (which a
+    ///   forked session resolves to its root).
+    ///
+    /// # Errors
+    //
+    /// `NO_LONGER_BOUND` when the binding was removed (by another window or
+    /// process) between the read and the write, so nothing was written (audit
+    /// AF-03).
+    fn write_bound_setting(
+        &mut self,
+        request: &SessionRequest,
+        write: impl FnOnce(&str) -> anyhow::Result<bool>,
+    ) -> Result<(), String> {
+        if !write(&request.session_id).map_err(|e| e.to_string())? {
+            return Err(NO_LONGER_BOUND.to_string());
+        }
+        self.sidebar.dirty = true;
+        Ok(())
+    }
+
+    /// Wakes the watcher after a setting that makes it act is turned on, so a
+    /// request that is already due is handled on the next poll rather than a
+    /// period later.
+    fn wake_autofix(&self) {
+        if let Some(wake) = &self.autofix_wake {
+            wake.notify_one();
+        }
+    }
+
     /// Turns Auto-fix on or off for the request session `id` is bound to.
     ///
     /// # Returns
@@ -1154,31 +1198,15 @@ impl App {
     ///
     /// Returns a message when the session is not bound or the write fails.
     pub(crate) fn set_session_autofix(&mut self, id: &str, on: bool) -> Result<String, String> {
-        let request = self
-            .session_request_of(id)?
-            .ok_or("this session is not bound to a pull or merge request (/autofix bind)")?;
-        // `false`: the binding was removed (by another window or process)
-        // after it was read above, so nothing was written (audit AF-03).
-        if !self
-            .storage
-            .set_session_autofix(&request.session_id, on)
-            .map_err(|e| e.to_string())?
-        {
-            return Err(NO_LONGER_BOUND.to_string());
-        }
-        self.sidebar.dirty = true;
+        let request = self.session_request_of(id)?.ok_or(NOT_BOUND)?;
+        let storage = Arc::clone(&self.storage);
+        self.write_bound_setting(&request, |sid| storage.set_session_autofix(sid, on))?;
         self.autofix_status.remove(&request.session_id);
         if !on {
             return Ok(format!("Auto-fix off for {}.", label_of(&request)));
         }
-        if let Some(wake) = &self.autofix_wake {
-            wake.notify_one();
-        }
-        let note = if request.state == "open" {
-            String::new()
-        } else {
-            format!(" It is {}, so there is nothing to watch.", request.state)
-        };
+        self.wake_autofix();
+        let note = closed_note(&request.state, "watch");
         Ok(format!("Auto-fix on for {}.{note}", label_of(&request)))
     }
 
@@ -1212,34 +1240,20 @@ impl App {
     ///
     /// Returns a message when the session is not bound or a write fails.
     pub(crate) fn toggle_session_automerge(&mut self, id: &str) -> Result<String, String> {
-        let request = self
-            .session_request_of(id)?
-            .ok_or("this session is not bound to a pull or merge request (/autofix bind)")?;
+        let request = self.session_request_of(id)?.ok_or(NOT_BOUND)?;
         let on = !self
             .storage
             .session_autofix(&request.session_id)
             .map_err(|e| e.to_string())?
             .is_some_and(|state| state.automerge);
-        if !self
-            .storage
-            .set_session_automerge(&request.session_id, on)
-            .map_err(|e| e.to_string())?
-        {
-            return Err(NO_LONGER_BOUND.to_string());
-        }
-        self.sidebar.dirty = true;
+        let storage = Arc::clone(&self.storage);
+        self.write_bound_setting(&request, |sid| storage.set_session_automerge(sid, on))?;
         self.autofix_panel_read_at = None;
         if !on {
             return Ok(format!("Auto-merge off for {}.", label_of(&request)));
         }
-        if let Some(wake) = &self.autofix_wake {
-            wake.notify_one();
-        }
-        let note = if request.state == "open" {
-            String::new()
-        } else {
-            format!(" It is {}, so there is nothing to merge.", request.state)
-        };
+        self.wake_autofix();
+        let note = closed_note(&request.state, "merge");
         Ok(format!(
             "Auto-merge on for {}: it is merged once checks are green, it has no \
              conflicts and every review thread is resolved.{note}",
@@ -1425,7 +1439,11 @@ fn autofix_lines(
     let mode = AutofixMode::of(state.enabled, state.paused);
     let mode_text = match mode {
         AutofixMode::On => mode.word().to_string(),
-        AutofixMode::Paused => format!("{}, waiting on you (/autofix on to resume)", mode.word()),
+        AutofixMode::Paused => format!(
+            "{}, {} (/autofix on to resume)",
+            mode.word(),
+            codemason_types::autofix_text::WAITING_FACT
+        ),
         AutofixMode::Off => format!("{} (/autofix on to turn it on)", mode.word()),
     };
     let mut lines = vec![format!("Auto-fix: {mode_text}")];
@@ -1442,20 +1460,15 @@ fn autofix_lines(
         lines.push(format!("Last trigger: {trigger}"));
     }
     if let Some(sha) = &state.head_sha {
-        let short: String = sha.chars().take(10).collect();
-        let counts: Vec<String> = TriggerKind::all()
-            .iter()
-            .map(|kind| {
-                let kind = kind.as_str();
-                match storage.autofix_attempts(&request.session_id, sha, kind) {
-                    Ok(n) => format!("{kind} {n}"),
-                    Err(e) => {
-                        tracing::warn!(error = %e, kind, "autofix: attempts unreadable");
-                        format!("{kind} ?")
-                    }
-                }
-            })
-            .collect();
+        let short = codemason_types::strutil::short_prefix(sha, 10);
+        let counts: Vec<String> =
+            codemason_agent::autofix::attempt_counts(storage, &request.session_id, sha)
+                .into_iter()
+                .map(|(kind, n)| match n {
+                    Some(n) => format!("{kind} {n}"),
+                    None => format!("{kind} ?"),
+                })
+                .collect();
         lines.push(format!("Attempts at {short}: {}", counts.join(", ")));
     }
     lines.join("\n")

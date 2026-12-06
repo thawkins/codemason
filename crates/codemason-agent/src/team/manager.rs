@@ -2479,7 +2479,7 @@ impl TeamManager {
             // `Ok(None)` - a fresh member is already `Spawning`.
             Ok(_) => {}
             Err(e) => {
-                // A member still live in another status (`Working`, `Idle`, …)
+                // A member still live in another status (`Working`, `Idle`, ...)
                 // has no edge to `Spawning`: reusing its record would leave the
                 // roster claiming a live session that this spawn does not have.
                 // Fail the spawn instead of publishing a status the table

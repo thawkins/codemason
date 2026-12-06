@@ -461,7 +461,7 @@ impl App {
                     tracing::warn!(error = %e, agent_id, "failed to persist unblocked swarm member");
                 }
             }
-            // Log with actual deps for debugging
+            // Record the completed dependency set for the unblocked member.
             let dep_info = decomp_tasks
                 .iter()
                 .find(|t| t.id == *task_id)

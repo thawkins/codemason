@@ -727,8 +727,8 @@ impl Shell {
     /// A flag app-core changed (`Alt+C`, `Alt+L`, `Alt+P`, `Alt+I`, `Alt+M`,
     /// `/log`, `/profile`, ...) brings its tab to the front, so the panel it
     /// turned on is the one the column shows; turning a panel off hands the
-    /// front back to the sessions sidebar. The other direction — a tab the
-    /// user picked — is handled where the click is applied
+    /// front back to the sessions sidebar. The other direction - a tab the
+    /// user picked - is handled where the click is applied
     /// (`show_dock`/`tab_click_keys`), so the panel a click turns on is the
     /// one seen in that same frame. app-core's hide side effects (dropping a
     /// pane's selection and context menu, the status line) run through

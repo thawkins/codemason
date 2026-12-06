@@ -5,16 +5,18 @@
 //! detection sees GitHub, but its push URL is a local bare repository, and
 //! the API calls go to a local mock server.
 
+#[path = "support/tool_context.rs"]
+mod tool_context;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use codemason_agent::event::EventBus;
 use codemason_agent::project::RemoteKind;
 use codemason_agent::project::detect_remote_with_hosts;
 use codemason_agent::project::requests::RequestSource;
 use codemason_agent::tool::autofix_add::{
-    AddOutcome, add_request, has_uncommitted_changes, mark_gitlab_draft, pick_base, report,
+    AddOutcome, add_request, has_uncommitted_changes, mark_gitlab_draft, pick_base, render,
 };
 use codemason_agent::tool::{ToolContext, create_default_registry};
 use codemason_storage::Storage;
@@ -107,30 +109,7 @@ fn fixture(name: &str) -> (PathBuf, PathBuf) {
 }
 
 fn ctx(storage: Arc<Storage>, dir: PathBuf) -> ToolContext {
-    ToolContext {
-        session_id: "s".to_string(),
-        working_dir: dir,
-        event_bus: Arc::new(EventBus::new(16)),
-        storage: Some(storage),
-        agent_manager: None,
-        active_model: None,
-        provider_registry: None,
-        team_context: None,
-        team_manager: None,
-        code_index: None,
-        bg_service: None,
-        spec_manager: None,
-        active_spec_id: None,
-        config: None,
-        allowed_roots: Vec::new(),
-        read_timestamps: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
-        cached_team_dir: Arc::new(std::sync::Mutex::new(None)),
-        agent_role: codemason_agent::agent::AgentRole::Standard,
-        user_input_pending: None,
-        permission_checker: None,
-        tool_registry: ToolContext::default_tool_registry(),
-        canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
-    }
+    tool_context::tool_context(storage, "s", dir)
 }
 
 fn storage() -> Arc<Storage> {
@@ -707,7 +686,7 @@ fn test_autofix_add_report_names_what_did_not_reach_the_request() {
         pushed: true,
         dirty: Some(true),
     };
-    let out = report(RemoteKind::GitHub, &opened);
+    let out = render(RemoteKind::GitHub, &opened);
     assert!(
         out.content
             .contains("Pushed the branch's new commits first")
@@ -728,7 +707,7 @@ fn test_autofix_add_report_names_what_did_not_reach_the_request() {
         pushed: false,
         dirty: Some(false),
     };
-    let out = report(RemoteKind::GitHub, &clean);
+    let out = render(RemoteKind::GitHub, &clean);
     assert!(
         !out.content.contains("NOT in the request"),
         "{}",
@@ -752,7 +731,7 @@ fn test_autofix_add_report_names_what_did_not_reach_the_request() {
         pushed: false,
         dirty: None,
     };
-    let out = report(RemoteKind::GitHub, &unread);
+    let out = render(RemoteKind::GitHub, &unread);
     assert!(
         out.content.contains("Could not read"),
         "an unread tree says so: {}",

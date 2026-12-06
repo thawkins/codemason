@@ -23,6 +23,7 @@ use chrono::{DateTime, Utc};
 use codemason_agent::autofix::{TriggerKind, WatcherHeartbeat, request_label};
 use codemason_agent::project::RemoteKind;
 use codemason_storage::{AutofixBinding, AutofixWakeup, Storage};
+use codemason_types::autofix_text;
 
 use crate::sessions_sidebar_state::relative_age;
 
@@ -269,18 +270,80 @@ impl AutofixRow {
     /// has been woken.
     #[must_use]
     pub fn details(&self) -> String {
-        let mut text = format!("{} - {}", self.repo, self.branch);
+        let mut text = self.location();
         if self.automerge {
-            text.push_str(" - auto-merge on");
+            text.push_str(" - ");
+            text.push_str(autofix_text::AUTOMERGE_FACT);
         }
         if let Some(trigger) = &self.last_trigger {
             text.push_str(" - ");
             text.push_str(trigger);
         }
         if self.archived {
-            text.push_str(" - session archived");
+            text.push_str(" - ");
+            text.push_str(autofix_text::ARCHIVED_FACT);
         }
         text
+    }
+
+    /// Where the request lives, as one fact: `host/repo - branch`.
+    ///
+    /// The one form of it: this row's text line and the GUI card's fact list
+    /// both draw it, so the two cannot spell it differently.
+    ///
+    /// # Returns
+    ///
+    /// e.g. `github.com/owner/repo - fix/branch`.
+    #[must_use]
+    pub fn location(&self) -> String {
+        format!("{} - {}", self.repo, self.branch)
+    }
+
+    /// The facts that lead a request's description, before [`Self::location`]:
+    /// the ones a reader must never lose to a cut.
+    ///
+    /// # Returns
+    ///
+    /// [`autofix_text::WAITING_FACT`] for a paused request, then
+    /// [`autofix_text::AUTOMERGE_FACT`] when it will be merged without asking;
+    /// empty when it has neither.
+    #[must_use]
+    pub fn lead_facts(&self) -> Vec<String> {
+        let mut parts = Vec::new();
+        if self.mode == AutofixMode::Paused {
+            parts.push(autofix_text::WAITING_FACT.to_string());
+        }
+        if self.automerge {
+            parts.push(autofix_text::AUTOMERGE_FACT.to_string());
+        }
+        parts
+    }
+
+    /// The facts that follow [`Self::location`], in reading order.
+    ///
+    /// # Returns
+    ///
+    /// The state it is in once it is no longer open, what woke it last, its
+    /// wake-up counts and whether its session is archived, e.g.
+    /// `["merged", "CI failed", "ci 2"]`; empty when the request has nothing to
+    /// say past where it is.
+    #[must_use]
+    pub fn trail_facts(&self) -> Vec<String> {
+        let mut parts = Vec::new();
+        if self.state != "open" && !self.state.is_empty() {
+            parts.push(self.state.clone());
+        }
+        if let Some(trigger) = &self.last_trigger {
+            parts.push(trigger.clone());
+        }
+        let attempts = self.attempts_text();
+        if !attempts.is_empty() {
+            parts.push(attempts);
+        }
+        if self.archived {
+            parts.push(autofix_text::ARCHIVED_FACT.to_string());
+        }
+        parts
     }
 
     /// The wake-up counts worth showing, as `ci 2  review 1`.
@@ -374,12 +437,7 @@ impl AutofixRow {
 /// e.g. `CI failed`; the kind itself when it is one this build does not know.
 #[must_use]
 pub fn kind_reason(kind: &str) -> &str {
-    match kind {
-        "ci" => "CI failed",
-        "conflict" => "merge conflict",
-        "review" => "new review comments",
-        other => other,
-    }
+    codemason_types::autofix_text::kind_reason(kind)
 }
 
 /// Everything the Auto-fix panel draws.
@@ -401,6 +459,50 @@ pub struct AutofixPanelView {
     /// states what it could not read instead, and this is where the reason it
     /// has to state comes from.
     pub read_error: Option<String>,
+}
+
+/// How many of `rows` the watcher polls, and how many are paused waiting on the
+/// user.
+///
+/// The one counting rule every count line uses: a live paused binding is paused,
+/// and a row that is retained with `watched == false` and is not paused is
+/// neither (its request landed, or its session is archived).
+///
+/// # Arguments
+///
+/// * `rows` - the rows to count.
+///
+/// # Returns
+///
+/// `(watched, paused)`.
+fn count_rows<'a>(rows: impl Iterator<Item = &'a AutofixRow>) -> (usize, usize) {
+    let (mut watched, mut paused) = (0, 0);
+    for row in rows {
+        if row.watched {
+            watched += 1;
+        } else if row.is_paused() {
+            paused += 1;
+        }
+    }
+    (watched, paused)
+}
+
+/// The `N watched[, M paused]` phrase both count lines are built from.
+///
+/// # Arguments
+///
+/// * `watched` - how many requests the watcher polls.
+/// * `paused` - how many are waiting on the user; `0` adds nothing.
+///
+/// # Returns
+///
+/// e.g. `3 watched, 1 paused`.
+fn count_phrase(watched: usize, paused: usize) -> String {
+    let mut text = format!("{watched} watched");
+    if paused > 0 {
+        text.push_str(&format!(", {paused} paused"));
+    }
+    text
 }
 
 impl AutofixPanelView {
@@ -439,11 +541,7 @@ impl AutofixPanelView {
         if self.rows.is_empty() {
             return "Nothing watched".to_string();
         }
-        let mut text = format!("{} watched", self.watched_count);
-        if self.paused_count > 0 {
-            text.push_str(&format!(", {} paused", self.paused_count));
-        }
-        text
+        count_phrase(self.watched_count, self.paused_count)
     }
 
     /// Drop the row of session `session_id` and count the rest again.
@@ -460,8 +558,7 @@ impl AutofixPanelView {
     ///   including its project heading's order, is left as it is.
     pub fn forget_session(&mut self, session_id: &str) {
         self.rows.retain(|row| row.session_id != session_id);
-        self.watched_count = self.rows.iter().filter(|row| row.watched).count();
-        self.paused_count = self.rows.iter().filter(|row| row.is_paused()).count();
+        (self.watched_count, self.paused_count) = count_rows(self.rows.iter());
         // The rows that remain are still the ones the last read found, so a
         // failed read is still a failed read: `read_error` is untouched.
     }
@@ -492,26 +589,16 @@ impl AutofixPanelView {
     /// whose only request has landed, says nothing.
     #[must_use]
     pub fn session_summary(&self, session_id: &str) -> Option<String> {
-        let rows = self.rows.iter().filter(|row| row.session_id == session_id);
-        let (mut watched, mut paused) = (0, 0);
-        for row in rows {
-            if row.watched {
-                watched += 1;
-            } else if row.is_paused() {
-                paused += 1;
-            }
-        }
+        let (watched, paused) =
+            count_rows(self.rows.iter().filter(|row| row.session_id == session_id));
         if watched == 0 && paused == 0 {
             return None;
         }
-        let mut text = if watched == 0 {
+        let text = if watched == 0 {
             "paused".to_string()
         } else {
-            format!("{watched} watched")
+            count_phrase(watched, paused)
         };
-        if watched > 0 && paused > 0 {
-            text.push_str(&format!(", {paused} paused"));
-        }
         Some(format!("Auto-fix: {text}"))
     }
 
@@ -699,8 +786,7 @@ pub fn autofix_view(
                 &b.label,
             ))
     });
-    let watched_count = rows.iter().filter(|row| row.watched).count();
-    let paused_count = rows.iter().filter(|row| row.is_paused()).count();
+    let (watched_count, paused_count) = count_rows(rows.iter());
     AutofixPanelView {
         watcher: AutofixWatcherView::read(beat, now),
         rows,
@@ -768,12 +854,10 @@ pub fn read_panel(storage: &Storage, watcher: AutofixWatcherView) -> PanelRead {
             let Some(sha) = &binding.state.head_sha else {
                 return 0;
             };
-            storage
-                .autofix_attempts(&binding.request.session_id, sha, kind)
-                .unwrap_or_else(|e| {
-                    tracing::warn!(error = %e, kind, "autofix panel: attempts unreadable");
-                    0
-                })
+            // An unreadable count reads as 0 in the panel's "attempts" line,
+            // which is the count it has to draw; the shared helper logs it.
+            codemason_agent::autofix::attempt_count(storage, &binding.request.session_id, sha, kind)
+                .unwrap_or(0)
         },
         // One more than the panel lists, so the row can say that earlier
         // wake-ups exist instead of ending silently at the cap. The whole

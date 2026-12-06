@@ -75,6 +75,11 @@ impl GitLabClient {
         } else {
             format!("{}/api/v4{path}", self.base_url)
         };
+        // `path` may be absolute: the token may not leave the configured
+        // instance.
+        if !self.url_targets_instance(&url) {
+            anyhow::bail!("refusing to send the GitLab token to a foreign origin: {url}");
+        }
 
         let mut attempt = 0u32;
         loop {
@@ -597,20 +602,10 @@ impl GitLabClient {
     /// exfiltration (FUNC-009). Host comparison is case-insensitive because DNS
     /// hostnames are.
     fn url_targets_instance(&self, url: &str) -> bool {
-        let Ok(candidate) = reqwest::Url::parse(url) else {
-            return false;
-        };
-        let Ok(instance) = reqwest::Url::parse(&self.base_url) else {
-            return false;
-        };
-        candidate.scheme() == instance.scheme()
-            && candidate.port_or_known_default() == instance.port_or_known_default()
-            && match (candidate.host_str(), instance.host_str()) {
-                (Some(candidate_host), Some(instance_host)) => {
-                    candidate_host.eq_ignore_ascii_case(instance_host)
-                }
-                _ => false,
-            }
+        // The rule is shared with the GitHub client and the redirect policy
+        // (FUNC-009): one comparison, so a token is withheld for the same set of
+        // URLs wherever it is attached.
+        crate::http_client::same_origin(url, &self.base_url)
     }
 }
 

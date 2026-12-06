@@ -1001,7 +1001,7 @@ pub(crate) async fn parts_to_chat_content(parts: &[MessagePart]) -> ChatContent 
 /// round trip (`compaction::convert::messages_to_chat_messages`). Both must
 /// produce the same thing: an earlier version of the compaction path wrote the
 /// file's *filesystem path* as the `ImageUrl`, so after a compaction the model
-/// was handed `…/target/temp/codemason_paste_abc.png` where the image bytes
+/// was handed `.../target/temp/codemason_paste_abc.png` where the image bytes
 /// belonged and reported that it could not see the picture.
 ///
 /// A file that cannot be read is logged and yields `None`: the part is dropped

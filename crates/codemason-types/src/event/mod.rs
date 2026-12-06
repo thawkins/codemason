@@ -870,7 +870,7 @@ pub enum Event {
     /// writer, so a shutdown acked by the teammate, one forced by the lead, and
     /// a team cleanup all report the stop the same way. `cause` is the
     /// `snake_case` `TransitionCause` token (`"shutdown_acked"`,
-    /// `"team_cleaned_up"`, …) - a `String` rather than the typed enum, which
+    /// `"team_cleaned_up"`, ...) - a `String` rather than the typed enum, which
     /// lives in `codemason-agent` and would invert the dependency.
     TeammateStopped {
         /// Lead session ID.

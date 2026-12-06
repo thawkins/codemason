@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use crate::app::App;
 use crate::open_in::{LaunchEnv, OpenTarget};
 
-use codemason_agent::autofix::AutofixMode;
+use crate::autofix_panel::AutofixMode;
 
 /// What an open menu acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]

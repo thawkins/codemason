@@ -1158,8 +1158,8 @@ fn default_agent_name() -> String {
 
 /// Configuration for a single LLM provider.
 ///
-/// `Debug` is hand-written (not derived) so the `api.headers` map — which can
-/// hold `Authorization` / `PRIVATE-TOKEN` values — is redacted before it is
+/// `Debug` is hand-written (not derived) so the `api.headers` map, which can
+/// hold `Authorization` / `PRIVATE-TOKEN` values, is redacted before it is
 /// printed by any `{:?}`/`tracing::debug!(?cfg)`.
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct ProviderConfig {
@@ -1381,9 +1381,9 @@ pub struct CommandDef {
 
 /// Configuration for an MCP (Model Context Protocol) server.
 ///
-/// `Debug` is hand-written (not derived) so the `env` and `headers` maps —
+/// `Debug` is hand-written (not derived) so the `env` and `headers` maps,
 /// which routinely hold API tokens and `Authorization`/`PRIVATE-TOKEN` values
-/// for HTTP/SSE transports — are redacted before they are printed.
+/// for HTTP/SSE transports, are redacted before they are printed.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct McpServerConfig {
     /// Transport mechanism used to communicate with the server.

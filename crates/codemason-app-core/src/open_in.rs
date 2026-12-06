@@ -51,7 +51,7 @@ pub struct LaunchSpec {
 }
 
 /// What resolution may look at.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct LaunchEnv {
     /// `std::env::consts::OS` value: `linux`, `macos`, `windows`, ...
     pub os: String,
@@ -59,6 +59,24 @@ pub struct LaunchEnv {
     pub vars: HashMap<String, String>,
     /// `PATH` directories, searched in order.
     pub path: Vec<PathBuf>,
+}
+
+impl std::fmt::Debug for LaunchEnv {
+    /// Renders the variable *names* only.
+    ///
+    /// [`LaunchEnv::current`] holds the whole process environment, so a derived
+    /// `Debug` would print every credential the process was started with
+    /// (`GITHUB_TOKEN`, provider API keys) into any log line or panic message
+    /// that formatted it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut names: Vec<&str> = self.vars.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        f.debug_struct("LaunchEnv")
+            .field("os", &self.os)
+            .field("vars", &names)
+            .field("path", &self.path)
+            .finish()
+    }
 }
 
 impl LaunchEnv {

@@ -169,6 +169,12 @@ impl GitHubClient {
     /// GET request to the GitHub API.
     pub async fn get(&self, path: &str) -> Result<Value> {
         let url = self.resolve_url(path);
+        // `path` may be an absolute URL (a `Link` header's next page), which
+        // `resolve_url` passes through verbatim: the token may not leave the
+        // configured instance.
+        if !same_origin_as(&url, &self.base_url) {
+            anyhow::bail!("refusing to send the GitHub token to a foreign origin: {url}");
+        }
 
         let resp = self
             .request(reqwest::Method::GET, &url)
@@ -886,28 +892,10 @@ pub fn parse_root_tree(value: &Value) -> Vec<String> {
 /// Whether `url` has the same scheme/host/port as `base`.
 ///
 /// SEC-codemason-tools-vcs-005 (SECTASKS T-034): used before attaching the
-/// Authorization header. A `base_url` that is not parseable compares as
-/// not-same-origin, so the token is withheld rather than leaked.
+/// Authorization header. The rule lives in [`crate::http_client::same_origin`]
+/// so the shared client's redirect policy applies the identical comparison.
 fn same_origin_as(url: &str, base: &str) -> bool {
-    fn origin(url: &str) -> Option<(String, String, Option<u16>)> {
-        let rest = url.split_once("://")?;
-        let scheme = rest.0.to_ascii_lowercase();
-        let authority = rest.1.split(['/', '?', '#']).next()?;
-        let (host, port) = match authority.rsplit_once(':') {
-            Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => {
-                (h.to_ascii_lowercase(), p.parse::<u16>().ok())
-            }
-            _ => (authority.to_ascii_lowercase(), None),
-        };
-        if host.is_empty() {
-            return None;
-        }
-        Some((scheme, host, port))
-    }
-    match (origin(url), origin(base)) {
-        (Some(a), Some(b)) => a == b,
-        _ => false,
-    }
+    crate::http_client::same_origin(url, base)
 }
 
 /// Running request/entry counters for one recursive tree walk.

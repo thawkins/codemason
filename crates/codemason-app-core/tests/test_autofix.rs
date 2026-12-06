@@ -6,7 +6,7 @@
 //! remote, which is refused before any lookup, and triggers are fed to the
 //! app as events (the watcher itself is not started).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use codemason_agent::event::{Event, RequestIdentity};
 use codemason_agent::project::requests::{BindOutcome, RequestInfo, RequestState};
@@ -68,20 +68,7 @@ fn last_message(app: &App) -> String {
 /// checkout of its own: a plain directory under `target/temp` belongs to
 /// this repository's work tree and would resolve to its real remote.
 fn checkout_without_remote(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/temp/autofix")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
-    std::fs::create_dir_all(&dir).expect("dir");
-    let status = std::process::Command::new("git")
-        .args(["init", "--quiet"])
-        .current_dir(&dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .status()
-        .expect("git init");
-    assert!(status.success(), "git init");
-    dir.canonicalize().expect("canonical dir")
+    support::scratch_checkout("autofix", name)
 }
 
 /// [`checkout_without_remote`] with `branch` checked out, so only `git` can say
