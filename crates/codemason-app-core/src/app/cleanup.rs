@@ -11,10 +11,10 @@
 //!   using, so a caller may remove every entry without asking (this is what the
 //!   prune paths use).
 //! - [`App::cleanup_inventory`] is what the dialog lists: **every** session
-//!   worktree of every listed project, each carrying the reason it is protected
-//!   from removal in [`CleanupEntry::protection`], plus the unused swarm and
-//!   team folders. A protected row is removed only when the person ticks the
-//!   dialog's Force checkbox ([`App::cleanup_selected_with`]).
+//!   worktree of every listed project and every swarm and team folder this
+//!   instance can see, each carrying the reason it is protected from removal in
+//!   [`CleanupEntry::protection`]. A protected row is removed only when the
+//!   person ticks the dialog's Force checkbox ([`App::cleanup_selected_with`]).
 //!
 //! # What counts as unused
 //!
@@ -57,13 +57,24 @@
 //!
 //! # Force
 //!
-//! A forced pass ([`App::cleanup_selected_with`] with `force`) drops the two
-//! worktree guards - a live session using it, and uncommitted changes - and
-//! runs `git worktree remove --force`, so the checkout and the work in it are
-//! lost. It still refuses a path that is no longer a session worktree of its
-//! project, so the checkbox cannot be turned into arbitrary directory deletion.
-//! Force does not apply to team or swarm folders: a roster with a live teammate
-//! is never disbanded, and a folder a manager drives is never removed.
+//! A forced pass ([`App::cleanup_selected_with`] with `force`) drops every guard
+//! the removal applies, for whichever kinds were ticked:
+//!
+//! - a worktree loses its two guards - a live session using it, and uncommitted
+//!   changes - and is removed with `git worktree remove --force`, so the
+//!   checkout and the work in it are lost. It still refuses a path that is no
+//!   longer a session worktree of its project, so the checkbox cannot be turned
+//!   into arbitrary directory deletion.
+//! - a swarm or team folder loses its three - a live manager driving it, an open
+//!   session holding it active, and a roster with a live teammate - and is
+//!   disbanded and removed anyway. A teammate still running writes into a
+//!   directory that is gone, and this process forgets the team
+//!   ([`App::forget_removed_team`]), because the person asked for the folder to
+//!   go rather than for it to be kept until the team finishes.
+//!
+//! Force drops guards, not validation: an unreadable team config is refused with
+//! or without it, because such a directory has not been shown to be a team at
+//! all.
 //!
 //! # Dependencies
 //!
@@ -156,9 +167,10 @@ pub struct CleanupEntry {
     /// The project a worktree belongs to; `None` for a team folder.
     pub project_id: Option<String>,
     /// Why the entry is protected from removal, `None` when it is not: a live
-    /// session uses the worktree, or it has uncommitted changes. Only the
-    /// dialog's Force checkbox removes a protected entry; the scan behind
-    /// [`App::cleanup_entries`] never produces one.
+    /// session uses the worktree, it has uncommitted changes, a live manager
+    /// drives the team folder, an open session has it active, or its roster still
+    /// has a live teammate. Only the dialog's Force checkbox removes a protected
+    /// entry; the scan behind [`App::cleanup_entries`] never produces one.
     pub protection: Option<String>,
     /// What a worktree is attached to ([`WorktreeLink`]); `None` for a team or
     /// swarm folder, which has no such link.
@@ -220,7 +232,7 @@ pub struct CleanupRun {
     entries: Vec<CleanupEntry>,
     /// How many of them have been looked at.
     next: usize,
-    /// Whether a protected worktree is removed anyway.
+    /// Whether a protected entry is removed anyway.
     force: bool,
     /// What the pass has done so far.
     report: CleanupReport,
@@ -291,19 +303,20 @@ impl App {
     pub fn cleanup_scan(&self) -> (Vec<CleanupEntry>, Vec<String>) {
         let mut problems = Vec::new();
         let mut entries = self.worktree_entries(false, &mut problems);
-        entries.extend(self.unused_team_folders(&mut problems));
+        entries.extend(self.team_folders(false, &mut problems));
         (entries, problems)
     }
 
     /// What the Cleanup dialog lists: every session worktree of every listed
-    /// project - each with the reason it is protected, when it is - and the
-    /// swarm and team folders nothing drives.
+    /// project and every swarm and team folder this instance can see - each with
+    /// the reason it is protected, when it is.
     ///
-    /// This is [`Self::cleanup_entries`] widened to the worktrees a person may
-    /// still want to clear: one a live session owns as well as an archived
-    /// session's leftover, and one with uncommitted changes. Those carry a
-    /// [`CleanupEntry::protection`], so a row says why it would be kept and
-    /// only a forced pass removes it.
+    /// This is [`Self::cleanup_entries`] widened to everything a person may still
+    /// want to clear: a worktree a live session owns as well as an archived
+    /// session's leftover, one with uncommitted changes, and a team or swarm
+    /// folder a manager drives, an open session holds or whose roster is still
+    /// live. Those carry a [`CleanupEntry::protection`], so a row says why it
+    /// would be kept and only a forced pass removes it.
     ///
     /// # Returns
     ///
@@ -313,7 +326,7 @@ impl App {
     pub fn cleanup_inventory(&self) -> (Vec<CleanupEntry>, Vec<String>) {
         let mut problems = Vec::new();
         let mut entries = self.worktree_entries(true, &mut problems);
-        entries.extend(self.unused_team_folders(&mut problems));
+        entries.extend(self.team_folders(true, &mut problems));
         (entries, problems)
     }
 
@@ -523,16 +536,36 @@ impl App {
         dirs
     }
 
-    /// The swarm and team folders nothing in this process drives.
-    fn unused_team_folders(&self, problems: &mut Vec<String>) -> Vec<CleanupEntry> {
+    /// The swarm and team folders this instance can see.
+    ///
+    /// # Arguments
+    ///
+    /// * `all` - `false` lists only the folders nothing drives (what an automatic
+    ///   pass may remove), `true` lists every folder reachable from this session,
+    ///   each carrying the reason it is protected when something still holds it.
+    /// * `problems` - collects one line per team root that could not be listed.
+    fn team_folders(&self, all: bool, problems: &mut Vec<String>) -> Vec<CleanupEntry> {
         let live = self.live_team_dirs();
         let open = self.open_teams();
         let mut entries = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (name, dir, _project_local) in self.visible_team_dirs(problems) {
-            if !seen.insert(dir.clone()) || live.contains(&dir) || open.contains(&name) {
+            if !seen.insert(dir.clone()) {
                 continue;
             }
+            let driven = live.contains(&dir);
+            let active = open.contains(&name);
+            // The conservative list skips only a folder something drives. A live
+            // roster does not skip it: the removal names that reason, so an
+            // automatic pass still sees the folder and reports it kept.
+            if !all && (driven || active) {
+                continue;
+            }
+            let protection = if all {
+                self.team_protection(&dir, driven, active)
+            } else {
+                None
+            };
             let kind = if name.starts_with(SWARM_PREFIX) {
                 CleanupKind::Swarm
             } else {
@@ -543,16 +576,62 @@ impl App {
                 label: name,
                 path: dir,
                 project_id: None,
-                // Force does not reach a team folder: a roster with a live
-                // teammate is never disbanded, and that refusal is the removal's
-                // own, not a flag the dialog can turn off. A team is likewise not
-                // a worktree, so it has no link.
-                protection: None,
+                protection,
+                // A team is not a worktree, so it has no link.
                 link: None,
             });
         }
         entries.sort_by(|a, b| a.label.cmp(&b.label));
         entries
+    }
+
+    /// Why a team folder would be kept, when it would: a live manager drives it,
+    /// an open session has it active, or its roster still has a live teammate.
+    ///
+    /// The three are the guards [`Self::remove_team_folder`] applies, named here
+    /// so a row says why the removal would refuse it and the dialog's Force
+    /// checkbox has something to override. A config that cannot be read is
+    /// reported as a reason too: the removal refuses such a folder with or
+    /// without force, and a row that said nothing would look removable.
+    ///
+    /// # Arguments
+    ///
+    /// * `dir` - the team folder.
+    /// * `driven` - whether a live manager drives it.
+    /// * `active` - whether an open session has it as its active team.
+    fn team_protection(&self, dir: &Path, driven: bool, active: bool) -> Option<String> {
+        let mut reasons: Vec<String> = Vec::new();
+        if driven {
+            reasons.push("a live team manager still drives it".to_string());
+        }
+        if active {
+            reasons.push("an open session has this team active".to_string());
+        }
+        if reasons.is_empty() {
+            match TeamStore::load(dir) {
+                Ok(store) => {
+                    let refusal = blocking_members(
+                        store
+                            .config
+                            .members
+                            .iter()
+                            .map(|member| (member.name.as_str(), member.status)),
+                    );
+                    if !refusal.is_empty() {
+                        reasons.push(format!(
+                            "teammate(s) still live or shutting down: {}",
+                            refusal.join(", ")
+                        ));
+                    }
+                }
+                Err(e) => reasons.push(format!("its team config could not be read: {e}")),
+            }
+        }
+        if reasons.is_empty() {
+            None
+        } else {
+            Some(reasons.join("; "))
+        }
     }
 
     /// The team directories a live team manager drives right now.
@@ -690,7 +769,7 @@ impl App {
         self.cleanup_selected_with(entries, false).await
     }
 
-    /// [`Self::cleanup_selected`], with `force` dropping the worktree guards.
+    /// [`Self::cleanup_selected`], with `force` dropping the removal's guards.
     ///
     /// With `force` a worktree a live session is using, or one with uncommitted
     /// changes, is removed anyway ([`remove_worktree`] with `--force`), which
@@ -701,15 +780,16 @@ impl App {
     /// ([`Storage::forget_removed_worktree`]), so an open session left in the
     /// removed checkout keeps a directory that exists.
     ///
-    /// Force does not reach team or swarm folders: a roster with a live teammate
-    /// is never disbanded, and a folder a live manager drives is never removed,
-    /// because the running process holds state for it rather than only bytes on
-    /// disk.
+    /// Force reaches team and swarm folders too: a roster with a live teammate, a
+    /// folder a live manager drives, and one an open session holds active are all
+    /// removed anyway, and this process forgets the team so no view keeps
+    /// pointing at the folder. A team config that cannot be read is still
+    /// refused, because then the directory has not been shown to be a team.
     ///
     /// # Arguments
     ///
     /// * `entries` - the entries the person ticked.
-    /// * `force` - remove protected worktrees anyway.
+    /// * `force` - remove protected entries anyway.
     ///
     /// # Returns
     ///
@@ -738,7 +818,7 @@ impl App {
     /// # Arguments
     ///
     /// * `entries` - the entries the person ticked.
-    /// * `force` - remove protected worktrees anyway.
+    /// * `force` - remove protected entries anyway.
     ///
     /// # Returns
     ///
@@ -823,7 +903,8 @@ impl App {
                 }
             }
             CleanupKind::Swarm | CleanupKind::Team => {
-                self.remove_team_folder(&entry, &mut run.report).await;
+                self.remove_team_folder(&entry, &mut run.report, run.force)
+                    .await;
             }
         }
         run.next += 1;
@@ -962,8 +1043,27 @@ impl App {
     /// so a team cannot gain a member between the check and the `Disbanded`
     /// write, and a directory whose config could not be rewritten is left in
     /// place rather than deleted while it may still be live.
-    async fn remove_team_folder(&mut self, entry: &CleanupEntry, report: &mut CleanupReport) {
-        if self.live_team_dirs().contains(&entry.path) {
+    ///
+    /// A forced pass (`force`) drops the three guards - a live manager, an open
+    /// session's active team, and a roster with a live teammate - so the folder
+    /// is removed anyway. The team is then forgotten by this process
+    /// ([`Self::forget_removed_team`]), which unbinds its manager and resets
+    /// every view that had it active, so the window does not keep pointing at a
+    /// folder that is gone. A config that cannot be read is still refused: force
+    /// drops the guards, not the check that the directory is a team at all.
+    ///
+    /// # Arguments
+    ///
+    /// * `entry` - the swarm or team folder to remove.
+    /// * `report` - collects what became of it.
+    /// * `force` - remove it even when a guard says something still holds it.
+    async fn remove_team_folder(
+        &mut self,
+        entry: &CleanupEntry,
+        report: &mut CleanupReport,
+        force: bool,
+    ) {
+        if !force && self.live_team_dirs().contains(&entry.path) {
             report.skipped.push(format!(
                 "{}: a live team manager still drives it",
                 entry.label
@@ -972,7 +1072,7 @@ impl App {
         }
         // The scan kept out a team an open view already has; a view can acquire
         // it while the dialog is up, so ask again before touching anything.
-        if self.open_teams().iter().any(|name| name == &entry.label) {
+        if !force && self.open_teams().iter().any(|name| name == &entry.label) {
             report.skipped.push(format!(
                 "{}: an open session has this team active",
                 entry.label
@@ -997,7 +1097,7 @@ impl App {
         let lead_session_id = match TeamStore::update(&entry.path, |config| {
             let refusal =
                 blocking_members(config.members.iter().map(|m| (m.name.as_str(), m.status)));
-            if !refusal.is_empty() {
+            if !refusal.is_empty() && !force {
                 return Err(anyhow::anyhow!(
                     "teammate(s) still live or shutting down: {}",
                     refusal.join(", ")

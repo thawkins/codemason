@@ -1,17 +1,21 @@
 //! The Cleanup dialog: one tab per kind of leftover - session worktrees, swarm
-//! folders, team folders - each listing its entries with a checkbox, plus a
-//! Force checkbox on the worktree tab, and a Delete that removes the ticked
-//! ones.
+//! folders, team folders - each listing its entries with a checkbox and a Force
+//! checkbox, and a Delete that removes the ticked ones.
 //!
 //! The Agent tab's **Cleanup** ([`crate::ribbon`]) opens it ([`open`]);
 //! [`show`] draws a Material dialog whose [`crate::material::tabs::primary_tabs`]
 //! row lists what [`App::cleanup_inventory`] found, a checkbox per entry (ticked
 //! to remove it), Select all / Select none for the active tab, and a Cancel and
-//! a Delete. The worktree tab lists every session worktree of every listed
-//! project, not only the unused ones: a row a live session uses, or one with
-//! uncommitted changes, says why in its second line and is kept unless the
-//! tab's Force checkbox is ticked ([`FORCE_LABEL`]), which is the only way to
-//! remove it ([`App::cleanup_selected_with`]).
+//! a Delete. Every tab lists what is still held as well as what is free: a row a
+//! live session uses, one with uncommitted changes, a team folder a manager
+//! drives, one an open session holds, and one whose roster is still live each say
+//! why in their second line and are kept unless Force ([`FORCE_LABEL`]) is
+//! ticked, which is the only way to remove them ([`App::cleanup_selected_with`]).
+//!
+//! Force is one checkbox, drawn on every tab with the sentence that applies to
+//! it, because Delete removes every ticked entry of every tab in one pass: it is
+//! the single answer to "remove these even though something still holds them",
+//! and it is in view on whichever tab the destructive row is ticked on.
 //!
 //! Delete closes the dialog and hands the shell the ticked entries and the
 //! Force state as values ([`CleanupChoice`]), never as command text: the shell
@@ -59,13 +63,17 @@ pub const SELECT_ALL: &str = "Select all";
 /// The button that ticks none of the active tab's entries.
 pub const SELECT_NONE: &str = "Select none";
 
-/// The Force checkbox, on the worktree tab: it removes a worktree a live
-/// session uses, and one with uncommitted changes.
+/// The Force checkbox, on every tab: it removes an entry something still holds.
 pub const FORCE_LABEL: &str = "Force";
 
-/// What the Force checkbox warns about under its label.
+/// What the Force checkbox warns about under its label on the worktree tab.
 pub const FORCE_SUPPORTING: &str =
     "Remove even when a live session uses it, discarding its uncommitted changes";
+
+/// What the Force checkbox warns about under its label on the swarm and team
+/// tabs: the guards a team folder has, which are not a worktree's.
+pub const FORCE_TEAM_SUPPORTING: &str =
+    "Remove even when a manager drives it, a session has it open or a teammate is live";
 
 /// What the dialog says when there is nothing to clean up.
 pub const NOTHING_TO_CLEAN: &str =
@@ -90,13 +98,13 @@ fn incomplete_text(problems: &[String]) -> String {
 /// nothing.
 const EMPTY_TAB: [&str; 3] = [
     "No session worktree was found.",
-    "No unused swarm folder was found.",
-    "No unused team folder was found.",
+    "No swarm folder was found.",
+    "No team folder was found.",
 ];
 
 /// The hint under the actions.
 const HINT: &str = "Ticked items are removed from disk; an item still in use is kept and reported. \
-                    Force removes a worktree even so. Esc cancels.";
+                    Force removes it even so. Esc cancels.";
 
 /// The headings the dialog lists, in tab order, each with its kind.
 const SECTIONS: [CleanupKind; 3] = [CleanupKind::Worktree, CleanupKind::Swarm, CleanupKind::Team];
@@ -117,7 +125,7 @@ struct CleanupState {
     problems: Vec<String>,
     /// Index into [`SECTIONS`] of the active tab.
     tab: usize,
-    /// Whether the worktree tab's Force checkbox is ticked.
+    /// Whether the Force checkbox is ticked.
     force: bool,
 }
 
@@ -126,7 +134,7 @@ struct CleanupState {
 pub struct CleanupChoice {
     /// The entries that were ticked when Delete was chosen.
     pub entries: Vec<CleanupEntry>,
-    /// Whether the Force checkbox was ticked, so a protected worktree among
+    /// Whether the Force checkbox was ticked, so a protected entry among
     /// `entries` is removed instead of kept.
     pub force: bool,
 }
@@ -342,13 +350,19 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<CleanupChoice> {
             {
                 select_none = true;
             }
-            // Force belongs with the kind it applies to: a team folder with a live
-            // roster is refused whatever this says.
-            if kind == CleanupKind::Worktree {
-                ui.add_space(space::SM);
-                if checkbox_row(ui, palette, state.force, FORCE_LABEL, FORCE_SUPPORTING).clicked() {
-                    state.force = !state.force;
-                }
+            // One Force state, drawn on every tab: it is the answer to "remove
+            // these even though something still holds them", and Delete removes
+            // the ticked rows of every tab at once, so a per-tab flag would be a
+            // narrower promise than the Delete it arms. The sentence under it
+            // names the guards of the tab being looked at.
+            ui.add_space(space::SM);
+            let supporting = if kind == CleanupKind::Worktree {
+                FORCE_SUPPORTING
+            } else {
+                FORCE_TEAM_SUPPORTING
+            };
+            if checkbox_row(ui, palette, state.force, FORCE_LABEL, supporting).clicked() {
+                state.force = !state.force;
             }
             ui.add_space(space::LG);
             let any = state.checked.iter().any(|checked| *checked);

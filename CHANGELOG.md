@@ -144,6 +144,22 @@
 
 ### Changed
 
+- Changed: the Cleanup dialog's **Force** checkbox is offered on every tab, not
+  only **Worktrees**, and it overrides the guards of a swarm or team folder too:
+  a live manager driving it, an open session holding it active, and a roster with
+  a live or shutting-down teammate. Both tabs now list such folders as well,
+  where they used to be left out of the dialog entirely, with the reason in the
+  row's second line (`App::team_protection`) - so the row says what Force is
+  about to discard, and a forced removal disbands the folder, removes it, and
+  unbinds its manager and resets every view that had the team active
+  (`App::forget_removed_team`), so nothing keeps pointing at a folder that is
+  gone. A team config that cannot be read is still refused with or without Force.
+  It is one checkbox rather than one per tab, because **Delete** removes the
+  ticked rows of every tab in a single pass, and each tab draws the sentence
+  that applies to its own rows (`FORCE_SUPPORTING` for worktrees,
+  `FORCE_TEAM_SUPPORTING` for the other two). The conservative
+  `App::cleanup_entries` the prune paths use is unchanged: it still leaves out a
+  driven or open team folder, and a busy roster is still reported as kept.
 - Changed: an explicit `deny` permission rule now stops the memory tools
   (`memory_store`, `memory_recall`, `memory_forget`). They were approved
   before any rule was read, so not even a deny reached them. A call no rule
