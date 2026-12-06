@@ -8894,250 +8894,250 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
             ";
                 self.append_assistant_text(help);
             }
-            "show" => {
-                let (builtin_allow, builtin_deny) = codemason_agent::dir_lists::get_builtin_lists();
-                let user_allow = codemason_agent::dir_lists::get_allowlist();
-                let user_deny = codemason_agent::dir_lists::get_denylist();
-                let allowed_roots = codemason_agent::dir_lists::get_allowed_roots();
-
-                let mut out = String::from("From: /dirs show\n\n");
-                out.push_str("## Directory/File Permission Lists\n\n");
-
-                // Built-in allowlist
-                out.push_str("### Built-in Allowlist (auto-approve)\n");
-                if builtin_allow.is_empty() {
-                    out.push_str("*(empty)*\n\n");
-                } else {
-                    out.push_str(
-                        "*File operations matching these patterns are automatically allowed*\n\n",
-                    );
-                    for pattern in &builtin_allow {
-                        out.push_str(&format!("  - `{pattern}`\n"));
-                    }
-                    out.push('\n');
-                }
-
-                // User allowlist
-                out.push_str("### User Allowlist (auto-approve)\n");
-                if user_allow.is_empty() {
-                    out.push_str("*(empty)*\n\n");
-                } else {
-                    out.push_str(
-                        "*File operations matching these patterns are automatically allowed*\n\n",
-                    );
-                    for pattern in &user_allow {
-                        out.push_str(&format!("  - `{pattern}`\n"));
-                    }
-                    out.push('\n');
-                }
-
-                // Built-in denylist
-                out.push_str("### Built-in Denylist (auto-deny)\n");
-                if builtin_deny.is_empty() {
-                    out.push_str("*(empty)*\n\n");
-                } else {
-                    out.push_str(
-                        "*File operations matching these patterns are automatically denied*\n\n",
-                    );
-                    for pattern in &builtin_deny {
-                        out.push_str(&format!("  - `{pattern}`\n"));
-                    }
-                    out.push('\n');
-                }
-
-                // User denylist
-                out.push_str("### User Denylist (auto-deny)\n");
-                if user_deny.is_empty() {
-                    out.push_str("*(empty)*\n\n");
-                } else {
-                    out.push_str(
-                        "*File operations matching these patterns are automatically denied*\n\n",
-                    );
-                    for pattern in &user_deny {
-                        out.push_str(&format!("  - `{pattern}`\n"));
-                    }
-                    out.push('\n');
-                }
-
-                // Allowed roots
-                out.push_str("### Allowed Roots (path escape checking)\n");
-                if allowed_roots.is_empty() {
-                    out.push_str("*(empty)* - only the session's working directory is allowed\n\n");
-                } else {
-                    out.push_str("*Additional directory paths treated as valid roots for path escape checking*\n\n");
-                    for path in &allowed_roots {
-                        out.push_str(&format!("  - `{path}`\n"));
-                    }
-                    out.push('\n');
-                }
-
-                self.append_assistant_text(&out);
-            }
-            "add" | "remove" => {
-                // Parse: [allow|deny] <pattern> [--global]
-                let (list_type, pattern_with_flag) = rest
-                    .split_once(char::is_whitespace)
-                    .map_or((rest, ""), |(l, p)| (l.trim(), p.trim()));
-
-                let is_global = pattern_with_flag.ends_with("--global");
-                let pattern = if is_global {
-                    pattern_with_flag.trim_end_matches("--global").trim()
-                } else {
-                    pattern_with_flag
-                };
-
-                if pattern.is_empty() {
-                    self.append_assistant_text(&format!(
-                        "From: /dirs {sub}\n\nUsage: `/dirs {sub} allow|deny <pattern> [--global]`"
-                    ));
-                    return std::ops::ControlFlow::Break(());
-                }
-
-                let scope = if is_global {
-                    codemason_agent::dir_lists::Scope::Global
-                } else {
-                    codemason_agent::dir_lists::Scope::Project
-                };
-                let scope_label = if is_global { "global" } else { "project" };
-                let config_file = if is_global {
-                    "~/.config/codemason/codemason.json"
-                } else {
-                    ".codemason/codemason.json"
-                };
-
-                match (sub, list_type) {
-                    ("add", "allow") => {
-                        match codemason_agent::dir_lists::add_allowlist(pattern, scope) {
-                            Ok(()) => {
-                                self.append_assistant_text(&format!(
-                                                          "From: /dirs add allow\n\n\
-                                                          [ok] Added `{pattern}` to the **allowlist** \
-                                                          ({scope_label}: `{config_file}`).\n\n\
-                                                          File operations matching `{pattern}` will be automatically allowed."
-                                                      ));
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /dirs add allow\n\n[err] Error: {e}"
-                                ));
-                            }
-                        }
-                    }
-                    ("add", "deny") => {
-                        match codemason_agent::dir_lists::add_denylist(pattern, scope) {
-                            Ok(()) => {
-                                self.append_assistant_text(&format!(
-                                                          "From: /dirs add deny\n\n\
-                                                          [ok] Added `{pattern}` to the **denylist** \
-                                                          ({scope_label}: `{config_file}`).\n\n\
-                                                          File operations matching `{pattern}` will be automatically denied."
-                                                      ));
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /dirs add deny\n\n[err] Error: {e}"
-                                ));
-                            }
-                        }
-                    }
-                    ("remove", "allow") => {
-                        match codemason_agent::dir_lists::remove_allowlist(pattern, scope) {
-                            Ok(true) => {
-                                self.append_assistant_text(&format!(
-                                                          "From: /dirs remove allow\n\n\
-                                                          [ok] Removed `{pattern}` from the **allowlist** \
-                                                          ({scope_label}: `{config_file}`)."
-                                                      ));
-                            }
-                            Ok(false) => {
-                                self.append_assistant_text(&format!(
-                                                          "From: /dirs remove allow\n\n\
-                                                          [warn] `{pattern}` was not in the {scope_label} allowlist."
-                                                      ));
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /dirs remove allow\n\n[err] Error: {e}"
-                                ));
-                            }
-                        }
-                    }
-                    ("remove", "deny") => {
-                        match codemason_agent::dir_lists::remove_denylist(pattern, scope) {
-                            Ok(true) => {
-                                self.append_assistant_text(&format!(
-                                                          "From: /dirs remove deny\n\n\
-                                                          [ok] Removed `{pattern}` from the **denylist** \
-                                                          ({scope_label}: `{config_file}`)."
-                                                      ));
-                            }
-                            Ok(false) => {
-                                self.append_assistant_text(&format!(
-                                                          "From: /dirs remove deny\n\n\
-                                                          [warn] `{pattern}` was not in the {scope_label} denylist."
-                                                      ));
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /dirs remove deny\n\n[err] Error: {e}"
-                                ));
-                            }
-                        }
-                    }
-                    ("add", "roots") => {
-                        match codemason_agent::dir_lists::add_allowed_roots(pattern, scope) {
-                            Ok(()) => {
-                                self.append_assistant_text(&format!(
-                                                      "From: /dirs add roots\n\n\
-                                                      [ok] Added `{pattern}` to **allowed_roots** \
-                                                      ({scope_label}: `{config_file}`).\n\n\
-                                                      Path escape checking will treat `{pattern}` as a valid root directory."
-                                                  ));
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /dirs add roots\n\n[err] Error: {e}"
-                                ));
-                            }
-                        }
-                    }
-                    ("remove", "roots") => {
-                        match codemason_agent::dir_lists::remove_allowed_roots(pattern, scope) {
-                            Ok(true) => {
-                                self.append_assistant_text(&format!(
-                                                      "From: /dirs remove roots\n\n\
-                                                      [ok] Removed `{pattern}` from **allowed_roots** \
-                                                      ({scope_label}: `{config_file}`).\n\n\
-                                                      Path escape checking will no longer treat `{pattern}` as a valid root."
-                                                  ));
-                            }
-                            Ok(false) => {
-                                self.append_assistant_text(&format!(
-                                                      "From: /dirs remove roots\n\n\
-                                                      [warn] `{pattern}` was not in the {scope_label} allowed_roots."
-                                                  ));
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /dirs remove roots\n\n[err] Error: {e}"
-                                ));
-                            }
-                        }
-                    }
-                    _ => {
-                        self.append_assistant_text(&format!(
-                                                  "From: /dirs {sub}\n\n\
-                                                  Unknown list type `{list_type}`. Use `allow`, `deny`, or `roots`.\n\n\
-                                                  Usage: `/dirs {sub} allow|deny|roots <pattern> [--global]`"
-                                              ));
-                    }
-                }
-            }
+            "show" => self.dirs_show(),
+            "add" | "remove" => return self.dirs_edit(sub, rest),
             _ => {
                 self.append_assistant_text(&format!(
                     "From: /dirs\n\nUnknown subcommand `{sub}`. \
                                           Run `/dirs help` for usage."
                 ));
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
+    /// Shows the built-in and user allow and deny lists and the allowed roots
+    /// (`/dirs show`).
+    fn dirs_show(&mut self) {
+        let (builtin_allow, builtin_deny) = codemason_agent::dir_lists::get_builtin_lists();
+        let user_allow = codemason_agent::dir_lists::get_allowlist();
+        let user_deny = codemason_agent::dir_lists::get_denylist();
+        let allowed_roots = codemason_agent::dir_lists::get_allowed_roots();
+
+        let mut out = String::from("From: /dirs show\n\n");
+        out.push_str("## Directory/File Permission Lists\n\n");
+
+        // Built-in allowlist
+        out.push_str("### Built-in Allowlist (auto-approve)\n");
+        if builtin_allow.is_empty() {
+            out.push_str("*(empty)*\n\n");
+        } else {
+            out.push_str("*File operations matching these patterns are automatically allowed*\n\n");
+            for pattern in &builtin_allow {
+                out.push_str(&format!("  - `{pattern}`\n"));
+            }
+            out.push('\n');
+        }
+
+        // User allowlist
+        out.push_str("### User Allowlist (auto-approve)\n");
+        if user_allow.is_empty() {
+            out.push_str("*(empty)*\n\n");
+        } else {
+            out.push_str("*File operations matching these patterns are automatically allowed*\n\n");
+            for pattern in &user_allow {
+                out.push_str(&format!("  - `{pattern}`\n"));
+            }
+            out.push('\n');
+        }
+
+        // Built-in denylist
+        out.push_str("### Built-in Denylist (auto-deny)\n");
+        if builtin_deny.is_empty() {
+            out.push_str("*(empty)*\n\n");
+        } else {
+            out.push_str("*File operations matching these patterns are automatically denied*\n\n");
+            for pattern in &builtin_deny {
+                out.push_str(&format!("  - `{pattern}`\n"));
+            }
+            out.push('\n');
+        }
+
+        // User denylist
+        out.push_str("### User Denylist (auto-deny)\n");
+        if user_deny.is_empty() {
+            out.push_str("*(empty)*\n\n");
+        } else {
+            out.push_str("*File operations matching these patterns are automatically denied*\n\n");
+            for pattern in &user_deny {
+                out.push_str(&format!("  - `{pattern}`\n"));
+            }
+            out.push('\n');
+        }
+
+        // Allowed roots
+        out.push_str("### Allowed Roots (path escape checking)\n");
+        if allowed_roots.is_empty() {
+            out.push_str("*(empty)* - only the session's working directory is allowed\n\n");
+        } else {
+            out.push_str(
+                "*Additional directory paths treated as valid roots for path escape checking*\n\n",
+            );
+            for path in &allowed_roots {
+                out.push_str(&format!("  - `{path}`\n"));
+            }
+            out.push('\n');
+        }
+
+        self.append_assistant_text(&out);
+    }
+
+    /// Adds a pattern to, or removes one from, the allow, deny or roots list
+    /// (`/dirs add|remove <list> <pattern> [--global]`). `sub` is `add` or
+    /// `remove` and `rest` the text after it.
+    fn dirs_edit(&mut self, sub: &str, rest: &str) -> std::ops::ControlFlow<()> {
+        // Parse: [allow|deny] <pattern> [--global]
+        let (list_type, pattern_with_flag) = rest
+            .split_once(char::is_whitespace)
+            .map_or((rest, ""), |(l, p)| (l.trim(), p.trim()));
+
+        let is_global = pattern_with_flag.ends_with("--global");
+        let pattern = if is_global {
+            pattern_with_flag.trim_end_matches("--global").trim()
+        } else {
+            pattern_with_flag
+        };
+
+        if pattern.is_empty() {
+            self.append_assistant_text(&format!(
+                "From: /dirs {sub}\n\nUsage: `/dirs {sub} allow|deny <pattern> [--global]`"
+            ));
+            return std::ops::ControlFlow::Break(());
+        }
+
+        let scope = if is_global {
+            codemason_agent::dir_lists::Scope::Global
+        } else {
+            codemason_agent::dir_lists::Scope::Project
+        };
+        let scope_label = if is_global { "global" } else { "project" };
+        let config_file = if is_global {
+            "~/.config/codemason/codemason.json"
+        } else {
+            ".codemason/codemason.json"
+        };
+
+        match (sub, list_type) {
+            ("add", "allow") => match codemason_agent::dir_lists::add_allowlist(pattern, scope) {
+                Ok(()) => {
+                    self.append_assistant_text(&format!(
+                                                  "From: /dirs add allow\n\n\
+                                                  [ok] Added `{pattern}` to the **allowlist** \
+                                                  ({scope_label}: `{config_file}`).\n\n\
+                                                  File operations matching `{pattern}` will be automatically allowed."
+                                              ));
+                }
+                Err(e) => {
+                    self.append_assistant_text(&format!(
+                        "From: /dirs add allow\n\n[err] Error: {e}"
+                    ));
+                }
+            },
+            ("add", "deny") => match codemason_agent::dir_lists::add_denylist(pattern, scope) {
+                Ok(()) => {
+                    self.append_assistant_text(&format!(
+                                                  "From: /dirs add deny\n\n\
+                                                  [ok] Added `{pattern}` to the **denylist** \
+                                                  ({scope_label}: `{config_file}`).\n\n\
+                                                  File operations matching `{pattern}` will be automatically denied."
+                                              ));
+                }
+                Err(e) => {
+                    self.append_assistant_text(&format!(
+                        "From: /dirs add deny\n\n[err] Error: {e}"
+                    ));
+                }
+            },
+            ("remove", "allow") => {
+                match codemason_agent::dir_lists::remove_allowlist(pattern, scope) {
+                    Ok(true) => {
+                        self.append_assistant_text(&format!(
+                            "From: /dirs remove allow\n\n\
+                                                  [ok] Removed `{pattern}` from the **allowlist** \
+                                                  ({scope_label}: `{config_file}`)."
+                        ));
+                    }
+                    Ok(false) => {
+                        self.append_assistant_text(&format!(
+                                                  "From: /dirs remove allow\n\n\
+                                                  [warn] `{pattern}` was not in the {scope_label} allowlist."
+                                              ));
+                    }
+                    Err(e) => {
+                        self.append_assistant_text(&format!(
+                            "From: /dirs remove allow\n\n[err] Error: {e}"
+                        ));
+                    }
+                }
+            }
+            ("remove", "deny") => {
+                match codemason_agent::dir_lists::remove_denylist(pattern, scope) {
+                    Ok(true) => {
+                        self.append_assistant_text(&format!(
+                            "From: /dirs remove deny\n\n\
+                                                  [ok] Removed `{pattern}` from the **denylist** \
+                                                  ({scope_label}: `{config_file}`)."
+                        ));
+                    }
+                    Ok(false) => {
+                        self.append_assistant_text(&format!(
+                                                  "From: /dirs remove deny\n\n\
+                                                  [warn] `{pattern}` was not in the {scope_label} denylist."
+                                              ));
+                    }
+                    Err(e) => {
+                        self.append_assistant_text(&format!(
+                            "From: /dirs remove deny\n\n[err] Error: {e}"
+                        ));
+                    }
+                }
+            }
+            ("add", "roots") => {
+                match codemason_agent::dir_lists::add_allowed_roots(pattern, scope) {
+                    Ok(()) => {
+                        self.append_assistant_text(&format!(
+                                              "From: /dirs add roots\n\n\
+                                              [ok] Added `{pattern}` to **allowed_roots** \
+                                              ({scope_label}: `{config_file}`).\n\n\
+                                              Path escape checking will treat `{pattern}` as a valid root directory."
+                                          ));
+                    }
+                    Err(e) => {
+                        self.append_assistant_text(&format!(
+                            "From: /dirs add roots\n\n[err] Error: {e}"
+                        ));
+                    }
+                }
+            }
+            ("remove", "roots") => {
+                match codemason_agent::dir_lists::remove_allowed_roots(pattern, scope) {
+                    Ok(true) => {
+                        self.append_assistant_text(&format!(
+                                              "From: /dirs remove roots\n\n\
+                                              [ok] Removed `{pattern}` from **allowed_roots** \
+                                              ({scope_label}: `{config_file}`).\n\n\
+                                              Path escape checking will no longer treat `{pattern}` as a valid root."
+                                          ));
+                    }
+                    Ok(false) => {
+                        self.append_assistant_text(&format!(
+                                              "From: /dirs remove roots\n\n\
+                                              [warn] `{pattern}` was not in the {scope_label} allowed_roots."
+                                          ));
+                    }
+                    Err(e) => {
+                        self.append_assistant_text(&format!(
+                            "From: /dirs remove roots\n\n[err] Error: {e}"
+                        ));
+                    }
+                }
+            }
+            _ => {
+                self.append_assistant_text(&format!(
+                                          "From: /dirs {sub}\n\n\
+                                          Unknown list type `{list_type}`. Use `allow`, `deny`, or `roots`.\n\n\
+                                          Usage: `/dirs {sub} allow|deny|roots <pattern> [--global]`"
+                                      ));
             }
         }
         std::ops::ControlFlow::Continue(())
