@@ -13,7 +13,8 @@
 //! The resolution order is:
 //!
 //! 1. the explicit default, clamped into range when it names an index;
-//! 2. the first option whose text contains the word `recommended`;
+//! 2. the first option that says `recommended` as a whole word, with no
+//!    negation (`not`, `non`, `never`) as the word before it;
 //! 3. the first option.
 //!
 //! Only the tool layer can resolve an explicit default by *name* - it is the
@@ -34,9 +35,16 @@ pub const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(1
 /// The word an option uses to declare itself the default when the tool call
 /// names none (spec `userquestion` FR-024).
 ///
-/// Matching is case-insensitive and looks anywhere in the option's text, so
-/// `jest (recommended)` and `Recommended: clippy` both count.
+/// Matching is case-insensitive and finds the word anywhere in the option's
+/// text, so `jest (recommended)` and `Recommended: clippy` both count. It must
+/// be a whole word, and one of [`NEGATING_WORDS`] just before it cancels it, so
+/// `rm -rf (not recommended)` does not become the default (audit AG3-11).
 pub const RECOMMENDED_OPTION_WORD: &str = "recommended";
+
+/// Words that, directly before [`RECOMMENDED_OPTION_WORD`], turn it into the
+/// opposite claim. A fixed list was chosen over a marker-only rule (owner
+/// decision D-03) so the documented `Recommended: clippy` form keeps working.
+const NEGATING_WORDS: [&str; 3] = ["not", "non", "never"];
 
 /// Clamp `default_index` into `option_count` options.
 ///
@@ -65,8 +73,9 @@ pub fn clamp_option_index(option_count: usize, default_index: Option<usize>) -> 
 ///
 /// # Returns
 ///
-/// The index of the first option whose text contains
-/// [`RECOMMENDED_OPTION_WORD`], ignoring case, or `None` when none does.
+/// The index of the first option that says [`RECOMMENDED_OPTION_WORD`] as a
+/// whole word, ignoring case, with none of [`NEGATING_WORDS`] directly before
+/// it; `None` when no option does.
 ///
 /// # Examples
 ///
@@ -79,11 +88,25 @@ pub fn clamp_option_index(option_count: usize, default_index: Option<usize>) -> 
 /// ```
 #[must_use]
 pub fn recommended_option_index(options: &[String]) -> Option<usize> {
-    options.iter().position(|option| {
-        option
-            .to_ascii_lowercase()
-            .contains(RECOMMENDED_OPTION_WORD)
-    })
+    options.iter().position(|option| says_recommended(option))
+}
+
+/// Whether `option` recommends itself: some word of it, split at every
+/// character that is not alphanumeric, is [`RECOMMENDED_OPTION_WORD`] and the
+/// word before it is not one of [`NEGATING_WORDS`].
+fn says_recommended(option: &str) -> bool {
+    let lower = option.to_lowercase();
+    let mut previous = "";
+    for word in lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        if word == RECOMMENDED_OPTION_WORD && !NEGATING_WORDS.contains(&previous) {
+            return true;
+        }
+        previous = word;
+    }
+    false
 }
 
 /// Resolve a question's default option (spec `userquestion` FR-024).

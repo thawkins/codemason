@@ -214,8 +214,8 @@ impl Tool for AskUserTool {
          text. Optional: 'default' (string) names the option pre-selected in the dialog and \
          used automatically if the user lets the dialog time out. A 'default' value that \
          matches no option is ignored; with no usable default, the first option whose text \
-         contains the word 'recommended' is pre-selected and used on timeout, and with no \
-         such option the first option is. Common gotcha: if \
+         contains the word 'recommended' (not negated, as in 'not recommended') is \
+         pre-selected and used on timeout, and with no such option the first option is. Common gotcha: if \
          'options' is provided, the returned value will be one of the supplied strings; if \
          omitted, the user may type any free-text answer."
     }

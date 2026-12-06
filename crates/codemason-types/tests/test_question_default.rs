@@ -106,3 +106,36 @@ fn test_clamp_option_index_keeps_an_index_inside_the_list() {
     assert_eq!(clamp_option_index(3, None), 0);
     assert_eq!(clamp_option_index(0, Some(5)), 0);
 }
+
+/// An option that says it is *not* recommended must not become the default
+/// (deep-refactor audit 2026-12-05, AG3-11, owner decision D-03): the word
+/// counts only as a whole word that no negation precedes.
+#[test]
+fn test_recommended_option_index_skips_a_negated_recommendation() {
+    for negated in [
+        "rm -rf (not recommended)",
+        "Never recommended: force push",
+        "non-recommended mirror",
+        "NOT RECOMMENDED",
+    ] {
+        assert_eq!(
+            recommended_option_index(&options(&[negated, "keep"])),
+            None,
+            "{negated:?} is not a recommendation"
+        );
+    }
+    assert_eq!(
+        recommended_option_index(&options(&["a (not recommended)", "b (recommended)"])),
+        Some(1),
+        "the negated option is passed over for the real recommendation"
+    );
+}
+
+/// The word counts only on its own, not inside a longer word.
+#[test]
+fn test_recommended_option_index_needs_the_whole_word() {
+    assert_eq!(
+        recommended_option_index(&options(&["unrecommended", "recommendedly"])),
+        None
+    );
+}

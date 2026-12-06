@@ -272,6 +272,13 @@
 
 ### Fixed
 
+- Fixed: a question option labelled "not recommended" no longer becomes the
+  default answer. The recommended option is now the first one that says
+  `recommended` as a whole word with no `not`, `non` or `never` before it, so
+  `jest (recommended)` and `Recommended: clippy` still count, while
+  `rm -rf (not recommended)` and `unrecommended` do not (deep-refactor audit
+  2026-12-05, AG3-11, owner decision D-03).
+
 - Fixed: comments, docs and messages that no longer matched the code
   (deep-refactor audit 2026-12-05, car J). The `/autofix` help, QUICKSTART and
   the SESSIONMENU plan said Auto-fix never merges, though Auto-merge does; the

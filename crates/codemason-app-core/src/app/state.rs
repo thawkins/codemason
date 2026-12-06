@@ -2097,8 +2097,9 @@ impl QuestionRequest {
     ///
     /// The single source of truth for the resolved default (spec
     /// `userquestion` FR-024): an index the request named (clamped into range),
-    /// otherwise the first option whose text says `recommended`, otherwise the
-    /// first option. The widget's highlight, its `(default)` marker, its
+    /// otherwise the first option whose text says `recommended` (not negated, as
+    /// `not recommended` is), otherwise the first option. The widget's
+    /// highlight, its `(default)` marker, its
     /// countdown target, the timeout answer and the seeded selection all read
     /// this value, so they cannot disagree.
     ///
