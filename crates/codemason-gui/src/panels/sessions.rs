@@ -2510,67 +2510,10 @@ impl SessionsView {
                         if app.session.session_id.as_deref() == Some(id)
                 );
                 let highlighted = (focused && index == cursor) || open;
-                // Left-aligned like every other list: `add_sized` would
-                // centre the label in the full-width row.
-                // The open or cursor row sits on the navigation drawer's
-                // active indicator (a `secondary_container` pill, as
-                // `material::sheet::drawer_item` draws it); the others draw
-                // the same pill only while hovered.
-                let mut button = egui::Button::selectable(
-                    highlighted,
-                    row_text(ui, app, row, palette, count_width),
-                )
-                .frame_when_inactive(highlighted)
-                .corner_radius(row_height / 2.0);
-                if highlighted {
-                    button = button.fill(crate::palette::rgb(palette.m3.secondary_container));
-                }
-                let response = button
-                    .min_size(egui::vec2(ui.available_width(), row_height))
-                    // One line per row: the row heights and the cursor
-                    // scrolling assume a fixed height per row.
-                    .truncate()
-                    .atom_ui(ui);
-                if let SidebarRow::Header { key, collapsed, .. } = row {
-                    if let Some(slot) = response.rect(disclosure_id()) {
-                        paint_disclosure(ui, slot, *collapsed, header_colour(key, palette));
-                    }
-                    // The triangle is only painted: tell assistive
-                    // technology whether the section is open.
-                    ui.ctx().accesskit_node_builder(response.id, |node| {
-                        node.set_expanded(!*collapsed);
-                    });
-                }
-                if let Some((id, row_tip)) = row_card_tip(app, row) {
-                    paint_session_row(ui, app, &response, &id, palette);
-                    // The badges are only painted: give assistive
-                    // technology what they say.
-                    let description = row_tip.lines().join(", ");
-                    ui.ctx().accesskit_node_builder(response.id, |node| {
-                        node.set_description(description);
-                    });
-                    // Every session row opens the same card, whether or not it
-                    // has requests: one surface says what the row is doing and
-                    // lists what it has opened. The tip goes with it, so the
-                    // card costs no second pass over the sidebar.
-                    if response.hovered() {
-                        hovered_card = Some((id, response.rect, row_tip));
-                    }
-                }
-                // Every other agent row (and a shell task) has the status
-                // tooltip of `agent_rows`, which is also its description.
-                if !matches!(row, SidebarRow::Session { .. })
-                    && let Some(tip) = tip(app, row)
-                {
-                    let description = tip.lines().join(", ");
-                    ui.ctx().accesskit_node_builder(response.id, |node| {
-                        node.set_description(description);
-                    });
-                    if response.hovered()
-                        && let Some(anchor) = row_anchor(ui, response.rect)
-                    {
-                        card_tooltip(ui.ctx(), &tip, anchor, palette);
-                    }
+                let response =
+                    row_button(ui, app, row, highlighted, palette, count_width, row_height);
+                if let Some(card) = describe_row(ui, app, row, &response, palette) {
+                    hovered_card = Some(card);
                 }
                 if let Some(control) =
                     row_controls(ui, app, &response, row, index, palette, &mut animating)
@@ -2582,35 +2525,10 @@ impl SessionsView {
                 if response.hovered() && target_of(row).is_some() {
                     ui.ctx().request_repaint_after(TOOLTIP_TICK);
                 }
-                let mut on_triangle = false;
-                if let SidebarRow::TeamLeader {
-                    session_id,
-                    state,
-                    collapsed,
-                    ..
-                } = row
-                {
-                    let colour = match state {
-                        LeaderState::Running => palette.muted,
-                        LeaderState::Crashed | LeaderState::Done => disabled_colour(palette),
-                    };
-                    let slot = response.rect(disclosure_id());
-                    if let Some(slot) = slot {
-                        paint_disclosure(ui, slot, *collapsed, colour);
-                    }
-                    ui.ctx().accesskit_node_builder(response.id, |node| {
-                        node.set_expanded(!*collapsed);
-                    });
-                    // A click on the triangle (or the indent left of it)
-                    // shows or hides the teammates; anywhere else on the row
-                    // opens the leader.
-                    on_triangle = response.clicked()
-                        && slot
-                            .zip(response.interact_pointer_pos())
-                            .is_some_and(|(slot, pos)| pos.x <= slot.right() + 2.0);
-                    if on_triangle {
-                        toggled_leader = Some(session_id.clone());
-                    }
+                let toggled = leader_disclosure(ui, row, &response, palette);
+                let on_triangle = toggled.is_some();
+                if toggled.is_some() {
+                    toggled_leader = toggled;
                 }
                 // A teammate with no session yet cannot be opened: it ignores
                 // clicks until it starts (its menu still offers Delete).
@@ -2664,6 +2582,141 @@ impl SessionsView {
             ui.ctx().request_repaint();
         }
     }
+}
+
+/// Draw one sidebar row's selectable button: the open or cursor row
+/// (`highlighted`) sits on the navigation drawer's active indicator.
+fn row_button(
+    ui: &mut egui::Ui,
+    app: &App,
+    row: &SidebarRow,
+    highlighted: bool,
+    palette: &Palette,
+    count_width: f32,
+    row_height: f32,
+) -> egui::WidgetAtomResponse {
+    // Left-aligned like every other list: `add_sized` would
+    // centre the label in the full-width row.
+    // The open or cursor row sits on the navigation drawer's
+    // active indicator (a `secondary_container` pill, as
+    // `material::sheet::drawer_item` draws it); the others draw
+    // the same pill only while hovered.
+    let mut button =
+        egui::Button::selectable(highlighted, row_text(ui, app, row, palette, count_width))
+            .frame_when_inactive(highlighted)
+            .corner_radius(row_height / 2.0);
+    if highlighted {
+        button = button.fill(crate::palette::rgb(palette.m3.secondary_container));
+    }
+    button
+        .min_size(egui::vec2(ui.available_width(), row_height))
+        // One line per row: the row heights and the cursor
+        // scrolling assume a fixed height per row.
+        .truncate()
+        .atom_ui(ui)
+}
+
+/// Paint what a row's atoms leave room for and give assistive technology
+/// what the painted parts say: a header's disclosure, a session row's
+/// badges, another agent row's status tooltip.
+///
+/// # Returns
+///
+/// The hovered session row's card: its id, rect and what the card says.
+fn describe_row(
+    ui: &mut egui::Ui,
+    app: &App,
+    row: &SidebarRow,
+    response: &egui::WidgetAtomResponse,
+    palette: &Palette,
+) -> Option<(String, Rect, RowTip)> {
+    let mut hovered_card = None;
+    if let SidebarRow::Header { key, collapsed, .. } = row {
+        if let Some(slot) = response.rect(disclosure_id()) {
+            paint_disclosure(ui, slot, *collapsed, header_colour(key, palette));
+        }
+        // The triangle is only painted: tell assistive
+        // technology whether the section is open.
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_expanded(!*collapsed);
+        });
+    }
+    if let Some((id, row_tip)) = row_card_tip(app, row) {
+        paint_session_row(ui, app, response, &id, palette);
+        // The badges are only painted: give assistive
+        // technology what they say.
+        let description = row_tip.lines().join(", ");
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_description(description);
+        });
+        // Every session row opens the same card, whether or not it
+        // has requests: one surface says what the row is doing and
+        // lists what it has opened. The tip goes with it, so the
+        // card costs no second pass over the sidebar.
+        if response.hovered() {
+            hovered_card = Some((id, response.rect, row_tip));
+        }
+    }
+    // Every other agent row (and a shell task) has the status
+    // tooltip of `agent_rows`, which is also its description.
+    if !matches!(row, SidebarRow::Session { .. })
+        && let Some(tip) = tip(app, row)
+    {
+        let description = tip.lines().join(", ");
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_description(description);
+        });
+        if response.hovered()
+            && let Some(anchor) = row_anchor(ui, response.rect)
+        {
+            card_tooltip(ui.ctx(), &tip, anchor, palette);
+        }
+    }
+    hovered_card
+}
+
+/// Paint a team leader row's disclosure triangle.
+///
+/// # Returns
+///
+/// The leader's session id when the click landed on the triangle (or the
+/// indent left of it), which shows or hides its teammates.
+fn leader_disclosure(
+    ui: &mut egui::Ui,
+    row: &SidebarRow,
+    response: &egui::WidgetAtomResponse,
+    palette: &Palette,
+) -> Option<String> {
+    if let SidebarRow::TeamLeader {
+        session_id,
+        state,
+        collapsed,
+        ..
+    } = row
+    {
+        let colour = match state {
+            LeaderState::Running => palette.muted,
+            LeaderState::Crashed | LeaderState::Done => disabled_colour(palette),
+        };
+        let slot = response.rect(disclosure_id());
+        if let Some(slot) = slot {
+            paint_disclosure(ui, slot, *collapsed, colour);
+        }
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_expanded(!*collapsed);
+        });
+        // A click on the triangle (or the indent left of it)
+        // shows or hides the teammates; anywhere else on the row
+        // opens the leader.
+        let on_triangle = response.clicked()
+            && slot
+                .zip(response.interact_pointer_pos())
+                .is_some_and(|(slot, pos)| pos.x <= slot.right() + 2.0);
+        if on_triangle {
+            return Some(session_id.clone());
+        }
+    }
+    None
 }
 
 /// Paint what a session row's atoms leave room for: the selection bar on
