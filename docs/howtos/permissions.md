@@ -949,8 +949,10 @@ D-02): just before the hardwired approval, a memory tool whose call matches a
 `deny` rule is refused. A call no rule denies is approved without a prompt, so
 they still never prompt. Rules match the category and the resource, so
 `memory_store` and `memory_forget` fall under `write` rules and
-`memory_recall` under `read` rules; `memory_forget` carries no path, so its
-resource is `tool:memory_forget`:
+`memory_recall` under `read` rules. Their resource comes only from the fields
+they read, so an extra `path` or `url` in a call cannot dodge a rule:
+`memory_recall` uses its `query`, and `memory_store` and `memory_forget` always
+use `tool:memory_store` and `tool:memory_forget`:
 
 ```json
 { "permission": "write", "pattern": "tool:memory_forget", "action": "deny" }

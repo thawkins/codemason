@@ -26,9 +26,12 @@ fn denying(permission: &str, pattern: &str) -> PermissionChecker {
 
 /// The verdict for `tool` (declaring `category`) on `resource` under `checker`.
 ///
-/// The prompt window is 1 second, so a call that wrongly reached the prompt
-/// would come back denied by its timeout rather than hang; the "no rule" case
-/// below asserts `Allow`, which a timeout cannot produce.
+/// None of these calls may reach the interactive prompt: a memory call is
+/// either denied by a rule or approved outright. The check therefore runs under
+/// a 5-second deadline that fails the test on expiry, because a prompt would
+/// wait the 120-second production timeout (the `1` passed below governs only a
+/// forced checkpoint, which these calls are not) and could then come back
+/// `Deny` and satisfy a deny assertion for the wrong reason.
 async fn verdict(
     checker: PermissionChecker,
     category: &str,
@@ -37,7 +40,8 @@ async fn verdict(
 ) -> PermissionAction {
     let checker = Arc::new(parking_lot::RwLock::new(checker));
     let event_bus = Arc::new(EventBus::new(16));
-    check_permission_with_prompt(
+    let cwd = std::env::current_dir().expect("cwd");
+    let check = check_permission_with_prompt(
         &checker,
         &event_bus,
         "session-memory-deny",
@@ -50,10 +54,12 @@ async fn verdict(
         1,
         false,
         false,
-        &std::env::current_dir().expect("cwd"),
-    )
-    .await
-    .expect("the check resolves")
+        &cwd,
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), check)
+        .await
+        .unwrap_or_else(|_| panic!("{tool}: the check prompted instead of deciding"))
+        .expect("the check resolves")
 }
 
 /// `memory_forget` carries no path, so the rules see it as
@@ -119,6 +125,41 @@ async fn test_memory_tool_without_a_matching_deny_is_still_auto_approved() {
             verdict(denying(category, "secrets/**"), category, resource, tool).await,
             PermissionAction::Allow,
             "{tool}: a deny for another resource does not apply"
+        );
+    }
+}
+
+/// A memory call cannot dodge a deny by adding a field the tool ignores: the
+/// resource comes only from the fields each memory tool reads (`query` for
+/// `memory_recall`, nothing for the other two), so an extra `path` or `url`
+/// does not replace it.
+#[tokio::test]
+async fn test_memory_tool_deny_ignores_extra_resource_fields() {
+    for (tool, category, input, pattern) in [
+        (
+            "memory_forget",
+            "file:write",
+            serde_json::json!({"id": 7, "path": "unrelated"}),
+            "tool:memory_forget",
+        ),
+        (
+            "memory_store",
+            "file:write",
+            serde_json::json!({"content": "x", "url": "https://unrelated"}),
+            "tool:memory_store",
+        ),
+        (
+            "memory_recall",
+            "file:read",
+            serde_json::json!({"query": "secret plans", "path": "unrelated"}),
+            "secret*",
+        ),
+    ] {
+        let resource = extract_resource_from_input(&input, tool);
+        assert_eq!(
+            verdict(denying(category, pattern), category, &resource, tool).await,
+            PermissionAction::Deny,
+            "{tool}: an extra field does not bypass the deny (resource {resource:?})"
         );
     }
 }

@@ -113,8 +113,20 @@ pub fn extract_resources_from_input(input: &Value, tool_name: &str) -> Vec<Strin
 /// `command`, `url`, `pattern`, `query`) and falls back to the tool name if
 /// none are found. `file_path` is the Edit target and `destination` the
 /// copy/move write target, so path rules and the directory denylist see the
-/// file those tools write instead of `tool:<name>`.
+/// file those tools write instead of `tool:<name>`. The memory tools are the
+/// exception: `memory_recall` uses its `query` and the other two always use
+/// `tool:<name>`, whatever else the call carries.
 pub fn extract_resource_from_input(input: &Value, tool_name: &str) -> String {
+    // The memory tools take their resource only from the fields they read, so a
+    // call cannot dodge a `deny` (D-02) by adding a `path` or `url` the tool
+    // ignores: `memory_recall` searches by `query`, and `memory_store` and
+    // `memory_forget` read no resource-like field at all.
+    if MEMORY_TOOLS.contains(&tool_name) {
+        return match (tool_name, input.get("query").and_then(Value::as_str)) {
+            ("memory_recall", Some(query)) => query.to_string(),
+            _ => format!("tool:{tool_name}"),
+        };
+    }
     input
         .get("path")
         .or_else(|| input.get("file_path"))
