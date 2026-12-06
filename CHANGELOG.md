@@ -280,6 +280,14 @@
 
 ### Fixed
 
+- Fixed: a sub-agent's permission prompt reaches you. It was dropped because
+  it carries the sub-agent's own session id, so the sub-agent waited out the
+  timeout and was denied. It is now shown in the dialog of the open session
+  that spawned it (through any intermediate sub-agents; a background
+  session's sub-agent queues there), labelled `[sub-agent <name>]`, and your
+  reply goes back to the sub-agent (deep-refactor audit 2026-12-05, AC2-04,
+  owner decision D-01).
+
 - Fixed: the permission dialog's countdown shows the real deadline. It always
   counted down 120 seconds, while a forced destructive-action checkpoint
   waits the configurable `checkpoint_timeout_secs` and a

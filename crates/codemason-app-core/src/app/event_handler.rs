@@ -1427,7 +1427,24 @@ impl App {
         tool_call: Option<&codemason_types::event::PermissionToolCall>,
         timeout_secs: Option<u64>,
     ) {
-        if self.is_current_session(session_id) {
+        // A sub-agent asks from its own child session; its prompt is queued in
+        // the open session that spawned it (owner decision D-01), labelled with
+        // the sub-agent's name. The request keeps the child's id, so the reply
+        // is bound to the sub-agent that is waiting for it.
+        let subagent = if self.is_current_session(session_id) {
+            None
+        } else {
+            self.subagent_open_ancestor(session_id)
+                .filter(|ancestor| self.is_current_session(ancestor))
+                .and_then(|_| self.active_subagent_task(session_id))
+                .map(|task| task.agent_name.clone())
+        };
+        if self.is_current_session(session_id) || subagent.is_some() {
+            let description = match &subagent {
+                Some(agent) => format!("[sub-agent {agent}] {description}"),
+                None => description.to_string(),
+            };
+            let description = description.as_str();
             // Deduplicate: skip if this request_id is already queued.
             if self
                 .session

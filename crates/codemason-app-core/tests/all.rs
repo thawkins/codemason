@@ -631,6 +631,8 @@ mod test_styled;
 mod test_subagent_events;
 #[path = "test_subagent_lifecycle_review.rs"]
 mod test_subagent_lifecycle_review;
+#[path = "test_subagent_permission_route.rs"]
+mod test_subagent_permission_route;
 #[path = "test_subagent_step_log.rs"]
 mod test_subagent_step_log;
 #[path = "test_svg_attachments.rs"]

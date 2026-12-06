@@ -703,6 +703,12 @@ per-turn function of the run's own offered tool surface:
   denied patterns, obfuscation detection, the dynamic-context allowlist and MCP
   config validation) are still governed by the single global flag: a sub-agent
   run does not enable them on its own.
+- **A prompt a sub-agent still raises reaches you** (owner decision D-01): a
+  read-only call with no matching rule, or a forced checkpoint, is queued in
+  the dialog of the open session that spawned the sub-agent - walking up
+  through any intermediate sub-agents - and its description starts with
+  `[sub-agent <name>]`. A sub-agent of a background session queues there and
+  shows when you switch to it. Your reply goes back to the sub-agent.
 
 ### 7.4 Persistence
 
