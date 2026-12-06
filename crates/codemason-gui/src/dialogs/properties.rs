@@ -36,9 +36,7 @@ use codemason_app_core::project_properties::{Choice, Field};
 
 use super::{material_actions, material_hint, material_modal, plain, send_key};
 use crate::material::list::list_item;
-use crate::material::text_field::{
-    BoundStyle, focus_led_by, outlined_bound_text_field, outlined_value,
-};
+use crate::material::text_field::{focus_led_by, outlined_bound_field, outlined_value};
 use crate::metrics::space;
 use crate::palette::palette_for;
 
@@ -146,14 +144,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             // The description is typed into, so it is a real editor bound to
             // the App's copy: a click or drag places the caret and selects,
             // and Ctrl+A/C/X/V act on it.
-            let description = outlined_bound_text_field(
+            let description = outlined_bound_field(
                 ui,
                 &palette,
                 DESCRIPTION_LABEL,
                 &mut dialog.description,
-                &mut dialog.caret,
-                &mut dialog.selection,
-                BoundStyle::plain(),
+                None,
+                false,
                 MAX_DESCRIPTION_CHARS,
             );
             // A click into the description makes egui give it the keyboard, and

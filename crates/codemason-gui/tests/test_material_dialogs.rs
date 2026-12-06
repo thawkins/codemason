@@ -28,6 +28,7 @@ use codemason_app_core::app::{
     RollbackOfferState, RowAction,
 };
 use codemason_app_core::geometry::Area;
+use codemason_app_core::input_field::InputField;
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::palette::{PaletteScope, PaletteState};
 use codemason_app_core::project_properties::{Choice, Field, ProjectProperties};
@@ -534,9 +535,7 @@ fn open_properties(app: &mut App) -> String {
     app.sidebar.properties = Some(ProjectProperties {
         project_id: "p-1".to_string(),
         project_name: "demo".to_string(),
-        description: String::new(),
-        caret: 0,
-        selection: None,
+        description: InputField::new(),
         backends: vec![global("Global (local)")],
         backend: 0,
         models: vec![global("Global (none)")],
