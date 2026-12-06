@@ -756,6 +756,9 @@ mod test_team_swarm;
 #[path = "test_team_member_status.rs"]
 mod test_team_member_status;
 
+#[path = "test_status_history_removal.rs"]
+mod test_status_history_removal;
+
 #[path = "test_team_cleanup_guard.rs"]
 mod test_team_cleanup_guard;
 

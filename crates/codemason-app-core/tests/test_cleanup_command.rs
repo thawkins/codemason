@@ -577,6 +577,183 @@ async fn test_cleanup_keeps_a_team_whose_roster_went_live_after_the_scan() {
     assert!(teams.join("waking-team").is_dir(), "the team was kept");
 }
 
+/// The entry labelled `label`.
+fn entry_named(entries: &[CleanupEntry], label: &str) -> CleanupEntry {
+    entries
+        .iter()
+        .find(|entry| entry.label == label)
+        .cloned()
+        .unwrap_or_else(|| panic!("no entry `{label}` in {entries:?}"))
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_force_removes_a_team_whose_roster_is_still_live() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("forced_roster");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let mut app = isolated_app(&base);
+    let teams = base.join(".config").join("codemason").join("teams");
+    write_team(&teams, "busy-team", &[MemberStatus::Working]);
+
+    // The dialog's inventory lists a busy team with the reason it would be kept,
+    // so the row says what Force is about to discard.
+    let (entries, _problems) = app.cleanup_inventory();
+    let entry = entry_named(&entries, "busy-team");
+    let reason = entry.protection.clone().unwrap_or_default();
+    assert!(
+        reason.contains("teammate(s) still live") && reason.contains("member-0"),
+        "the row names the live teammate: {reason}"
+    );
+
+    // Without force the roster guard keeps it, which is what the row promised.
+    let report = app.cleanup_selected(std::slice::from_ref(&entry)).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert!(
+        report.skipped[0].contains("teammate(s) still live"),
+        "{report:?}"
+    );
+    assert!(teams.join("busy-team").is_dir(), "the team was kept");
+
+    let report = app.cleanup_selected_with(&[entry], true).await;
+    assert_eq!(report.removed, ["busy-team"], "{report:?}");
+    assert!(
+        !teams.join("busy-team").exists(),
+        "force removed the team the roster guard held"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_force_removes_a_team_a_live_manager_drives() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("forced_driven");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let mut app = isolated_app(&base);
+    let teams = base.join(".config").join("codemason").join("teams");
+    write_team(&teams, "driven-team", &[MemberStatus::Stopped]);
+    let team_dir = teams.join("driven-team");
+    let manager = std::sync::Arc::new(codemason_agent::team::TeamManager::new(
+        "driven-team",
+        "lead-session",
+        team_dir.clone(),
+        app.session_processor.clone(),
+        app.event_bus.clone(),
+    ));
+    assert!(
+        app.session_processor.team_managers.bind(manager).is_ok(),
+        "the manager is bound"
+    );
+
+    // A driven folder is listed with the manager as its reason, rather than left
+    // out of the dialog entirely: it is what Force exists for.
+    let (entries, _problems) = app.cleanup_inventory();
+    let entry = entry_named(&entries, "driven-team");
+    assert_eq!(
+        entry.protection.as_deref(),
+        Some("a live team manager still drives it")
+    );
+
+    let report = app.cleanup_selected(std::slice::from_ref(&entry)).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert!(
+        report.skipped[0].contains("a live team manager still drives it"),
+        "{report:?}"
+    );
+    assert!(team_dir.is_dir(), "the team was kept");
+
+    let report = app.cleanup_selected_with(&[entry], true).await;
+    assert_eq!(report.removed, ["driven-team"], "{report:?}");
+    assert!(!team_dir.exists(), "force removed the driven folder");
+    assert!(
+        app.session_processor.team_managers.all().is_empty(),
+        "the manager is unbound, so nothing keeps pointing at a folder that is gone"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_force_removes_a_team_an_open_session_holds() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("forced_open_team");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let mut app = isolated_app(&base);
+    let teams = base.join(".config").join("codemason").join("teams");
+    write_team(&teams, "held-team", &[MemberStatus::Stopped]);
+    app.session.active_team = Some(codemason_agent::team::TeamConfig::new("held-team", "s1"));
+
+    let (entries, _problems) = app.cleanup_inventory();
+    let entry = entry_named(&entries, "held-team");
+    assert_eq!(
+        entry.protection.as_deref(),
+        Some("an open session has this team active")
+    );
+
+    let report = app.cleanup_selected(std::slice::from_ref(&entry)).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert!(
+        report.skipped[0].contains("an open session has this team active"),
+        "{report:?}"
+    );
+
+    let report = app.cleanup_selected_with(&[entry], true).await;
+    assert_eq!(report.removed, ["held-team"], "{report:?}");
+    assert!(!teams.join("held-team").exists(), "force removed it");
+    assert!(
+        app.session.active_team.is_none(),
+        "the view was reset rather than left pointing at a folder that is gone"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_forced_removal_leaves_a_same_named_team_elsewhere_alone() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("forced_same_name");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let mut app = isolated_app(&base);
+    // Two projects, each with a team called `alpha`: a team name is unique per
+    // project, not per machine, so the dialog acts on one folder and the other
+    // project's `alpha` is a different team.
+    let mine = base.join("project-a").join("teams");
+    let theirs = base.join("project-b").join("teams");
+    write_team(&mine, "alpha", &[MemberStatus::Working]);
+    write_team(&theirs, "alpha", &[MemberStatus::Working]);
+    let gone = mine.join("alpha");
+    let kept = theirs.join("alpha");
+    let manager = std::sync::Arc::new(codemason_agent::team::TeamManager::new(
+        "alpha",
+        "their-leader",
+        kept.clone(),
+        app.session_processor.clone(),
+        app.event_bus.clone(),
+    ));
+    assert!(
+        app.session_processor.team_managers.bind(manager).is_ok(),
+        "the other project's manager is bound"
+    );
+
+    let entry = CleanupEntry {
+        kind: CleanupKind::Team,
+        label: "alpha".to_string(),
+        path: gone.clone(),
+        project_id: None,
+        protection: None,
+        link: None,
+    };
+    let report = app
+        .cleanup_selected_with(std::slice::from_ref(&entry), true)
+        .await;
+    assert_eq!(report.removed, ["alpha"], "{report:?}");
+    assert!(!gone.exists(), "the selected folder was removed");
+    assert!(kept.is_dir(), "the other project's folder is untouched");
+    assert!(
+        app.session_processor.team_managers.get("alpha").is_some(),
+        "the other project's manager is still bound: removing one folder must \
+         not stop a same-named team's manager"
+    );
+}
+
 #[tokio::test]
 #[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
 async fn test_cleanup_finds_teams_in_the_main_checkout_of_a_branch_worktree() {

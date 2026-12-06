@@ -828,7 +828,7 @@ fn delete_leader(app: &mut App, session_id: &str, team_name: &str) {
         .team_managers
         .get(team_name)
         .filter(|m| m.lead_session_id == session_id);
-    let stop_jobs = app.detach_swarm_autocomplete(team_name);
+    let stop_jobs = app.detach_swarm_autocomplete(team_name, team_dir.as_deref());
     if manager.is_some() {
         app.drop_team_from_pane(team_name);
     }
