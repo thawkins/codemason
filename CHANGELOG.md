@@ -397,6 +397,28 @@
 
 ### Fixed
 
+- Fixed: the project-key migration and scope predicate left three ways for one
+  checkout to reach another's memories. A team's bucket written before the
+  `team:<name>` namespace existed kept `project_id = ''`, so a project called
+  `alpha` could recall and `memory_forget` the `alpha` team's notes through the
+  legacy basename predicate; those rows (`source = 'team_memory_write'`) are
+  now backfilled into the team namespace before any project heuristic runs. A
+  row with neither a project id nor a directory was admitted by every scope, so
+  `/memory clear` in one checkout deleted another project's legacy
+  auto-extracted memories; no scope admits such a row now, and only the
+  unscoped API reaches one. And the legacy arm ignored a row's `project_id`
+  entirely, so an unresolved scope for `/work/beta` matched a `team:beta` row
+  through its `project = "beta"` value; the arm is confined to rows whose
+  `project_id` is empty. The migration now also resolves a row from the session
+  that recorded it before its directory (a basename an older release wrote, a
+  row with no directory), preserves a client-chosen label by re-keying only a
+  `project` value that names that session's directory or worktree, and
+  re-homes a row written from a subdirectory of a checkout to the nearest
+  project root, judged on whole path components so `/work/repo2` stays a
+  different project. Run-time resolution reads the same
+  `<name>-<first 8 of the project id>` layout the migration does, so a worktree
+  whose session has been deleted no longer mints a second project for the same
+  checkout and its migrated rows stay reachable.
 - Fixed: structured memories were keyed by the directory of the session that
   recorded them, so a session with its own git worktree
   (`.../worktrees/<project>-<id prefix>/<branch>`) wrote them under a path that

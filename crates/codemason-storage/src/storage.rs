@@ -1302,18 +1302,29 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
 /// one session and disappears with it, so the next session (and every restart)
 /// saw an empty store even though the rows were still in the database. A row
 /// is keyed by the project it belongs to instead, and this migration backfills
-/// the key from what is on record:
+/// the key from what is on record, in order:
 ///
-/// 1. the session that owned the directory, while its row exists;
-/// 2. the project whose worktree is the directory (a session that runs in the
+/// 1. a team's bucket, whose rows `team_memory_write` wrote, is keyed in the
+///    `team:<name>` namespace a team's reads are confined to now;
+/// 2. the session that recorded the row, while its row exists - the strongest
+///    evidence there is, and the only one that re-homes a directory that was
+///    never a checkout (a client label, a basename an older release wrote);
+/// 3. the session that owned the directory, matched on the directory itself;
+/// 4. the project whose worktree is the directory (a session that runs in the
 ///    project root, with no worktree of its own);
-/// 3. the project a session worktree belongs to, read from the
+/// 5. the project a session worktree belongs to, read from the
 ///    `<name>-<first 8 of the project id>` layout
 ///    `project::worktree::session_worktree_path` writes. This is what re-homes
-///    the rows of sessions that have since been deleted.
+///    the rows of sessions that have since been deleted;
+/// 6. the nearest project root the directory sits inside, on whole path
+///    components, so `/work/repo/src` belongs to `/work/repo` and never to
+///    `/work/repo2`.
 ///
-/// A row none of those resolve keeps an empty `project_id` and stays visible
-/// through the legacy `project` path scope.
+/// A row none of those resolve keeps an empty `project_id`. No scope admits
+/// such a row, whatever its `project` column says: one written with no project
+/// at all is not handed to every project that asks, because a scoped
+/// `/memory clear` would then delete another project's memories. The unscoped
+/// API is what reaches them.
 fn add_memory_columns(tx: &Connection) -> Result<()> {
     let has_project_id: bool = tx
         .prepare_cached(
@@ -1330,7 +1341,56 @@ fn add_memory_columns(tx: &Connection) -> Result<()> {
          ON memories(project_id, updated_at DESC);",
     )?;
 
-    // Rules 1 and 2 in one statement, so a database with many memories is
+    // Rule 1: a team's bucket. Its rows are the ones `team_memory_write`
+    // wrote, and nothing after this may claim them: the project heuristics
+    // below would read `project = 'alpha'` as a checkout called `alpha` and
+    // hand the team's notes - which a project-scoped `memory_forget` could then
+    // delete - to that project.
+    tx.execute(
+        "UPDATE memories SET project_id = 'team:' || project \
+         WHERE project_id = '' AND project != '' AND source = 'team_memory_write'",
+        [],
+    )?;
+
+    // Rule 2: the session that recorded the row, asked before its directory is.
+    // A row `project = 'alpha'` beside a real session id belongs to that
+    // session's project, and the directory it names may never have been a
+    // checkout at all (a basename an older release wrote, a row with no
+    // directory). A value that names neither the directory nor the worktree of
+    // the session that wrote it is a label its client chose, and that namespace
+    // is left alone - as is a team's, which rule 1 has already keyed.
+    let recorded_by: Vec<(i64, String, String)> = tx
+        .prepare(
+            "SELECT id, session_id, project FROM memories \
+             WHERE project_id = '' AND session_id != ''",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (id, session_id, project) in recorded_by {
+        let owner: Option<(String, String, String)> = tx
+            .prepare_cached(
+                "SELECT project_id, COALESCE(directory, ''), COALESCE(worktree, '') \
+                 FROM sessions WHERE id = ?1 AND project_id != ''",
+            )?
+            .query_row(params![session_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
+        let Some((project_id, directory, worktree)) = owner else {
+            continue;
+        };
+        if project.is_empty()
+            || names_directory(&project, &directory)
+            || names_directory(&project, &worktree)
+        {
+            tx.execute(
+                "UPDATE memories SET project_id = ?1 WHERE id = ?2",
+                params![project_id, id],
+            )?;
+        }
+    }
+
+    // Rules 3 and 4 in one statement, so a database with many memories is
     // re-keyed without a round trip per row.
     tx.execute_batch(
         "UPDATE memories SET project_id = COALESCE(
@@ -1343,8 +1403,8 @@ fn add_memory_columns(tx: &Connection) -> Result<()> {
          WHERE project_id = '' AND project != '';",
     )?;
 
-    // What is left was written by a session whose row is gone; its directory
-    // is still a session worktree of one of the stored projects.
+    // Rule 5: what is left was written by a session whose row is gone; its
+    // directory is still a session worktree of one of the stored projects.
     let unkeyed: Vec<String> = tx
         .prepare("SELECT DISTINCT project FROM memories WHERE project_id = '' AND project != ''")?
         .query_map([], |r| r.get(0))?
@@ -1357,7 +1417,54 @@ fn add_memory_columns(tx: &Connection) -> Result<()> {
             )?;
         }
     }
+
+    // Rule 6: a row written from a subdirectory of a checkout whose session is
+    // gone. `/work/repo/src` is the project rooted at `/work/repo`, matched on
+    // whole path components so `/work/repo2` stays a different project, and the
+    // nearest (longest) root wins when several contain the directory.
+    let projects: Vec<(String, String)> = tx
+        .prepare("SELECT id, worktree FROM projects WHERE worktree != ''")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    if !projects.is_empty() {
+        let unkeyed: Vec<(i64, String)> = tx
+            .prepare("SELECT id, project FROM memories WHERE project_id = '' AND project != ''")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        for (id, directory) in unkeyed {
+            let owner = projects
+                .iter()
+                .filter(|(_, root)| is_under(&directory, root))
+                .max_by_key(|(_, root)| root.len())
+                .map(|(project_id, _)| project_id);
+            if let Some(project_id) = owner {
+                tx.execute(
+                    "UPDATE memories SET project_id = ?1 WHERE id = ?2",
+                    params![project_id, id],
+                )?;
+            }
+        }
+    }
     Ok(())
+}
+
+/// Whether a memory's `project` value names `directory`: the path itself, or
+/// the basename an older release wrote in its place.
+fn names_directory(key: &str, directory: &str) -> bool {
+    if directory.is_empty() {
+        return false;
+    }
+    key == directory || Path::new(directory).file_name().and_then(|n| n.to_str()) == Some(key)
+}
+
+/// Whether `directory` is `root` itself or sits inside it, judged on whole path
+/// components: `/work/repo/src` is under `/work/repo`, `/work/repo2` is not.
+fn is_under(directory: &str, root: &str) -> bool {
+    match directory.strip_prefix(root) {
+        Some("") => true,
+        Some(rest) => rest.starts_with('/') || rest.starts_with('\\'),
+        None => false,
+    }
 }
 
 /// The project a session-worktree directory belongs to, read from the
@@ -9338,12 +9445,20 @@ impl MemoryScope {
     ///
     /// A row matches when its `project_id` is this project's. A row an earlier
     /// release wrote carries no project id, so it is matched on the legacy
-    /// `project` column instead; a row with neither key is admitted, being a
-    /// pre-fix auto-extracted memory that a scoped recall still shows and that
-    /// the session which can see it must also be able to remove.
+    /// `project` column instead - and only such a row is: a keyed row keeps its
+    /// own key whatever its `project` column happens to say, so a team's
+    /// `team:<name>` bucket or another project's memory is never reachable from
+    /// a scope that merely shares a name or a path with it.
+    ///
+    /// A row with neither key is admitted by no scope at all. It is a memory
+    /// nothing on record identifies, and handing it to every scope would let a
+    /// scoped `/memory clear` delete another project's memories. The unscoped
+    /// API (`Storage::search_memories`, `Storage::list_memories`) is what
+    /// reaches one.
     ///
     /// A scope with no project id (a directory outside every project) matches
-    /// on the directory keys alone.
+    /// on the directory keys alone, and a scope with no key of any kind matches
+    /// nothing rather than everything.
     ///
     /// The clause numbers its placeholders from `first_param`, so a caller that
     /// binds other values first can place them ahead of the scope values.
@@ -9355,34 +9470,33 @@ impl MemoryScope {
     fn sql_clause(&self, first_param: usize) -> (String, Vec<Box<dyn rusqlite::types::ToSql>>) {
         let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
         let legacy = self.legacy_keys();
+        let mut arms: Vec<String> = Vec::new();
+        let mut next = first_param;
 
-        // The `project IN (?, ...)` arm, numbered after any project-id value.
-        let offset = usize::from(!self.project_id.is_empty());
-        let legacy_arm = |list: &[String]| -> String {
-            if list.is_empty() {
-                return "project = ''".to_string();
-            }
-            let placeholders: Vec<String> = (0..list.len())
-                .map(|i| format!("?{}", first_param + offset + i))
-                .collect();
-            format!("(project IN ({}) OR project = '')", placeholders.join(", "))
-        };
-
-        let clause = if self.project_id.is_empty() {
-            let arm = legacy_arm(&legacy);
-            for key in &legacy {
-                params_vec.push(Box::new(key.clone()));
-            }
-            format!("({arm})")
-        } else {
+        if !self.project_id.is_empty() {
+            arms.push(format!("project_id = ?{next}"));
             params_vec.push(Box::new(self.project_id.clone()));
-            let arm = legacy_arm(&legacy);
+            next += 1;
+        }
+
+        if !legacy.is_empty() {
+            let placeholders: Vec<String> = (0..legacy.len())
+                .map(|i| format!("?{}", next + i))
+                .collect();
+            arms.push(format!(
+                "(project_id = '' AND project IN ({}))",
+                placeholders.join(", ")
+            ));
             for key in &legacy {
                 params_vec.push(Box::new(key.clone()));
             }
-            format!("(project_id = ?{first_param} OR (project_id = '' AND {arm}))")
-        };
-        (clause, params_vec)
+        }
+
+        if arms.is_empty() {
+            // No key of any kind: nothing is this scope's.
+            return ("(0)".to_string(), params_vec);
+        }
+        (format!("({})", arms.join(" OR ")), params_vec)
     }
 }
 

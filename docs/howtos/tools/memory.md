@@ -10,6 +10,14 @@ restart) still recalls what the project's other sessions stored. See
 `memory.cross_project.enabled` in [config](../config.md) to search across
 projects.
 
+A scope shows a row an earlier release wrote only when that row names one of
+the scope's directories. A row with **neither** a project id nor a directory
+belongs to no project, so no project's `memory_recall`, `/memory clear` or
+`memory_forget` shows or deletes it; only the unscoped API reaches one. A
+team's bucket is not a project's either: `team_memory_write` keys its rows
+`team:<name>`, so a project-scoped recall or forget cannot reach one even when
+the team is named after a directory.
+
 | Tool | Description |
 |------|-------------|
 | `memory_store` | Store a structured memory (category, tags, confidence). |

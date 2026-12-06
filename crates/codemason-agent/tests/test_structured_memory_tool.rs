@@ -249,8 +249,27 @@ async fn test_memory_recall_cross_project_opt_in_returns_every_project() {
 
 #[tokio::test]
 async fn test_memory_recall_sees_legacy_rows_with_no_project_key() {
-    // Rows auto-extracted before the project-key fix carry `project = ""`.
-    // Scoping must not orphan them silently.
+    // Rows an earlier release wrote carry their session's directory and no
+    // project id. Scoping must not orphan them silently.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    seed(&storage, "legacy extracted note", "/work/alpha");
+
+    let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", Config::default());
+    let out = MemoryRecallTool
+        .execute(json!({ "query": "legacy", "min_confidence": 0.0 }), &ctx)
+        .await
+        .expect("recall should succeed");
+
+    let meta = out.metadata.expect("metadata");
+    assert_eq!(meta["result_count"], 1, "content: {}", out.content);
+}
+
+#[tokio::test]
+async fn test_memory_recall_does_not_claim_a_row_with_no_key() {
+    // A row with neither a project id nor a directory belongs to nobody.
+    // Showing it in every project let one checkout's `memory_forget` delete
+    // another's notes, so no project's recall returns it; the unscoped API is
+    // what reaches one.
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     seed(&storage, "legacy extracted note", "");
 
@@ -261,7 +280,7 @@ async fn test_memory_recall_sees_legacy_rows_with_no_project_key() {
         .expect("recall should succeed");
 
     let meta = out.metadata.expect("metadata");
-    assert_eq!(meta["result_count"], 1, "content: {}", out.content);
+    assert_eq!(meta["result_count"], 0, "content: {}", out.content);
 }
 
 #[tokio::test]
@@ -495,9 +514,10 @@ async fn test_memory_forget_cross_project_flag_without_the_switch_is_refused() {
 #[tokio::test]
 async fn test_memory_forget_reaches_legacy_empty_project_rows() {
     // A row a scoped `memory_recall` can show must be deletable through the same
-    // scope, or a corrected memory could never be replaced.
+    // scope, or a corrected memory could never be replaced. A row an earlier
+    // release wrote carries its directory and no project id.
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
-    seed(&storage, "legacy note", "");
+    seed(&storage, "legacy note", "/work/alpha");
 
     let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", Config::default());
 
@@ -509,6 +529,28 @@ async fn test_memory_forget_reaches_legacy_empty_project_rows() {
     assert_eq!(
         storage.count_memories().expect("count"),
         0,
-        "the empty-key row is visible to a scoped recall, so the scope covers it"
+        "the directory-keyed row is visible to a scoped recall, so the scope covers it"
+    );
+}
+
+#[tokio::test]
+async fn test_memory_forget_leaves_a_row_with_no_key() {
+    // A row with neither a project id nor a directory is nobody's. It used to
+    // be visible to every scope, so `memory_forget` in one checkout deleted
+    // another project's notes; no scope covers it now.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    seed(&storage, "legacy note", "");
+
+    let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", Config::default());
+
+    MemoryForgetTool
+        .execute(json!({ "category": "fact" }), &ctx)
+        .await
+        .expect("forget succeeds and deletes nothing");
+
+    assert_eq!(
+        storage.count_memories().expect("count"),
+        1,
+        "an unidentifiable row is out of every project's scope"
     );
 }

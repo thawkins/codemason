@@ -224,8 +224,9 @@ fn search_memories_for_project_excludes_other_projects() {
     let storage = storage();
     add(&storage, "kafka retry backoff", "/work/alpha");
     add(&storage, "kafka retry backoff", "/work/beta");
-    // A legacy row with an empty project key (auto-extracted before the fix).
-    add(&storage, "kafka retry backoff legacy", "");
+    // A row with neither a project id nor a directory: nothing on record says
+    // whose it is, so no project's scope may claim it.
+    add(&storage, "kafka retry backoff orphan", "");
 
     let scoped = storage
         .search_memories_in_scope(&scope("/work/alpha"), "kafka", None, None, 10, 0.0, false)
@@ -235,8 +236,9 @@ fn search_memories_for_project_excludes_other_projects() {
     projects.sort_unstable();
     assert_eq!(
         projects,
-        vec!["", "/work/alpha"],
-        "only this project plus the legacy empty-key row may be returned"
+        vec!["/work/alpha"],
+        "only this project's own rows may be returned: another project's and an \
+         unidentifiable row are not this scope's"
     );
 }
 
@@ -328,11 +330,11 @@ fn delete_memory_in_scope_removes_only_its_own_rows() {
 
 #[test]
 fn delete_memory_in_scope_reaches_legacy_rows() {
-    // A row auto-extracted before the project-key fix carries `project = ""`.
+    // A row an earlier release wrote carries its directory and no project id.
     // A project-scoped recall shows it, so the session must be able to remove
     // it through the same scope.
     let storage = storage();
-    let legacy = add(&storage, "legacy note", "");
+    let legacy = add(&storage, "legacy note", "/work/alpha");
 
     assert!(
         storage
@@ -343,6 +345,42 @@ fn delete_memory_in_scope_reaches_legacy_rows() {
     assert!(
         storage.get_memory(legacy).expect("get").is_none(),
         "the legacy row is gone"
+    );
+}
+
+#[test]
+fn a_row_with_no_key_is_out_of_every_scope() {
+    // A row with neither a project id nor a directory is a memory nothing on
+    // record identifies. Admitting it to every scope let `/memory clear` in one
+    // checkout delete another project's rows, so no scope claims it: the
+    // unscoped API is what reaches one.
+    let storage = storage();
+    let orphan = add(&storage, "orphan note", "");
+
+    assert!(
+        !storage
+            .delete_memory_in_scope(orphan, &scope("/work/alpha"))
+            .expect("delete"),
+        "no scope may claim a row with neither key"
+    );
+    assert_eq!(
+        storage
+            .clear_memories_in_scope(&scope("/work/alpha"))
+            .expect("clear"),
+        0,
+        "clearing a scope leaves an unidentifiable row alone"
+    );
+    assert!(
+        storage.get_memory(orphan).expect("get").is_some(),
+        "the row survives"
+    );
+    assert!(
+        !storage
+            .list_memories_in_scope(&scope("/work/alpha"), 10)
+            .expect("list")
+            .iter()
+            .any(|row| row.id == orphan),
+        "and no scope lists it either"
     );
 }
 

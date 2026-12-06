@@ -79,8 +79,12 @@ pub(super) fn ensure_project_on(conn: &Connection, worktree: &str) -> Result<Pro
 /// Resolves the project id for a new session in `directory`.
 ///
 /// A directory that is some session's own worktree belongs to that session's
-/// project; otherwise the project is the one rooted at the directory's work
-/// tree root.
+/// project. A worktree whose session has been deleted still belongs to the
+/// project that created it - the `<name>-<first 8 of the project id>` layout
+/// says which, and the migration that re-keys memories reads it too - so
+/// resolving it must not mint a second project for the same checkout. Anything
+/// else is the project rooted at the directory's work tree root, created when
+/// it is not on record.
 pub(super) fn project_id_for_directory_on(conn: &Connection, directory: &str) -> Result<String> {
     let root = crate::project::project_root(directory);
     let owner: Option<String> = conn
@@ -92,7 +96,10 @@ pub(super) fn project_id_for_directory_on(conn: &Connection, directory: &str) ->
         .optional()?;
     match owner {
         Some(id) => Ok(id),
-        None => Ok(ensure_project_on(conn, &root)?.id),
+        None => match super::worktree_owner_project_id(conn, &root)? {
+            Some(id) => Ok(id),
+            None => Ok(ensure_project_on(conn, &root)?.id),
+        },
     }
 }
 

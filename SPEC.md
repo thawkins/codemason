@@ -3802,6 +3802,31 @@ a session can remove exactly the rows it could have read - including the
 rows a pre-key release left without a project id, which match on their stored
 directory - and never another project's.
 
+A row with **neither** key - written before the key existed, with no directory
+recorded - is in no scope at all: no project's recall lists it and no project's
+clear deletes it. Admitting it everywhere made `/memory clear` in one checkout
+delete another project's memories. The unscoped API is what reaches one
+(`Storage::search_memories`, `Storage::list_memories`, or
+`memory.cross_project.enabled` with `cross_project: true`).
+
+A team's memory bucket is not a project's: `team_memory_write` keys its rows
+`team:<name>`, a namespace of their own, so a project-scoped recall or
+`memory_forget` cannot reach one merely because the team is named after a
+directory.
+
+**Migration.** Schema 19 re-keys what is already stored, from what is on
+record, in order: a team bucket (`source = 'team_memory_write'`) to
+`team:<name>`; the session that recorded the row, when its `project` value
+names that session's directory or worktree, as a path or as the basename an
+older release wrote (a value naming neither is a label its client chose and
+keeps its own key); the session that owned the directory; the project whose
+worktree it is; the `<name>-<first 8 of the project id>` session-worktree
+layout, which is what re-homes a deleted session's rows; and the nearest
+project root the directory sits inside, judged on whole path components
+(`/work/repo/src` belongs to `/work/repo`, `/work/repo2` does not). Resolution
+at run time reads that same layout, so a worktree whose session is gone still
+resolves to the project that created it instead of minting a second one.
+
 Leaving that scope needs **two** grants, because the tool is auto-approved and
 therefore has no prompt to catch a widened delete. The operator sets
 `memory.cross_project.enabled`, which says the store *may* be shared; and the

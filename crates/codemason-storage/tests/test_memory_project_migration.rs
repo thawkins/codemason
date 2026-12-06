@@ -25,7 +25,7 @@
 
 use std::path::{Path, PathBuf};
 
-use codemason_storage::{SCHEMA_VERSION, Storage};
+use codemason_storage::{MemoryScope, SCHEMA_VERSION, Storage};
 
 /// The schema version the release that keyed memories by directory wrote.
 /// Frozen: it names what that binary left on disk, so it stays 18 however far
@@ -66,7 +66,16 @@ fn upgrading_keys_existing_memories_to_their_project() {
     let project_id;
     let live_worktree;
     let dead_worktree;
-    let (via_session, via_worktree_root, via_dead_worktree, unclassified);
+    let (
+        via_session,
+        via_worktree_root,
+        via_dead_worktree,
+        via_subdirectory,
+        via_basename,
+        team_bucket,
+        unclassified,
+        sibling_checkout,
+    );
 
     {
         let storage = Storage::open(&path).expect("create fixture database");
@@ -132,6 +141,58 @@ fn upgrading_keys_existing_memories_to_their_project() {
             )
             .expect("create");
 
+        // A row written from a subdirectory of the checkout by a session that is
+        // gone: only the nearest project root identifies it.
+        via_subdirectory = storage
+            .create_memory(
+                "five",
+                "fact",
+                "test",
+                0.8,
+                "/work/repo/src",
+                "",
+                "s-gone",
+                &[],
+            )
+            .expect("create");
+
+        // A row an older release keyed by the basename of its session's
+        // worktree, which is what the directory key was before full paths. Its
+        // recorded session identifies the project.
+        via_basename = storage
+            .create_memory("six", "fact", "test", 0.8, "live_branch", "", "s-live", &[])
+            .expect("create");
+
+        // A team's bucket, written by `team_memory_write`, is keyed in the team
+        // namespace: a project called `repo` must never claim it.
+        team_bucket = storage
+            .create_memory(
+                "seven",
+                "workflow",
+                "team_memory_write",
+                0.7,
+                "repo",
+                "",
+                "s-gone",
+                &[],
+            )
+            .expect("create");
+
+        // `/work/repo2` is a different checkout, not a subdirectory of
+        // `/work/repo`: the prefix match is judged on whole path components.
+        sibling_checkout = storage
+            .create_memory(
+                "eight",
+                "fact",
+                "test",
+                0.8,
+                "/work/repo2/src",
+                "",
+                "s-gone",
+                &[],
+            )
+            .expect("create");
+
         rewind_to_pre_project_id(&storage);
     }
 
@@ -161,9 +222,29 @@ fn upgrading_keys_existing_memories_to_their_project() {
         "a deleted session's worktree row is re-keyed from the <name>-<id prefix> layout"
     );
     assert_eq!(
+        read(via_subdirectory),
+        project_id,
+        "a row written from a subdirectory is re-keyed from the nearest project root"
+    );
+    assert_eq!(
+        read(via_basename),
+        project_id,
+        "a basename an older release wrote is re-keyed from the session that wrote it"
+    );
+    assert_eq!(
+        read(team_bucket),
+        "team:repo",
+        "a team bucket is keyed in the team namespace, not as the project called `repo`"
+    );
+    assert_eq!(
         read(unclassified),
         "",
         "a row nothing identifies keeps its legacy directory key"
+    );
+    assert_eq!(
+        read(sibling_checkout),
+        "",
+        "a path that only shares a prefix with a project root is a different checkout"
     );
 
     // And the re-keyed rows are what the project's scope now finds: a session
@@ -175,7 +256,7 @@ fn upgrading_keys_existing_memories_to_their_project() {
         storage
             .count_memories_in_scope(&project_scope)
             .expect("count"),
-        3,
+        5,
         "every row of the project is visible from the project itself"
     );
     assert!(
@@ -184,7 +265,8 @@ fn upgrading_keys_existing_memories_to_their_project() {
             .expect("list")
             .iter()
             .all(|row| row.project_id == project_id),
-        "the unclassified row stays out of the project's scope"
+        "the unclassified row, the sibling checkout and the team's bucket stay out of \
+         the project's scope"
     );
 
     // A session in a worktree resolves through its own row, which is what a
@@ -195,8 +277,89 @@ fn upgrading_keys_existing_memories_to_their_project() {
         storage
             .count_memories_in_scope(&session_scope)
             .expect("count"),
-        3
+        5
     );
+}
+
+#[test]
+fn a_scope_admits_only_its_own_rows() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let alpha = storage.ensure_project("/work/alpha").expect("project");
+    let beta = storage.ensure_project("/work/beta").expect("project");
+
+    // A team's bucket whose team happens to be called `alpha`, so its `project`
+    // column reads exactly like a legacy directory key.
+    let team = storage
+        .create_memory(
+            "t",
+            "workflow",
+            "team_memory_write",
+            0.7,
+            "alpha",
+            "team:alpha",
+            "",
+            &[],
+        )
+        .expect("team row");
+    // A row an earlier release keyed by the directory of its session.
+    let legacy = storage
+        .create_memory("l", "fact", "test", 0.8, "/work/alpha", "", "", &[])
+        .expect("legacy row");
+    // A row with neither key: nothing on record says whose it is.
+    let orphan = storage
+        .create_memory("o", "fact", "test", 0.8, "", "", "", &[])
+        .expect("orphan row");
+    let beta_row = storage
+        .create_memory("b", "fact", "test", 0.8, "/work/beta", "", "", &[])
+        .expect("beta row");
+    storage
+        .create_memory("k", "fact", "test", 0.8, "/work/beta", &beta.id, "", &[])
+        .expect("beta row");
+
+    let scoped = |scope: &MemoryScope| -> Vec<i64> {
+        let mut ids: Vec<i64> = storage
+            .list_memories_in_scope(scope, 50)
+            .expect("list")
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+
+    // A project's own scope: its keyed and legacy rows, and nothing else.
+    let alpha_scope = storage.memory_scope(Path::new("/work/alpha"));
+    assert_eq!(alpha_scope.project_id, alpha.id);
+    assert_eq!(scoped(&alpha_scope), vec![legacy]);
+
+    // The fallback a resolution error leaves behind - no project id, the
+    // directory alone - reaches the legacy row and no keyed one. The team's
+    // bucket is named `alpha` too, and must not be handed over.
+    let unresolved = MemoryScope {
+        project_id: String::new(),
+        directory: PathBuf::from("/work/alpha"),
+    };
+    assert_eq!(scoped(&unresolved), vec![legacy]);
+
+    // A scope with no key of any kind matches nothing rather than everything.
+    let empty = MemoryScope::default();
+    assert_eq!(
+        scoped(&empty),
+        Vec::<i64>::new(),
+        "a scopeless scope must not match every row"
+    );
+
+    // Clearing a scope takes only what that scope is: the orphan and the team's
+    // bucket survive a clear of beta, and so does alpha's row.
+    let beta_scope = storage.memory_scope(Path::new("/work/beta"));
+    assert_eq!(
+        storage.clear_memories_in_scope(&beta_scope).expect("clear"),
+        2
+    );
+    assert!(storage.get_memory(team).expect("read").is_some());
+    assert!(storage.get_memory(legacy).expect("read").is_some());
+    assert!(storage.get_memory(orphan).expect("read").is_some());
+    assert!(storage.get_memory(beta_row).expect("read").is_none());
 }
 
 #[test]
