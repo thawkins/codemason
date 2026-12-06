@@ -1269,7 +1269,7 @@ Permission requests include:
 | `path` | Target path (for file operations) |
 | `command` | Command string (for `Bash`) |
 | `created_at` | Unix timestamp |
-| `timeout_secs` | Timeout before auto-deny (default 120 s) |
+| `timeout_secs` | Timeout before auto-deny: the wait the `PermissionRequested` event reports (a forced checkpoint's `checkpoint_timeout_secs`), else 120 s |
 
 ### 4.4 Permission Rules Evaluation
 

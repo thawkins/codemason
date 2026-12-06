@@ -99,6 +99,7 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
                 description: s("d"),
                 options: vec![],
                 tool_call: None,
+                timeout_secs: None,
             },
             "PermissionRequested",
             Some("s"),

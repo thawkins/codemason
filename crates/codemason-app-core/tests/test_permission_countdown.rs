@@ -141,6 +141,7 @@ async fn test_permission_requested_event_queues_120_second_timeout() {
         description: "create: crates/codemason-tui/tests/test_permission_countdown.rs".to_string(),
         options: vec![],
         tool_call: None,
+        timeout_secs: None,
     })
     .await;
 
@@ -163,5 +164,39 @@ async fn test_permission_requested_event_queues_120_second_timeout() {
             .get("created_at")
             .and_then(serde_json::Value::as_u64)
             .is_some()
+    );
+}
+
+/// A request that says how long it waits queues that wait, so the dialog's
+/// countdown matches the requester's real deadline (audit AC2-05, owner
+/// decision D-06): a forced checkpoint waits `checkpoint_timeout_secs`, not
+/// the ordinary 120 seconds.
+#[tokio::test]
+async fn test_permission_requested_event_queues_the_requested_timeout() {
+    let mut app = make_app();
+    app.session.session_id = Some("session-1".to_string());
+
+    app.handle_event(Event::PermissionRequested {
+        session_id: "session-1".to_string(),
+        request_id: "req-2".to_string(),
+        permission: "file:write".to_string(),
+        description: "checkpoint: rm -rf target".to_string(),
+        options: vec![],
+        tool_call: None,
+        timeout_secs: Some(600),
+    })
+    .await;
+
+    let request = app
+        .session
+        .permission_queue
+        .front()
+        .expect("permission request should be queued");
+    assert_eq!(
+        request
+            .metadata
+            .get("timeout_secs")
+            .and_then(serde_json::Value::as_u64),
+        Some(600)
     );
 }

@@ -78,6 +78,7 @@ fn request_permission(events: &UnboundedSender<Event>, id: &str) {
             description: "rm -rf target/temp/x".to_string(),
             options: Vec::new(),
             tool_call: None,
+            timeout_secs: None,
         })
         .expect("send permission request");
 }
@@ -933,6 +934,7 @@ fn request_for_call(
                 name: tool.to_string(),
                 input,
             }),
+            timeout_secs: None,
         })
         .expect("send permission request");
 }

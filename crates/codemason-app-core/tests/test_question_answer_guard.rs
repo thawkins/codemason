@@ -169,6 +169,7 @@ async fn test_question_highlight_survives_a_queued_question() {
         description: "ls".to_string(),
         options: Vec::new(),
         tool_call: None,
+        timeout_secs: None,
     })
     .await;
     assert_eq!(app.session.questions[0].selected_index, 1);

@@ -806,6 +806,10 @@ without requiring keyboard input. The event loop redraws continuously
 while the dialog is visible.
 
 - Default timeout: **120 seconds** (2 minutes)
+- The countdown follows the request's own wait: the `PermissionRequested`
+  event carries `timeout_secs`, so a forced checkpoint counts down its
+  `checkpoint_timeout_secs` and a `team:spawn_override` prompt its 5 minutes.
+  A request that omits it is shown with the 120-second default
 - When the timeout is reached, the dialog shows **`(EXPIRED)`** and the
   request is auto-denied
 

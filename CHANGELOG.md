@@ -280,6 +280,14 @@
 
 ### Fixed
 
+- Fixed: the permission dialog's countdown shows the real deadline. It always
+  counted down 120 seconds, while a forced destructive-action checkpoint
+  waits the configurable `checkpoint_timeout_secs` and a
+  `team:spawn_override` prompt 5 minutes. The `PermissionRequested` event
+  now carries an optional `timeout_secs`, which the app queues; a request
+  without it keeps the 120-second default, and the HTTP event stream is
+  unchanged (deep-refactor audit 2026-12-05, AC2-05, owner decision D-06).
+
 - Fixed: tool-call arguments left buffered for a call already in the
   transcript are applied on the next event of any kind, such as streamed text
   or a tool result. The backstop drain used to run only before the next tool

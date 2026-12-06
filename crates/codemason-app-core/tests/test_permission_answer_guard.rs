@@ -28,6 +28,7 @@ async fn request(app: &mut App, id: &str) {
         description: "ls".to_string(),
         options: Vec::new(),
         tool_call: None,
+        timeout_secs: None,
     })
     .await;
 }

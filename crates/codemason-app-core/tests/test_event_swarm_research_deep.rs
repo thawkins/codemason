@@ -457,6 +457,7 @@ async fn permission_requested_duplicate_and_other_session_are_ignored() {
             description: "write a file".to_string(),
             options: vec!["once".to_string()],
             tool_call: None,
+            timeout_secs: None,
         })
         .await;
     }
@@ -473,6 +474,7 @@ async fn permission_requested_duplicate_and_other_session_are_ignored() {
         description: "other session".to_string(),
         options: Vec::new(),
         tool_call: None,
+        timeout_secs: None,
     })
     .await;
     assert_eq!(

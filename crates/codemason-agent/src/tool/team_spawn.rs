@@ -12,6 +12,10 @@ use crate::tool::metadata::MetadataBuilder;
 
 use super::{Tool, ToolContext, ToolOutput};
 
+/// How long a `team:spawn_override` prompt waits for the user before it is
+/// treated as denied; also reported on the request so the countdown matches.
+const SPAWN_OVERRIDE_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(5);
+
 /// Spawns a named teammate into an existing team.
 pub struct TeamSpawnTool;
 
@@ -154,58 +158,56 @@ impl Tool for TeamSpawnTool {
                 description,
                 options: vec![],
                 tool_call: None,
+                timeout_secs: Some(SPAWN_OVERRIDE_TIMEOUT.as_secs()),
             });
 
             // Wait for the user's decision with a timeout to prevent indefinite blocking.
-            let allowed = tokio::time::timeout(
-                std::time::Duration::from_mins(5), // 5 minute timeout
-                async {
-                    loop {
-                        match rx.recv().await {
-                            Ok(Event::PermissionReplied {
-                                session_id: ref s,
-                                request_id: ref rid,
-                                allowed,
-                                ..
-                            }) if s == &ctx.session_id && rid == &request_id => {
-                                tracing::info!(
-                                    session_id = %ctx.session_id,
-                                    request_id = %request_id,
-                                    allowed = allowed,
-                                    "Received PermissionReplied for team:spawn_override"
-                                );
-                                break allowed;
-                            }
-                            Ok(Event::PermissionReplied {
-                                session_id: ref s,
-                                request_id: ref rid,
-                                ..
-                            }) => {
-                                tracing::debug!(
-                                    expected_session = %ctx.session_id,
-                                    received_session = %s,
-                                    expected_request = %request_id,
-                                    received_request = %rid,
-                                    "Ignoring mismatched PermissionReplied event"
-                                );
-                            }
-                            Ok(other) => {
-                                tracing::trace!(
-                                    "Received other event while waiting for permission: {:?}",
-                                    other.type_name()
-                                );
-                            }
-                            Err(RecvError::Lagged(n)) => {
-                                tracing::warn!("Event bus lagged, dropped {} events", n);
-                            }
-                            Err(RecvError::Closed) => {
-                                tracing::error!("Event bus closed while waiting for permission");
-                                return false; // Deny on error
-                            }
+            let allowed = tokio::time::timeout(SPAWN_OVERRIDE_TIMEOUT, async {
+                loop {
+                    match rx.recv().await {
+                        Ok(Event::PermissionReplied {
+                            session_id: ref s,
+                            request_id: ref rid,
+                            allowed,
+                            ..
+                        }) if s == &ctx.session_id && rid == &request_id => {
+                            tracing::info!(
+                                session_id = %ctx.session_id,
+                                request_id = %request_id,
+                                allowed = allowed,
+                                "Received PermissionReplied for team:spawn_override"
+                            );
+                            break allowed;
+                        }
+                        Ok(Event::PermissionReplied {
+                            session_id: ref s,
+                            request_id: ref rid,
+                            ..
+                        }) => {
+                            tracing::debug!(
+                                expected_session = %ctx.session_id,
+                                received_session = %s,
+                                expected_request = %request_id,
+                                received_request = %rid,
+                                "Ignoring mismatched PermissionReplied event"
+                            );
+                        }
+                        Ok(other) => {
+                            tracing::trace!(
+                                "Received other event while waiting for permission: {:?}",
+                                other.type_name()
+                            );
+                        }
+                        Err(RecvError::Lagged(n)) => {
+                            tracing::warn!("Event bus lagged, dropped {} events", n);
+                        }
+                        Err(RecvError::Closed) => {
+                            tracing::error!("Event bus closed while waiting for permission");
+                            return false; // Deny on error
                         }
                     }
-                },
-            )
+                }
+            })
             .await;
 
             let allowed = match allowed {

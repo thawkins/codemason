@@ -127,6 +127,8 @@ fn publish_update(bus: &EventBus, session_id: &str, update: RemoteUpdate) {
                 description,
                 options,
                 tool_call: None,
+                // The remote side owns the deadline and does not report it.
+                timeout_secs: None,
             });
         }
         RemoteUpdate::QuestionRequested {

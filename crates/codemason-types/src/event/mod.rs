@@ -118,6 +118,11 @@ pub struct PermissionToolCall {
     pub input: serde_json::Value,
 }
 
+/// The permission-prompt wait a frontend assumes when a
+/// [`Event::PermissionRequested`] carries no `timeout_secs`: the ordinary
+/// prompt's 120 seconds.
+pub const DEFAULT_PERMISSION_TIMEOUT_SECS: u64 = 120;
+
 /// A discrete occurrence in the lifecycle of a session.
 ///
 /// TODO: Consider using `Cow<'static, str>` for string fields that are
@@ -224,6 +229,13 @@ pub enum Event {
         /// a tool call; a frontend previews it from this.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool_call: Option<PermissionToolCall>,
+        /// How long the requester waits for a reply, in seconds, before it
+        /// treats the request as denied, so a frontend's countdown matches the
+        /// real deadline (audit AC2-05, owner decision D-06). `None` when the
+        /// requester did not say; a frontend then assumes
+        /// [`DEFAULT_PERMISSION_TIMEOUT_SECS`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_secs: Option<u64>,
     },
     /// The user has replied to a permission request.
     PermissionReplied {

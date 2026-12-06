@@ -533,6 +533,7 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             description,
             options,
             tool_call: _,
+            timeout_secs: _,
         } => to_data(&PermReqP {
             session_id,
             request_id,
