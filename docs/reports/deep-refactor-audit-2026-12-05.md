@@ -225,9 +225,9 @@ Re-derive function lengths by brace counting: `awk -f target/temp/deep-refactor3
 | Car Z | Move the `slash.rs` spec and team arms into new files. | codeindex guard tests, `test_block_in_place_guard`, `check_tool_rename.py:655, 663`, and one `silent-error-baseline.txt` entry |
 
 
-### Car Z test-edit list (draft, 2026-12-06, for owner approval)
+### Car Z test-edit list (2026-12-06)
 
-Pins re-derived at `a43277cb`. Every edit below is listed in advance; nothing outside this list may be touched. Each item is approved or rejected on its own.
+**Approved by the owner, all items (2026-12-06).** Pins re-derived at `a43277cb`. Every edit below is listed in advance; nothing outside this list may be touched. Each item is approved or rejected on its own.
 
 | # | Item | Production change | Test edits needed | Assertions removed |
 |---|------|-------------------|-------------------|--------------------|
@@ -294,7 +294,7 @@ Statuses: `Proposed`, `Approved`, `In progress`, `Blocked`, `Superseded`, `Done`
 | L. Infra | IN-01, IN-03, IN-06, IN-07 (IN-02 dropped; IN-04 and IN-05 after D-05) | Same build | `cargo metadata --locked` (graph and `Cargo.lock` unchanged); `cargo check --locked` on the touched crates; `scripts/count_definitions.py --self-test` | **Done**: IN-01, IN-03, IN-06 and IN-07 earlier; IN-04 and IN-05 after D-05 (14 files deleted, car-L branch). IN-02 is **dropped with PERF-078**: it is a bench whose `[[bench]]` target was never registered, and with no perf gate there is nothing for that bench to feed. The bench half of the old validation (`cargo bench --no-run`, a non-vacuity run of the bench guard) went with it |
 | M. Monsters | section 5 monster rows, one function per commit | Same behaviour | each crate's suite, unchanged (agent 3037, app-core 3798, gui 1025); workspace clippy; every `scripts/check-*.sh` | **Done** (car-M branch, 10 commits). Lengths re-derived at `6d5c9885`, before and after: `spawn_teammate_internal` 498 to 168 (its agent loop is now the `TeammateTurns` task, longest method 55); `commit_member_status` 228 to 79; `start_watchdog` 207 to 30; `github_snapshot` 320 to 147 (forge requests keep their order); `slash_router` 313 to 60; `slash_dirs` 312 to 75; `advance_spec_impl` 184 to 113; `draw_blocks` 185 to 137; `prompt_ui` 173 to 105; `SessionsView::show` 244 to 162. `execute_slash_command_inner` (379) is **Deliberate**: one dispatch `match`, like `handle_focused_event` (section 8). The `/dirs` help literal stays inline because its indentation is part of the text; a string check confirmed no moved arm carried such a literal |
 | T. Test scratch out of `/tmp` | IN-10 | Same assertions; only where fixtures live changes | Re-derive the count at the branch point; per crate, the suite passes unchanged and its count goes to 0; a guard script (`check-test-scratch.sh`) fails on a reintroduced call; non-vacuity: seed one call and show the guard fails | **Superseded** by the test-scratch sweep merged to `main` alongside #177 (16 crates gained `tests/target_temp.rs`; the tests that need a directory outside any repository keep the system temp dir, with a comment). The planned guard script was not part of that sweep |
-| Z. Structural | section 6 (GU-09 rest, GU-10, AC-07, AF-08/09 app-core, the `slash.rs` move) | Every sanctioned test edit listed in advance, then approved; guard rewrites get a non-vacuity proof | full workspace suite | Blocked: the test-edit list is drafted (section 6, "Car Z test-edit list", items Z1-Z7) and waits for approval |
+| Z. Structural | section 6 (GU-09 rest, GU-10, AC-07, AF-08/09 app-core, the `slash.rs` move) | Every sanctioned test edit listed in advance, then approved; guard rewrites get a non-vacuity proof | full workspace suite | In progress: the test-edit list (section 6, "Car Z test-edit list", items Z1-Z7) was approved in full on 2026-12-06 |
 | - | Section 7 | - | - | Owner decisions |
 | - | Section 8 | - | - | Deliberate |
 
