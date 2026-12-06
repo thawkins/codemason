@@ -1454,12 +1454,11 @@ impl Shell {
     /// Without attached sources there is no runtime, so they are dropped.
     fn run_dialog_keys(&mut self, ctx: &egui::Context) {
         let keys = dialogs::take_keys(ctx);
-        let lines = dialogs::take_slash_commands(ctx);
         let requests = dialogs::take_requests(ctx);
         let Some(sources) = self.sources.as_ref() else {
             return;
         };
-        if keys.is_empty() && lines.is_empty() && requests.is_empty() {
+        if keys.is_empty() && requests.is_empty() {
             return;
         }
         // A dialog sends Esc to close itself, never to stop the turn.
@@ -1477,11 +1476,6 @@ impl Shell {
                         .block_on(self.app.connector_catalogue_uninstall(&id));
                 }
             }
-        }
-        // A prompt-template body is text by nature: it goes on to the agent as
-        // an ordinary user turn, which is what `/template` does too.
-        for line in lines {
-            run_slash_keeping_draft(&mut self.app, &sources.runtime, &line);
         }
         ctx.request_repaint();
     }
@@ -1704,25 +1698,5 @@ impl eframe::App for Shell {
         // still saves what `/quit` saves.
         self.app.quit();
         self.finish_quit();
-    }
-}
-
-/// Run a slash command picked from a menu, the ribbon or a status chip as a
-/// typed one runs: queued while a turn runs, except `/quit`, `/exit` and
-/// `/cancel` (UI-01, `App::run_or_queue_slash_command`). The unsent draft is
-/// kept: `App::execute_slash_command` clears the prompt because it is
-/// normally the prompt's own submission, and a click is not. The draft, its
-/// cursor and the slash menu come back only when the command left the prompt
-/// empty, so one that writes the prompt keeps its text.
-fn run_slash_keeping_draft(app: &mut App, runtime: &Handle, line: &str) {
-    let draft = app.session.input.clone();
-    let cursor = app.session.input_cursor;
-    let menu = app.slash_menu.clone();
-    // INTENTIONAL: a full queue sets the status line; the draft is kept below.
-    let _ = runtime.block_on(app.run_or_queue_slash_command(line.to_string()));
-    if app.session.input.is_empty() {
-        app.session.input = draft;
-        app.session.input_cursor = cursor;
-        app.slash_menu = menu;
     }
 }
