@@ -155,11 +155,28 @@ pub fn record_status_transition(team_dir: &Path, entry: &StatusHistoryEntry) {
 
 /// The fallible body of [`record_status_transition`], exposed so tests can
 /// assert on the write rather than on a swallowed error.
+///
+/// The append never creates the team directory. A status write releases the
+/// config lock before it records its history line, so a write that loses the
+/// race with a removal (`/team delete`, `/team cleanup`, the Cleanup dialog's
+/// forced pass) can arrive here after the directory is gone. Re-creating it
+/// would resurrect a folder the caller has already reported removed, and would
+/// make the removal itself fail with `ENOTEMPTY` when it races the other way.
+/// The history is observability, not a gate, so a directory that is gone simply
+/// ends the log (`record_status_transition` warns and swallows).
 pub fn try_record_status_transition(
     team_dir: &Path,
     entry: &StatusHistoryEntry,
 ) -> std::io::Result<()> {
-    fs::create_dir_all(team_dir)?;
+    if !team_dir.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!(
+                "team directory {} is gone, so its status history ends here",
+                team_dir.display()
+            ),
+        ));
+    }
     let path = history_path(team_dir);
 
     // NFR-004: check the size *before* the append so the live file is bounded

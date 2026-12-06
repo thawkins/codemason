@@ -360,6 +360,25 @@
 
 ### Fixed
 
+- Fixed: a forced Cleanup pass no longer races what still drives the team folder
+  it removes, and no longer touches a same-named team in another project. The
+  removal now stops what writes into the directory *before* deleting it, in the
+  order `/team delete` uses plus the manager the dialog can force past: the
+  swarm auto-complete job, then the team-leader sub-agent (found by the folder's
+  own recorded `lead_session_id`, so a leader is not left running model and tool
+  calls against a folder that is gone), then the `Disbanded` write under the
+  exclusive lock (which is what stops a concurrent `spawn_teammate` from
+  re-creating `config.json`), and then the manager's runtime, whose teammates,
+  poll loops and watchdog are stopped and awaited before it is unbound. A
+  status-history append never creates the team directory either: a write that
+  loses the race with a removal used to `create_dir_all` the folder back after
+  it had been reported removed - or make the removal itself fail with
+  `ENOTEMPTY` - and now simply ends that team's history
+  (`codemason_agent::team::try_record_status_transition`). Unbinding the
+  manager, cancelling its swarm job and dropping it from the Teams pane are
+  scoped by the folder, not by the team name, so removing one project's `alpha`
+  leaves another project's `alpha` running: a team name is unique per project,
+  not per machine.
 - Fixed: Auto-fix records its wake-ups again, so a CI failure, a merge conflict
   or a reviewer comment actually wakes the bound session. `autofix_events`
   gained `binding_scoped` after `SCHEMA_VERSION` had already been bumped to 17,

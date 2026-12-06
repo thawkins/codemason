@@ -1,4 +1,5 @@
 //! Event bus event handling for the TUI and GUI.
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -3497,8 +3498,30 @@ impl App {
     /// left the Teams popup hides too (FR-053), so a removed team cannot keep
     /// a window open showing a lead row with no team.
     pub(crate) fn drop_team_from_pane(&mut self, team_name: &str) {
+        self.drop_team_from_pane_in(team_name, None);
+    }
+
+    /// [`Self::drop_team_from_pane`] for a team that lived in `team_dir`.
+    ///
+    /// Managers are registered by team name, and a name is unique per project
+    /// rather than per machine, so two projects can each have an `alpha`.
+    /// Removing one of them must not unbind - and so stop - the other's
+    /// manager: with `team_dir` given, only a manager whose own `team_dir` is
+    /// that folder is dropped. `None` keeps the by-name behaviour, for a caller
+    /// acting on its own session's team (which has no folder to name).
+    ///
+    /// # Arguments
+    ///
+    /// * `team_name` - the team whose manager is dropped.
+    /// * `team_dir` - the team's folder, when it has one.
+    pub(crate) fn drop_team_from_pane_in(&mut self, team_name: &str, team_dir: Option<&Path>) {
         let managers = &self.session_processor.team_managers;
-        if let Some(manager) = managers.get(team_name) {
+        if let Some(manager) = managers.get(team_name)
+            && team_dir.is_none_or(|dir| {
+                codemason_agent::project::worktree::comparable_path(&manager.team_dir)
+                    == codemason_agent::project::worktree::comparable_path(dir)
+            })
+        {
             managers.remove_if(&manager);
         }
         managers.prune_stale();

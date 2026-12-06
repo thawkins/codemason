@@ -707,6 +707,55 @@ async fn test_cleanup_force_removes_a_team_an_open_session_holds() {
 
 #[tokio::test]
 #[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_forced_removal_leaves_a_same_named_team_elsewhere_alone() {
+    let _lock = crate::global_env_lock();
+    let base = fixture_dir("forced_same_name");
+    let _global = support::GlobalConfigGuard::install(&base, "{}");
+    let mut app = isolated_app(&base);
+    // Two projects, each with a team called `alpha`: a team name is unique per
+    // project, not per machine, so the dialog acts on one folder and the other
+    // project's `alpha` is a different team.
+    let mine = base.join("project-a").join("teams");
+    let theirs = base.join("project-b").join("teams");
+    write_team(&mine, "alpha", &[MemberStatus::Working]);
+    write_team(&theirs, "alpha", &[MemberStatus::Working]);
+    let gone = mine.join("alpha");
+    let kept = theirs.join("alpha");
+    let manager = std::sync::Arc::new(codemason_agent::team::TeamManager::new(
+        "alpha",
+        "their-leader",
+        kept.clone(),
+        app.session_processor.clone(),
+        app.event_bus.clone(),
+    ));
+    assert!(
+        app.session_processor.team_managers.bind(manager).is_ok(),
+        "the other project's manager is bound"
+    );
+
+    let entry = CleanupEntry {
+        kind: CleanupKind::Team,
+        label: "alpha".to_string(),
+        path: gone.clone(),
+        project_id: None,
+        protection: None,
+        link: None,
+    };
+    let report = app
+        .cleanup_selected_with(std::slice::from_ref(&entry), true)
+        .await;
+    assert_eq!(report.removed, ["alpha"], "{report:?}");
+    assert!(!gone.exists(), "the selected folder was removed");
+    assert!(kept.is_dir(), "the other project's folder is untouched");
+    assert!(
+        app.session_processor.team_managers.get("alpha").is_some(),
+        "the other project's manager is still bound: removing one folder must \
+         not stop a same-named team's manager"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
 async fn test_cleanup_finds_teams_in_the_main_checkout_of_a_branch_worktree() {
     let _lock = crate::global_env_lock();
     let (mut app, base) = app_with_project("main_checkout");

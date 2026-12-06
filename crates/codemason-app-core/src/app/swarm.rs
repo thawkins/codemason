@@ -636,17 +636,42 @@ impl App {
     ///
     /// * `team_name` - the swarm team being cancelled or removed.
     pub async fn stop_swarm_autocomplete(&mut self, team_name: &str) {
-        self.detach_swarm_autocomplete(team_name).await;
+        self.detach_swarm_autocomplete(team_name, None).await;
     }
 
-    /// Take team `team_name`'s swarm auto-complete jobs out of every view
-    /// and return the future that stops them, for a caller that cannot
-    /// await here (the Sessions pane's leader delete runs it on the
-    /// runtime before removing the team directory).
+    /// [`Self::stop_swarm_autocomplete`] for the team that lives in `team_dir`:
+    /// only a view whose own directory resolves `team_name` to that folder gives
+    /// up its job.
+    ///
+    /// A team name is unique per project, not per machine, so two projects can
+    /// each have an `alpha`. A removal that stopped every `alpha` job would stop
+    /// the auto-completion of a team whose folder it is not removing.
+    ///
+    /// # Arguments
+    ///
+    /// * `team_name` - the team whose folder is being removed.
+    /// * `team_dir` - that folder.
+    pub async fn stop_swarm_autocomplete_in(
+        &mut self,
+        team_name: &str,
+        team_dir: &std::path::Path,
+    ) {
+        self.detach_swarm_autocomplete(team_name, Some(team_dir))
+            .await;
+    }
+
+    /// Take a swarm auto-complete job out of the views that hold it and return
+    /// the future that stops it, for a caller that cannot await here (the
+    /// Sessions pane's leader delete runs it on the runtime before removing the
+    /// team directory).
     ///
     /// # Arguments
     ///
     /// * `team_name` - the swarm team being removed.
+    /// * `team_dir` - the folder being removed, when the caller knows it: only a
+    ///   view whose own directory resolves `team_name` to that folder gives up
+    ///   its job. `None` sweeps every view, which is what a caller that acts on
+    ///   its own session's team wants.
     ///
     /// # Returns
     ///
@@ -654,24 +679,43 @@ impl App {
     pub(crate) fn detach_swarm_autocomplete(
         &mut self,
         team_name: &str,
+        team_dir: Option<&std::path::Path>,
     ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let fallback = self.cwd_path.clone();
+        let scoped = |directory: &std::path::Path| match team_dir {
+            Some(dir) => crate::app::cleanup::resolves_to(directory, team_name, dir),
+            None => true,
+        };
         let mut jobs = Vec::new();
-        if self
-            .session
-            .swarm_autocomplete
-            .as_ref()
-            .is_some_and(|job| job.team_name == team_name)
+        let focused = if self.session.directory.as_os_str().is_empty() {
+            fallback.clone()
+        } else {
+            self.session.directory.clone()
+        };
+        if scoped(&focused)
+            && self
+                .session
+                .swarm_autocomplete
+                .as_ref()
+                .is_some_and(|job| job.team_name == team_name)
         {
             jobs.extend(self.session.swarm_autocomplete.take());
         }
         for index in 0..self.background.len() {
-            if let Some(view) = self.background.view_mut(index)
-                && view
-                    .swarm_autocomplete
-                    .as_ref()
-                    .is_some_and(|job| job.team_name == team_name)
-            {
-                jobs.extend(view.swarm_autocomplete.take());
+            if let Some(view) = self.background.view_mut(index) {
+                let directory = if view.directory.as_os_str().is_empty() {
+                    fallback.clone()
+                } else {
+                    view.directory.clone()
+                };
+                if scoped(&directory)
+                    && view
+                        .swarm_autocomplete
+                        .as_ref()
+                        .is_some_and(|job| job.team_name == team_name)
+                {
+                    jobs.extend(view.swarm_autocomplete.take());
+                }
             }
         }
         async move {

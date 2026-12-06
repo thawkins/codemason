@@ -311,8 +311,11 @@ per-project state lives in `.codemason/`. Start with
   checkbox, and each draws the sentence that applies to its own rows: a swarm
   or team folder says in its second line when a live manager drives it, when an
   open session holds it, or which teammates are still live, and Force removes
-  it anyway - disbanded, its auto-complete jobs stopped, and forgotten by the
-  window so no view keeps pointing at a folder that is gone. An entry that
+  it anyway - disbanded, its swarm job and team leader stopped, its manager's
+  teammates stopped and awaited, and forgotten by the window so no view keeps
+  pointing at a folder that is gone. A team name is unique per project, so all
+  of that is scoped to the folder being removed: another project's team with
+  the same name keeps its manager, its job and its leader. An entry that
   became busy after the list was drawn is re-checked and kept with its reason,
   so an unreadable scan is drawn under a `SCAN_INCOMPLETE` heading rather than
   as a clean tree. Choosing Delete removes the ticked entries one per frame, so
