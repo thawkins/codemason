@@ -280,6 +280,13 @@
 
 ### Fixed
 
+- Fixed: tool-call arguments left buffered for a call already in the
+  transcript are applied on the next event of any kind, such as streamed text
+  or a tool result. The backstop drain used to run only before the next tool
+  event, so a call could show an empty input summary until another tool ran;
+  its comment also claimed the opposite of what the code did (deep-refactor
+  audit 2026-12-05, AC2-10, owner decision D-04).
+
 - Fixed: a question option labelled "not recommended" no longer becomes the
   default answer. The recommended option is now the first one that says
   `recommended` as a whole word with no `not`, `non` or `never` before it, so
