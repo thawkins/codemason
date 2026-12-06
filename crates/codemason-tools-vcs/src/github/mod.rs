@@ -18,7 +18,8 @@ pub use github_issues::{
     GitHubListIssuesTool,
 };
 pub use github_prs::{
-    GitHubCreatePrTool, GitHubGetPrTool, GitHubListPrsTool, GitHubMergePrTool, GitHubReviewPrTool,
+    GitHubCreatePrTool, GitHubGetPrTool, GitHubListPrsTool, GitHubMergePrTool,
+    GitHubReplyReviewThreadTool, GitHubResolveReviewThreadTool, GitHubReviewPrTool,
     parse_merge_method,
 };
 

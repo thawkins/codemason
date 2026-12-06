@@ -3216,7 +3216,32 @@ open is opened in the background. A background session is marked unread and the
 `on_notification` hook runs with `CODEMASON_NOTIFICATION_KIND=autofix`. The
 prompt names the request, branch, commit and details, and tells the agent
 never to merge or force-push, and to resolve the review threads it has
-addressed; pushing still goes through the session's permission mode. It also
+addressed; pushing still goes through the session's permission mode. For a
+review wake-up the prompt's definition of done is not the pushed commit: it
+asks the agent to reply on each review thread with a line saying what it
+changed and then to resolve that thread, naming the forge's own tools
+(`github_reply_review_thread` / `github_resolve_review_thread`, GitLab's
+`gitlab_reply_to_discussion` / `gitlab_resolve_discussion`) and the parameter
+each takes. The id that names the conversation travels with the comment: an
+inline review comment is quoted with the review thread's node id as
+`thread_id`, and a GitLab note with its discussion id as `discussion_id`, so
+the follow-through is possible from the prompt alone. Both the location the
+commenter's path gives and the ids are folded onto one line and escaped before
+they join the header, so a repository path holding a backtick and a newline
+(git allows both in a file name) cannot close the code span and add a header
+line of its own above the quoted body. A comment with no thread to resolve - a
+review body, a PR conversation comment, a GitLab discussion reported as not
+resolvable - is answered on the conversation instead. An *inline* comment
+whose id could not be read is not one of those: the review-thread walk may
+have failed or stopped at its budget, and the comment it leaves behind is
+still on a thread the reviewer is watching, so the ask sends the agent to
+`github_get_pr` (which lists the request's review threads with their node ids)
+and reserves `github_comment_issue` for a review body or a conversation
+comment. `gitlab_resolve_discussion` reads a `resolved` value that is not a
+boolean as a caller error instead of defaulting it to `true`, so
+`"resolved": "false"` can no longer resolve the discussion it asked to reopen,
+and a discussion holding no resolvable note is reported as having no state to
+set rather than read as success. It also
 tells the agent to **end the turn** when the work is done or there is nothing
 to act on, because the watcher polls the request and wakes the session again
 when CI fails, the branch conflicts or someone comments - a wake-up whose

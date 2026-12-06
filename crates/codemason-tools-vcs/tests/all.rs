@@ -149,6 +149,9 @@ mod test_git_large_output;
 #[path = "test_error_body_cap.rs"]
 mod test_error_body_cap;
 
+#[path = "test_review_thread_tools.rs"]
+mod test_review_thread_tools;
+
 /// Redirects the user-profile variables before any test runs.
 #[path = "../../../tests/common/profile_isolation.rs"]
 mod profile_isolation;

@@ -92,7 +92,12 @@ use serde_json::Value;
 /// **Recomputed for `autofix_status` and `autofix_add`** (spec
 /// SESSIONMENU): two legitimate additions, 150 -> 152, joining the existing
 /// `system` and `git` families.
-const FR030_TOTAL: usize = 152;
+///
+/// **Recomputed for the review follow-through pair per forge**
+/// (`github_reply_review_thread` / `github_resolve_review_thread` and
+/// `gitlab_reply_to_discussion` / `gitlab_resolve_discussion`): four legitimate
+/// additions joining the existing `github` and `gitlab` families, 152 -> 156.
+const FR030_TOTAL: usize = 156;
 
 /// One canary family per T-041 §2.1: the pair whose split tells a family count
 /// taken from `permission_category()` from one taken off the name prefix.
@@ -321,8 +326,11 @@ fn test_the_registry_names_match_the_recorded_after_rename_digest() {
     //
     // Recomputed again for the 152-name surface with `autofix_status` and
     // `autofix_add` (spec SESSIONMENU); `282b7298...` was the 150-name digest.
+    //
+    // Recomputed for the 156-name surface with the review follow-through pair
+    // per forge; `a882d4e8...` was the 152-name digest.
     const AFTER_RENAME_DIGEST: &str =
-        "a882d4e8fa43f67232a29d2c2496cd7b13f1e64f5300dcca35f92f58d4732c8f";
+        "e3e053b26f9f86eb477a8cce1c65c44efea148da8b93ce9fa54394347825ee05";
     assert_eq!(
         names_digest(&names),
         AFTER_RENAME_DIGEST,

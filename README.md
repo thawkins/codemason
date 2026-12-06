@@ -118,7 +118,11 @@ per-project state lives in `.codemason/`. Start with
   current branch, open or reuse its PR/MR against the branch it came from, bind it
   and turn Auto-fix on; it reports uncommitted work that cannot be in the request
   and refuses to run on the remote's default branch)
-- **GitHub** (11) and **GitLab** (19) — issues, PRs/MRs, pipelines, jobs, and CI/CD
+- **GitHub** (13) and **GitLab** (21) — issues, PRs/MRs, pipelines, jobs, and
+  CI/CD, plus the review follow-through: `github_reply_review_thread` and
+  `github_resolve_review_thread` (GitLab: `gitlab_reply_to_discussion` and
+  `gitlab_resolve_discussion`) answer a review comment on its own thread and
+  close it, which is what an Auto-fix review wake-up treats as done
 - **Teams** (20) — the full team lifecycle, shared tasks (create, list, claim,
   complete with an optional `result` handed to dependent tasks, assign and
   lead-only `team_task_cancel`), mailbox messaging, and

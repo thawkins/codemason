@@ -607,18 +607,66 @@ fn log_tail(log: &str) -> String {
     lines[lines.len().saturating_sub(LOG_TAIL_LINES)..].join("\n")
 }
 
+/// The `github_reply_review_thread` / `github_resolve_review_thread` parameter
+/// the quoted review-thread id is passed as.
+const THREAD_ID_PARAM: &str = "thread_id";
+/// The `gitlab_reply_to_discussion` / `gitlab_resolve_discussion` parameter the
+/// quoted discussion id is passed as.
+const DISCUSSION_ID_PARAM: &str = "discussion_id";
+
+/// How the prompt names the review conversation a quoted comment sits in.
+///
+/// The wake-up asks the agent to answer a comment and then resolve the thread
+/// it is in, and both of those tools take an id. Carrying the id beside the
+/// comment - labelled with the parameter name the tool takes, `thread_id` on
+/// GitHub and `discussion_id` on GitLab - is what lets the agent do that from
+/// the prompt alone, instead of searching the forge for the conversation it was
+/// woken about.
+#[derive(Debug, Clone, Copy)]
+struct ThreadRef<'a> {
+    /// The reply/resolve tool's parameter name for this id.
+    param: &'a str,
+    /// The id itself: a GitHub review thread node id, or a GitLab discussion id.
+    id: &'a str,
+}
+
 /// Prompt text for one review comment.
+///
+/// `thread` names the conversation the comment sits in, when the poll could
+/// read one. A conversation comment or a review body has no thread to resolve,
+/// so those are quoted without it.
 ///
 /// The body is redacted **before** the quote markers are added. Each line gains
 /// a `  > ` prefix, which breaks an exact match for a registered secret that
 /// spans a line break (a PEM key, a `KEY=<newline><value>` block): redacting
 /// after quoting would leave the value in the prompt while the registry no
 /// longer recognised it.
-fn comment_text(author: &str, location: Option<String>, body: &str) -> String {
+///
+/// `location` is a repository path, which the commenter chooses, so it is
+/// folded onto one line and its backticks escaped before it joins the header.
+/// A path holding a newline followed by a `` `- mallory (thread_id PRRT_x) ``
+/// run would otherwise close the code span and add a header line above the
+/// quoted body that reads as this module's own words - and the reply and
+/// resolve tools act on the id it names. The escape is [`quoted_branch`], the
+/// same one the request's branch name already gets.
+fn comment_text(
+    author: &str,
+    location: Option<String>,
+    thread: Option<ThreadRef<'_>>,
+    body: &str,
+) -> String {
     let body = codemason_types::sanitize::redact_secrets(body);
-    let place = location.map(|l| format!(" on `{l}`")).unwrap_or_default();
+    let place = location
+        .map(|l| format!(" on `{}`", quoted_branch(&l)))
+        .unwrap_or_default();
+    // The id is ours, not the commenter's, so it goes on the `- author` line
+    // ahead of the quoted body: whatever the body contains is drawn under a
+    // `  > ` marker and can never be read as the identifier to act on.
+    let conversation = thread
+        .map(|t| format!(" ({} `{}`)", t.param, t.id))
+        .unwrap_or_default();
     let quoted: String = body.lines().map(|l| format!("  > {l}\n")).collect();
-    format!("- {author}{place}:\n{}", quoted.trim_end())
+    format!("- {author}{place}{conversation}:\n{}", quoted.trim_end())
 }
 
 fn push_kind(
@@ -648,6 +696,13 @@ fn github_comment_node_id(comment: &Value) -> String {
 struct ReviewThreads {
     /// Node ids of the comments that sit in a **resolved** thread.
     resolved: HashSet<String>,
+    /// Every comment node id seen, mapped to the id of the review thread it
+    /// sits in.
+    ///
+    /// This is what the wake-up quotes beside the comment, so the agent it
+    /// wakes can reply on the thread and resolve it: neither tool can find the
+    /// conversation from the comment the prompt quotes.
+    threads: HashMap<String, String>,
     /// Threads left open that hold a comment by someone other than the token's
     /// user. A thread of the user's own is theirs to resolve and must not hold
     /// a request back from being reported ready.
@@ -804,6 +859,7 @@ async fn github_review_threads(
     }";
     let mut state = ReviewThreads {
         resolved: HashSet::new(),
+        threads: HashMap::new(),
         unresolved: 0,
         known: true,
     };
@@ -855,6 +911,19 @@ async fn github_review_threads(
                 );
                 return Ok(ReviewThreads::default());
             };
+            // Every comment's thread is recorded, resolved or not: the wake-up
+            // needs it for an open thread, and a thread an earlier commit
+            // resolved must still be quotable if a rebind or a reopen brings it
+            // back. A thread whose node id the response does not name is
+            // simply not quotable, which leaves the comment answerable by
+            // conversation but not resolvable.
+            if let Some(thread_id) = thread["id"].as_str() {
+                for comment in &comments {
+                    if let Some(id) = comment["id"].as_str() {
+                        state.threads.insert(id.to_string(), thread_id.to_string());
+                    }
+                }
+            }
             if thread["isResolved"] == Value::Bool(true) {
                 for comment in &comments {
                     if let Some(id) = comment["id"].as_str() {
@@ -1251,7 +1320,8 @@ fn github_inline_items(
     let mut comments = Vec::new();
     let mut review_outstanding = 0usize;
     for c in inline {
-        if threads.resolved.contains(&github_comment_node_id(c)) {
+        let node_id = github_comment_node_id(c);
+        if threads.resolved.contains(&node_id) {
             continue;
         }
         let author = c["user"]["login"].as_str().unwrap_or_default();
@@ -1263,9 +1333,20 @@ fn github_inline_items(
             Some(line) => format!("{path}:{line}"),
             None => path.to_string(),
         });
+        // The thread this comment sits in, so the wake-up can ask for the reply
+        // and the resolution on the conversation the reviewer is reading.
+        let thread = threads.threads.get(&node_id).map(|id| ThreadRef {
+            param: THREAD_ID_PARAM,
+            id: id.as_str(),
+        });
         comments.push(TriggerItem::new(
             format!("comment:{id}"),
-            comment_text(author, location, c["body"].as_str().unwrap_or_default()),
+            comment_text(
+                author,
+                location,
+                thread,
+                c["body"].as_str().unwrap_or_default(),
+            ),
         ));
     }
     (comments, review_outstanding)
@@ -1316,10 +1397,12 @@ fn github_review_items(reviews: &[Value], me: &str) -> (Vec<TriggerItem>, usize)
         } else if changes_requested {
             format!(
                 "{}\n  (changes requested)",
-                comment_text(author, None, body)
+                comment_text(author, None, None, body)
             )
         } else {
-            comment_text(author, None, body)
+            // A review body is not a thread: the answer to one is a pull
+            // request conversation comment, and there is nothing to resolve.
+            comment_text(author, None, None, body)
         };
         comments.push(TriggerItem::new(format!("review:{id}"), text));
     }
@@ -1341,7 +1424,9 @@ fn github_conversation_items(conversation: &[Value], me: &str) -> Vec<TriggerIte
         };
         comments.push(TriggerItem::new(
             format!("discussion:{id}"),
-            comment_text(author, None, body),
+            // A pull request conversation comment is not a resolvable thread,
+            // so it is quoted without one and answered on the conversation.
+            comment_text(author, None, None, body),
         ));
     }
     comments
@@ -1482,9 +1567,15 @@ async fn gitlab_snapshot(
                         Some(line) => format!("{path}:{line}"),
                         None => path.to_string(),
                     });
+            // GitLab keeps every merge request comment in a discussion, so the
+            // conversation to reply on and resolve is always nameable.
+            let discussion = discussion["id"].as_str().map(|id| ThreadRef {
+                param: DISCUSSION_ID_PARAM,
+                id,
+            });
             comments.push(TriggerItem::new(
                 format!("note:{id}"),
-                comment_text(author, location, body),
+                comment_text(author, location, discussion, body),
             ));
         }
     }
@@ -2795,7 +2886,7 @@ impl AutofixWatcher {
             session_id: session_id.to_string(),
             kind: kind.as_str().to_string(),
             summary,
-            prompt: prompt(request, snap, kind, &details),
+            prompt: prompt(request, remote.kind, snap, kind, &details),
             request: request_identity(binding),
         }))
     }
@@ -2855,6 +2946,56 @@ fn quoted_branch(branch: &str) -> String {
     out
 }
 
+/// What a review wake-up asks for, per forge.
+///
+/// The definition of done for a review comment is not the pushed commit: the
+/// reviewer who wrote it reads the answer on the thread, and an unresolved
+/// thread holds the request back from being reported ready. So the ask names
+/// the two tools that finish it - reply on the conversation, then resolve it -
+/// and says what to do with the comments that have no conversation to resolve
+/// (a review body, a pull request conversation comment, a discussion GitLab
+/// reports as not resolvable).
+///
+/// A comment that *has* a thread but whose id this poll could not read is not
+/// one of those. The GraphQL thread walk can fail or stop at its budget, and
+/// the REST comment it leaves behind is still an inline comment on a thread
+/// the reviewer is watching, so the ask sends the agent to `github_get_pr` for
+/// the missing id rather than to the pull request conversation: answering there
+/// would leave the thread it was written on open for ever.
+///
+/// Both tool names and both parameter names are this module's own words, so a
+/// commenter cannot rename them; the ids themselves reach the prompt beside the
+/// comment ([`ThreadRef`]).
+fn review_ask(forge: RemoteKind) -> String {
+    match forge {
+        RemoteKind::GitHub => {
+            "Address each comment with a code change where one is needed, then commit and push. \
+             Pushing is not the end of the job: reply on each review thread with \
+             `github_reply_review_thread` - one line saying what you changed, passing the \
+             `thread_id` quoted beside the comment - then resolve that thread with \
+             `github_resolve_review_thread`. An inline comment - one quoted with the file and \
+             line it is on - that carries no `thread_id` is still an inline comment: the \
+             review-thread state could not be read this poll. Do not answer that one on the \
+             conversation. Call `github_get_pr`, which lists the request's review threads with \
+             their ids, find the thread holding that comment, and reply and resolve there. Only a \
+             review body (quoted with no file and line) or a pull request conversation comment \
+             has no thread: answer those with `github_comment_issue`. Leave a `changes \
+             requested` review to its reviewer - only they can clear it."
+                .to_string()
+        }
+        RemoteKind::GitLab => {
+            "Address each comment with a code change where one is needed, then commit and push. \
+             Pushing is not the end of the job: reply on each discussion with \
+             `gitlab_reply_to_discussion` - one line saying what you changed, passing the merge \
+             request `iid` and the `discussion_id` quoted beside the comment - then resolve it \
+             with `gitlab_resolve_discussion`. GitLab refuses a discussion it reports as not \
+             resolvable; that one is a plain merge request comment - reply to it and skip the \
+             resolve."
+                .to_string()
+        }
+    }
+}
+
 /// The user-role message that wakes the session.
 ///
 /// The model that reads this prompt then runs tools against the user's
@@ -2872,22 +3013,33 @@ fn quoted_branch(branch: &str) -> String {
 /// 3. the request's title and branch, each folded onto one line;
 /// 4. the quoted items, capped by [`quote_details`];
 /// 5. what to do, and the reminder not to wait for CI.
-fn prompt(request: &str, snap: &Snapshot, kind: TriggerKind, details: &[String]) -> String {
+///
+/// The ask for a review wake-up names the forge's own reply and resolve tools,
+/// because pushing the fix is only half of answering a review: the reviewer
+/// reads the answer on the thread they wrote, and an open thread keeps the
+/// request from being reported ready whatever the code does.
+fn prompt(
+    request: &str,
+    forge: RemoteKind,
+    snap: &Snapshot,
+    kind: TriggerKind,
+    details: &[String],
+) -> String {
     let short_sha = codemason_types::strutil::short_prefix(&snap.head_sha, 10);
     let (what, ask) = match kind {
         TriggerKind::Ci => (
             codemason_types::autofix_text::CI_LABEL,
-            "Find the cause, fix it, then commit and push.",
+            "Find the cause, fix it, then commit and push.".to_string(),
         ),
         TriggerKind::Conflict => (
             codemason_types::autofix_text::CONFLICT_HEADLINE,
             "Merge or rebase onto the target branch, resolve the conflicts, run the \
-             tests, then commit and push.",
+             tests, then commit and push."
+                .to_string(),
         ),
         TriggerKind::Review => (
             codemason_types::autofix_text::REVIEW_HEADLINE,
-            "Address each comment with a code change where one is needed, then commit \
-             and push. Reply to a comment only if asked.",
+            review_ask(forge),
         ),
     };
     // Both values are forge-derived and therefore attacker-controlled, so
