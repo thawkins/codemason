@@ -706,9 +706,12 @@ per-turn function of the run's own offered tool surface:
 - **A prompt a sub-agent still raises reaches you** (owner decision D-01): a
   read-only call with no matching rule, or a forced checkpoint, is queued in
   the dialog of the open session that spawned the sub-agent - walking up
-  through any intermediate sub-agents - and its description starts with
-  `[sub-agent <name>]`. A sub-agent of a background session queues there and
-  shows when you switch to it. Your reply goes back to the sub-agent.
+  through any intermediate sub-agents, even finished ones - and the dialog
+  says `Asked by sub-agent <name>` beside any command or diff preview (the
+  description also starts with `[sub-agent <name>]`). A sub-agent of a
+  background session queues there and shows when you switch to it. Your reply
+  goes back to the sub-agent, and a reply from another surface closes the
+  queued request.
 
 ### 7.4 Persistence
 

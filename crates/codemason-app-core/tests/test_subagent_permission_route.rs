@@ -138,3 +138,78 @@ async fn test_subagent_permission_of_a_background_session_queues_there() {
         "no dialog opens over the focused session"
     );
 }
+
+/// The reply a sub-agent's request gets from another surface carries the
+/// child's id.
+fn reply(session: &str, id: &str) -> Event {
+    Event::PermissionReplied {
+        session_id: session.to_string(),
+        request_id: id.to_string(),
+        allowed: true,
+        decision: codemason_agent::permission::PermissionDecision::Once,
+    }
+}
+
+/// A reply from another surface settles the sub-agent's request queued in the
+/// focused parent, so its dialog closes instead of lingering.
+#[tokio::test]
+async fn test_subagent_permission_reply_settles_the_parent_queue() {
+    let mut app = focused_app();
+    app.active_tasks.push(task("c1", "s1", "explore"));
+    app.handle_event(request("c1", "p5")).await;
+    assert_eq!(app.session.permission_queue.len(), 1);
+
+    app.handle_event(reply("c1", "p5")).await;
+
+    assert!(
+        app.session.permission_queue.is_empty(),
+        "the reply carrying the child's id removes the queued request"
+    );
+}
+
+/// The same reply settles a request queued in a background parent.
+#[tokio::test]
+async fn test_subagent_permission_reply_settles_a_background_queue() {
+    let mut app = support::make_app();
+    app.execute_slash_command("/session new").await;
+    let a = app
+        .background
+        .iter()
+        .next()
+        .and_then(|v| v.session_id.clone())
+        .expect("background session A");
+    app.active_tasks.push(task("c1", &a, "explore"));
+    app.handle_event(request("c1", "p6")).await;
+
+    app.handle_event(reply("c1", "p6")).await;
+
+    let view = app
+        .background
+        .iter()
+        .find(|v| v.session_id.as_deref() == Some(a.as_str()))
+        .expect("A is in the background");
+    assert!(view.permission_queue.is_empty());
+}
+
+/// A running grandchild whose own parent has finished (its task left
+/// `active_tasks`) still reaches the open grandparent, through the links
+/// `subagent_parents` keeps.
+#[tokio::test]
+async fn test_subagent_permission_passes_a_finished_intermediate_parent() {
+    let mut app = focused_app();
+    app.subagent_parents
+        .insert("c1".to_string(), "s1".to_string());
+    app.subagent_parents
+        .insert("g1".to_string(), "c1".to_string());
+    app.active_tasks.push(task("g1", "c1", "explore"));
+
+    app.handle_event(request("g1", "p7")).await;
+
+    assert_eq!(
+        app.session
+            .permission_queue
+            .front()
+            .map(|r| r.session_id.as_str()),
+        Some("g1")
+    );
+}

@@ -206,9 +206,9 @@ impl App {
     }
 
     /// The open session a running sub-agent session `session_id` descends
-    /// from: the focused session or a background one, found by walking the
-    /// running tasks from child to parent, so a nested sub-agent reaches it
-    /// through its intermediate parents.
+    /// from: the focused session or a background one, found by walking from
+    /// child to parent, so a nested sub-agent reaches it through its
+    /// intermediate parents, even ones that have finished.
     ///
     /// # Returns
     ///
@@ -217,12 +217,20 @@ impl App {
     pub(crate) fn subagent_open_ancestor(&self, session_id: &str) -> Option<String> {
         // Bounds the walk, so a parent cycle in a corrupt task list cannot spin.
         const MAX_DEPTH: usize = 16;
+        // Only a running sub-agent asks; its ancestors may have finished, so
+        // the walk continues through `subagent_parents`, which keeps their
+        // links after their tasks leave `active_tasks`.
+        self.active_subagent_task(session_id)?;
         let mut current = session_id;
         for _ in 0..MAX_DEPTH {
             let parent = self
-                .active_subagent_task(current)?
-                .parent_session_id
-                .as_str();
+                .subagent_parents
+                .get(current)
+                .map(String::as_str)
+                .or_else(|| {
+                    self.active_subagent_task(current)
+                        .map(|task| task.parent_session_id.as_str())
+                })?;
             if self.is_current_session(parent) || self.background.position(parent).is_some() {
                 return Some(parent.to_string());
             }
