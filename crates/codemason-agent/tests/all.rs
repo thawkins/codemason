@@ -513,6 +513,8 @@ mod test_perf022_jsonl_mailbox;
 #[path = "test_perf023_task_cache.rs"]
 mod test_perf023_task_cache;
 
+#[path = "test_memory_tool_deny.rs"]
+mod test_memory_tool_deny;
 #[path = "test_permission_helpers.rs"]
 mod test_permission_helpers;
 

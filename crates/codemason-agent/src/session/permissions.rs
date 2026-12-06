@@ -421,6 +421,10 @@ const TASK_TOOLS: &[&str] = &["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]
 /// `true` flag without the switch is refused, so no call reaches every
 /// project by accident. Anything wider than that would need a prompt, and this
 /// list would have to lose the entry.
+///
+/// Auto-approval skips only the prompt: an explicit `deny` rule that matches a
+/// memory call still refuses it (owner decision D-02), checked in
+/// [`check_permission_with_prompt`] just before the hardwired approval.
 const MEMORY_TOOLS: &[&str] = &["memory_store", "memory_recall", "memory_forget"];
 
 const AUTO_APPROVED_AGENT_TOOLS: &[&str] = &[
@@ -870,6 +874,16 @@ pub async fn check_permission_with_prompt(
     // (docs/howtos/permissions.md, "Only the prompt is skipped").
     if codemason_config::yolo::is_enabled() && !checkpoint_forced {
         return Ok(PermissionAction::Allow);
+    }
+
+    // The memory tools skip the prompt, but not an explicit `deny` rule (owner
+    // decision D-02, audit AG3-06): whoever writes a deny that matches one of
+    // them means it. Only `Deny` is honoured here; `Ask` (no rule) still falls
+    // through to the hardwired approval, so they never prompt.
+    if MEMORY_TOOLS.contains(&tool_name)
+        && checker.read().check(permission, resource) == PermissionAction::Deny
+    {
+        return Ok(PermissionAction::Deny);
     }
 
     // Codeindex tools, team tools, and task_* tools are hardwired helpers

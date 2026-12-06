@@ -944,8 +944,20 @@ codemason's own SQLite store, never the working tree, and a prompt on each
 call would interrupt the user or, on its timeout, discard the memory.
 `memory_forget` stays within the session's project unless the operator has
 set `memory.cross_project.enabled` and the call itself passes
-`cross_project: true`. A global `deny` rule does not stop these tools: the
-hardwired check runs before the ruleset.
+`cross_project: true`. An explicit `deny` rule does stop them (owner decision
+D-02): just before the hardwired approval, a memory tool whose call matches a
+`deny` rule is refused. A call no rule denies is approved without a prompt, so
+they still never prompt. Rules match the category and the resource, so
+`memory_store` and `memory_forget` fall under `write` rules and
+`memory_recall` under `read` rules; `memory_forget` carries no path, so its
+resource is `tool:memory_forget`:
+
+```json
+{ "permission": "write", "pattern": "tool:memory_forget", "action": "deny" }
+```
+
+A blanket `{ "permission": "edit", "pattern": "**", "action": "deny" }` also
+stops `memory_store` and `memory_forget`.
 
 Defined in `crates/codemason-agent/src/session/permissions.rs`:
 
