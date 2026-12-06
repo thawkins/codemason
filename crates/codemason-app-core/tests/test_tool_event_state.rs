@@ -257,6 +257,56 @@ async fn test_pending_args_drained_by_next_lifecycle_event() {
     assert_eq!(state.input["path"], "src/main.rs");
 }
 
+/// The safety-net drain runs before every event, not only before the next
+/// tool event (deep-refactor audit 2026-12-05, AC2-10, owner decision D-04):
+/// args left buffered for an existing part are applied on the very next event
+/// of any kind, here a streamed text delta.
+#[tokio::test]
+async fn test_pending_args_drained_by_any_next_event() {
+    let mut app = app_with_session();
+    app.pending_tool_args
+        .insert("c11".to_string(), r#"{"command":"cargo test"}"#.to_string());
+    app.session
+        .messages
+        .push(codemason_agent::message::Message::new(
+            "sess-1",
+            Role::Assistant,
+            vec![MessagePart::ToolCall {
+                tool: "Bash".to_string(),
+                call_id: "c11".to_string(),
+                state: Box::new(ToolCallState {
+                    status: ToolCallStatus::Running,
+                    input: serde_json::Value::Null,
+                    output: None,
+                    error: None,
+                    duration_ms: None,
+                }),
+            }],
+        ));
+
+    app.handle_event(Event::TextDelta {
+        session_id: "sess-1".to_string(),
+        text: "done".to_string(),
+    })
+    .await;
+
+    let part = app
+        .session
+        .messages
+        .iter()
+        .flat_map(|m| &m.parts)
+        .find(|p| matches!(p, MessagePart::ToolCall { call_id, .. } if call_id == "c11"))
+        .expect("bash part exists");
+    let MessagePart::ToolCall { state, .. } = part else {
+        panic!("expected ToolCall part");
+    };
+    assert_eq!(
+        state.input["command"], "cargo test",
+        "a non-tool event also drains the buffered args into the part"
+    );
+    assert!(!app.pending_tool_args.contains_key("c11"));
+}
+
 #[tokio::test]
 async fn test_tool_call_batch_args_populate_missing_input() {
     let mut app = app_with_session();

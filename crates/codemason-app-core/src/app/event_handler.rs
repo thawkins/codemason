@@ -164,16 +164,6 @@ impl App {
         }
     }
 
-    /// Returns `true` for tool-lifecycle events that the safety-net drain in
-    /// [`Self::handle_event`] must not run after, because a handler earlier in
-    /// the same pass is responsible for applying `pending_tool_args`.
-    fn event_handles_pending_args(event: &Event) -> bool {
-        matches!(
-            event,
-            Event::ToolCallArgs { .. } | Event::ToolCallStart { .. } | Event::ToolCallBatch { .. }
-        )
-    }
-
     /// Dispatch a single [`Event`] for the focused session (`self.session`)
     /// to the appropriate UI handler.
     ///
@@ -182,10 +172,11 @@ impl App {
     pub(crate) async fn handle_focused_event(&mut self, event: Event) {
         // After the previous event, re-apply any buffered tool args to parts
         // that may have been created out-of-order since (safety net for the
-        // rare pending_args-leak path; see `drain_pending_tool_args`).
-        if Self::event_handles_pending_args(&event) {
-            self.drain_pending_tool_args();
-        }
+        // rare pending_args-leak path; see `drain_pending_tool_args`). It runs
+        // before every event, not only tool events (owner decision D-04), so a
+        // leaked buffer is applied on the next event of any kind; with an empty
+        // buffer it returns at once.
+        self.drain_pending_tool_args();
         match event {
             Event::SessionCreated { ref session_id } if self.session.session_id.is_none() => {
                 self.on_session_created(session_id);
