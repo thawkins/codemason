@@ -4358,7 +4358,7 @@ impl App {
 
     /// Advance the running spec implementation to its next task.
     pub fn advance_spec_impl(&mut self) {
-        use codemason_specs::{SpecManager, spec::SpecStatus};
+        use codemason_specs::SpecManager;
 
         let Some(state) = self.session.spec_impl_state.clone() else {
             return;
@@ -4427,87 +4427,16 @@ impl App {
         // If the agent didn't mark the task as completed itself, do it now
         // so the PLAN.md reflects reality and the run can continue.
         let mut spec = spec;
-        if task_status != codemason_specs::spec::TaskStatus::Completed {
-            // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
-            if let Err(e) = tokio::task::block_in_place(|| {
-                rt.block_on(async {
-                    mgr.update_task_status(
-                        &mut spec,
-                        &current_task_id,
-                        codemason_specs::spec::TaskStatus::Completed,
-                    )
-                    .await
-                })
-            }) {
-                self.session.spec_impl_state = None;
-                self.append_assistant_text(&format!(
-                    "From: /spec impl\n\n[warn] Failed to auto-complete task **{}**: {e}",
-                    current_task_id,
-                ));
-                return;
-            }
-            self.push_log_no_agent(
-                LogLevel::Info,
-                format!(
-                    "spec impl: auto-marked task {} as completed (agent did not call spec_task_update)",
-                    current_task_id,
-                ),
-            );
+        if task_status != codemason_specs::spec::TaskStatus::Completed
+            && !self.auto_complete_spec_task(&mgr, &rt, &mut spec, &current_task_id)
+        {
+            return;
         }
 
         // Task completed - advance to the next task or finish the run.
         let next_rank = state.current_rank + 1;
         if next_rank > state.total {
-            // All tasks done - transition the spec to `implemented`.
-            self.session.spec_impl_state = None;
-            // Capture the status before transitioning: `transition` mutates
-            // the in-memory spec before its disk write, so a failed write
-            // must not be read back as success.
-            let prior_status = spec.status;
-            let transition_result = if prior_status == SpecStatus::InProgress {
-                // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
-                Some(tokio::task::block_in_place(|| {
-                    rt.block_on(async {
-                        mgr.transition(&mut spec, SpecStatus::Implemented, "spec-impl")
-                            .await
-                    })
-                }))
-            } else {
-                None
-            };
-            let (status_note, status_line) = match transition_result {
-                Some(Ok(())) => (
-                    "Spec status set to `implemented`.".to_string(),
-                    format!("spec: {} implemented", state.spec_id),
-                ),
-                Some(Err(e)) => {
-                    self.push_log_no_agent(
-                        LogLevel::Warn,
-                        format!("spec impl: failed to transition to implemented: {e}"),
-                    );
-                    (
-                        format!(
-                            "**Error:** failed to set the spec status to `implemented`: {e}. \
-                             SPEC.md still says `{}`.",
-                            prior_status.as_str()
-                        ),
-                        format!("spec: {} status update failed", state.spec_id),
-                    )
-                }
-                None => (
-                    format!(
-                        "Spec status left as `{}` (only an `in_progress` spec moves to \
-                         `implemented`).",
-                        prior_status.as_str()
-                    ),
-                    format!("spec: {} tasks complete", state.spec_id),
-                ),
-            };
-            self.append_assistant_text(&format!(
-                "From: /spec impl\n\n[done] All {} tasks completed for spec **{}**. {}",
-                state.total, state.spec_id, status_note,
-            ));
-            self.status = status_line;
+            self.finish_spec_impl(&state, &mgr, &rt, spec);
             return;
         }
 
@@ -4540,6 +4469,111 @@ impl App {
             current_task_id, state.current_rank, state.total, next_task_id,
         ));
         self.dispatch_spec_impl_task(prompt, &state.spec_id, next_rank, state.total);
+    }
+
+    /// Marks `current_task_id` `Completed` in `spec` for an agent that ended
+    /// its turn without calling `spec_task_update`.
+    ///
+    /// # Returns
+    ///
+    /// `false` when the write failed: the run is stopped and the failure is
+    /// shown.
+    fn auto_complete_spec_task(
+        &mut self,
+        mgr: &codemason_specs::SpecManager,
+        rt: &tokio::runtime::Handle,
+        spec: &mut codemason_specs::spec::Spec,
+        current_task_id: &str,
+    ) -> bool {
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        if let Err(e) = tokio::task::block_in_place(|| {
+            rt.block_on(async {
+                mgr.update_task_status(
+                    spec,
+                    current_task_id,
+                    codemason_specs::spec::TaskStatus::Completed,
+                )
+                .await
+            })
+        }) {
+            self.session.spec_impl_state = None;
+            self.append_assistant_text(&format!(
+                "From: /spec impl\n\n[warn] Failed to auto-complete task **{}**: {e}",
+                current_task_id,
+            ));
+            return false;
+        }
+        self.push_log_no_agent(
+            LogLevel::Info,
+            format!(
+                "spec impl: auto-marked task {} as completed (agent did not call spec_task_update)",
+                current_task_id,
+            ),
+        );
+        true
+    }
+
+    /// Ends a run whose last task is done: moves an `in_progress` spec to
+    /// `implemented` and reports the outcome.
+    fn finish_spec_impl(
+        &mut self,
+        state: &crate::app::state::SpecImplState,
+        mgr: &codemason_specs::SpecManager,
+        rt: &tokio::runtime::Handle,
+        mut spec: codemason_specs::spec::Spec,
+    ) {
+        use codemason_specs::spec::SpecStatus;
+
+        // All tasks done - transition the spec to `implemented`.
+        self.session.spec_impl_state = None;
+        // Capture the status before transitioning: `transition` mutates
+        // the in-memory spec before its disk write, so a failed write
+        // must not be read back as success.
+        let prior_status = spec.status;
+        let transition_result = if prior_status == SpecStatus::InProgress {
+            // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+            Some(tokio::task::block_in_place(|| {
+                rt.block_on(async {
+                    mgr.transition(&mut spec, SpecStatus::Implemented, "spec-impl")
+                        .await
+                })
+            }))
+        } else {
+            None
+        };
+        let (status_note, status_line) = match transition_result {
+            Some(Ok(())) => (
+                "Spec status set to `implemented`.".to_string(),
+                format!("spec: {} implemented", state.spec_id),
+            ),
+            Some(Err(e)) => {
+                self.push_log_no_agent(
+                    LogLevel::Warn,
+                    format!("spec impl: failed to transition to implemented: {e}"),
+                );
+                (
+                    format!(
+                        "**Error:** failed to set the spec status to `implemented`: {e}. \
+                         SPEC.md still says `{}`.",
+                        prior_status.as_str()
+                    ),
+                    format!("spec: {} status update failed", state.spec_id),
+                )
+            }
+            None => (
+                format!(
+                    "Spec status left as `{}` (only an `in_progress` spec moves to \
+                     `implemented`).",
+                    prior_status.as_str()
+                ),
+                format!("spec: {} tasks complete", state.spec_id),
+            ),
+        };
+        self.append_assistant_text(&format!(
+            "From: /spec impl\n\n[done] All {} tasks completed for spec **{}**. {}",
+            state.total, state.spec_id, status_note,
+        ));
+        self.status = status_line;
     }
 }
 
