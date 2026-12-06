@@ -239,6 +239,11 @@
 
 ### Removed
 
+- Removed: the dead `password` flag of the GUI's private `bound_text` and
+  `record_bound_geometry` (`material/text_field.rs`). Since car Z removed
+  `outlined_bound_text_field`, their only caller always passed `false`; the live
+  password field draws through `field`, which keeps its own flag.
+
 - Removed: 14 stray and stale files (deep-refactor audit 2026-12-05, car L,
   IN-04 and IN-05). Nothing in the code, CI or `tools/` read them:
   `slice_panic.rs`, `spec.json`, `skills-lock.json`, `CleanAllProjects.sh`,
