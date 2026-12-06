@@ -2337,7 +2337,21 @@ impl AutofixWatcher {
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    tracing::warn!(error = %e, session_id, "autofix: could not record trigger")
+                    // A wake-up that cannot be recorded is work the user asked
+                    // for that will never run, so it is reported with the poll's
+                    // problems rather than only logged. On a database missing a
+                    // column the recording write names, the watcher otherwise
+                    // polled for ever, found the same review comment on every
+                    // tick and said nothing: `triggered` stayed 0 and the
+                    // heartbeat had no problem to show.
+                    let text = codemason_types::sanitize::redact_secrets(&e.to_string());
+                    let short: String = text.chars().take(200).collect();
+                    problems.push(format!(
+                        "{request} ({}): the {} wake-up could not be recorded: {short}",
+                        binding.repo,
+                        trigger.label()
+                    ));
+                    tracing::warn!(error = %e, session_id, "autofix: could not record trigger");
                 }
             }
         }

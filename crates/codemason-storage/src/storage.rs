@@ -63,7 +63,16 @@ use codemason_types::message::{Message, MessagePart, Role};
 ///
 /// Version 17 adds `autofix_events.reason`, the summary each wake-up was
 /// recorded with.
-pub const SCHEMA_VERSION: u32 = 17;
+///
+/// Version 18 exists only because version 17 was already recorded when
+/// `autofix_events.binding_scoped` was added without a bump: a database written
+/// by the 17 release already claims 17, so it took the fast path and never ran
+/// that `ALTER TABLE`, and every wake-up the watcher tried to record failed on
+/// the missing column. Auto-fix then polled, found the CI failure or the review
+/// comment, failed to record it and went silent, because that failure was only a
+/// log line. `tests/test_autofix_binding_scoped_migration.rs` holds a version-17
+/// database to the repair.
+pub const SCHEMA_VERSION: u32 = 18;
 
 // PERF-071: static SQL bodies hoisted to `const &str` so the session read
 // paths build no `String` and the prepared-statement cache sees a stable
@@ -1192,8 +1201,19 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
         .unwrap_or(0)
         > 0;
     if !has_binding_scoped {
+        // The added column defaults to 0, which the prune reads as "this is a
+        // per-commit identity the age window may drop". That is wrong for the
+        // review rows an earlier release recorded: a review item dedups for the
+        // life of the binding, so on a database that already held some, the
+        // first prune past `event_days` deleted the very rows that stop an
+        // answered comment waking the session again, and every later poll
+        // re-presented it as new. The rows carry no scope of their own - the
+        // column is what would have recorded it - so `kind` is the only signal
+        // there is, and `'review'` is the one kind recorded under
+        // [`DedupScope::Ever`] (`ci` and `conflict` are per commit).
         tx.execute_batch(
-            "ALTER TABLE autofix_events ADD COLUMN binding_scoped INTEGER NOT NULL DEFAULT 0;",
+            "ALTER TABLE autofix_events ADD COLUMN binding_scoped INTEGER NOT NULL DEFAULT 0; \
+             UPDATE autofix_events SET binding_scoped = 1 WHERE kind = 'review';",
         )?;
     }
     // Every pull/merge request ever bound to a session (created by a
@@ -4825,8 +4845,10 @@ impl Storage {
     ///   new and wake the session again (`DedupScope::Ever` promises a rebind is
     ///   what drops these rows, not the clock). The row records its own scope in
     ///   `binding_scoped`, so expiry never has to know which trigger kinds those
-    ///   are. Once the session has no binding left the identity means nothing
-    ///   and ages out with everything else.
+    ///   are; a row written before the column existed is given its scope by the
+    ///   migration, which infers it from the kind. Once the session has no
+    ///   binding left the identity means nothing and ages out with everything
+    ///   else.
     ///
     /// **`session_request_history`** loses a row only when the request it
     /// records is no longer referenced by `session_requests` *and* the forge

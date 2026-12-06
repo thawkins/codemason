@@ -344,6 +344,29 @@
 
 ### Fixed
 
+- Fixed: Auto-fix records its wake-ups again, so a CI failure, a merge conflict
+  or a reviewer comment actually wakes the bound session. `autofix_events`
+  gained `binding_scoped` after `SCHEMA_VERSION` had already been bumped to 17,
+  so a database written by the 17 release reports a version it matches, takes
+  the migration's fast path, and never runs that `ALTER TABLE`. Every wake-up
+  write then failed on the missing column while the poll itself succeeded: the
+  watcher found the item on every tick, recorded nothing, and `autofix_status`
+  showed `0 triggered` with no problem to explain it. `SCHEMA_VERSION` is now
+  18, which makes the existing probes re-run and adds the column. The rows an
+  older release already held cannot carry that column, so the migration infers
+  their scope from the kind: a review item dedups for the life of the binding and
+  is marked so, while a CI or conflict item stays tied to its own commit. Without
+  that, the first prune past the age window deleted the review identities of a
+  live binding and the next poll re-presented comments the session had already
+  answered as new
+  (`tests/test_autofix_binding_scoped_migration.rs` starts from a version-17
+  database holding an aged review item and an aged CI item, and shows both the
+  binding-scoped and the per-commit wake-up recording afterwards, with the review
+  item outliving the prune and the CI item not). A wake-up that cannot be
+  recorded is also reported as a poll problem now instead of only being logged,
+  so the next failure of this kind is visible in the heartbeat, `autofix_status`
+  and `/autofix status` rather than silent.
+
 - Fixed: a sub-agent's permission prompt reaches you. It was dropped because
   it carries the sub-agent's own session id, so the sub-agent waited out the
   timeout and was denied. It is now shown in the dialog of the open session
