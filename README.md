@@ -304,21 +304,28 @@ per-project state lives in `.codemason/`. Start with
   its success colour (nothing but the files is attached to it). A row says in
   its second line when a live session is using it, when it has uncommitted
   changes, or that no session is on record, and a protected row is kept and
-  reported unless the tab's **Force** checkbox is ticked, which removes it
+  reported unless the dialog's **Force** checkbox is ticked, which removes it
   anyway (`git worktree remove --force`, discarding the work in it; Force still
   refuses a path that is no longer a session worktree of its project, and an
-  orphan that a session has taken back). Force
-  does not reach a team folder: a team whose roster still has a live teammate
-  is always kept and named. An entry that became busy after the list was drawn
-  is re-checked and kept with its reason, so an unreadable scan is drawn under
-  a `SCAN_INCOMPLETE` heading rather than as a clean tree. Choosing Delete
-  removes the ticked entries one per frame, so the window keeps drawing while
-  it works: a **Cleaning up** modal shows a progress bar, `2 of 5` and the entry
-  being removed, and it cannot be dismissed meanwhile (Esc and a click on the
-  backdrop leave it up, because the removals are already underway). When the
-  last entry has been looked at, a **Cleanup complete** modal says what the pass
-  did - `Removed 3 of 5 item(s).`, one `Removed <entry>` line per entry taken off
-  disk and one `Kept <entry: reason>` line per entry it refused - and OK (or Esc,
+  orphan that a session has taken back). Every tab carries that **Force**
+  checkbox, and each draws the sentence that applies to its own rows: a swarm
+  or team folder says in its second line when a live manager drives it, when an
+  open session holds it, or which teammates are still live, and Force removes
+  it anyway - disbanded, its swarm job and team leader stopped, its manager's
+  teammates stopped and awaited, and forgotten by the window so no view keeps
+  pointing at a folder that is gone. A team name is unique per project, so all
+  of that is scoped to the folder being removed: another project's team with
+  the same name keeps its manager, its job and its leader. An entry that
+  became busy after the list was drawn is re-checked and kept with its reason,
+  so an unreadable scan is drawn under a `SCAN_INCOMPLETE` heading rather than
+  as a clean tree. Choosing Delete removes the ticked entries one per frame, so
+  the window keeps drawing while it works: a **Cleaning up** modal shows a
+  progress bar, `2 of 5` and the entry being removed, and it cannot be dismissed
+  meanwhile (Esc and a click on the backdrop leave it up, because the removals
+  are already underway). When the last entry has been looked at, a **Cleanup
+  complete** modal says what the pass did - `Removed 3 of 5 item(s).`, one
+  `Removed <entry>` line per entry taken off disk and one
+  `Kept <entry: reason>` line per entry it refused - and OK (or Esc,
   or a click outside) dismisses it; the same report is written to the
   transcript. A kept entry is never dropped from that count, so a cleanup never
   reads as complete when the guards refused something - and the **Spec** tab

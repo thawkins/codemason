@@ -144,6 +144,22 @@
 
 ### Changed
 
+- Changed: the Cleanup dialog's **Force** checkbox is offered on every tab, not
+  only **Worktrees**, and it overrides the guards of a swarm or team folder too:
+  a live manager driving it, an open session holding it active, and a roster with
+  a live or shutting-down teammate. Both tabs now list such folders as well,
+  where they used to be left out of the dialog entirely, with the reason in the
+  row's second line (`App::team_protection`) - so the row says what Force is
+  about to discard, and a forced removal disbands the folder, removes it, and
+  unbinds its manager and resets every view that had the team active
+  (`App::forget_removed_team`), so nothing keeps pointing at a folder that is
+  gone. A team config that cannot be read is still refused with or without Force.
+  It is one checkbox rather than one per tab, because **Delete** removes the
+  ticked rows of every tab in a single pass, and each tab draws the sentence
+  that applies to its own rows (`FORCE_SUPPORTING` for worktrees,
+  `FORCE_TEAM_SUPPORTING` for the other two). The conservative
+  `App::cleanup_entries` the prune paths use is unchanged: it still leaves out a
+  driven or open team folder, and a busy roster is still reported as kept.
 - Changed: an explicit `deny` permission rule now stops the memory tools
   (`memory_store`, `memory_recall`, `memory_forget`). They were approved
   before any rule was read, so not even a deny reached them. A call no rule
@@ -344,6 +360,25 @@
 
 ### Fixed
 
+- Fixed: a forced Cleanup pass no longer races what still drives the team folder
+  it removes, and no longer touches a same-named team in another project. The
+  removal now stops what writes into the directory *before* deleting it, in the
+  order `/team delete` uses plus the manager the dialog can force past: the
+  swarm auto-complete job, then the team-leader sub-agent (found by the folder's
+  own recorded `lead_session_id`, so a leader is not left running model and tool
+  calls against a folder that is gone), then the `Disbanded` write under the
+  exclusive lock (which is what stops a concurrent `spawn_teammate` from
+  re-creating `config.json`), and then the manager's runtime, whose teammates,
+  poll loops and watchdog are stopped and awaited before it is unbound. A
+  status-history append never creates the team directory either: a write that
+  loses the race with a removal used to `create_dir_all` the folder back after
+  it had been reported removed - or make the removal itself fail with
+  `ENOTEMPTY` - and now simply ends that team's history
+  (`codemason_agent::team::try_record_status_transition`). Unbinding the
+  manager, cancelling its swarm job and dropping it from the Teams pane are
+  scoped by the folder, not by the team name, so removing one project's `alpha`
+  leaves another project's `alpha` running: a team name is unique per project,
+  not per machine.
 - Fixed: Auto-fix records its wake-ups again, so a CI failure, a merge conflict
   or a reviewer comment actually wakes the bound session. `autofix_events`
   gained `binding_scoped` after `SCHEMA_VERSION` had already been bumped to 17,

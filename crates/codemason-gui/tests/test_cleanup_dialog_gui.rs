@@ -11,8 +11,9 @@ use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::cleanup::{
-    CANCEL_CLEANUP, CLEANUP_TITLE, DELETE_CLEANUP, FORCE_LABEL, FORCE_SUPPORTING, NOTHING_TO_CLEAN,
-    SCAN_INCOMPLETE, is_open, open, open_with, open_with_problems,
+    CANCEL_CLEANUP, CLEANUP_TITLE, DELETE_CLEANUP, FORCE_LABEL, FORCE_SUPPORTING,
+    FORCE_TEAM_SUPPORTING, NOTHING_TO_CLEAN, SCAN_INCOMPLETE, is_open, open, open_with,
+    open_with_problems,
 };
 use codemason_gui::dialogs::cleanup_progress;
 use codemason_gui::keys::default_keymap;
@@ -280,21 +281,27 @@ fn test_cleanup_dialog_says_a_protected_worktree_is_protected() {
 }
 
 #[test]
-fn test_cleanup_dialog_force_is_offered_only_with_worktrees() {
+fn test_cleanup_dialog_force_is_offered_with_every_kind() {
     let (_runtime, harness) = rig();
     let ctx = harness.ctx.clone();
     open_with(
         &ctx,
         vec![
             worktree_entry("app / busy", "project-1", None),
+            folder_entry(CleanupKind::Swarm, "swarm-20250101-120000"),
             team_entry("alpha-team"),
         ],
     );
     let mut harness = harness;
     harness.run();
-    assert!(
-        harness.query_by_label(FORCE_LABEL).is_some(),
-        "the worktree tab carries a Force checkbox"
+    assert_eq!(
+        harness
+            .get_by_label(FORCE_LABEL)
+            .accesskit_node()
+            .description()
+            .as_deref(),
+        Some(FORCE_SUPPORTING),
+        "the worktree tab says what Force discards there"
     );
     harness.get_by_label(FORCE_LABEL).click();
     harness.run();
@@ -303,14 +310,29 @@ fn test_cleanup_dialog_force_is_offered_only_with_worktrees() {
         Some(egui::accesskit::Toggled::True),
         "the checkbox ticks"
     );
-    // A team folder's guard is the roster, not a checkbox, so the tab that
-    // lists them does not offer one.
-    harness.get_by_label("Team folders (1)").click();
-    harness.run();
-    assert!(
-        harness.query_by_label(FORCE_LABEL).is_none(),
-        "Force is not offered with team folders"
-    );
+    // Every kind has guards Force overrides - a team folder's are its manager, an
+    // open session and its roster - so every tab offers the checkbox, and it is
+    // the same answer on each: Delete removes the ticked rows of every tab at once.
+    for (tab, supporting) in [
+        ("Swarm folders (1)", FORCE_TEAM_SUPPORTING),
+        ("Team folders (1)", FORCE_TEAM_SUPPORTING),
+        ("Worktrees (1)", FORCE_SUPPORTING),
+    ] {
+        harness.get_by_label(tab).click();
+        harness.run();
+        let node = harness.get_by_label(FORCE_LABEL);
+        let node = node.accesskit_node();
+        assert_eq!(
+            node.description().as_deref(),
+            Some(supporting),
+            "{tab} names the guards Force drops there"
+        );
+        assert_eq!(
+            node.toggled(),
+            Some(egui::accesskit::Toggled::True),
+            "{tab} keeps the state the person set"
+        );
+    }
 }
 
 #[test]

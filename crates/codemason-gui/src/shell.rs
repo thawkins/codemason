@@ -878,11 +878,12 @@ impl Shell {
     ///
     /// The entries travel as values from the dialog, so nothing is parsed from
     /// command text and nothing is queued behind a running turn. The dialog's
-    /// Force checkbox travels with them: it is the only way a worktree a live
-    /// session uses, or one with uncommitted changes, is removed
-    /// ([`App::cleanup_selected_with`]). Without attached sources there is no
-    /// runtime to remove them on, so nothing is removed and every ticked entry
-    /// is reported as kept, naming the reason.
+    /// Force checkbox travels with them: it is the only way a protected entry - a
+    /// worktree a live session uses or one with uncommitted changes, a team
+    /// folder a manager drives, an open session holds or whose roster is still
+    /// live - is removed ([`App::cleanup_selected_with`]). Without attached
+    /// sources there is no runtime to remove them on, so nothing is removed and
+    /// every ticked entry is reported as kept, naming the reason.
     ///
     /// The pass is started rather than run here: [`Self::pump_cleanup`] removes
     /// one entry per frame, so the progress modal says what is being removed
