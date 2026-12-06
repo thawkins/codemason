@@ -295,7 +295,7 @@ pub fn outlined_bound_field_with_id(
         cursor: field.cursor(),
     };
     let response = bound_text(
-        ui, palette, id, label, &mut text, &mut state, false, supporting, error, char_limit,
+        ui, palette, id, label, &mut text, &mut state, supporting, error, char_limit,
     );
     if text != field.text() {
         field.set_text(text, state.cursor);
@@ -346,8 +346,8 @@ struct FieldSelection {
     cursor: usize,
 }
 
-/// Draw the outlined field over `text`, masking it when `password` is set, and
-/// write the editor's caret and selection back into `state`.
+/// Draw the outlined field over `text` and write the editor's caret and
+/// selection back into `state`.
 fn bound_text(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -355,7 +355,6 @@ fn bound_text(
     label: &str,
     text: &mut String,
     state: &mut FieldSelection,
-    password: bool,
     supporting: Option<&str>,
     error: bool,
     char_limit: usize,
@@ -370,7 +369,6 @@ fn bound_text(
         .id(id)
         .frame(Frame::NONE)
         .font(egui::FontId::proportional(INPUT_SIZE))
-        .password(password)
         .text_color(on_surface)
         .desired_width(input.width());
     if char_limit > 0 {
@@ -419,7 +417,7 @@ fn bound_text(
         supporting,
     };
     decorate(ui, palette, rect, border_slot, &look);
-    record_bound_geometry(ui, label, rect, text, on_surface, password);
+    record_bound_geometry(ui, label, rect, text, on_surface);
     response
 }
 
@@ -512,10 +510,8 @@ pub fn outlined_dense_field(
 /// lets the App move its own caret first, and the editor then seed itself from
 /// it when it draws.
 ///
-/// The stops are laid out exactly as the editor shows the text - the same font,
-/// and the same mask when it is a secret - so a press reports a character of
-/// the value the App holds: for a masked field that is a position in the
-/// secret, which is what moving the caret needs.
+/// The stops are laid out exactly as the editor shows the text - the same font -
+/// so a press reports a character of the value the App holds.
 ///
 /// # Arguments
 ///
@@ -525,27 +521,14 @@ pub fn outlined_dense_field(
 /// * `text` - the text the field shows.
 /// * `colour` - the colour the editor draws the text in, which is what makes the
 ///   caret stops the ones the editor itself laid out.
-/// * `password` - whether the text is masked.
-fn record_bound_geometry(
-    ui: &egui::Ui,
-    label: &str,
-    rect: Rect,
-    text: &str,
-    colour: Color32,
-    password: bool,
-) {
+fn record_bound_geometry(ui: &egui::Ui, label: &str, rect: Rect, text: &str, colour: Color32) {
     let input = input_rect(rect);
     let chars = text.chars().count();
-    let shown: String = if password {
-        std::iter::repeat_n('*', chars).collect()
-    } else {
-        text.to_owned()
-    };
     let mut caret_xs = Vec::with_capacity(chars + 1);
-    if shown.is_empty() {
+    if text.is_empty() {
         caret_xs.push(input.left());
     } else {
-        let galley = text_galley(ui, &shown, egui::FontId::proportional(INPUT_SIZE), colour);
+        let galley = text_galley(ui, text, egui::FontId::proportional(INPUT_SIZE), colour);
         for at in 0..=chars {
             caret_xs
                 .push(galley.pos_from_cursor(egui::text::CCursor::new(at)).left() + input.left());
