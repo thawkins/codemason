@@ -19,7 +19,7 @@ use codemason_gui::dialogs::stores::{
     CATEGORIES_LABEL, DETAILS_LABEL, INSTALL, MARKETPLACES_LABEL, PLUGIN_STORE_TITLE, REFRESH,
     REFRESH_FAILED, REFRESHING, RESULTS_LABEL, RETRY, UNINSTALL, show_plugin_store,
 };
-use codemason_gui::dialogs::{take_keys, take_slash_commands};
+use codemason_gui::dialogs::take_keys;
 use codemason_plugins::{
     FetchLimits, StoreEndpoint, StoreEntry, StoreError, StoreIndex, StoreIndexFetcher, StoreKind,
 };
@@ -56,7 +56,6 @@ impl StoreIndexFetcher for StalledFetcher {
 struct Rig {
     app: App,
     keys: Vec<KeyInput>,
-    slashes: Vec<String>,
 }
 
 /// A store entry `id` with version `version`, marketplace `acme` and `tags`.
@@ -101,12 +100,10 @@ fn rig(size: egui::Vec2, app: App) -> Harness<'static, Rig> {
         |ui, rig: &mut Rig| {
             show_plugin_store(ui.ctx(), &mut rig.app);
             rig.keys.extend(take_keys(ui.ctx()));
-            rig.slashes.extend(take_slash_commands(ui.ctx()));
         },
         Rig {
             app,
             keys: Vec::new(),
-            slashes: Vec::new(),
         },
     );
     harness.run();
@@ -328,13 +325,9 @@ fn test_store_dialog_installed_row_uninstall_removes_it_directly() {
     harness.run();
     let browser = harness.state().app.plugin_store.as_ref().expect("open");
     assert_eq!(browser.cursor, 1);
-    // The removal ran the backend directly: no `/<command>` line was queued,
-    // so nothing is waiting behind a running turn.
-    assert!(
-        harness.state().slashes.is_empty(),
-        "no slash text was queued: {:?}",
-        harness.state().slashes
-    );
+    // The removal ran the backend directly. The dialogs have no slash-command
+    // queue (removed in car Z2), so no `/<command>` line can wait behind a
+    // running turn.
     assert!(harness.state().keys.is_empty(), "no Enter was routed");
     // The backend ran: the footer holds a settled outcome, not the
     // "uninstalling..." marker the queued path left behind. (This store's

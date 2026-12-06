@@ -9,9 +9,9 @@
 mod support_material;
 
 use codemason_gui::material::list::{
-    DENSE_HEIGHT, Disclosure, ListColors, ONE_LINE_HEIGHT, ROOMY_HEIGHT, TABLE_INDENT,
-    TWO_LINE_HEIGHT, TableOption, dense_item, dense_item_option, dense_link, dense_table_option,
-    list_item, list_item_inked, table_lead_width,
+    DENSE_HEIGHT, ListColors, ONE_LINE_HEIGHT, ROOMY_HEIGHT, TABLE_INDENT, TWO_LINE_HEIGHT,
+    TableOption, dense_item_option, dense_table_option, list_item, list_item_inked,
+    table_lead_width,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -222,37 +222,6 @@ fn test_material_dense_item_option_is_the_list_boxes_selected_row() {
         .click();
     harness.run();
     assert_eq!(*harness.state(), Some(2));
-}
-
-#[test]
-fn test_material_dense_link_is_a_clickable_link() {
-    // A dense row that opens something reports itself as a link, not as a
-    // static list entry, and reports its click.
-    let palette = support_material::palette();
-    let mut harness = support_material::builder()
-        .with_size(egui::vec2(400.0, 120.0))
-        .build_ui_state(
-            move |ui, clicked: &mut bool| {
-                // A static row and a link, side by side, so the roles are
-                // proved to differ.
-                dense_item(ui, &palette, 0.0, Disclosure::None, None, "static", &[]);
-                if dense_link(ui, &palette, 0.0, None, "PR #1 - Fix 1", &["on", ""]).clicked() {
-                    *clicked = true;
-                }
-            },
-            false,
-        );
-    let row = harness.get_by_role_and_label(Role::Link, "PR #1 - Fix 1  on");
-    assert!((row.rect().height() - DENSE_HEIGHT).abs() < 0.5);
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Link, "static")
-            .is_none(),
-        "a static row is not a link"
-    );
-    row.click();
-    harness.run();
-    assert!(*harness.state(), "the click reached the row");
 }
 
 #[test]

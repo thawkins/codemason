@@ -119,6 +119,16 @@
 
 ### Changed
 
+- Changed: structural cleanup (deep-refactor audit 2026-12-05, car Z), with
+  no change in behaviour beyond the last point: the `/team` and `/spec` arms
+  of `app/slash.rs` move into the child modules `slash/team.rs` and
+  `slash/spec.rs`; the dialogs' never-filled slash-command queue,
+  `material::list::dense_link` and app-core's `autofix_panel::is_watched`
+  wrapper are removed; and the GitLab setup fields and the project
+  `Properties` description are app-core `InputField`s instead of a `String`
+  with a hand-kept caret and selection, which retires
+  `outlined_bound_text_field` and `BoundStyle`. A click into either field now
+  drops its selection, as every other `InputField` does.
 - Changed: ten of the longest functions are split into phase helpers in the same
   file (deep-refactor audit 2026-12-05, car M), with no change in
   behaviour: the teammate spawn (`spawn_teammate_internal`, whose agent loop is

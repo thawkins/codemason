@@ -82,7 +82,7 @@ const ICON_SLOT: f32 = ROW_ICON_SIZE + DENSE_GAP;
 /// Space before a [`dense_row`]'s headline, in points: the disclosure slot
 /// and the swatch, whether or not the row has either.
 ///
-/// A caller that draws a second line under a [`dense_link`] indents it by
+/// A caller that draws a second line under a dense row indents it by
 /// this so the line starts under the headline rather than ragged to the left
 /// of it.
 pub const HEADLINE_INDENT: f32 = DISCLOSURE_SLOT + SWATCH_SIZE + DENSE_GAP;
@@ -453,48 +453,6 @@ pub fn dense_item(
     )
 }
 
-/// Draw a dense row that opens something: [`dense_item`]'s layout, made
-/// clickable and reported as a link, so assistive technology hears the row
-/// as something that goes somewhere rather than as a static list entry.
-///
-/// The row shows the pointing-hand cursor while it is hovered, and the rest
-/// of the row behaves as [`dense_item`]'s does (the headline is cut at the
-/// trailing columns and hovering a cut one shows it whole).
-///
-/// # Arguments
-///
-/// * `ui` - the ui to draw in; the row fills its available width.
-/// * `palette` - the colours.
-/// * `indent` - space before the row's content, in points.
-/// * `swatch` - the colour of the leading swatch, if any.
-/// * `headline` - the row's text, also its accessible name.
-/// * `trailing` - the value columns, left to right.
-///
-/// # Returns
-///
-/// The row's response; `clicked()` reports a click on it.
-pub fn dense_link(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    indent: f32,
-    swatch: Option<Color32>,
-    headline: &str,
-    trailing: &[&str],
-) -> Response {
-    dense_row(
-        ui,
-        palette,
-        indent,
-        Disclosure::None,
-        swatch,
-        None,
-        headline,
-        trailing,
-        DENSE_HEIGHT,
-        RowKind::Link,
-    )
-}
-
 /// Draw a dense row as one option of a list box: [`dense_item`]'s row, made
 /// clickable and marked when it is the selected option (filled with
 /// `secondary_container`, as a selected [`list_item`] is).
@@ -731,22 +689,20 @@ pub fn dense_table_option(
     response
 }
 
-/// How [`dense_row`] reports and behaves: a static row, an option of a list
-/// box, or a row that opens something.
+/// How [`dense_row`] reports and behaves: a static row or an option of a list
+/// box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RowKind {
     /// A static legend row ([`dense_item`]), clickable only when it opens.
     Plain,
     /// One option of a list box, carrying whether it is selected.
     Option(bool),
-    /// A row that opens something ([`dense_link`]).
-    Link,
 }
 
 impl RowKind {
     /// Whether the row reacts to a click.
     fn clickable(self, disclosure: Disclosure) -> bool {
-        matches!(self, Self::Option(_) | Self::Link) || disclosure != Disclosure::None
+        matches!(self, Self::Option(_)) || disclosure != Disclosure::None
     }
 
     /// Whether the row is the selected list-box option.
@@ -786,8 +742,7 @@ fn dense_row(
     } else {
         Sense::hover()
     };
-    let (rect, mut response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), sense);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), sense);
     let name: String = std::iter::once(headline)
         .chain(trailing.iter().copied())
         // An empty column (a blank value slot) adds nothing to the name, so
@@ -799,9 +754,6 @@ fn dense_row(
         RowKind::Option(selected) => response.widget_info(|| {
             WidgetInfo::selected(Role::ListBoxOption, ui.is_enabled(), selected, &name)
         }),
-        RowKind::Link => {
-            response.widget_info(|| WidgetInfo::labeled(Role::Link, ui.is_enabled(), &name));
-        }
         RowKind::Plain => {
             response.widget_info(|| WidgetInfo::labeled(Role::ListItem, ui.is_enabled(), &name))
         }
@@ -833,9 +785,6 @@ fn dense_row(
     }
     if kind.clickable(disclosure) {
         paint_state_layer(ui, &response, CornerRadius::same(radius::XS), content);
-    }
-    if matches!(kind, RowKind::Link) {
-        response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
     let centre_y = rect.center().y;
     let mut x = rect.left() + indent;

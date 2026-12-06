@@ -86,12 +86,8 @@ fn enter_key(provider_id: &str, key_text: &str) -> ProviderSetupStep {
 /// A `GitLabSetup` step focused on `active_field`.
 fn gitlab_setup(active: u8) -> ProviderSetupStep {
     ProviderSetupStep::GitLabSetup {
-        url_input: "http://127.0.0.1:1".to_string(),
-        url_cursor: "http://127.0.0.1:1".len(),
-        url_selection: None,
-        token_input: String::new(),
-        token_cursor: 0,
-        token_selection: None,
+        url: InputField::with_text("http://127.0.0.1:1"),
+        token: InputField::new(),
         active_field: active,
         error: None,
     }
@@ -381,8 +377,8 @@ async fn select_thinking_level_enter_finalises_the_model() {
 async fn gitlab_setup_enter_with_both_fields_starts_validation() {
     let mut app = support::make_app();
     let mut step = gitlab_setup(1);
-    if let ProviderSetupStep::GitLabSetup { token_input, .. } = &mut step {
-        *token_input = "glpat-token".to_string();
+    if let ProviderSetupStep::GitLabSetup { token, .. } = &mut step {
+        *token = InputField::with_text("glpat-token");
     }
     app.provider_setup = Some(step);
     app.handle_key_event(key(KeyCode::Enter)).await;

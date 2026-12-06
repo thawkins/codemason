@@ -462,12 +462,12 @@ async fn test_project_menu_properties_paste_and_long_description_stay_in_view() 
     let dialog = app.sidebar.properties.clone().expect("open");
     assert_eq!(app.session.input, "draft", "the chat draft is untouched");
     assert!(
-        dialog.description.starts_with(&long),
+        dialog.description.text().starts_with(&long),
         "{}",
-        dialog.description
+        dialog.description.text()
     );
-    assert!(!dialog.description.contains('\n'));
-    assert!(dialog.description.chars().count() <= 80);
+    assert!(!dialog.description.text().contains('\n'));
+    assert!(dialog.description.text().chars().count() <= 80);
 
     // The caret is past the visible width; the field shows the text around it.
     draw_effects(&mut app);

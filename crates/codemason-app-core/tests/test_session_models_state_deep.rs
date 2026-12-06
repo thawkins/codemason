@@ -1546,29 +1546,19 @@ fn paste_text_into_provider_setup_covers_every_field_shape() {
 
     // GitLabSetup: URL field then token field.
     app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-        url_input: String::new(),
-        url_cursor: 0,
-        url_selection: None,
-        token_input: String::new(),
-        token_cursor: 0,
-        token_selection: None,
+        url: InputField::new(),
+        token: InputField::new(),
         active_field: 0,
         error: None,
     });
     app.paste_text_into_provider_setup("https://gitlab.example");
     app.paste_text_into_provider_setup("glpat-token");
     match app.provider_setup.as_ref().expect("dialog") {
-        ProviderSetupStep::GitLabSetup {
-            url_input,
-            url_cursor,
-            token_input,
-            token_cursor,
-            ..
-        } => {
-            assert_eq!(url_input, "https://gitlab.exampleglpat-token");
-            assert_eq!(*url_cursor, url_input.chars().count());
-            assert_eq!(token_input, "");
-            assert_eq!(*token_cursor, 0);
+        ProviderSetupStep::GitLabSetup { url, token, .. } => {
+            assert_eq!(url.text(), "https://gitlab.exampleglpat-token");
+            assert_eq!(url.cursor(), url.text().chars().count());
+            assert_eq!(token.text(), "");
+            assert_eq!(token.cursor(), 0);
         }
         other => panic!("expected GitLabSetup, got {other:?}"),
     }
@@ -1577,8 +1567,8 @@ fn paste_text_into_provider_setup_covers_every_field_shape() {
     }
     app.paste_text_into_provider_setup("glpat-token");
     match app.provider_setup.as_ref().expect("dialog") {
-        ProviderSetupStep::GitLabSetup { token_input, .. } => {
-            assert_eq!(token_input, "glpat-token")
+        ProviderSetupStep::GitLabSetup { token, .. } => {
+            assert_eq!(token.text(), "glpat-token")
         }
         other => panic!("expected GitLabSetup, got {other:?}"),
     }

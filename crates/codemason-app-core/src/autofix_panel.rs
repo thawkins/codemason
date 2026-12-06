@@ -59,21 +59,6 @@ pub const NO_PROJECT_LABEL: &str = "No project";
 /// and the reader needs to know which of the two they are looking at.
 pub const READ_ERROR_TEXT: &str = "Could not read the Auto-fix bindings";
 
-/// Whether the watcher polls `binding`: Auto-fix on, not paused, the request
-/// open when last seen, the session not archived.
-///
-/// # Arguments
-///
-/// * `binding` - the binding to test.
-///
-/// # Returns
-///
-/// `true` when the next poll will look at this request.
-#[must_use]
-pub fn is_watched(binding: &AutofixBinding) -> bool {
-    binding.is_watched()
-}
-
 /// What the running watcher last did, as the panel reports it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutofixWatcherView {
@@ -687,7 +672,7 @@ pub fn autofix_view(
             branch: binding.request.head_branch.clone(),
             state: binding.request.state.clone(),
             mode,
-            watched: is_watched(&binding),
+            watched: binding.is_watched(),
             archived: binding.archived,
             last_trigger: binding.state.last_trigger.clone(),
             automerge: binding.state.automerge,

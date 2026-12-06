@@ -759,18 +759,12 @@ pub enum ProviderSetupStep {
     ///
     /// Tab cycles between fields; Enter validates and saves.
     GitLabSetup {
-        /// Instance URL entered so far (e.g. `https://gitlab.com`).
-        url_input: String,
-        /// Cursor position inside `url_input`.
-        url_cursor: usize,
-        /// The selected range `(start, end)` of `url_input`, in characters.
-        url_selection: Option<(usize, usize)>,
-        /// Personal Access Token entered so far.
-        token_input: String,
-        /// Cursor position inside `token_input`.
-        token_cursor: usize,
-        /// The selected range `(start, end)` of `token_input`, in characters.
-        token_selection: Option<(usize, usize)>,
+        /// The instance URL entered so far (e.g. `https://gitlab.com`), with
+        /// its caret and selection.
+        url: crate::input_field::InputField,
+        /// The personal access token entered so far, with its caret and
+        /// selection.
+        token: crate::input_field::InputField,
         /// Which field is currently focused (0 = URL, 1 = Token).
         active_field: u8,
         /// Optional error message from a previous attempt.
@@ -843,6 +837,30 @@ pub enum ProviderSetupStep {
         /// Optional validation or save error message.
         error: Option<String>,
     },
+}
+
+impl ProviderSetupStep {
+    /// The GitLab setup form with `url` and `token` filled in, the URL field
+    /// active and both carets at the start of their text.
+    ///
+    /// # Arguments
+    ///
+    /// * `url` - the instance URL to show.
+    /// * `token` - the personal access token to show.
+    /// * `error` - the message from a previous attempt, if any.
+    #[must_use]
+    pub fn gitlab_setup(url: String, token: String, error: Option<String>) -> Self {
+        let mut url_field = crate::input_field::InputField::new();
+        url_field.set_text(url, 0);
+        let mut token_field = crate::input_field::InputField::new();
+        token_field.set_text(token, 0);
+        Self::GitLabSetup {
+            url: url_field,
+            token: token_field,
+            active_field: 0,
+            error,
+        }
+    }
 }
 
 /// Information about a configured provider.

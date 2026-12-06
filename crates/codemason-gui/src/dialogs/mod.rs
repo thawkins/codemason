@@ -776,25 +776,6 @@ pub fn take_keys(ctx: &egui::Context) -> Vec<KeyInput> {
         .unwrap_or_default()
 }
 
-/// The egui memory slot of the queued slash commands.
-fn slash_id() -> Id {
-    Id::unique("codemason_dialog_slash")
-}
-
-/// Take the slash commands the dialogs queued this frame.
-///
-/// # Arguments
-///
-/// * `ctx` - the frame's context.
-///
-/// # Returns
-///
-/// The lines in the order they were queued; the queue is left empty.
-pub fn take_slash_commands(ctx: &egui::Context) -> Vec<String> {
-    ctx.data_mut(|d| d.remove_temp::<Vec<String>>(slash_id()))
-        .unwrap_or_default()
-}
-
 /// A request a dialog makes of app-core that needs the runtime.
 ///
 /// A dialog draws on the UI thread and cannot await, so it queues the request

@@ -847,9 +847,7 @@ fn properties() -> ProjectProperties {
     ProjectProperties {
         project_id: "p-1".to_string(),
         project_name: "demo".to_string(),
-        description: String::new(),
-        caret: 0,
-        selection: None,
+        description: codemason_app_core::input_field::InputField::new(),
         backends: vec![global("Global (local)")],
         backend: 0,
         models: vec![global("Global (none)")],
@@ -879,7 +877,7 @@ fn test_properties_dialog_typing_paste_and_esc() {
         .sidebar
         .properties
         .as_ref()
-        .map(|p| p.description.clone());
+        .map(|p| p.description.text().to_string());
     assert_eq!(description.as_deref(), Some("xyz"));
     assert_eq!(harness.state().app().session.input, "", "not the prompt");
 
@@ -893,11 +891,10 @@ fn test_properties_dialog_typing_paste_and_esc() {
 fn test_properties_dialog_typing_over_a_reversed_selection_replaces_it() {
     let (_rt, _events, mut harness) = rig(|app| {
         let mut dialog = properties();
-        dialog.description = "hello".to_string();
+        dialog.description = codemason_app_core::input_field::InputField::with_text("hello");
         // A drag from `l` back to `e`: the caret is the lower end, the anchor
         // the higher one, as an egui editor reports a backward selection.
-        dialog.caret = 1;
-        dialog.selection = Some((4, 1));
+        dialog.description.set_selection(4, 1);
         app.sidebar.properties = Some(dialog);
     });
     harness.run();
@@ -910,7 +907,7 @@ fn test_properties_dialog_typing_over_a_reversed_selection_replaces_it() {
         .sidebar
         .properties
         .as_ref()
-        .map(|p| p.description.clone());
+        .map(|p| p.description.text().to_string());
     assert_eq!(
         description.as_deref(),
         Some("hxo"),
@@ -1568,7 +1565,7 @@ fn test_properties_description_takes_paste_and_text_with_no_key() {
         .sidebar
         .properties
         .as_ref()
-        .map(|p| p.description.clone());
+        .map(|p| p.description.text().to_string());
     assert_eq!(description.as_deref(), Some("caf\u{e9}"));
 }
 
@@ -2282,8 +2279,7 @@ fn test_rename_dialog_click_puts_the_caret_on_the_clicked_character() {
 fn test_properties_dialog_click_puts_the_caret_on_the_clicked_character() {
     let (_rt, _events, mut harness) = rig(|app| {
         let mut dialog = properties();
-        dialog.description = "a description".to_string();
-        dialog.caret = 0;
+        dialog.description.set_text("a description", 0);
         // The dialog opens on a choice field, so the click has to move the
         // keyboard as well as the caret.
         dialog.focus = Field::Backend;
@@ -2305,13 +2301,14 @@ fn test_properties_dialog_click_puts_the_caret_on_the_clicked_character() {
         "the click gives the description the keyboard"
     );
     assert!(
-        dialog.caret > 0 && dialog.caret < "a description".chars().count(),
+        dialog.description.cursor() > 0
+            && dialog.description.cursor() < "a description".chars().count(),
         "the caret moved into the description: {}",
-        dialog.caret
+        dialog.description.cursor()
     );
 
     // A choice field is not typed into: a click on it leaves the caret alone.
-    let before = dialog.caret;
+    let before = dialog.description.cursor();
     let backend = harness.get_by_label(BACKEND_LABEL).rect();
     click_at(&mut harness, inside_rect(backend));
     let dialog = harness
@@ -2322,7 +2319,7 @@ fn test_properties_dialog_click_puts_the_caret_on_the_clicked_character() {
         .as_ref()
         .expect("still open");
     assert_eq!(
-        (dialog.focus, dialog.caret),
+        (dialog.focus, dialog.description.cursor()),
         (Field::Description, before),
         "a click on a choice field changes nothing"
     );

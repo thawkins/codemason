@@ -1496,24 +1496,16 @@ pub(crate) fn handle_provider_setup_key(app: &mut App, key: KeyInput) {
 
         // -- GitLab setup (multi-field form) ------------------------------
         ProviderSetupStep::GitLabSetup {
-            url_input,
-            url_cursor,
-            url_selection,
-            token_input,
-            token_cursor,
-            token_selection,
+            url,
+            token,
             active_field,
             error,
         } => on_gitlab_setup(
             app,
             key,
             GitlabFields {
-                url_input,
-                url_cursor,
-                url_selection,
-                token_input,
-                token_cursor,
-                token_selection,
+                url,
+                token,
                 active_field,
                 error,
             },
@@ -2502,12 +2494,8 @@ fn on_reset_provider(app: &mut App, key: KeyInput, selected: usize) {
 /// The GitLab setup form's state, moved in and out of
 /// [`ProviderSetupStep::GitLabSetup`] on every key.
 struct GitlabFields {
-    url_input: String,
-    url_cursor: usize,
-    url_selection: Option<(usize, usize)>,
-    token_input: String,
-    token_cursor: usize,
-    token_selection: Option<(usize, usize)>,
+    url: crate::input_field::InputField,
+    token: crate::input_field::InputField,
     active_field: u8,
     error: Option<String>,
 }
@@ -2516,12 +2504,8 @@ impl GitlabFields {
     /// The step this state describes.
     fn into_step(self) -> ProviderSetupStep {
         ProviderSetupStep::GitLabSetup {
-            url_input: self.url_input,
-            url_cursor: self.url_cursor,
-            url_selection: self.url_selection,
-            token_input: self.token_input,
-            token_cursor: self.token_cursor,
-            token_selection: self.token_selection,
+            url: self.url,
+            token: self.token,
             active_field: self.active_field,
             error: self.error,
         }
@@ -2532,54 +2516,22 @@ impl GitlabFields {
         self.active_field == 1
     }
 
-    /// The text, caret and selection of the active field.
-    fn active_mut(&mut self) -> (&mut String, &mut usize, &mut Option<(usize, usize)>) {
+    /// The active field.
+    fn active_mut(&mut self) -> &mut crate::input_field::InputField {
         if self.on_token() {
-            (
-                &mut self.token_input,
-                &mut self.token_cursor,
-                &mut self.token_selection,
-            )
+            &mut self.token
         } else {
-            (
-                &mut self.url_input,
-                &mut self.url_cursor,
-                &mut self.url_selection,
-            )
+            &mut self.url
         }
     }
-
-    /// Clear the active field's selection, keeping its caret.
-    fn clear_selection(&mut self) {
-        let (_, _, selection) = self.active_mut();
-        *selection = None;
-    }
-}
-
-/// Remove the active field's selected characters, leaving the caret at the
-/// start of the range.
-///
-/// # Returns
-///
-/// `true` when there was a selection (and it was removed).
-fn gitlab_remove_selection(fields: &mut GitlabFields) -> bool {
-    let (text, cursor, selection) = fields.active_mut();
-    let Some((anchor, caret)) = selection.take() else {
-        return false;
-    };
-    // A selection is stored as an anchor and a caret, and a drag from right to
-    // left makes the anchor the higher end - the same pairing
-    // `project_properties::remove_selection` orders before it converts the ends
-    // to byte offsets, because `replace_range` panics on a reversed range.
-    let (start, end) = (anchor.min(caret), anchor.max(caret));
-    let first = char_byte_offset(text, start);
-    let last = char_byte_offset(text, end);
-    text.replace_range(first..last, "");
-    *cursor = start;
-    true
 }
 
 /// Handle a key while the provider setup dialog shows the GitLab setup form.
+///
+/// The form takes a narrower set of keys than [`crate::input_field::InputField::handle_key`]:
+/// Ctrl+A, typing, Backspace, Delete, Left, Right, Home and End, each with
+/// its `InputField` primitive. A Left, Right, Home or End clears the
+/// selection and moves from the caret, whatever modifier is held.
 fn on_gitlab_setup(app: &mut App, key: KeyInput, mut fields: GitlabFields) {
     match key.key {
         Key::Tab | Key::BackTab => {
@@ -2587,8 +2539,8 @@ fn on_gitlab_setup(app: &mut App, key: KeyInput, mut fields: GitlabFields) {
             fields.error = fields.error.take();
         }
         Key::Enter => {
-            let url = fields.url_input.trim().to_string();
-            let tok = fields.token_input.trim().to_string();
+            let url = fields.url.text().trim().to_string();
+            let tok = fields.token.text().trim().to_string();
             if url.is_empty() || tok.is_empty() {
                 fields.error = Some("Both URL and token are required.".to_string());
                 app.provider_setup = Some(fields.into_step());
@@ -2601,64 +2553,23 @@ fn on_gitlab_setup(app: &mut App, key: KeyInput, mut fields: GitlabFields) {
             start_gitlab_validation(app, url, tok);
             return;
         }
-        Key::Char('a') if key.mods == Modifiers::CTRL => {
-            let (text, cursor, selection) = fields.active_mut();
-            let len = text.chars().count();
-            *selection = (len > 0).then_some((0, len));
-            *cursor = len;
-        }
+        Key::Char('a') if key.mods == Modifiers::CTRL => fields.active_mut().select_all(),
         Key::Char(c) if !key.mods.contains(Modifiers::CTRL) => {
-            gitlab_remove_selection(&mut fields);
-            let cursor_at = {
-                let (text, cursor, _) = fields.active_mut();
-                char_byte_offset(text, *cursor)
-            };
-            let (text, cursor, _) = fields.active_mut();
-            text.insert(cursor_at, c);
-            *cursor += 1;
+            fields.active_mut().insert_char(c);
             fields.error = None;
         }
         Key::Backspace => {
-            if !gitlab_remove_selection(&mut fields) {
-                let (text, cursor, _) = fields.active_mut();
-                if *cursor > 0 {
-                    *cursor -= 1;
-                    let at = char_byte_offset(text, *cursor);
-                    text.remove(at);
-                }
-            }
+            fields.active_mut().backspace();
             fields.error = None;
         }
         Key::Delete => {
-            if !gitlab_remove_selection(&mut fields) {
-                let (text, cursor, _) = fields.active_mut();
-                if *cursor < text.chars().count() {
-                    let at = char_byte_offset(text, *cursor);
-                    text.remove(at);
-                }
-            }
+            fields.active_mut().delete();
             fields.error = None;
         }
-        Key::Left => {
-            fields.clear_selection();
-            let (_, cursor, _) = fields.active_mut();
-            *cursor = (*cursor).saturating_sub(1);
-        }
-        Key::Right => {
-            fields.clear_selection();
-            let (text, cursor, _) = fields.active_mut();
-            *cursor = (*cursor + 1).min(text.chars().count());
-        }
-        Key::Home => {
-            fields.clear_selection();
-            let (_, cursor, _) = fields.active_mut();
-            *cursor = 0;
-        }
-        Key::End => {
-            fields.clear_selection();
-            let (text, cursor, _) = fields.active_mut();
-            *cursor = text.chars().count();
-        }
+        Key::Left => fields.active_mut().move_left(),
+        Key::Right => fields.active_mut().move_right(),
+        Key::Home => fields.active_mut().move_home(),
+        Key::End => fields.active_mut().move_end(),
         _ => {}
     }
     app.provider_setup = Some(fields.into_step());
@@ -2668,16 +2579,11 @@ fn on_gitlab_setup(app: &mut App, key: KeyInput, mut fields: GitlabFields) {
 fn on_gitlab_validating(app: &mut App, key: KeyInput, instance_url: String, token: String) {
     // Esc cancels and returns to the form
     if key.key == Key::Esc {
-        app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-            url_input: instance_url,
-            url_cursor: 0,
-            url_selection: None,
-            token_input: token,
-            token_cursor: 0,
-            token_selection: None,
-            active_field: 0,
-            error: Some("Validation cancelled.".to_string()),
-        });
+        app.provider_setup = Some(ProviderSetupStep::gitlab_setup(
+            instance_url,
+            token,
+            Some("Validation cancelled.".to_string()),
+        ));
     } else {
         app.provider_setup = Some(ProviderSetupStep::GitLabValidating {
             instance_url,
@@ -3051,16 +2957,11 @@ fn start_gitlab_validation(app: &mut App, instance_url: String, token: String) {
     let handle = match tokio::runtime::Handle::try_current() {
         Ok(h) => h,
         Err(_) => {
-            app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-                url_input: instance_url,
-                url_cursor: 0,
-                url_selection: None,
-                token_input: token,
-                token_cursor: 0,
-                token_selection: None,
-                active_field: 0,
-                error: Some("No async runtime available.".to_string()),
-            });
+            app.provider_setup = Some(ProviderSetupStep::gitlab_setup(
+                instance_url,
+                token,
+                Some("No async runtime available.".to_string()),
+            ));
             return;
         }
     };
@@ -3686,16 +3587,4 @@ fn swap_otlp_default_port(endpoint: &str, from_port: &str, to_port: &str) -> Opt
         &endpoint[..after_scheme],
         &endpoint[authority_end..]
     ))
-}
-
-/// Byte offset of the char at char index `char_idx` in `text`.
-///
-/// The GitLab setup dialog keeps `url_cursor` / `token_cursor` as char
-/// indices (the paste path in `app/models.rs` does too); `String::insert` and
-/// `String::remove` take byte offsets. An index at or past the end maps to
-/// `text.len()`.
-fn char_byte_offset(text: &str, char_idx: usize) -> usize {
-    text.char_indices()
-        .nth(char_idx)
-        .map_or(text.len(), |(byte, _)| byte)
 }
