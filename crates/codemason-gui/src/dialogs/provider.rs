@@ -351,10 +351,8 @@ fn view(step: &ProviderSetupStep) -> StepView {
             view
         }
         ProviderSetupStep::GitLabSetup {
-            url_input,
-            url_cursor,
-            token_input,
-            token_cursor,
+            url,
+            token,
             active_field,
             error,
             ..
@@ -365,19 +363,19 @@ fn view(step: &ProviderSetupStep) -> StepView {
             );
             view.fields.push(Field {
                 label: "Instance URL",
-                value: url_input.clone(),
+                value: url.text().to_string(),
                 active: *active_field == 0,
                 cursor: Some(ValueCursor {
-                    cursor: *url_cursor,
+                    cursor: url.cursor(),
                     selection: None,
                 }),
             });
             view.fields.push(Field {
                 label: "Personal access token",
-                value: mask_secret(token_input),
+                value: mask_secret(token.text()),
                 active: *active_field == 1,
                 cursor: Some(ValueCursor {
-                    cursor: *token_cursor,
+                    cursor: token.cursor(),
                     selection: None,
                 }),
             });

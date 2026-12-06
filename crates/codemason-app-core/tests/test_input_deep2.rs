@@ -101,12 +101,8 @@ fn enter_key_endpoint(provider_id: &str, key_text: &str, endpoint: &str) -> Prov
 
 fn gitlab_setup(active: u8) -> ProviderSetupStep {
     ProviderSetupStep::GitLabSetup {
-        url_input: String::new(),
-        url_cursor: 0,
-        url_selection: None,
-        token_input: String::new(),
-        token_cursor: 0,
-        token_selection: None,
+        url: InputField::new(),
+        token: InputField::new(),
         active_field: active,
         error: None,
     }
@@ -886,7 +882,7 @@ async fn gitlab_setup_tab_switches_field_and_typing_edits() {
     // An unrelated key keeps the dialog.
     assert!(handle_key(&mut app, key(KeyCode::Delete)).await.is_none());
     match app.provider_setup.as_ref().expect("setup") {
-        ProviderSetupStep::GitLabSetup { url_input, .. } => assert_eq!(url_input, "h"),
+        ProviderSetupStep::GitLabSetup { url, .. } => assert_eq!(url.text(), "h"),
         other => panic!("expected GitLabSetup, got {other:?}"),
     }
 }

@@ -1028,46 +1028,15 @@ impl App {
             };
             target.insert_str(&clean);
         } else if let ProviderSetupStep::GitLabSetup {
-            url_input,
-            url_cursor,
-            url_selection,
-            token_input,
-            token_cursor,
-            token_selection,
+            url,
+            token,
             active_field,
             ..
         } = step
         {
             // A paste replaces the active field's selection, as typing does.
-            let (text, cursor, selection) = if *active_field == 0 {
-                (url_input, url_cursor, url_selection)
-            } else {
-                (token_input, token_cursor, token_selection)
-            };
-            if let Some((anchor, caret)) = selection.take() {
-                // `GitlabFields` stores an anchor and a caret, which a
-                // right-to-left drag leaves in reverse order; `replace_range`
-                // panics on a reversed range, so the ends are ordered first (as
-                // `gitlab_remove_selection` does).
-                let (start, end) = (anchor.min(caret), anchor.max(caret));
-                let first = text
-                    .char_indices()
-                    .nth(start)
-                    .map_or(text.len(), |(byte, _)| byte);
-                let last = text
-                    .char_indices()
-                    .nth(end)
-                    .map_or(text.len(), |(byte, _)| byte);
-                text.replace_range(first..last, "");
-                *cursor = start;
-            }
-            let insert_pos = text
-                .char_indices()
-                .nth(*cursor)
-                .map(|(byte, _)| byte)
-                .unwrap_or_else(|| text.len());
-            text.insert_str(insert_pos, &clean);
-            *cursor += clean.chars().count();
+            let target = if *active_field == 0 { url } else { token };
+            target.insert_str(&clean);
         } else if let ProviderSetupStep::TelemetrySetup {
             endpoint_field,
             interval_field,
@@ -1128,27 +1097,20 @@ impl App {
             // A click drops the selection, as the sibling arms do: a stale
             // range would be replaced by the next keystroke (audit AC-01).
             ProviderSetupStep::GitLabSetup {
-                url_input,
-                url_cursor,
-                url_selection,
-                token_input,
-                token_cursor,
-                token_selection,
+                url,
+                token,
                 active_field,
                 ..
-            } => match field {
-                0 => {
-                    *url_cursor = index.min(url_input.chars().count());
-                    *url_selection = None;
-                    *active_field = 0;
-                }
-                1 => {
-                    *token_cursor = index.min(token_input.chars().count());
-                    *token_selection = None;
-                    *active_field = 1;
-                }
-                _ => {}
-            },
+            } => {
+                let target = match field {
+                    0 => url,
+                    1 => token,
+                    _ => return,
+                };
+                target.set_cursor(index);
+                target.clear_selection();
+                *active_field = field;
+            }
             ProviderSetupStep::TelemetrySetup {
                 endpoint_field,
                 protocol: _,

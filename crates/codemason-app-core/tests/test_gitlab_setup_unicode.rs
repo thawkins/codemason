@@ -1,6 +1,6 @@
 //! Regression tests for non-ASCII editing in the GitLab setup dialog (AG-01).
 //!
-//! The dialog's `url_cursor` / `token_cursor` are char indices (the paste path
+//! The dialog's carets (then `url_cursor` / `token_cursor`) are char indices (the paste path
 //! in `app/models.rs` treats them so), but the key handler used them as byte
 //! indices: typing a two-byte char then `a` panicked in `String::insert`. These tests drive
 //! the real `handle_key` dispatch.
@@ -10,6 +10,7 @@ mod support;
 use crate::term_events::handle_key;
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_app_core::app::{App, ProviderSetupStep};
+use codemason_app_core::input_field::InputField;
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
@@ -17,12 +18,8 @@ fn key(code: KeyCode) -> KeyEvent {
 
 fn gitlab_setup(active: u8) -> ProviderSetupStep {
     ProviderSetupStep::GitLabSetup {
-        url_input: String::new(),
-        url_cursor: 0,
-        url_selection: None,
-        token_input: String::new(),
-        token_cursor: 0,
-        token_selection: None,
+        url: InputField::new(),
+        token: InputField::new(),
         active_field: active,
         error: None,
     }
@@ -37,25 +34,21 @@ fn gitlab_setup_selecting(
     caret: usize,
     selection: Option<(usize, usize)>,
 ) -> ProviderSetupStep {
-    let field = (text.to_string(), caret, selection);
+    let mut field = InputField::new();
+    field.set_text(text, caret);
+    if let Some((anchor, caret)) = selection {
+        field.set_selection(anchor, caret);
+    }
     match active {
         0 => ProviderSetupStep::GitLabSetup {
-            url_input: field.0,
-            url_cursor: field.1,
-            url_selection: field.2,
-            token_input: String::new(),
-            token_cursor: 0,
-            token_selection: None,
+            url: field,
+            token: InputField::new(),
             active_field: 0,
             error: None,
         },
         _ => ProviderSetupStep::GitLabSetup {
-            url_input: String::new(),
-            url_cursor: 0,
-            url_selection: None,
-            token_input: field.0,
-            token_cursor: field.1,
-            token_selection: field.2,
+            url: InputField::new(),
+            token: field,
             active_field: 1,
             error: None,
         },
@@ -66,17 +59,15 @@ fn gitlab_setup_selecting(
 fn field(app: &App) -> (String, usize) {
     match app.provider_setup.as_ref().expect("setup") {
         ProviderSetupStep::GitLabSetup {
-            url_input,
-            url_cursor,
-            token_input,
-            token_cursor,
+            url,
+            token,
             active_field,
             ..
         } => {
             if *active_field == 0 {
-                (url_input.clone(), *url_cursor)
+                (url.text().to_string(), url.cursor())
             } else {
-                (token_input.clone(), *token_cursor)
+                (token.text().to_string(), token.cursor())
             }
         }
         other => panic!("expected GitLabSetup, got {other:?}"),

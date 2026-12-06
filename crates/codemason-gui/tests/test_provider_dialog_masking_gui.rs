@@ -84,12 +84,12 @@ fn test_provider_dialog_masks_the_api_key() {
 #[test]
 fn test_provider_dialog_masks_the_gitlab_pat() {
     let harness = harness_for(ProviderSetupStep::GitLabSetup {
-        url_input: "https://gitlab.example.com".to_string(),
-        url_cursor: 0,
-        url_selection: None,
-        token_input: GITLAB_PAT.to_string(),
-        token_cursor: GITLAB_PAT.len(),
-        token_selection: None,
+        url: {
+            let mut url = InputField::new();
+            url.set_text("https://gitlab.example.com", 0);
+            url
+        },
+        token: InputField::with_text(GITLAB_PAT),
         active_field: 1,
         error: None,
     });

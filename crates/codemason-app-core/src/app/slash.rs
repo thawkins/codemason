@@ -8519,16 +8519,8 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                         None => ("https://gitlab.com".to_string(), String::new()),
                     }
                 };
-                self.provider_setup = Some(ProviderSetupStep::GitLabSetup {
-                    url_input: url,
-                    url_cursor: 0,
-                    url_selection: None,
-                    token_input: String::new(),
-                    token_cursor: 0,
-                    token_selection: None,
-                    active_field: 0,
-                    error: None,
-                });
+                self.provider_setup =
+                    Some(ProviderSetupStep::gitlab_setup(url, String::new(), None));
             }
             "logout" => {
                 let storage = &self.storage;
