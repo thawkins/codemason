@@ -748,7 +748,10 @@ async fn test_autofix_watcher_skips_bindings_with_autofix_off() {
 }
 
 #[test]
-fn test_autofix_watcher_rebind_keeps_setting_and_default_on() {
+fn test_autofix_rebind_keeps_setting_and_default_on() {
+    // Storage-layer behaviour only: no watcher is constructed, because what is
+    // pinned is that a rebind keeps the setting and that a binding turns Auto-fix
+    // on by default.
     let storage = storage_with_binding("github", "acme/app");
     storage.set_autofix_paused("s", true).expect("pause");
     let mut other = storage.session_request("s").expect("read").expect("bound");
@@ -2272,6 +2275,61 @@ async fn test_autofix_watcher_prompt_is_capped_and_says_what_it_left_out() {
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_cuts_one_quoted_item_at_two_kibibytes() {
+    // The 16 KiB budget is not the only cut: one pasted log in one comment would
+    // otherwise spend most of it and push the other comments out. A single item
+    // is cut at MAX_ITEM_BYTES (2 KiB) with the marker, which this pins by
+    // measuring the longest run of the comment's own character in the prompt.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    let long = "x".repeat(5000);
+    let comments = json!([{
+        "id": 700,
+        "user": { "login": "commenter" },
+        "path": "src/lib.rs",
+        "line": 12,
+        "body": format!("one long comment: {long}"),
+    }]);
+    github_pull(&server, SHA_A, &[], true, comments).await;
+
+    let fired = triggers(&watcher.tick().await);
+    let prompt = &fired
+        .iter()
+        .find(|(kind, _, _)| kind == "review")
+        .expect("a review wake-up")
+        .2;
+    assert!(
+        prompt.contains("... (cut)"),
+        "an over-long item is cut with the marker: {prompt:.300}"
+    );
+    // The quoted item is cut at 2 KiB *including* its own lead-in text ("-
+    // commenter on `src/lib.rs:12`:"), so the run of the comment's own character
+    // is what the cap leaves of it: measure the item from its start and check
+    // the whole item, not just the run.
+    let start = prompt
+        .find("- commenter on")
+        .expect("the comment is quoted at all");
+    let item = &prompt[start..];
+    let head = item.find('x').expect("the comment's text");
+    let run = item[head..]
+        .split(|c| c != 'x')
+        .next()
+        .unwrap_or_default()
+        .len();
+    assert_eq!(
+        head + run,
+        2048,
+        "one item is cut at 2 KiB, not at the prompt's whole budget: {prompt:.300}"
+    );
+    assert!(
+        prompt.len() < 16 * 1024,
+        "one 5 KB item cannot fill the budget: {} bytes",
+        prompt.len()
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_prompt_quotes_at_most_twenty_items() {
     // The byte budget is not the only bound: forty short comments fit in 16 KiB
     // and would still bury the ask, so the count is capped per kind and the
@@ -2306,6 +2364,86 @@ async fn test_autofix_watcher_prompt_quotes_at_most_twenty_items() {
     assert!(
         prompt.contains("- 20 more not quoted"),
         "the other twenty are counted: {prompt:.300}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_prompt_redacts_a_credential_in_a_comment() {
+    // A reviewer's comment body is attacker-controlled free text: anyone who can
+    // open a request against the bound repository writes it. It reaches both the
+    // model prompt and the stored session message, so a credential pasted into
+    // one is redacted like a CI log tail rather than re-sent on every later turn.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    let token = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+    let comments = json!([{
+        "id": 900,
+        "user": { "login": "reviewer" },
+        "path": "src/lib.rs",
+        "line": 12,
+        "body": format!("this leaks {token} in the header"),
+    }]);
+    github_pull(&server, SHA_A, &[], true, comments).await;
+
+    let fired = triggers(&watcher.tick().await);
+    let prompt = &fired
+        .iter()
+        .find(|(kind, _, _)| kind == "review")
+        .expect("a review wake-up")
+        .2;
+    assert!(
+        !prompt.contains(token),
+        "the credential never reaches the prompt or the stored message: {prompt}"
+    );
+    assert!(
+        prompt.contains("[REDACTED]"),
+        "the redaction marker replaces it: {prompt}"
+    );
+    assert!(
+        prompt.contains("this leaks"),
+        "the rest of the comment is still quoted: {prompt}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_prompt_redacts_a_multiline_secret_in_a_comment() {
+    // A registered secret can span a line break: a PEM key, or a `KEY=` whose
+    // value sits on the next line. The quote marker is added line by line, so
+    // redacting *after* quoting broke the exact match and still handed the key
+    // to the model (PR #198 review).
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    let secret = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0B\n-----END PRIVATE KEY-----";
+    codemason_types::sanitize::register_secret(secret);
+    let comments = json!([{
+        "id": 901,
+        "user": { "login": "reviewer" },
+        "path": "deploy/id_rsa",
+        "line": 1,
+        "body": format!("here it is:\n{secret}\nsorry"),
+    }]);
+    github_pull(&server, SHA_A, &[], true, comments).await;
+
+    let fired = triggers(&watcher.tick().await);
+    codemason_types::sanitize::unregister_secret(secret);
+    let prompt = &fired
+        .iter()
+        .find(|(kind, _, _)| kind == "review")
+        .expect("a review wake-up")
+        .2;
+    assert!(
+        !prompt.contains("MIIEvQIBADANBgkqhkiG9w0B"),
+        "a secret that spans a line break never reaches the prompt: {prompt}"
+    );
+    assert!(
+        prompt.contains("[REDACTED]"),
+        "the redaction marker replaces it: {prompt}"
+    );
+    assert!(
+        prompt.contains("here it is"),
+        "the rest of the comment is still quoted: {prompt}"
     );
 }
 
@@ -3174,6 +3312,35 @@ async fn test_autofix_watcher_a_rate_limited_log_read_stops_the_host() {
 
     assert_eq!(fired.len(), 1, "the first binding still wakes: {fired:?}");
     assert_eq!(fired[0].0, "ci");
+    assert_eq!(
+        hits(&server, "/repos/acme/app/pulls/7").await,
+        1,
+        "the second binding waits for the next poll"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_a_rate_limited_merge_stops_the_host() {
+    // AF-06 (PR #198 review): a refused snapshot poll and a refused log read
+    // both marked the host, but a merge that came back 429 did not, so the
+    // remaining bindings spent their own calls on a budget already refused.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    bind_second_session(&storage);
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    assert!(storage.set_session_automerge("s2", true).expect("on"));
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    // One merge attempt: the second binding must not spend another call.
+    github_merge_endpoints(&server, 429, 1).await;
+
+    let fired = triggers(&watcher.tick().await);
+
+    assert_eq!(
+        fired.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+        ["ready", "automerge_failed"],
+        "{fired:?}"
+    );
     assert_eq!(
         hits(&server, "/repos/acme/app/pulls/7").await,
         1,

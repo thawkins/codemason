@@ -8467,10 +8467,10 @@ impl RequestProblem {
     pub fn labels(self) -> Vec<&'static str> {
         let mut labels = Vec::new();
         if self.ci_failed {
-            labels.push("CI failed");
+            labels.push(codemason_types::autofix_text::CI_LABEL);
         }
         if self.conflict {
-            labels.push("merge conflict");
+            labels.push(codemason_types::autofix_text::CONFLICT_LABEL);
         }
         labels
     }

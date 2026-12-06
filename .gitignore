@@ -79,11 +79,13 @@ credentials.toml
 *.pem
 *.p12
 *.pfx
-service-account.json
+service-account*.json
+gcloud-*.json
 credentials.json
 *.netrc
 .npmrc
 .envrc
+.direnv/
 
 # Python bytecode caches left by the check scripts
 __pycache__/

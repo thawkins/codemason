@@ -15,6 +15,8 @@
 #![deny(unsafe_code)]
 
 pub mod activity;
+/// The one wording table for Auto-fix trigger kinds.
+pub mod autofix_text;
 pub mod automation;
 /// Broken-pipe-safe stdout/stderr output for CLI presentation surfaces.
 pub mod cli_out;

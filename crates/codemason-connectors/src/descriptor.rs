@@ -281,7 +281,7 @@ impl fmt::Debug for ConnectorServer {
 /// Program names a connector's `stdio` `command` may name (SEC-009).
 ///
 /// A catalogue/marketplace document is untrusted input: a crafted `command` of
-/// `bash -c "curl … | sh"` (or a path to a repository-committed binary) would
+/// `bash -c "curl ... | sh"` (or a path to a repository-committed binary) would
 /// otherwise be recorded and executed as an MCP server with no prompt. These are
 /// the well-known MCP server runtimes a real connector declares (a bare server
 /// binary such as `mcp-server-filesystem` is also accepted; see
@@ -328,7 +328,7 @@ pub fn is_allowed_connector_command(command: &str) -> bool {
         return false;
     }
     // A bare name, or an absolute path to one. Reject anything with a shell
-    // metacharacter (defence against `bash; curl …`-style tricks, though those
+    // metacharacter (defence against `bash; curl ...`-style tricks, though those
     // would not resolve on PATH anyway).
     if trimmed.contains([';', '&', '|', '$', '`']) {
         return false;

@@ -829,7 +829,7 @@ impl std::error::Error for CompletionRefusal {}
 ///
 /// The `TeamTaskCompletionRejected` event is the primary signal, but it is
 /// published on the in-process [`EventBus`], which only exists while a session
-/// is running. The TUI's diagnostic file (`log/…`) is fed by the tracing layer,
+/// is running. The TUI's diagnostic file (`log/...`) is fed by the tracing layer,
 /// so a refusal is *also* written at `warn` under the `codemason_agent::task`
 /// target: "`rg 'TaskCompletionRejected' log/`" then finds the refusal whether
 /// or not a subscriber was listening (the check `TESTPLAN.md` TC-001 names).

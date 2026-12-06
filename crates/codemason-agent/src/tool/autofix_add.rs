@@ -566,18 +566,17 @@ impl Tool for AutofixAddTool {
             .source_for(&remote)
             .with_context(|| format!("no {} credentials for {}", remote.kind, remote.host))?;
         let outcome = add_request(ctx, &input, &remote, &source).await?;
-        Ok(report(remote.kind, &outcome))
+        Ok(render(remote.kind, &outcome))
     }
 }
 
-/// The tool output for `outcome`.
+/// The tool output for `outcome` - the text the model and the CLI read.
 ///
-/// Public so the report text can be pinned by a test: the lines about a push
-/// and about uncommitted changes are the only place the caller learns what did
+/// Public so the text can be pinned by a test: the lines about a push and
+/// about uncommitted changes are the only place the caller learns what did
 /// *not* reach the request (see `tests/test_autofix_add_tool.rs`).
 #[must_use]
-pub fn report(kind: RemoteKind, outcome: &AddOutcome) -> ToolOutput {
-    let noun = kind.noun();
+pub fn render(kind: RemoteKind, outcome: &AddOutcome) -> ToolOutput {
     let (info, verb, base, pushed, dirty) = match outcome {
         AddOutcome::Opened {
             info,
@@ -591,7 +590,7 @@ pub fn report(kind: RemoteKind, outcome: &AddOutcome) -> ToolOutput {
             dirty,
         } => (info, "Found open", None, *pushed, *dirty),
     };
-    let label = format!("{} {}{}", noun.short, noun.sigil, info.number);
+    let label = crate::autofix::request_label(Some(kind), info.number);
     let into = base.map(|b| format!(" into `{b}`")).unwrap_or_default();
     let push_note = if pushed {
         " Pushed the branch's new commits first."

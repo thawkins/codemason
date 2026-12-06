@@ -8,6 +8,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use anyhow::Context as _;
 use reqwest::Client;
 
 /// Connect timeout in seconds.
@@ -18,6 +19,12 @@ const REQUEST_TIMEOUT_SECS: u64 = 120;
 
 /// Maximum idle connections retained per host.
 const MAX_IDLE_PER_HOST: usize = 8;
+
+/// Maximum redirect hops the shared client follows before failing the request.
+const MAX_REDIRECTS: usize = 5;
+
+/// Maximum hops a caller-driven download follows.
+pub const MAX_DOWNLOAD_REDIRECTS: usize = 5;
 
 /// Return a clone of the process-wide shared HTTP client.
 ///
@@ -34,6 +41,27 @@ pub fn shared_client() -> Client {
                 .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
                 .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
                 .tcp_keepalive(Duration::from_mins(1))
+                // A forge token travels in `Authorization` or in the custom
+                // `PRIVATE-TOKEN` header. reqwest drops `Authorization` on a
+                // cross-host redirect but knows nothing about a custom header, so
+                // following a redirect to another host would hand a GitLab PAT to
+                // that host. Only same-origin hops are followed, measured against
+                // the URL the chain started from.
+                .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                    if attempt.previous().len() >= MAX_REDIRECTS {
+                        return attempt.error("too many redirects");
+                    }
+                    let same = attempt
+                        .previous()
+                        .first()
+                        .is_some_and(|first| same_origin_url(first, attempt.url()));
+                    if same {
+                        attempt.follow()
+                    } else {
+                        attempt
+                            .error("refusing a cross-origin redirect that would carry credentials")
+                    }
+                }))
                 .build()
                 .unwrap_or_else(|e| {
                     tracing::warn!(
@@ -44,6 +72,83 @@ pub fn shared_client() -> Client {
                 })
         })
         .clone()
+}
+
+/// Whether `url` has the same origin (scheme, host, port) as `base`.
+///
+/// The one origin rule for the forge clients and the redirect policy above: a
+/// token may be attached to a URL only when it stays on the configured
+/// instance, and a redirect may be followed only when it does too. Host
+/// comparison is case-insensitive because DNS hostnames are; an unparseable URL
+/// on either side compares as not-same-origin, so the token is withheld rather
+/// than leaked (SEC-codemason-tools-vcs-005, SECTASKS T-034).
+#[must_use]
+pub fn same_origin(url: &str, base: &str) -> bool {
+    match (reqwest::Url::parse(url), reqwest::Url::parse(base)) {
+        (Ok(candidate), Ok(base)) => same_origin_url(&candidate, &base),
+        _ => false,
+    }
+}
+
+/// [`same_origin`] on two parsed URLs.
+fn same_origin_url(candidate: &reqwest::Url, base: &reqwest::Url) -> bool {
+    candidate.scheme() == base.scheme()
+        && candidate.port_or_known_default() == base.port_or_known_default()
+        && match (candidate.host_str(), base.host_str()) {
+            (Some(candidate_host), Some(base_host)) => {
+                candidate_host.eq_ignore_ascii_case(base_host)
+            }
+            _ => false,
+        }
+}
+
+/// A client that follows no redirect, so the caller decides each hop.
+///
+/// A log download needs that decision: GitHub answers an Actions log download
+/// with a 302 to a signed URL on object storage, which is another origin by
+/// definition and needs no credential, because the signature is in the URL.
+/// [`shared_client`] refuses that hop outright - a custom credential header
+/// cannot be dropped the way reqwest drops `Authorization` - so a caller that
+/// must follow one walks the hops itself, attaching the token only while it
+/// stays on the configured origin.
+#[must_use]
+pub fn manual_redirect_client() -> Client {
+    static CACHED: OnceLock<Client> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            Client::builder()
+                .pool_max_idle_per_host(MAX_IDLE_PER_HOST)
+                .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
+                .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap_or_else(|e| {
+                    tracing::warn!(
+                        error = %e,
+                        "Failed to build the manual-redirect VCS HTTP client, using defaults"
+                    );
+                    Client::new()
+                })
+        })
+        .clone()
+}
+
+/// Resolve a redirect `Location` against the URL that answered it.
+///
+/// Only an `http`/`https` target is returned, so a `file:` or custom-scheme
+/// `Location` is refused rather than fetched.
+///
+/// # Errors
+///
+/// Returns an error when `location` cannot be resolved or is not `http`/`https`.
+pub fn redirect_target(base: &reqwest::Url, location: &str) -> anyhow::Result<reqwest::Url> {
+    let target = base
+        .join(location)
+        .context("a redirect Location cannot be resolved")?;
+    if !matches!(target.scheme(), "http" | "https") {
+        anyhow::bail!("refusing a redirect to a non-HTTP URL: {target}");
+    }
+    Ok(target)
 }
 
 /// Reads `resp`'s body, keeping only its last `limit` bytes. The body is

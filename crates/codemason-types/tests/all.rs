@@ -38,6 +38,9 @@ mod test_activity_projection;
 #[path = "test_activity_projection_branches.rs"]
 mod test_activity_projection_branches;
 
+#[path = "test_autofix_text.rs"]
+mod test_autofix_text;
+
 #[path = "test_automation_run.rs"]
 mod test_automation_run;
 

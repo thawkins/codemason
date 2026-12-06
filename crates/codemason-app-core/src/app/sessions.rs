@@ -1704,7 +1704,7 @@ impl App {
     pub(crate) fn open_session_request(&mut self, id: &str) -> Result<(), String> {
         let request = self
             .session_request_of(id)?
-            .ok_or("this session is not bound to a pull or merge request")?;
+            .ok_or(crate::app::autofix::NOT_BOUND)?;
         self.open_url(&request.web_url)
     }
 

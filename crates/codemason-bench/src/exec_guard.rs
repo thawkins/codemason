@@ -27,7 +27,7 @@
 //! of those is a full interpreter with an eval flag, so a fixture entry such as
 //! `["python3", "-c", "<payload>"]` passed and was spawned verbatim. The argv
 //! tail is now validated against [`DENIED_FIXTURE_PROGRAM_ARGS`], so the inline
-//! eval route (`-c`, `-e`, `-r`, `--eval`, `--eval=…`, `-m`), the stdin route
+//! eval route (`-c`, `-e`, `-r`, `--eval`, `--eval=...`, `-m`), the stdin route
 //! (`-`, `/dev/stdin`) and `go run` are rejected while the shipped harness
 //! commands (`node <file>`, `java <class>`, `go test .`, the compilers) still
 //! pass. The interpreters are retained deliberately: a benchmark must run the

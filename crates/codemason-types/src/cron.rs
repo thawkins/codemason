@@ -694,7 +694,8 @@ fn parse_at(rest: &str) -> Result<ParsedSchedule, ScheduleParseError> {
 fn parse_from(rest: &str, now: DateTime<Utc>) -> Result<ParsedSchedule, ScheduleParseError> {
     // Split on "every" keyword. SEC-056: search the ASCII-lowercased form, not
     // the Unicode `to_lowercase()` - the latter can change byte length (e.g.
-    // `İ` -> `i̇`), so an offset measured in the mapped string panicked when
+    // `U+0130` becomes `i` plus a combining dot), so an offset measured in the
+    // mapped string panicked when
     // applied to the original `rest`. `to_ascii_lowercase` is length-preserving,
     // and the keyword `every` is ASCII, so the match is equivalent.
     let lower = rest.to_ascii_lowercase();

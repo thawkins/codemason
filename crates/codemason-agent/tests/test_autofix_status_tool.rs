@@ -2,6 +2,9 @@
 //! watcher state (spec SESSIONMENU). No network: bindings are written
 //! straight to storage and the watcher is ticked with no bindings to poll.
 
+#[path = "support/tool_context.rs"]
+mod tool_context;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,30 +19,7 @@ use codemason_storage::{SessionRequest, Storage};
 use serde_json::{Value, json};
 
 fn ctx(storage: Arc<Storage>) -> ToolContext {
-    ToolContext {
-        session_id: "s1".to_string(),
-        working_dir: PathBuf::from("target/temp"),
-        event_bus: Arc::new(EventBus::new(16)),
-        storage: Some(storage),
-        agent_manager: None,
-        active_model: None,
-        provider_registry: None,
-        team_context: None,
-        team_manager: None,
-        code_index: None,
-        bg_service: None,
-        spec_manager: None,
-        active_spec_id: None,
-        config: None,
-        allowed_roots: Vec::new(),
-        read_timestamps: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
-        cached_team_dir: Arc::new(std::sync::Mutex::new(None)),
-        agent_role: codemason_agent::agent::AgentRole::Standard,
-        user_input_pending: None,
-        permission_checker: None,
-        tool_registry: ToolContext::default_tool_registry(),
-        canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
-    }
+    tool_context::tool_context(storage, "s1", PathBuf::from("target/temp"))
 }
 
 fn bind(storage: &Storage, session: &str, forge: &str, number: u64, state: &str) {
@@ -210,6 +190,35 @@ async fn test_autofix_status_tool_records_poll_problems() {
         "{problems:?}"
     );
     assert!(text.contains("problem: PR #7"), "{text}");
+}
+
+#[tokio::test]
+async fn test_autofix_status_tool_keeps_at_most_ten_poll_problems() {
+    // The heartbeat is rewritten after every poll and read by every status
+    // surface, so an unbounded problem list would grow for as long as bindings
+    // keep failing. Twelve credential-less bindings must still store ten.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    for n in 1..=12u64 {
+        let session = format!("s{n}");
+        bind(&storage, &session, "github", n, "open");
+        storage
+            .set_session_autofix(&session, true)
+            .expect("autofix on");
+    }
+    let watcher = AutofixWatcher::new(
+        Arc::clone(&storage),
+        Arc::new(EventBus::default()),
+        Arc::new(|_| None),
+        &codemason_config::VcsAutofixConfig::default(),
+    );
+    watcher.tick().await;
+
+    let beat = WatcherHeartbeat::load(&storage).expect("heartbeat stored");
+    assert_eq!(
+        beat.problems.len(),
+        10,
+        "the stored problem list is capped at ten: {beat:?}"
+    );
 }
 
 #[test]

@@ -8,7 +8,7 @@
 //! pointing right when collapsed and down when open), and each session as
 //! its title, an attention dot while it needs a look, then two fixed
 //! columns on the right: a pull-request icon with the session's request
-//! count (always shown, `0` when it has none; see [`PrBadge`]) and the icon
+//! count (always shown, `0` when it has none; see [`RequestBadge`]) and the icon
 //! of the execution backend it runs on ([`backend_name`]: local computer,
 //! Docker or Podman container, remote system). Hovering a session shows
 //! its age, backend, branch and requests. The open session is highlighted,
@@ -193,7 +193,7 @@ pub struct SessionsView {
 
 /// Pull/merge request state of a session, as its row's badge shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PrState {
+pub enum RequestState {
     /// The session has had no request.
     None,
     /// The session has had requests, none bound now.
@@ -235,11 +235,11 @@ pub enum RequestLanding {
 /// The pull-request badge of a session row: always drawn, with a count of
 /// `0` when the session has had no request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PrBadge {
+pub struct RequestBadge {
     /// Requests the session has had (at least 1 while one is bound).
     pub count: usize,
     /// Whether one is bound now, and whether Auto-fix waits on the user.
-    pub state: PrState,
+    pub state: RequestState,
 }
 
 /// The text a session row's request-count column shows when the sidebar could
@@ -249,17 +249,17 @@ pub struct PrBadge {
 /// is unavailable instead of drawing a number it cannot stand behind.
 pub const REQUESTS_UNAVAILABLE_TEXT: &str = "data unavailable";
 
-impl PrBadge {
+impl RequestBadge {
     /// The text of the row's request-count column: the number of requests, or
-    /// `?` when the state is [`PrState::Unavailable`] and so the count is not
-    /// known either.
+    /// `?` when the state is [`RequestState::Unavailable`] and so the count is
+    /// not known either.
     ///
     /// # Returns
     ///
     /// e.g. `3`, or `?` when the count is not known.
     #[must_use]
     pub fn count_text(self) -> String {
-        if self.state == PrState::Unavailable {
+        if self.state == RequestState::Unavailable {
             "?".to_string()
         } else {
             self.count.to_string()
@@ -277,26 +277,27 @@ impl PrBadge {
 ///
 /// # Returns
 ///
-/// The badge; a session with no request has `count` 0 and [`PrState::None`].
+/// The badge; a session with no request has `count` 0 and
+/// [`RequestState::None`].
 #[must_use]
-pub fn pr_badge(app: &App, id: &str) -> PrBadge {
+pub fn request_badge(app: &App, id: &str) -> RequestBadge {
     let total = app.sidebar.request_totals.get(id).copied().unwrap_or(0);
     // A merged request is terminal, so it colours the badge whatever
     // Auto-fix is doing with it: the watcher stops polling a merged request.
     if newest_request_is_merged(app, id) {
-        return PrBadge {
+        return RequestBadge {
             count: total.max(1),
-            state: PrState::Merged,
+            state: RequestState::Merged,
         };
     }
     // A paused binding outranks one that cannot land: paused means the work
     // is waiting on the user, and that is what they have to act on. The
     // reasons it cannot land are still named in the row's tooltip, so the
     // amber badge hides nothing.
-    if app.sidebar.bound.get(id) == Some(&true) {
-        return PrBadge {
+    if app.sidebar.is_autofix_paused(id) {
+        return RequestBadge {
             count: total.max(1),
-            state: PrState::Paused,
+            state: RequestState::Paused,
         };
     }
     // A request that cannot land reads red. Its reason is the newest open
@@ -304,31 +305,31 @@ pub fn pr_badge(app: &App, id: &str) -> PrBadge {
     // whose state could not be read reads as unknown rather than healthy.
     match request_landing(app, id) {
         RequestLanding::Blocked(_) => {
-            return PrBadge {
+            return RequestBadge {
                 count: total.max(1),
-                state: PrState::Failing,
+                state: RequestState::Failing,
             };
         }
         RequestLanding::Unavailable => {
-            return PrBadge {
+            return RequestBadge {
                 count: total.max(1),
-                state: PrState::Unavailable,
+                state: RequestState::Unavailable,
             };
         }
         RequestLanding::Clean => {}
     }
-    match (app.sidebar.bound.get(id), total) {
-        (Some(_), n) => PrBadge {
+    match (app.sidebar.is_bound(id), total) {
+        (true, n) => RequestBadge {
             count: n.max(1),
-            state: PrState::Active,
+            state: RequestState::Active,
         },
-        (None, 0) => PrBadge {
+        (false, 0) => RequestBadge {
             count: 0,
-            state: PrState::None,
+            state: RequestState::None,
         },
-        (None, n) => PrBadge {
+        (false, n) => RequestBadge {
             count: n,
-            state: PrState::Past,
+            state: RequestState::Past,
         },
     }
 }
@@ -381,8 +382,8 @@ fn newest_request_is_merged(app: &App, id: &str) -> bool {
 /// [`Unavailable`]: RequestLanding::Unavailable
 #[must_use]
 pub fn request_landing(app: &App, id: &str) -> RequestLanding {
-    let has_request = app.sidebar.request_totals.get(id).copied().unwrap_or(0) > 0
-        || app.sidebar.bound.contains_key(id);
+    let has_request =
+        app.sidebar.request_totals.get(id).copied().unwrap_or(0) > 0 || app.sidebar.is_bound(id);
     if !has_request {
         // There is no request, so there is nothing this row could be claiming
         // about one: a failed read hides no badge here.
@@ -497,14 +498,17 @@ pub fn session_fields(
         };
         fields.push(TipField::new("Branch", value));
     }
-    let badge = pr_badge(app, id);
+    let badge = request_badge(app, id);
     let landing = request_landing(app, id);
     let state = match badge.state {
-        PrState::None | PrState::Past => String::new(),
-        PrState::Failing | PrState::Unavailable => String::new(),
-        PrState::Active => " (one bound)".to_string(),
-        PrState::Paused => " (one bound, Auto-fix waiting on you)".to_string(),
-        PrState::Merged => " (merged)".to_string(),
+        RequestState::None | RequestState::Past => String::new(),
+        RequestState::Failing | RequestState::Unavailable => String::new(),
+        RequestState::Active => " (one bound)".to_string(),
+        RequestState::Paused => format!(
+            " (one bound, Auto-fix {})",
+            codemason_types::autofix_text::WAITING_FACT
+        ),
+        RequestState::Merged => " (merged)".to_string(),
     };
     let mut value = format!("{}{state}", badge.count);
     // Name what is wrong, so a request that cannot land says why rather than
@@ -606,15 +610,15 @@ fn merged_colour(palette: &Palette) -> Color32 {
 ///
 /// The colour the row's pull-request icon and count are drawn in.
 #[must_use]
-pub fn pr_colour(state: PrState, palette: &Palette) -> Color32 {
+pub fn request_colour(state: RequestState, palette: &Palette) -> Color32 {
     match state {
-        PrState::None => palette.muted,
-        PrState::Past => palette.accent,
-        PrState::Active => palette.success,
-        PrState::Paused => palette.warning,
-        PrState::Merged => merged_colour(palette),
-        PrState::Failing => palette.error,
-        PrState::Unavailable => palette.info,
+        RequestState::None => palette.muted,
+        RequestState::Past => palette.accent,
+        RequestState::Active => palette.success,
+        RequestState::Paused => palette.warning,
+        RequestState::Merged => merged_colour(palette),
+        RequestState::Failing => palette.error,
+        RequestState::Unavailable => palette.info,
     }
 }
 
@@ -737,12 +741,12 @@ fn paint_session_badges(
     ui: &egui::Ui,
     pr_slot: Rect,
     backend_slot: Rect,
-    badge: PrBadge,
+    badge: RequestBadge,
     backend: ExecutionBackendKind,
     palette: &Palette,
 ) {
     let painter = ui.painter();
-    let colour = pr_colour(badge.state, palette);
+    let colour = request_colour(badge.state, palette);
     let icon = Rect::from_min_size(pr_slot.min, egui::Vec2::splat(pr_slot.height()));
     paint_pr_icon(painter, icon_square(icon, 0.85), colour);
     // The count stays inside its own column. The column is sized for the widest
@@ -1435,7 +1439,7 @@ fn count_column(ui: &egui::Ui, app: &App, rows: &[SidebarRow], palette: &Palette
     let widest = rows
         .iter()
         .filter_map(|row| match row {
-            SidebarRow::Session { id, .. } => Some(pr_badge(app, id).count),
+            SidebarRow::Session { id, .. } => Some(request_badge(app, id).count),
             _ => None,
         })
         .max()
@@ -1953,7 +1957,10 @@ fn request_entry(
     if *autofix == AutofixMode::On {
         details.push_str(", watched by Auto-fix");
     } else if *autofix == AutofixMode::Paused {
-        details.push_str(", Auto-fix paused, waiting on you");
+        details.push_str(&format!(
+            ", Auto-fix paused, {}",
+            codemason_types::autofix_text::WAITING_FACT
+        ));
     }
     name.push_str(&format!(" ({details})"));
     let (rect, response) = ui.allocate_exact_size(
@@ -2751,7 +2758,7 @@ fn paint_session_row(
             ui,
             pr_slot,
             backend_slot,
-            pr_badge(app, id),
+            request_badge(app, id),
             backend_of(app, id),
             palette,
         );

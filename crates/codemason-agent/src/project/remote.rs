@@ -25,6 +25,11 @@ pub struct RequestNoun {
     pub long: &'static str,
     /// Prefix of a request number: `#` on GitHub, `!` on GitLab.
     pub sigil: char,
+    /// The path segment a request's web URL is built from: `/pull/` on GitHub,
+    /// `/-/merge_requests/` on GitLab. A reference pasted from the browser is
+    /// read by it, so the one place that knows how a forge spells a request in a
+    /// URL is this table.
+    pub url_marker: &'static str,
 }
 
 /// The hosting system of a project remote.
@@ -55,11 +60,13 @@ impl RemoteKind {
                 short: "PR",
                 long: "pull request",
                 sigil: '#',
+                url_marker: "/pull/",
             },
             Self::GitLab => RequestNoun {
                 short: "MR",
                 long: "merge request",
                 sigil: '!',
+                url_marker: "/-/merge_requests/",
             },
         }
     }

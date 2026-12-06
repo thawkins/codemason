@@ -169,6 +169,12 @@ impl GitHubClient {
     /// GET request to the GitHub API.
     pub async fn get(&self, path: &str) -> Result<Value> {
         let url = self.resolve_url(path);
+        // `path` may be an absolute URL (a `Link` header's next page), which
+        // `resolve_url` passes through verbatim: the token may not leave the
+        // configured instance.
+        if !same_origin_as(&url, &self.base_url) {
+            anyhow::bail!("refusing to send the GitHub token to a foreign origin: {url}");
+        }
 
         let resp = self
             .request(reqwest::Method::GET, &url)
@@ -382,11 +388,65 @@ impl GitHubClient {
         Ok(bytes.to_vec())
     }
 
+    /// GET `url` with the token, following the redirects a log download needs.
+    ///
+    /// A hop that stays on the configured origin keeps the token; any other hop
+    /// is a signed URL on object storage - an Actions log download answers 302
+    /// there - and is re-issued with **no** credential header, which is the only
+    /// way to follow it without handing the token to another host. Hops are
+    /// bounded by [`crate::http_client::MAX_DOWNLOAD_REDIRECTS`] and only an
+    /// `http`/`https` target is followed. The caller's own status check and byte
+    /// cap still apply to the response returned here.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unusable `Location`, too many redirects, or a
+    /// request that fails.
+    async fn download(&self, url: &str, path: &str) -> Result<reqwest::Response> {
+        let client = crate::http_client::manual_redirect_client();
+        let mut target =
+            reqwest::Url::parse(url).with_context(|| format!("GitHub: unusable URL for {path}"))?;
+        let mut authenticated = true;
+        for _ in 0..=crate::http_client::MAX_DOWNLOAD_REDIRECTS {
+            let mut request = client
+                .get(target.clone())
+                .header("Accept", "application/vnd.github.v3+json")
+                .header("User-Agent", "codemason/0.1");
+            if authenticated {
+                request = request.header(
+                    "Authorization",
+                    codemason_types::strutil::bearer_auth_header(&self.token),
+                );
+            }
+            let resp = request
+                .send()
+                .await
+                .with_context(|| format!("GitHub GET {path} failed"))?;
+            if !resp.status().is_redirection() {
+                return Ok(resp);
+            }
+            let Some(location) = resp.headers().get(reqwest::header::LOCATION) else {
+                return Ok(resp);
+            };
+            let location = location
+                .to_str()
+                .context("a redirect Location is not valid UTF-8")?;
+            let next = crate::http_client::redirect_target(resp.url(), location)?;
+            // The token continues only on the configured instance: a signed URL
+            // on another origin needs no credential at all.
+            authenticated = same_origin_as(next.as_str(), &self.base_url);
+            target = next;
+        }
+        bail!("GitHub: too many redirects for {path}")
+    }
+
     /// GET request returning raw bytes, capped at `limit` during the download.
     ///
     /// SEC-032: unlike [`Self::get_bytes`], the body is streamed and the read
     /// stops once `limit` bytes have arrived, so a hostile endpoint cannot force
-    /// an unbounded buffer. Refuses a cross-origin URL like `get_bytes`.
+    /// an unbounded buffer. Refuses a cross-origin URL like `get_bytes`, but
+    /// follows a redirect the API answers with through a credential-free request
+    /// (an Actions log download is a signed URL on another origin).
     ///
     /// # Errors
     ///
@@ -400,13 +460,7 @@ impl GitHubClient {
                 self.base_url
             );
         }
-        let resp = self
-            .request(reqwest::Method::GET, &url)
-            .header("Accept", "application/vnd.github.v3+json")
-            .header("User-Agent", "codemason/0.1")
-            .send()
-            .await
-            .with_context(|| format!("GitHub GET (limited) {path} failed"))?;
+        let resp = self.download(&url, path).await?;
         let status = resp.status();
         self.check_status(status, resp.headers(), path)?;
         if !status.is_success() {
@@ -419,7 +473,8 @@ impl GitHubClient {
     /// GET request returning only the last `limit` bytes of the body
     /// (follows redirects), for logs whose tail is all that is needed. The
     /// body is streamed, so a huge log never sits in memory whole. Refuses
-    /// a cross-origin URL like [`Self::get_bytes`].
+    /// a cross-origin URL like [`Self::get_bytes`], but follows a redirect the
+    /// API answers with through a credential-free request.
     ///
     /// # Errors
     ///
@@ -433,13 +488,7 @@ impl GitHubClient {
                 self.base_url
             );
         }
-        let resp = self
-            .request(reqwest::Method::GET, &url)
-            .header("Accept", "application/vnd.github.v3+json")
-            .header("User-Agent", "codemason/0.1")
-            .send()
-            .await
-            .with_context(|| format!("GitHub GET (tail) {path} failed"))?;
+        let resp = self.download(&url, path).await?;
         let status = resp.status();
         self.check_status(status, resp.headers(), path)?;
         if !status.is_success() {
@@ -886,28 +935,10 @@ pub fn parse_root_tree(value: &Value) -> Vec<String> {
 /// Whether `url` has the same scheme/host/port as `base`.
 ///
 /// SEC-codemason-tools-vcs-005 (SECTASKS T-034): used before attaching the
-/// Authorization header. A `base_url` that is not parseable compares as
-/// not-same-origin, so the token is withheld rather than leaked.
+/// Authorization header. The rule lives in [`crate::http_client::same_origin`]
+/// so the shared client's redirect policy applies the identical comparison.
 fn same_origin_as(url: &str, base: &str) -> bool {
-    fn origin(url: &str) -> Option<(String, String, Option<u16>)> {
-        let rest = url.split_once("://")?;
-        let scheme = rest.0.to_ascii_lowercase();
-        let authority = rest.1.split(['/', '?', '#']).next()?;
-        let (host, port) = match authority.rsplit_once(':') {
-            Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => {
-                (h.to_ascii_lowercase(), p.parse::<u16>().ok())
-            }
-            _ => (authority.to_ascii_lowercase(), None),
-        };
-        if host.is_empty() {
-            return None;
-        }
-        Some((scheme, host, port))
-    }
-    match (origin(url), origin(base)) {
-        (Some(a), Some(b)) => a == b,
-        _ => false,
-    }
+    crate::http_client::same_origin(url, base)
 }
 
 /// Running request/entry counters for one recursive tree walk.

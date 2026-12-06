@@ -451,7 +451,7 @@ fn parse_json_frontmatter(text: &str) -> Option<(&str, &str)> {
 /// Returns a human-readable error string describing which validation rule failed.
 pub fn record_to_agent_info(
     record: &OasfAgentRecord,
-    source_path: &Path,
+    _source_path: &Path,
 ) -> Result<Arc<AgentInfo>, String> {
     // -- Validate core fields -----------------------------------------------
     if record.name.is_empty() || record.name.contains(' ') {
@@ -616,7 +616,6 @@ pub fn record_to_agent_info(
     // -- Build AgentInfo ----------------------------------------------------
     // Store the raw system_prompt with template variables intact; substitution
     // happens at invocation time in build_system_prompt().
-    let _ = source_path; // used only for error context by caller
     let model_pinned = model.is_some();
     let agent_info = AgentInfo {
         name: record.name.clone(),

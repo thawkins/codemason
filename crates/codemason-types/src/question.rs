@@ -97,7 +97,7 @@ pub fn recommended_option_index(options: &[String]) -> Option<usize> {
 ///
 /// The text is split before any case folding, and words are compared ASCII
 /// case-insensitively: Unicode lowercasing can expand a letter into a
-/// non-alphanumeric sequence (`İ` becomes `i` plus a combining dot), which
+/// non-alphanumeric sequence (`U+0130` becomes `i` plus a combining dot), which
 /// would invent a word boundary the text does not have.
 fn says_recommended(option: &str) -> bool {
     let mut previous = "";

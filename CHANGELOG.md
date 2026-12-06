@@ -116,6 +116,31 @@
   the caption and the `No wake-ups yet` row the pane draws, so the offset that
   Ctrl+PageUp/Ctrl+PageDown is bounded by counts every drawn row and a long
   list of unwoken requests can still be scrolled to its last card.
+- Added: the Auto-fix wake-up wording has one home,
+  `codemason_types::autofix_text`, so the watcher, both Auto-fix tools and the
+  panel no longer carry a copy each of the phrases a trigger kind, a waiting
+  request, an auto-merge binding and an archived session are described with
+  (`CI_KEY`/`CONFLICT_KEY`/`REVIEW_KEY`, `WAITING_FACT`, `AUTOMERGE_FACT`,
+  `ARCHIVED_FACT`). A kind the table does not know is returned unchanged rather
+  than becoming an empty label, which
+  `crates/codemason-types/tests/test_autofix_text.rs` pins.
+- Added: `crates/codemason-tools-vcs/tests/test_http_client_origin.rs` covers the
+  one origin comparison (`same_origin`) that the forge clients and the shared
+  client's redirect policy now share: scheme, host compared case-insensitively
+  and port, an absent port defaulting to the scheme's, and an unparseable URL on
+  either side comparing as not-same-origin.
+- Added: the Auto-fix tests share their fixtures instead of building them.
+  `crates/codemason-agent/tests/support/tool_context.rs` is the one
+  `ToolContext`, and `crates/codemason-app-core/tests/support/mod.rs` the one
+  `scratch_checkout`. The batch adds cases for the redaction of a quoted wake-up
+  (shown failing with the fix reverted), the 2 KiB per-item cut, the
+  `MAX_PROBLEMS` cap, row/binding paused parity, `AutofixMode::rank`'s exact
+  order and `delay_until_due` including an overrun.
+- Added: regression tests for the three PR #198 review findings, each shown
+  failing with its fix reverted: a registered secret spanning a line break in a
+  quoted comment, a rate-limited merge across two bindings on one host, and a
+  signed log redirect followed with no credential (plus a `file:` redirect
+  refused).
 
 ### Changed
 
@@ -236,6 +261,34 @@
     `material::feedback::circular_progress_sized` (the `primary` role, M3
     stroke proportion) instead of its own arc in the accent colour; a spinner
     smaller than 24 points keeps asking for a frame every 60 ms.
+- Changed: `PrState`/`PrBadge`/`pr_badge`/`pr_colour` are
+  `RequestState`/`RequestBadge`/`request_badge`/`request_colour`, and the
+  sidebar's `bound` flag is `bound_paused` with `is_bound` and
+  `is_autofix_paused` beside it - the request/binding/auto-fix vocabulary the
+  rest of the feature already uses, and a field whose name says what it holds.
+- Changed: `merge_request` returns `Result<MergeOutcome, FetchError>` like every
+  sibling forge call, so an outcome that is not an error (already merged, a
+  method the repository does not allow) is a value rather than an `anyhow`
+  string, and the caller can tell a rate limit from a refusal (code audit
+  2026-12-01).
+- Changed: the two Auto-fix tools' text renderer is `render` (it returned a
+  `String`, so `report` read like the JSON side) and their JSON builder is
+  `json_report`.
+- Changed: one helper set replaces the per-site copies of the Auto-fix
+  formatting - `request_label`, `WatcherHeartbeat::state_word`, `attempt_count`
+  and `attempt_counts`, `count_rows` with `count_phrase`,
+  `strutil::short_prefix` and `strutil::floor_char_boundary`,
+  `AutofixRow::location`/`lead_facts`/`trail_facts`, `RequestNoun::url_marker`,
+  `closed_note`, `NOT_BOUND`, and `write_bound_setting` beside `wake_autofix`.
+- Changed: the Auto-fix poll, merge and status paths log their outcome through
+  `tracing` with the error redacted, where several reported nothing and two
+  carried leftover `debug!` calls, and a stray debugging comment is gone.
+- Changed: non-ASCII punctuation is out of production comments in 14 files, so a
+  comment reads the same in any terminal; the two places that illustrated a
+  character pasted it literally now name its code point.
+- Changed: `LaunchEnv`'s `Debug` masks its values, `.gitignore` covers the
+  key-file patterns, an unused parameter is `_source_path`, and `anyhow`
+  (1.0.105) and `uuid` (1.29.3) are current.
 
 ### Removed
 
@@ -282,6 +335,12 @@
   the same binary moved a tracked bench 94% median (199% worst case) under
   sibling build load, so a same-machine threshold would have reported other
   people's compiles as regressions.
+- Removed: the copies the Auto-fix wording and formatting had taken. The three
+  trigger phrases, the waiting/auto-merge/archived facts, the request label, the
+  heartbeat's state word, the attempt and row counts, the URL marker and the
+  closed note each existed once per call site (code audit 2026-12-01). Also
+  removed: the second import path for `AutofixMode`, and a panel test that only
+  asserted a re-export another test already covers.
 
 ### Fixed
 
@@ -560,6 +619,46 @@
   project and its completion check finalised it as 0/0/0 without closing its
   tasks; `poll_background_sessions` now runs them in the parked session's
   directory (AC3-01, AC3-02).
+- Fixed: an Auto-fix wake-up prompt's quoted text is redacted before it leaves
+  the watcher. A reviewer's comment, a CI log tail and the request's own title
+  are all written by someone else, and they reached the model and the session
+  store verbatim - so a token pasted into a comment, or into a pull request's
+  title, was sent to the provider. Each now goes through `redact_secrets` beside
+  the existing 2 KiB per-item cut, and the merge and poll errors that were
+  logged raw are redacted at the log site too (code audit 2026-12-01).
+- Fixed: a forge request that is redirected to another host is refused. reqwest
+  drops `Authorization` on a cross-host redirect but knows nothing about
+  GitLab's `PRIVATE-TOKEN`, so one redirect would have handed a PAT to whoever
+  answered it. The shared client now follows a hop only when it stays on the
+  origin the chain started from, at most five of them, and
+  `GitHubClient::get` / `GitLabClient::get_paged` refuse an absolute URL that is
+  not the configured instance before any token is attached - one `same_origin`
+  rule for both, replacing the two hand-rolled comparisons.
+- Fixed: auto-merge backs off only when the forge rate-limits it. Every refused
+  merge recorded a poll backoff and shortened the next poll, so a repository
+  answering 405 to a merge method it does not allow - or a conflict the branch
+  will resolve on its own - pushed the watcher into a slow cycle it did not
+  need. Only `FetchError::RateLimited` now records the backoff (and says the
+  next poll is in N seconds); the refusal is reported once and the normal poll
+  period is kept.
+- Fixed: `autofix_status` reports at most ten poll problems (`MAX_PROBLEMS`) and
+  counts the rest in one line, so a watcher with a long list of failures cannot
+  flood the report that exists to summarise it.
+- Fixed: a wake-up redacts a comment body **before** its per-line `  > ` quote
+  markers are added. Redacting after quoting broke the exact match for a
+  registered secret that spans a line break (a PEM key, a `KEY=` whose value is
+  on the next line), so the key reached the model even though the redactor ran
+  (PR #198 review).
+- Fixed: a rate-limited auto-merge marks the host, so the remaining bindings on
+  it wait for the next poll. Only a refused poll and a refused log read did, so
+  one 429 on a merge cost a call per remaining binding (PR #198 review).
+- Fixed: a forge-signed log download is followed again. Refusing every
+  cross-origin redirect made the Actions log endpoints fail, because they answer
+  302 to a signed object-storage URL: `GitHubClient::download` walks the hops
+  itself on a client that follows none of its own (bounded by
+  `MAX_DOWNLOAD_REDIRECTS`, `redirect_target` refuses a non-HTTP target) and
+  attaches the token only while the hop stays on the configured instance, so the
+  log comes back without a credential ever leaving the instance (PR #198 review).
 
 ## [1.0.188] - 2026-12-04
 

@@ -259,31 +259,31 @@ async fn test_sessions_sidebar_focused_passes_alt_panel_chords_through() {
 }
 
 #[tokio::test]
-async fn test_sessions_sidebar_pr_badge_shows_zero_without_requests() {
-    use codemason_gui::panels::sessions::{PrBadge, PrState, pr_badge};
+async fn test_sessions_sidebar_request_badge_shows_zero_without_requests() {
+    use codemason_gui::panels::sessions::{RequestBadge, RequestState, request_badge};
 
     let (mut app, a, b) = app_with_sidebar().await;
     assert_eq!(
-        pr_badge(&app, &a),
-        PrBadge {
+        request_badge(&app, &a),
+        RequestBadge {
             count: 0,
-            state: PrState::None
+            state: RequestState::None
         },
         "a session with no request still has a badge, counting 0"
     );
     app.sidebar.request_totals.insert(a.clone(), 3);
-    assert_eq!(pr_badge(&app, &a).count, 3);
-    assert_eq!(pr_badge(&app, &a).state, PrState::Past);
-    app.sidebar.bound.insert(b.clone(), false);
+    assert_eq!(request_badge(&app, &a).count, 3);
+    assert_eq!(request_badge(&app, &a).state, RequestState::Past);
+    app.sidebar.bound_paused.insert(b.clone(), false);
     assert_eq!(
-        pr_badge(&app, &b),
-        PrBadge {
+        request_badge(&app, &b),
+        RequestBadge {
             count: 1,
-            state: PrState::Active
+            state: RequestState::Active
         }
     );
-    app.sidebar.bound.insert(b.clone(), true);
-    assert_eq!(pr_badge(&app, &b).state, PrState::Paused);
+    app.sidebar.bound_paused.insert(b.clone(), true);
+    assert_eq!(request_badge(&app, &b).state, RequestState::Paused);
 }
 
 /// Build the history row a session's request list holds for one request.
@@ -306,21 +306,23 @@ fn history_request(
 }
 
 #[tokio::test]
-async fn test_sessions_sidebar_pr_badge_shares_its_merged_role_with_the_card_badge() {
+async fn test_sessions_sidebar_request_badge_shares_its_merged_role_with_the_card_badge() {
     use codemason_app_core::theme_tokens::ThemeCatalog;
     use codemason_gui::material::badge::badge_colours;
     use codemason_gui::palette::Palette;
-    use codemason_gui::panels::sessions::{PrState, pr_badge, pr_colour, state_tone};
+    use codemason_gui::panels::sessions::{
+        RequestState, request_badge, request_colour, state_tone,
+    };
 
     let (mut app, a, _b) = app_with_sidebar().await;
     app.sidebar.request_totals.insert(a.clone(), 1);
-    app.sidebar.bound.insert(a.clone(), false);
+    app.sidebar.bound_paused.insert(a.clone(), false);
     app.sidebar
         .request_history
         .insert(a.clone(), vec![history_request(&a, 7, "open")]);
     assert_eq!(
-        pr_badge(&app, &a).state,
-        PrState::Active,
+        request_badge(&app, &a).state,
+        RequestState::Active,
         "an open bound request is not merged"
     );
 
@@ -329,8 +331,8 @@ async fn test_sessions_sidebar_pr_badge_shares_its_merged_role_with_the_card_bad
     app.sidebar
         .request_history
         .insert(a.clone(), vec![history_request(&a, 7, "merged")]);
-    let badge = pr_badge(&app, &a);
-    assert_eq!(badge.state, PrState::Merged);
+    let badge = request_badge(&app, &a);
+    assert_eq!(badge.state, RequestState::Merged);
     assert_eq!(badge.count, 1, "the count is unchanged by the merge");
 
     // The row's icon and the badge the request's card fills with are one
@@ -340,7 +342,7 @@ async fn test_sessions_sidebar_pr_badge_shares_its_merged_role_with_the_card_bad
     let catalog = ThemeCatalog::builtin();
     for name in catalog.names() {
         let palette = Palette::from_tokens(&catalog.get(name).expect("listed theme"));
-        let icon = pr_colour(badge.state, &palette);
+        let icon = request_colour(badge.state, &palette);
         let (card_badge, _) = badge_colours(&palette, state_tone("merged"));
         assert_eq!(
             icon, card_badge,
@@ -353,15 +355,15 @@ async fn test_sessions_sidebar_pr_badge_shares_its_merged_role_with_the_card_bad
         );
         assert_ne!(
             icon,
-            pr_colour(PrState::Active, &palette),
+            request_colour(RequestState::Active, &palette),
             "{name}: merged does not read as a live bound request"
         );
     }
 }
 
 #[tokio::test]
-async fn test_sessions_sidebar_pr_badge_only_purple_for_the_newest_request() {
-    use codemason_gui::panels::sessions::{PrState, pr_badge};
+async fn test_sessions_sidebar_request_badge_only_purple_for_the_newest_request() {
+    use codemason_gui::panels::sessions::{RequestState, request_badge};
 
     let (mut app, a, _b) = app_with_sidebar().await;
     app.sidebar.request_totals.insert(a.clone(), 2);
@@ -375,8 +377,8 @@ async fn test_sessions_sidebar_pr_badge_only_purple_for_the_newest_request() {
         ],
     );
     assert_eq!(
-        pr_badge(&app, &a).state,
-        PrState::Past,
+        request_badge(&app, &a).state,
+        RequestState::Past,
         "an older merged request does not colour the badge"
     );
 
@@ -388,7 +390,7 @@ async fn test_sessions_sidebar_pr_badge_only_purple_for_the_newest_request() {
             history_request(&a, 7, "merged"),
         ],
     );
-    assert_eq!(pr_badge(&app, &a).state, PrState::Past);
+    assert_eq!(request_badge(&app, &a).state, RequestState::Past);
 }
 
 #[tokio::test]
@@ -409,18 +411,18 @@ async fn test_sessions_sidebar_details_say_a_request_is_merged() {
 }
 
 #[tokio::test]
-async fn test_sessions_sidebar_pr_badge_is_red_when_the_newest_request_cannot_land() {
-    use codemason_gui::panels::sessions::{PrState, pr_badge, pr_colour};
+async fn test_sessions_sidebar_request_badge_is_red_when_the_newest_request_cannot_land() {
+    use codemason_gui::panels::sessions::{RequestState, request_badge, request_colour};
 
     let (mut app, a, _b) = app_with_sidebar().await;
     app.sidebar.request_totals.insert(a.clone(), 1);
-    app.sidebar.bound.insert(a.clone(), false);
+    app.sidebar.bound_paused.insert(a.clone(), false);
     app.sidebar
         .request_history
         .insert(a.clone(), vec![history_request(&a, 7, "open")]);
     assert_eq!(
-        pr_badge(&app, &a).state,
-        PrState::Active,
+        request_badge(&app, &a).state,
+        RequestState::Active,
         "a healthy open request is not failing"
     );
 
@@ -434,19 +436,19 @@ async fn test_sessions_sidebar_pr_badge_is_red_when_the_newest_request_cannot_la
             ci_failed: true,
         },
     );
-    let badge = pr_badge(&app, &a);
-    assert_eq!(badge.state, PrState::Failing);
+    let badge = request_badge(&app, &a);
+    assert_eq!(badge.state, RequestState::Failing);
     assert_eq!(badge.count, 1, "the count is unchanged by the failure");
 
     let palette = support_material::palette();
     assert_eq!(
-        pr_colour(badge.state, &palette),
+        request_colour(badge.state, &palette),
         palette.error,
         "a failing badge is the theme's red"
     );
     assert_ne!(
-        pr_colour(PrState::Failing, &palette),
-        pr_colour(PrState::Active, &palette),
+        request_colour(RequestState::Failing, &palette),
+        request_colour(RequestState::Active, &palette),
         "failing does not read as a healthy bound request"
     );
 
@@ -458,12 +460,12 @@ async fn test_sessions_sidebar_pr_badge_is_red_when_the_newest_request_cannot_la
             ci_failed: false,
         },
     );
-    assert_eq!(pr_badge(&app, &a).state, PrState::Failing);
+    assert_eq!(request_badge(&app, &a).state, RequestState::Failing);
 }
 
 #[tokio::test]
-async fn test_sessions_sidebar_pr_badge_only_red_for_the_newest_request() {
-    use codemason_gui::panels::sessions::{PrState, pr_badge};
+async fn test_sessions_sidebar_request_badge_only_red_for_the_newest_request() {
+    use codemason_gui::panels::sessions::{RequestState, request_badge};
 
     let (mut app, a, _b) = app_with_sidebar().await;
     app.sidebar.request_totals.insert(a.clone(), 2);
@@ -484,15 +486,15 @@ async fn test_sessions_sidebar_pr_badge_only_red_for_the_newest_request() {
         },
     );
     assert_eq!(
-        pr_badge(&app, &a).state,
-        PrState::Past,
+        request_badge(&app, &a).state,
+        RequestState::Past,
         "an older failing request does not colour the badge"
     );
 }
 
 #[tokio::test]
-async fn test_sessions_sidebar_pr_badge_merged_wins_over_failing() {
-    use codemason_gui::panels::sessions::{PrState, pr_badge};
+async fn test_sessions_sidebar_request_badge_merged_wins_over_failing() {
+    use codemason_gui::panels::sessions::{RequestState, request_badge};
 
     let (mut app, a, _b) = app_with_sidebar().await;
     app.sidebar.request_totals.insert(a.clone(), 1);
@@ -508,7 +510,7 @@ async fn test_sessions_sidebar_pr_badge_merged_wins_over_failing() {
             ci_failed: true,
         },
     );
-    assert_eq!(pr_badge(&app, &a).state, PrState::Merged);
+    assert_eq!(request_badge(&app, &a).state, RequestState::Merged);
 }
 
 #[tokio::test]
@@ -575,8 +577,8 @@ async fn test_sessions_sidebar_details_name_why_without_counting_the_reasons() {
 #[tokio::test]
 async fn test_sessions_sidebar_says_when_the_request_state_could_not_be_read() {
     use codemason_gui::panels::sessions::{
-        PrState, REQUESTS_UNAVAILABLE_TEXT, RequestLanding, pr_badge, pr_colour, request_landing,
-        session_details,
+        REQUESTS_UNAVAILABLE_TEXT, RequestLanding, RequestState, request_badge, request_colour,
+        request_landing, session_details,
     };
 
     // E-15: every sidebar cache read failure was a log line only, and a request
@@ -585,31 +587,31 @@ async fn test_sessions_sidebar_says_when_the_request_state_could_not_be_read() {
     // silently disappeared. The row says the data is unavailable instead.
     let (mut app, a, b) = app_with_sidebar().await;
     app.sidebar.request_totals.insert(a.clone(), 1);
-    app.sidebar.bound.insert(a.clone(), false);
+    app.sidebar.bound_paused.insert(a.clone(), false);
     app.sidebar
         .request_history
         .insert(a.clone(), vec![history_request(&a, 7, "open")]);
-    assert_eq!(pr_badge(&app, &a).state, PrState::Active);
+    assert_eq!(request_badge(&app, &a).state, RequestState::Active);
     assert_eq!(request_landing(&app, &a), RequestLanding::Clean);
 
     // The read fails: the row stops claiming the request is healthy.
     app.sidebar.requests_unreadable = true;
-    let badge = pr_badge(&app, &a);
+    let badge = request_badge(&app, &a);
     assert_eq!(
         badge.state,
-        PrState::Unavailable,
+        RequestState::Unavailable,
         "a request whose state could not be read is not a healthy one"
     );
     assert_eq!(badge.count_text(), "?", "nor is its count known");
     let palette = support_material::palette();
     assert_eq!(
-        pr_colour(badge.state, &palette),
+        request_colour(badge.state, &palette),
         palette.info,
         "unknown is not the red a failure takes"
     );
     assert_ne!(
-        pr_colour(PrState::Unavailable, &palette),
-        pr_colour(PrState::Active, &palette),
+        request_colour(RequestState::Unavailable, &palette),
+        request_colour(RequestState::Active, &palette),
         "and it does not read as a healthy bound request"
     );
 
@@ -630,7 +632,7 @@ async fn test_sessions_sidebar_says_when_the_request_state_could_not_be_read() {
 
     // A session with no request claims nothing about one, so it keeps its quiet
     // badge: a failed read does not turn every row into an unknown.
-    assert_eq!(pr_badge(&app, &b).state, PrState::None);
+    assert_eq!(request_badge(&app, &b).state, RequestState::None);
     assert_eq!(request_landing(&app, &b), RequestLanding::Clean);
 }
 

@@ -146,6 +146,41 @@ pub fn wait_for_autofix_panel_read(app: &mut App) {
     }
 }
 
+/// A scratch git checkout named `name`, under `target/temp/<area>/`.
+///
+/// The checkout is a repository of its own with no remote, so it is a project
+/// root rather than a directory of this repository's work tree. It is unique to
+/// `name`, so parallel test processes never share one, and it lives in the
+/// git-ignored `target/temp` tree, so nothing is written into the repository.
+///
+/// # Arguments
+///
+/// * `area` - the scratch tree to create it in; each test file uses its own, so
+///   two files' checkouts called by the same name cannot collide.
+/// * `name` - the checkout's name.
+///
+/// # Returns
+///
+/// The canonicalised directory.
+#[allow(dead_code)]
+pub fn scratch_checkout(area: &str, name: &str) -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp")
+        .join(area)
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
+    std::fs::create_dir_all(&dir).expect("checkout dir");
+    let status = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .status()
+        .expect("git init");
+    assert!(status.success(), "git init {}", dir.display());
+    dir.canonicalize().expect("canonical checkout dir")
+}
+
 /// Makes `root` a permitted session root for `app`, as a `dirs.allowed_roots`
 /// entry would, by injecting a config into the processor's cache.
 ///
