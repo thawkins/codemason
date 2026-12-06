@@ -192,12 +192,10 @@ impl App {
         if let Some(index) = self.background.position(session_id) {
             return Some(index);
         }
-        let parent = self
-            .active_tasks
-            .iter()
-            .find(|task| task.child_session_id == session_id)
-            .map(|task| task.parent_session_id.as_str());
-        if let Some(index) = parent.and_then(|p| self.background.position(p)) {
+        if let Some(index) = self
+            .subagent_open_ancestor(session_id)
+            .and_then(|ancestor| self.background.position(&ancestor))
+        {
             return Some(index);
         }
         self.background.iter().position(|view| {
@@ -205,6 +203,40 @@ impl App {
                 .iter()
                 .any(|member| member.session_id.as_deref() == Some(session_id))
         })
+    }
+
+    /// The open session a running sub-agent session `session_id` descends
+    /// from: the focused session or a background one, found by walking from
+    /// child to parent, so a nested sub-agent reaches it through its
+    /// intermediate parents, even ones that have finished.
+    ///
+    /// # Returns
+    ///
+    /// The ancestor's session id, or `None` when `session_id` is not a running
+    /// sub-agent session or its chain reaches no open session.
+    pub(crate) fn subagent_open_ancestor(&self, session_id: &str) -> Option<String> {
+        // Bounds the walk, so a parent cycle in a corrupt task list cannot spin.
+        const MAX_DEPTH: usize = 16;
+        // Only a running sub-agent asks; its ancestors may have finished, so
+        // the walk continues through `subagent_parents`, which keeps their
+        // links after their tasks leave `active_tasks`.
+        self.active_subagent_task(session_id)?;
+        let mut current = session_id;
+        for _ in 0..MAX_DEPTH {
+            let parent = self
+                .subagent_parents
+                .get(current)
+                .map(String::as_str)
+                .or_else(|| {
+                    self.active_subagent_task(current)
+                        .map(|task| task.parent_session_id.as_str())
+                })?;
+            if self.is_current_session(parent) || self.background.position(parent).is_some() {
+                return Some(parent.to_string());
+            }
+            current = parent;
+        }
+        None
     }
 
     /// The running sub-agent task whose child session is `session_id`.

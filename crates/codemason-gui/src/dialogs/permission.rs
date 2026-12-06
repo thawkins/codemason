@@ -87,6 +87,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     let countdown = countdown(&request.metadata);
     let detail = request.patterns.first().cloned().unwrap_or_default();
     let permission = request.permission.clone();
+    // A sub-agent's request (D-01) names its requester above any preview, so
+    // a command or diff preview does not hide who is asking.
+    let subagent = request
+        .metadata
+        .get("subagent")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
     let preview = permission_preview(request, &app.cwd_path);
     let palette = crate::palette::palette_for(app, ctx);
     material_modal(
@@ -97,6 +104,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         WIDTH,
         |ui| {
             dialog_body(ui, &palette, &format!("Permission: {permission}"));
+            if let Some(agent) = &subagent {
+                material_hint(ui, &palette, &format!("Asked by sub-agent {agent}"));
+            }
             match &preview {
                 Some(PermissionPreview::Diffs(diffs)) => {
                     ui.label(CHANGES_LABEL);

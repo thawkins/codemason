@@ -939,6 +939,52 @@ fn request_for_call(
         .expect("send permission request");
 }
 
+/// A sub-agent's request names the sub-agent even when the dialog shows a
+/// command preview instead of the description (owner decision D-01).
+#[test]
+fn test_permission_dialog_names_the_subagent_beside_a_preview() {
+    let (_rt, events, mut harness) = rig(|app| {
+        app.active_tasks.push(codemason_agent::task::TaskEntry {
+            id: "task-child".to_string(),
+            parent_session_id: SESSION.to_string(),
+            child_session_id: "child-1".to_string(),
+            agent_name: "explore".to_string(),
+            task_prompt: "look around".to_string(),
+            background: true,
+            detached: false,
+            status: codemason_agent::task::TaskStatus::Running,
+            result: None,
+            error: None,
+            created_at: chrono::Utc::now(),
+            completed_at: None,
+            reported: false,
+            waiter_count: 0,
+            output_file: None,
+            report_status: codemason_agent::task::ReportStatus::default(),
+            time_bound_secs: None,
+        });
+    });
+    events
+        .send(Event::PermissionRequested {
+            session_id: "child-1".to_string(),
+            request_id: "req-sub".to_string(),
+            permission: "bash".to_string(),
+            description: "Bash: rm".to_string(),
+            options: Vec::new(),
+            tool_call: Some(codemason_types::event::PermissionToolCall {
+                id: "call-sub".to_string(),
+                name: "Bash".to_string(),
+                input: serde_json::json!({"command": "rm -rf target"}),
+            }),
+            timeout_secs: None,
+        })
+        .expect("send permission request");
+    harness.run();
+    wait_shown(&mut harness);
+    harness.get_by_label(COMMAND_LABEL);
+    harness.get_by_label_contains("Asked by sub-agent explore");
+}
+
 #[test]
 fn test_permission_dialog_shows_the_whole_diff_of_an_edit() {
     let old: String = (1..=20).map(|i| format!("line {i}\n")).collect();

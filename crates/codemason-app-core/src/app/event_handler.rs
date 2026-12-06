@@ -306,12 +306,21 @@ impl App {
                     secret,
                 );
             }
+            // A sub-agent's request is queued in its parent's dialog under the
+            // child's id (D-01), so a reply from another surface carries the
+            // child's id too; it settles the queued request it names.
             Event::PermissionReplied {
                 ref session_id,
                 ref request_id,
                 allowed,
                 ..
-            } if self.is_current_session(session_id) => {
+            } if self.is_current_session(session_id)
+                || self
+                    .session
+                    .permission_queue
+                    .iter()
+                    .any(|r| r.id == *request_id && r.session_id == *session_id) =>
+            {
                 self.on_permission_replied(request_id, allowed);
             }
             // Not gated on the session: a question is accepted from any
@@ -1427,7 +1436,24 @@ impl App {
         tool_call: Option<&codemason_types::event::PermissionToolCall>,
         timeout_secs: Option<u64>,
     ) {
-        if self.is_current_session(session_id) {
+        // A sub-agent asks from its own child session; its prompt is queued in
+        // the open session that spawned it (owner decision D-01), labelled with
+        // the sub-agent's name. The request keeps the child's id, so the reply
+        // is bound to the sub-agent that is waiting for it.
+        let subagent = if self.is_current_session(session_id) {
+            None
+        } else {
+            self.subagent_open_ancestor(session_id)
+                .filter(|ancestor| self.is_current_session(ancestor))
+                .and_then(|_| self.active_subagent_task(session_id))
+                .map(|task| task.agent_name.clone())
+        };
+        if self.is_current_session(session_id) || subagent.is_some() {
+            let description = match &subagent {
+                Some(agent) => format!("[sub-agent {agent}] {description}"),
+                None => description.to_string(),
+            };
+            let description = description.as_str();
             // Deduplicate: skip if this request_id is already queued.
             if self
                 .session
@@ -1457,6 +1483,9 @@ impl App {
                     patterns: vec![description.to_string()],
                     metadata: serde_json::json!({
                         "created_at": created_at,
+                        // The sub-agent asking, when it is not this session
+                        // itself; a frontend names it next to any preview.
+                        "subagent": subagent,
                         // The requester's real wait (D-06); a request
                         // that does not say gets the ordinary prompt's.
                         "timeout_secs": timeout_secs.unwrap_or(
