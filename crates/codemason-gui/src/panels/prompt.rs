@@ -770,48 +770,7 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
     // the row, over it, anchored to the button.
     let mut attach_button: Option<egui::Response> = None;
     let mut controls = |ui: &mut egui::Ui| {
-        // Left of the field and first in the row, so they never move when the
-        // queue counter appears, and their row stays one text row tall.
-        if icon_button_inline(
-            ui,
-            &palette,
-            IconButtonKind::Standard,
-            Icon::ArrowDownward,
-            SCROLL_TO_BOTTOM_LABEL,
-            None,
-        )
-        .clicked()
-        {
-            crate::panels::messages::scroll_to_bottom(ui.ctx());
-        }
-        if icon_button_inline(
-            ui,
-            &palette,
-            IconButtonKind::Standard,
-            Icon::UnfoldLess,
-            COLLAPSE_ALL_LABEL,
-            None,
-        )
-        .clicked()
-        {
-            crate::panels::messages::collapse_all(ui.ctx());
-        }
-        // Immediately left of the field, last in the row: the attach menu.
-        // It is drawn whether or not the prompt is editable, so the field
-        // never shifts, but it opens no menu while a dialog owns the window.
-        let button = icon_button_inline(
-            ui,
-            &palette,
-            IconButtonKind::Standard,
-            Icon::Add,
-            ATTACH_MENU_LABEL,
-            attach_menu_open(ui.ctx()).then_some(true),
-        );
-        if button.clicked() {
-            let open = !attach_menu_open(ui.ctx());
-            set_attach_menu_open(ui.ctx(), open);
-        }
-        attach_button = Some(button);
+        attach_button = Some(prompt_controls(ui, &palette));
     };
     let counter = |ui: &mut egui::Ui| {
         if queued > 0 {
@@ -862,6 +821,84 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
         .accesskit_node_builder(output.response.response.id, |node| {
             node.set_label(PROMPT_LABEL);
         });
+    apply_editor_output(ui, app, id, &output, before_right_press, editable);
+    if editable {
+        completion_popup(ui, app, visible);
+    }
+    // The `+` menu is drawn last so it lies over the field it belongs to.
+    if attach_menu_open(ui.ctx())
+        && let Some(button) = attach_button.as_ref()
+    {
+        attach_menu(ui, button.rect, &palette);
+    } else if attach_menu_open(ui.ctx()) {
+        // The button was not drawn this frame (another pane took the prompt's
+        // place); close the menu rather than leave it floating with no anchor.
+        set_attach_menu_open(ui.ctx(), false);
+    }
+}
+
+/// Draw the buttons left of the field: scroll to bottom, collapse all, and
+/// the attach menu's `+`, which toggles the menu.
+///
+/// # Returns
+///
+/// The `+` button's response, which the menu is anchored to.
+fn prompt_controls(ui: &mut egui::Ui, palette: &Palette) -> egui::Response {
+    // Left of the field and first in the row, so they never move when the
+    // queue counter appears, and their row stays one text row tall.
+    if icon_button_inline(
+        ui,
+        &palette,
+        IconButtonKind::Standard,
+        Icon::ArrowDownward,
+        SCROLL_TO_BOTTOM_LABEL,
+        None,
+    )
+    .clicked()
+    {
+        crate::panels::messages::scroll_to_bottom(ui.ctx());
+    }
+    if icon_button_inline(
+        ui,
+        &palette,
+        IconButtonKind::Standard,
+        Icon::UnfoldLess,
+        COLLAPSE_ALL_LABEL,
+        None,
+    )
+    .clicked()
+    {
+        crate::panels::messages::collapse_all(ui.ctx());
+    }
+    // Immediately left of the field, last in the row: the attach menu.
+    // It is drawn whether or not the prompt is editable, so the field
+    // never shifts, but it opens no menu while a dialog owns the window.
+    let button = icon_button_inline(
+        ui,
+        &palette,
+        IconButtonKind::Standard,
+        Icon::Add,
+        ATTACH_MENU_LABEL,
+        attach_menu_open(ui.ctx()).then_some(true),
+    );
+    if button.clicked() {
+        let open = !attach_menu_open(ui.ctx());
+        set_attach_menu_open(ui.ctx(), open);
+    }
+    button
+}
+
+/// Carry this frame's editor `output` back to the App: the caret, an edit,
+/// and a right-click that opens the input's context menu. A right press
+/// keeps the selection from `before_right_press`.
+fn apply_editor_output(
+    ui: &egui::Ui,
+    app: &mut App,
+    id: Id,
+    output: &egui::text_edit::TextEditOutput,
+    before_right_press: Option<egui::text_edit::TextEditState>,
+    editable: bool,
+) {
     // `output.cursor_range` is filled only by the keyboard-event path; a mouse
     // click moves the caret in `state.cursor` instead, so read that.
     let mut cursor = output
@@ -889,19 +926,6 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
             .and_then(|state| state.cursor.char_range())
             .is_some_and(|range| !range.is_empty());
         crate::dialogs::context_menu::open(ui.ctx(), app, SelectionPane::Input, has_selection);
-    }
-    if editable {
-        completion_popup(ui, app, visible);
-    }
-    // The `+` menu is drawn last so it lies over the field it belongs to.
-    if attach_menu_open(ui.ctx())
-        && let Some(button) = attach_button.as_ref()
-    {
-        attach_menu(ui, button.rect, &palette);
-    } else if attach_menu_open(ui.ctx()) {
-        // The button was not drawn this frame (another pane took the prompt's
-        // place); close the menu rather than leave it floating with no anchor.
-        set_attach_menu_open(ui.ctx(), false);
     }
 }
 
