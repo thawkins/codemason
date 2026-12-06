@@ -1931,84 +1931,7 @@ impl TeamManager {
         // exclusive lock (`TeamStore::update`), so two writers cannot both
         // validate against the same stale snapshot and lose an update.
         let (from, member_name, held_task) = TeamStore::update(&self.team_dir, |config| {
-            // Read the current status before mutating so the refusal below can name
-            // it, and so the event carries the real previous status. FR-015 also
-            // needs the pre-write answer to "does this member hold a task": the
-            // `Idle` side effect below clears `current_task_id`, so an auto-claim
-            // that re-read afterwards would see a parked member and hand it work it
-            // was already doing.
-            let (from, member_name, held_task) = config
-                .member_by_id(agent_id)
-                .map(|m| (m.status, m.name.clone(), m.current_task_id.is_some()))
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "cannot move a member of team '{}' to {}: no teammate with id '{agent_id}' \
-                         is in the roster. Read the roster with `team_status`, which lists every \
-                         member and its id",
-                        self.team_name,
-                        crate::team::status_word(to)
-                    )
-                })?;
-
-            if from == to {
-                // A re-assertion changes nothing, so nothing is written.
-                return Ok((from, member_name, held_task));
-            }
-
-            if !from.can_transition_to(to) {
-                // FR-032/FR-033: the refusal names the member, the state it holds
-                // and the state it was asked for, using the same status words every
-                // panel paints, and closes with the next action.
-                anyhow::bail!(
-                    "cannot move {} to {} in team '{}' (cause: {}). The member status transition \
-                     table has no edge from {} to {} - check the member with `team_status` and \
-                     choose an action that matches the state it is actually in",
-                    crate::team::member_status_clause(&member_name, agent_id, from),
-                    crate::team::status_word(to),
-                    self.team_name,
-                    cause.as_str(),
-                    from.display_label(),
-                    to.display_label()
-                );
-            }
-
-            // -- Side effects, derived from the destination status -------------
-            let member = config.member_by_id_mut(agent_id).ok_or_else(|| {
-                anyhow::anyhow!("teammate '{agent_id}' disappeared while being moved")
-            })?;
-            // T-004: this is the **only** assignment to `TeamMember::status` in the
-            // workspace's manager. Every write site (spawn, the teammate agent
-            // loop's idle and failure verdicts, suspend, resume, shutdown, the
-            // watchdog, plan approval) calls this function instead, so a status
-            // cannot move without the validation above, the side effects below, the
-            // `config.json` write, and the event at the end of this function.
-            member.status = to;
-            match to {
-                // Work finished, was released, or the session ended: the member
-                // holds no task.
-                MemberStatus::Idle | MemberStatus::Stopped | MemberStatus::Failed => {
-                    member.current_task_id = None;
-                }
-                // No per-status side effect beyond the status itself.
-                MemberStatus::Spawning
-                | MemberStatus::Working
-                | MemberStatus::PlanPending
-                | MemberStatus::Blocked
-                | MemberStatus::Suspended
-                | MemberStatus::ShuttingDown => {}
-            }
-            // A plan verdict was reached, so the request id it correlated has been
-            // answered and must not be copied again by a later reply.
-            if from == MemberStatus::PlanPending {
-                member.plan_request_id = None;
-            }
-            // The shutdown request was answered: the correlation id has served its
-            // purpose.
-            if to == MemberStatus::Stopped {
-                member.shutdown_request_id = None;
-            }
-
-            Ok((from, member_name, held_task))
+            self.apply_member_transition(config, agent_id, to, cause)
         })?;
 
         if from == to {
@@ -2034,24 +1957,8 @@ impl TeamManager {
             // past, so a teammate whose only surviving signal is a re-assertion
             // has to be findable there - otherwise the watchdog's `Failed` row
             // is the last word on the member that was, in fact, still working.
-            crate::team::status_history::record_status_transition(
-                &self.team_dir,
-                &crate::team::status_history::StatusHistoryEntry::new(
-                    agent_id,
-                    &member_name,
-                    from,
-                    to,
-                    cause,
-                ),
-            );
-            self.event_bus.publish(Event::TeammateStatusChanged {
-                session_id: self.lead_session_id.clone(),
-                team_name: self.team_name.clone(),
-                agent_id: agent_id.to_string(),
-                from: from.as_str().to_string(),
-                to: to.as_str().to_string(),
-                cause: cause.as_str().to_string(),
-            });
+            self.record_status_history(agent_id, &member_name, from, to, cause);
+            self.publish_status_changed(agent_id, from, to, cause);
             return Ok((None, held_task));
         }
 
@@ -2060,16 +1967,7 @@ impl TeamManager {
         // `TeammateStatusChanged` event has already gone past a listener that
         // was never subscribed. Writing here - in the one status writer - is
         // what keeps the log and the roster from disagreeing.
-        crate::team::status_history::record_status_transition(
-            &self.team_dir,
-            &crate::team::status_history::StatusHistoryEntry::new(
-                agent_id,
-                &member_name,
-                from,
-                to,
-                cause,
-            ),
-        );
+        self.record_status_history(agent_id, &member_name, from, to, cause);
 
         // PERF-027: a status move can change whether a plan is pending, so drop
         // the cached answer instead of waiting for its TTL.
@@ -2079,6 +1977,159 @@ impl TeamManager {
         // record. The coarse `TeammateIdle` / `TeammateFailed` /
         // `TeammateSuspended` / `TeammateResumed` events stay the business of
         // the call sites that own them.
+        self.publish_status_changed(agent_id, from, to, cause);
+        self.publish_entry_hook(agent_id, to, cause);
+
+        tracing::info!(
+            team = %self.team_name,
+            agent_id,
+            from = from.as_str(),
+            to = to.as_str(),
+            cause = cause.as_str(),
+            "member status changed"
+        );
+
+        // FR-015's `Idle` interception is *not* here: the claim a
+        // `true` `auto_claim_tasks` implies awaits the claim hook, so it lives in
+        // [`Self::set_member_status_auto_claiming`] and this function stays the
+        // synchronous commit every writer shares. `held_task` is the pre-write
+        // answer that wrapper needs, since the `Idle` side effect above has now
+        // cleared `current_task_id`.
+        Ok((Some(StatusTransition { from, to, cause }), held_task))
+    }
+
+    /// The locked half of [`Self::commit_member_status`]: validate the move of
+    /// `agent_id` to `to` against the transition table and apply it, with the
+    /// destination's side effects, to `config`.
+    ///
+    /// # Returns
+    ///
+    /// The member's previous status, its name, and whether it held a task
+    /// before the write. A re-assertion (`from == to`) changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the member is not in the roster or the table has no edge
+    /// from its status to `to`.
+    fn apply_member_transition(
+        &self,
+        config: &mut TeamConfig,
+        agent_id: &str,
+        to: MemberStatus,
+        cause: TransitionCause,
+    ) -> Result<(MemberStatus, String, bool)> {
+        // Read the current status before mutating so the refusal below can name
+        // it, and so the event carries the real previous status. FR-015 also
+        // needs the pre-write answer to "does this member hold a task": the
+        // `Idle` side effect below clears `current_task_id`, so an auto-claim
+        // that re-read afterwards would see a parked member and hand it work it
+        // was already doing.
+        let (from, member_name, held_task) = config
+            .member_by_id(agent_id)
+            .map(|m| (m.status, m.name.clone(), m.current_task_id.is_some()))
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "cannot move a member of team '{}' to {}: no teammate with id '{agent_id}' \
+                     is in the roster. Read the roster with `team_status`, which lists every \
+                     member and its id",
+                    self.team_name,
+                    crate::team::status_word(to)
+                )
+            })?;
+
+        if from == to {
+            // A re-assertion changes nothing, so nothing is written.
+            return Ok((from, member_name, held_task));
+        }
+
+        if !from.can_transition_to(to) {
+            // FR-032/FR-033: the refusal names the member, the state it holds
+            // and the state it was asked for, using the same status words every
+            // panel paints, and closes with the next action.
+            anyhow::bail!(
+                "cannot move {} to {} in team '{}' (cause: {}). The member status transition \
+                 table has no edge from {} to {} - check the member with `team_status` and \
+                 choose an action that matches the state it is actually in",
+                crate::team::member_status_clause(&member_name, agent_id, from),
+                crate::team::status_word(to),
+                self.team_name,
+                cause.as_str(),
+                from.display_label(),
+                to.display_label()
+            );
+        }
+
+        // -- Side effects, derived from the destination status -------------
+        let member = config.member_by_id_mut(agent_id).ok_or_else(|| {
+            anyhow::anyhow!("teammate '{agent_id}' disappeared while being moved")
+        })?;
+        // T-004: this is the **only** assignment to `TeamMember::status` in the
+        // workspace's manager. Every write site (spawn, the teammate agent
+        // loop's idle and failure verdicts, suspend, resume, shutdown, the
+        // watchdog, plan approval) calls this function instead, so a status
+        // cannot move without the validation above, the side effects below, the
+        // `config.json` write, and the event at the end of
+        // [`Self::commit_member_status`].
+        member.status = to;
+        match to {
+            // Work finished, was released, or the session ended: the member
+            // holds no task.
+            MemberStatus::Idle | MemberStatus::Stopped | MemberStatus::Failed => {
+                member.current_task_id = None;
+            }
+            // No per-status side effect beyond the status itself.
+            MemberStatus::Spawning
+            | MemberStatus::Working
+            | MemberStatus::PlanPending
+            | MemberStatus::Blocked
+            | MemberStatus::Suspended
+            | MemberStatus::ShuttingDown => {}
+        }
+        // A plan verdict was reached, so the request id it correlated has been
+        // answered and must not be copied again by a later reply.
+        if from == MemberStatus::PlanPending {
+            member.plan_request_id = None;
+        }
+        // The shutdown request was answered: the correlation id has served its
+        // purpose.
+        if to == MemberStatus::Stopped {
+            member.shutdown_request_id = None;
+        }
+
+        Ok((from, member_name, held_task))
+    }
+
+    /// Appends one row for `agent_id`'s move from `from` to `to` to the
+    /// team's status history (FR-036).
+    fn record_status_history(
+        &self,
+        agent_id: &str,
+        member_name: &str,
+        from: MemberStatus,
+        to: MemberStatus,
+        cause: TransitionCause,
+    ) {
+        crate::team::status_history::record_status_transition(
+            &self.team_dir,
+            &crate::team::status_history::StatusHistoryEntry::new(
+                agent_id,
+                member_name,
+                from,
+                to,
+                cause,
+            ),
+        );
+    }
+
+    /// Publishes the one `TeammateStatusChanged` for `agent_id`'s move from
+    /// `from` to `to` (FR-035).
+    fn publish_status_changed(
+        &self,
+        agent_id: &str,
+        from: MemberStatus,
+        to: MemberStatus,
+        cause: TransitionCause,
+    ) {
         self.event_bus.publish(Event::TeammateStatusChanged {
             session_id: self.lead_session_id.clone(),
             team_name: self.team_name.clone(),
@@ -2087,14 +2138,19 @@ impl TeamManager {
             to: to.as_str().to_string(),
             cause: cause.as_str().to_string(),
         });
+    }
 
-        // FR-017: the spawn/stop hook pair fires from the runtime's own
-        // mutation path, so a spawn or a stop reached by any route (a tool
-        // call, a blueprint seed, a forced shutdown, a team cleanup) reports
-        // the same way instead of only at the one call site that used to
-        // publish it. Both are *entered* here, not "left": a respawn re-enters
-        // `Spawning` and a second stop would be a no-op transition, so
-        // `from != to` is already guaranteed above.
+    /// Publishes the coarse spawn or stop hook for a member that has just
+    /// entered `to`.
+    ///
+    /// FR-017: the spawn/stop hook pair fires from the runtime's own
+    /// mutation path, so a spawn or a stop reached by any route (a tool
+    /// call, a blueprint seed, a forced shutdown, a team cleanup) reports
+    /// the same way instead of only at the one call site that used to
+    /// publish it. Both are *entered* here, not "left": a respawn re-enters
+    /// `Spawning` and a second stop would be a no-op transition, so the
+    /// caller has already ruled out `from == to`.
+    fn publish_entry_hook(&self, agent_id: &str, to: MemberStatus, cause: TransitionCause) {
         match to {
             MemberStatus::Spawning => {
                 // The roster load above is the read the event needs; the name
@@ -2128,23 +2184,6 @@ impl TeamManager {
             | MemberStatus::ShuttingDown
             | MemberStatus::Failed => {}
         }
-
-        tracing::info!(
-            team = %self.team_name,
-            agent_id,
-            from = from.as_str(),
-            to = to.as_str(),
-            cause = cause.as_str(),
-            "member status changed"
-        );
-
-        // FR-015's `Idle` interception is *not* here: the claim a
-        // `true` `auto_claim_tasks` implies awaits the claim hook, so it lives in
-        // [`Self::set_member_status_auto_claiming`] and this function stays the
-        // synchronous commit every writer shares. `held_task` is the pre-write
-        // answer that wrapper needs, since the `Idle` side effect above has now
-        // cleared `current_task_id`.
-        Ok((Some(StatusTransition { from, to, cause }), held_task))
     }
 
     /// Read one member's current status from the mtime-keyed config cache, or
