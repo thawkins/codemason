@@ -3216,7 +3216,18 @@ open is opened in the background. A background session is marked unread and the
 `on_notification` hook runs with `CODEMASON_NOTIFICATION_KIND=autofix`. The
 prompt names the request, branch, commit and details, and tells the agent
 never to merge or force-push, and to resolve the review threads it has
-addressed; pushing still goes through the session's permission mode. It also
+addressed; pushing still goes through the session's permission mode. For a
+review wake-up the prompt's definition of done is not the pushed commit: it
+asks the agent to reply on each review thread with a line saying what it
+changed and then to resolve that thread, naming the forge's own tools
+(`github_reply_review_thread` / `github_resolve_review_thread`, GitLab's
+`gitlab_reply_to_discussion` / `gitlab_resolve_discussion`) and the parameter
+each takes. The id that names the conversation travels with the comment: an
+inline review comment is quoted with the review thread's node id as
+`thread_id`, and a GitLab note with its discussion id as `discussion_id`, so
+the follow-through is possible from the prompt alone. A comment with no thread
+to resolve - a review body, a PR conversation comment, a GitLab discussion
+reported as not resolvable - is answered on the conversation instead. It also
 tells the agent to **end the turn** when the work is done or there is nothing
 to act on, because the watcher polls the request and wakes the session again
 when CI fails, the branch conflicts or someone comments - a wake-up whose

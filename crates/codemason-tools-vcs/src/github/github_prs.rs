@@ -1,9 +1,10 @@
-//! GitHub pull request tools: list, get, create, merge, and review PRs.
+//! GitHub pull request tools: list, get, create, merge, and review PRs, and
+//! reply on / resolve a review thread.
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use super::helpers::detect;
+use super::helpers::{detect, make_client};
 use super::{Tool, ToolContext, ToolOutput};
 use crate::limits::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, NOTES_PER_PAGE};
 use crate::vocab::normalize_issue_state;
@@ -481,6 +482,165 @@ impl Tool for GitHubReviewPrTool {
                 "Review submitted on PR #{number} (event: {event}, review ID: {review_id})."
             ),
             metadata: Some(json!({"pr_number": number, "event": event, "review_id": review_id})),
+        })
+    }
+}
+
+// -- GitHubReplyReviewThreadTool ------------------------------------------------
+
+/// Tool that replies inside an existing pull request review thread.
+///
+/// A reviewer reads the answer where they wrote the comment, which is what a
+/// pull request conversation comment cannot give them: this uses GraphQL's
+/// `addPullRequestReviewThreadReply`, the only API that posts into a thread
+/// rather than beside it.
+pub struct GitHubReplyReviewThreadTool;
+
+#[async_trait::async_trait]
+impl Tool for GitHubReplyReviewThreadTool {
+    fn name(&self) -> &'static str {
+        "github_reply_review_thread"
+    }
+
+    fn description(&self) -> &'static str {
+        "Reply on an existing GitHub pull request review thread, so the reviewer reads the answer \
+         where they wrote the comment. \
+         Required parameters: 'thread_id' (string) - the review thread's node id, quoted as \
+         thread_id beside a comment in an Auto-fix wake-up - and 'body' (string) - the reply, \
+         markdown supported. \
+         Requires a configured GitHub authentication. \
+         Common gotcha: this answers inside the thread; use 'github_comment_issue' for the pull \
+         request's conversation instead. Resolve the thread with 'github_resolve_review_thread' \
+         once the reply is posted."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "thread_id": {
+                    "type": "string",
+                    "description": "Review thread node id (PRRT_...)"
+                },
+                "body": {
+                    "type": "string",
+                    "description": "Reply text (markdown supported)"
+                }
+            },
+            "required": ["thread_id", "body"]
+        })
+    }
+
+    fn permission_category(&self) -> &'static str {
+        "github:write"
+    }
+
+    async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput> {
+        // The thread's node id names the thread on its own, so no repository
+        // detection is needed - and a thread the caller cannot name must not be
+        // guessed at from the working directory.
+        // The parameters are checked before the client is built, so a malformed
+        // call says what is wrong instead of asking for a credential first.
+        let thread_id = input["thread_id"]
+            .as_str()
+            .context("Missing required 'thread_id' parameter")?;
+        let body = input["body"]
+            .as_str()
+            .context("Missing required 'body' parameter")?;
+        let client = make_client()?;
+
+        const MUTATION: &str = "mutation($thread: ID!, $body: String!) { \
+            addPullRequestReviewThreadReply(\
+                input: {pullRequestReviewThreadId: $thread, body: $body}) { \
+                comment { id url } } }";
+        let answer = client
+            .graphql(MUTATION, &json!({"thread": thread_id, "body": body}))
+            .await?;
+
+        // The response body is the verdict, not the status: a mutation that
+        // returned no comment did not post one.
+        let comment = &answer["data"]["addPullRequestReviewThreadReply"]["comment"];
+        let Some(comment_id) = comment["id"].as_str() else {
+            anyhow::bail!(
+                "GitHub returned no comment for review thread {thread_id}; the reply was not posted"
+            );
+        };
+        let url = comment["url"].as_str().unwrap_or_default();
+
+        Ok(ToolOutput {
+            content: format!("Replied on review thread {thread_id}. {url}"),
+            metadata: Some(json!({"thread_id": thread_id, "comment_id": comment_id, "url": url})),
+        })
+    }
+}
+
+// -- GitHubResolveReviewThreadTool ----------------------------------------------
+
+/// Tool that marks a pull request review thread resolved.
+///
+/// This is the follow-through of answering a review comment: an open thread is
+/// what keeps a pull request with nothing else wrong from being reported ready,
+/// so the agent that fixed the code also closes the conversation it answered.
+pub struct GitHubResolveReviewThreadTool;
+
+#[async_trait::async_trait]
+impl Tool for GitHubResolveReviewThreadTool {
+    fn name(&self) -> &'static str {
+        "github_resolve_review_thread"
+    }
+
+    fn description(&self) -> &'static str {
+        "Mark a GitHub pull request review thread resolved, once the comment in it has been \
+         addressed and answered. \
+         Required parameter: 'thread_id' (string) - the review thread's node id, quoted as \
+         thread_id beside a comment in an Auto-fix wake-up. \
+         Requires a configured GitHub authentication. \
+         Common gotcha: a 'changes requested' review is not a thread and only its reviewer can \
+         clear it; reply with 'github_comment_issue' instead of trying to resolve it."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "thread_id": {
+                    "type": "string",
+                    "description": "Review thread node id (PRRT_...)"
+                }
+            },
+            "required": ["thread_id"]
+        })
+    }
+
+    fn permission_category(&self) -> &'static str {
+        "github:write"
+    }
+
+    async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput> {
+        // Checked before the client is built, so a malformed call says what is
+        // wrong instead of asking for a credential first.
+        let thread_id = input["thread_id"]
+            .as_str()
+            .context("Missing required 'thread_id' parameter")?;
+        let client = make_client()?;
+
+        const MUTATION: &str = "mutation($thread: ID!) { \
+            resolveReviewThread(input: {threadId: $thread}) { thread { id isResolved } } }";
+        let answer = client
+            .graphql(MUTATION, &json!({"thread": thread_id}))
+            .await?;
+
+        // A mutation that returned no resolved thread resolved nothing.
+        let thread = &answer["data"]["resolveReviewThread"]["thread"];
+        if thread["isResolved"] != Value::Bool(true) {
+            anyhow::bail!("GitHub did not report review thread {thread_id} as resolved");
+        }
+
+        Ok(ToolOutput {
+            content: format!("Review thread {thread_id} resolved."),
+            metadata: Some(json!({"thread_id": thread_id, "resolved": true})),
         })
     }
 }

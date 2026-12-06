@@ -15,6 +15,8 @@ Native GitLab tools for issues, merge requests, pipelines, and jobs. Requires
 | `gitlab_create_mr` | Create a merge request. |
 | `gitlab_merge_mr` | Merge an MR. |
 | `gitlab_approve_mr` | Approve an MR. |
+| `gitlab_reply_to_discussion` | Reply on an MR discussion. |
+| `gitlab_resolve_discussion` | Resolve an MR discussion. |
 | `gitlab_list_pipelines` | List pipelines. |
 | `gitlab_get_pipeline` | Get pipeline details. |
 | `gitlab_list_jobs` | List jobs in a pipeline. |
@@ -118,6 +120,40 @@ Get full issue details, or close an issue.
 | `squash` | boolean | no (merge) | Squash commits on merge (default `false`) |
 | `delete_source_branch` | boolean | no (merge) | Delete the source branch after merge (default `false`) |
 | `message` | string | no (merge) | Merge commit message |
+
+---
+
+## gitlab_reply_to_discussion
+
+Reply on an existing merge request discussion, so the reviewer reads the answer
+where they wrote the comment. GitLab keeps every MR comment in a discussion, so
+this is also the pair of `gitlab_resolve_discussion`.
+
+The discussion id is not in the MR details: an Auto-fix wake-up quotes it as
+`discussion_id` beside each note it lists.
+
+| Argument | Type | Required | Description |
+|----------|------|----------|-------------|
+| `iid` | integer | yes | Merge request internal ID |
+| `discussion_id` | string | yes | Discussion id |
+| `body` | string | yes | Reply text (markdown supported) |
+
+---
+
+## gitlab_resolve_discussion
+
+Mark a discussion resolved once its note has been addressed and answered, or
+reopen it with `resolved: false`. An unresolved resolvable discussion is what
+keeps an MR with nothing else wrong from being reported ready.
+
+GitLab refuses a discussion it reports as not resolvable (a plain MR comment):
+that one needs no resolution and the refusal is not a failure.
+
+| Argument | Type | Required | Description |
+|----------|------|----------|-------------|
+| `iid` | integer | yes | Merge request internal ID |
+| `discussion_id` | string | yes | Discussion id |
+| `resolved` | boolean | no | Resolve (default `true`) or reopen |
 
 ---
 

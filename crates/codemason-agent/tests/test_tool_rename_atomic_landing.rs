@@ -69,7 +69,12 @@ use codemason_agent::tool::rename::TOOL_RENAMES;
 /// Recomputed for `autofix_status` and `autofix_add` (spec SESSIONMENU):
 /// legitimate additions, 150 -> 152 names, in the `system` and `git`
 /// families.
-const FR030_TOTAL: usize = 152;
+///
+/// Recomputed for the review follow-through pair per forge
+/// (`github_reply_review_thread` / `github_resolve_review_thread` and
+/// `gitlab_reply_to_discussion` / `gitlab_resolve_discussion`): four legitimate
+/// additions, 152 -> 156 names, in the existing `github` and `gitlab` families.
+const FR030_TOTAL: usize = 156;
 
 /// The two family counts T-041 records as the canary against a name-prefix count.
 ///

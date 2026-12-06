@@ -174,12 +174,16 @@ Auto-fix
   user and Auto-fix pauses for that PR/MR. Auto-fix never force-pushes. The
   watcher itself merges only when the session's Auto-merge is on; the woken
   agent never merges, and the wake-up prompt says so. It also tells the agent
-  to resolve the review threads it has addressed and to end the turn when the
-  work is done or there was nothing to act on - never to wait for CI itself
-  (`gh run watch`, `gh pr checks --watch`, a sleep or a polling loop), because
-  the watcher polls and wakes the session again. It runs under the session's
-  normal permission mode, so a push still prompts unless the session is in a
-  mode that allows it.
+  to reply on the review threads it has addressed, saying what it changed, and
+  then to resolve them - naming the tools that do it
+  (`github_reply_review_thread` / `github_resolve_review_thread`, GitLab's
+  `gitlab_reply_to_discussion` / `gitlab_resolve_discussion`) and quoting the
+  thread's own id beside the comment, so a pushed commit is not the end of the
+  job - and to end the turn when the work is done or there was nothing to act
+  on: never to wait for CI itself (`gh run watch`, `gh pr checks --watch`, a
+  sleep or a polling loop), because the watcher polls and wakes the session
+  again. It runs under the session's normal permission mode, so a push still
+  prompts unless the session is in a mode that allows it.
 - FR-20 Lifecycle: when the PR/MR is merged or closed, the watcher stops,
   the binding stays (read-only) so `Open PR/MR` still works, and the status
   line says "PR #67 merged". Archiving or deleting the session stops the
@@ -609,5 +613,5 @@ Out of scope
 ------------
 - Split view and opening a session in a second codemason window.
 - Worktree-per-session (and so "fork into a new branch").
-- Webhook delivery, auto-merge, and resolving review threads automatically.
+- Webhook delivery and auto-merge.
 - Other forges (Bitbucket, Gitea).

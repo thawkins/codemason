@@ -392,6 +392,68 @@ async fn test_autofix_watcher_github_conflict_and_review() {
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_github_review_quotes_the_thread_and_asks_for_the_follow_through() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    let comments = json!([
+        { "id": 501, "node_id": "PRRC_open", "user": { "login": "alice" },
+          "path": "src/lib.rs", "line": 12, "body": "Please rename this." }
+    ]);
+    github_pull(&server, SHA_A, &[], false, comments).await;
+    // The fixture ends by mounting an empty review-thread list; this answers
+    // ahead of it with the open thread the comment sits in. That thread is what
+    // names the conversation the wake-up asks the agent to answer and resolve.
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_partial_json(
+            json!({ "variables": { "owner": "acme", "name": "app", "number": 7 } }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(
+            json!([thread_with_more_comments(
+                "PRRT_open",
+                false,
+                json!([{ "id": "PRRC_open", "author": { "login": "alice" } }]),
+                false,
+                "c0",
+            )]),
+            false,
+            None,
+        )))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    let review = &fired[0].2;
+    assert!(
+        review.contains("(thread_id `PRRT_open`)"),
+        "the thread a comment sits in is quoted beside it, so both follow-up \
+         tools can name the conversation the reviewer is reading: {review}"
+    );
+    assert!(
+        review.contains("github_reply_review_thread")
+            && review.contains("github_resolve_review_thread"),
+        "the definition of done is the reply and the resolution, not the pushed \
+         commit: {review}"
+    );
+    assert!(
+        review.contains("github_comment_issue"),
+        "a comment with no thread to resolve is answered on the conversation: {review}"
+    );
+    assert!(
+        !review.contains("Reply to a comment only if asked"),
+        "the old ask made the push the end of the job: {review}"
+    );
+    assert!(
+        review.contains("always resolve review threads"),
+        "the guard rail still leads: {review}"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_github_resolved_thread_does_not_wake() {
     let server = MockServer::start().await;
     let storage = storage_with_binding("github", "acme/app");
@@ -565,6 +627,73 @@ async fn test_autofix_watcher_gitlab_pipeline_conflict_and_notes() {
         watcher.tick().await.len(),
         0,
         "nothing new; the log of a job already acted on is not read again"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_gitlab_note_quotes_the_discussion_and_asks_for_the_follow_through() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+
+    get(
+        &server,
+        &format!("{project}/merge_requests/7"),
+        json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": SHA_A,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "detailed_merge_status": "conflict",
+            "head_pipeline": { "id": 90, "status": "failed", "sha": SHA_A }
+        }),
+    )
+    .await;
+    get(
+        &server,
+        &format!("{project}/pipelines/90/jobs"),
+        json!([{ "id": 301, "name": "test", "allow_failure": false }]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{project}/jobs/301/trace")))
+        .respond_with(ResponseTemplate::new(200).set_body_string("error: boom\n"))
+        .mount(&server)
+        .await;
+    get(&server, "/api/v4/user", json!({ "username": "bot" })).await;
+    get(
+        &server,
+        &format!("{project}/merge_requests/7/discussions"),
+        json!([{ "id": "disc-open", "notes": [
+            { "id": 1, "resolvable": true, "resolved": false, "system": false,
+              "author": { "username": "carol" }, "body": "Add a test.",
+              "position": { "new_path": "src/main.rs", "new_line": 4 } }
+        ]}]),
+    )
+    .await;
+
+    let fired = triggers(&watcher.tick().await);
+    let kinds: Vec<&str> = fired.iter().map(|(k, _, _)| k.as_str()).collect();
+    assert_eq!(kinds, ["ci", "conflict", "review"], "{fired:?}");
+    let review = &fired[2].2;
+    assert!(
+        review.contains("(discussion_id `disc-open`)"),
+        "the discussion a note sits in is quoted beside it, so both follow-up \
+         tools can name the conversation the reviewer is reading: {review}"
+    );
+    assert!(
+        review.contains("gitlab_reply_to_discussion")
+            && review.contains("gitlab_resolve_discussion"),
+        "the definition of done is the reply and the resolution, not the pushed \
+         commit: {review}"
+    );
+    assert!(
+        !review.contains("Reply to a comment only if asked"),
+        "the old ask made the push the end of the job: {review}"
+    );
+    assert!(
+        !review.contains("github_"),
+        "a GitLab wake-up never names GitHub's tools: {review}"
     );
 }
 

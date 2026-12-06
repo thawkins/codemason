@@ -1383,6 +1383,14 @@ fn forge_input_summary(tool: &str, input: &serde_json::Value) -> Option<String> 
             let iid = input.get("iid").and_then(|v| v.as_u64()).unwrap_or(0);
             format!("approve !{}", iid)
         }
+        "gitlab_reply_to_discussion" => {
+            let iid = input.get("iid").and_then(|v| v.as_u64()).unwrap_or(0);
+            format!("reply on !{}", iid)
+        }
+        "gitlab_resolve_discussion" => {
+            let iid = input.get("iid").and_then(|v| v.as_u64()).unwrap_or(0);
+            format!("resolve !{}", iid)
+        }
         "gitlab_list_pipelines" => {
             let status = input.get("status").and_then(|v| v.as_str());
             match status {
@@ -1483,6 +1491,20 @@ fn forge_input_summary(tool: &str, input: &serde_json::Value) -> Option<String> 
         "github_review_pr" => {
             let number = input.get("number").and_then(|v| v.as_u64()).unwrap_or(0);
             format!("review #{}", number)
+        }
+        "github_reply_review_thread" => {
+            let thread = input
+                .get("thread_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            format!("reply on thread {}", trunc120(thread))
+        }
+        "github_resolve_review_thread" => {
+            let thread = input
+                .get("thread_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            format!("resolve thread {}", trunc120(thread))
         }
         "github_get_actions" => {
             let limit = input.get("limit").and_then(|v| v.as_u64()).unwrap_or(1);
@@ -3101,6 +3123,22 @@ fn gitlab_result_summary(tool: &str, ctx: &ResultCtx<'_>) -> Option<String> {
             let iid = out.get("iid").and_then(|v| v.as_u64()).unwrap_or(0);
             Some(format!("approve !{}", iid))
         }
+        "gitlab_reply_to_discussion" => {
+            let iid = out.get("iid").and_then(|v| v.as_u64()).unwrap_or(0);
+            Some(format!("reply posted on !{}", iid))
+        }
+        "gitlab_resolve_discussion" => {
+            let iid = out.get("iid").and_then(|v| v.as_u64()).unwrap_or(0);
+            let resolved = out
+                .get("resolved")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            Some(if resolved {
+                format!("discussion on !{} resolved", iid)
+            } else {
+                format!("discussion on !{} reopened", iid)
+            })
+        }
         "gitlab_list_pipelines" => {
             let status = out.get("status").and_then(|v| v.as_str());
             Some(match status {
@@ -3201,6 +3239,8 @@ fn github_result_summary(tool: &str, ctx: &ResultCtx<'_>) -> Option<String> {
             let number = out.get("number").and_then(|v| v.as_u64()).unwrap_or(0);
             Some(format!("reviewed #{}", number))
         }
+        "github_reply_review_thread" => Some("reply posted".to_string()),
+        "github_resolve_review_thread" => Some("thread resolved".to_string()),
         "github_get_actions" => {
             let inspected = out
                 .get("runs_inspected")

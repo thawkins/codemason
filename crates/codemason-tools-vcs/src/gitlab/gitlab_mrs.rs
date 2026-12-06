@@ -1,4 +1,5 @@
-//! GitLab merge request tools: list, get, create, merge, and approve MRs.
+//! GitLab merge request tools: list, get, create, merge, and approve MRs, and
+//! reply on / resolve a discussion.
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -460,6 +461,212 @@ impl Tool for GitLabApproveMrTool {
         Ok(ToolOutput {
             content: format!("MR !{iid} approved."),
             metadata: Some(json!({"iid": iid})),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GitLabReplyToDiscussionTool
+// ---------------------------------------------------------------------------
+
+/// Tool that replies on an existing merge request discussion.
+///
+/// GitLab keeps every merge request comment in a discussion, so a reply posted
+/// here lands where the reviewer wrote theirs - and a discussion is also the
+/// thing GitLab resolves, which makes this the pair of
+/// `gitlab_resolve_discussion`.
+pub struct GitLabReplyToDiscussionTool;
+
+#[async_trait::async_trait]
+impl Tool for GitLabReplyToDiscussionTool {
+    fn name(&self) -> &'static str {
+        "gitlab_reply_to_discussion"
+    }
+
+    fn description(&self) -> &'static str {
+        "Reply on an existing GitLab merge request discussion, so the reviewer reads the answer \
+         where they wrote the comment. \
+         Required parameters: 'iid' (integer) - the merge request IID, 'discussion_id' (string) - \
+         the discussion id, quoted as discussion_id beside a comment in an Auto-fix wake-up, and \
+         'body' (string) - the reply, markdown supported. \
+         Requires GitLab configuration and a GitLab-backed git repo. \
+         Common gotcha: a discussion GitLab reports as not resolvable is a plain merge request \
+         comment - reply to it and leave the resolve step out, rather than treating the refusal \
+         as a failure."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "iid": {
+                    "type": "integer",
+                    "description": "Merge request IID"
+                },
+                "discussion_id": {
+                    "type": "string",
+                    "description": "Discussion id"
+                },
+                "body": {
+                    "type": "string",
+                    "description": "Reply text (markdown supported)"
+                }
+            },
+            "required": ["iid", "discussion_id", "body"]
+        })
+    }
+
+    fn permission_category(&self) -> &'static str {
+        "gitlab:write"
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
+        // Checked before the client is built, so a malformed call says what is
+        // wrong instead of asking for a credential first.
+        let iid = input["iid"]
+            .as_u64()
+            .context("Missing required 'iid' parameter")?;
+        let discussion = input["discussion_id"]
+            .as_str()
+            .context("Missing required 'discussion_id' parameter")?;
+        let body = input["body"]
+            .as_str()
+            .context("Missing required 'body' parameter")?;
+        let (client, project) = detect(ctx)?;
+
+        let answer = client
+            .post(
+                &format!(
+                    "/projects/{project}/merge_requests/{iid}/discussions/{}/notes",
+                    crate::percent::encode_component(discussion)
+                ),
+                &json!({ "body": body }),
+            )
+            .await?;
+
+        // The response body is the verdict, not the status: a note with no id
+        // was not created.
+        let note_id = answer["id"]
+            .as_u64()
+            .context("GitLab did not return the posted note; the reply was not posted")?;
+
+        Ok(ToolOutput {
+            content: format!("Replied on discussion {discussion} of MR !{iid}."),
+            metadata: Some(json!({
+                "iid": iid,
+                "discussion_id": discussion,
+                "note_id": note_id
+            })),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GitLabResolveDiscussionTool
+// ---------------------------------------------------------------------------
+
+/// Tool that marks a merge request discussion resolved (or unresolved).
+///
+/// This is the follow-through of answering a review comment: an unresolved
+/// resolvable discussion is what keeps a merge request with nothing else wrong
+/// from being reported ready.
+pub struct GitLabResolveDiscussionTool;
+
+#[async_trait::async_trait]
+impl Tool for GitLabResolveDiscussionTool {
+    fn name(&self) -> &'static str {
+        "gitlab_resolve_discussion"
+    }
+
+    fn description(&self) -> &'static str {
+        "Mark a GitLab merge request discussion resolved, once the comment in it has been \
+         addressed and answered. \
+         Required parameters: 'iid' (integer) - the merge request IID, and 'discussion_id' \
+         (string) - the discussion id, quoted as discussion_id beside a comment in an Auto-fix \
+         wake-up. Optional: 'resolved' (boolean, default true) reopens the discussion when false. \
+         Requires GitLab configuration and a GitLab-backed git repo. \
+         Common gotcha: GitLab refuses a discussion that is not resolvable (a plain merge request \
+         comment); that discussion needs no resolution and the refusal is not a failure."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "iid": {
+                    "type": "integer",
+                    "description": "Merge request IID"
+                },
+                "discussion_id": {
+                    "type": "string",
+                    "description": "Discussion id"
+                },
+                "resolved": {
+                    "type": "boolean",
+                    "description": "Resolve (default true) or reopen the discussion"
+                }
+            },
+            "required": ["iid", "discussion_id"]
+        })
+    }
+
+    fn permission_category(&self) -> &'static str {
+        "gitlab:write"
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
+        // Checked before the client is built, so a malformed call says what is
+        // wrong instead of asking for a credential first.
+        let iid = input["iid"]
+            .as_u64()
+            .context("Missing required 'iid' parameter")?;
+        let discussion = input["discussion_id"]
+            .as_str()
+            .context("Missing required 'discussion_id' parameter")?;
+        let resolved = input["resolved"].as_bool().unwrap_or(true);
+        let (client, project) = detect(ctx)?;
+
+        // `resolved` is a query parameter on this endpoint, not a body field.
+        let answer = client
+            .put(
+                &format!(
+                    "/projects/{project}/merge_requests/{iid}/discussions/{}?resolved={resolved}",
+                    crate::percent::encode_component(discussion)
+                ),
+                &json!({}),
+            )
+            .await?;
+
+        // The response body is the verdict: GitLab answers with the discussion
+        // and the state of its notes.
+        let state = answer["notes"]
+            .as_array()
+            .map(|notes| {
+                notes
+                    .iter()
+                    .filter(|note| note["resolvable"] == Value::Bool(true))
+                    .all(|note| note["resolved"] == Value::Bool(resolved))
+            })
+            .unwrap_or(false);
+        if !state {
+            anyhow::bail!(
+                "GitLab did not report discussion {discussion} of MR !{iid} as {}",
+                if resolved { "resolved" } else { "reopened" }
+            );
+        }
+
+        Ok(ToolOutput {
+            content: format!(
+                "Discussion {discussion} of MR !{iid} {}.",
+                if resolved { "resolved" } else { "reopened" }
+            ),
+            metadata: Some(json!({
+                "iid": iid,
+                "discussion_id": discussion,
+                "resolved": resolved
+            })),
         })
     }
 }

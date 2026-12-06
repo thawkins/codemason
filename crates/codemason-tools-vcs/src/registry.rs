@@ -11,14 +11,16 @@ use crate::git::{
 use crate::github::{
     GitHubCloseIssueTool, GitHubCommentIssueTool, GitHubCreateIssueTool, GitHubCreatePrTool,
     GitHubGetActionsTool, GitHubGetIssueTool, GitHubGetPrTool, GitHubListIssuesTool,
-    GitHubListPrsTool, GitHubMergePrTool, GitHubReviewPrTool,
+    GitHubListPrsTool, GitHubMergePrTool, GitHubReplyReviewThreadTool,
+    GitHubResolveReviewThreadTool, GitHubReviewPrTool,
 };
 use crate::gitlab::{
     GitLabApproveMrTool, GitLabCancelJobTool, GitLabCancelPipelineTool, GitLabCloseIssueTool,
     GitLabCommentIssueTool, GitLabCreateIssueTool, GitLabCreateMrTool, GitLabGetIssueTool,
     GitLabGetJobLogTool, GitLabGetJobTool, GitLabGetMrTool, GitLabGetPipelineTool,
     GitLabListIssuesTool, GitLabListJobsTool, GitLabListMrsTool, GitLabListPipelinesTool,
-    GitLabMergeMrTool, GitLabRetryJobTool, GitLabRetryPipelineTool,
+    GitLabMergeMrTool, GitLabReplyToDiscussionTool, GitLabResolveDiscussionTool,
+    GitLabRetryJobTool, GitLabRetryPipelineTool,
 };
 
 /// Build a `Vec<Arc<dyn Tool>>` holding one instance of each listed tool type.
@@ -46,6 +48,8 @@ pub fn create_vcs_registry() -> Vec<Arc<dyn Tool>> {
         GitHubCreatePrTool,
         GitHubMergePrTool,
         GitHubReviewPrTool,
+        GitHubReplyReviewThreadTool,
+        GitHubResolveReviewThreadTool,
         GitHubGetActionsTool,
         // --- Git local workspace tools (Milestone 1) ---
         GitStatusTool,
@@ -79,6 +83,8 @@ pub fn create_vcs_registry() -> Vec<Arc<dyn Tool>> {
         GitLabCreateMrTool,
         GitLabMergeMrTool,
         GitLabApproveMrTool,
+        GitLabReplyToDiscussionTool,
+        GitLabResolveDiscussionTool,
         GitLabListPipelinesTool,
         GitLabGetPipelineTool,
         GitLabListJobsTool,

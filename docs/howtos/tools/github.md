@@ -16,6 +16,8 @@ remote. Issue/PR numbers are repository-scoped.
 | `github_create_pr` | Create a new pull request. |
 | `github_merge_pr` | Merge an open PR. |
 | `github_review_pr` | Submit a PR review. |
+| `github_reply_review_thread` | Reply on a review thread. |
+| `github_resolve_review_thread` | Mark a review thread resolved. |
 | `github_get_actions` | List recent Actions workflow runs. |
 
 **Visibility switch:** `github`. Requires `/github login` first. See
@@ -163,6 +165,42 @@ API — use a separate `COMMENT` for explanatory text.
 | `number` | integer | yes | PR number |
 | `event` | enum | yes | `APPROVE`, `REQUEST_CHANGES`, or `COMMENT` |
 | `body` | string | yes for `COMMENT`/`REQUEST_CHANGES` | Review comment text |
+
+---
+
+## github_reply_review_thread
+
+Reply inside an existing pull request review thread, so the reviewer reads the
+answer where they wrote the comment. This is the follow-up to a review
+comment; `github_comment_issue` posts on the PR's conversation instead.
+
+The thread's node id (`PRRT_...`) is not in the PR details: an Auto-fix
+wake-up quotes it as `thread_id` beside each comment it lists.
+
+**Arguments**
+
+| Argument | Type | Required | Description |
+|----------|------|----------|-------------|
+| `thread_id` | string | yes | Review thread node id (`PRRT_...`) |
+| `body` | string | yes | Reply text (markdown supported) |
+
+---
+
+## github_resolve_review_thread
+
+Mark a review thread resolved, once its comment has been addressed and
+answered. An open thread is what keeps a pull request with nothing else wrong
+from being reported ready, so this is part of answering a review rather than a
+tidy-up.
+
+A `changes requested` review is not a thread and only its reviewer can clear
+it; reply with `github_comment_issue` instead of trying to resolve it.
+
+**Arguments**
+
+| Argument | Type | Required | Description |
+|----------|------|----------|-------------|
+| `thread_id` | string | yes | Review thread node id (`PRRT_...`) |
 
 ---
 

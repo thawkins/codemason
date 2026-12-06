@@ -18,6 +18,7 @@ pub use gitlab_issues::{
 };
 pub use gitlab_mrs::{
     GitLabApproveMrTool, GitLabCreateMrTool, GitLabGetMrTool, GitLabListMrsTool, GitLabMergeMrTool,
+    GitLabReplyToDiscussionTool, GitLabResolveDiscussionTool,
 };
 pub use gitlab_pipelines::{
     GitLabCancelJobTool, GitLabCancelPipelineTool, GitLabGetJobLogTool, GitLabGetJobTool,

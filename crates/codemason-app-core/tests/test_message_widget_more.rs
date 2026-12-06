@@ -615,6 +615,26 @@ fn result_summary_gitlab_arms() {
         "approve !9"
     );
     assert_eq!(
+        result_summary("gitlab_reply_to_discussion", json!({"iid": 9}), json!({})),
+        "reply posted on !9"
+    );
+    assert_eq!(
+        result_summary(
+            "gitlab_resolve_discussion",
+            json!({"iid": 9, "resolved": true}),
+            json!({})
+        ),
+        "discussion on !9 resolved"
+    );
+    assert_eq!(
+        result_summary(
+            "gitlab_resolve_discussion",
+            json!({"iid": 9, "resolved": false}),
+            json!({})
+        ),
+        "discussion on !9 reopened"
+    );
+    assert_eq!(
         result_summary(
             "gitlab_list_pipelines",
             json!({"status": "failed"}),
@@ -717,6 +737,14 @@ fn result_summary_github_arms() {
     assert_eq!(
         result_summary("github_review_pr", json!({"number": 24}), json!({})),
         "reviewed #24"
+    );
+    assert_eq!(
+        result_summary("github_reply_review_thread", json!({}), json!({})),
+        "reply posted"
+    );
+    assert_eq!(
+        result_summary("github_resolve_review_thread", json!({}), json!({})),
+        "thread resolved"
     );
 }
 
@@ -907,6 +935,14 @@ fn input_summary_gitlab_arms() {
         "merge !8"
     );
     assert_eq!(
+        tool_input_summary("gitlab_reply_to_discussion", &json!({"iid": 8}), cwd),
+        "reply on !8"
+    );
+    assert_eq!(
+        tool_input_summary("gitlab_resolve_discussion", &json!({"iid": 8}), cwd),
+        "resolve !8"
+    );
+    assert_eq!(
         tool_input_summary("gitlab_get_job", &json!({"job_id": 9}), cwd),
         "job #9"
     );
@@ -943,6 +979,22 @@ fn input_summary_github_arms() {
     assert_eq!(
         tool_input_summary("github_review_pr", &json!({"number": 9}), cwd),
         "review #9"
+    );
+    assert_eq!(
+        tool_input_summary(
+            "github_reply_review_thread",
+            &json!({"thread_id": "PRRT_kwDOA"}),
+            cwd
+        ),
+        "reply on thread PRRT_kwDOA"
+    );
+    assert_eq!(
+        tool_input_summary(
+            "github_resolve_review_thread",
+            &json!({"thread_id": "PRRT_kwDOA"}),
+            cwd
+        ),
+        "resolve thread PRRT_kwDOA"
     );
 }
 

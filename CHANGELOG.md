@@ -4,6 +4,21 @@
 
 ### Added
 
+- Added: `github_reply_review_thread` and `github_resolve_review_thread`, with
+  GitLab's `gitlab_reply_to_discussion` and `gitlab_resolve_discussion`, so a
+  review comment can be answered where the reviewer wrote it and closed once it
+  is addressed. The GitHub pair uses GraphQL (`addPullRequestReviewThreadReply`,
+  `resolveReviewThread`) keyed by the review thread's node id, because REST has
+  no reply-into-thread and no resolved state at all; the GitLab pair posts a note
+  on the discussion and `PUT`s its `resolved` query parameter. All four are
+  `github:write` / `gitlab:write`, check their parameters before they ask for a
+  credential, and treat the response body rather than the HTTP status as the
+  verdict - a mutation that returns no comment or a `resolved` state that is not
+  `true` is reported as a failure, not as success. A GitLab tool is documented to
+  leave a discussion GitLab calls not resolvable replied to and unresolveable,
+  because that one is a plain MR comment. Tool counts: GitHub 11 to 13, GitLab
+  19 to 21 (`README.md`, `docs/howtos/tools/github.md`,
+  `docs/howtos/tools/gitlab.md`).
 - Added: `scripts/cargo_clean.sh`, which reclaims the disk space Rust build
   output takes across every project under a projects root (default
   `~/Projects`). It finds each directory whose root holds a `Cargo.toml` and
@@ -143,6 +158,29 @@
   refused).
 
 ### Changed
+
+- Changed: Auto-fix's definition of done for a review comment is no longer the
+  pushed commit. `autofix::prompt`'s review ask said "Address each comment with
+  a code change where one is needed, then commit and push. Reply to a comment
+  only if asked." while the guard rail above it already said
+  `always resolve review threads` - so the agent fixed the code, pushed, and
+  left the reviewer with an open thread they had to close by hand, and the
+  comment unread on the thread it was written on. The ask now names the
+  follow-through and the tools that do it: reply on each review thread with a
+  line saying what changed (`github_reply_review_thread`, GitLab
+  `gitlab_reply_to_discussion`), then resolve it (`github_resolve_review_thread`,
+  `gitlab_resolve_discussion`), leaving a comment with no thread to resolve - a
+  review body, a PR conversation comment, a GitLab discussion GitLab calls not
+  resolvable - answered on the conversation instead. It is forge-specific
+  rather than generic, so a GitHub wake-up never names GitLab's tools or the
+  reverse. The ids travel with the comment: `github_inline_items` quotes each
+  inline comment with the review thread's node id as `thread_id` (from a new
+  `ReviewThreads::threads` map filled by the GraphQL walk it already does, so
+  no extra request), and `gitlab_snapshot` quotes each note with its
+  discussion's id as `discussion_id`. The id is drawn on the `- author` line
+  above the `  > `-quoted body, so a commenter cannot forge one. `comment_text`
+  takes the id as an optional `ThreadRef`, and a comment with none is quoted
+  exactly as before.
 
 - Changed: an explicit `deny` permission rule now stops the memory tools
   (`memory_store`, `memory_recall`, `memory_forget`). They were approved
