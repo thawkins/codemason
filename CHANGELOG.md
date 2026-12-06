@@ -213,6 +213,14 @@
 
 ### Removed
 
+- Removed: 14 stray and stale files (deep-refactor audit 2026-12-05, car L,
+  IN-04 and IN-05). Nothing in the code, CI or `tools/` read them:
+  `slice_panic.rs`, `spec.json`, `skills-lock.json`, `CleanAllProjects.sh`,
+  `scripts/fedora-dnf-grafana-repair.sh`, `scripts/install-artcraft-mcp.sh`,
+  `scripts/install-artcraft-office.sh`, `scripts/research_baseline.sh`,
+  `scripts/count_modules.py`, and the stale crate inventories and function
+  counts (`CRATE_INVENTORY.md`, `crates-inventory.*`, `function-counts.*`),
+  which held absolute local paths.
 - Removed: small duplicates and dead code (deep-refactor audit 2026-12-05,
   car K), with no change in behaviour. The branch Auto-fix reads is one
   `codemason_tools_vcs::git::current_branch` (was a copy each in the panel and
