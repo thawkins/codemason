@@ -1846,22 +1846,7 @@ fn draw_blocks(
     ui.spacing_mut().item_spacing.y = space::XS;
     let mut drawn = 0;
     for (index, block) in entry.blocks.iter().enumerate() {
-        let hidden_thinking = match block {
-            TranscriptBlock::Thinking(_) => true,
-            TranscriptBlock::Activity(group) => thinking_only(group).is_some(),
-            TranscriptBlock::Markdown(_)
-            | TranscriptBlock::Code { .. }
-            | TranscriptBlock::Plain(_)
-            | TranscriptBlock::Autofix { .. }
-            | TranscriptBlock::Notice(_)
-            | TranscriptBlock::Tool { .. }
-            | TranscriptBlock::Image { .. }
-            | TranscriptBlock::Diff(_)
-            | TranscriptBlock::Question { .. }
-            | TranscriptBlock::QuestionSettled { .. }
-            | TranscriptBlock::Plan { .. }
-            | TranscriptBlock::PlanSettled { .. } => false,
-        };
+        let hidden_thinking = hides_as_thinking(block);
         if thinking == ThinkingDisplay::Hidden && hidden_thinking {
             continue;
         }
@@ -1872,22 +1857,7 @@ fn draw_blocks(
         let id = block_id(&entry.id, index);
         match block {
             TranscriptBlock::Markdown(text) => {
-                ui.push_id(index, |ui| {
-                    // An image alone in its paragraph is drawn here, at
-                    // reading width and clickable; the rest is markdown.
-                    for (piece_index, piece) in split_standalone_images(text).iter().enumerate() {
-                        match piece {
-                            MarkdownPiece::Markdown(text) => ui.push_id(piece_index, |ui| {
-                                markdown_ui(ui, markdown, text, root);
-                            }),
-                            MarkdownPiece::Image { alt, src } => ui.push_id(piece_index, |ui| {
-                                if let Some(path) = reply_image_ui(ui, alt, src, root, palette) {
-                                    actions.push(BlockAction::Enlarge(ImageRef::file(&path)));
-                                }
-                            }),
-                        };
-                    }
-                });
+                markdown_block_ui(ui, index, text, markdown, root, palette, actions);
             }
             TranscriptBlock::Code { lang, text } if is_mermaid(lang.as_deref()) => {
                 let id = ui.scope_id().with(("mermaid", index));
@@ -1940,17 +1910,7 @@ fn draw_blocks(
                     // drawn (FR-018).
                     answerable: entry.answerable,
                 };
-                if let Some(question) = question_widget::pending_ui(ui, palette, session, &block) {
-                    actions.push(match question.choice {
-                        QuestionChoice::Answer(response) => BlockAction::Answer {
-                            request_id: question.request_id,
-                            response,
-                        },
-                        QuestionChoice::Dismiss => BlockAction::Dismiss {
-                            request_id: question.request_id,
-                        },
-                    });
-                }
+                pending_question_ui(ui, palette, session, &block, actions);
             }
             // A question that is no longer pending is drawn as its settled
             // record, never as a widget (FR-030).
@@ -1994,15 +1954,7 @@ fn draw_blocks(
                 ..
             } => tool_ui(ui, id, name, lines, status_label, *state, style),
             TranscriptBlock::Image { name, path } => {
-                let size = vec2(THUMBNAIL_SIZE, THUMBNAIL_SIZE);
-                if image_ui(ui, path, name, size, ImageFit::Fill) {
-                    actions.push(BlockAction::Enlarge(ImageRef::file(path)));
-                } else if picture_state(ui, path) == crate::image_load::PictureState::Unavailable {
-                    // A file that cannot be loaded (gone, or a format the
-                    // window cannot decode) is named instead of drawn. One
-                    // still on its way is drawn next frame, not named.
-                    ui.label(egui::RichText::new(block.plain_text()).color(palette.info));
-                }
+                image_block_ui(ui, block, name, path, palette, actions);
             }
         }
     }
@@ -2011,6 +1963,99 @@ fn draw_blocks(
         let height = ui.text_style_height(&egui::TextStyle::Body);
         let (rect, _) = ui.allocate_exact_size(vec2(CARET_WIDTH, height), Sense::hover());
         ui.painter().rect_filled(rect, 1.0, palette.accent);
+    }
+}
+
+/// Whether `block` is thinking, which `ThinkingDisplay::Hidden` leaves out:
+/// a thinking block, or an activity group that holds only thinking.
+fn hides_as_thinking(block: &TranscriptBlock) -> bool {
+    match block {
+        TranscriptBlock::Thinking(_) => true,
+        TranscriptBlock::Activity(group) => thinking_only(group).is_some(),
+        TranscriptBlock::Markdown(_)
+        | TranscriptBlock::Code { .. }
+        | TranscriptBlock::Plain(_)
+        | TranscriptBlock::Autofix { .. }
+        | TranscriptBlock::Notice(_)
+        | TranscriptBlock::Tool { .. }
+        | TranscriptBlock::Image { .. }
+        | TranscriptBlock::Diff(_)
+        | TranscriptBlock::Question { .. }
+        | TranscriptBlock::QuestionSettled { .. }
+        | TranscriptBlock::Plan { .. }
+        | TranscriptBlock::PlanSettled { .. } => false,
+    }
+}
+
+/// Draw a markdown block. An image alone in its paragraph is drawn at
+/// reading width and clickable; the rest is markdown.
+fn markdown_block_ui(
+    ui: &mut egui::Ui,
+    index: usize,
+    text: &str,
+    markdown: &mut CommonMarkCache,
+    root: &Path,
+    palette: &Palette,
+    actions: &mut Vec<BlockAction>,
+) {
+    ui.push_id(index, |ui| {
+        // An image alone in its paragraph is drawn here, at
+        // reading width and clickable; the rest is markdown.
+        for (piece_index, piece) in split_standalone_images(text).iter().enumerate() {
+            match piece {
+                MarkdownPiece::Markdown(text) => ui.push_id(piece_index, |ui| {
+                    markdown_ui(ui, markdown, text, root);
+                }),
+                MarkdownPiece::Image { alt, src } => ui.push_id(piece_index, |ui| {
+                    if let Some(path) = reply_image_ui(ui, alt, src, root, palette) {
+                        actions.push(BlockAction::Enlarge(ImageRef::file(&path)));
+                    }
+                }),
+            };
+        }
+    });
+}
+
+/// Draw a pending question's widget and record the answer or dismissal it
+/// returns.
+fn pending_question_ui(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    session: &str,
+    block: &QuestionBlock<'_>,
+    actions: &mut Vec<BlockAction>,
+) {
+    if let Some(question) = question_widget::pending_ui(ui, palette, session, block) {
+        actions.push(match question.choice {
+            QuestionChoice::Answer(response) => BlockAction::Answer {
+                request_id: question.request_id,
+                response,
+            },
+            QuestionChoice::Dismiss => BlockAction::Dismiss {
+                request_id: question.request_id,
+            },
+        });
+    }
+}
+
+/// Draw an attached image as a clickable thumbnail, or name it when it
+/// cannot be loaded.
+fn image_block_ui(
+    ui: &mut egui::Ui,
+    block: &TranscriptBlock,
+    name: &str,
+    path: &Path,
+    palette: &Palette,
+    actions: &mut Vec<BlockAction>,
+) {
+    let size = vec2(THUMBNAIL_SIZE, THUMBNAIL_SIZE);
+    if image_ui(ui, path, name, size, ImageFit::Fill) {
+        actions.push(BlockAction::Enlarge(ImageRef::file(path)));
+    } else if picture_state(ui, path) == crate::image_load::PictureState::Unavailable {
+        // A file that cannot be loaded (gone, or a format the
+        // window cannot decode) is named instead of drawn. One
+        // still on its way is drawn next frame, not named.
+        ui.label(egui::RichText::new(block.plain_text()).color(palette.info));
     }
 }
 
