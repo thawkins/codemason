@@ -46,6 +46,8 @@ mod test_activity_rollback;
 mod test_activity_termination;
 #[path = "test_activity_tool_call.rs"]
 mod test_activity_tool_call;
+#[path = "test_autofix_binding_scoped_migration.rs"]
+mod test_autofix_binding_scoped_migration;
 #[path = "test_autofix_dedup.rs"]
 mod test_autofix_dedup;
 #[path = "test_autofix_pause_guard.rs"]

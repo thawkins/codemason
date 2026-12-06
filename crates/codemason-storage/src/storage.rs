@@ -63,7 +63,16 @@ use codemason_types::message::{Message, MessagePart, Role};
 ///
 /// Version 17 adds `autofix_events.reason`, the summary each wake-up was
 /// recorded with.
-pub const SCHEMA_VERSION: u32 = 17;
+///
+/// Version 18 exists only because version 17 was already recorded when
+/// `autofix_events.binding_scoped` was added without a bump: a database written
+/// by the 17 release already claims 17, so it took the fast path and never ran
+/// that `ALTER TABLE`, and every wake-up the watcher tried to record failed on
+/// the missing column. Auto-fix then polled, found the CI failure or the review
+/// comment, failed to record it and went silent, because that failure was only a
+/// log line. `tests/test_autofix_binding_scoped_migration.rs` holds a version-17
+/// database to the repair.
+pub const SCHEMA_VERSION: u32 = 18;
 
 // PERF-071: static SQL bodies hoisted to `const &str` so the session read
 // paths build no `String` and the prepared-statement cache sees a stable
