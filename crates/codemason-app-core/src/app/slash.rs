@@ -8894,250 +8894,250 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
             ";
                 self.append_assistant_text(help);
             }
-            "show" => {
-                let (builtin_allow, builtin_deny) = codemason_agent::dir_lists::get_builtin_lists();
-                let user_allow = codemason_agent::dir_lists::get_allowlist();
-                let user_deny = codemason_agent::dir_lists::get_denylist();
-                let allowed_roots = codemason_agent::dir_lists::get_allowed_roots();
-
-                let mut out = String::from("From: /dirs show\n\n");
-                out.push_str("## Directory/File Permission Lists\n\n");
-
-                // Built-in allowlist
-                out.push_str("### Built-in Allowlist (auto-approve)\n");
-                if builtin_allow.is_empty() {
-                    out.push_str("*(empty)*\n\n");
-                } else {
-                    out.push_str(
-                        "*File operations matching these patterns are automatically allowed*\n\n",
-                    );
-                    for pattern in &builtin_allow {
-                        out.push_str(&format!("  - `{pattern}`\n"));
-                    }
-                    out.push('\n');
-                }
-
-                // User allowlist
-                out.push_str("### User Allowlist (auto-approve)\n");
-                if user_allow.is_empty() {
-                    out.push_str("*(empty)*\n\n");
-                } else {
-                    out.push_str(
-                        "*File operations matching these patterns are automatically allowed*\n\n",
-                    );
-                    for pattern in &user_allow {
-                        out.push_str(&format!("  - `{pattern}`\n"));
-                    }
-                    out.push('\n');
-                }
-
-                // Built-in denylist
-                out.push_str("### Built-in Denylist (auto-deny)\n");
-                if builtin_deny.is_empty() {
-                    out.push_str("*(empty)*\n\n");
-                } else {
-                    out.push_str(
-                        "*File operations matching these patterns are automatically denied*\n\n",
-                    );
-                    for pattern in &builtin_deny {
-                        out.push_str(&format!("  - `{pattern}`\n"));
-                    }
-                    out.push('\n');
-                }
-
-                // User denylist
-                out.push_str("### User Denylist (auto-deny)\n");
-                if user_deny.is_empty() {
-                    out.push_str("*(empty)*\n\n");
-                } else {
-                    out.push_str(
-                        "*File operations matching these patterns are automatically denied*\n\n",
-                    );
-                    for pattern in &user_deny {
-                        out.push_str(&format!("  - `{pattern}`\n"));
-                    }
-                    out.push('\n');
-                }
-
-                // Allowed roots
-                out.push_str("### Allowed Roots (path escape checking)\n");
-                if allowed_roots.is_empty() {
-                    out.push_str("*(empty)* - only the session's working directory is allowed\n\n");
-                } else {
-                    out.push_str("*Additional directory paths treated as valid roots for path escape checking*\n\n");
-                    for path in &allowed_roots {
-                        out.push_str(&format!("  - `{path}`\n"));
-                    }
-                    out.push('\n');
-                }
-
-                self.append_assistant_text(&out);
-            }
-            "add" | "remove" => {
-                // Parse: [allow|deny] <pattern> [--global]
-                let (list_type, pattern_with_flag) = rest
-                    .split_once(char::is_whitespace)
-                    .map_or((rest, ""), |(l, p)| (l.trim(), p.trim()));
-
-                let is_global = pattern_with_flag.ends_with("--global");
-                let pattern = if is_global {
-                    pattern_with_flag.trim_end_matches("--global").trim()
-                } else {
-                    pattern_with_flag
-                };
-
-                if pattern.is_empty() {
-                    self.append_assistant_text(&format!(
-                        "From: /dirs {sub}\n\nUsage: `/dirs {sub} allow|deny <pattern> [--global]`"
-                    ));
-                    return std::ops::ControlFlow::Break(());
-                }
-
-                let scope = if is_global {
-                    codemason_agent::dir_lists::Scope::Global
-                } else {
-                    codemason_agent::dir_lists::Scope::Project
-                };
-                let scope_label = if is_global { "global" } else { "project" };
-                let config_file = if is_global {
-                    "~/.config/codemason/codemason.json"
-                } else {
-                    ".codemason/codemason.json"
-                };
-
-                match (sub, list_type) {
-                    ("add", "allow") => {
-                        match codemason_agent::dir_lists::add_allowlist(pattern, scope) {
-                            Ok(()) => {
-                                self.append_assistant_text(&format!(
-                                                          "From: /dirs add allow\n\n\
-                                                          [ok] Added `{pattern}` to the **allowlist** \
-                                                          ({scope_label}: `{config_file}`).\n\n\
-                                                          File operations matching `{pattern}` will be automatically allowed."
-                                                      ));
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /dirs add allow\n\n[err] Error: {e}"
-                                ));
-                            }
-                        }
-                    }
-                    ("add", "deny") => {
-                        match codemason_agent::dir_lists::add_denylist(pattern, scope) {
-                            Ok(()) => {
-                                self.append_assistant_text(&format!(
-                                                          "From: /dirs add deny\n\n\
-                                                          [ok] Added `{pattern}` to the **denylist** \
-                                                          ({scope_label}: `{config_file}`).\n\n\
-                                                          File operations matching `{pattern}` will be automatically denied."
-                                                      ));
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /dirs add deny\n\n[err] Error: {e}"
-                                ));
-                            }
-                        }
-                    }
-                    ("remove", "allow") => {
-                        match codemason_agent::dir_lists::remove_allowlist(pattern, scope) {
-                            Ok(true) => {
-                                self.append_assistant_text(&format!(
-                                                          "From: /dirs remove allow\n\n\
-                                                          [ok] Removed `{pattern}` from the **allowlist** \
-                                                          ({scope_label}: `{config_file}`)."
-                                                      ));
-                            }
-                            Ok(false) => {
-                                self.append_assistant_text(&format!(
-                                                          "From: /dirs remove allow\n\n\
-                                                          [warn] `{pattern}` was not in the {scope_label} allowlist."
-                                                      ));
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /dirs remove allow\n\n[err] Error: {e}"
-                                ));
-                            }
-                        }
-                    }
-                    ("remove", "deny") => {
-                        match codemason_agent::dir_lists::remove_denylist(pattern, scope) {
-                            Ok(true) => {
-                                self.append_assistant_text(&format!(
-                                                          "From: /dirs remove deny\n\n\
-                                                          [ok] Removed `{pattern}` from the **denylist** \
-                                                          ({scope_label}: `{config_file}`)."
-                                                      ));
-                            }
-                            Ok(false) => {
-                                self.append_assistant_text(&format!(
-                                                          "From: /dirs remove deny\n\n\
-                                                          [warn] `{pattern}` was not in the {scope_label} denylist."
-                                                      ));
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /dirs remove deny\n\n[err] Error: {e}"
-                                ));
-                            }
-                        }
-                    }
-                    ("add", "roots") => {
-                        match codemason_agent::dir_lists::add_allowed_roots(pattern, scope) {
-                            Ok(()) => {
-                                self.append_assistant_text(&format!(
-                                                      "From: /dirs add roots\n\n\
-                                                      [ok] Added `{pattern}` to **allowed_roots** \
-                                                      ({scope_label}: `{config_file}`).\n\n\
-                                                      Path escape checking will treat `{pattern}` as a valid root directory."
-                                                  ));
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /dirs add roots\n\n[err] Error: {e}"
-                                ));
-                            }
-                        }
-                    }
-                    ("remove", "roots") => {
-                        match codemason_agent::dir_lists::remove_allowed_roots(pattern, scope) {
-                            Ok(true) => {
-                                self.append_assistant_text(&format!(
-                                                      "From: /dirs remove roots\n\n\
-                                                      [ok] Removed `{pattern}` from **allowed_roots** \
-                                                      ({scope_label}: `{config_file}`).\n\n\
-                                                      Path escape checking will no longer treat `{pattern}` as a valid root."
-                                                  ));
-                            }
-                            Ok(false) => {
-                                self.append_assistant_text(&format!(
-                                                      "From: /dirs remove roots\n\n\
-                                                      [warn] `{pattern}` was not in the {scope_label} allowed_roots."
-                                                  ));
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /dirs remove roots\n\n[err] Error: {e}"
-                                ));
-                            }
-                        }
-                    }
-                    _ => {
-                        self.append_assistant_text(&format!(
-                                                  "From: /dirs {sub}\n\n\
-                                                  Unknown list type `{list_type}`. Use `allow`, `deny`, or `roots`.\n\n\
-                                                  Usage: `/dirs {sub} allow|deny|roots <pattern> [--global]`"
-                                              ));
-                    }
-                }
-            }
+            "show" => self.dirs_show(),
+            "add" | "remove" => return self.dirs_edit(sub, rest),
             _ => {
                 self.append_assistant_text(&format!(
                     "From: /dirs\n\nUnknown subcommand `{sub}`. \
                                           Run `/dirs help` for usage."
                 ));
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
+    /// Shows the built-in and user allow and deny lists and the allowed roots
+    /// (`/dirs show`).
+    fn dirs_show(&mut self) {
+        let (builtin_allow, builtin_deny) = codemason_agent::dir_lists::get_builtin_lists();
+        let user_allow = codemason_agent::dir_lists::get_allowlist();
+        let user_deny = codemason_agent::dir_lists::get_denylist();
+        let allowed_roots = codemason_agent::dir_lists::get_allowed_roots();
+
+        let mut out = String::from("From: /dirs show\n\n");
+        out.push_str("## Directory/File Permission Lists\n\n");
+
+        // Built-in allowlist
+        out.push_str("### Built-in Allowlist (auto-approve)\n");
+        if builtin_allow.is_empty() {
+            out.push_str("*(empty)*\n\n");
+        } else {
+            out.push_str("*File operations matching these patterns are automatically allowed*\n\n");
+            for pattern in &builtin_allow {
+                out.push_str(&format!("  - `{pattern}`\n"));
+            }
+            out.push('\n');
+        }
+
+        // User allowlist
+        out.push_str("### User Allowlist (auto-approve)\n");
+        if user_allow.is_empty() {
+            out.push_str("*(empty)*\n\n");
+        } else {
+            out.push_str("*File operations matching these patterns are automatically allowed*\n\n");
+            for pattern in &user_allow {
+                out.push_str(&format!("  - `{pattern}`\n"));
+            }
+            out.push('\n');
+        }
+
+        // Built-in denylist
+        out.push_str("### Built-in Denylist (auto-deny)\n");
+        if builtin_deny.is_empty() {
+            out.push_str("*(empty)*\n\n");
+        } else {
+            out.push_str("*File operations matching these patterns are automatically denied*\n\n");
+            for pattern in &builtin_deny {
+                out.push_str(&format!("  - `{pattern}`\n"));
+            }
+            out.push('\n');
+        }
+
+        // User denylist
+        out.push_str("### User Denylist (auto-deny)\n");
+        if user_deny.is_empty() {
+            out.push_str("*(empty)*\n\n");
+        } else {
+            out.push_str("*File operations matching these patterns are automatically denied*\n\n");
+            for pattern in &user_deny {
+                out.push_str(&format!("  - `{pattern}`\n"));
+            }
+            out.push('\n');
+        }
+
+        // Allowed roots
+        out.push_str("### Allowed Roots (path escape checking)\n");
+        if allowed_roots.is_empty() {
+            out.push_str("*(empty)* - only the session's working directory is allowed\n\n");
+        } else {
+            out.push_str(
+                "*Additional directory paths treated as valid roots for path escape checking*\n\n",
+            );
+            for path in &allowed_roots {
+                out.push_str(&format!("  - `{path}`\n"));
+            }
+            out.push('\n');
+        }
+
+        self.append_assistant_text(&out);
+    }
+
+    /// Adds a pattern to, or removes one from, the allow, deny or roots list
+    /// (`/dirs add|remove <list> <pattern> [--global]`). `sub` is `add` or
+    /// `remove` and `rest` the text after it.
+    fn dirs_edit(&mut self, sub: &str, rest: &str) -> std::ops::ControlFlow<()> {
+        // Parse: [allow|deny] <pattern> [--global]
+        let (list_type, pattern_with_flag) = rest
+            .split_once(char::is_whitespace)
+            .map_or((rest, ""), |(l, p)| (l.trim(), p.trim()));
+
+        let is_global = pattern_with_flag.ends_with("--global");
+        let pattern = if is_global {
+            pattern_with_flag.trim_end_matches("--global").trim()
+        } else {
+            pattern_with_flag
+        };
+
+        if pattern.is_empty() {
+            self.append_assistant_text(&format!(
+                "From: /dirs {sub}\n\nUsage: `/dirs {sub} allow|deny <pattern> [--global]`"
+            ));
+            return std::ops::ControlFlow::Break(());
+        }
+
+        let scope = if is_global {
+            codemason_agent::dir_lists::Scope::Global
+        } else {
+            codemason_agent::dir_lists::Scope::Project
+        };
+        let scope_label = if is_global { "global" } else { "project" };
+        let config_file = if is_global {
+            "~/.config/codemason/codemason.json"
+        } else {
+            ".codemason/codemason.json"
+        };
+
+        match (sub, list_type) {
+            ("add", "allow") => match codemason_agent::dir_lists::add_allowlist(pattern, scope) {
+                Ok(()) => {
+                    self.append_assistant_text(&format!(
+                                                  "From: /dirs add allow\n\n\
+                                                  [ok] Added `{pattern}` to the **allowlist** \
+                                                  ({scope_label}: `{config_file}`).\n\n\
+                                                  File operations matching `{pattern}` will be automatically allowed."
+                                              ));
+                }
+                Err(e) => {
+                    self.append_assistant_text(&format!(
+                        "From: /dirs add allow\n\n[err] Error: {e}"
+                    ));
+                }
+            },
+            ("add", "deny") => match codemason_agent::dir_lists::add_denylist(pattern, scope) {
+                Ok(()) => {
+                    self.append_assistant_text(&format!(
+                                                  "From: /dirs add deny\n\n\
+                                                  [ok] Added `{pattern}` to the **denylist** \
+                                                  ({scope_label}: `{config_file}`).\n\n\
+                                                  File operations matching `{pattern}` will be automatically denied."
+                                              ));
+                }
+                Err(e) => {
+                    self.append_assistant_text(&format!(
+                        "From: /dirs add deny\n\n[err] Error: {e}"
+                    ));
+                }
+            },
+            ("remove", "allow") => {
+                match codemason_agent::dir_lists::remove_allowlist(pattern, scope) {
+                    Ok(true) => {
+                        self.append_assistant_text(&format!(
+                            "From: /dirs remove allow\n\n\
+                                                  [ok] Removed `{pattern}` from the **allowlist** \
+                                                  ({scope_label}: `{config_file}`)."
+                        ));
+                    }
+                    Ok(false) => {
+                        self.append_assistant_text(&format!(
+                                                  "From: /dirs remove allow\n\n\
+                                                  [warn] `{pattern}` was not in the {scope_label} allowlist."
+                                              ));
+                    }
+                    Err(e) => {
+                        self.append_assistant_text(&format!(
+                            "From: /dirs remove allow\n\n[err] Error: {e}"
+                        ));
+                    }
+                }
+            }
+            ("remove", "deny") => {
+                match codemason_agent::dir_lists::remove_denylist(pattern, scope) {
+                    Ok(true) => {
+                        self.append_assistant_text(&format!(
+                            "From: /dirs remove deny\n\n\
+                                                  [ok] Removed `{pattern}` from the **denylist** \
+                                                  ({scope_label}: `{config_file}`)."
+                        ));
+                    }
+                    Ok(false) => {
+                        self.append_assistant_text(&format!(
+                                                  "From: /dirs remove deny\n\n\
+                                                  [warn] `{pattern}` was not in the {scope_label} denylist."
+                                              ));
+                    }
+                    Err(e) => {
+                        self.append_assistant_text(&format!(
+                            "From: /dirs remove deny\n\n[err] Error: {e}"
+                        ));
+                    }
+                }
+            }
+            ("add", "roots") => {
+                match codemason_agent::dir_lists::add_allowed_roots(pattern, scope) {
+                    Ok(()) => {
+                        self.append_assistant_text(&format!(
+                                              "From: /dirs add roots\n\n\
+                                              [ok] Added `{pattern}` to **allowed_roots** \
+                                              ({scope_label}: `{config_file}`).\n\n\
+                                              Path escape checking will treat `{pattern}` as a valid root directory."
+                                          ));
+                    }
+                    Err(e) => {
+                        self.append_assistant_text(&format!(
+                            "From: /dirs add roots\n\n[err] Error: {e}"
+                        ));
+                    }
+                }
+            }
+            ("remove", "roots") => {
+                match codemason_agent::dir_lists::remove_allowed_roots(pattern, scope) {
+                    Ok(true) => {
+                        self.append_assistant_text(&format!(
+                                              "From: /dirs remove roots\n\n\
+                                              [ok] Removed `{pattern}` from **allowed_roots** \
+                                              ({scope_label}: `{config_file}`).\n\n\
+                                              Path escape checking will no longer treat `{pattern}` as a valid root."
+                                          ));
+                    }
+                    Ok(false) => {
+                        self.append_assistant_text(&format!(
+                                              "From: /dirs remove roots\n\n\
+                                              [warn] `{pattern}` was not in the {scope_label} allowed_roots."
+                                          ));
+                    }
+                    Err(e) => {
+                        self.append_assistant_text(&format!(
+                            "From: /dirs remove roots\n\n[err] Error: {e}"
+                        ));
+                    }
+                }
+            }
+            _ => {
+                self.append_assistant_text(&format!(
+                                          "From: /dirs {sub}\n\n\
+                                          Unknown list type `{list_type}`. Use `allow`, `deny`, or `roots`.\n\n\
+                                          Usage: `/dirs {sub} allow|deny|roots <pattern> [--global]`"
+                                      ));
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -13790,97 +13790,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                                                                   );
                 self.status = "router: help".to_string();
             }
-            "reload" => {
-                // Find the config file path
-                let cwd = self.cwd_path.clone();
-                let project_config = cwd.join(".codemason").join("codemason.json");
-                let config_dir = codemason_config::Config::global_config_dir()
-                    .unwrap_or_else(|| cwd.join("codemason"));
-                let global_config = config_dir.join("codemason.json");
-
-                let config_path = if project_config.exists() {
-                    Some(project_config)
-                } else if global_config.exists() {
-                    Some(global_config)
-                } else {
-                    None
-                };
-
-                match config_path {
-                    Some(ref path) => {
-                        match std::fs::read_to_string(path) {
-                            Ok(raw) => {
-                                match serde_json::from_str::<serde_json::Value>(&raw) {
-                                    Ok(json) => {
-                                        let router_json =
-                                            json.get("provider").and_then(|p| p.get("router"));
-
-                                        match router_json {
-                                            Some(rj) => {
-                                                match serde_json::from_value::<codemason_agent::provider::router_config::RouterConfig>(rj.clone()) {
-                                                                                                                                                                      Ok(router_config) => {
-                                                                                                                                                                          self.router_enabled = router_config.enabled;
-                                                                                                                                                                          self.session.router_current_tier = None; // reset on reload
-                                                                                                                                                                          self.append_assistant_text(&format!(
-                                                                                                                                                                              "From: /router\n[ok] Router config reloaded from {}\n  enabled: {}\n  tiers: {}\n  boundaries: {:.2}/{:.2}/{:.2}",
-                                                                                                                                                                              path.display(),
-                                                                                                                                                                              router_config.enabled,
-                                                                                                                                                                              router_config.tiers.len(),
-                                                                                                                                                                              router_config.boundaries.simple_medium,
-                                                                                                                                                                              router_config.boundaries.medium_complex,
-                                                                                                                                                                              router_config.boundaries.complex_reasoning,
-                                                                                                                                                                          ));
-                                                                                                                                                                          self.push_log_no_agent(
-                                                                                                                                                                              LogLevel::Info,
-                                                                                                                                                                              format!("router reload: config reloaded from {}", path.display()),
-                                                                                                                                                                          );
-                                                                                                                                                                          self.status = "router: reloaded".to_string();
-                                                                                                                                                                      }
-                                                                                                                                                                      Err(e) => {
-                                                                                                                                                                          self.append_assistant_text(&format!(
-                                                                                                                                                                              "From: /router\n[warn] Failed to parse provider.router: {}",
-                                                                                                                                                                              e
-                                                                                                                                                                          ));
-                                                                                                                                                                          self.status = "router: reload parse error".to_string();
-                                                                                                                                                                      }
-                                                                                                                                                                  }
-                                            }
-                                            None => {
-                                                self.append_assistant_text(
-                                                                                                                                                                      "From: /router\n[warn] No `provider.router` section found in codemason.json. \
-                                                                                                                                                                       Add a `router` object under `provider` to configure the router.",
-                                                                                                                                                                  );
-                                                self.status = "router: no config".to_string();
-                                            }
-                                        }
-                                    }
-                                    Err(e) => {
-                                        self.append_assistant_text(&format!(
-                                                                                                                                                              "From: /router\n[warn] Failed to parse codemason.json: {}",
-                                                                                                                                                              e
-                                                                                                                                                          ));
-                                        self.status = "router: reload parse error".to_string();
-                                    }
-                                }
-                            }
-                            Err(e) => {
-                                self.append_assistant_text(&format!(
-                                    "From: /router\n[warn] Failed to read {}: {}",
-                                    path.display(),
-                                    e
-                                ));
-                                self.status = "router: reload read error".to_string();
-                            }
-                        }
-                    }
-                    None => {
-                        self.append_assistant_text(
-                                                                                                                                              "From: /router\n[warn] No codemason.json found. Create `.codemason/codemason.json` with a `provider.router` section.",
-                                                                                                                                          );
-                        self.status = "router: reload failed".to_string();
-                    }
-                }
-            }
+            "reload" => self.router_reload(),
             "on" => {
                 self.router_enabled = true;
                 self.append_assistant_text(
@@ -13895,174 +13805,11 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 );
                 self.status = "router: off".to_string();
             }
-            "status" => {
-                let enabled_str = if self.router_enabled {
-                    "enabled"
-                } else {
-                    "disabled"
-                };
-                let tier_str = self
-                    .session
-                    .router_current_tier
-                    .as_deref()
-                    .unwrap_or("none");
-                self.append_assistant_text(&format!(
-                                                                      "From: /router\n\
-                                                                       Router status: **{}**\n\
-                                                                       Current tier: {}\n\
-                                                                       \n\
-                                                                       Use `/router tiers` to see model mappings, or `/router test <prompt>` to classify a prompt.",
-                                                                      enabled_str, tier_str,
-                                                                  ));
-                self.status = "router: status".to_string();
-            }
-            "test" => {
-                let prompt = rest.strip_prefix("test").unwrap_or("").trim();
-                if prompt.is_empty() {
-                    self.append_assistant_text(
-                                                                          "From: /router\nUsage: `/router test <prompt>` - classify a prompt and show scores.",
-                                                                      );
-                } else {
-                    use codemason_agent::provider::router_classifier::{
-                        AttachmentInfo, PromptClassifier,
-                    };
-                    use codemason_agent::provider::router_config::{BoundaryConfig, WeightConfig};
-                    let weights = WeightConfig::default();
-                    let boundaries = BoundaryConfig::default();
-                    let result = PromptClassifier::classify(
-                        prompt,
-                        None,
-                        &weights,
-                        &boundaries,
-                        &AttachmentInfo::default(),
-                    );
-                    // One row per dimension, then the scalar rows the
-                    // classifier produces, as a Markdown table.
-                    let mut rows: Vec<Vec<String>> = (0..15)
-                        .map(|i| {
-                            vec![
-                                crate::app::mdtable::cell(
-                                    codemason_agent::provider::router_classifier::dimension_name(i),
-                                ),
-                                format!("{:.3}", result.dimension_scores[i]),
-                            ]
-                        })
-                        .collect();
-                    rows.push(vec![
-                        "composite".to_string(),
-                        format!("{:.3}", result.composite_score),
-                    ]);
-                    rows.push(vec!["tier".to_string(), result.tier.to_string()]);
-                    if result.requires_vision {
-                        rows.push(vec!["requires_vision".to_string(), "true".to_string()]);
-                    }
-                    let table = format!(
-                        "From: /router\n{}",
-                        crate::app::mdtable::table(&["Dimension", "Score"], rows)
-                    );
-                    self.append_assistant_text(&table);
-                    self.session.router_current_tier = Some(result.tier.to_string());
-                    self.status = format!("router: test -> {}", result.tier);
-                }
-            }
-            "weights" => {
-                use codemason_agent::provider::router_config::WeightConfig;
-                let sub2 = rest.strip_prefix("weights").unwrap_or("").trim();
-                if sub2.is_empty() {
-                    let w = WeightConfig::default();
-                    let rows: Vec<Vec<String>> = (0..15)
-                        .map(|i| {
-                            vec![
-                                crate::app::mdtable::cell(
-                                    codemason_agent::provider::router_classifier::dimension_name(i),
-                                ),
-                                format!("{:.2}", w.weight_by_index(i)),
-                            ]
-                        })
-                        .collect();
-                    let table = format!(
-                        "From: /router\n{}",
-                        crate::app::mdtable::table(&["Dimension", "Weight"], rows)
-                    );
-                    self.append_assistant_text(&table);
-                    self.status = "router: weights".to_string();
-                } else {
-                    self.append_assistant_text(
-                                                                          "From: /router\n[warn] Per-dimension weight override is not yet supported. \
-                                                                           Configure `provider.router.weights` in `codemason.json`.",
-                                                                      );
-                    self.status = "router: weights not supported".to_string();
-                }
-            }
-            "boundaries" => {
-                use codemason_agent::provider::router_config::BoundaryConfig;
-                let sub2 = rest.strip_prefix("boundaries").unwrap_or("").trim();
-                if sub2.is_empty() {
-                    let b = BoundaryConfig::default();
-                    let rows = vec![
-                        vec![
-                            "SIMPLE".to_string(),
-                            "MEDIUM".to_string(),
-                            format!("{:.2}", b.simple_medium),
-                        ],
-                        vec![
-                            "MEDIUM".to_string(),
-                            "COMPLEX".to_string(),
-                            format!("{:.2}", b.medium_complex),
-                        ],
-                        vec![
-                            "COMPLEX".to_string(),
-                            "REASONING".to_string(),
-                            format!("{:.2}", b.complex_reasoning),
-                        ],
-                    ];
-                    self.append_assistant_text(&format!(
-                        "From: /router\n{}",
-                        crate::app::mdtable::table(&["From", "To", "Threshold"], rows)
-                    ));
-                    self.status = "router: boundaries".to_string();
-                } else {
-                    self.append_assistant_text(
-                                                                          "From: /router\n[warn] Boundary override is not yet supported. \
-                                                                           Configure `provider.router.boundaries` in `codemason.json`.",
-                                                                      );
-                    self.status = "router: boundaries not supported".to_string();
-                }
-            }
-            "tiers" => {
-                use codemason_agent::provider::router_config::{RouterConfig, Tier};
-                let config = RouterConfig::default();
-                // One row per (tier, model) entry; a tier's fallbacks are rows
-                // of their own under the same tier name.
-                let mut rows: Vec<Vec<String>> = Vec::new();
-                for tier in Tier::all() {
-                    let tc = config.tier_config(*tier);
-                    for (i, entry) in tc.models.iter().enumerate() {
-                        let name = if i == 0 {
-                            tier.to_string()
-                        } else {
-                            format!("{tier} (fallback)")
-                        };
-                        let timeout = tc
-                            .timeout_ms
-                            .map(|ms| format!("{}ms", ms))
-                            .unwrap_or_else(|| "default".to_string());
-                        rows.push(vec![
-                            crate::app::mdtable::cell(&name),
-                            crate::app::mdtable::cell(&format!(
-                                "{}/{}",
-                                entry.provider_id, entry.model
-                            )),
-                            timeout,
-                        ]);
-                    }
-                }
-                self.append_assistant_text(&format!(
-                    "From: /router\n{}",
-                    crate::app::mdtable::table(&["Tier", "Provider/Model", "Timeout"], rows)
-                ));
-                self.status = "router: tiers".to_string();
-            }
+            "status" => self.router_status(),
+            "test" => self.router_test(rest),
+            "weights" => self.router_weights(rest),
+            "boundaries" => self.router_boundaries(rest),
+            "tiers" => self.router_tiers(),
             _ => {
                 self.append_assistant_text(
                                                                                                   "From: /router\n[warn] Unknown subcommand. Use `/router help` for available commands.",
@@ -14070,6 +13817,279 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.status = "router: unknown".to_string();
             }
         }
+    }
+
+    /// Reloads the router section of `codemason.json` (`/router reload`).
+    fn router_reload(&mut self) {
+        // Find the config file path
+        let cwd = self.cwd_path.clone();
+        let project_config = cwd.join(".codemason").join("codemason.json");
+        let config_dir =
+            codemason_config::Config::global_config_dir().unwrap_or_else(|| cwd.join("codemason"));
+        let global_config = config_dir.join("codemason.json");
+
+        let config_path = if project_config.exists() {
+            Some(project_config)
+        } else if global_config.exists() {
+            Some(global_config)
+        } else {
+            None
+        };
+
+        match config_path {
+            Some(ref path) => {
+                match std::fs::read_to_string(path) {
+                    Ok(raw) => {
+                        match serde_json::from_str::<serde_json::Value>(&raw) {
+                            Ok(json) => {
+                                let router_json =
+                                    json.get("provider").and_then(|p| p.get("router"));
+
+                                match router_json {
+                                    Some(rj) => {
+                                        match serde_json::from_value::<
+                                            codemason_agent::provider::router_config::RouterConfig,
+                                        >(rj.clone())
+                                        {
+                                            Ok(router_config) => {
+                                                self.router_enabled = router_config.enabled;
+                                                self.session.router_current_tier = None; // reset on reload
+                                                self.append_assistant_text(&format!(
+                                                                                                                                                                      "From: /router\n[ok] Router config reloaded from {}\n  enabled: {}\n  tiers: {}\n  boundaries: {:.2}/{:.2}/{:.2}",
+                                                                                                                                                                      path.display(),
+                                                                                                                                                                      router_config.enabled,
+                                                                                                                                                                      router_config.tiers.len(),
+                                                                                                                                                                      router_config.boundaries.simple_medium,
+                                                                                                                                                                      router_config.boundaries.medium_complex,
+                                                                                                                                                                      router_config.boundaries.complex_reasoning,
+                                                                                                                                                                  ));
+                                                self.push_log_no_agent(
+                                                    LogLevel::Info,
+                                                    format!(
+                                                        "router reload: config reloaded from {}",
+                                                        path.display()
+                                                    ),
+                                                );
+                                                self.status = "router: reloaded".to_string();
+                                            }
+                                            Err(e) => {
+                                                self.append_assistant_text(&format!(
+                                                                                                                                                                      "From: /router\n[warn] Failed to parse provider.router: {}",
+                                                                                                                                                                      e
+                                                                                                                                                                  ));
+                                                self.status =
+                                                    "router: reload parse error".to_string();
+                                            }
+                                        }
+                                    }
+                                    None => {
+                                        self.append_assistant_text(
+                                                                                                                                                              "From: /router\n[warn] No `provider.router` section found in codemason.json. \
+                                                                                                                                                               Add a `router` object under `provider` to configure the router.",
+                                                                                                                                                          );
+                                        self.status = "router: no config".to_string();
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                self.append_assistant_text(&format!(
+                                    "From: /router\n[warn] Failed to parse codemason.json: {}",
+                                    e
+                                ));
+                                self.status = "router: reload parse error".to_string();
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        self.append_assistant_text(&format!(
+                            "From: /router\n[warn] Failed to read {}: {}",
+                            path.display(),
+                            e
+                        ));
+                        self.status = "router: reload read error".to_string();
+                    }
+                }
+            }
+            None => {
+                self.append_assistant_text(
+                                                                                                                                      "From: /router\n[warn] No codemason.json found. Create `.codemason/codemason.json` with a `provider.router` section.",
+                                                                                                                                  );
+                self.status = "router: reload failed".to_string();
+            }
+        }
+    }
+
+    /// Shows whether the router is on and its current tier (`/router status`).
+    fn router_status(&mut self) {
+        let enabled_str = if self.router_enabled {
+            "enabled"
+        } else {
+            "disabled"
+        };
+        let tier_str = self
+            .session
+            .router_current_tier
+            .as_deref()
+            .unwrap_or("none");
+        self.append_assistant_text(&format!(
+                                                              "From: /router\n\
+                                                               Router status: **{}**\n\
+                                                               Current tier: {}\n\
+                                                               \n\
+                                                               Use `/router tiers` to see model mappings, or `/router test <prompt>` to classify a prompt.",
+                                                              enabled_str, tier_str,
+                                                          ));
+        self.status = "router: status".to_string();
+    }
+
+    /// Classifies the prompt after `test` in `rest` and shows its scores (`/router test`).
+    fn router_test(&mut self, rest: &str) {
+        let prompt = rest.strip_prefix("test").unwrap_or("").trim();
+        if prompt.is_empty() {
+            self.append_assistant_text(
+                                                                  "From: /router\nUsage: `/router test <prompt>` - classify a prompt and show scores.",
+                                                              );
+        } else {
+            use codemason_agent::provider::router_classifier::{AttachmentInfo, PromptClassifier};
+            use codemason_agent::provider::router_config::{BoundaryConfig, WeightConfig};
+            let weights = WeightConfig::default();
+            let boundaries = BoundaryConfig::default();
+            let result = PromptClassifier::classify(
+                prompt,
+                None,
+                &weights,
+                &boundaries,
+                &AttachmentInfo::default(),
+            );
+            // One row per dimension, then the scalar rows the
+            // classifier produces, as a Markdown table.
+            let mut rows: Vec<Vec<String>> = (0..15)
+                .map(|i| {
+                    vec![
+                        crate::app::mdtable::cell(
+                            codemason_agent::provider::router_classifier::dimension_name(i),
+                        ),
+                        format!("{:.3}", result.dimension_scores[i]),
+                    ]
+                })
+                .collect();
+            rows.push(vec![
+                "composite".to_string(),
+                format!("{:.3}", result.composite_score),
+            ]);
+            rows.push(vec!["tier".to_string(), result.tier.to_string()]);
+            if result.requires_vision {
+                rows.push(vec!["requires_vision".to_string(), "true".to_string()]);
+            }
+            let table = format!(
+                "From: /router\n{}",
+                crate::app::mdtable::table(&["Dimension", "Score"], rows)
+            );
+            self.append_assistant_text(&table);
+            self.session.router_current_tier = Some(result.tier.to_string());
+            self.status = format!("router: test -> {}", result.tier);
+        }
+    }
+
+    /// Shows the dimension weights (`/router weights`).
+    fn router_weights(&mut self, rest: &str) {
+        use codemason_agent::provider::router_config::WeightConfig;
+        let sub2 = rest.strip_prefix("weights").unwrap_or("").trim();
+        if sub2.is_empty() {
+            let w = WeightConfig::default();
+            let rows: Vec<Vec<String>> = (0..15)
+                .map(|i| {
+                    vec![
+                        crate::app::mdtable::cell(
+                            codemason_agent::provider::router_classifier::dimension_name(i),
+                        ),
+                        format!("{:.2}", w.weight_by_index(i)),
+                    ]
+                })
+                .collect();
+            let table = format!(
+                "From: /router\n{}",
+                crate::app::mdtable::table(&["Dimension", "Weight"], rows)
+            );
+            self.append_assistant_text(&table);
+            self.status = "router: weights".to_string();
+        } else {
+            self.append_assistant_text(
+                                                                  "From: /router\n[warn] Per-dimension weight override is not yet supported. \
+                                                                   Configure `provider.router.weights` in `codemason.json`.",
+                                                              );
+            self.status = "router: weights not supported".to_string();
+        }
+    }
+
+    /// Shows the tier boundary thresholds (`/router boundaries`).
+    fn router_boundaries(&mut self, rest: &str) {
+        use codemason_agent::provider::router_config::BoundaryConfig;
+        let sub2 = rest.strip_prefix("boundaries").unwrap_or("").trim();
+        if sub2.is_empty() {
+            let b = BoundaryConfig::default();
+            let rows = vec![
+                vec![
+                    "SIMPLE".to_string(),
+                    "MEDIUM".to_string(),
+                    format!("{:.2}", b.simple_medium),
+                ],
+                vec![
+                    "MEDIUM".to_string(),
+                    "COMPLEX".to_string(),
+                    format!("{:.2}", b.medium_complex),
+                ],
+                vec![
+                    "COMPLEX".to_string(),
+                    "REASONING".to_string(),
+                    format!("{:.2}", b.complex_reasoning),
+                ],
+            ];
+            self.append_assistant_text(&format!(
+                "From: /router\n{}",
+                crate::app::mdtable::table(&["From", "To", "Threshold"], rows)
+            ));
+            self.status = "router: boundaries".to_string();
+        } else {
+            self.append_assistant_text(
+                                                                  "From: /router\n[warn] Boundary override is not yet supported. \
+                                                                   Configure `provider.router.boundaries` in `codemason.json`.",
+                                                              );
+            self.status = "router: boundaries not supported".to_string();
+        }
+    }
+
+    /// Shows the tier-to-model mappings (`/router tiers`).
+    fn router_tiers(&mut self) {
+        use codemason_agent::provider::router_config::{RouterConfig, Tier};
+        let config = RouterConfig::default();
+        // One row per (tier, model) entry; a tier's fallbacks are rows
+        // of their own under the same tier name.
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        for tier in Tier::all() {
+            let tc = config.tier_config(*tier);
+            for (i, entry) in tc.models.iter().enumerate() {
+                let name = if i == 0 {
+                    tier.to_string()
+                } else {
+                    format!("{tier} (fallback)")
+                };
+                let timeout = tc
+                    .timeout_ms
+                    .map(|ms| format!("{}ms", ms))
+                    .unwrap_or_else(|| "default".to_string());
+                rows.push(vec![
+                    crate::app::mdtable::cell(&name),
+                    crate::app::mdtable::cell(&format!("{}/{}", entry.provider_id, entry.model)),
+                    timeout,
+                ]);
+            }
+        }
+        self.append_assistant_text(&format!(
+            "From: /router\n{}",
+            crate::app::mdtable::table(&["Tier", "Provider/Model", "Timeout"], rows)
+        ));
+        self.status = "router: tiers".to_string();
     }
 
     /// Record the lead's verdict on a teammate's submitted plan (FR-034).

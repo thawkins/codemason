@@ -119,6 +119,14 @@
 
 ### Changed
 
+- Changed: ten of the longest functions are split into phase helpers in the same
+  file (deep-refactor audit 2026-12-05, car M), with no change in
+  behaviour: the teammate spawn (`spawn_teammate_internal`, whose agent loop is
+  now a `TeammateTurns` task), the member status writer, the team watchdog, the
+  GitHub snapshot Auto-fix polls (its forge requests keep their order),
+  `/router`, `/dirs`, the spec-implementation advance, the transcript block
+  renderer, the prompt editor and the Sessions sidebar.
+  `execute_slash_command_inner` is left whole: it is one dispatch `match`.
 - Changed: Auto-fix runs headless, in `cdmn run` and `cdmn serve`, not only
   under the GUI. Both front ends started the watcher, but nothing consumed its
   wake-ups, and the watcher records an item as reported the moment it publishes

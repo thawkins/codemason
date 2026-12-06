@@ -331,6 +331,212 @@ fn load_team_memory_block(
     lines.join("\n")
 }
 
+/// One teammate's agent loop, moved into its own `tokio` task by
+/// [`TeamManager::spawn_teammate_internal`].
+///
+/// Each field is owned by the task. The loop writes status through the single
+/// writer, so it holds a strong handle on the manager: it owns that handle until
+/// it exits, so it cannot observe the manager being dropped.
+struct TeammateTurns {
+    manager: Arc<TeamManager>,
+    processor: Arc<SessionProcessor>,
+    child_sid: String,
+    agent: Arc<AgentInfo>,
+    prompt: String,
+    cancel: Arc<AtomicBool>,
+    agent_id: String,
+    team_name: String,
+    lead_sid: String,
+    event_bus: Arc<EventBus>,
+    wake: Arc<Notify>,
+    /// Held, never read: dropping it ends the progress subscription.
+    _progress_guard: crate::session::AbortOnDrop,
+}
+
+impl TeammateTurns {
+    /// Attempts per turn after the first. Retries use exponential backoff
+    /// plus jitter for transient API errors (rate limits, cloud-provider
+    /// cold-start): linear backoff was insufficient, because teammates that
+    /// failed at the same moment retried at the same time and re-triggered
+    /// the upstream pressure. See `teammate_retry_backoff` for the schedule.
+    const MAX_RETRIES: u32 = 3;
+
+    /// Runs turns until the member exits or fails.
+    ///
+    /// The loop task outlives the first turn: after each successful turn it
+    /// parks the member and then waits for a reason to run another (new mail,
+    /// an auto-claimed task), so a message sent to an idle teammate is acted
+    /// on instead of sitting unread. FR-012: the progress subscription is a
+    /// field, so it ends with the task: a loop that finishes (or is aborted)
+    /// always takes its listener with it, and a respawn cannot accumulate one
+    /// subscription per attempt.
+    async fn run(mut self) {
+        let mut prompt = std::mem::take(&mut self.prompt);
+        let mut prompted: HashSet<String> = HashSet::new();
+        loop {
+            if let Err(last_error) = self.attempt_turn(&prompt).await {
+                self.record_failure(last_error);
+                return;
+            }
+            self.park().await;
+            match self.next_turn(&mut prompted).await {
+                Some(next) => prompt = next,
+                None => return,
+            }
+        }
+    }
+
+    /// Runs one turn with `prompt`, retrying transient failures.
+    ///
+    /// # Errors
+    ///
+    /// Returns the last error once the retries are exhausted, or at once for
+    /// a permanent API error.
+    async fn attempt_turn(&self, prompt: &str) -> Result<(), String> {
+        let mut last_error = String::new();
+        for attempt in 0..=Self::MAX_RETRIES {
+            if attempt > 0 {
+                let backoff = crate::team::manager::teammate_retry_backoff(attempt);
+                tracing::info!(
+                    team = %self.team_name,
+                    agent_id = %self.agent_id,
+                    attempt,
+                    backoff_ms = backoff.as_millis() as u64,
+                    "Retrying teammate agent loop after transient failure"
+                );
+                tokio::time::sleep(backoff).await;
+            }
+
+            match self
+                .processor
+                .process_message(&self.child_sid, prompt, &self.agent, self.cancel.clone())
+                .await
+            {
+                Ok(_msg) => return Ok(()),
+                Err(e) => {
+                    last_error = format!("{e}");
+                    warn!(
+                        child_session = %self.child_sid,
+                        error = %last_error,
+                        attempt,
+                        max_retries = Self::MAX_RETRIES,
+                        "Teammate agent loop error"
+                    );
+
+                    // Token overflow is handled by the session processor's compression
+                    // pipeline on the next turn, so no special recovery is needed here.
+                    if crate::session::history::is_token_overflow_error_message(&last_error) {
+                        tracing::warn!(
+                            team = %self.team_name,
+                            agent_id = %self.agent_id,
+                            "Token overflow - the session processor will compress history on retry"
+                        );
+                    }
+
+                    // Don't retry permanent errors (4xx except 429 / 408 / token overflow).
+                    if crate::session::history::is_permanent_llm_api_error(&last_error) {
+                        tracing::error!(
+                            team = %self.team_name,
+                            agent_id = %self.agent_id,
+                            "Permanent API error - skipping remaining retries"
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+        Err(last_error)
+    }
+
+    /// Parks the member after a finished turn and tells the lead it is idle.
+    async fn park(&self) {
+        tracing::info!(
+            team = %self.team_name,
+            agent_id = %self.agent_id,
+            "Teammate finished a turn; parking"
+        );
+        // A turn that left the member `Working` is parked through the
+        // auto-claiming writer (FR-008, FR-015). A member already
+        // `Idle` (it called `team_idle`) is offered the next task.
+        match self.manager.member_status(&self.agent_id) {
+            Some(crate::team::config::MemberStatus::Working) => {
+                if let Err(e) = self
+                    .manager
+                    .set_member_status_auto_claiming(
+                        &self.agent_id,
+                        crate::team::config::MemberStatus::Idle,
+                        TransitionCause::ReportedIdle,
+                    )
+                    .await
+                {
+                    tracing::warn!(team = %self.team_name, agent = %self.agent_id,
+                    error = %e, "failed to persist teammate-idle state");
+                }
+            }
+            Some(crate::team::config::MemberStatus::Idle) => {
+                self.manager.auto_claim_on_idle(&self.agent_id).await;
+            }
+            _ => {}
+        }
+        self.event_bus.publish(Event::TeammateIdle {
+            session_id: self.lead_sid.clone(),
+            team_name: self.team_name.clone(),
+            agent_id: self.agent_id.clone(),
+        });
+    }
+
+    /// Waits for the member's next turn: its prompt, or `None` when the
+    /// member should exit.
+    async fn next_turn(&self, prompted: &mut HashSet<String>) -> Option<String> {
+        loop {
+            match self.manager.next_teammate_turn(&self.agent_id, prompted) {
+                TeammateNextTurn::Run(next) => return Some(next),
+                TeammateNextTurn::Exit => return None,
+                TeammateNextTurn::Wait => self.wake.notified().await,
+            }
+        }
+    }
+
+    /// Records the member as `Failed` with `last_error`, once the retries are
+    /// exhausted or after a permanent error.
+    fn record_failure(&self, last_error: String) {
+        tracing::error!(
+            team = %self.team_name,
+            agent_id = %self.agent_id,
+            "Teammate agent loop failed after {} retries",
+            Self::MAX_RETRIES
+        );
+        // FR-008: the failure verdict goes through the single status writer
+        // (`Working | Spawning -> Failed` are the only legal edges here).
+        // `last_spawn_error` accompanies the move and lands in an earlier
+        // write, so a status the table forbids keeps the recorded error
+        // rather than the verdict.
+        let recorded = self
+            .manager
+            .update_member(&self.agent_id, |m| {
+                m.last_spawn_error = Some(last_error.clone());
+            })
+            .map_err(|e| {
+                warn!(error = %e, "Failed to save team config after spawn error");
+            });
+        if recorded.is_ok()
+            && let Err(e) = self.manager.set_member_status(
+                &self.agent_id,
+                crate::team::config::MemberStatus::Failed,
+                TransitionCause::SpawnFailed,
+            )
+        {
+            warn!(error = %e, "Failed to persist teammate-failed status");
+        }
+        self.event_bus.publish(Event::TeammateFailed {
+            session_id: self.lead_sid.clone(),
+            team_name: self.team_name.clone(),
+            agent_id: self.agent_id.clone(),
+            error: last_error,
+        });
+    }
+}
+
 // -- Hook runner ---------------------------------------------------------------
 
 /// Exit-code protocol for quality-gate hooks.
@@ -1725,84 +1931,7 @@ impl TeamManager {
         // exclusive lock (`TeamStore::update`), so two writers cannot both
         // validate against the same stale snapshot and lose an update.
         let (from, member_name, held_task) = TeamStore::update(&self.team_dir, |config| {
-            // Read the current status before mutating so the refusal below can name
-            // it, and so the event carries the real previous status. FR-015 also
-            // needs the pre-write answer to "does this member hold a task": the
-            // `Idle` side effect below clears `current_task_id`, so an auto-claim
-            // that re-read afterwards would see a parked member and hand it work it
-            // was already doing.
-            let (from, member_name, held_task) = config
-                .member_by_id(agent_id)
-                .map(|m| (m.status, m.name.clone(), m.current_task_id.is_some()))
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "cannot move a member of team '{}' to {}: no teammate with id '{agent_id}' \
-                         is in the roster. Read the roster with `team_status`, which lists every \
-                         member and its id",
-                        self.team_name,
-                        crate::team::status_word(to)
-                    )
-                })?;
-
-            if from == to {
-                // A re-assertion changes nothing, so nothing is written.
-                return Ok((from, member_name, held_task));
-            }
-
-            if !from.can_transition_to(to) {
-                // FR-032/FR-033: the refusal names the member, the state it holds
-                // and the state it was asked for, using the same status words every
-                // panel paints, and closes with the next action.
-                anyhow::bail!(
-                    "cannot move {} to {} in team '{}' (cause: {}). The member status transition \
-                     table has no edge from {} to {} - check the member with `team_status` and \
-                     choose an action that matches the state it is actually in",
-                    crate::team::member_status_clause(&member_name, agent_id, from),
-                    crate::team::status_word(to),
-                    self.team_name,
-                    cause.as_str(),
-                    from.display_label(),
-                    to.display_label()
-                );
-            }
-
-            // -- Side effects, derived from the destination status -------------
-            let member = config.member_by_id_mut(agent_id).ok_or_else(|| {
-                anyhow::anyhow!("teammate '{agent_id}' disappeared while being moved")
-            })?;
-            // T-004: this is the **only** assignment to `TeamMember::status` in the
-            // workspace's manager. Every write site (spawn, the teammate agent
-            // loop's idle and failure verdicts, suspend, resume, shutdown, the
-            // watchdog, plan approval) calls this function instead, so a status
-            // cannot move without the validation above, the side effects below, the
-            // `config.json` write, and the event at the end of this function.
-            member.status = to;
-            match to {
-                // Work finished, was released, or the session ended: the member
-                // holds no task.
-                MemberStatus::Idle | MemberStatus::Stopped | MemberStatus::Failed => {
-                    member.current_task_id = None;
-                }
-                // No per-status side effect beyond the status itself.
-                MemberStatus::Spawning
-                | MemberStatus::Working
-                | MemberStatus::PlanPending
-                | MemberStatus::Blocked
-                | MemberStatus::Suspended
-                | MemberStatus::ShuttingDown => {}
-            }
-            // A plan verdict was reached, so the request id it correlated has been
-            // answered and must not be copied again by a later reply.
-            if from == MemberStatus::PlanPending {
-                member.plan_request_id = None;
-            }
-            // The shutdown request was answered: the correlation id has served its
-            // purpose.
-            if to == MemberStatus::Stopped {
-                member.shutdown_request_id = None;
-            }
-
-            Ok((from, member_name, held_task))
+            self.apply_member_transition(config, agent_id, to, cause)
         })?;
 
         if from == to {
@@ -1828,24 +1957,8 @@ impl TeamManager {
             // past, so a teammate whose only surviving signal is a re-assertion
             // has to be findable there - otherwise the watchdog's `Failed` row
             // is the last word on the member that was, in fact, still working.
-            crate::team::status_history::record_status_transition(
-                &self.team_dir,
-                &crate::team::status_history::StatusHistoryEntry::new(
-                    agent_id,
-                    &member_name,
-                    from,
-                    to,
-                    cause,
-                ),
-            );
-            self.event_bus.publish(Event::TeammateStatusChanged {
-                session_id: self.lead_session_id.clone(),
-                team_name: self.team_name.clone(),
-                agent_id: agent_id.to_string(),
-                from: from.as_str().to_string(),
-                to: to.as_str().to_string(),
-                cause: cause.as_str().to_string(),
-            });
+            self.record_status_history(agent_id, &member_name, from, to, cause);
+            self.publish_status_changed(agent_id, from, to, cause);
             return Ok((None, held_task));
         }
 
@@ -1854,16 +1967,7 @@ impl TeamManager {
         // `TeammateStatusChanged` event has already gone past a listener that
         // was never subscribed. Writing here - in the one status writer - is
         // what keeps the log and the roster from disagreeing.
-        crate::team::status_history::record_status_transition(
-            &self.team_dir,
-            &crate::team::status_history::StatusHistoryEntry::new(
-                agent_id,
-                &member_name,
-                from,
-                to,
-                cause,
-            ),
-        );
+        self.record_status_history(agent_id, &member_name, from, to, cause);
 
         // PERF-027: a status move can change whether a plan is pending, so drop
         // the cached answer instead of waiting for its TTL.
@@ -1873,6 +1977,159 @@ impl TeamManager {
         // record. The coarse `TeammateIdle` / `TeammateFailed` /
         // `TeammateSuspended` / `TeammateResumed` events stay the business of
         // the call sites that own them.
+        self.publish_status_changed(agent_id, from, to, cause);
+        self.publish_entry_hook(agent_id, to, cause);
+
+        tracing::info!(
+            team = %self.team_name,
+            agent_id,
+            from = from.as_str(),
+            to = to.as_str(),
+            cause = cause.as_str(),
+            "member status changed"
+        );
+
+        // FR-015's `Idle` interception is *not* here: the claim a
+        // `true` `auto_claim_tasks` implies awaits the claim hook, so it lives in
+        // [`Self::set_member_status_auto_claiming`] and this function stays the
+        // synchronous commit every writer shares. `held_task` is the pre-write
+        // answer that wrapper needs, since the `Idle` side effect above has now
+        // cleared `current_task_id`.
+        Ok((Some(StatusTransition { from, to, cause }), held_task))
+    }
+
+    /// The locked half of [`Self::commit_member_status`]: validate the move of
+    /// `agent_id` to `to` against the transition table and apply it, with the
+    /// destination's side effects, to `config`.
+    ///
+    /// # Returns
+    ///
+    /// The member's previous status, its name, and whether it held a task
+    /// before the write. A re-assertion (`from == to`) changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the member is not in the roster or the table has no edge
+    /// from its status to `to`.
+    fn apply_member_transition(
+        &self,
+        config: &mut TeamConfig,
+        agent_id: &str,
+        to: MemberStatus,
+        cause: TransitionCause,
+    ) -> Result<(MemberStatus, String, bool)> {
+        // Read the current status before mutating so the refusal below can name
+        // it, and so the event carries the real previous status. FR-015 also
+        // needs the pre-write answer to "does this member hold a task": the
+        // `Idle` side effect below clears `current_task_id`, so an auto-claim
+        // that re-read afterwards would see a parked member and hand it work it
+        // was already doing.
+        let (from, member_name, held_task) = config
+            .member_by_id(agent_id)
+            .map(|m| (m.status, m.name.clone(), m.current_task_id.is_some()))
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "cannot move a member of team '{}' to {}: no teammate with id '{agent_id}' \
+                     is in the roster. Read the roster with `team_status`, which lists every \
+                     member and its id",
+                    self.team_name,
+                    crate::team::status_word(to)
+                )
+            })?;
+
+        if from == to {
+            // A re-assertion changes nothing, so nothing is written.
+            return Ok((from, member_name, held_task));
+        }
+
+        if !from.can_transition_to(to) {
+            // FR-032/FR-033: the refusal names the member, the state it holds
+            // and the state it was asked for, using the same status words every
+            // panel paints, and closes with the next action.
+            anyhow::bail!(
+                "cannot move {} to {} in team '{}' (cause: {}). The member status transition \
+                 table has no edge from {} to {} - check the member with `team_status` and \
+                 choose an action that matches the state it is actually in",
+                crate::team::member_status_clause(&member_name, agent_id, from),
+                crate::team::status_word(to),
+                self.team_name,
+                cause.as_str(),
+                from.display_label(),
+                to.display_label()
+            );
+        }
+
+        // -- Side effects, derived from the destination status -------------
+        let member = config.member_by_id_mut(agent_id).ok_or_else(|| {
+            anyhow::anyhow!("teammate '{agent_id}' disappeared while being moved")
+        })?;
+        // T-004: this is the **only** assignment to `TeamMember::status` in the
+        // workspace's manager. Every write site (spawn, the teammate agent
+        // loop's idle and failure verdicts, suspend, resume, shutdown, the
+        // watchdog, plan approval) calls this function instead, so a status
+        // cannot move without the validation above, the side effects below, the
+        // `config.json` write, and the event at the end of
+        // [`Self::commit_member_status`].
+        member.status = to;
+        match to {
+            // Work finished, was released, or the session ended: the member
+            // holds no task.
+            MemberStatus::Idle | MemberStatus::Stopped | MemberStatus::Failed => {
+                member.current_task_id = None;
+            }
+            // No per-status side effect beyond the status itself.
+            MemberStatus::Spawning
+            | MemberStatus::Working
+            | MemberStatus::PlanPending
+            | MemberStatus::Blocked
+            | MemberStatus::Suspended
+            | MemberStatus::ShuttingDown => {}
+        }
+        // A plan verdict was reached, so the request id it correlated has been
+        // answered and must not be copied again by a later reply.
+        if from == MemberStatus::PlanPending {
+            member.plan_request_id = None;
+        }
+        // The shutdown request was answered: the correlation id has served its
+        // purpose.
+        if to == MemberStatus::Stopped {
+            member.shutdown_request_id = None;
+        }
+
+        Ok((from, member_name, held_task))
+    }
+
+    /// Appends one row for `agent_id`'s move from `from` to `to` to the
+    /// team's status history (FR-036).
+    fn record_status_history(
+        &self,
+        agent_id: &str,
+        member_name: &str,
+        from: MemberStatus,
+        to: MemberStatus,
+        cause: TransitionCause,
+    ) {
+        crate::team::status_history::record_status_transition(
+            &self.team_dir,
+            &crate::team::status_history::StatusHistoryEntry::new(
+                agent_id,
+                member_name,
+                from,
+                to,
+                cause,
+            ),
+        );
+    }
+
+    /// Publishes the one `TeammateStatusChanged` for `agent_id`'s move from
+    /// `from` to `to` (FR-035).
+    fn publish_status_changed(
+        &self,
+        agent_id: &str,
+        from: MemberStatus,
+        to: MemberStatus,
+        cause: TransitionCause,
+    ) {
         self.event_bus.publish(Event::TeammateStatusChanged {
             session_id: self.lead_session_id.clone(),
             team_name: self.team_name.clone(),
@@ -1881,14 +2138,19 @@ impl TeamManager {
             to: to.as_str().to_string(),
             cause: cause.as_str().to_string(),
         });
+    }
 
-        // FR-017: the spawn/stop hook pair fires from the runtime's own
-        // mutation path, so a spawn or a stop reached by any route (a tool
-        // call, a blueprint seed, a forced shutdown, a team cleanup) reports
-        // the same way instead of only at the one call site that used to
-        // publish it. Both are *entered* here, not "left": a respawn re-enters
-        // `Spawning` and a second stop would be a no-op transition, so
-        // `from != to` is already guaranteed above.
+    /// Publishes the coarse spawn or stop hook for a member that has just
+    /// entered `to`.
+    ///
+    /// FR-017: the spawn/stop hook pair fires from the runtime's own
+    /// mutation path, so a spawn or a stop reached by any route (a tool
+    /// call, a blueprint seed, a forced shutdown, a team cleanup) reports
+    /// the same way instead of only at the one call site that used to
+    /// publish it. Both are *entered* here, not "left": a respawn re-enters
+    /// `Spawning` and a second stop would be a no-op transition, so the
+    /// caller has already ruled out `from == to`.
+    fn publish_entry_hook(&self, agent_id: &str, to: MemberStatus, cause: TransitionCause) {
         match to {
             MemberStatus::Spawning => {
                 // The roster load above is the read the event needs; the name
@@ -1922,23 +2184,6 @@ impl TeamManager {
             | MemberStatus::ShuttingDown
             | MemberStatus::Failed => {}
         }
-
-        tracing::info!(
-            team = %self.team_name,
-            agent_id,
-            from = from.as_str(),
-            to = to.as_str(),
-            cause = cause.as_str(),
-            "member status changed"
-        );
-
-        // FR-015's `Idle` interception is *not* here: the claim a
-        // `true` `auto_claim_tasks` implies awaits the claim hook, so it lives in
-        // [`Self::set_member_status_auto_claiming`] and this function stays the
-        // synchronous commit every writer shares. `held_task` is the pre-write
-        // answer that wrapper needs, since the `Idle` side effect above has now
-        // cleared `current_task_id`.
-        Ok((Some(StatusTransition { from, to, cause }), held_task))
     }
 
     /// Read one member's current status from the mtime-keyed config cache, or
@@ -2218,112 +2463,12 @@ impl TeamManager {
                 self.team_name
             );
         }
-        // Validate the requested agent type against available agents. If it cannot
-        // be resolved, warn and fall back to the default agent type. This runs
-        // outside the spawn_lock (validation is read-only and never touches the
-        // shared config).
-        let config = Config::default();
         let resolved_agent_type =
-            if crate::agent::resolve_agent_with_customs(agent_type, &config, working_dir).is_ok() {
-                agent_type.to_string()
-            } else {
-                tracing::warn!(
-                    team = %self.team_name,
-                    teammate = %teammate_name,
-                    agent_type = %agent_type,
-                    fallback = %DEFAULT_AGENT_TYPE,
-                    "Unknown agent type for teammate; falling back to default"
-                );
-                DEFAULT_AGENT_TYPE.to_string()
-            };
+            self.resolve_spawn_agent_type(teammate_name, agent_type, working_dir);
 
-        // -- PERF-024: spawn_lock held only for the config + agent-ID write --
-        //
-        // This is the only section that must be serialised: it reads the
-        // shared `config.json`, allocates a fresh `tm-NNN` agent ID, records
-        // the new `Spawning` member, and saves. Holding the lock for just
-        // this cycle lets concurrent `spawn_teammate_internal` calls proceed
-        // in parallel once their agent IDs are allocated.
-        let agent_id = {
-            let _guard = self.spawn_lock.lock().await;
-            // The roster read, the cap check, the id allocation and the
-            // insert are one `TeamStore::update`, so a concurrent status write
-            // cannot be lost to this save (and vice versa).
-            TeamStore::update(&self.team_dir, |config| {
-                // A team being torn down must not gain work. `/team cleanup`,
-                // `team_cleanup` and the Cleanup dialog all write `Disbanded`
-                // under this same exclusive lock before removing the directory,
-                // so a spawn that reaches the lock first makes the teardown's
-                // own roster check see a live member and abort; a spawn that
-                // reaches it afterwards sees `Disbanded` and stops here instead
-                // of creating a teammate whose directory is about to vanish.
-                if !config.status.accepts_new_work() {
-                    anyhow::bail!(
-                        "cannot spawn teammate '{teammate_name}' in team '{}': the team is {}",
-                        self.team_name,
-                        config.status.as_str()
-                    );
-                }
-                // SEC-codemason-team-004 (SECTASKS T-052): `max_teammates` was
-                // declared in `TeamSettings` but never consulted, so a blueprint or
-                // an LLM loop could spawn an unbounded number of concurrent
-                // teammate sessions (each an agent loop with its own LLM spend).
-                // Enforce the limit here, before a fresh id is allocated and while
-                // the spawn lock is held.
-                //
-                // teamssetup FR-016 / F-12: the check must run on **both** paths.
-                // It used to sit inside `if existing.is_none()`, so respawning an
-                // existing name skipped the cap entirely and an LLM loop that
-                // re-spawned one name repeatedly was unbounded. The count is now
-                // taken *including* the member being respawned, which is the
-                // roster the spawn would produce: a new name adds one to the
-                // active count, a respawn replaces a slot it already occupies.
-                let max_teammates = config.settings.max_teammates;
-                let existing = config.member_by_name(teammate_name).cloned();
-                // A respawn of a member that is still active reuses its slot, so it
-                // only has to fit the cap as it already does. A respawn of a
-                // terminal member (`Stopped`/`Failed`) or a brand-new name starts
-                // from no slot and must fit one more.
-                let respawn_reuses_slot = existing.as_ref().is_some_and(|m| {
-                    !matches!(m.status, MemberStatus::Stopped | MemberStatus::Failed)
-                });
-                let active = config
-                    .members
-                    .iter()
-                    .filter(|m| !matches!(m.status, MemberStatus::Stopped | MemberStatus::Failed))
-                    .count();
-                if max_teammates > 0 && !respawn_reuses_slot && active >= max_teammates {
-                    // FR-032: name the limit, the current count, and the one action
-                    // that frees a slot, so the refusal is actionable as written.
-                    anyhow::bail!(
-                        "cannot spawn teammate '{teammate_name}' in team '{}': {active} teammate(s) \
-                         are already live and the configured maximum is {max_teammates}. Shut one \
-                         down with `team_shutdown_teammate`, or raise `max_teammates` in the team's \
-                         settings",
-                        self.team_name
-                    );
-                }
-                // FR-008: the record is inserted in `Spawning` (the status
-                // `TeamMember::new` already sets) or, for a respawn, the existing
-                // records are updated here. The move to `Spawning` itself is made
-                // through `set_member_status` below, after the lock is released, so
-                // a respawn of a terminal member validates `Failed | Stopped ->
-                // Spawning` against the transition table instead of bypassing it.
-                let id = if let Some(existing) = existing {
-                    tracing::debug!(team = %self.team_name, teammate = %teammate_name, agent_id = %existing.agent_id, "Reusing existing member record for spawn");
-                    existing.agent_id.clone()
-                } else {
-                    let id = config.next_agent_id();
-                    tracing::info!(team = %self.team_name, teammate = %teammate_name, agent_id = %id, "Allocating new agent id and recording Spawning member");
-                    let mut member = TeamMember::new(teammate_name, &id, &resolved_agent_type);
-                    member.model_override = teammate_model.cloned();
-                    config.members.push(member);
-                    id
-                };
-                // Persist now so external tools (e.g., team_create) see the member.
-                Ok(id)
-            })?
-        };
+        let agent_id = self
+            .reserve_member(teammate_name, &resolved_agent_type, teammate_model)
+            .await?;
         // spawn_lock released here - concurrent spawns may proceed.
 
         // FR-008: record `Spawning` through the single status writer. A fresh
@@ -2358,41 +2503,8 @@ impl TeamManager {
         )?;
         let child_sid = child_session.id.clone();
 
-        // -- Single config reload: update session, build roster, read memory -
-        //
-        // PERF-024: this second config write does not need the spawn_lock:
-        // it only updates the *this* agent's* own member record (looked up
-        // by `agent_id`, which is now unique and owned by this caller), and
-        // `TeamStore::save` already takes the config.json `flock` for atomic
-        // write safety. The only state that needs serialisation across
-        // concurrent spawns - the agent-ID allocation - already happened
-        // under the lock above.
-        let (teammate_roster, memory_scope, auto_claim_tasks) = {
-            let (roster, mem_scope, auto_claim) = TeamStore::update(&self.team_dir, |config| {
-                if let Some(m) = config.member_by_id_mut(&agent_id) {
-                    m.session_id = Some(child_sid.clone());
-                    tracing::info!(team = %self.team_name, teammate = %m.name, agent_id = %agent_id, session_id = %child_sid, "Updated team config with session id");
-                } else {
-                    tracing::warn!(team = %self.team_name, agent_id = %agent_id, "Could not find member by id when updating session info");
-                }
-                let roster: Vec<(String, String)> = config
-                    .members
-                    .iter()
-                    .filter(|m| m.agent_id != agent_id)
-                    .map(|m| (m.name.clone(), m.agent_id.clone()))
-                    .collect();
-                let mem_scope = config
-                    .member_by_id(&agent_id)
-                    .map_or(super::config::MemoryScope::None, |m| m.memory_scope);
-                // FR-027: read the same setting `auto_claim_on_idle` reads, from
-                // the same store read, so the prompt cannot describe a claim rule
-                // the runtime will not apply.
-                let auto_claim = config.settings.auto_claim_tasks;
-                Ok((roster, mem_scope, auto_claim))
-            })?;
-            tracing::debug!(team = %self.team_name, agent_id = %agent_id, "Team config saved after session assignment");
-            (roster, mem_scope, auto_claim)
-        };
+        let (teammate_roster, memory_scope, auto_claim_tasks) =
+            self.assign_child_session(&agent_id, &child_sid)?;
 
         // FR-008: the member becomes `Working` through the single status writer,
         // which validates `Spawning -> Working`, persists, and publishes one
@@ -2406,59 +2518,21 @@ impl TeamManager {
         }
         tracing::info!(team = %self.team_name, agent_id = %agent_id, session_id = %child_sid, "Teammate is Working");
 
-        // Resolve agent and augment system prompt.
-        //
-        // The resolved configuration, not `Config::default()`: a teammate's
-        // agent profile (its model, prompt and step bounds) comes from
-        // `agent.<name>` in the user's config, so a defaulted config left every
-        // teammate with no model unless the caller supplied an override and the
-        // spawn failed with "Agent 'general' has no model configured".
-        let config = Config::load().unwrap_or_default();
-        let mut agent = teammate_agent_info(agent_type, &config, working_dir);
-        apply_teammate_model_override(Arc::make_mut(&mut agent), teammate_model, lead_model);
-
-        // Ensure the agent has a model configured. Some custom agent names may
-        // not resolve to a configured model; fall back to the built-in "general"
-        // agent's model to avoid immediate startup failures in the agent loop.
-        if agent.model.is_none()
-            && let Ok(default_agent) = crate::agent::resolve_agent("general", &config)
-        {
-            Arc::make_mut(&mut agent).model = default_agent.model.clone();
-            tracing::info!(team = %self.team_name, teammate = %teammate_name, agent_type = %agent_type, "No model on agent; falling back to 'general' model");
-        }
-
-        let team_addition = build_team_prompt_addition(
-            &self.team_name,
+        let mut agent = self.teammate_agent(
+            teammate_name,
+            agent_type,
+            teammate_model,
+            lead_model,
+            working_dir,
+        );
+        self.add_team_context(
+            &mut agent,
             teammate_name,
             &agent_id,
             &teammate_roster,
             auto_claim_tasks,
-        );
-        // Append the team context block to the agent's system prompt.
-        let base = agent.prompt.as_deref().unwrap_or("");
-        Arc::make_mut(&mut agent).prompt = Some(Arc::from(format!("{base}\n{team_addition}")));
-
-        // -- Persistent memory injection ------------------------------------
-        // Resolve memory scope: member-level config (from blueprint) takes
-        // priority, then the agent profile's setting, then None.
-        let effective_scope = if memory_scope == super::config::MemoryScope::None {
-            match agent.memory.as_str() {
-                "user" => super::config::MemoryScope::User,
-                "project" => super::config::MemoryScope::Project,
-                _ => super::config::MemoryScope::None,
-            }
-        } else {
-            memory_scope
-        };
-        if effective_scope != super::config::MemoryScope::None {
-            let processor = self.processor.upgrade().ok_or_else(|| {
-                anyhow::anyhow!("session processor unavailable (dropped); cannot load team memory")
-            })?;
-            let storage = processor.session_manager.storage();
-            let memory_block = load_team_memory_block(storage, &self.team_name, teammate_name);
-            let current = agent.prompt.as_deref().unwrap_or("");
-            Arc::make_mut(&mut agent).prompt = Some(Arc::from(format!("{current}{memory_block}")));
-        }
+            memory_scope,
+        )?;
 
         let cancel = Arc::new(AtomicBool::new(false));
         let poll_cancel = Arc::new(AtomicBool::new(false));
@@ -2508,180 +2582,21 @@ impl TeamManager {
         // [`Self::watch_teammate_progress`]. The guard lives exactly as long as
         // the turn, so the subscription ends with it.
         let progress_guard = self.watch_teammate_progress(&agent_id, &child_sid);
-        let child_sid_clone = child_sid.clone();
-        let agent_clone = agent.clone();
-        let prompt_owned = prompt.to_string();
-        let cancel_clone = cancel.clone();
-        let agent_id_clone = agent_id.clone();
-        let team_name_clone = self.team_name.clone();
-        let lead_sid_clone = self.lead_session_id.clone();
-        let event_bus_clone = self.event_bus.clone();
-        // The background loop writes status through the single writer, so it
-        // captures a strong handle on the manager. The loop owns this handle
-        // until it exits, so it cannot observe the manager being dropped.
-        let manager = Arc::clone(self);
-        let wake_clone = Arc::clone(&wake);
-        let agent_handle = tokio::spawn(async move {
-            // FR-012: the progress subscription ends with the turn it observes.
-            // It lives inside the loop task rather than beside it so a loop that
-            // finishes (or is aborted) always takes its listener with it, and a
-            // respawn cannot accumulate one subscription per attempt.
-            let _progress_guard = progress_guard;
-            // Retry with exponential backoff + jitter for transient API errors
-            // (e.g. rate limits, cloud-provider cold-start).  Linear backoff
-            // was insufficient - multiple teammates that failed at the same
-            // moment retried at the same time and re-triggered the upstream
-            // pressure.  See `teammate_retry_backoff` for the schedule.
-            const MAX_RETRIES: u32 = 3;
-            // The loop task outlives the first turn: after each successful
-            // turn it parks the member and then waits for a reason to run
-            // another (new mail, an auto-claimed task), so a message sent to
-            // an idle teammate is acted on instead of sitting unread.
-            let mut prompt_owned = prompt_owned;
-            let mut prompted: HashSet<String> = HashSet::new();
-            'turns: loop {
-                let mut last_error = String::new();
-                let mut succeeded = false;
-                for attempt in 0..=MAX_RETRIES {
-                    if attempt > 0 {
-                        let backoff = crate::team::manager::teammate_retry_backoff(attempt);
-                        tracing::info!(
-                            team = %team_name_clone,
-                            agent_id = %agent_id_clone,
-                            attempt,
-                            backoff_ms = backoff.as_millis() as u64,
-                            "Retrying teammate agent loop after transient failure"
-                        );
-                        tokio::time::sleep(backoff).await;
-                    }
-
-                    match proc
-                        .process_message(
-                            &child_sid_clone,
-                            &prompt_owned,
-                            &agent_clone,
-                            cancel_clone.clone(),
-                        )
-                        .await
-                    {
-                        Ok(_msg) => {
-                            succeeded = true;
-                            break;
-                        }
-                        Err(e) => {
-                            last_error = format!("{e}");
-                            warn!(
-                                child_session = %child_sid_clone,
-                                error = %last_error,
-                                attempt,
-                                max_retries = MAX_RETRIES,
-                                "Teammate agent loop error"
-                            );
-
-                            // Token overflow is handled by the session processor's compression
-                            // pipeline on the next turn, so no special recovery is needed here.
-                            if crate::session::history::is_token_overflow_error_message(&last_error)
-                            {
-                                tracing::warn!(
-                                    team = %team_name_clone,
-                                    agent_id = %agent_id_clone,
-                                    "Token overflow - the session processor will compress history on retry"
-                                );
-                            }
-
-                            // Don't retry permanent errors (4xx except 429 / 408 / token overflow).
-                            if crate::session::history::is_permanent_llm_api_error(&last_error) {
-                                tracing::error!(
-                                    team = %team_name_clone,
-                                    agent_id = %agent_id_clone,
-                                    "Permanent API error - skipping remaining retries"
-                                );
-                                break;
-                            }
-                        }
-                    }
-                }
-                if succeeded {
-                    tracing::info!(
-                        team = %team_name_clone,
-                        agent_id = %agent_id_clone,
-                        "Teammate finished a turn; parking"
-                    );
-                    // A turn that left the member `Working` is parked through the
-                    // auto-claiming writer (FR-008, FR-015). A member already
-                    // `Idle` (it called `team_idle`) is offered the next task.
-                    match manager.member_status(&agent_id_clone) {
-                        Some(crate::team::config::MemberStatus::Working) => {
-                            if let Err(e) = manager
-                                .set_member_status_auto_claiming(
-                                    &agent_id_clone,
-                                    crate::team::config::MemberStatus::Idle,
-                                    TransitionCause::ReportedIdle,
-                                )
-                                .await
-                            {
-                                tracing::warn!(team = %team_name_clone, agent = %agent_id_clone,
-                                error = %e, "failed to persist teammate-idle state");
-                            }
-                        }
-                        Some(crate::team::config::MemberStatus::Idle) => {
-                            manager.auto_claim_on_idle(&agent_id_clone).await;
-                        }
-                        _ => {}
-                    }
-                    event_bus_clone.publish(Event::TeammateIdle {
-                        session_id: lead_sid_clone.clone(),
-                        team_name: team_name_clone.clone(),
-                        agent_id: agent_id_clone.clone(),
-                    });
-                    loop {
-                        match manager.next_teammate_turn(&agent_id_clone, &mut prompted) {
-                            TeammateNextTurn::Run(next) => {
-                                prompt_owned = next;
-                                continue 'turns;
-                            }
-                            TeammateNextTurn::Exit => return,
-                            TeammateNextTurn::Wait => wake_clone.notified().await,
-                        }
-                    }
-                }
-                // All retries exhausted or permanent error - persist failure.
-                tracing::error!(
-                    team = %team_name_clone,
-                    agent_id = %agent_id_clone,
-                    "Teammate agent loop failed after {} retries",
-                    MAX_RETRIES
-                );
-                // FR-008: the failure verdict goes through the single status writer
-                // (`Working | Spawning -> Failed` are the only legal edges here).
-                // `last_spawn_error` accompanies the move and lands in an earlier
-                // write, so a status the table forbids keeps the recorded error
-                // rather than the verdict.
-                let recorded = manager
-                    .update_member(&agent_id_clone, |m| {
-                        m.last_spawn_error = Some(last_error.clone());
-                    })
-                    .map_err(|e| {
-                        warn!(error = %e, "Failed to save team config after spawn error");
-                    });
-                if recorded.is_ok()
-                    && let Err(e) = manager.set_member_status(
-                        &agent_id_clone,
-                        crate::team::config::MemberStatus::Failed,
-                        TransitionCause::SpawnFailed,
-                    )
-                {
-                    warn!(error = %e, "Failed to persist teammate-failed status");
-                }
-                event_bus_clone.publish(Event::TeammateFailed {
-                    session_id: lead_sid_clone,
-                    team_name: team_name_clone,
-                    agent_id: agent_id_clone,
-                    error: last_error,
-                });
-                return;
-            }
-        });
+        let turns = TeammateTurns {
+            manager: Arc::clone(self),
+            processor: proc,
+            child_sid: child_sid.clone(),
+            agent,
+            prompt: prompt.to_string(),
+            cancel: cancel.clone(),
+            agent_id: agent_id.clone(),
+            team_name: self.team_name.clone(),
+            lead_sid: self.lead_session_id.clone(),
+            event_bus: self.event_bus.clone(),
+            wake: Arc::clone(&wake),
+            _progress_guard: progress_guard,
+        };
+        let agent_handle = tokio::spawn(turns.run());
 
         // Start mailbox polling loop.
         let poll_handle = self.start_poll_loop(agent_id.clone(), poll_cancel, notify, wake);
@@ -2700,6 +2615,259 @@ impl TeamManager {
         // teammate that never ran.
 
         Ok(agent_id)
+    }
+
+    /// The agent type a spawn will run: `agent_type` when it resolves against
+    /// the available agents, otherwise the default type, with a warning.
+    ///
+    /// This runs outside the spawn lock: validation is read-only and never
+    /// touches the shared config.
+    fn resolve_spawn_agent_type(
+        &self,
+        teammate_name: &str,
+        agent_type: &str,
+        working_dir: &Path,
+    ) -> String {
+        let config = Config::default();
+        if crate::agent::resolve_agent_with_customs(agent_type, &config, working_dir).is_ok() {
+            agent_type.to_string()
+        } else {
+            tracing::warn!(
+                team = %self.team_name,
+                teammate = %teammate_name,
+                agent_type = %agent_type,
+                fallback = %DEFAULT_AGENT_TYPE,
+                "Unknown agent type for teammate; falling back to default"
+            );
+            DEFAULT_AGENT_TYPE.to_string()
+        }
+    }
+
+    /// Records `teammate_name` as a `Spawning` member, or reuses its existing
+    /// record for a respawn, and returns its agent id.
+    ///
+    /// PERF-024: the spawn lock is held only for this config and agent-ID
+    /// write. This is the only section that must be serialised: it reads the
+    /// shared `config.json`, allocates a fresh `tm-NNN` agent ID, records
+    /// the new `Spawning` member, and saves. Holding the lock for just
+    /// this cycle lets concurrent `spawn_teammate_internal` calls proceed
+    /// in parallel once their agent IDs are allocated.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the team accepts no new work or is at `max_teammates`.
+    async fn reserve_member(
+        &self,
+        teammate_name: &str,
+        resolved_agent_type: &str,
+        teammate_model: Option<&crate::agent::ModelRef>,
+    ) -> Result<String> {
+        let _guard = self.spawn_lock.lock().await;
+        // The roster read, the cap check, the id allocation and the
+        // insert are one `TeamStore::update`, so a concurrent status write
+        // cannot be lost to this save (and vice versa).
+        TeamStore::update(&self.team_dir, |config| {
+            // A team being torn down must not gain work. `/team cleanup`,
+            // `team_cleanup` and the Cleanup dialog all write `Disbanded`
+            // under this same exclusive lock before removing the directory,
+            // so a spawn that reaches the lock first makes the teardown's
+            // own roster check see a live member and abort; a spawn that
+            // reaches it afterwards sees `Disbanded` and stops here instead
+            // of creating a teammate whose directory is about to vanish.
+            if !config.status.accepts_new_work() {
+                anyhow::bail!(
+                    "cannot spawn teammate '{teammate_name}' in team '{}': the team is {}",
+                    self.team_name,
+                    config.status.as_str()
+                );
+            }
+            // SEC-codemason-team-004 (SECTASKS T-052): `max_teammates` was
+            // declared in `TeamSettings` but never consulted, so a blueprint or
+            // an LLM loop could spawn an unbounded number of concurrent
+            // teammate sessions (each an agent loop with its own LLM spend).
+            // Enforce the limit here, before a fresh id is allocated and while
+            // the spawn lock is held.
+            //
+            // teamssetup FR-016 / F-12: the check must run on **both** paths.
+            // It used to sit inside `if existing.is_none()`, so respawning an
+            // existing name skipped the cap entirely and an LLM loop that
+            // re-spawned one name repeatedly was unbounded. The count is now
+            // taken *including* the member being respawned, which is the
+            // roster the spawn would produce: a new name adds one to the
+            // active count, a respawn replaces a slot it already occupies.
+            let max_teammates = config.settings.max_teammates;
+            let existing = config.member_by_name(teammate_name).cloned();
+            // A respawn of a member that is still active reuses its slot, so it
+            // only has to fit the cap as it already does. A respawn of a
+            // terminal member (`Stopped`/`Failed`) or a brand-new name starts
+            // from no slot and must fit one more.
+            let respawn_reuses_slot = existing
+                .as_ref()
+                .is_some_and(|m| !matches!(m.status, MemberStatus::Stopped | MemberStatus::Failed));
+            let active = config
+                .members
+                .iter()
+                .filter(|m| !matches!(m.status, MemberStatus::Stopped | MemberStatus::Failed))
+                .count();
+            if max_teammates > 0 && !respawn_reuses_slot && active >= max_teammates {
+                // FR-032: name the limit, the current count, and the one action
+                // that frees a slot, so the refusal is actionable as written.
+                anyhow::bail!(
+                    "cannot spawn teammate '{teammate_name}' in team '{}': {active} teammate(s) \
+                     are already live and the configured maximum is {max_teammates}. Shut one \
+                     down with `team_shutdown_teammate`, or raise `max_teammates` in the team's \
+                     settings",
+                    self.team_name
+                );
+            }
+            // FR-008: the record is inserted in `Spawning` (the status
+            // `TeamMember::new` already sets) or, for a respawn, the existing
+            // records are updated here. The move to `Spawning` itself is made
+            // through `set_member_status` below, after the lock is released, so
+            // a respawn of a terminal member validates `Failed | Stopped ->
+            // Spawning` against the transition table instead of bypassing it.
+            let id = if let Some(existing) = existing {
+                tracing::debug!(team = %self.team_name, teammate = %teammate_name, agent_id = %existing.agent_id, "Reusing existing member record for spawn");
+                existing.agent_id.clone()
+            } else {
+                let id = config.next_agent_id();
+                tracing::info!(team = %self.team_name, teammate = %teammate_name, agent_id = %id, "Allocating new agent id and recording Spawning member");
+                let mut member = TeamMember::new(teammate_name, &id, resolved_agent_type);
+                member.model_override = teammate_model.cloned();
+                config.members.push(member);
+                id
+            };
+            // Persist now so external tools (e.g., team_create) see the member.
+            Ok(id)
+        })
+    }
+
+    /// Records the teammate's child session on its member record and reads
+    /// what its prompt needs, in one store write: the other members'
+    /// `(name, agent id)` pairs, its memory scope and `auto_claim_tasks`.
+    ///
+    /// PERF-024: this second config write does not need the spawn_lock:
+    /// it only updates the *this* agent's* own member record (looked up
+    /// by `agent_id`, which is now unique and owned by this caller), and
+    /// `TeamStore::save` already takes the config.json `flock` for atomic
+    /// write safety. The only state that needs serialisation across
+    /// concurrent spawns - the agent-ID allocation - already happened
+    /// under the lock in [`Self::reserve_member`].
+    ///
+    /// # Errors
+    ///
+    /// Fails when the team config cannot be read or saved.
+    fn assign_child_session(
+        &self,
+        agent_id: &str,
+        child_sid: &str,
+    ) -> Result<(Vec<(String, String)>, super::config::MemoryScope, bool)> {
+        let (roster, mem_scope, auto_claim) = TeamStore::update(&self.team_dir, |config| {
+            if let Some(m) = config.member_by_id_mut(agent_id) {
+                m.session_id = Some(child_sid.to_string());
+                tracing::info!(team = %self.team_name, teammate = %m.name, agent_id = %agent_id, session_id = %child_sid, "Updated team config with session id");
+            } else {
+                tracing::warn!(team = %self.team_name, agent_id = %agent_id, "Could not find member by id when updating session info");
+            }
+            let roster: Vec<(String, String)> = config
+                .members
+                .iter()
+                .filter(|m| m.agent_id != agent_id)
+                .map(|m| (m.name.clone(), m.agent_id.clone()))
+                .collect();
+            let mem_scope = config
+                .member_by_id(agent_id)
+                .map_or(super::config::MemoryScope::None, |m| m.memory_scope);
+            // FR-027: read the same setting `auto_claim_on_idle` reads, from
+            // the same store read, so the prompt cannot describe a claim rule
+            // the runtime will not apply.
+            let auto_claim = config.settings.auto_claim_tasks;
+            Ok((roster, mem_scope, auto_claim))
+        })?;
+        tracing::debug!(team = %self.team_name, agent_id = %agent_id, "Team config saved after session assignment");
+        Ok((roster, mem_scope, auto_claim))
+    }
+
+    /// The teammate's agent definition with its model resolved: the
+    /// per-teammate override, a pinned model, the lead's model, and finally
+    /// the built-in `general` agent's model.
+    fn teammate_agent(
+        &self,
+        teammate_name: &str,
+        agent_type: &str,
+        teammate_model: Option<&crate::agent::ModelRef>,
+        lead_model: Option<&crate::agent::ModelRef>,
+        working_dir: &Path,
+    ) -> Arc<AgentInfo> {
+        // The resolved configuration, not `Config::default()`: a teammate's
+        // agent profile (its model, prompt and step bounds) comes from
+        // `agent.<name>` in the user's config, so a defaulted config left every
+        // teammate with no model unless the caller supplied an override and the
+        // spawn failed with "Agent 'general' has no model configured".
+        let config = Config::load().unwrap_or_default();
+        let mut agent = teammate_agent_info(agent_type, &config, working_dir);
+        apply_teammate_model_override(Arc::make_mut(&mut agent), teammate_model, lead_model);
+
+        // Ensure the agent has a model configured. Some custom agent names may
+        // not resolve to a configured model; fall back to the built-in "general"
+        // agent's model to avoid immediate startup failures in the agent loop.
+        if agent.model.is_none()
+            && let Ok(default_agent) = crate::agent::resolve_agent("general", &config)
+        {
+            Arc::make_mut(&mut agent).model = default_agent.model.clone();
+            tracing::info!(team = %self.team_name, teammate = %teammate_name, agent_type = %agent_type, "No model on agent; falling back to 'general' model");
+        }
+        agent
+    }
+
+    /// Appends the team context block, and the team memory when the member
+    /// or its agent profile enables it, to `agent`'s system prompt.
+    ///
+    /// # Errors
+    ///
+    /// Fails when memory is enabled and the session processor has gone.
+    fn add_team_context(
+        &self,
+        agent: &mut Arc<AgentInfo>,
+        teammate_name: &str,
+        agent_id: &str,
+        teammate_roster: &[(String, String)],
+        auto_claim_tasks: bool,
+        memory_scope: super::config::MemoryScope,
+    ) -> Result<()> {
+        let team_addition = build_team_prompt_addition(
+            &self.team_name,
+            teammate_name,
+            agent_id,
+            teammate_roster,
+            auto_claim_tasks,
+        );
+        // Append the team context block to the agent's system prompt.
+        let base = agent.prompt.as_deref().unwrap_or("");
+        Arc::make_mut(agent).prompt = Some(Arc::from(format!("{base}\n{team_addition}")));
+
+        // -- Persistent memory injection ------------------------------------
+        // Resolve memory scope: member-level config (from blueprint) takes
+        // priority, then the agent profile's setting, then None.
+        let effective_scope = if memory_scope == super::config::MemoryScope::None {
+            match agent.memory.as_str() {
+                "user" => super::config::MemoryScope::User,
+                "project" => super::config::MemoryScope::Project,
+                _ => super::config::MemoryScope::None,
+            }
+        } else {
+            memory_scope
+        };
+        if effective_scope != super::config::MemoryScope::None {
+            let processor = self.processor.upgrade().ok_or_else(|| {
+                anyhow::anyhow!("session processor unavailable (dropped); cannot load team memory")
+            })?;
+            let storage = processor.session_manager.storage();
+            let memory_block = load_team_memory_block(storage, &self.team_name, teammate_name);
+            let current = agent.prompt.as_deref().unwrap_or("");
+            Arc::make_mut(agent).prompt = Some(Arc::from(format!("{current}{memory_block}")));
+        }
+        Ok(())
     }
 
     // -- Mailbox polling ---------------------------------------------------
@@ -3149,189 +3317,213 @@ impl TeamManager {
                     tracing::debug!(team = %manager.team_name, "watchdog: cancelled; exiting");
                     break;
                 }
-                // Collect candidates whose last_progress is older than the timeout.
-                //
-                // PERF-025: DashMap - iterate directly via `.iter()`; the
-                // returned iterator yields `(String, TeammateHandle)` owned
-                // entries (key is `String`, value is deref'd). No async read
-                // guard is held across the iteration boundary.
-                let stale: Vec<(String, std::time::Instant)> = {
-                    let now = std::time::Instant::now();
-                    manager
-                        .handles
-                        .iter()
-                        .filter_map(|entry| {
-                            let id = entry.key().clone();
-                            let h = entry.value();
-                            let lp = *h
-                                .last_progress
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            if now.duration_since(lp) > timeout {
-                                Some((id, lp))
-                            } else {
-                                None
-                            }
-                        })
-                        .collect()
-                };
-
-                // Nothing to police: no teammate handle is registered, so no
-                // member can be stalled. Skip the tick before touching disk.
-                //
-                // The config read below opens the companion `config.json.lock`
-                // with `create(true)`, i.e. it *creates* a file inside the team
-                // directory on every tick. An idle or freshly created team has
-                // an empty handle map, so that read was pure overhead - one
-                // `open` per tick forever - and it also re-created a file in a
-                // tree an operator was deleting, making `remove_dir_all` fail
-                // with ENOTEMPTY (the CI failure in
-                // `test_slash_arms_deep::team_forcecleanup_with_missing_directory_reports_failure`,
-                // where the immediate first tick raced the test's removal).
-                if stale.is_empty() {
-                    continue;
-                }
-
-                // FR-012: read the config once per tick and let every stale
-                // member's status be looked up in that one parse. One read
-                // failing means the watchdog cannot confirm any member is live,
-                // so the whole tick is a no-op ("never fail a member it cannot
-                // confirm is live") and every handle keeps its stale marker for
-                // the next tick to reconsider.
-                let config = match manager.cached_config() {
-                    Ok(config) => Some(config),
-                    Err(e) => {
-                        tracing::warn!(
-                            team = %manager.team_name,
-                            error = %e,
-                            "watchdog: cannot read team config; skipping this tick"
-                        );
-                        None
-                    }
-                };
-
-                for (agent_id, last_progress) in stale {
-                    // FR-012: every status is classified explicitly - there is no
-                    // fall-through and no `unwrap_or(false)` default. The verdict
-                    // below is the only place a member can be failed, so each
-                    // status has to name its own outcome here.
-                    //
-                    // A member missing from the config (or from a tick whose
-                    // config could not be read) is treated as not live: the
-                    // watchdog never fails a member it cannot confirm is live.
-                    let status = config
-                        .as_ref()
-                        .and_then(|c| c.member_by_id(&agent_id).map(|m| m.status));
-                    match status {
-                        // Live: the member holds an outstanding action it must
-                        // finish on its own, so a silent member is genuinely
-                        // stalled and is eligible for a failure verdict.
-                        Some(MemberStatus::Spawning)
-                        | Some(MemberStatus::Working)
-                        | Some(MemberStatus::ShuttingDown) => {}
-                        // Parked: waiting on something external (a task, a plan
-                        // verdict, a dependency, the lead). Time spent parked is
-                        // not evidence of a wedge, so it can never be failed -
-                        // however long ago it last made progress.
-                        Some(MemberStatus::Idle)
-                        | Some(MemberStatus::PlanPending)
-                        | Some(MemberStatus::Blocked)
-                        | Some(MemberStatus::Suspended) => {
-                            // Refresh the marker so a parked member is not
-                            // re-examined on every tick while it waits.
-                            if let Some(h) = manager.handles.get(&agent_id) {
-                                *h.last_progress
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                                    std::time::Instant::now();
-                            }
-                            continue;
-                        }
-                        // Terminal: no session is left to fail.
-                        Some(MemberStatus::Stopped) | Some(MemberStatus::Failed) => {
-                            if let Some(h) = manager.handles.get(&agent_id) {
-                                *h.last_progress
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                                    std::time::Instant::now();
-                            }
-                            continue;
-                        }
-                        // Member absent from a config that was read, or no config
-                        // at all: not confirmed live, so not failed.
-                        None => {
-                            tracing::debug!(
-                                team = %manager.team_name,
-                                agent_id = %agent_id,
-                                "watchdog: member status unavailable; not eligible for failure"
-                            );
-                            continue;
-                        }
-                    }
-
-                    tracing::warn!(
-                        team = %manager.team_name,
-                        agent_id = %agent_id,
-                        ?last_progress,
-                        "watchdog: no progress for teammate within timeout; marking Failed"
-                    );
-
-                    // Set cancel flags so any live agent loop terminates.
-                    // PERF-025: DashMap - `.get()` returns a short-lived guard.
-                    if let Some(h) = manager.handles.get(&agent_id) {
-                        h.cancel.store(true, Ordering::Relaxed);
-                        h.poll_cancel.store(true, Ordering::Relaxed);
-                        h.notify.notify_one();
-                    }
-                    deregister_notifier(&manager.team_dir, &agent_id);
-
-                    // Mark Failed on disk through the single status writer
-                    // (FR-008), so the move is validated, publishes exactly one
-                    // `TeammateStatusChanged`, and drops the caches whose answers
-                    // it invalidates. `last_spawn_error` accompanies the move and
-                    // lands in the same `config.json` write.
-                    //
-                    // The read failed before the write, so a member that vanished
-                    // in between yields an error here rather than being failed;
-                    // best-effort, logged so an unpersisted failure is visible.
-                    let error_msg = format!(
-                        "watchdog: no progress for {agent_id} within {}s",
-                        timeout.as_secs()
-                    );
-                    if let Err(e) = manager.update_member(&agent_id, |m| {
-                        m.last_spawn_error = Some(error_msg.clone());
-                    }) {
-                        tracing::warn!(team = %manager.team_name, agent = %agent_id,
-                            error = %e, "failed to record watchdog error on teammate");
-                    }
-                    match manager.set_member_status(
-                        &agent_id,
-                        MemberStatus::Failed,
-                        TransitionCause::WatchdogTimeout,
-                    ) {
-                        Ok(_) => {}
-                        Err(e) => {
-                            // A member that moved to a status from which `Failed`
-                            // is illegal (or vanished) keeps its status: the
-                            // verdict is lost for this tick, and the failure is
-                            // logged rather than forced through the table.
-                            tracing::warn!(team = %manager.team_name, agent = %agent_id,
-                                error = %e, "failed to persist teammate-failed state");
-                        }
-                    }
-
-                    manager.event_bus.publish(Event::TeammateFailed {
-                        session_id: manager.lead_session_id.clone(),
-                        team_name: manager.team_name.clone(),
-                        agent_id: agent_id.clone(),
-                        error: error_msg,
-                    });
-                }
+                manager.watchdog_tick(timeout);
             }
         });
         // Idle-CPU fix: remember the task so `Drop` can abort it instead of
         // leaving a 30 s-interval tick running for the rest of the session.
         *self.watchdog_handle.lock() = Some(task_handle);
+    }
+
+    /// One watchdog tick: fails every live member whose last progress is
+    /// older than `timeout`. See [`Self::start_watchdog`].
+    fn watchdog_tick(&self, timeout: Duration) {
+        let stale = self.stale_handles(timeout);
+
+        // Nothing to police: no teammate handle is registered, so no
+        // member can be stalled. Skip the tick before touching disk.
+        //
+        // The config read below opens the companion `config.json.lock`
+        // with `create(true)`, i.e. it *creates* a file inside the team
+        // directory on every tick. An idle or freshly created team has
+        // an empty handle map, so that read was pure overhead - one
+        // `open` per tick forever - and it also re-created a file in a
+        // tree an operator was deleting, making `remove_dir_all` fail
+        // with ENOTEMPTY (the CI failure in
+        // `test_slash_arms_deep::team_forcecleanup_with_missing_directory_reports_failure`,
+        // where the immediate first tick raced the test's removal).
+        if stale.is_empty() {
+            return;
+        }
+
+        // FR-012: read the config once per tick and let every stale
+        // member's status be looked up in that one parse. One read
+        // failing means the watchdog cannot confirm any member is live,
+        // so the whole tick is a no-op ("never fail a member it cannot
+        // confirm is live") and every handle keeps its stale marker for
+        // the next tick to reconsider.
+        let config = match self.cached_config() {
+            Ok(config) => Some(config),
+            Err(e) => {
+                tracing::warn!(
+                    team = %self.team_name,
+                    error = %e,
+                    "watchdog: cannot read team config; skipping this tick"
+                );
+                None
+            }
+        };
+
+        for (agent_id, last_progress) in stale {
+            if self.watchdog_may_fail(&agent_id, config.as_ref()) {
+                self.fail_stalled_member(&agent_id, last_progress, timeout);
+            }
+        }
+    }
+
+    /// The members whose last progress is older than `timeout`, with that
+    /// last progress.
+    ///
+    /// PERF-025: DashMap - iterate directly via `.iter()`; the
+    /// returned iterator yields `(String, TeammateHandle)` owned
+    /// entries (key is `String`, value is deref'd). No async read
+    /// guard is held across the iteration boundary.
+    fn stale_handles(&self, timeout: Duration) -> Vec<(String, std::time::Instant)> {
+        let now = std::time::Instant::now();
+        self.handles
+            .iter()
+            .filter_map(|entry| {
+                let id = entry.key().clone();
+                let h = entry.value();
+                let lp = *h
+                    .last_progress
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if now.duration_since(lp) > timeout {
+                    Some((id, lp))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// Whether the stale member `agent_id` is live in `config` and so
+    /// eligible for the watchdog's failure verdict. A parked or terminal
+    /// member has its progress marker refreshed instead.
+    fn watchdog_may_fail(&self, agent_id: &str, config: Option<&TeamConfig>) -> bool {
+        // FR-012: every status is classified explicitly - there is no
+        // fall-through and no `unwrap_or(false)` default. The verdict
+        // is the only place a member can be failed, so each
+        // status has to name its own outcome here.
+        //
+        // A member missing from the config (or from a tick whose
+        // config could not be read) is treated as not live: the
+        // watchdog never fails a member it cannot confirm is live.
+        let status = config.and_then(|c| c.member_by_id(agent_id).map(|m| m.status));
+        match status {
+            // Live: the member holds an outstanding action it must
+            // finish on its own, so a silent member is genuinely
+            // stalled and is eligible for a failure verdict.
+            Some(MemberStatus::Spawning)
+            | Some(MemberStatus::Working)
+            | Some(MemberStatus::ShuttingDown) => true,
+            // Parked: waiting on something external (a task, a plan
+            // verdict, a dependency, the lead). Time spent parked is
+            // not evidence of a wedge, so it can never be failed -
+            // however long ago it last made progress.
+            Some(MemberStatus::Idle)
+            | Some(MemberStatus::PlanPending)
+            | Some(MemberStatus::Blocked)
+            | Some(MemberStatus::Suspended) => {
+                // Refresh the marker so a parked member is not
+                // re-examined on every tick while it waits.
+                self.refresh_progress_marker(agent_id);
+                false
+            }
+            // Terminal: no session is left to fail.
+            Some(MemberStatus::Stopped) | Some(MemberStatus::Failed) => {
+                self.refresh_progress_marker(agent_id);
+                false
+            }
+            // Member absent from a config that was read, or no config
+            // at all: not confirmed live, so not failed.
+            None => {
+                tracing::debug!(
+                    team = %self.team_name,
+                    agent_id = %agent_id,
+                    "watchdog: member status unavailable; not eligible for failure"
+                );
+                false
+            }
+        }
+    }
+
+    /// Resets `agent_id`'s progress marker to now.
+    fn refresh_progress_marker(&self, agent_id: &str) {
+        if let Some(h) = self.handles.get(agent_id) {
+            *h.last_progress
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = std::time::Instant::now();
+        }
+    }
+
+    /// The watchdog's failure verdict for the stalled live member `agent_id`:
+    /// cancel its loops, record `Failed` with the reason, and publish
+    /// `TeammateFailed`.
+    fn fail_stalled_member(
+        &self,
+        agent_id: &str,
+        last_progress: std::time::Instant,
+        timeout: Duration,
+    ) {
+        tracing::warn!(
+            team = %self.team_name,
+            agent_id = %agent_id,
+            ?last_progress,
+            "watchdog: no progress for teammate within timeout; marking Failed"
+        );
+
+        // Set cancel flags so any live agent loop terminates.
+        // PERF-025: DashMap - `.get()` returns a short-lived guard.
+        if let Some(h) = self.handles.get(agent_id) {
+            h.cancel.store(true, Ordering::Relaxed);
+            h.poll_cancel.store(true, Ordering::Relaxed);
+            h.notify.notify_one();
+        }
+        deregister_notifier(&self.team_dir, agent_id);
+
+        // Mark Failed on disk through the single status writer
+        // (FR-008), so the move is validated, publishes exactly one
+        // `TeammateStatusChanged`, and drops the caches whose answers
+        // it invalidates. `last_spawn_error` accompanies the move and
+        // lands in the same `config.json` write.
+        //
+        // The read failed before the write, so a member that vanished
+        // in between yields an error here rather than being failed;
+        // best-effort, logged so an unpersisted failure is visible.
+        let error_msg = format!(
+            "watchdog: no progress for {agent_id} within {}s",
+            timeout.as_secs()
+        );
+        if let Err(e) = self.update_member(agent_id, |m| {
+            m.last_spawn_error = Some(error_msg.clone());
+        }) {
+            tracing::warn!(team = %self.team_name, agent = %agent_id,
+                error = %e, "failed to record watchdog error on teammate");
+        }
+        match self.set_member_status(
+            agent_id,
+            MemberStatus::Failed,
+            TransitionCause::WatchdogTimeout,
+        ) {
+            Ok(_) => {}
+            Err(e) => {
+                // A member that moved to a status from which `Failed`
+                // is illegal (or vanished) keeps its status: the
+                // verdict is lost for this tick, and the failure is
+                // logged rather than forced through the table.
+                tracing::warn!(team = %self.team_name, agent = %agent_id,
+                    error = %e, "failed to persist teammate-failed state");
+            }
+        }
+
+        self.event_bus.publish(Event::TeammateFailed {
+            session_id: self.lead_session_id.clone(),
+            team_name: self.team_name.clone(),
+            agent_id: agent_id.to_string(),
+            error: error_msg,
+        });
     }
 
     /// M6-T2 / FR-024: reset **every** `InProgress` task in `team_dir` to
