@@ -18,6 +18,15 @@
 //! per-commit one (`DedupScope::HeadCommit`, the CI kind) are recorded and
 //! dedup their items.
 //!
+//! The column is also how the age prune tells the two identities apart, and a
+//! row the old release wrote cannot carry it, so the migration has to infer each
+//! row's scope from its kind. The fixture therefore also holds an aged review
+//! item and an aged CI item at a commit the branch has moved past, and the prune
+//! at the end must keep the first (its identity lives for the binding) while
+//! dropping the second (it only ever covered that commit). Without the inferred
+//! scope the review row is deleted too, and the next poll reads the comment the
+//! session already answered as new.
+//!
 //! The fixture lives under the git-ignored `target/temp/` tree, so a test run
 //! leaves the repository untouched.
 
@@ -32,6 +41,12 @@ const PRE_BINDING_SCOPED_VERSION: &str = "17";
 
 const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+/// The commit the pre-`binding_scoped` release recorded its rows at: the branch
+/// has long moved past it by the time the upgrade happens.
+const SHA_OLD: &str = "cccccccccccccccccccccccccccccccccccccccc";
+/// How old those rows are, in days - past the 30-day window the prune below
+/// uses, so only the row's scope can keep it.
+const AGED_DAYS: i64 = 60;
 
 /// A database file unique to `name`, under the git-ignored `target/temp/` tree.
 fn db_path(name: &str) -> PathBuf {
@@ -78,6 +93,23 @@ fn rewind_to_pre_binding_scoped(storage: &Storage) {
         .expect("rewind to a pre-binding_scoped schema");
 }
 
+/// Records an event row the way the pre-`binding_scoped` release did: the column
+/// does not exist yet, so the row cannot say whether its identity lives for the
+/// binding, and the migration has to infer that from `kind`.
+fn insert_legacy_event(storage: &Storage, kind: &str, item: &str, days_ago: i64) {
+    let fired_at = (chrono::Utc::now() - chrono::Duration::days(days_ago)).to_rfc3339();
+    let guard = storage.conn_lock_for_test().expect("lock");
+    guard
+        .execute(
+            "INSERT INTO autofix_events \
+                 (session_id, head_sha, kind, item_id, fired_at, reason) \
+             VALUES ('s', ?1, ?2, ?3, ?4, \
+                     'PR #198 auto-fix: recorded before the column existed')",
+            [SHA_OLD, kind, item, fired_at.as_str()],
+        )
+        .expect("insert a pre-binding_scoped event row");
+}
+
 /// Reopening a database that reports schema version 17 must add
 /// `binding_scoped`, so the wake-up write that names it records the item instead
 /// of failing on a missing column.
@@ -96,7 +128,14 @@ fn test_binding_scoped_wakeups_survive_upgrading_a_database_that_lacked_it() {
         assert!(storage.set_session_autofix("s", true).expect("autofix on"));
     }
 
-    rewind_to_pre_binding_scoped(&Storage::open(&path).expect("reopen to rewind"));
+    // The shape the 17 release left, plus the rows it recorded while it ran:
+    // one review item and one CI item at a commit the branch has moved past.
+    {
+        let legacy = Storage::open(&path).expect("reopen to rewind");
+        rewind_to_pre_binding_scoped(&legacy);
+        insert_legacy_event(&legacy, "review", "comment:700", AGED_DAYS);
+        insert_legacy_event(&legacy, "ci", "check:700", AGED_DAYS);
+    }
 
     // Reopening must take the migration path; the fast path only runs for a
     // database that already reports the current `SCHEMA_VERSION`.
@@ -124,6 +163,31 @@ fn test_binding_scoped_wakeups_survive_upgrading_a_database_that_lacked_it() {
             version,
             SCHEMA_VERSION.to_string(),
             "the migration must record the current SCHEMA_VERSION"
+        );
+
+        // A row the old release wrote carries no scope of its own, so the
+        // migration infers it from the kind. The review identity has to live for
+        // the binding; the CI one only ever covered its own commit.
+        let scope_of = |kind: &str, item: &str| -> i64 {
+            guard
+                .query_row(
+                    "SELECT binding_scoped FROM autofix_events \
+                     WHERE kind = ?1 AND item_id = ?2",
+                    [kind, item],
+                    |r| r.get(0),
+                )
+                .expect("probe the row's scope")
+        };
+        assert_eq!(
+            scope_of("review", "comment:700"),
+            1,
+            "a review item recorded before the column existed must dedup for the \
+             life of the binding"
+        );
+        assert_eq!(
+            scope_of("ci", "check:700"),
+            0,
+            "a CI item stays tied to its own commit"
         );
     }
 
@@ -183,11 +247,34 @@ fn test_binding_scoped_wakeups_survive_upgrading_a_database_that_lacked_it() {
     );
 
     // The prune reads the column to tell an identity that lives for the binding
-    // from one that only covers a commit; it must run rather than fail. The
-    // window is wide enough that nothing recorded above is old enough to drop.
-    storage
-        .prune_autofix_history(chrono::Duration::days(30), 5)
+    // from one that only covers a commit. One commit of history is kept, and
+    // both commits recorded above are newer than the aged rows, so those rows are
+    // left to the age rule: the review one survives on its scope alone, and the
+    // CI one is dropped, which is what shows the prune actually ran.
+    let (pruned, _) = storage
+        .prune_autofix_history(chrono::Duration::days(30), 1)
         .expect("prune reads binding_scoped");
+    assert!(pruned >= 1, "the aged CI row is prunable: {pruned} dropped");
+
+    let remaining: Vec<(String, String)> = {
+        let guard = storage.conn_lock_for_test().expect("lock");
+        let mut stmt = guard
+            .prepare(
+                "SELECT kind, item_id FROM autofix_events \
+                 WHERE head_sha = ?1 ORDER BY kind, item_id",
+            )
+            .expect("prepare");
+        stmt.query_map([SHA_OLD], |r| Ok((r.get(0)?, r.get(1)?)))
+            .expect("query the aged commit")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("collect the aged commit's rows")
+    };
+    assert_eq!(
+        remaining,
+        vec![("review".to_string(), "comment:700".to_string())],
+        "the binding-scoped identity outlives the age window; the per-commit one \
+         does not"
+    );
 
     let wakeups = storage
         .autofix_wakeups(&request(), 10)
