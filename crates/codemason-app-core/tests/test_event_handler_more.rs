@@ -74,6 +74,7 @@ async fn permission_replied_removes_request_and_restores_working_status() {
         description: "write a file".to_string(),
         options: Vec::new(),
         tool_call: None,
+        timeout_secs: None,
     })
     .await;
     assert_eq!(app.session.permission_queue.len(), 1);
@@ -107,6 +108,7 @@ async fn duplicate_permission_request_is_deduplicated() {
             description: "run".to_string(),
             options: Vec::new(),
             tool_call: None,
+            timeout_secs: None,
         })
         .await;
     }

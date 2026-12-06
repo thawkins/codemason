@@ -713,6 +713,7 @@ fn convert_extracted_event(event: codemason_tools_core::event::Event) -> Option<
             description,
             options,
             tool_call,
+            timeout_secs,
         } => Some(Event::PermissionRequested {
             session_id,
             request_id,
@@ -720,6 +721,7 @@ fn convert_extracted_event(event: codemason_tools_core::event::Event) -> Option<
             description,
             options,
             tool_call,
+            timeout_secs,
         }),
         codemason_tools_core::event::Event::ShellCwdChanged { session_id, cwd } => {
             Some(Event::ShellCwdChanged { session_id, cwd })
@@ -1234,6 +1236,7 @@ fn convert_extracted_extended_event(
             description,
             options,
             tool_call,
+            timeout_secs,
         } => Some(Event::PermissionRequested {
             session_id,
             request_id,
@@ -1241,6 +1244,7 @@ fn convert_extracted_extended_event(
             description,
             options,
             tool_call,
+            timeout_secs,
         }),
         codemason_tools_extended::event::Event::ShellCwdChanged { session_id, cwd } => {
             Some(Event::ShellCwdChanged { session_id, cwd })

@@ -741,6 +741,9 @@ async fn prompt_for_permission(
         // The call this check runs for, when the dispatch said
         // (`check_permission_for_call`).
         tool_call: PERMISSION_CALL.try_with(Clone::clone).ok(),
+        // The real wait: a forced checkpoint uses the configurable
+        // `checkpoint_timeout_secs`, not the ordinary 120 s (D-06).
+        timeout_secs: Some(timeout_secs),
     });
 
     let timeout = tokio::time::Duration::from_secs(timeout_secs);
@@ -1036,7 +1039,7 @@ pub async fn check_permission_with_prompt(
                 if checkpoint_forced {
                     checkpoint_timeout_secs
                 } else {
-                    120
+                    codemason_types::event::DEFAULT_PERMISSION_TIMEOUT_SECS
                 },
             )
             .await;
@@ -1171,6 +1174,7 @@ pub async fn check_tool_repeat_guard(
         description: format!("{tool_name}: {reason}. Continue?"),
         options: vec![],
         tool_call: None,
+        timeout_secs: Some(timeout_secs),
     });
 
     let timeout = tokio::time::Duration::from_secs(timeout_secs);

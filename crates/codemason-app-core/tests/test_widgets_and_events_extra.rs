@@ -1117,6 +1117,7 @@ async fn event_permission_and_question_requests_are_recorded() {
         description: "write a file".to_string(),
         options: vec![],
         tool_call: None,
+        timeout_secs: None,
     })
     .await;
     assert_eq!(app.session.permission_queue.len(), 1);

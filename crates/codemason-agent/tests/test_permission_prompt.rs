@@ -425,3 +425,29 @@ async fn test_prompt_for_a_call_carries_the_call_and_its_input() {
     assert_eq!(carried, None);
     let _ = plain.await;
 }
+
+/// The request reports the wait the prompt will actually use, so a frontend's
+/// countdown matches it (audit AC2-05, owner decision D-06): a forced
+/// checkpoint publishes its configurable timeout rather than the ordinary
+/// prompt's 120 seconds.
+#[tokio::test]
+async fn test_request_reports_the_checkpoint_timeout() {
+    let (checker, event_bus) = harness();
+    let mut rx = event_bus.subscribe();
+    let watcher = tokio::spawn(async move {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            match tokio::time::timeout(remaining, rx.recv()).await {
+                Ok(Ok(Event::PermissionRequested { timeout_secs, .. })) => return timeout_secs,
+                Ok(Ok(_)) => continue,
+                other => panic!("no PermissionRequested within 5s: {other:?}"),
+            }
+        }
+    });
+
+    // Unanswered: the 1-second checkpoint window times out to a deny.
+    let action = ask(&checker, &event_bus, "session-timeout-field", true, 1).await;
+    assert_eq!(action, PermissionAction::Deny);
+    assert_eq!(watcher.await.expect("watcher finishes"), Some(1));
+}

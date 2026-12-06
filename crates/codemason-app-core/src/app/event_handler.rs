@@ -277,6 +277,7 @@ impl App {
                 ref description,
                 ref options,
                 ref tool_call,
+                timeout_secs,
             } => {
                 self.on_permission_requested(
                     session_id,
@@ -285,6 +286,7 @@ impl App {
                     description,
                     options,
                     tool_call.as_ref(),
+                    timeout_secs,
                 );
             }
             Event::QuestionRequested {
@@ -1423,6 +1425,7 @@ impl App {
         description: &str,
         options: &[String],
         tool_call: Option<&codemason_types::event::PermissionToolCall>,
+        timeout_secs: Option<u64>,
     ) {
         if self.is_current_session(session_id) {
             // Deduplicate: skip if this request_id is already queued.
@@ -1454,7 +1457,11 @@ impl App {
                     patterns: vec![description.to_string()],
                     metadata: serde_json::json!({
                         "created_at": created_at,
-                        "timeout_secs": 120u64,
+                        // The requester's real wait (D-06); a request
+                        // that does not say gets the ordinary prompt's.
+                        "timeout_secs": timeout_secs.unwrap_or(
+                            codemason_types::event::DEFAULT_PERMISSION_TIMEOUT_SECS
+                        ),
                         "options": options,
                         // The call the request is about, with the input it
                         // will run with, for the dialog's preview.

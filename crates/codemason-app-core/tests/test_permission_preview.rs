@@ -43,6 +43,7 @@ async fn request(
             name: name.to_string(),
             input,
         }),
+        timeout_secs: None,
     })
     .await;
     let queued = app

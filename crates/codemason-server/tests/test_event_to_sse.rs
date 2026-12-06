@@ -207,6 +207,7 @@ fn test_permission_requested() {
         description: "Write to /tmp/out".into(),
         options: vec![],
         tool_call: None,
+        timeout_secs: None,
     });
     assert_eq!(name, "permission_requested");
     assert_eq!(v["permission"], "file:write");
