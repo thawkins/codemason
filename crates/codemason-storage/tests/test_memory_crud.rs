@@ -1,19 +1,28 @@
 //! Isolation coverage for the structured-memory CRUD helpers not exercised by
-//! the transaction tests: `list_memories`, `list_memories_for_project`,
-//! `list_all_memories`, `count_memories`, `count_memories_for_project`,
+//! the transaction tests: `list_memories`, `list_memories_in_scope`,
+//! `list_all_memories`, `count_memories`, `count_memories_in_scope`,
 //! `update_memory_content`, `set_memory_tags`, `increment_memory_access`,
-//! `update_memory_confidence`, `clear_memories_for_project`.
+//! `update_memory_confidence`, `clear_memories_in_scope`.
 
-use codemason_storage::storage::Storage;
-use std::path::Path;
+use codemason_storage::storage::{MemoryScope, Storage};
+use std::path::PathBuf;
 
 fn storage() -> Storage {
     Storage::open_in_memory().expect("storage")
 }
 
+/// A scope with no project id: the legacy directory keys alone, which is what a
+/// row written before memories carried a project id is matched on.
+fn scope(dir: &str) -> MemoryScope {
+    MemoryScope {
+        project_id: String::new(),
+        directory: PathBuf::from(dir),
+    }
+}
+
 fn add(storage: &Storage, content: &str, project: &str) -> i64 {
     storage
-        .create_memory(content, "fact", "test", 0.8, project, "s1", &[])
+        .create_memory(content, "fact", "test", 0.8, project, "", "s1", &[])
         .expect("create")
 }
 
@@ -43,27 +52,29 @@ fn project_scope_matches_full_path_and_basename() {
     add(&storage, "full path row", "/work/myproj");
     add(&storage, "basename row", "myproj");
 
-    let dir = Path::new("/work/myproj");
+    let dir = "/work/myproj";
     assert_eq!(
-        storage.count_memories_for_project(dir).expect("count"),
+        storage.count_memories_in_scope(&scope(dir)).expect("count"),
         2,
         "both the full-path and basename keys are matched"
     );
 
-    let listed = storage.list_memories_for_project(dir, 10).expect("list");
+    let listed = storage
+        .list_memories_in_scope(&scope(dir), 10)
+        .expect("list");
     assert_eq!(listed.len(), 2);
 
     // A directory whose basename collides with nothing matches its full path.
-    let other = Path::new("/work/elsewhere");
+    let other = "/work/elsewhere";
     assert_eq!(
         storage
-            .count_memories_for_project(other)
+            .count_memories_in_scope(&scope(other))
             .expect("count other"),
         0
     );
     assert!(
         storage
-            .list_memories_for_project(other, 10)
+            .list_memories_in_scope(&scope(other), 10)
             .expect("list other")
             .is_empty()
     );
@@ -74,11 +85,14 @@ fn project_scope_with_empty_basename_uses_full_path_only() {
     let storage = storage();
     add(&storage, "root row", "/");
     // `Path::new("/")` has no final component, so only the full-path key applies.
-    let dir = Path::new("/");
-    assert_eq!(storage.count_memories_for_project(dir).expect("count"), 1);
+    let dir = "/";
+    assert_eq!(
+        storage.count_memories_in_scope(&scope(dir)).expect("count"),
+        1
+    );
     assert_eq!(
         storage
-            .list_memories_for_project(dir, 10)
+            .list_memories_in_scope(&scope(dir), 10)
             .expect("list")
             .len(),
         1
@@ -162,7 +176,7 @@ fn clear_memories_for_project_removes_only_that_project() {
     add(&storage, "legacy", "target");
 
     let removed = storage
-        .clear_memories_for_project(Path::new("/clear/target"))
+        .clear_memories_in_scope(&scope("/clear/target"))
         .expect("clear");
     assert_eq!(removed, 2, "full-path and basename rows both removed");
     assert_eq!(storage.count_memories().expect("count"), 1);
@@ -214,15 +228,7 @@ fn search_memories_for_project_excludes_other_projects() {
     add(&storage, "kafka retry backoff legacy", "");
 
     let scoped = storage
-        .search_memories_for_project(
-            Path::new("/work/alpha"),
-            "kafka",
-            None,
-            None,
-            10,
-            0.0,
-            false,
-        )
+        .search_memories_in_scope(&scope("/work/alpha"), "kafka", None, None, 10, 0.0, false)
         .expect("scoped search");
 
     let mut projects: Vec<&str> = scoped.iter().map(|m| m.project.as_str()).collect();
@@ -242,15 +248,7 @@ fn search_memories_for_project_matches_basename_key() {
     add(&storage, "unrelated note", "/work/beta");
 
     let found = storage
-        .search_memories_for_project(
-            Path::new("/work/alpha"),
-            "scoped",
-            None,
-            None,
-            10,
-            0.0,
-            false,
-        )
+        .search_memories_in_scope(&scope("/work/alpha"), "scoped", None, None, 10, 0.0, false)
         .expect("scoped search");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].project, "alpha");
@@ -263,28 +261,12 @@ fn search_memories_for_project_cross_project_returns_everything() {
     add(&storage, "shared term beta", "/work/beta");
 
     let scoped = storage
-        .search_memories_for_project(
-            Path::new("/work/alpha"),
-            "shared",
-            None,
-            None,
-            10,
-            0.0,
-            false,
-        )
+        .search_memories_in_scope(&scope("/work/alpha"), "shared", None, None, 10, 0.0, false)
         .expect("scoped");
     assert_eq!(scoped.len(), 1, "default scope is this project only");
 
     let everywhere = storage
-        .search_memories_for_project(
-            Path::new("/work/alpha"),
-            "shared",
-            None,
-            None,
-            10,
-            0.0,
-            true,
-        )
+        .search_memories_in_scope(&scope("/work/alpha"), "shared", None, None, 10, 0.0, true)
         .expect("cross-project");
     assert_eq!(
         everywhere.len(),
@@ -299,15 +281,7 @@ fn search_memories_for_project_bumps_access_counts() {
     let id = add(&storage, "count me", "/work/alpha");
 
     let _ = storage
-        .search_memories_for_project(
-            Path::new("/work/alpha"),
-            "count",
-            None,
-            None,
-            10,
-            0.0,
-            false,
-        )
+        .search_memories_in_scope(&scope("/work/alpha"), "count", None, None, 10, 0.0, false)
         .expect("scoped search");
 
     let rows = storage.list_memories("/work/alpha", 10).expect("list");
@@ -319,7 +293,7 @@ fn search_memories_for_project_bumps_access_counts() {
 }
 
 #[test]
-fn delete_memory_in_project_removes_only_its_own_rows() {
+fn delete_memory_in_scope_removes_only_its_own_rows() {
     // `delete_memory` has no project predicate, so a session in one checkout
     // could delete a memory recorded in another. The scoped variant is what
     // `memory_forget` calls while `memory.cross_project.enabled` is off.
@@ -329,7 +303,7 @@ fn delete_memory_in_project_removes_only_its_own_rows() {
 
     assert!(
         !storage
-            .delete_memory_in_project(beta, Path::new("/work/alpha"))
+            .delete_memory_in_scope(beta, &scope("/work/alpha"))
             .expect("delete"),
         "another project's id must not be deletable from this project"
     );
@@ -341,7 +315,7 @@ fn delete_memory_in_project_removes_only_its_own_rows() {
 
     assert!(
         storage
-            .delete_memory_in_project(alpha, Path::new("/work/alpha"))
+            .delete_memory_in_scope(alpha, &scope("/work/alpha"))
             .expect("delete"),
         "the session's own row must be deletable"
     );
@@ -353,7 +327,7 @@ fn delete_memory_in_project_removes_only_its_own_rows() {
 }
 
 #[test]
-fn delete_memory_in_project_reaches_legacy_rows() {
+fn delete_memory_in_scope_reaches_legacy_rows() {
     // A row auto-extracted before the project-key fix carries `project = ""`.
     // A project-scoped recall shows it, so the session must be able to remove
     // it through the same scope.
@@ -362,7 +336,7 @@ fn delete_memory_in_project_reaches_legacy_rows() {
 
     assert!(
         storage
-            .delete_memory_in_project(legacy, Path::new("/work/alpha"))
+            .delete_memory_in_scope(legacy, &scope("/work/alpha"))
             .expect("delete"),
         "a row a scoped recall can see must be deletable through the same scope"
     );
@@ -373,7 +347,7 @@ fn delete_memory_in_project_reaches_legacy_rows() {
 }
 
 #[test]
-fn delete_memories_by_filter_in_project_keeps_other_projects() {
+fn delete_memories_by_filter_in_scope_keeps_other_projects() {
     // The reported bug: `memory_forget({"category": "fact"})` in one checkout
     // erased matching notes from every checkout.
     let storage = storage();
@@ -381,13 +355,7 @@ fn delete_memories_by_filter_in_project_keeps_other_projects() {
     add(&storage, "beta fact", "/work/beta");
 
     let deleted = storage
-        .delete_memories_by_filter_in_project(
-            Path::new("/work/alpha"),
-            None,
-            None,
-            Some("fact"),
-            None,
-        )
+        .delete_memories_by_filter_in_scope(&scope("/work/alpha"), None, None, Some("fact"), None)
         .expect("scoped delete");
     assert_eq!(deleted, 1, "only this project's row is deleted");
 
@@ -397,12 +365,12 @@ fn delete_memories_by_filter_in_project_keeps_other_projects() {
 }
 
 #[test]
-fn delete_memories_by_filter_in_project_requires_a_criterion() {
+fn delete_memories_by_filter_in_scope_requires_a_criterion() {
     let storage = storage();
     add(&storage, "alpha fact", "/work/alpha");
 
     let err = storage
-        .delete_memories_by_filter_in_project(Path::new("/work/alpha"), None, None, None, None)
+        .delete_memories_by_filter_in_scope(&scope("/work/alpha"), None, None, None, None)
         .expect_err("a criterion is required");
     assert!(err.to_string().contains("At least one filter criterion"));
     assert_eq!(
@@ -413,7 +381,7 @@ fn delete_memories_by_filter_in_project_requires_a_criterion() {
 }
 
 #[test]
-fn delete_memories_by_filter_in_project_combines_scope_and_criteria() {
+fn delete_memories_by_filter_in_scope_combines_scope_and_criteria() {
     // The scope placeholder numbering must not collide with the criteria's, so
     // check every criterion alongside the project predicate.
     let storage = storage();
@@ -424,6 +392,7 @@ fn delete_memories_by_filter_in_project_combines_scope_and_criteria() {
             "test",
             0.2,
             "/work/alpha",
+            "",
             "s1",
             &["alpha-tag".to_string()],
         )
@@ -432,8 +401,8 @@ fn delete_memories_by_filter_in_project_combines_scope_and_criteria() {
     add(&storage, "alpha durable", "/work/alpha");
 
     let deleted = storage
-        .delete_memories_by_filter_in_project(
-            Path::new("/work/alpha"),
+        .delete_memories_by_filter_in_scope(
+            &scope("/work/alpha"),
             None,
             Some(0.5),
             Some("fact"),
@@ -443,4 +412,97 @@ fn delete_memories_by_filter_in_project_combines_scope_and_criteria() {
     assert_eq!(deleted, 1, "only the row matching every criterion");
     assert!(storage.get_memory(tagged).expect("get").is_none());
     assert!(storage.get_memory(untagged).expect("get").is_some());
+}
+
+#[test]
+fn a_memory_written_in_one_worktree_is_visible_from_another_in_the_same_project() {
+    // The reported bug: a session with its own git worktree stores its memories
+    // under a directory of its own, so the next session - in a fresh worktree,
+    // after a restart - saw an empty store even though the rows were there.
+    // Keying by the project fixes that: both directories resolve to one id.
+    let storage = storage();
+    let project_id = "86193eda-fe7a-48e4-84f9-367f0f531414";
+    storage
+        .create_memory(
+            "worktree one note",
+            "fact",
+            "test",
+            0.8,
+            "/work/worktrees/codemason-86193eda/first_branch",
+            project_id,
+            "s1",
+            &[],
+        )
+        .expect("create");
+
+    // A different worktree of the same project carries a different directory
+    // but the same project id.
+    let other_worktree = MemoryScope {
+        project_id: project_id.to_string(),
+        directory: PathBuf::from("/work/worktrees/codemason-86193eda/second_branch"),
+    };
+
+    assert_eq!(
+        storage
+            .count_memories_in_scope(&other_worktree)
+            .expect("count"),
+        1,
+        "the project's memories are shared across its worktrees"
+    );
+    let listed = storage
+        .list_memories_in_scope(&other_worktree, 10)
+        .expect("list");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].project_id, project_id);
+
+    let found = storage
+        .search_memories_in_scope(&other_worktree, "worktree", None, None, 10, 0.0, false)
+        .expect("search");
+    assert_eq!(found.len(), 1, "recall sees the other worktree's row");
+}
+
+#[test]
+fn a_scope_of_another_project_does_not_see_this_projects_rows() {
+    let storage = storage();
+    storage
+        .create_memory(
+            "belongs to alpha",
+            "fact",
+            "test",
+            0.8,
+            "/work/worktrees/alpha-11111111/one",
+            "11111111-2222-3333-4444-555555555555",
+            "s1",
+            &[],
+        )
+        .expect("create");
+
+    let beta = MemoryScope {
+        project_id: "99999999-8888-7777-6666-555555555555".to_string(),
+        directory: PathBuf::from("/work/worktrees/beta-99999999/one"),
+    };
+    assert_eq!(
+        storage.count_memories_in_scope(&beta).expect("count"),
+        0,
+        "another project's key matches nothing"
+    );
+}
+
+#[test]
+fn project_id_scoping_does_not_admit_another_projects_legacy_rows() {
+    // A row with no project id is matched on its legacy directory key only.
+    // A different directory must not pick it up merely because both have no
+    // project id.
+    let storage = storage();
+    add(&storage, "legacy alpha note", "/work/alpha");
+
+    let beta = MemoryScope {
+        project_id: "99999999-8888-7777-6666-555555555555".to_string(),
+        directory: PathBuf::from("/work/beta"),
+    };
+    assert_eq!(
+        storage.count_memories_in_scope(&beta).expect("count"),
+        0,
+        "a legacy row of another directory stays out of this scope"
+    );
 }

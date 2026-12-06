@@ -14,7 +14,7 @@ fn make_storage_with_memories(dir: &std::path::Path, count: usize, content_len: 
     for i in 0..count {
         let content = format!("memory-{i}-{}", "x".repeat(content_len));
         storage
-            .create_memory(&content, "fact", "test", 0.7, &project, "", &[])
+            .create_memory(&content, "fact", "test", 0.7, &project, "", "", &[])
             .expect("create memory");
     }
     storage

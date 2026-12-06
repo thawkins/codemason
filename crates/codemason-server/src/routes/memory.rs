@@ -22,6 +22,7 @@ use axum::{
 };
 use codemason_agent::event::Event;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{AppState, error_response, internal_error_response, serialize_response};
@@ -263,12 +264,30 @@ pub async fn store_memory(
     let storage = Arc::clone(&state.storage);
     let body_for_write = body.clone();
     let create_result = tokio::task::spawn_blocking(move || {
+        // Key the row the way the agent does - by the project it belongs to -
+        // so a memory posted to the API is recalled by the project's sessions
+        // and not only by a caller quoting the same directory string. A
+        // `project` that is not a directory is a client's own label, so it keeps
+        // the row keyed by that label alone rather than inventing a project
+        // record for it.
+        let project_dir = PathBuf::from(&body_for_write.project);
+        let scope = if !project_dir.is_dir() {
+            codemason_agent::storage::MemoryScope {
+                project_id: String::new(),
+                directory: project_dir,
+            }
+        } else if body_for_write.session_id.is_empty() {
+            storage.memory_scope(&project_dir)
+        } else {
+            storage.memory_scope_for_session(&body_for_write.session_id, &project_dir)
+        };
         storage.create_memory(
             &body_for_write.content,
             &body_for_write.category,
             &body_for_write.source,
             body_for_write.confidence,
             &body_for_write.project,
+            &scope.project_id,
             &body_for_write.session_id,
             &body_for_write.tags,
         )

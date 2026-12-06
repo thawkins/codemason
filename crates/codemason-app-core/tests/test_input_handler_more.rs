@@ -158,6 +158,7 @@ async fn memory_view_keys_route_to_scroll_actions() {
             source: "test".to_string(),
             confidence: 0.7,
             project: "p".to_string(),
+            project_id: String::new(),
             session_id: "s1".to_string(),
             created_at: String::new(),
             updated_at: String::new(),

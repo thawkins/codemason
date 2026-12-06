@@ -215,6 +215,7 @@ async fn memory_show_with_rows_renders_categories() {
             "manual",
             0.9,
             &cwd.to_string_lossy(),
+            "",
             "mem-test",
             &["demo".to_string()],
         )

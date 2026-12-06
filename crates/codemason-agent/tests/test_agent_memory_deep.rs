@@ -454,6 +454,7 @@ fn extract_dedup_against_stored_memory_suppresses_candidate() {
             "seed",
             0.5,
             "",
+            "",
             "s0",
             &[],
         )
@@ -571,7 +572,7 @@ fn extract_session_summary_with_legacy_path_key() {
 fn extract_decay_applies_to_aged_memory() {
     let storage = Storage::open_in_memory().expect("storage");
     storage
-        .create_memory("aged fact", "fact", "test", 0.9, "", "s1", &[])
+        .create_memory("aged fact", "fact", "test", 0.9, "", "", "s1", &[])
         .expect("create");
 
     // Age the memory by rewinding its timestamps via the raw connection.

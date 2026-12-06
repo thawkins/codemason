@@ -61,7 +61,7 @@ fn ctx_in_project(
 
 fn seed(storage: &Storage, content: &str, project: &str) {
     storage
-        .create_memory(content, "fact", "test", 0.9, project, "s0", &[])
+        .create_memory(content, "fact", "test", 0.9, project, "", "s0", &[])
         .expect("seed memory");
 }
 
@@ -294,7 +294,16 @@ async fn test_memory_forget_by_id_is_scoped_to_the_project() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     seed(&storage, "alpha note", "/work/alpha");
     let beta = storage
-        .create_memory("beta note", "fact", "test", 0.9, "/work/beta", "s0", &[])
+        .create_memory(
+            "beta note",
+            "fact",
+            "test",
+            0.9,
+            "/work/beta",
+            "",
+            "s0",
+            &[],
+        )
         .expect("seed beta");
 
     let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", Config::default());
@@ -318,10 +327,28 @@ async fn test_memory_forget_by_id_is_scoped_to_the_project() {
 async fn test_memory_forget_by_filter_is_scoped_to_the_project() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     storage
-        .create_memory("alpha fact", "fact", "test", 0.9, "/work/alpha", "s0", &[])
+        .create_memory(
+            "alpha fact",
+            "fact",
+            "test",
+            0.9,
+            "/work/alpha",
+            "",
+            "s0",
+            &[],
+        )
         .expect("seed alpha");
     storage
-        .create_memory("beta fact", "fact", "test", 0.9, "/work/beta", "s0", &[])
+        .create_memory(
+            "beta fact",
+            "fact",
+            "test",
+            0.9,
+            "/work/beta",
+            "",
+            "s0",
+            &[],
+        )
         .expect("seed beta");
 
     let ctx = ctx_in_project(storage.clone(), "sess-1", "/work/alpha", Config::default());
@@ -351,10 +378,28 @@ async fn test_memory_forget_cross_project_opt_in_and_flag_deletes_everywhere() {
     // `memory.cross_project.enabled` *and* the call says `cross_project: true`.
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     storage
-        .create_memory("alpha fact", "fact", "test", 0.9, "/work/alpha", "s0", &[])
+        .create_memory(
+            "alpha fact",
+            "fact",
+            "test",
+            0.9,
+            "/work/alpha",
+            "",
+            "s0",
+            &[],
+        )
         .expect("seed alpha");
     storage
-        .create_memory("beta fact", "fact", "test", 0.9, "/work/beta", "s0", &[])
+        .create_memory(
+            "beta fact",
+            "fact",
+            "test",
+            0.9,
+            "/work/beta",
+            "",
+            "s0",
+            &[],
+        )
         .expect("seed beta");
 
     let mut config = Config::default();
@@ -382,10 +427,28 @@ async fn test_memory_forget_opt_in_without_the_flag_stays_scoped() {
     // sharing enabled.
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     storage
-        .create_memory("alpha fact", "fact", "test", 0.9, "/work/alpha", "s0", &[])
+        .create_memory(
+            "alpha fact",
+            "fact",
+            "test",
+            0.9,
+            "/work/alpha",
+            "",
+            "s0",
+            &[],
+        )
         .expect("seed alpha");
     storage
-        .create_memory("beta fact", "fact", "test", 0.9, "/work/beta", "s0", &[])
+        .create_memory(
+            "beta fact",
+            "fact",
+            "test",
+            0.9,
+            "/work/beta",
+            "",
+            "s0",
+            &[],
+        )
         .expect("seed beta");
 
     let mut config = Config::default();

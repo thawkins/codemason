@@ -4,6 +4,12 @@ Two-tier memory: a structured SQLite store (these tools) and file blocks.
 Recall is full-text (SQLite FTS5); there is no embedding-based similarity
 tier. Structured memories carry a category, tags, and a confidence score.
 
+Rows are keyed to the **project** they belong to, not to the session that
+wrote them: a session with its own git worktree (or a session started after a
+restart) still recalls what the project's other sessions stored. See
+`memory.cross_project.enabled` in [config](../config.md) to search across
+projects.
+
 | Tool | Description |
 |------|-------------|
 | `memory_store` | Store a structured memory (category, tags, confidence). |

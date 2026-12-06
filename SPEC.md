@@ -3773,20 +3773,34 @@ filtering is available via `/codeindex lang <language>`.
 Recall over the structured store is full-text (SQLite FTS5); there is no
 embedding-based similarity tier.
 
-**Project scope.** Every structured row carries a `project` key. `memory_store`
-writes the session's working directory into it, and the automatic extractor
-writes the same key from the run's `working_dir`. `memory_recall` searches only
-the current project: it matches the working directory, that directory's
-basename (the key legacy rows used), and any row left with an empty key, so a
-row stored before this scoping existed is still visible rather than silently
-orphaned. `memory.cross_project.enabled` (default `false`) lifts the project
-filter entirely; enabling it reproduces the old unscoped behaviour.
+**Project scope.** Every structured row is keyed by the **project it belongs
+to** (`memories.project_id`, the id of the `projects` row a session's directory
+resolves to), not by the session that recorded it. `memory_store` resolves the
+scope with `Storage::memory_scope_for_session` - the project named by the
+session's own row, else the project its working directory belongs to - and the
+automatic extractor resolves the working directory with `Storage::memory_scope`.
+The directory is still recorded in `project`, because rows written before the
+key existed carry only that and are matched on it.
+
+The key is the project rather than the directory because a session with its own
+git worktree runs in `.../worktrees/<project>-<id prefix>/<branch>`: a directory
+that belongs to that one session and disappears with it. Keying by it made the
+store look empty to the next session and after every restart, though the rows
+were still in the database.
+
+`memory_recall`, `memory_store` (for the row it writes), the Memory panel,
+`/memory show`, `/memory clear` and the system prompt's "Relevant Memories"
+section all use that one scope, so every session in one checkout - worktree or
+not - shares one memory set. `memory.cross_project.enabled` (default `false`)
+lifts the project filter entirely; enabling it reproduces the old unscoped
+behaviour.
 
 The same scope governs **deletion**, not only recall. `memory_forget` deletes
-through `Storage::delete_memory_in_project` and
-`delete_memories_by_filter_in_project`, which carry the identical predicate, so
+through `Storage::delete_memory_in_scope` and
+`delete_memories_by_filter_in_scope`, which carry the identical predicate, so
 a session can remove exactly the rows it could have read - including the
-empty-key legacy rows - and never another project's.
+rows a pre-key release left without a project id, which match on their stored
+directory - and never another project's.
 
 Leaving that scope needs **two** grants, because the tool is auto-approved and
 therefore has no prompt to catch a widened delete. The operator sets

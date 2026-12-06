@@ -58,19 +58,20 @@ impl App {
     /// Lists up to 100 memories of the launch project (`cwd_path`, the real
     /// path the memories table keys on, not the `~`-collapsed `cwd`), sorted
     /// by category then id so the drawn order and the cursor index agree.
+    /// The scope is the project that directory belongs to, so the panel shows
+    /// what every session in the checkout stored - not only the rows written in
+    /// one session's worktree, which is what made the store look empty after a
+    /// restart.
     /// Their tags are read in one batch (`memory_cache_tags`).
     /// `memory_row_count` is the number of listed rows (one selectable row
     /// per memory), and `memory_cursor` is clamped to it.
     pub fn refresh_memory_cache(&mut self) {
         if self.memory_cache_dirty {
-            let project_dir = self.cwd_path.clone();
-            let count = self
-                .storage
-                .count_memories_for_project(&project_dir)
-                .unwrap_or(0); // no-error-ok: an unreadable count shows 0, as before
+            let scope = self.storage.memory_scope(&self.cwd_path);
+            let count = self.storage.count_memories_in_scope(&scope).unwrap_or(0); // no-error-ok: an unreadable count shows 0, as before
             let mut entries = self
                 .storage
-                .list_memories_for_project(&project_dir, MEMORY_PANEL_LIMIT)
+                .list_memories_in_scope(&scope, MEMORY_PANEL_LIMIT)
                 .unwrap_or_default(); // no-error-ok: an unreadable list shows the empty state
             entries.sort_by(|a, b| a.category.cmp(&b.category).then(a.id.cmp(&b.id)));
             let ids: Vec<i64> = entries.iter().map(|row| row.id).collect();

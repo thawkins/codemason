@@ -85,8 +85,18 @@ fn seed_project_memory_with_tags(
     tags: &[String],
 ) {
     let project = dir.to_string_lossy().to_string();
+    let project_id = storage.memory_scope(dir).project_id;
     storage
-        .create_memory(content, "fact", "test", 0.7, &project, "", tags)
+        .create_memory(
+            content,
+            "fact",
+            "test",
+            0.7,
+            &project,
+            &project_id,
+            "",
+            tags,
+        )
         .expect("seed memory");
 }
 

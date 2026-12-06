@@ -61,7 +61,7 @@ fn migration_from_v2_drops_the_dead_tables_only() {
             ))
             .expect("message");
         storage
-            .create_memory("kept memory", "fact", "test", 0.8, "/w", "sess", &[])
+            .create_memory("kept memory", "fact", "test", 0.8, "/w", "", "sess", &[])
             .expect("memory");
 
         // Recreate the old tables and a schema_version that predates T-14, the

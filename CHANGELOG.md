@@ -397,6 +397,34 @@
 
 ### Fixed
 
+- Fixed: structured memories were keyed by the directory of the session that
+  recorded them, so a session with its own git worktree
+  (`.../worktrees/<project>-<id prefix>/<branch>`) wrote them under a path that
+  belonged to that one session and disappeared with it. The next session - and
+  every restart - found an empty store while the rows were still in the
+  database, and a checkout that keeps no worktrees lost them entirely. Rows now
+  carry `memories.project_id`, the id of the `projects` row the session's
+  directory resolves to, and one `MemoryScope` (`Storage::memory_scope` /
+  `Storage::memory_scope_for_session`) is what `memory_store`,
+  `memory_recall`, `memory_forget`, the Memory panel, `/memory show`,
+  `/memory clear`, `codemason memory list` and the system prompt's "Relevant
+  Memories" section all read and write through, so every session in one
+  checkout shares one memory set whether or not it runs in a worktree.
+  `POST /memory/store` keys a row the same way when its `project` is a real
+  directory, and a team's memory bucket carries a key in its own namespace so a
+  project-scoped recall or `memory_forget` can never reach one. The old
+  methods (`list_memories_for_project`, `search_memories_for_project`,
+  `count_memories_for_project`, `clear_memories_for_project`,
+  `delete_memory_in_project`, `delete_memories_by_filter_in_project`) are
+  `*_in_scope` now and take the scope. Schema 19 adds the column, indexes it,
+  and backfills existing rows from the session that owned the directory, from
+  the project whose worktree it is, or from the
+  `<name>-<first 8 of the project id>` session-worktree layout, so a store
+  written before the fix is found again rather than orphaned; a row nothing
+  identifies keeps its stored directory and is matched on that. A scope also
+  admits only its own rows now: a legacy row with no project id is matched on
+  its directory, not on every directory. `tests/test_memory_project_migration.rs`
+  holds a version-18 database to the repair.
 - Fixed: four findings from the review of the review follow-through. A review
   comment's location is a repository path, and git allows a backtick and a
   newline in a file name: inserted verbatim into the wake-up header it could

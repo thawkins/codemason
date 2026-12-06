@@ -72,7 +72,15 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// comment, failed to record it and went silent, because that failure was only a
 /// log line. `tests/test_autofix_binding_scoped_migration.rs` holds a version-17
 /// database to the repair.
-pub const SCHEMA_VERSION: u32 = 18;
+///
+/// Version 19 adds `memories.project_id`, the project a memory belongs to.
+/// Memories used to be keyed by the directory of the session that wrote them,
+/// which for a session in its own git worktree is a path that disappears with
+/// the session, so every restart looked like a new, empty memory store. The
+/// migration also backfills the key from the owning session or project on
+/// record. `tests/test_memory_project_migration.rs` holds a version-18
+/// database to the repair.
+pub const SCHEMA_VERSION: u32 = 19;
 
 // PERF-071: static SQL bodies hoisted to `const &str` so the session read
 // paths build no `String` and the prepared-statement cache sees a stable
@@ -94,7 +102,7 @@ const SQL_LIST_SESSIONS_LEGACY: &str = "SELECT id, title, project_id, directory,
 /// Shared by every memory read path so the column order cannot drift from
 /// [`memory_row_from_sql`] (see `ANTIPAT.md` M3.7).
 const SQL_MEMORY_COLUMNS: &str = "id, content, category, source, confidence, project, session_id, \
-     created_at, updated_at, access_count, last_accessed";
+     created_at, updated_at, access_count, last_accessed, project_id";
 
 /// Decodes a stored `messages.parts` JSON column.
 ///
@@ -860,7 +868,8 @@ const SCHEMA_DDL: &str = "
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             access_count INTEGER NOT NULL DEFAULT 0,
-            last_accessed TEXT
+            last_accessed TEXT,
+            project_id TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS memory_tags (
@@ -1285,6 +1294,108 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Add `memories.project_id` and key the rows an earlier release wrote.
+///
+/// Memories were scoped by the directory of the session that recorded them
+/// (`memories.project`). A session with its own git worktree runs in
+/// `.../worktrees/<project>-<id prefix>/<branch>`, a path that belongs to that
+/// one session and disappears with it, so the next session (and every restart)
+/// saw an empty store even though the rows were still in the database. A row
+/// is keyed by the project it belongs to instead, and this migration backfills
+/// the key from what is on record:
+///
+/// 1. the session that owned the directory, while its row exists;
+/// 2. the project whose worktree is the directory (a session that runs in the
+///    project root, with no worktree of its own);
+/// 3. the project a session worktree belongs to, read from the
+///    `<name>-<first 8 of the project id>` layout
+///    `project::worktree::session_worktree_path` writes. This is what re-homes
+///    the rows of sessions that have since been deleted.
+///
+/// A row none of those resolve keeps an empty `project_id` and stays visible
+/// through the legacy `project` path scope.
+fn add_memory_columns(tx: &Connection) -> Result<()> {
+    let has_project_id: bool = tx
+        .prepare_cached(
+            "SELECT COUNT(*) FROM pragma_table_info('memories') WHERE name='project_id'",
+        )?
+        .query_row([], |r| r.get::<_, i64>(0))
+        .unwrap_or(0)
+        > 0;
+    if !has_project_id {
+        tx.execute_batch("ALTER TABLE memories ADD COLUMN project_id TEXT NOT NULL DEFAULT '';")?;
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_memories_project_id
+         ON memories(project_id, updated_at DESC);",
+    )?;
+
+    // Rules 1 and 2 in one statement, so a database with many memories is
+    // re-keyed without a round trip per row.
+    tx.execute_batch(
+        "UPDATE memories SET project_id = COALESCE(
+             (SELECT s.project_id FROM sessions s
+               WHERE s.project_id != ''
+                 AND (s.worktree = memories.project OR s.directory = memories.project)
+               LIMIT 1),
+             (SELECT p.id FROM projects p WHERE p.worktree = memories.project LIMIT 1),
+             '')
+         WHERE project_id = '' AND project != '';",
+    )?;
+
+    // What is left was written by a session whose row is gone; its directory
+    // is still a session worktree of one of the stored projects.
+    let unkeyed: Vec<String> = tx
+        .prepare("SELECT DISTINCT project FROM memories WHERE project_id = '' AND project != ''")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    for project in unkeyed {
+        if let Some(id) = worktree_owner_project_id(tx, &project)? {
+            tx.execute(
+                "UPDATE memories SET project_id = ?1 WHERE project_id = '' AND project = ?2",
+                params![id, project],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The project a session-worktree directory belongs to, read from the
+/// `<name>-<first 8 characters of the project id>` parent directory
+/// `project::worktree::session_worktree_path` creates, or `None` when the path
+/// is not one or the prefix names no single project.
+///
+/// The migration cannot ask the filesystem - the worktree is usually gone by
+/// the time its rows are re-keyed - so the layout is the only evidence left.
+fn worktree_owner_project_id(tx: &Connection, directory: &str) -> Result<Option<String>> {
+    let Some(parent) = Path::new(directory)
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+    else {
+        return Ok(None);
+    };
+    let Some((_, short_id)) = parent.rsplit_once('-') else {
+        return Ok(None);
+    };
+    if short_id.len() != 8 || !short_id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Ok(None);
+    }
+    let mut stmt = tx.prepare_cached(
+        "SELECT id FROM projects WHERE length(id) = 36 AND substr(id, 9, 1) = '-' \
+         AND substr(id, 1, 8) = ?1",
+    )?;
+    let ids: Vec<String> = stmt
+        .query_map(params![short_id], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    // Two projects whose ids share a prefix cannot be told apart from the path
+    // alone; leave the row legacy-keyed rather than guess between them.
+    Ok(match ids.len() {
+        1 => ids.into_iter().next(),
+        _ => None,
+    })
+}
+
 /// Give sessions their project rows: derive missing project ids, add the
 /// project columns, and re-key legacy work-tree roots (spec `projects`).
 fn migrate_projects(tx: &Connection) -> Result<()> {
@@ -1707,7 +1818,11 @@ impl Storage {
         tx.execute_batch(SCHEMA_DDL)?;
         add_task_columns(&tx, &self.has_format_version)?;
         add_session_columns(&tx)?;
+        // Before `add_memory_columns`, so its backfill reads the project ids
+        // `migrate_projects` re-keys legacy work-tree roots into and finds a
+        // `projects` table that already holds them.
         migrate_projects(&tx)?;
+        add_memory_columns(&tx)?;
         record_schema_version(&tx)?;
 
         // `commit` consumes the transaction, so there is no dangling `tx` to
@@ -1808,7 +1923,7 @@ impl Storage {
         };
         let project_id = match inherited {
             Some(id) => id,
-            None => project_store::project_id_for_directory(&conn, directory)?,
+            None => project_store::project_id_for_directory_on(&conn, directory)?,
         };
         let now = Utc::now().to_rfc3339();
         conn.execute(
@@ -6411,6 +6526,11 @@ impl Storage {
 
     /// Inserts a new structured memory with category, tags, and confidence.
     ///
+    /// `project` is the directory the memory was recorded in and `project_id`
+    /// the project it belongs to ([`Self::memory_scope`]); the id is what the
+    /// scoped reads match, so every session in the same checkout - worktree or
+    /// not, and after a restart - shares one memory set.
+    ///
     /// Returns the auto-generated row ID.
     ///
     /// # Errors
@@ -6424,6 +6544,7 @@ impl Storage {
         source: &str,
         confidence: f64,
         project: &str,
+        project_id: &str,
         session_id: &str,
         tags: &[String],
     ) -> Result<i64> {
@@ -6435,9 +6556,9 @@ impl Storage {
         // base table.
         let tx = conn.transaction()?;
         tx.execute(
-            "INSERT INTO memories (content, category, source, confidence, project, session_id, created_at, updated_at, access_count, last_accessed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 0, ?7)",
-            params![content, category, source, confidence, project, session_id, now],
+            "INSERT INTO memories (content, category, source, confidence, project, project_id, session_id, created_at, updated_at, access_count, last_accessed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 0, ?8)",
+            params![content, category, source, confidence, project, project_id, session_id, now],
         )?;
 
         let id = tx.last_insert_rowid();
@@ -6451,6 +6572,66 @@ impl Storage {
 
         tx.commit()?;
         Ok(id)
+    }
+
+    /// The scope structured memories are read and written in for `directory`:
+    /// the id of the project the directory belongs to.
+    ///
+    /// A session with its own git worktree runs in a directory of its own
+    /// (`.../worktrees/<project>-<id prefix>/<branch>`), so keying a memory by
+    /// the session's directory made the store look empty to the next session and
+    /// after every restart. The project id is the same for every session in the
+    /// same checkout, worktree or not.
+    ///
+    /// A directory no project can be resolved for keeps an empty project id, so
+    /// the scope is the directory alone - the legacy key, and the only one a
+    /// memory recorded outside every project has. The resolution failure is
+    /// logged rather than swallowed, because the resulting scope is narrower
+    /// than the caller asked for.
+    pub fn memory_scope(&self, directory: &Path) -> MemoryScope {
+        let full = directory.to_string_lossy().to_string();
+        match self.project_id_for_directory(&full) {
+            Ok(project_id) => MemoryScope {
+                project_id,
+                directory: directory.to_path_buf(),
+            },
+            Err(e) => {
+                tracing::warn!(
+                    directory = %directory.display(),
+                    error = %e,
+                    "structured-memory project resolution failed; scoping to the directory alone"
+                );
+                MemoryScope {
+                    project_id: String::new(),
+                    directory: directory.to_path_buf(),
+                }
+            }
+        }
+    }
+
+    /// [`Self::memory_scope`] for a session: the project its session row names,
+    /// else what its directory resolves to.
+    ///
+    /// The session row is the stronger evidence - it is the project the session
+    /// was created in, whether or not its working directory has moved since -
+    /// and it is what a sub-agent session (which has no row of its own) falls
+    /// back from.
+    pub fn memory_scope_for_session(&self, session_id: &str, directory: &Path) -> MemoryScope {
+        match self.session_project_id(session_id) {
+            Ok(Some(project_id)) if !project_id.is_empty() => MemoryScope {
+                project_id,
+                directory: directory.to_path_buf(),
+            },
+            Ok(_) => self.memory_scope(directory),
+            Err(e) => {
+                tracing::warn!(
+                    session_id,
+                    error = %e,
+                    "session project lookup failed; resolving the memory scope from the directory"
+                );
+                self.memory_scope(directory)
+            }
+        }
     }
 
     /// Retrieves a single structured memory by ID.
@@ -6559,12 +6740,12 @@ impl Storage {
     /// Increments `access_count` and updates `last_accessed` for returned results.
     ///
     /// The agent-facing `memory_recall` tool does **not** use this: it calls
-    /// [`Self::search_memories_for_project`], because an unscoped search let a
+    /// [`Self::search_memories_in_scope`], because an unscoped search let a
     /// session read another checkout's notes. This remains the across-everything
     /// query - used by cross-project recall and by the HTTP `/memory/search`
     /// route (which carries no project notion). The extraction engine's
-    /// duplicate check does not use it: it searches within the project
-    /// ([`Self::search_memories_for_project`]).
+    /// duplicate check does not use it either: it searches within the project
+    /// ([`Self::search_memories_in_scope`]).
     ///
     /// # Errors
     ///
@@ -6577,7 +6758,7 @@ impl Storage {
         limit: usize,
         min_confidence: f64,
     ) -> Result<Vec<MemoryRow>> {
-        self.search_memories_in_scope(&[], query, categories, tags, limit, min_confidence)
+        self.search_within(None, query, categories, tags, limit, min_confidence)
     }
 
     /// Search structured memories scoped to one project.
@@ -6590,17 +6771,16 @@ impl Storage {
     /// means "this project only" and enabling it opts into the old
     /// across-everything behaviour.
     ///
-    /// `project_dir` is matched the same way [`Self::list_memories_for_project`]
-    /// matches it - the full path or the directory basename - and rows with an
-    /// empty `project` are admitted as well, which is what auto-extracted
-    /// memories carried before they were given a real project key.
+    /// The scope is the one [`Self::memory_scope`] resolves for the session's
+    /// directory: the project the session belongs to, plus the directory keys
+    /// rows written by an earlier release carry (see [`MemoryScope`]).
     ///
     /// # Errors
     ///
     /// Returns an error if the query fails.
-    pub fn search_memories_for_project(
+    pub fn search_memories_in_scope(
         &self,
-        project_dir: &Path,
+        scope: &MemoryScope,
         query: &str,
         categories: Option<&[String]>,
         tags: Option<&[String]>,
@@ -6611,27 +6791,16 @@ impl Storage {
         if cross_project {
             return self.search_memories(query, categories, tags, limit, min_confidence);
         }
-        let full = project_dir.to_string_lossy().to_string();
-        let name = project_name(project_dir).to_string();
-        self.search_memories_in_scope(
-            &[full, name],
-            query,
-            categories,
-            tags,
-            limit,
-            min_confidence,
-        )
+        self.search_within(Some(scope), query, categories, tags, limit, min_confidence)
     }
 
-    /// [`Self::search_memories`] with a project predicate.
+    /// [`Self::search_memories`] with an optional project predicate.
     ///
-    /// `scope` holds the `project` values a row may carry; rows with an empty
-    /// `project` are always admitted too (see
-    /// [`Self::search_memories_for_project`]). An empty `scope` means "no
-    /// project filter" and is equivalent to [`Self::search_memories`].
-    fn search_memories_in_scope(
+    /// `None` means "no project filter" and is exactly
+    /// [`Self::search_memories`].
+    fn search_within(
         &self,
-        scope: &[String],
+        scope: Option<&MemoryScope>,
         query: &str,
         categories: Option<&[String]>,
         tags: Option<&[String]>,
@@ -6655,26 +6824,11 @@ impl Storage {
             let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
             let mut param_index = 1;
 
-            let scope_values: Vec<&String> = scope.iter().filter(|s| !s.is_empty()).collect();
-            if !scope_values.is_empty() {
-                let placeholders: Vec<String> = scope_values
-                    .iter()
-                    .map(|_| {
-                        let p = format!("?{param_index}");
-                        param_index += 1;
-                        p
-                    })
-                    .collect();
-                // An empty `project` is a pre-fix auto-extracted row that never
-                // carried a key; keep those visible so they are not silently
-                // orphaned by the scoping fix.
-                sql.push_str(&format!(
-                    " AND (e.project IN ({}) OR e.project = '')",
-                    placeholders.join(", ")
-                ));
-                for value in scope_values {
-                    params_vec.push(Box::new(value.clone()));
-                }
+            if let Some(scope) = scope {
+                let (clause, scope_params) = scope.sql_clause(param_index);
+                param_index += scope_params.len();
+                sql.push_str(&format!(" AND {clause}"));
+                params_vec.extend(scope_params);
             }
 
             if let Some(cats) = categories
@@ -6872,48 +7026,41 @@ impl Storage {
         Ok(deleted)
     }
 
-    /// Deletes every structured memory scoped to the given project directory.
+    /// Deletes every structured memory in a project's scope.
     ///
-    /// Scope follows [`Self::count_memories_for_project`]: a row matches when
-    /// its `project` column equals either the full directory path or the
-    /// directory basename (the legacy project key). Memories belonging to other
-    /// projects are never touched.
+    /// The scope is the one [`Self::memory_scope`] resolves for a session's
+    /// directory (see [`MemoryScope`]), so a clear in one session removes the
+    /// project's memories and nothing else.
     ///
     /// # Errors
     ///
     /// Returns an error if the delete fails.
-    pub fn clear_memories_for_project(&self, project_dir: &Path) -> Result<usize> {
+    pub fn clear_memories_in_scope(&self, scope: &MemoryScope) -> Result<usize> {
+        let (clause, params_vec) = scope.sql_clause(1);
         let conn = lock_conn!(self)?;
-        let full = project_dir.to_string_lossy();
-        let name = project_name(project_dir);
 
         // One statement for the whole set: the per-id loop this replaced did
         // two statements per memory. There is no FTS index over `memories` to
         // keep in step (SQLITE T-03 dropped it), so the base DELETE is the
         // complete operation.
-        let deleted = if name.is_empty() {
-            conn.execute(
-                "DELETE FROM memories WHERE project = ?1",
-                params![full.as_ref()],
-            )?
-        } else {
-            conn.execute(
-                "DELETE FROM memories WHERE project IN (?1, ?2)",
-                params![full.as_ref(), name],
-            )?
-        };
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params_vec.iter().map(std::convert::AsRef::as_ref).collect();
+        let deleted = conn.execute(
+            &format!("DELETE FROM memories WHERE {clause}"),
+            param_refs.as_slice(),
+        )?;
 
         Ok(deleted)
     }
 
-    /// Deletes a structured memory by ID, only if it belongs to this project.
+    /// Deletes a structured memory by ID, only if it is in this scope.
     ///
     /// [`Self::delete_memory`] has no project predicate, so a session in one
     /// checkout could delete a memory recorded in an unrelated one. The
     /// agent-facing `memory_forget` tool calls this instead unless the operator
     /// has set `memory.cross_project.enabled` *and* the call passes
     /// `cross_project: true`, so deletion is
-    /// confined to the same rows [`Self::search_memories_for_project`] would
+    /// confined to the same rows [`Self::search_memories_in_scope`] would
     /// have shown the session - including the pre-fix rows that carry an empty
     /// `project` key, which a session can recall and must therefore be able to
     /// remove.
@@ -6925,13 +7072,13 @@ impl Storage {
     /// # Errors
     ///
     /// Returns an error if the delete fails.
-    pub fn delete_memory_in_project(&self, id: i64, project_dir: &Path) -> Result<bool> {
+    pub fn delete_memory_in_scope(&self, id: i64, scope: &MemoryScope) -> Result<bool> {
         // The predicate numbers its placeholders from `?2`, because `?1` is the
         // id this delete is for.
-        let (clause, scope_params) = memory_project_scope(project_dir, 2);
+        let (clause, scope_params) = scope.sql_clause(2);
         let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(id)];
         params_vec.extend(scope_params);
-        let sql = format!("DELETE FROM memories WHERE id = ?1 AND ({clause})");
+        let sql = format!("DELETE FROM memories WHERE id = ?1 AND {clause}");
 
         let conn = lock_conn!(self)?;
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
@@ -6941,20 +7088,19 @@ impl Storage {
     }
 
     /// Deletes structured memories matching filter criteria, only within this
-    /// project.
+    /// scope.
     ///
-    /// The project-scoped sibling of [`Self::delete_memories_by_filter`], for
-    /// the same reason as [`Self::delete_memory_in_project`]: a filtered
-    /// delete with no project predicate erased matching notes from every
-    /// checkout, so `memory_forget({"category": "fact"})` in one repository
-    /// cleared them all.
+    /// The scoped sibling of [`Self::delete_memories_by_filter`], for the same
+    /// reason as [`Self::delete_memory_in_scope`]: a filtered delete with no
+    /// project predicate erased matching notes from every checkout, so
+    /// `memory_forget({"category": "fact"})` in one repository cleared them all.
     ///
     /// # Errors
     ///
     /// Returns an error if no criteria are provided or the delete fails.
-    pub fn delete_memories_by_filter_in_project(
+    pub fn delete_memories_by_filter_in_scope(
         &self,
-        project_dir: &Path,
+        scope: &MemoryScope,
         older_than_days: Option<u32>,
         max_confidence: Option<f64>,
         category: Option<&str>,
@@ -6982,7 +7128,7 @@ impl Storage {
             })
             .transpose()?;
 
-        let (scope_clause, scope_params) = memory_project_scope(project_dir, 1);
+        let (scope_clause, scope_params) = scope.sql_clause(1);
 
         let mut conditions = vec![scope_clause];
         let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> = scope_params;
@@ -7070,76 +7216,52 @@ impl Storage {
         Ok(count)
     }
 
-    /// Counts structured memories scoped to the current working directory.
+    /// Counts structured memories in a project's scope.
     ///
-    /// Memories are matched by either the full directory path (as used by the
-    /// current `memory_store` tool) or the directory basename (used by older
-    /// versions), so that legacy entries remain visible after the project key
-    /// format changed from a basename to a full path.
+    /// The scope is the one [`Self::memory_scope`] resolves for a session's
+    /// directory: the project the session belongs to, plus the directory keys
+    /// rows written by an earlier release carry (see [`MemoryScope`]).
     ///
     /// # Errors
     ///
     /// Returns an error if the query fails.
-    pub fn count_memories_for_project(&self, project_dir: &Path) -> Result<u64> {
+    pub fn count_memories_in_scope(&self, scope: &MemoryScope) -> Result<u64> {
+        let (clause, params_vec) = scope.sql_clause(1);
         let conn = lock_conn_read!(self)?;
-        let full = project_dir.to_string_lossy();
-        let name = project_name(project_dir);
-        let count: u64 = if name.is_empty() {
-            conn.query_row(
-                "SELECT COUNT(*) FROM memories WHERE project = ?1",
-                params![full.as_ref()],
-                |row| {
-                    let n: i64 = row.get(0)?;
-                    Ok(n as u64)
-                },
-            )?
-        } else {
-            conn.query_row(
-                "SELECT COUNT(*) FROM memories WHERE project IN (?1, ?2)",
-                params![full.as_ref(), name],
-                |row| {
-                    let n: i64 = row.get(0)?;
-                    Ok(n as u64)
-                },
-            )?
-        };
-        Ok(count)
+        let sql = format!("SELECT COUNT(*) FROM memories WHERE {clause}");
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params_vec.iter().map(std::convert::AsRef::as_ref).collect();
+        let count: i64 = conn.query_row(&sql, param_refs.as_slice(), |row| row.get(0))?;
+        Ok(count.max(0).cast_unsigned())
     }
 
-    /// List structured memories scoped to the current working directory.
+    /// Lists structured memories in a project's scope, most recently updated
+    /// first.
     ///
-    /// Matches memories whose `project` column equals either the full directory
-    /// path or the directory basename. This keeps memories stored by older
-    /// codemason versions (which used the basename as the project key) visible
-    /// alongside memories stored by the current full-path format.
+    /// The scope is the one [`Self::memory_scope`] resolves for a session's
+    /// directory: the project the session belongs to, plus the directory keys
+    /// rows written by an earlier release carry (see [`MemoryScope`]).
     ///
     /// # Errors
     ///
     /// Returns an error if the query fails.
-    pub fn list_memories_for_project(
+    pub fn list_memories_in_scope(
         &self,
-        project_dir: &Path,
+        scope: &MemoryScope,
         limit: usize,
     ) -> Result<Vec<MemoryRow>> {
+        let (clause, mut params_vec) = scope.sql_clause(1);
+        let limit_index = params_vec.len() + 1;
+        params_vec.push(Box::new(limit as i64));
         let conn = lock_conn_read!(self)?;
-        let full = project_dir.to_string_lossy();
-        let name = project_name(project_dir);
-
-        let mut stmt;
-        let rows = if name.is_empty() {
-            stmt = conn.prepare_cached(
-                &format!("SELECT {SQL_MEMORY_COLUMNS} FROM memories WHERE project = ?1 ORDER BY updated_at DESC, confidence DESC LIMIT ?2"),
-            )?;
-            stmt.query_map(params![full.as_ref(), limit as i64], memory_row_from_sql)?
-        } else {
-            stmt = conn.prepare_cached(
-                &format!("SELECT {SQL_MEMORY_COLUMNS} FROM memories WHERE project IN (?1, ?2) ORDER BY updated_at DESC, confidence DESC LIMIT ?3"),
-            )?;
-            stmt.query_map(
-                params![full.as_ref(), name, limit as i64],
-                memory_row_from_sql,
-            )?
-        };
+        let sql = format!(
+            "SELECT {SQL_MEMORY_COLUMNS} FROM memories WHERE {clause} \
+             ORDER BY updated_at DESC, confidence DESC LIMIT ?{limit_index}"
+        );
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params_vec.iter().map(std::convert::AsRef::as_ref).collect();
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(param_refs.as_slice(), memory_row_from_sql)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -9170,40 +9292,97 @@ fn project_name(project_dir: &Path) -> &str {
         .unwrap_or("")
 }
 
-/// The SQL predicate, with its bound values, that confines a statement to one
-/// project's memories.
+/// The project a structured memory belongs to, plus the legacy directory keys
+/// an earlier release keyed it by.
 ///
-/// Scope follows [`Storage::list_memories_for_project`]: a row matches when its
-/// `project` column equals the full directory path or the directory basename
-/// (the legacy key format). A row with an empty `project` is admitted too - it
-/// is a pre-fix auto-extracted memory that a project-scoped recall still shows,
-/// so the session that can see it must also be able to delete it.
+/// A memory is keyed by the project it belongs to - the `projects` row a
+/// session's directory resolves to - not by the directory of the session that
+/// recorded it. A session with its own git worktree runs in a directory of its
+/// own, so a directory key made the store look empty to the next session and
+/// after every restart, even though the rows were still in the database; the
+/// project id is the same for every session in one checkout, worktree or not.
 ///
-/// The clause numbers its placeholders from `first_param`, so a caller that
-/// binds other values first can place them ahead of the scope values.
+/// [`MemoryScope::directory`] is kept because rows written by an earlier
+/// release carry the session directory in their `project` column and no
+/// project id: they stay visible through it, and it is the only key a memory
+/// recorded outside every project has.
 ///
-/// The clause is **parenthesised**: it contains an `OR`, and a caller joins it
-/// to its other criteria with `AND`, where SQL's precedence would otherwise bind
-/// `a OR b AND c` as `a OR (b AND c)` and drop every criterion after the scope.
-fn memory_project_scope(
-    project_dir: &Path,
-    first_param: usize,
-) -> (String, Vec<Box<dyn rusqlite::types::ToSql>>) {
-    let full = project_dir.to_string_lossy().to_string();
-    let name = project_name(project_dir).to_string();
-    if name.is_empty() {
-        (
-            format!("(project = ?{first_param} OR project = '')"),
-            vec![Box::new(full)],
-        )
-    } else {
-        (
-            format!(
-                "(project IN (?{first_param}, ?{}) OR project = '')",
-                first_param + 1
-            ),
-            vec![Box::new(full), Box::new(name)],
-        )
+/// Build one with [`Storage::memory_scope`] or
+/// [`Storage::memory_scope_for_session`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryScope {
+    /// The project id (`projects.id`), empty when it could not be resolved.
+    pub project_id: String,
+    /// Directory the scope was resolved from.
+    pub directory: PathBuf,
+}
+
+impl MemoryScope {
+    /// The directory keys a legacy row may carry: the full path, and the
+    /// basename older versions used.
+    fn legacy_keys(&self) -> Vec<String> {
+        let full = self.directory.to_string_lossy().to_string();
+        if full.is_empty() {
+            return Vec::new();
+        }
+        let name = project_name(&self.directory);
+        if name.is_empty() || name == full {
+            vec![full]
+        } else {
+            vec![full, name.to_string()]
+        }
+    }
+
+    /// The SQL predicate, with its bound values, that confines a statement to
+    /// this scope.
+    ///
+    /// A row matches when its `project_id` is this project's. A row an earlier
+    /// release wrote carries no project id, so it is matched on the legacy
+    /// `project` column instead; a row with neither key is admitted, being a
+    /// pre-fix auto-extracted memory that a scoped recall still shows and that
+    /// the session which can see it must also be able to remove.
+    ///
+    /// A scope with no project id (a directory outside every project) matches
+    /// on the directory keys alone.
+    ///
+    /// The clause numbers its placeholders from `first_param`, so a caller that
+    /// binds other values first can place them ahead of the scope values.
+    ///
+    /// The clause is **parenthesised**: it contains an `OR`, and a caller joins
+    /// it to its other criteria with `AND`, where SQL's precedence would
+    /// otherwise bind `a OR b AND c` as `a OR (b AND c)` and drop every
+    /// criterion after the scope.
+    fn sql_clause(&self, first_param: usize) -> (String, Vec<Box<dyn rusqlite::types::ToSql>>) {
+        let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+        let legacy = self.legacy_keys();
+
+        // The `project IN (?, ...)` arm, numbered after any project-id value.
+        let offset = usize::from(!self.project_id.is_empty());
+        let legacy_arm = |list: &[String]| -> String {
+            if list.is_empty() {
+                return "project = ''".to_string();
+            }
+            let placeholders: Vec<String> = (0..list.len())
+                .map(|i| format!("?{}", first_param + offset + i))
+                .collect();
+            format!("(project IN ({}) OR project = '')", placeholders.join(", "))
+        };
+
+        let clause = if self.project_id.is_empty() {
+            let arm = legacy_arm(&legacy);
+            for key in &legacy {
+                params_vec.push(Box::new(key.clone()));
+            }
+            format!("({arm})")
+        } else {
+            params_vec.push(Box::new(self.project_id.clone()));
+            let arm = legacy_arm(&legacy);
+            for key in &legacy {
+                params_vec.push(Box::new(key.clone()));
+            }
+            format!("(project_id = ?{first_param} OR (project_id = '' AND {arm}))")
+        };
+        (clause, params_vec)
     }
 }
 
@@ -9221,6 +9400,7 @@ fn memory_row_from_sql(row: &rusqlite::Row) -> rusqlite::Result<MemoryRow> {
         updated_at: row.get(8)?,
         access_count: row.get(9)?,
         last_accessed: row.get(10)?,
+        project_id: row.get(11)?,
     })
 }
 
@@ -9239,6 +9419,9 @@ pub struct MemoryRow {
     pub confidence: f64,
     /// Project this memory belongs to.
     pub project: String,
+    /// Id of the project this memory belongs to (`projects.id`); empty for a
+    /// row written before memories carried one.
+    pub project_id: String,
     /// Session that created this memory.
     pub session_id: String,
     /// ISO-8601 creation timestamp.

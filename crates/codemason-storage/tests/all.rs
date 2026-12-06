@@ -90,6 +90,8 @@ mod test_initiatives;
 mod test_knowledge_graph_crud;
 #[path = "test_memory_crud.rs"]
 mod test_memory_crud;
+#[path = "test_memory_project_migration.rs"]
+mod test_memory_project_migration;
 #[path = "test_message_parts_update.rs"]
 mod test_message_parts_update;
 #[path = "test_message_retention.rs"]

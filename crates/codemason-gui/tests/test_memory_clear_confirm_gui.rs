@@ -42,13 +42,16 @@ fn render_app_to_string_effects(app: &mut App, _width: u16, _height: u16) {
 
 /// Seed a structured memory attributed to `dir`.
 fn seed_project_memory(storage: &Storage, dir: &std::path::Path, content: &str) {
+    let dir_text = dir.to_string_lossy().to_string();
+    let project_id = storage.memory_scope(dir).project_id;
     storage
         .create_memory(
             content,
             "fact",
             "test",
             0.7,
-            &dir.to_string_lossy(),
+            &dir_text,
+            &project_id,
             "",
             &[],
         )
@@ -78,7 +81,7 @@ fn with_cwd(dir: &std::path::Path) -> CwdGuard {
 /// Count memories stored against `dir`.
 fn project_memory_count(app: &App, dir: &std::path::Path) -> u64 {
     app.storage
-        .count_memories_for_project(dir)
+        .count_memories_in_scope(&app.storage.memory_scope(dir))
         .expect("count memories")
 }
 

@@ -969,7 +969,7 @@ tools are always available - there is no switch that closes the store.
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `enabled` | `bool` | `false` | Whether cross-project memory sharing is enabled. When `false`, `memory_recall` searches only the current project's memories - it matches the session's working directory, its directory name, and any row left with an empty project key. When `true`, the search is not project-filtered at all. |
+| `enabled` | `bool` | `false` | Whether cross-project memory sharing is enabled. When `false`, `memory_recall` searches only the current project's memories - rows keyed to the project the session belongs to, plus rows an earlier release keyed by a directory (matched on that directory) - so every session in one checkout shares one memory set, worktree or not, and a restart does not lose it. When `true`, the search is not project-filtered at all. |
 | `search_global` | `bool` | `true` | Whether search includes global memories. |
 | `project_override` | `bool` | `true` | Whether project-specific blocks override global blocks with the same label. |
 
