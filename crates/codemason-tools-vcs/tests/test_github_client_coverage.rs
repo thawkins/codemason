@@ -277,6 +277,64 @@ async fn test_get_bytes_limited_exceeds_cap() {
 }
 
 #[tokio::test]
+async fn test_get_bytes_limited_follows_a_signed_redirect_without_credentials() {
+    // An Actions log download answers 302 to a signed URL on object storage:
+    // another origin, and one that needs no credential because the signature is
+    // in the URL. The shared client refuses that hop, so the download is made as
+    // a second request that must carry no credential at all (PR #198 review).
+    let api = MockServer::start().await;
+    let storage = MockServer::start().await;
+    // Anything carrying the token is answered 401, so a credential that leaked
+    // into the follow-up shows up as a failure rather than as a silent success.
+    Mock::given(method("GET"))
+        .and(header("authorization", "Bearer test-token"))
+        .respond_with(ResponseTemplate::new(401).set_body_string("credential leaked"))
+        .with_priority(1)
+        .mount(&storage)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/signed/logs"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"the log".to_vec()))
+        .with_priority(2)
+        .mount(&storage)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/actions/jobs/7/logs"))
+        .and(header("authorization", "Bearer test-token"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", format!("{}/signed/logs", storage.uri())),
+        )
+        .mount(&api)
+        .await;
+
+    let c = client(&api);
+    let bytes = c
+        .get_bytes_limited("/repos/acme/app/actions/jobs/7/logs", 1024)
+        .await
+        .expect("a signed redirect is followed");
+    assert_eq!(bytes, b"the log");
+}
+
+#[tokio::test]
+async fn test_get_bytes_limited_refuses_a_non_http_redirect() {
+    let api = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/actions/jobs/7/logs"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", "file:///etc/passwd"))
+        .mount(&api)
+        .await;
+
+    let c = client(&api);
+    let err = c
+        .get_bytes_limited("/repos/acme/app/actions/jobs/7/logs", 1024)
+        .await
+        .expect_err("a non-HTTP redirect target is refused")
+        .to_string();
+    assert!(err.contains("non-HTTP"), "got: {err}");
+}
+
+#[tokio::test]
 async fn test_get_bytes_limited_refuses_cross_origin() {
     let server = MockServer::start().await;
     let c = client(&server);

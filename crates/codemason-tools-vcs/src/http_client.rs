@@ -8,6 +8,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use anyhow::Context as _;
 use reqwest::Client;
 
 /// Connect timeout in seconds.
@@ -21,6 +22,9 @@ const MAX_IDLE_PER_HOST: usize = 8;
 
 /// Maximum redirect hops the shared client follows before failing the request.
 const MAX_REDIRECTS: usize = 5;
+
+/// Maximum hops a caller-driven download follows.
+pub const MAX_DOWNLOAD_REDIRECTS: usize = 5;
 
 /// Return a clone of the process-wide shared HTTP client.
 ///
@@ -96,6 +100,55 @@ fn same_origin_url(candidate: &reqwest::Url, base: &reqwest::Url) -> bool {
             }
             _ => false,
         }
+}
+
+/// A client that follows no redirect, so the caller decides each hop.
+///
+/// A log download needs that decision: GitHub answers an Actions log download
+/// with a 302 to a signed URL on object storage, which is another origin by
+/// definition and needs no credential, because the signature is in the URL.
+/// [`shared_client`] refuses that hop outright - a custom credential header
+/// cannot be dropped the way reqwest drops `Authorization` - so a caller that
+/// must follow one walks the hops itself, attaching the token only while it
+/// stays on the configured origin.
+#[must_use]
+pub fn manual_redirect_client() -> Client {
+    static CACHED: OnceLock<Client> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            Client::builder()
+                .pool_max_idle_per_host(MAX_IDLE_PER_HOST)
+                .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
+                .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap_or_else(|e| {
+                    tracing::warn!(
+                        error = %e,
+                        "Failed to build the manual-redirect VCS HTTP client, using defaults"
+                    );
+                    Client::new()
+                })
+        })
+        .clone()
+}
+
+/// Resolve a redirect `Location` against the URL that answered it.
+///
+/// Only an `http`/`https` target is returned, so a `file:` or custom-scheme
+/// `Location` is refused rather than fetched.
+///
+/// # Errors
+///
+/// Returns an error when `location` cannot be resolved or is not `http`/`https`.
+pub fn redirect_target(base: &reqwest::Url, location: &str) -> anyhow::Result<reqwest::Url> {
+    let target = base
+        .join(location)
+        .context("a redirect Location cannot be resolved")?;
+    if !matches!(target.scheme(), "http" | "https") {
+        anyhow::bail!("refusing a redirect to a non-HTTP URL: {target}");
+    }
+    Ok(target)
 }
 
 /// Reads `resp`'s body, keeping only its last `limit` bytes. The body is

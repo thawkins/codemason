@@ -388,11 +388,65 @@ impl GitHubClient {
         Ok(bytes.to_vec())
     }
 
+    /// GET `url` with the token, following the redirects a log download needs.
+    ///
+    /// A hop that stays on the configured origin keeps the token; any other hop
+    /// is a signed URL on object storage - an Actions log download answers 302
+    /// there - and is re-issued with **no** credential header, which is the only
+    /// way to follow it without handing the token to another host. Hops are
+    /// bounded by [`crate::http_client::MAX_DOWNLOAD_REDIRECTS`] and only an
+    /// `http`/`https` target is followed. The caller's own status check and byte
+    /// cap still apply to the response returned here.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unusable `Location`, too many redirects, or a
+    /// request that fails.
+    async fn download(&self, url: &str, path: &str) -> Result<reqwest::Response> {
+        let client = crate::http_client::manual_redirect_client();
+        let mut target =
+            reqwest::Url::parse(url).with_context(|| format!("GitHub: unusable URL for {path}"))?;
+        let mut authenticated = true;
+        for _ in 0..=crate::http_client::MAX_DOWNLOAD_REDIRECTS {
+            let mut request = client
+                .get(target.clone())
+                .header("Accept", "application/vnd.github.v3+json")
+                .header("User-Agent", "codemason/0.1");
+            if authenticated {
+                request = request.header(
+                    "Authorization",
+                    codemason_types::strutil::bearer_auth_header(&self.token),
+                );
+            }
+            let resp = request
+                .send()
+                .await
+                .with_context(|| format!("GitHub GET {path} failed"))?;
+            if !resp.status().is_redirection() {
+                return Ok(resp);
+            }
+            let Some(location) = resp.headers().get(reqwest::header::LOCATION) else {
+                return Ok(resp);
+            };
+            let location = location
+                .to_str()
+                .context("a redirect Location is not valid UTF-8")?;
+            let next = crate::http_client::redirect_target(resp.url(), location)?;
+            // The token continues only on the configured instance: a signed URL
+            // on another origin needs no credential at all.
+            authenticated = same_origin_as(next.as_str(), &self.base_url);
+            target = next;
+        }
+        bail!("GitHub: too many redirects for {path}")
+    }
+
     /// GET request returning raw bytes, capped at `limit` during the download.
     ///
     /// SEC-032: unlike [`Self::get_bytes`], the body is streamed and the read
     /// stops once `limit` bytes have arrived, so a hostile endpoint cannot force
-    /// an unbounded buffer. Refuses a cross-origin URL like `get_bytes`.
+    /// an unbounded buffer. Refuses a cross-origin URL like `get_bytes`, but
+    /// follows a redirect the API answers with through a credential-free request
+    /// (an Actions log download is a signed URL on another origin).
     ///
     /// # Errors
     ///
@@ -406,13 +460,7 @@ impl GitHubClient {
                 self.base_url
             );
         }
-        let resp = self
-            .request(reqwest::Method::GET, &url)
-            .header("Accept", "application/vnd.github.v3+json")
-            .header("User-Agent", "codemason/0.1")
-            .send()
-            .await
-            .with_context(|| format!("GitHub GET (limited) {path} failed"))?;
+        let resp = self.download(&url, path).await?;
         let status = resp.status();
         self.check_status(status, resp.headers(), path)?;
         if !status.is_success() {
@@ -425,7 +473,8 @@ impl GitHubClient {
     /// GET request returning only the last `limit` bytes of the body
     /// (follows redirects), for logs whose tail is all that is needed. The
     /// body is streamed, so a huge log never sits in memory whole. Refuses
-    /// a cross-origin URL like [`Self::get_bytes`].
+    /// a cross-origin URL like [`Self::get_bytes`], but follows a redirect the
+    /// API answers with through a credential-free request.
     ///
     /// # Errors
     ///
@@ -439,13 +488,7 @@ impl GitHubClient {
                 self.base_url
             );
         }
-        let resp = self
-            .request(reqwest::Method::GET, &url)
-            .header("Accept", "application/vnd.github.v3+json")
-            .header("User-Agent", "codemason/0.1")
-            .send()
-            .await
-            .with_context(|| format!("GitHub GET (tail) {path} failed"))?;
+        let resp = self.download(&url, path).await?;
         let status = resp.status();
         self.check_status(status, resp.headers(), path)?;
         if !status.is_success() {

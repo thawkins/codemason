@@ -2407,6 +2407,47 @@ async fn test_autofix_watcher_prompt_redacts_a_credential_in_a_comment() {
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_prompt_redacts_a_multiline_secret_in_a_comment() {
+    // A registered secret can span a line break: a PEM key, or a `KEY=` whose
+    // value sits on the next line. The quote marker is added line by line, so
+    // redacting *after* quoting broke the exact match and still handed the key
+    // to the model (PR #198 review).
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    let secret = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0B\n-----END PRIVATE KEY-----";
+    codemason_types::sanitize::register_secret(secret);
+    let comments = json!([{
+        "id": 901,
+        "user": { "login": "reviewer" },
+        "path": "deploy/id_rsa",
+        "line": 1,
+        "body": format!("here it is:\n{secret}\nsorry"),
+    }]);
+    github_pull(&server, SHA_A, &[], true, comments).await;
+
+    let fired = triggers(&watcher.tick().await);
+    codemason_types::sanitize::unregister_secret(secret);
+    let prompt = &fired
+        .iter()
+        .find(|(kind, _, _)| kind == "review")
+        .expect("a review wake-up")
+        .2;
+    assert!(
+        !prompt.contains("MIIEvQIBADANBgkqhkiG9w0B"),
+        "a secret that spans a line break never reaches the prompt: {prompt}"
+    );
+    assert!(
+        prompt.contains("[REDACTED]"),
+        "the redaction marker replaces it: {prompt}"
+    );
+    assert!(
+        prompt.contains("here it is"),
+        "the rest of the comment is still quoted: {prompt}"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_hostile_request_text_stays_inside_its_quote() {
     // Every forge-chosen string hostile at once, through the whole path: a title
     // carrying a blank line and a fake instruction, a branch carrying backticks,
@@ -3271,6 +3312,35 @@ async fn test_autofix_watcher_a_rate_limited_log_read_stops_the_host() {
 
     assert_eq!(fired.len(), 1, "the first binding still wakes: {fired:?}");
     assert_eq!(fired[0].0, "ci");
+    assert_eq!(
+        hits(&server, "/repos/acme/app/pulls/7").await,
+        1,
+        "the second binding waits for the next poll"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_a_rate_limited_merge_stops_the_host() {
+    // AF-06 (PR #198 review): a refused snapshot poll and a refused log read
+    // both marked the host, but a merge that came back 429 did not, so the
+    // remaining bindings spent their own calls on a budget already refused.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    bind_second_session(&storage);
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    assert!(storage.set_session_automerge("s2", true).expect("on"));
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    // One merge attempt: the second binding must not spend another call.
+    github_merge_endpoints(&server, 429, 1).await;
+
+    let fired = triggers(&watcher.tick().await);
+
+    assert_eq!(
+        fired.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+        ["ready", "automerge_failed"],
+        "{fired:?}"
+    );
     assert_eq!(
         hits(&server, "/repos/acme/app/pulls/7").await,
         1,

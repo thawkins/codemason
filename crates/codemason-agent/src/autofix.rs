@@ -608,7 +608,14 @@ fn log_tail(log: &str) -> String {
 }
 
 /// Prompt text for one review comment.
+///
+/// The body is redacted **before** the quote markers are added. Each line gains
+/// a `  > ` prefix, which breaks an exact match for a registered secret that
+/// spans a line break (a PEM key, a `KEY=<newline><value>` block): redacting
+/// after quoting would leave the value in the prompt while the registry no
+/// longer recognised it.
 fn comment_text(author: &str, location: Option<String>, body: &str) -> String {
+    let body = codemason_types::sanitize::redact_secrets(body);
     let place = location.map(|l| format!(" on `{l}`")).unwrap_or_default();
     let quoted: String = body.lines().map(|l| format!("  > {l}\n")).collect();
     format!("- {author}{place}:\n{}", quoted.trim_end())
@@ -2350,7 +2357,7 @@ impl AutofixWatcher {
             // next poll tries again (AF-06).
             if quiet && !scope.rate_limited.contains(&host) {
                 if let Some(event) = self
-                    .auto_merge(binding, &source, &remote, &request, &snap)
+                    .auto_merge(binding, &source, &remote, &request, &snap, scope)
                     .await
                 {
                     events.push(event);
@@ -2381,6 +2388,7 @@ impl AutofixWatcher {
         remote: &ProjectRemote,
         request: &str,
         snap: &Snapshot,
+        scope: &mut PollScope,
     ) -> Option<Event> {
         let session_id = binding.session_id.as_str();
         let armed = || match self.storage.automerge_armed(binding) {
@@ -2472,6 +2480,12 @@ impl AutofixWatcher {
                 // still has to see this request's new CI failures and comments.
                 let note = match &e {
                     FetchError::RateLimited { retry_after, .. } => {
+                        // The whole host's budget is gone, so the remaining
+                        // bindings on it wait for the next poll, exactly as one
+                        // whose poll or log read was refused does (AF-06).
+                        scope
+                            .rate_limited
+                            .insert((remote.kind, remote.host.clone()));
                         let wait = self.record_backoff(binding, *retry_after);
                         format!(" (next poll in {}s)", wait.as_secs().max(1))
                     }

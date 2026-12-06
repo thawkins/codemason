@@ -136,6 +136,11 @@
   (shown failing with the fix reverted), the 2 KiB per-item cut, the
   `MAX_PROBLEMS` cap, row/binding paused parity, `AutofixMode::rank`'s exact
   order and `delay_until_due` including an overrun.
+- Added: regression tests for the three PR #198 review findings, each shown
+  failing with its fix reverted: a registered secret spanning a line break in a
+  quoted comment, a rate-limited merge across two bindings on one host, and a
+  signed log redirect followed with no credential (plus a `file:` redirect
+  refused).
 
 ### Changed
 
@@ -639,6 +644,21 @@
 - Fixed: `autofix_status` reports at most ten poll problems (`MAX_PROBLEMS`) and
   counts the rest in one line, so a watcher with a long list of failures cannot
   flood the report that exists to summarise it.
+- Fixed: a wake-up redacts a comment body **before** its per-line `  > ` quote
+  markers are added. Redacting after quoting broke the exact match for a
+  registered secret that spans a line break (a PEM key, a `KEY=` whose value is
+  on the next line), so the key reached the model even though the redactor ran
+  (PR #198 review).
+- Fixed: a rate-limited auto-merge marks the host, so the remaining bindings on
+  it wait for the next poll. Only a refused poll and a refused log read did, so
+  one 429 on a merge cost a call per remaining binding (PR #198 review).
+- Fixed: a forge-signed log download is followed again. Refusing every
+  cross-origin redirect made the Actions log endpoints fail, because they answer
+  302 to a signed object-storage URL: `GitHubClient::download` walks the hops
+  itself on a client that follows none of its own (bounded by
+  `MAX_DOWNLOAD_REDIRECTS`, `redirect_target` refuses a non-HTTP target) and
+  attaches the token only while the hop stays on the configured instance, so the
+  log comes back without a credential ever leaving the instance (PR #198 review).
 
 ## [1.0.188] - 2026-12-04
 
