@@ -3317,189 +3317,213 @@ impl TeamManager {
                     tracing::debug!(team = %manager.team_name, "watchdog: cancelled; exiting");
                     break;
                 }
-                // Collect candidates whose last_progress is older than the timeout.
-                //
-                // PERF-025: DashMap - iterate directly via `.iter()`; the
-                // returned iterator yields `(String, TeammateHandle)` owned
-                // entries (key is `String`, value is deref'd). No async read
-                // guard is held across the iteration boundary.
-                let stale: Vec<(String, std::time::Instant)> = {
-                    let now = std::time::Instant::now();
-                    manager
-                        .handles
-                        .iter()
-                        .filter_map(|entry| {
-                            let id = entry.key().clone();
-                            let h = entry.value();
-                            let lp = *h
-                                .last_progress
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            if now.duration_since(lp) > timeout {
-                                Some((id, lp))
-                            } else {
-                                None
-                            }
-                        })
-                        .collect()
-                };
-
-                // Nothing to police: no teammate handle is registered, so no
-                // member can be stalled. Skip the tick before touching disk.
-                //
-                // The config read below opens the companion `config.json.lock`
-                // with `create(true)`, i.e. it *creates* a file inside the team
-                // directory on every tick. An idle or freshly created team has
-                // an empty handle map, so that read was pure overhead - one
-                // `open` per tick forever - and it also re-created a file in a
-                // tree an operator was deleting, making `remove_dir_all` fail
-                // with ENOTEMPTY (the CI failure in
-                // `test_slash_arms_deep::team_forcecleanup_with_missing_directory_reports_failure`,
-                // where the immediate first tick raced the test's removal).
-                if stale.is_empty() {
-                    continue;
-                }
-
-                // FR-012: read the config once per tick and let every stale
-                // member's status be looked up in that one parse. One read
-                // failing means the watchdog cannot confirm any member is live,
-                // so the whole tick is a no-op ("never fail a member it cannot
-                // confirm is live") and every handle keeps its stale marker for
-                // the next tick to reconsider.
-                let config = match manager.cached_config() {
-                    Ok(config) => Some(config),
-                    Err(e) => {
-                        tracing::warn!(
-                            team = %manager.team_name,
-                            error = %e,
-                            "watchdog: cannot read team config; skipping this tick"
-                        );
-                        None
-                    }
-                };
-
-                for (agent_id, last_progress) in stale {
-                    // FR-012: every status is classified explicitly - there is no
-                    // fall-through and no `unwrap_or(false)` default. The verdict
-                    // below is the only place a member can be failed, so each
-                    // status has to name its own outcome here.
-                    //
-                    // A member missing from the config (or from a tick whose
-                    // config could not be read) is treated as not live: the
-                    // watchdog never fails a member it cannot confirm is live.
-                    let status = config
-                        .as_ref()
-                        .and_then(|c| c.member_by_id(&agent_id).map(|m| m.status));
-                    match status {
-                        // Live: the member holds an outstanding action it must
-                        // finish on its own, so a silent member is genuinely
-                        // stalled and is eligible for a failure verdict.
-                        Some(MemberStatus::Spawning)
-                        | Some(MemberStatus::Working)
-                        | Some(MemberStatus::ShuttingDown) => {}
-                        // Parked: waiting on something external (a task, a plan
-                        // verdict, a dependency, the lead). Time spent parked is
-                        // not evidence of a wedge, so it can never be failed -
-                        // however long ago it last made progress.
-                        Some(MemberStatus::Idle)
-                        | Some(MemberStatus::PlanPending)
-                        | Some(MemberStatus::Blocked)
-                        | Some(MemberStatus::Suspended) => {
-                            // Refresh the marker so a parked member is not
-                            // re-examined on every tick while it waits.
-                            if let Some(h) = manager.handles.get(&agent_id) {
-                                *h.last_progress
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                                    std::time::Instant::now();
-                            }
-                            continue;
-                        }
-                        // Terminal: no session is left to fail.
-                        Some(MemberStatus::Stopped) | Some(MemberStatus::Failed) => {
-                            if let Some(h) = manager.handles.get(&agent_id) {
-                                *h.last_progress
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                                    std::time::Instant::now();
-                            }
-                            continue;
-                        }
-                        // Member absent from a config that was read, or no config
-                        // at all: not confirmed live, so not failed.
-                        None => {
-                            tracing::debug!(
-                                team = %manager.team_name,
-                                agent_id = %agent_id,
-                                "watchdog: member status unavailable; not eligible for failure"
-                            );
-                            continue;
-                        }
-                    }
-
-                    tracing::warn!(
-                        team = %manager.team_name,
-                        agent_id = %agent_id,
-                        ?last_progress,
-                        "watchdog: no progress for teammate within timeout; marking Failed"
-                    );
-
-                    // Set cancel flags so any live agent loop terminates.
-                    // PERF-025: DashMap - `.get()` returns a short-lived guard.
-                    if let Some(h) = manager.handles.get(&agent_id) {
-                        h.cancel.store(true, Ordering::Relaxed);
-                        h.poll_cancel.store(true, Ordering::Relaxed);
-                        h.notify.notify_one();
-                    }
-                    deregister_notifier(&manager.team_dir, &agent_id);
-
-                    // Mark Failed on disk through the single status writer
-                    // (FR-008), so the move is validated, publishes exactly one
-                    // `TeammateStatusChanged`, and drops the caches whose answers
-                    // it invalidates. `last_spawn_error` accompanies the move and
-                    // lands in the same `config.json` write.
-                    //
-                    // The read failed before the write, so a member that vanished
-                    // in between yields an error here rather than being failed;
-                    // best-effort, logged so an unpersisted failure is visible.
-                    let error_msg = format!(
-                        "watchdog: no progress for {agent_id} within {}s",
-                        timeout.as_secs()
-                    );
-                    if let Err(e) = manager.update_member(&agent_id, |m| {
-                        m.last_spawn_error = Some(error_msg.clone());
-                    }) {
-                        tracing::warn!(team = %manager.team_name, agent = %agent_id,
-                            error = %e, "failed to record watchdog error on teammate");
-                    }
-                    match manager.set_member_status(
-                        &agent_id,
-                        MemberStatus::Failed,
-                        TransitionCause::WatchdogTimeout,
-                    ) {
-                        Ok(_) => {}
-                        Err(e) => {
-                            // A member that moved to a status from which `Failed`
-                            // is illegal (or vanished) keeps its status: the
-                            // verdict is lost for this tick, and the failure is
-                            // logged rather than forced through the table.
-                            tracing::warn!(team = %manager.team_name, agent = %agent_id,
-                                error = %e, "failed to persist teammate-failed state");
-                        }
-                    }
-
-                    manager.event_bus.publish(Event::TeammateFailed {
-                        session_id: manager.lead_session_id.clone(),
-                        team_name: manager.team_name.clone(),
-                        agent_id: agent_id.clone(),
-                        error: error_msg,
-                    });
-                }
+                manager.watchdog_tick(timeout);
             }
         });
         // Idle-CPU fix: remember the task so `Drop` can abort it instead of
         // leaving a 30 s-interval tick running for the rest of the session.
         *self.watchdog_handle.lock() = Some(task_handle);
+    }
+
+    /// One watchdog tick: fails every live member whose last progress is
+    /// older than `timeout`. See [`Self::start_watchdog`].
+    fn watchdog_tick(&self, timeout: Duration) {
+        let stale = self.stale_handles(timeout);
+
+        // Nothing to police: no teammate handle is registered, so no
+        // member can be stalled. Skip the tick before touching disk.
+        //
+        // The config read below opens the companion `config.json.lock`
+        // with `create(true)`, i.e. it *creates* a file inside the team
+        // directory on every tick. An idle or freshly created team has
+        // an empty handle map, so that read was pure overhead - one
+        // `open` per tick forever - and it also re-created a file in a
+        // tree an operator was deleting, making `remove_dir_all` fail
+        // with ENOTEMPTY (the CI failure in
+        // `test_slash_arms_deep::team_forcecleanup_with_missing_directory_reports_failure`,
+        // where the immediate first tick raced the test's removal).
+        if stale.is_empty() {
+            return;
+        }
+
+        // FR-012: read the config once per tick and let every stale
+        // member's status be looked up in that one parse. One read
+        // failing means the watchdog cannot confirm any member is live,
+        // so the whole tick is a no-op ("never fail a member it cannot
+        // confirm is live") and every handle keeps its stale marker for
+        // the next tick to reconsider.
+        let config = match self.cached_config() {
+            Ok(config) => Some(config),
+            Err(e) => {
+                tracing::warn!(
+                    team = %self.team_name,
+                    error = %e,
+                    "watchdog: cannot read team config; skipping this tick"
+                );
+                None
+            }
+        };
+
+        for (agent_id, last_progress) in stale {
+            if self.watchdog_may_fail(&agent_id, config.as_ref()) {
+                self.fail_stalled_member(&agent_id, last_progress, timeout);
+            }
+        }
+    }
+
+    /// The members whose last progress is older than `timeout`, with that
+    /// last progress.
+    ///
+    /// PERF-025: DashMap - iterate directly via `.iter()`; the
+    /// returned iterator yields `(String, TeammateHandle)` owned
+    /// entries (key is `String`, value is deref'd). No async read
+    /// guard is held across the iteration boundary.
+    fn stale_handles(&self, timeout: Duration) -> Vec<(String, std::time::Instant)> {
+        let now = std::time::Instant::now();
+        self.handles
+            .iter()
+            .filter_map(|entry| {
+                let id = entry.key().clone();
+                let h = entry.value();
+                let lp = *h
+                    .last_progress
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if now.duration_since(lp) > timeout {
+                    Some((id, lp))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// Whether the stale member `agent_id` is live in `config` and so
+    /// eligible for the watchdog's failure verdict. A parked or terminal
+    /// member has its progress marker refreshed instead.
+    fn watchdog_may_fail(&self, agent_id: &str, config: Option<&TeamConfig>) -> bool {
+        // FR-012: every status is classified explicitly - there is no
+        // fall-through and no `unwrap_or(false)` default. The verdict
+        // is the only place a member can be failed, so each
+        // status has to name its own outcome here.
+        //
+        // A member missing from the config (or from a tick whose
+        // config could not be read) is treated as not live: the
+        // watchdog never fails a member it cannot confirm is live.
+        let status = config.and_then(|c| c.member_by_id(agent_id).map(|m| m.status));
+        match status {
+            // Live: the member holds an outstanding action it must
+            // finish on its own, so a silent member is genuinely
+            // stalled and is eligible for a failure verdict.
+            Some(MemberStatus::Spawning)
+            | Some(MemberStatus::Working)
+            | Some(MemberStatus::ShuttingDown) => true,
+            // Parked: waiting on something external (a task, a plan
+            // verdict, a dependency, the lead). Time spent parked is
+            // not evidence of a wedge, so it can never be failed -
+            // however long ago it last made progress.
+            Some(MemberStatus::Idle)
+            | Some(MemberStatus::PlanPending)
+            | Some(MemberStatus::Blocked)
+            | Some(MemberStatus::Suspended) => {
+                // Refresh the marker so a parked member is not
+                // re-examined on every tick while it waits.
+                self.refresh_progress_marker(agent_id);
+                false
+            }
+            // Terminal: no session is left to fail.
+            Some(MemberStatus::Stopped) | Some(MemberStatus::Failed) => {
+                self.refresh_progress_marker(agent_id);
+                false
+            }
+            // Member absent from a config that was read, or no config
+            // at all: not confirmed live, so not failed.
+            None => {
+                tracing::debug!(
+                    team = %self.team_name,
+                    agent_id = %agent_id,
+                    "watchdog: member status unavailable; not eligible for failure"
+                );
+                false
+            }
+        }
+    }
+
+    /// Resets `agent_id`'s progress marker to now.
+    fn refresh_progress_marker(&self, agent_id: &str) {
+        if let Some(h) = self.handles.get(agent_id) {
+            *h.last_progress
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = std::time::Instant::now();
+        }
+    }
+
+    /// The watchdog's failure verdict for the stalled live member `agent_id`:
+    /// cancel its loops, record `Failed` with the reason, and publish
+    /// `TeammateFailed`.
+    fn fail_stalled_member(
+        &self,
+        agent_id: &str,
+        last_progress: std::time::Instant,
+        timeout: Duration,
+    ) {
+        tracing::warn!(
+            team = %self.team_name,
+            agent_id = %agent_id,
+            ?last_progress,
+            "watchdog: no progress for teammate within timeout; marking Failed"
+        );
+
+        // Set cancel flags so any live agent loop terminates.
+        // PERF-025: DashMap - `.get()` returns a short-lived guard.
+        if let Some(h) = self.handles.get(agent_id) {
+            h.cancel.store(true, Ordering::Relaxed);
+            h.poll_cancel.store(true, Ordering::Relaxed);
+            h.notify.notify_one();
+        }
+        deregister_notifier(&self.team_dir, agent_id);
+
+        // Mark Failed on disk through the single status writer
+        // (FR-008), so the move is validated, publishes exactly one
+        // `TeammateStatusChanged`, and drops the caches whose answers
+        // it invalidates. `last_spawn_error` accompanies the move and
+        // lands in the same `config.json` write.
+        //
+        // The read failed before the write, so a member that vanished
+        // in between yields an error here rather than being failed;
+        // best-effort, logged so an unpersisted failure is visible.
+        let error_msg = format!(
+            "watchdog: no progress for {agent_id} within {}s",
+            timeout.as_secs()
+        );
+        if let Err(e) = self.update_member(agent_id, |m| {
+            m.last_spawn_error = Some(error_msg.clone());
+        }) {
+            tracing::warn!(team = %self.team_name, agent = %agent_id,
+                error = %e, "failed to record watchdog error on teammate");
+        }
+        match self.set_member_status(
+            agent_id,
+            MemberStatus::Failed,
+            TransitionCause::WatchdogTimeout,
+        ) {
+            Ok(_) => {}
+            Err(e) => {
+                // A member that moved to a status from which `Failed`
+                // is illegal (or vanished) keeps its status: the
+                // verdict is lost for this tick, and the failure is
+                // logged rather than forced through the table.
+                tracing::warn!(team = %self.team_name, agent = %agent_id,
+                    error = %e, "failed to persist teammate-failed state");
+            }
+        }
+
+        self.event_bus.publish(Event::TeammateFailed {
+            session_id: self.lead_session_id.clone(),
+            team_name: self.team_name.clone(),
+            agent_id: agent_id.to_string(),
+            error: error_msg,
+        });
     }
 
     /// M6-T2 / FR-024: reset **every** `InProgress` task in `team_dir` to
