@@ -625,7 +625,18 @@ impl Tool for GitLabResolveDiscussionTool {
         let discussion = input["discussion_id"]
             .as_str()
             .context("Missing required 'discussion_id' parameter")?;
-        let resolved = input["resolved"].as_bool().unwrap_or(true);
+        // A value that is present but is not a boolean is refused rather than
+        // defaulted: `"resolved": "false"` is a caller mistake, and reading it
+        // as `true` would resolve the very discussion the call asked to reopen.
+        // The schema property says `boolean`, but the property validator only
+        // checks property *names*, so the type has to be checked here.
+        let resolved = match input.get("resolved") {
+            None => true,
+            Some(Value::Bool(resolved)) => *resolved,
+            Some(other) => anyhow::bail!(
+                "'resolved' must be a boolean (true or false), not {other}; omit it to resolve"
+            ),
+        };
         let (client, project) = detect(ctx)?;
 
         // `resolved` is a query parameter on this endpoint, not a body field.
@@ -640,17 +651,29 @@ impl Tool for GitLabResolveDiscussionTool {
             .await?;
 
         // The response body is the verdict: GitLab answers with the discussion
-        // and the state of its notes.
-        let state = answer["notes"]
+        // and the state of its notes. Only a resolvable note carries the state
+        // this call set, and a discussion with none of them has no state to
+        // confirm - `all()` over an empty list is `true`, so an unanswered
+        // discussion would otherwise be reported as resolved.
+        let resolvable: Vec<&Value> = answer["notes"]
             .as_array()
             .map(|notes| {
                 notes
                     .iter()
                     .filter(|note| note["resolvable"] == Value::Bool(true))
-                    .all(|note| note["resolved"] == Value::Bool(resolved))
+                    .collect()
             })
-            .unwrap_or(false);
-        if !state {
+            .unwrap_or_default();
+        if resolvable.is_empty() {
+            anyhow::bail!(
+                "GitLab reported no resolvable note in discussion {discussion} of MR !{iid}; \
+                 a discussion nothing can resolve has no state to set"
+            );
+        }
+        if !resolvable
+            .iter()
+            .all(|note| note["resolved"] == Value::Bool(resolved))
+        {
             anyhow::bail!(
                 "GitLab did not report discussion {discussion} of MR !{iid} as {}",
                 if resolved { "resolved" } else { "reopened" }

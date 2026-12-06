@@ -397,6 +397,24 @@
 
 ### Fixed
 
+- Fixed: four findings from the review of the review follow-through. A review
+  comment's location is a repository path, and git allows a backtick and a
+  newline in a file name: inserted verbatim into the wake-up header it could
+  close the code span and add a `- mallory (thread_id ...)` line above the quoted
+  body that reads as this module's own words, naming a thread the reply and
+  resolve tools would then act on. It is folded and escaped through
+  `quoted_branch` now, the same escape the request's branch name already gets. A
+  comment quoted without a `thread_id` is no longer called a conversation
+  comment: the review-thread walk can fail or stop at its budget, and the inline
+  comment it leaves behind is still on a thread the reviewer is watching, so the
+  ask sends the agent to `github_get_pr` - which now lists the request's review
+  threads with their node ids - and reserves `github_comment_issue` for a review
+  body or a conversation comment. `gitlab_resolve_discussion` refuses a
+  `resolved` that is not a boolean instead of defaulting it to `true`, so
+  `"resolved": "false"` can no longer resolve the discussion it asked to reopen,
+  and a discussion holding no resolvable note is reported as having no state to
+  set instead of reading `all()` over an empty list as success. Each finding has
+  a test that fails with its fix reverted.
 - Fixed: a forced Cleanup pass no longer races what still drives the team folder
   it removes, and no longer touches a same-named team in another project. The
   removal now stops what writes into the directory *before* deleting it, in the

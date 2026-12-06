@@ -135,10 +135,10 @@ impl Tool for GitHubGetPrTool {
     }
 
     fn description(&self) -> &'static str {
-        "Get details of a specific GitHub pull request including title, description, state, source and base branches, and review comments. \
+        "Get details of a specific GitHub pull request including title, description, state, source and base branches, review comments, and the node id of each review thread. \
          Required parameter: 'number' (integer) - the PR number. \
          Requires a configured GitHub authentication and a GitHub-backed git repo. \
-         Common gotcha: 'number' is the repository-scoped PR number; the tool returns the first batch of reviews, not the full diff."
+         Common gotcha: 'number' is the repository-scoped PR number; the tool returns the first batch of reviews and threads, not the full diff. A thread's node id is what 'github_reply_review_thread' and 'github_resolve_review_thread' take."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -204,11 +204,147 @@ impl Tool for GitHubGetPrTool {
             }
         }
 
+        // The review threads, each with the node id its reply and resolve tools
+        // take. Best effort: a request whose threads cannot be read still has a
+        // title, a state and its reviews to report.
+        let thread_variables = json!({"owner": owner, "name": repo, "number": number});
+        match client
+            .graphql(GET_PR_REVIEW_THREADS_QUERY, &thread_variables)
+            .await
+        {
+            Ok(body) => {
+                let nodes = body["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+                    .as_array()
+                    .map_or(&[][..], Vec::as_slice);
+                if let Some(section) = review_thread_section(nodes) {
+                    md.push_str(&section);
+                }
+            }
+            Err(e) => {
+                tracing::debug!(
+                    error = %codemason_types::sanitize::redact_secrets(&e.to_string()),
+                    "github_get_pr: the review-thread list could not be read"
+                );
+                md.push_str(
+                    "\n### Review threads\n\n\
+                     The review-thread list could not be read for this request. A reply on a \
+                     review thread needs that thread's node id, and this report does not carry \
+                     one: retry, and do not treat an inline comment as a conversation comment.\n",
+                );
+            }
+        }
+
         Ok(ToolOutput {
             content: md,
             metadata: Some(json!({"pr_number": number, "state": state})),
         })
     }
+}
+
+/// GraphQL query for a pull request's review threads, with the node id each
+/// thread is replied to and resolved by.
+///
+/// The arguments are variables, never query-string parameters: a bodyless GET
+/// answers with the introspection schema, which parses fine and yields no
+/// `reviewThreads` at all.
+const GET_PR_REVIEW_THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
+     repository(owner: $owner, name: $name) { \
+         pullRequest(number: $number) { \
+             reviewThreads(first: 100) { \
+                 nodes { id isResolved comments(first: 20) { \
+                     nodes { path line body author { login } } } } \
+             } \
+         } \
+     } \
+ }";
+
+/// How much of a review comment's body the thread list quotes.
+const REVIEW_THREAD_BODY_CHARS: usize = 160;
+
+/// `text` folded onto one line and cut at `limit` characters.
+///
+/// Backticks become single quotes: a path or a body is written by whoever
+/// commented, and a backtick would close the code span it is drawn in.
+fn fold_and_cut(text: &str, limit: usize) -> String {
+    let mut out = String::new();
+    let mut written = 0usize;
+    let mut spaced = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() || ch.is_control() {
+            spaced = true;
+            continue;
+        }
+        if written >= limit {
+            out.push_str("...");
+            return out;
+        }
+        if spaced && written > 0 {
+            out.push(' ');
+        }
+        spaced = false;
+        out.push(if ch == '`' { '\'' } else { ch });
+        written += 1;
+    }
+    out
+}
+
+/// The `Review threads` section of a pull request report, or `None` when the
+/// request has no review thread.
+///
+/// Each row carries the thread's node id, because that is what
+/// `github_reply_review_thread` and `github_resolve_review_thread` take. The
+/// Auto-fix wake-up quotes the id beside the comment it woke the session for,
+/// and a poll whose thread walk failed leaves it out - this report is how the
+/// agent recovers it instead of answering an inline review comment on the pull
+/// request conversation and leaving its thread open.
+///
+/// Public because it is the whole of what this tool adds to the report and is
+/// pinned on its own, without a GitHub client.
+pub fn review_thread_section(threads: &[Value]) -> Option<String> {
+    if threads.is_empty() {
+        return None;
+    }
+    let mut md = String::from("\n### Review threads\n\n");
+    for thread in threads {
+        let Some(id) = thread["id"].as_str() else {
+            continue;
+        };
+        md.push_str(&format!(
+            "- `{id}` ({})",
+            if thread["isResolved"] == Value::Bool(true) {
+                "resolved"
+            } else {
+                "unresolved"
+            }
+        ));
+        let first = thread["comments"]["nodes"]
+            .as_array()
+            .and_then(|comments| comments.first());
+        let Some(first) = first else {
+            md.push('\n');
+            continue;
+        };
+        let author = first["author"]["login"].as_str().unwrap_or("?");
+        let path = first["path"].as_str().unwrap_or_default();
+        let place = if path.is_empty() {
+            String::new()
+        } else {
+            match first["line"].as_u64() {
+                Some(line) => format!(" `{}:{line}`", fold_and_cut(path, 120)),
+                None => format!(" `{}`", fold_and_cut(path, 120)),
+            }
+        };
+        let body = fold_and_cut(
+            first["body"].as_str().unwrap_or_default(),
+            REVIEW_THREAD_BODY_CHARS,
+        );
+        if body.is_empty() {
+            md.push_str(&format!("{place} @{author}\n"));
+        } else {
+            md.push_str(&format!("{place} @{author}: {body}\n"));
+        }
+    }
+    Some(md)
 }
 
 // -- GitHubCreatePrTool --------------------------------------------------------

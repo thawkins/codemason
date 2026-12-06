@@ -147,7 +147,13 @@ reopen it with `resolved: false`. An unresolved resolvable discussion is what
 keeps an MR with nothing else wrong from being reported ready.
 
 GitLab refuses a discussion it reports as not resolvable (a plain MR comment):
-that one needs no resolution and the refusal is not a failure.
+that one needs no resolution and the refusal is not a failure. A discussion whose
+notes are all non-resolvable is reported as having no state to set, rather than
+reported resolved.
+
+`resolved` is checked before a credential is asked for: a value that is not a
+boolean (a string `"false"`, say) is refused rather than read as `true`, which
+would resolve the very discussion the call asked to reopen.
 
 | Argument | Type | Required | Description |
 |----------|------|----------|-------------|

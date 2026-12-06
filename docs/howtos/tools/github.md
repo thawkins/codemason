@@ -111,8 +111,14 @@ List pull requests.
 
 ## github_get_pr
 
-Get PR details: title, description, state, source and base branches, and the
-first batch of review comments (not the full diff).
+Get PR details: title, description, state, source and base branches, the first
+batch of review comments, and the node id of each review thread (not the full
+diff).
+
+The thread ids are here because a reply on a review thread needs one, and an
+Auto-fix wake-up can quote an inline comment whose thread state could not be read
+that poll. `github_reply_review_thread` and `github_resolve_review_thread` take
+the id these rows carry.
 
 **Arguments**
 

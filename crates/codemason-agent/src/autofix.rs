@@ -641,6 +641,14 @@ struct ThreadRef<'a> {
 /// spans a line break (a PEM key, a `KEY=<newline><value>` block): redacting
 /// after quoting would leave the value in the prompt while the registry no
 /// longer recognised it.
+///
+/// `location` is a repository path, which the commenter chooses, so it is
+/// folded onto one line and its backticks escaped before it joins the header.
+/// A path holding a newline followed by a `` `- mallory (thread_id PRRT_x) ``
+/// run would otherwise close the code span and add a header line above the
+/// quoted body that reads as this module's own words - and the reply and
+/// resolve tools act on the id it names. The escape is [`quoted_branch`], the
+/// same one the request's branch name already gets.
 fn comment_text(
     author: &str,
     location: Option<String>,
@@ -648,7 +656,9 @@ fn comment_text(
     body: &str,
 ) -> String {
     let body = codemason_types::sanitize::redact_secrets(body);
-    let place = location.map(|l| format!(" on `{l}`")).unwrap_or_default();
+    let place = location
+        .map(|l| format!(" on `{}`", quoted_branch(&l)))
+        .unwrap_or_default();
     // The id is ours, not the commenter's, so it goes on the `- author` line
     // ahead of the quoted body: whatever the body contains is drawn under a
     // `  > ` marker and can never be read as the identifier to act on.
@@ -2946,6 +2956,13 @@ fn quoted_branch(branch: &str) -> String {
 /// (a review body, a pull request conversation comment, a discussion GitLab
 /// reports as not resolvable).
 ///
+/// A comment that *has* a thread but whose id this poll could not read is not
+/// one of those. The GraphQL thread walk can fail or stop at its budget, and
+/// the REST comment it leaves behind is still an inline comment on a thread
+/// the reviewer is watching, so the ask sends the agent to `github_get_pr` for
+/// the missing id rather than to the pull request conversation: answering there
+/// would leave the thread it was written on open for ever.
+///
 /// Both tool names and both parameter names are this module's own words, so a
 /// commenter cannot rename them; the ids themselves reach the prompt beside the
 /// comment ([`ThreadRef`]).
@@ -2956,10 +2973,14 @@ fn review_ask(forge: RemoteKind) -> String {
              Pushing is not the end of the job: reply on each review thread with \
              `github_reply_review_thread` - one line saying what you changed, passing the \
              `thread_id` quoted beside the comment - then resolve that thread with \
-             `github_resolve_review_thread`. A comment quoted without a `thread_id` is a review \
-             body or a conversation comment: answer it with `github_comment_issue`, and there is \
-             no thread to resolve. Leave a `changes requested` review to its reviewer - only they \
-             can clear it."
+             `github_resolve_review_thread`. An inline comment - one quoted with the file and \
+             line it is on - that carries no `thread_id` is still an inline comment: the \
+             review-thread state could not be read this poll. Do not answer that one on the \
+             conversation. Call `github_get_pr`, which lists the request's review threads with \
+             their ids, find the thread holding that comment, and reply and resolve there. Only a \
+             review body (quoted with no file and line) or a pull request conversation comment \
+             has no thread: answer those with `github_comment_issue`. Leave a `changes \
+             requested` review to its reviewer - only they can clear it."
                 .to_string()
         }
         RemoteKind::GitLab => {
