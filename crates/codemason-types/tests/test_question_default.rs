@@ -138,4 +138,11 @@ fn test_recommended_option_index_needs_the_whole_word() {
         recommended_option_index(&options(&["unrecommended", "recommendedly"])),
         None
     );
+    // Lowercasing `İ` yields `i` plus a combining dot, which is not
+    // alphanumeric; a word boundary must not appear where the text has none.
+    assert_eq!(
+        recommended_option_index(&options(&["\u{130}recommended"])),
+        None,
+        "one word that ends in `recommended` is not the word itself"
+    );
 }

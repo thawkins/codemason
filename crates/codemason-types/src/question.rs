@@ -94,14 +94,22 @@ pub fn recommended_option_index(options: &[String]) -> Option<usize> {
 /// Whether `option` recommends itself: some word of it, split at every
 /// character that is not alphanumeric, is [`RECOMMENDED_OPTION_WORD`] and the
 /// word before it is not one of [`NEGATING_WORDS`].
+///
+/// The text is split before any case folding, and words are compared ASCII
+/// case-insensitively: Unicode lowercasing can expand a letter into a
+/// non-alphanumeric sequence (`İ` becomes `i` plus a combining dot), which
+/// would invent a word boundary the text does not have.
 fn says_recommended(option: &str) -> bool {
-    let lower = option.to_lowercase();
     let mut previous = "";
-    for word in lower
+    for word in option
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
     {
-        if word == RECOMMENDED_OPTION_WORD && !NEGATING_WORDS.contains(&previous) {
+        if word.eq_ignore_ascii_case(RECOMMENDED_OPTION_WORD)
+            && !NEGATING_WORDS
+                .iter()
+                .any(|negation| previous.eq_ignore_ascii_case(negation))
+        {
             return true;
         }
         previous = word;
