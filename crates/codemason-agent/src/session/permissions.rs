@@ -113,8 +113,20 @@ pub fn extract_resources_from_input(input: &Value, tool_name: &str) -> Vec<Strin
 /// `command`, `url`, `pattern`, `query`) and falls back to the tool name if
 /// none are found. `file_path` is the Edit target and `destination` the
 /// copy/move write target, so path rules and the directory denylist see the
-/// file those tools write instead of `tool:<name>`.
+/// file those tools write instead of `tool:<name>`. The memory tools are the
+/// exception: `memory_recall` uses its `query` and the other two always use
+/// `tool:<name>`, whatever else the call carries.
 pub fn extract_resource_from_input(input: &Value, tool_name: &str) -> String {
+    // The memory tools take their resource only from the fields they read, so a
+    // call cannot dodge a `deny` (D-02) by adding a `path` or `url` the tool
+    // ignores: `memory_recall` searches by `query`, and `memory_store` and
+    // `memory_forget` read no resource-like field at all.
+    if MEMORY_TOOLS.contains(&tool_name) {
+        return match (tool_name, input.get("query").and_then(Value::as_str)) {
+            ("memory_recall", Some(query)) => query.to_string(),
+            _ => format!("tool:{tool_name}"),
+        };
+    }
     input
         .get("path")
         .or_else(|| input.get("file_path"))
@@ -421,6 +433,10 @@ const TASK_TOOLS: &[&str] = &["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]
 /// `true` flag without the switch is refused, so no call reaches every
 /// project by accident. Anything wider than that would need a prompt, and this
 /// list would have to lose the entry.
+///
+/// Auto-approval skips only the prompt: an explicit `deny` rule that matches a
+/// memory call still refuses it (owner decision D-02), checked in
+/// [`check_permission_with_prompt`] just before the hardwired approval.
 const MEMORY_TOOLS: &[&str] = &["memory_store", "memory_recall", "memory_forget"];
 
 const AUTO_APPROVED_AGENT_TOOLS: &[&str] = &[
@@ -870,6 +886,16 @@ pub async fn check_permission_with_prompt(
     // (docs/howtos/permissions.md, "Only the prompt is skipped").
     if codemason_config::yolo::is_enabled() && !checkpoint_forced {
         return Ok(PermissionAction::Allow);
+    }
+
+    // The memory tools skip the prompt, but not an explicit `deny` rule (owner
+    // decision D-02, audit AG3-06): whoever writes a deny that matches one of
+    // them means it. Only `Deny` is honoured here; `Ask` (no rule) still falls
+    // through to the hardwired approval, so they never prompt.
+    if MEMORY_TOOLS.contains(&tool_name)
+        && checker.read().check(permission, resource) == PermissionAction::Deny
+    {
+        return Ok(PermissionAction::Deny);
     }
 
     // Codeindex tools, team tools, and task_* tools are hardwired helpers

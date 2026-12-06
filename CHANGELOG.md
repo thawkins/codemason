@@ -119,6 +119,14 @@
 
 ### Changed
 
+- Changed: an explicit `deny` permission rule now stops the memory tools
+  (`memory_store`, `memory_recall`, `memory_forget`). They were approved
+  before any rule was read, so not even a deny reached them. A call no rule
+  denies is still approved without a prompt. Deny `memory_forget` alone with
+  `{ "permission": "write", "pattern": "tool:memory_forget", "action": "deny" }`;
+  a blanket `edit ** deny` now also stops memories being written or deleted
+  (deep-refactor audit 2026-12-05, AG3-06, owner decision D-02).
+
 - Changed: structural cleanup (deep-refactor audit 2026-12-05, car Z), with
   no change in behaviour beyond the last point: the `/team` and `/spec` arms
   of `app/slash.rs` move into the child modules `slash/team.rs` and
