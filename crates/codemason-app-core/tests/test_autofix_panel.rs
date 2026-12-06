@@ -10,7 +10,7 @@ use codemason_agent::project::RemoteKind;
 use codemason_app_core::app::App;
 use codemason_app_core::autofix_panel::{
     AutofixMode, AutofixPanelView, AutofixWatcherView, MORE_WAKEUPS, NO_PROJECT_LABEL, NO_WAKEUPS,
-    READ_ERROR_TEXT, WAKEUP_LIMIT, WAKEUPS_LABEL, autofix_view, is_watched,
+    READ_ERROR_TEXT, WAKEUP_LIMIT, WAKEUPS_LABEL, autofix_view,
 };
 use codemason_storage::{AutofixBinding, AutofixState, AutofixWakeup, SessionRequest};
 
@@ -200,7 +200,7 @@ fn test_autofix_panel_row_reports_its_engagement() {
     assert_eq!(row.mode, AutofixMode::Paused);
     assert_eq!(row.mode.word(), "paused");
     assert!(!row.watched, "a paused request is not polled");
-    assert!(!is_watched(&paused(binding(9, RemoteKind::GitLab))));
+    assert!(!paused(binding(9, RemoteKind::GitLab)).is_watched());
     assert_eq!(row.headline(), "MR !9 - Fix 9");
     assert_eq!(
         row.details(),
@@ -1176,26 +1176,25 @@ fn test_autofix_panel_and_status_tool_agree_on_what_watched_means() {
     // ask `AutofixBinding::is_watched`, and this pins the four conditions that
     // definition is made of.
     let open_on = binding(3, RemoteKind::GitHub);
-    assert!(is_watched(&open_on), "on, open and live is polled");
     assert!(open_on.is_watched(), "the shared definition agrees");
 
     assert!(
-        !is_watched(&paused(open_on.clone())),
+        !paused(open_on.clone()).is_watched(),
         "a paused request is not polled"
     );
 
     let mut off = open_on.clone();
     off.state.enabled = false;
-    assert!(!is_watched(&off), "Auto-fix off is not polled");
+    assert!(!off.is_watched(), "Auto-fix off is not polled");
 
     let mut merged = open_on.clone();
     merged.request.state = "merged".to_string();
     assert!(
-        !is_watched(&merged),
+        !merged.is_watched(),
         "a merged request is not polled: nothing is left to watch"
     );
 
     let mut archived = open_on.clone();
     archived.archived = true;
-    assert!(!is_watched(&archived), "an archived session is not polled");
+    assert!(!archived.is_watched(), "an archived session is not polled");
 }
