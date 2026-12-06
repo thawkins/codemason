@@ -1035,7 +1035,13 @@ impl App {
         } = step
         {
             // A paste replaces the active field's selection, as typing does.
+            // The selection is removed first because `insert_str` does nothing
+            // for empty text, and a paste of only `\r` still clears it.
             let target = if *active_field == 0 { url } else { token };
+            if target.selection_range().is_some() {
+                // With a selection, `backspace` removes exactly that range.
+                target.backspace();
+            }
             target.insert_str(&clean);
         } else if let ProviderSetupStep::TelemetrySetup {
             endpoint_field,

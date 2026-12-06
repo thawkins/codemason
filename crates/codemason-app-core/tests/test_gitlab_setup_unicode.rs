@@ -182,6 +182,23 @@ async fn test_gitlab_setup_paste_over_a_reversed_selection_replaces_it() {
     }
 }
 
+/// A paste that is empty once its carriage returns are stripped still replaces
+/// the selection with nothing, as it did before the fields were `InputField`s
+/// (`InputField::insert_str` alone does nothing for empty text).
+#[tokio::test]
+async fn test_gitlab_setup_empty_paste_removes_the_selection() {
+    for active in [0, 1] {
+        let mut app = support::make_app();
+        app.provider_setup = Some(gitlab_setup_selecting(active, "hello", 1, Some((4, 1))));
+        app.paste_text_into_provider_setup("\r");
+        assert_eq!(
+            field(&app),
+            ("ho".to_string(), 1),
+            "field {active}: the empty paste removed the selection"
+        );
+    }
+}
+
 /// A click moves the caret and drops the selection, so the next keystroke
 /// inserts at the click instead of replacing the stale range (deep-refactor
 /// audit 2026-12-05, AC-01: Ctrl+A, click, type replaced the whole field).
