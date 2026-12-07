@@ -1873,3 +1873,88 @@ fn test_escape_without_the_attach_menu_still_stops_the_turn() {
         "a plain Esc still halts the agent"
     );
 }
+
+// ===========================================================================
+// The Clear button at the right end of the field
+// ===========================================================================
+
+#[test]
+fn test_clear_button_sits_right_of_the_prompt_field() {
+    use codemason_gui::panels::prompt::CLEAR_LABEL;
+
+    let (_rt, mut harness) = rig(|_| {});
+    harness.run();
+
+    let button = harness
+        .get_by_role_and_label(Role::Button, CLEAR_LABEL)
+        .rect();
+    let field = prompt(&harness).rect();
+    assert!(
+        button.left() >= field.right() - 0.5,
+        "the Clear button is right of the field: {button:?} vs {field:?}"
+    );
+    assert!(
+        (button.center().y - field.center().y).abs() <= field.height() / 2.0,
+        "the Clear button is on the field's row: {button:?} vs {field:?}"
+    );
+    // Adjacent: the row reserves the button's own width plus its spacing, so a
+    // wider gap would mean the field was not given that room back.
+    let gap = button.left() - field.right();
+    assert!(
+        gap < 24.0,
+        "the Clear button is adjacent to the field, not merely somewhere right: gap {gap}"
+    );
+    // And inside the window: a button the row forgot to reserve room for is
+    // pushed past the pane's right edge and clipped.
+    assert!(
+        button.right() <= harness.ctx.content_rect().right(),
+        "the Clear button is inside the window: {button:?}"
+    );
+}
+
+#[test]
+fn test_clear_button_empties_the_draft() {
+    use codemason_gui::panels::prompt::CLEAR_LABEL;
+
+    let (_rt, mut harness) = rig(|_| {});
+    focus_prompt(&mut harness);
+    prompt(&harness).type_text("a draft to throw away");
+    harness.run();
+    assert_eq!(
+        harness.state().app().session.input,
+        "a draft to throw away",
+        "the draft reached the App's buffer"
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, CLEAR_LABEL)
+        .click();
+    harness.run();
+
+    assert_eq!(harness.state().app().session.input, "");
+    assert_eq!(harness.state().app().session.input_cursor, 0);
+    assert_eq!(prompt_text(&harness), "");
+}
+
+#[test]
+fn test_clear_button_closes_the_completion_menus_of_the_cleared_draft() {
+    use codemason_gui::panels::prompt::{CLEAR_LABEL, SLASH_LABEL};
+
+    let (_rt, mut harness) = rig(|_| {});
+    focus_prompt(&mut harness);
+    prompt(&harness).type_text("/");
+    harness.run();
+    harness.get_by_label(SLASH_LABEL);
+
+    harness
+        .get_by_role_and_label(Role::Button, CLEAR_LABEL)
+        .click();
+    harness.run();
+
+    assert_eq!(harness.state().app().session.input, "");
+    assert_eq!(
+        harness.query_all_by_label(SLASH_LABEL).count(),
+        0,
+        "the command list of the cleared draft is gone"
+    );
+}

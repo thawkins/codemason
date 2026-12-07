@@ -90,6 +90,16 @@
 //! the same native dialogs, and the same app-core actions, as the ribbon's
 //! **Insert > Images**.
 //!
+//! # The Clear button right of the field
+//!
+//! At the field's right end, last in the same row, a dense assist chip
+//! ([`CLEAR_LABEL`]) empties the draft: the buffer is cleared and the cursor
+//! moved to its start, so the `/` and `@` menus opened for the text that is gone
+//! close with it. The field is laid out the row's width less the chip's slot, so
+//! the chip is never pushed out of the row, and the chip is drawn whether or not
+//! there is anything to clear, so the field does not move as the draft is typed.
+//! It is click-only, so it never shares the prompt's `Enter`.
+//!
 //! Dependencies: `codemason-app-core` (the App state), `craft-ui` (the IME
 //! composer), this crate's Material components and file dialogs, and `egui`.
 
@@ -104,6 +114,7 @@ use crate::dialogs::image_view::ImageRef;
 use crate::icons::Icon;
 use crate::keys::{Focus, is_key_text, is_prompt_app_key, is_prompt_edit_key, to_key_input};
 use crate::material;
+use crate::material::chip::{ChipKind, chip_dense, chip_dense_width};
 use crate::material::icon_button::{IconButtonKind, icon_button_inline};
 use crate::material::list::ROOMY_HEIGHT;
 use crate::material::menu::{menu_frame, menu_item};
@@ -127,6 +138,10 @@ pub const ADD_FILES_LABEL: &str = "Add files or pictures";
 
 /// The attach menu's **add folder** entry, and its accessible name.
 pub const ADD_FOLDER_LABEL: &str = "Add folder";
+
+/// The label of the button right of the field, and its accessible name: it
+/// empties the draft.
+pub const CLEAR_LABEL: &str = "Clear";
 
 /// Gap between the `+` button and its menu, in points.
 const ATTACH_MENU_GAP: f32 = 4.0;
@@ -204,16 +219,26 @@ fn text_height_id() -> Id {
 }
 
 /// The prompt's text editor.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `app` - the App whose `session.input` the editor edits.
+/// * `id` - the editor's widget id.
+/// * `editable` - whether the editor takes input.
+/// * `width` - the width the editor may take: the row's width less the room the
+///   Clear button at its right end needs.
 fn editor(
     ui: &mut egui::Ui,
     app: &mut App,
     id: Id,
     editable: bool,
+    width: f32,
 ) -> egui::text_edit::TextEditOutput {
     egui::TextEdit::multiline(&mut app.session.input)
         .id(id)
         .desired_rows(1)
-        .desired_width(f32::INFINITY)
+        .desired_width(width)
         .return_key(None)
         .interactive(editable)
         .hint_text(HINT)
@@ -766,6 +791,11 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
         .unwrap_or_default();
     let scrolls = text_height > max_height;
     let palette = crate::palette::palette_for(app, ui.ctx());
+    // The room the Clear button at the field's right end takes: the field is
+    // laid out the row's width less it, so the button is never pushed out of
+    // the row.
+    let clear_room =
+        chip_dense_width(ui, ChipKind::Assist, None, CLEAR_LABEL) + ui.spacing().item_spacing.x;
     // The `+` button reports whether it was pressed; the menu is drawn after
     // the row, over it, anchored to the button.
     let mut attach_button: Option<egui::Response> = None;
@@ -778,6 +808,10 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
             ui.label(format!("{queued:02}>"));
         }
     };
+    // Whether the Clear button at the field's right end was pressed. It is
+    // acted on once the editor's own state has been carried back (see below),
+    // so the cursor of the draft it clears cannot overwrite the new one.
+    let mut clear_clicked = false;
     // `visible` is the part of the editor on screen: its own rectangle, or
     // the scroll area's viewport once it scrolls (the editor's rectangle then
     // extends above and below it).
@@ -790,11 +824,14 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
             |ui| {
                 controls(ui);
                 counter(ui);
+                let room = (ui.available_width() - clear_room).max(0.0);
                 let scrolled = egui::ScrollArea::vertical()
                     .id_salt("prompt_scroll")
                     .max_height(max_height)
+                    .max_width(room)
                     .auto_shrink(false)
-                    .show(ui, |ui| editor(ui, app, id, editable));
+                    .show(ui, |ui| editor(ui, app, id, editable, room));
+                clear_clicked = clear_button(ui, &palette);
                 (scrolled.inner, scrolled.inner_rect)
             },
         )
@@ -804,7 +841,10 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
             .horizontal(|ui| {
                 controls(ui);
                 counter(ui);
-                editor(ui, app, id, editable)
+                let room = (ui.available_width() - clear_room).max(0.0);
+                let output = editor(ui, app, id, editable, room);
+                clear_clicked = clear_button(ui, &palette);
+                output
             })
             .inner;
         let rect = output.response.response.rect;
@@ -822,6 +862,15 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
             node.set_label(PROMPT_LABEL);
         });
     apply_editor_output(ui, app, id, &output, before_right_press, editable);
+    if clear_clicked && editable {
+        app.session.input.clear();
+        // Moves the cursor to the start and closes the `/` and `@` menus opened
+        // for the draft that is gone. It runs after the editor's cursor was
+        // carried back, so that cursor cannot put the old position back, and
+        // the repaint shows the empty field at once.
+        app.input_edited(0);
+        ui.ctx().request_repaint();
+    }
     if editable {
         completion_popup(ui, app, visible);
     }
@@ -886,6 +935,25 @@ fn prompt_controls(ui: &mut egui::Ui, palette: &Palette) -> egui::Response {
         set_attach_menu_open(ui.ctx(), open);
     }
     button
+}
+
+/// Draw the Clear button at the right end of the field's row.
+///
+/// The button is drawn whether or not there is anything to clear, so the field
+/// keeps its width as the draft is typed.
+///
+/// # Arguments
+///
+/// * `ui` - the row's ui.
+/// * `palette` - the colours.
+///
+/// # Returns
+///
+/// `true` when it was pressed; the caller empties the draft.
+fn clear_button(ui: &mut egui::Ui, palette: &Palette) -> bool {
+    // A dense chip is click-only, so it never shares the prompt's Enter: a
+    // focused button would send the draft it is about to clear.
+    chip_dense(ui, palette, ChipKind::Assist, None, CLEAR_LABEL).clicked()
 }
 
 /// Carry this frame's editor `output` back to the App: the caret, an edit,

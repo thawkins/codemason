@@ -200,6 +200,20 @@
   quoted comment, a rate-limited merge across two bindings on one host, and a
   signed log redirect followed with no credential (plus a `file:` redirect
   refused).
+- Added: a **Clear** button at the right end of the prompt field. It empties the
+  draft and puts the caret back at its start, so the `/` and `@` completion menus
+  opened for the text that is gone close with it
+  (`crates/codemason-gui/src/panels/prompt.rs`). The row now lays the field out
+  its full width less the button's slot, so the button is never pushed past the
+  pane's right edge, and the click is acted on after the editor's own cursor has
+  been carried back to the App, so that cursor cannot restore the position of the
+  text it just cleared. It is a dense Material assist chip, which is click-only,
+  so it never shares the prompt's `Enter`. Tests:
+  `test_clear_button_sits_right_of_the_prompt_field` (right of the field, on its
+  row, adjacent, inside the window - shown failing with the width reservation
+  removed, the button drawn at x 783..831 in an 800-point window),
+  `test_clear_button_empties_the_draft` (the buffer and the caret both reset) and
+  `test_clear_button_closes_the_completion_menus_of_the_cleared_draft`.
 
 ### Changed
 
