@@ -509,14 +509,46 @@ M8 - Per-project services (R4 decided: per project) (about 1.5-2 weeks)
   session in that project is first focused (if that project's config
   enables indexing), and drops it when no open session uses the project.
   Specs, custom agents and plugin commands are reloaded on project change.
-  Implemented in `crates/codemason-tui/src/app/project_services.rs` and
+  Implemented in `crates/codemason-app-core/src/app/project_services.rs` and
   `SessionProcessor::code_index_for` / `register_project_code_index` /
-  `release_project_code_index`. A project's index is opened only when its
-  config enables indexing and it already has a `.codemason` directory, so
-  focusing a session never creates files in an unrelated project. A
+  `release_project_code_index` / `disable_project_code_index`. A project's
+  index is opened only when its config enables indexing and it already has a
+  `.codemason` directory, so focusing a session never creates files in an
+  unrelated project. A linked git worktree is the one exception: it is a
+  worktree codemason created for a session, it is its own project root
+  (`project_root` stops at its `.git` file) and it never has a `.codemason`
+  directory until one is created, so it gets its own index. The index
+  directory has to stay inside the project (SEC-016), so a worktree's index is
+  the worktree's own `<root>/.codemason/codeindex`; codemason sets that
+  directory up self-ignoring (`<root>/.codemason/.gitignore` holding `*`) so a
+  session's checkout never reads as having uncommitted changes because of the
+  agent's own bookkeeping - `Cleanup`, `project prune`, the delete-session
+  worktree removal and Auto-fix's uncommitted-changes note all act on that
+  verdict. `code_index_config` builds the configuration for all three sites
+  that open an index (startup, project focus and `/codeindex on`), and a
+  checkout that already has its index is left alone. Removing a worktree
+  releases that checkout's index first (`App::release_project_index`), because
+  its open database files live inside the directory git is about to delete and
+  Windows refuses to delete a file another handle holds - the Cleanup dialog
+  and the delete-session removal both go through it. The exception reads the
+  `.git` file and requires a gitdir under `worktrees/`, which is what
+  `git worktree add` writes; a submodule's `.git` file names `modules/<path>`
+  and a submodule belongs to its superproject, so it gets no index of its own.
+  The background startup opens the *launch* project's index;
+  if another project was focused first, that result is parked for the launch
+  project (and registered there) rather than installed over the focused
+  project's index and watcher. `/codeindex on` opens (and registers) the index
+  at the focused project's root, not at the subdirectory the prompt is in, and
+  `/codeindex off` records the project as explicitly disabled, which also
+  masks the immutable launch index installed at startup, so a session in any
+  project - every worktree session included - resolves exactly the index its
+  tools should see. A
   directory outside every open project gets no index (codeindex tools
   report it unavailable) rather than the launch project's. Verified by
-  `crates/codemason-tui/tests/test_project_services.rs` (4 tests).
+  `crates/codemason-app-core/tests/test_startup_services.rs` (the worktree
+  gate, the parked startup result, the toggle's registration and the
+  subdirectory root) and `tests/test_project_services.rs` (the submodule
+  gate) alongside the release/fallback tests.
 - Phase B implementation: `SessionProcessor::open_project_mcp` /
   `release_project_mcp` / `tool_registry_for` / `project_mcp_client`. A
   project's registry is the base tools without any MCP wrapper

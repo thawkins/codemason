@@ -115,6 +115,13 @@ pub fn enter_project(config: &str) -> (MutexGuard<'static, ()>, EnvGuard, tempfi
     let codemason_dir = temp.path().join(".codemason");
     std::fs::create_dir_all(&codemason_dir).expect("create .codemason");
     std::fs::write(codemason_dir.join("codemason.json"), config).expect("write project config");
+    // Its own `.git`, so the tempdir is the project: `project_root` walks up to
+    // the nearest `.git`, and these fixtures live under the workspace's
+    // `target/temp`, inside this checkout. Without the marker every test here
+    // resolved its project to the checkout itself - `/codeindex on` then opened
+    // (and wrote) the checkout's own index and started a watcher over the whole
+    // repository instead of the fixture.
+    std::fs::create_dir_all(temp.path().join(".git")).expect("create .git");
     (guard, env_guard, temp)
 }
 

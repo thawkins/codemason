@@ -42,7 +42,7 @@ impl std::fmt::Debug for ProjectServices {
 
 impl ProjectServices {
     /// Stops the project's reindex and watcher.
-    fn stop(self) {
+    pub(super) fn stop(self) {
         if let Some(index) = &self.code_index {
             index.request_stop();
         }
@@ -60,6 +60,93 @@ pub(super) fn root_of(directory: &Path) -> PathBuf {
 /// The launch project's root (the project of the process cwd).
 pub(super) fn launch_root() -> PathBuf {
     root_of(&std::env::current_dir().unwrap_or_default())
+}
+
+/// Whether `root` is a linked git worktree, i.e. its `.git` entry is a file
+/// naming a gitdir under the main checkout's `worktrees/` directory.
+///
+/// codemason creates every session worktree with `git worktree add`, and such a
+/// worktree is its own project root, so it needs its own code index.
+///
+/// A submodule also has a `.git` file, but it names `.git/modules/<name>`: a
+/// submodule belongs to its superproject rather than being a project of its
+/// own, so it does not get this exemption (focusing a session in an untouched
+/// submodule must not create `.codemason/codeindex` in it).
+pub(super) fn is_linked_worktree(root: &Path) -> bool {
+    let Ok(content) = std::fs::read_to_string(root.join(".git")) else {
+        return false;
+    };
+    let Some(gitdir) = content.trim().strip_prefix("gitdir:") else {
+        return false;
+    };
+    let gitdir = Path::new(gitdir.trim());
+    // `git worktree add` writes an absolute path, but `worktree.useRelativePaths`
+    // makes it relative to the worktree itself.
+    let gitdir = if gitdir.is_absolute() {
+        gitdir.to_path_buf()
+    } else {
+        root.join(gitdir)
+    };
+    // A linked worktree's gitdir is `<main>/.git/worktrees/<name>`; a
+    // submodule's is `<super>/.git/modules/<path>`.
+    gitdir
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == "worktrees")
+}
+
+/// The code index configuration of the project rooted at `root`.
+///
+/// Opening an index creates `<root>/.codemason/codeindex`, and the index
+/// directory has to stay inside the project (SEC-016), so it cannot be moved
+/// out of a session worktree. In a worktree that directory is inside a
+/// checkout git reports on: without an ignore rule, every session worktree
+/// starts with an untracked `.codemason/` and reads as having uncommitted
+/// changes. Cleanup, `project prune`, the delete-session worktree removal and
+/// Auto-fix's uncommitted-changes note all take that verdict, so codemason's
+/// own bookkeeping would keep every worktree it created unremovable.
+///
+/// A linked worktree therefore gets `<root>/.codemason/.gitignore` holding
+/// `*`, which hides the state directory and itself from git. A project's main
+/// checkout has that directory before indexing is opened (the "used here
+/// before" gate requires it), so codemason creates nothing there and writes no
+/// marker.
+pub(super) fn code_index_config(root: &Path) -> codemason_codeindex::types::CodeIndexConfig {
+    if is_linked_worktree(root) {
+        mark_state_dir_ignored(root);
+    }
+    codemason_codeindex::types::CodeIndexConfig {
+        enabled: true,
+        project_root: root.to_path_buf(),
+        index_dir: root.join(".codemason/codeindex"),
+        scan_config: codemason_codeindex::types::ScanConfig::default(),
+    }
+}
+
+/// Writes `<root>/.codemason/.gitignore` (`*`) unless the project already has
+/// one, so the state directory never counts as a change in `git status`.
+///
+/// Only a state directory codemason is about to set up is marked: an index
+/// directory that already exists was opened by a codemason that wrote the
+/// marker with it, and adding files to a checkout that is already set up would
+/// change a tree the session only asked to open.
+///
+/// A failure is logged, not fatal: the index still works, and the alternative
+/// (refusing to open it) would leave the session with no code index at all.
+fn mark_state_dir_ignored(root: &Path) {
+    let state_dir = root.join(".codemason");
+    let marker = state_dir.join(".gitignore");
+    if marker.is_file() || state_dir.join("codeindex").is_dir() {
+        return;
+    }
+    let written = std::fs::create_dir_all(&state_dir).and_then(|()| std::fs::write(&marker, "*\n"));
+    if let Err(e) = written {
+        tracing::warn!(
+            error = %e,
+            root = %root.display(),
+            "failed to mark the project state directory ignored"
+        );
+    }
 }
 
 impl App {
@@ -99,25 +186,65 @@ impl App {
         }
     }
 
+    /// Stops and drops the code index codemason holds for the project rooted at
+    /// `root`, so nothing codemason keeps open outlives the checkout.
+    ///
+    /// Windows refuses to delete a file another handle still holds, and a
+    /// project's index keeps its SQLite database (and its full-text index) open
+    /// inside `<root>/.codemason/codeindex`. A worktree removed while its index
+    /// is open therefore cannot be deleted: `git worktree remove` reports
+    /// `failed to delete '<path>': Invalid argument` and the checkout is kept,
+    /// although the person asked for it to go. The two removal paths that a
+    /// person drives - the Cleanup dialog and deleting a session - release the
+    /// index first through this.
+    ///
+    /// The focused project's services live in the `App`'s own fields and every
+    /// other project's in [`App::project_services`], so both are released, along
+    /// with the session processor's registry, which is what tool dispatch
+    /// reads.
+    ///
+    /// # Arguments
+    ///
+    /// * `root` - the project root, as [`root_of`] resolves it.
+    ///
+    /// # Returns
+    ///
+    /// Nothing: a project that has no index is left as it is.
+    pub(super) fn release_project_index(&mut self, root: &Path) {
+        if root_of(&self.cwd_path) == root {
+            if let Some(index) = self.code_index.take() {
+                index.request_stop();
+            }
+            // Dropping the session stops the watcher and joins its worker, whose
+            // own handle on the index would otherwise keep the database open.
+            self.code_index_watch_session = None;
+        } else if let Some(services) = self.project_services.remove(root) {
+            services.stop();
+        }
+        self.session_processor.release_project_code_index(root);
+    }
+
     /// Opens a project's code index when its config enables indexing and
     /// codemason has been used there before (it has a `.codemason` directory), so
     /// focusing a session never creates index files in an unrelated project.
+    ///
+    /// A linked git worktree is exempt from that "used here before" gate: it is
+    /// one of the session worktrees codemason itself created, it is its own
+    /// project root (`project_root` stops at its `.git` file), and it never has
+    /// a `.codemason` directory until something creates one. Without the
+    /// exemption every worktree session ran with no code index at all, so its
+    /// tools reported "not available" and the model fell back to `Grep`.
     fn open_project_services(&mut self, root: &Path) -> ProjectServices {
         let config = self.session_processor.load_config_for(root);
         self.open_project_mcp(root, &config);
         let enabled = config.code_index.enabled;
-        if !enabled || !root.join(".codemason").is_dir() {
+        if !enabled || (!root.join(".codemason").is_dir() && !is_linked_worktree(root)) {
             return ProjectServices {
                 code_index_enabled: enabled,
                 ..ProjectServices::default()
             };
         }
-        let index_config = codemason_codeindex::types::CodeIndexConfig {
-            enabled: true,
-            project_root: root.to_path_buf(),
-            index_dir: root.join(".codemason/codeindex"),
-            scan_config: codemason_codeindex::types::ScanConfig::default(),
-        };
+        let index_config = code_index_config(root);
         let index = match codemason_codeindex::CodeIndex::open(&index_config) {
             Ok(index) => Arc::new(index),
             Err(e) => {

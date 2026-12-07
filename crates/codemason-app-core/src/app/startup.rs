@@ -227,7 +227,16 @@ impl super::App {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let processor = Arc::clone(&self.session_processor);
         let cwd = std::env::current_dir().unwrap_or_default();
-        let index_root = cwd.clone();
+        // The startup index is the launch *project's* index: it is parked under
+        // `launch_root()` when the user has focused another project by the time
+        // it arrives, and `release_unused_projects` reason about the same root.
+        // Building it from the raw `cwd` instead would root the index at a path
+        // that is not that project root - on Windows `current_dir()` carries no
+        // verbatim (`\\?\`) prefix while `canonicalize()` gives every project
+        // root one - so the parked index would name a different project from
+        // the one it is parked under. It is also what makes a launch from a
+        // subdirectory index the whole project rather than the subdirectory.
+        let index_root = super::project_services::launch_root();
         tokio::task::spawn_blocking(move || {
             let result = open_code_index(&processor, index_root);
             let _ = tx.send(result); // INTENTIONAL: the App may be gone at shutdown
@@ -304,19 +313,46 @@ impl super::App {
     }
 
     /// Wire a code-index startup result into the App.
+    ///
+    /// The startup thread opens the *launch* project's index. If the user has
+    /// already focused a session in another project by the time the result
+    /// arrives (a worktree session, typically), the live fields hold that
+    /// project's index and watcher: installing the launch index over them would
+    /// drop the focused project's watcher and leave `/codeindex` acting on the
+    /// launch checkout. The launch project's services are parked - and
+    /// registered, so its own sessions still resolve them - instead.
     fn apply_code_index_startup(&mut self, result: CodeIndexStartupResult) {
-        if let Some(index) = result.index {
-            self.set_code_index(Some(index));
+        let CodeIndexStartupResult {
+            index,
+            watch_session,
+            fallback_thread,
+            message,
+            elapsed,
+        } = result;
+        let launch = super::project_services::launch_root();
+        if super::project_services::root_of(&self.cwd_path) == launch {
+            if let Some(index) = index {
+                self.set_code_index(Some(index));
+            }
+            self.code_index_watch_session = watch_session;
+        } else if let Some(index) = index {
+            self.session_processor
+                .register_project_code_index(launch.clone(), Arc::clone(&index));
+            let parked = super::project_services::ProjectServices {
+                code_index: Some(index),
+                watch_session,
+                code_index_enabled: true,
+            };
+            if let Some(previous) = self.project_services.insert(launch, parked) {
+                previous.stop();
+            }
         }
-        if let Some(session) = result.watch_session {
-            self.code_index_watch_session = Some(session);
-        }
-        self.code_index_fallback_thread = result.fallback_thread;
-        if !result.message.is_empty() {
-            self.append_assistant_text(&result.message);
+        self.code_index_fallback_thread = fallback_thread;
+        if !message.is_empty() {
+            self.append_assistant_text(&message);
         }
         if let Some(ref mut timings) = self.startup_timings {
-            timings.record("Code index (background)", result.elapsed);
+            timings.record("Code index (background)", elapsed);
         }
     }
 }
@@ -373,12 +409,7 @@ fn open_code_index(
         tracing::debug!("Code index is disabled in config");
         return done(None, None, None, "\n[ok] Code index: disabled\n");
     }
-    let index_config = codemason_codeindex::types::CodeIndexConfig {
-        enabled: true,
-        project_root: cwd.clone(),
-        index_dir: cwd.join(".codemason/codeindex"),
-        scan_config: codemason_codeindex::types::ScanConfig::default(),
-    };
+    let index_config = super::project_services::code_index_config(&cwd);
     let index = match codemason_codeindex::CodeIndex::open(&index_config) {
         Ok(index) => Arc::new(index),
         Err(e) => {

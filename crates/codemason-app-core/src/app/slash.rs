@@ -9780,14 +9780,13 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text("[ok] **Code index** is already active and enabled.");
             }
         } else {
-            // Create and initialize the code index
-            let cwd = self.cwd_path.clone();
-            let index_config = codemason_codeindex::types::CodeIndexConfig {
-                enabled: true,
-                project_root: cwd.clone(),
-                index_dir: cwd.join(".codemason/codeindex"),
-                scan_config: codemason_codeindex::types::ScanConfig::default(),
-            };
+            // Create and initialize the code index. The index belongs to the
+            // project, not to whatever subdirectory the prompt is in: scanning
+            // `src/` and then registering the result for the whole project
+            // would give every session in it search results missing every
+            // file outside `src/`.
+            let root = super::project_services::root_of(&self.cwd_path);
+            let index_config = super::project_services::code_index_config(&root);
             match codemason_codeindex::CodeIndex::open(&index_config) {
                 Ok(idx) => {
                     let arc_idx = Arc::new(idx);
@@ -9815,6 +9814,19 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     ));
                 }
             }
+        }
+        // Bind the live index to the focused project's root. The agent's tool
+        // context resolves `SessionProcessor::code_index_for(working_dir)`,
+        // which reads this per-project registry (falling back to the launch
+        // index only when the root is the launch project's). Opening an index
+        // and assigning `App::code_index` alone left a session in any other
+        // project - every worktree session - with codeindex tools that still
+        // answered "not available".
+        if let Some(ref index) = self.code_index {
+            self.session_processor.register_project_code_index(
+                super::project_services::root_of(&self.cwd_path),
+                Arc::clone(index),
+            );
         }
         match persisted {
             Ok(_) => {
@@ -9854,6 +9866,12 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         }
         self.code_index_watch_session = None;
         self.code_index = None;
+        // Record the project as explicitly disabled. Dropping the registry
+        // entry alone is not enough: `code_index_for` would fall through to
+        // the immutable launch index that startup installed, so the launch
+        // project's sessions would keep their codeindex tools.
+        self.session_processor
+            .disable_project_code_index(&super::project_services::root_of(&self.cwd_path));
         if was_active {
             self.append_assistant_text(
                                 "[no] **Code index:** disabled and deactivated. Codeindex tools will no longer be available.\n\n\

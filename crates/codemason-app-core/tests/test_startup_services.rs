@@ -20,6 +20,7 @@ mod support;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -255,4 +256,350 @@ async fn test_startup_services_prefetch_the_store_indexes() {
         cache.connectors().in_flight.is_none(),
         "the disabled connector catalogue is not fetched"
     );
+}
+
+/// Create a linked-worktree-shaped checkout under `parent`: `.git` is a file
+/// (as git writes it for a linked worktree) and there is no `.codemason`
+/// directory, which is exactly what a codemason session worktree looks like.
+fn linked_worktree(parent: &Path) -> PathBuf {
+    let worktree = parent.join("worktrees/session-branch");
+    std::fs::create_dir_all(&worktree).expect("create worktree");
+    std::fs::write(
+        worktree.join(".git"),
+        "gitdir: /nowhere/.git/worktrees/session-branch\n",
+    )
+    .expect("write .git file");
+    std::fs::write(
+        worktree.join("lib.rs"),
+        "pub fn leaf() -> i32 {\n    7\n}\n",
+    )
+    .expect("write source");
+    worktree
+}
+
+/// Runs git in `dir`, asserting success, and returns its trimmed stdout.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// A real repository at `parent/repo` and a real linked worktree of it at
+/// `parent/session-branch`, whose `.git` is the file git writes. Returns the
+/// worktree's path.
+///
+/// The repository has no `.gitignore`, which is the case that matters: the
+/// agent's state directory is then whatever codemason itself does about it.
+fn real_worktree(parent: &Path) -> PathBuf {
+    let repo = parent.join("repo");
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(repo.join("lib.rs"), "pub fn leaf() -> i32 {\n    7\n}\n").expect("source");
+    git(&repo, &["add", "lib.rs"]);
+    git(&repo, &["commit", "--quiet", "-m", "initial"]);
+    let worktree = parent.join("session-branch");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            &worktree.display().to_string(),
+            "-b",
+            "session-branch",
+        ],
+    );
+    worktree
+}
+
+/// What the session's own changes are, as the worktree guards see them
+/// (`Cleanup`, `project prune`, the delete-session removal and `autofix_add`
+/// all run this same command).
+fn worktree_changes(worktree: &Path) -> String {
+    git(
+        worktree,
+        &["status", "--porcelain", "--untracked-files=normal"],
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_a_worktree_sessions_index_does_not_make_the_worktree_dirty() {
+    let env = scratch_env("worktree-clean");
+    let worktree = real_worktree(&env.dir);
+    assert_eq!(
+        worktree_changes(&worktree),
+        "",
+        "the fixture worktree starts clean"
+    );
+    let mut app = offline_app();
+
+    app.open_new_session_in(worktree.clone())
+        .expect("focus a session in the worktree");
+
+    assert!(
+        worktree.join(".codemason/codeindex").is_dir(),
+        "the worktree got its own index"
+    );
+    assert_eq!(
+        worktree_changes(&worktree),
+        "",
+        "codemason's own state directory is not the session's uncommitted work"
+    );
+    // The guard must still see the work the session really did: a worktree is
+    // only removable while nothing in it would be discarded.
+    std::fs::write(
+        worktree.join("lib.rs"),
+        "pub fn leaf() -> i32 {\n    8\n}\n",
+    )
+    .expect("edit the source");
+    assert!(
+        worktree_changes(&worktree).contains("lib.rs"),
+        "an edited tracked file is still a change: {}",
+        worktree_changes(&worktree)
+    );
+    app.stop_project_services();
+    drop(app.code_index_watch_session.take());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_focusing_a_worktree_session_opens_its_own_code_index() {
+    let env = scratch_env("worktree-index");
+    let worktree = linked_worktree(&env.dir);
+    let mut app = offline_app();
+    assert!(
+        !worktree.join(".codemason").exists(),
+        "a fresh session worktree has no .codemason directory"
+    );
+
+    app.open_new_session_in(worktree.clone())
+        .expect("focus a session in the worktree");
+
+    assert!(
+        worktree.join(".codemason/codeindex").is_dir(),
+        "the worktree is its own project and gets its own index directory"
+    );
+    assert!(
+        app.session_processor.code_index_for(&worktree).is_some(),
+        "the worktree's sessions resolve a live code index"
+    );
+    assert!(
+        app.code_index.is_some(),
+        "the focused project's index is the App's live index"
+    );
+    app.stop_project_services();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_codeindex_toggle_registers_where_the_tools_look() {
+    let env = scratch_env("worktree-codeindex-toggle");
+    let worktree = linked_worktree(&env.dir);
+    let mut app = offline_app();
+    app.open_new_session_in(worktree.clone())
+        .expect("focus a session in the worktree");
+
+    app.execute_slash_command("/codeindex off").await;
+    assert!(app.code_index.is_none(), "off drops the live index");
+    assert!(
+        app.session_processor.code_index_for(&worktree).is_none(),
+        "off drops the registry entry the tools resolve, not just the App field"
+    );
+
+    app.execute_slash_command("/codeindex on").await;
+    assert_eq!(app.status, "codeindex: on");
+    assert!(app.code_index.is_some(), "on opens an index");
+    assert!(
+        app.session_processor.code_index_for(&worktree).is_some(),
+        "on binds the index where the agent's tool context looks for it"
+    );
+
+    if let Some(mut session) = app.code_index_watch_session.take() {
+        session.stop();
+    }
+    app.stop_project_services();
+}
+
+/// The startup index belongs to the launch *project*, not to the directory the
+/// process was started in.
+///
+/// `apply_code_index_startup` parks the startup index under the canonical
+/// project root, so an index rooted at a launch subdirectory would name a
+/// project the App never handles and would store its files outside the
+/// project's own state directory. A launch at the project root itself hits the
+/// same disagreement on Windows, where `current_dir()` carries no verbatim
+/// (`\\?\`) prefix but a canonical project root does; a subdirectory reproduces
+/// it on every platform.
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_startup_index_belongs_to_the_project_not_the_launch_subdirectory() {
+    let env = scratch_env("startup-subdir-index");
+    let project = env.dir.join("project");
+    // Make the scratch project its own project root, as the launch checkout is.
+    std::fs::create_dir_all(project.join(".git")).expect(".git");
+    std::fs::create_dir_all(project.join("src")).expect("src");
+    std::fs::write(
+        project.join("src/lib.rs"),
+        "pub fn leaf() -> i32 {\n    1\n}\n",
+    )
+    .expect("src");
+    let project = project.canonicalize().expect("canonical project");
+    // env-isolation: scratch_env holds the binary-wide env lock for this test
+    std::env::set_current_dir(project.join("src")).expect("launch from the subdirectory");
+
+    let mut app = offline_app();
+    app.open_startup_session(&StartupSession::New);
+    app.start_background_services();
+
+    app.await_code_index_startup().await;
+
+    let index = app.code_index.as_ref().expect("the startup index opens");
+    assert_eq!(
+        index.project_root(),
+        project.as_path(),
+        "the startup index is rooted at the project, not at the directory codemason was launched from"
+    );
+    assert!(
+        project.join(".codemason/codeindex").is_dir(),
+        "the index is stored in the project's own state directory"
+    );
+    assert!(
+        !project.join("src/.codemason").exists(),
+        "nothing is created in the launch subdirectory"
+    );
+    drop(app.code_index_watch_session.take());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_startup_services_do_not_overwrite_a_focused_worktree_index() {
+    let env = scratch_env("worktree-startup");
+    let launch = env.dir.join("project");
+    // Make the scratch project its own project root, as the launch checkout is.
+    std::fs::create_dir_all(launch.join(".git")).expect(".git");
+    let launch = launch.canonicalize().expect("canonical launch project");
+    let worktree = linked_worktree(&env.dir);
+    let worktree = worktree.canonicalize().expect("canonical worktree");
+    let mut app = offline_app();
+    app.open_startup_session(&StartupSession::New);
+    app.start_background_services();
+    // Focus a worktree session before the launch index has been delivered.
+    app.open_new_session_in(worktree.clone())
+        .expect("focus a session in the worktree");
+
+    app.await_code_index_startup().await;
+
+    let live = app
+        .code_index
+        .as_ref()
+        .expect("the worktree's index stays the live one");
+    assert_eq!(live.project_root(), worktree.as_path());
+    assert!(
+        app.code_index_watch_session.is_some(),
+        "the worktree keeps its watcher"
+    );
+    let parked = app
+        .project_services
+        .get(&launch)
+        .expect("the launch project's services are parked");
+    assert_eq!(
+        parked
+            .code_index
+            .as_ref()
+            .map(|index| index.project_root().to_path_buf()),
+        Some(launch.clone()),
+        "the startup result is parked for the launch project, not installed over the worktree"
+    );
+    assert!(
+        app.session_processor.code_index_for(&launch).is_some(),
+        "a launch-project session still resolves the launch index"
+    );
+    assert!(
+        app.session_processor.code_index_for(&worktree).is_some(),
+        "the worktree's sessions still resolve their own index"
+    );
+    app.stop_project_services();
+    drop(app.code_index_watch_session.take());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_codeindex_on_from_a_subdirectory_indexes_the_whole_project() {
+    let env = scratch_env("codeindex-subdir");
+    let project = env.dir.join("project");
+    std::fs::create_dir_all(project.join(".git")).expect(".git");
+    std::fs::create_dir_all(project.join("src")).expect("src");
+    std::fs::write(
+        project.join("src/lib.rs"),
+        "pub fn leaf() -> i32 {\n    1\n}\n",
+    )
+    .expect("src");
+    let project = project.canonicalize().expect("canonical project");
+    let mut app = offline_app();
+    app.open_startup_session(&StartupSession::New);
+    app.open_new_session_in(project.join("src"))
+        .expect("focus a session in the project's src directory");
+
+    app.execute_slash_command("/codeindex on").await;
+
+    let index = app.code_index.as_ref().expect("the index opens");
+    assert_eq!(
+        index.project_root(),
+        project.as_path(),
+        "the index belongs to the project, not to the subdirectory the prompt is in"
+    );
+    assert!(
+        project.join(".codemason/codeindex").is_dir(),
+        "the index is stored at the project root"
+    );
+    assert!(
+        !project.join("src/.codemason").exists(),
+        "nothing is created in the subdirectory"
+    );
+    assert!(
+        app.session_processor.code_index_for(&project).is_some(),
+        "every session in the project resolves the index it exposes"
+    );
+    drop(app.code_index_watch_session.take());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_codeindex_off_after_startup_unbinds_the_launch_index() {
+    let env = scratch_env("codeindex-off-startup");
+    let launch = env.dir.join("project");
+    std::fs::create_dir_all(launch.join(".git")).expect(".git");
+    let launch = launch.canonicalize().expect("canonical launch project");
+    let mut app = offline_app();
+    app.open_startup_session(&StartupSession::New);
+    app.start_background_services();
+    app.await_code_index_startup().await;
+    assert!(app.code_index.is_some(), "startup opened the launch index");
+    assert!(
+        app.session_processor.code_index_for(&launch).is_some(),
+        "the launch project resolves the index startup installed"
+    );
+
+    app.execute_slash_command("/codeindex off").await;
+
+    assert!(
+        app.session_processor.code_index_for(&launch).is_none(),
+        "off unbinds the launch index itself, not only a registry entry"
+    );
+    app.stop_project_services();
 }

@@ -409,6 +409,86 @@
   inside the pane inset by the same on its right and bottom - both trailing
   edges are measured against the padded bounds, so a margin that collapses to
   zero fails rather than merely leaving the list inside the pane.
+- Fixed: a session running in its own git worktree had no code index at all, so
+  `codeindex_search`, `codeindex_symbols`, `codeindex_references`,
+  `codeindex_dependencies`, `codeindex_path`, `codeindex_explain` and the rest
+  answered "Code index is not available" and the agent fell back to `Grep` for
+  every symbol lookup. The index is per checkout (`<root>/.codemason/codeindex`),
+  and a worktree is its own project root (`Storage::project_root` stops at its
+  `.git` file), so the launch project's index was never resolved for it; on top
+  of that `App::open_project_services` only opened a project's index when that
+  project already had a `.codemason` directory, which a freshly created worktree
+  never has, and `/codeindex on` assigned the index to `App::code_index` without
+  registering it under the focused project's root, so even after it reported
+  "enabled and activated" the tools kept answering "not available". A linked
+  worktree now gets its own index without the `.codemason` gate, `/codeindex on`
+  registers what it opens where `SessionProcessor::code_index_for` looks, and
+  `/codeindex off` releases that entry. It costs one initial reindex per worktree.
+  The exemption is for linked worktrees only: its `.git` file must name a gitdir
+  under `worktrees/`, because a submodule's `.git` file names `modules/<path>`
+  and a submodule belongs to its superproject, so focusing a session in an
+  untouched submodule still creates no index files. The background index startup
+  delivers the launch project's index; when another project has been focused in
+  the meantime that result is parked for the launch project (and registered, so
+  its sessions still resolve it) instead of being installed over the focused
+  project's index and watcher, and `/codeindex` keeps acting on the project the
+  prompt is in. `/codeindex on` opens its index at the project root rather than
+  at the subdirectory the prompt is in, so it does not register a `src/`-only
+  index for every session in the project, and `/codeindex off` records the
+  project as explicitly disabled, so the immutable launch index installed at
+  startup is masked too and the launch project's sessions really lose their
+  codeindex tools. `tests/test_startup_services.rs` and
+  `tests/test_project_services.rs` cover all of it, and each fails with its fix
+  reverted.
+- Fixed: a worktree session's new index made its own checkout read as having
+  uncommitted changes. `CodeIndexConfig::index_dir` has to stay inside the
+  project (SEC-016), so an index opened for a worktree lives in
+  `<worktree>/.codemason/codeindex`, which git reports as an untracked
+  `.codemason/` in every session worktree - and `Cleanup`, `project prune`, the
+  delete-session worktree removal and Auto-fix's `autofix_add` note all refuse
+  or warn on a dirty checkout, so the agent's own bookkeeping kept every
+  worktree it created unremovable. A linked worktree's state directory is now
+  marked self-ignoring (`<worktree>/.codemason/.gitignore` holding `*`) as
+  codemason sets it up, so git never sees it; a checkout that already has its
+  index is left alone. `code_index_config` builds that configuration for all
+  three sites that open an index (startup, project focus and `/codeindex on`),
+  and the test fixtures that focused a session inside the workspace
+  (`tests/slash_support/mod.rs`) now carry their own `.git`, so a test's
+  project is its fixture and not the checkout the test tree sits in.
+  `tests/test_startup_services.rs::test_a_worktree_sessions_index_does_not_make_the_worktree_dirty`
+  fails with the marker removed, and `tests/test_cleanup_command.rs` and
+  `tests/test_project_command.rs` cover the guards end to end.
+- Fixed: the background index startup rooted its index at the raw process cwd
+  instead of the launch *project's* root. `apply_code_index_startup` parks that
+  result under `launch_root()` - the canonical project root - so the parked index
+  named a different project from the one it was parked under wherever the two
+  forms disagree: on Windows for every launch at the project root, because
+  `current_dir()` carries no verbatim (`\\?\`) prefix while a canonical project
+  root does, which failed `Windows check & test`; and on every platform for a
+  launch from a subdirectory of a repository, where startup indexed - and wrote
+  `.codemason/codeindex` into - the subdirectory as if it were a project of its
+  own. The startup index is now opened for `launch_root()`, the same root it is
+  parked under and that `release_unused_projects` reasons about.
+  `tests/test_startup_services.rs::test_startup_index_belongs_to_the_project_not_the_launch_subdirectory`
+  reproduces the subdirectory case on any platform and fails with the fix
+  reverted (`left: .../project/src`, `right: .../project`).
+- Fixed: a session worktree could not be removed while its own code index was
+  open. A project's index keeps its SQLite database and full-text index open
+  inside `<worktree>/.codemason/codeindex`, and Windows refuses to delete a file
+  another handle still holds: `git worktree remove` then reported
+  `error: failed to delete '<path>': Invalid argument`, so the Cleanup dialog
+  kept a checkout the person had ticked (Force included) and deleting a session
+  with `Delete its worktree and branch too` kept the worktree, naming git's error
+  instead of removing it. The Cleanup pass and the delete-session checkout
+  removal now release the checkout's code index first
+  (`App::release_project_index`: the focused project's index and watcher from
+  the `App`'s own fields, a parked project's from `App::project_services`, and
+  the `SessionProcessor` registry that tool dispatch reads), so no handle of
+  codemason's outlives the directory; on Linux the open file was deletable and
+  the removal looked fine, which is why only `Windows check & test` saw it.
+  `tests/test_cleanup_command.rs::test_cleanup_inventory_offers_a_live_worktree_as_protected`
+  now asserts the removed checkout's index is gone and unregistered, and fails
+  with the release removed.
 - Fixed: the project-key migration and scope predicate left three ways for one
   checkout to reach another's memories. A team's bucket written before the
   `team:<name>` namespace existed kept `project_id = ''`, so a project called
@@ -834,6 +914,19 @@
   `MAX_DOWNLOAD_REDIRECTS`, `redirect_target` refuses a non-HTTP target) and
   attaches the token only while the hop stays on the configured instance, so the
   log comes back without a credential ever leaving the instance (PR #198 review).
+
+### Security
+
+- Security: `serde_json` is upgraded from 1.0.154 to 1.0.157 for
+  RUSTSEC-2026-0649. Deserializing a `serde_json::value::RawValue` out of a
+  `serde_json::Map<String, Value>` skipped JSON validation, so a map carrying the
+  private `$serde_json::private::RawValue` key could yield a `RawValue` that was
+  not a single valid JSON value - commas or newlines it contained were then
+  emitted verbatim into the larger structure it was serialized into, which is how
+  an untrusted `role` field came to override the one the caller wrote. The
+  patched release is `>=1.0.157`; the workspace's `serde_json = "1"` constraint
+  already admitted it, so only `Cargo.lock` changed. `cargo deny check`
+  (advisories, bans, licenses, sources) and `cargo audit` are clean.
 
 ## [1.0.188] - 2026-12-04
 
