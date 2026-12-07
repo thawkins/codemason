@@ -42,7 +42,7 @@
 use codemason_app_core::app::App;
 use egui::Role;
 
-use super::item_card::{self, Card, CardLine, Metrics};
+use super::item_card::{self, Card, CardLine, LineTone, Metrics};
 use super::rows::{Follow, label_panel};
 use crate::material::badge::BadgeTone;
 use crate::material::sheet::sheet_frame;
@@ -164,7 +164,6 @@ pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let m3 = &palette.m3;
     let content = rgb(m3.on_surface);
     let variant = rgb(m3.on_surface_variant);
-    let info = rgb(m3.tertiary);
     let bytes: usize = entries.iter().map(|row| row.content.len()).sum();
     // The cache is sorted by category then id, so the memories of one category
     // are adjacent and the cursor index of a row is its position in the cache.
@@ -215,23 +214,21 @@ pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                                 row.confidence,
                                 row.content.len()
                             );
-                            // The tags take the tertiary accent on a card on the
-                            // surface; the cursor's card is filled with
-                            // `secondary_container`, where that accent is not
-                            // guaranteed to stay legible, so its tags take the
-                            // ink the rest of that card's small text takes.
-                            let tags_colour = if selected { variant } else { info };
+                            // The tags take the tertiary accent, which the card
+                            // resolves against its own fill: the cursor's card is
+                            // filled with `secondary_container`, where that accent
+                            // is not checked, so it draws them in that card's ink.
                             let mut lines = Vec::new();
                             if let Some(tags) = tags.get(&row.id).filter(|tags| !tags.is_empty()) {
                                 lines.push(CardLine::new(
                                     format!("tags: {}", tags.join(", ")),
-                                    tags_colour,
+                                    LineTone::Accent(m3.tertiary),
                                 ));
                             }
                             if !row.source.is_empty() {
                                 lines.push(CardLine::new(
                                     format!("source: {}", row.source),
-                                    variant,
+                                    LineTone::Supporting,
                                 ));
                             }
                             let body = row.content.replace('\n', " ");

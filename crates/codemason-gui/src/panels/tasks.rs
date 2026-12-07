@@ -32,7 +32,7 @@
 use codemason_app_core::app::App;
 use egui::Role;
 
-use super::item_card::{self, Card, CardLine, Metrics};
+use super::item_card::{self, Card, CardLine, LineTone, Metrics};
 use super::rows::{Follow, label_panel};
 use crate::material::badge::BadgeTone;
 use crate::material::sheet::sheet_frame;
@@ -123,8 +123,6 @@ pub fn tasks_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let m3 = &palette.m3;
     let content = rgb(m3.on_surface);
     let variant = rgb(m3.on_surface_variant);
-    let info = rgb(m3.primary);
-    let error = rgb(m3.error);
     let follow = Follow::FromBottom(app.tasks_scroll_offset);
     let rect = sheet_frame(palette)
         .show(ui, |ui| {
@@ -148,14 +146,17 @@ pub fn tasks_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                             && let Some(active) =
                                 row.active_form.as_deref().filter(|form| !form.is_empty())
                         {
-                            lines.push(CardLine::new(format!("-> {active}"), info));
+                            lines.push(CardLine::new(
+                                format!("-> {active}"),
+                                LineTone::Accent(m3.primary),
+                            ));
                         }
                         if blocked {
                             let deps: Vec<String> =
                                 row.blocked_by.iter().map(|id| format!("#{id}")).collect();
                             lines.push(CardLine::new(
                                 format!("Blocked by {}", deps.join(", ")),
-                                error,
+                                LineTone::Error,
                             ));
                         }
                         let owner = row

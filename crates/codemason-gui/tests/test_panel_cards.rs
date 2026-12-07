@@ -67,6 +67,26 @@ fn was_painted(output: &egui::FullOutput, text: &str) -> bool {
         .any(|(painted, _, _)| painted == text)
 }
 
+/// Whether the last frame cut `text` short with an ellipsis, or drew it whole.
+///
+/// A cut galley keeps its whole text in `job.text` and only lays out the part
+/// that fits, so the two cases are told apart by `elided`, not by the text.
+fn was_cut(output: &egui::FullOutput, text: &str) -> Vec<bool> {
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.job.text == text => Some(shape.galley.elided),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the last frame drew the whole of `text`, uncut, somewhere.
+fn was_whole(output: &egui::FullOutput, text: &str) -> bool {
+    was_cut(output, text).iter().any(|elided| !elided)
+}
+
 /// A stored session id, so the Tasks pane has a session whose rows it lists.
 const SESSION: &str = "session-under-test";
 
@@ -94,6 +114,30 @@ fn app_with_tasks(tasks: &[(&str, &str, &str)]) -> App {
             )
             .expect("store task");
     }
+    app
+}
+
+/// An App with one pending task titled `Write the parser`, owned by `owner`.
+fn app_with_task_owned_by(owner: &str) -> App {
+    let mut app = support::make_app();
+    let dir = app.cwd_path.display().to_string();
+    app.storage
+        .create_session(SESSION, &dir)
+        .expect("store session");
+    app.session.session_id = Some(SESSION.to_string());
+    app.storage
+        .create_task(
+            "t-0",
+            SESSION,
+            "Write the parser",
+            "",
+            "pending",
+            None,
+            Some(owner),
+            "{}",
+            &[],
+        )
+        .expect("store task");
     app
 }
 
@@ -218,6 +262,29 @@ fn test_task_cards_are_laid_out_as_cards_with_room_between_them() {
 }
 
 #[test]
+fn test_task_card_paints_its_title_when_its_facts_are_cut() {
+    // An owner's name longer than the room beside the badge is cut with an
+    // ellipsis. The title is a different block on the card, so it is drawn
+    // whatever happened to the first line: a card whose facts did not fit used
+    // to be left with an empty headline line.
+    let owner = "the release-engineering rotation that owns the parser rewrite, \
+                the release that ships it, and every backport cut from the \
+                release branch";
+    let mut app = app_with_task_owned_by(owner);
+    draw(&mut app, tasks_ui, |harness| {
+        let output = harness.output();
+        assert!(
+            was_cut(output, owner).contains(&true),
+            "the owner name was not cut, so the test proves nothing"
+        );
+        assert!(
+            was_painted(output, "Write the parser"),
+            "the title was dropped because the facts beside it were cut"
+        );
+    });
+}
+
+#[test]
 fn test_memory_card_draws_its_content_as_body_text_over_its_tags() {
     let mut app = app_with_tasks(&[]);
     remember(&app, "uses nextest for tests", "fact", &["testing"]);
@@ -301,6 +368,82 @@ fn test_memory_card_under_the_cursor_takes_the_selection_roles() {
         assert_eq!(
             painted_colour(output, "prefers tabs"),
             rgb(palette.m3.on_surface)
+        );
+    });
+}
+
+#[test]
+fn test_selected_memory_card_draws_its_supporting_lines_in_its_own_ink() {
+    // The cursor is on the only memory, so its card is filled with
+    // `secondary_container`. `on_surface_variant` is not checked against that
+    // fill, and neither is the tertiary accent the tags take, so every line
+    // under the content takes the ink that card's own text takes.
+    let mut app = app_with_tasks(&[]);
+    remember(&app, "prefers tabs", "preference", &["style"]);
+    let palette = support_material::palette();
+    draw(&mut app, memory_ui, |harness| {
+        let ink = rgb(palette.m3.on_secondary_container);
+        let output = harness.output();
+        assert_eq!(
+            painted_colour(output, "tags: style"),
+            ink,
+            "the selected card's tags are not in the ink its fill is checked \
+             against"
+        );
+        assert_eq!(
+            painted_colour(output, "source: the agent"),
+            ink,
+            "the selected card's source is not in the ink its fill is checked \
+             against"
+        );
+        assert_ne!(ink, rgb(palette.m3.on_surface_variant));
+    });
+}
+
+#[test]
+fn test_memory_card_gives_back_a_cut_supporting_line_on_hover() {
+    // A tag list wider than the pane is cut with an ellipsis. The supporting
+    // lines are not the row's name, but their whole text still has to be
+    // recoverable: the card's tooltip carries every line it had to cut, not
+    // only the first.
+    let tags = [
+        "testing",
+        "nextest",
+        "cargo",
+        "rust",
+        "performance",
+        "ci",
+        "coverage",
+        "profiling",
+        "benchmarks",
+        "release",
+        "toolchain",
+        "formatting",
+        "linting",
+        "guards",
+        "security",
+        "audits",
+        "dependencies",
+        "packaging",
+    ];
+    let mut app = app_with_tasks(&[]);
+    remember(&app, "prefers tabs", "preference", &tags);
+    // The pane lists a memory's tags in their own order, not the order they were
+    // stored in.
+    let mut ordered = tags.to_vec();
+    ordered.sort_unstable();
+    let whole = format!("tags: {}", ordered.join(", "));
+    draw(&mut app, memory_ui, |harness| {
+        assert!(
+            was_cut(harness.output(), &whole).contains(&true),
+            "the tags line was not cut, so the test proves nothing"
+        );
+        let card = harness.get_by_label_contains("prefers tabs").rect();
+        harness.hover_at(card.center());
+        harness.run();
+        assert!(
+            was_whole(harness.output(), &whole),
+            "hovering the card did not give the cut tags line back"
         );
     });
 }

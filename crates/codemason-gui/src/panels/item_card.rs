@@ -11,8 +11,8 @@
 //! panes used to draw: a bold proportional headline, a proportional body and
 //! small supporting text. A card therefore reads as a card, not as a terminal
 //! row with its columns padded to a fixed width. A line too wide for the pane
-//! is cut with an ellipsis and gives its whole text back on hover, through the
-//! pane's one plain tooltip.
+//! is cut with an ellipsis, and every line that had to be cut gives its whole
+//! text back on hover, through the pane's one plain tooltip.
 //!
 //! [`Metrics`] measures the card from the window's fonts, so the height a card
 //! reserves and the text it paints inside that height come from one
@@ -27,6 +27,7 @@
 //! Dependencies: `egui`, [`crate::material`], and this crate's palette and
 //! metrics.
 
+use codemason_app_core::theme_tokens::Rgb;
 use egui::{Align, Color32, FontId, Rect, Response, Role, ScrollArea, Sense, Vec2, WidgetInfo};
 
 use super::rows::Follow;
@@ -40,31 +41,47 @@ use crate::material::{
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
+/// The colour role a supporting line is drawn in: what the line reports.
+///
+/// The caller names the role rather than a resolved colour, because the pair
+/// that is legible on the surface is not the pair that is legible on a selected
+/// card's `secondary_container` fill ([`crate::material::supporting_role`]), and
+/// only the card knows which of the two it is drawn as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineTone {
+    /// A fact about the row, in the card's supporting ink.
+    Supporting,
+    /// The row's accent for this kind of fact, in the role the pane gives it.
+    Accent(Rgb),
+    /// Something wrong with the row.
+    Error,
+}
+
 /// One supporting line of a card: a fact about the row, under its name.
 #[derive(Clone, Debug)]
 pub struct CardLine {
     /// The line's text.
     pub text: String,
-    /// The colour role the line is painted in, carrying what it reports.
-    pub colour: Color32,
+    /// What the line reports, and so the role it is drawn in.
+    pub tone: LineTone,
 }
 
 impl CardLine {
-    /// A line drawn in `colour`.
+    /// A line reporting `tone`.
     ///
     /// # Arguments
     ///
     /// * `text` - the line's text.
-    /// * `colour` - the role it is drawn in.
+    /// * `tone` - what it reports, and so the role it is drawn in.
     ///
     /// # Returns
     ///
     /// The line.
     #[must_use]
-    pub fn new(text: impl Into<String>, colour: Color32) -> Self {
+    pub fn new(text: impl Into<String>, tone: LineTone) -> Self {
         Self {
             text: text.into(),
-            colour,
+            tone,
         }
     }
 }
@@ -227,6 +244,10 @@ impl Metrics {
 /// clickable card draws the Material state layer, the focus ring and a pointing
 /// cursor, so it behaves like every other Material surface in the window.
 ///
+/// Every field is drawn whatever the others did: a line that does not fit is cut
+/// with an ellipsis, and the whole text of each cut line is given back in the
+/// card's one hover tooltip.
+///
 /// # Arguments
 ///
 /// * `ui` - the pane's body; the card fills its available width.
@@ -279,7 +300,10 @@ pub fn card(ui: &mut egui::Ui, palette: &Palette, metrics: &Metrics, card: &Card
     let left = rect.left() + metrics.inset;
     let right = rect.right() - metrics.inset;
     let mut y = rect.top() + metrics.inset;
-    let mut cut: Option<String> = None;
+    // Every line that had to be cut, in the order the card draws them, so the
+    // tooltip gives back all of the text the pane could not show rather than
+    // only the first line that did not fit.
+    let mut cut: Vec<String> = Vec::new();
     // The first line: the state badge at the left edge and the row's facts at
     // the right, so the state is at a fixed place on every card.
     let centre = y + metrics.badge_line / 2.0;
@@ -301,62 +325,85 @@ pub fn card(ui: &mut egui::Ui, palette: &Palette, metrics: &Metrics, card: &Card
             (right - facts_left).max(0.0),
         );
         if galley.elided {
-            cut = Some(card.trailing.to_string());
+            cut.push(card.trailing.to_string());
         }
         paint_right(ui, &galley, variant, right, centre);
     }
     y += metrics.badge_line;
     if let Some(headline) = card.headline.filter(|text| !text.is_empty()) {
         y += metrics.gap;
-        if cut.is_none()
-            && paint_line(
-                ui,
-                headline,
-                metrics.headline_font.clone(),
-                card.headline_colour,
-                left,
-                right,
-                y + metrics.headline / 2.0,
-            )
-        {
-            cut = Some(headline.to_string());
+        if paint_line(
+            ui,
+            headline,
+            metrics.headline_font.clone(),
+            card.headline_colour,
+            left,
+            right,
+            y + metrics.headline / 2.0,
+        ) {
+            cut.push(headline.to_string());
         }
         y += metrics.headline;
     }
     if let Some(body) = card.body.filter(|text| !text.is_empty()) {
         y += metrics.gap;
-        if cut.is_none()
-            && paint_line(
-                ui,
-                body,
-                metrics.body_font.clone(),
-                content,
-                left,
-                right,
-                y + metrics.body / 2.0,
-            )
-        {
-            cut = Some(body.to_string());
+        if paint_line(
+            ui,
+            body,
+            metrics.body_font.clone(),
+            content,
+            left,
+            right,
+            y + metrics.body / 2.0,
+        ) {
+            cut.push(body.to_string());
         }
         y += metrics.body;
     }
     for line in card.lines {
         y += metrics.gap;
-        paint_line(
+        if paint_line(
             ui,
             &line.text,
             metrics.support_font.clone(),
-            line.colour,
+            line_colour(line.tone, palette, card.selected),
             left,
             right,
             y + metrics.support / 2.0,
-        );
+        ) {
+            cut.push(line.text.clone());
+        }
         y += metrics.support;
     }
-    if let Some(cut) = cut {
-        plain_tooltip(response, palette, &cut)
-    } else {
+    if cut.is_empty() {
         response
+    } else {
+        plain_tooltip(response, palette, &cut.join("\n"))
+    }
+}
+
+/// The colour `tone` is drawn in on a card that is, or is not, the pane's
+/// selected row.
+///
+/// `secondary_container` is only checked against its own `on_` role, so a
+/// selected card draws every supporting line in that ink; on the surface each
+/// line keeps the role its tone names.
+///
+/// # Arguments
+///
+/// * `tone` - what the line reports.
+/// * `palette` - the colours to draw with.
+/// * `selected` - whether the card is the pane's selected row.
+///
+/// # Returns
+///
+/// The line's colour.
+fn line_colour(tone: LineTone, palette: &Palette, selected: bool) -> Color32 {
+    let m3 = &palette.m3;
+    match (tone, selected) {
+        (_, true) | (LineTone::Supporting, false) => rgb(supporting_role(m3, selected)),
+        (LineTone::Accent(role), false) => rgb(role),
+        (LineTone::Error, false) => rgb(m3.error),
     }
 }
 

@@ -216,10 +216,14 @@
   survive as section headings, and the card under the cursor fills with
   `secondary_container` and takes `on_secondary_container` ink as a selected
   list item does, scrolling itself into view when Up/Down move the cursor. A
-  line too wide for the pane is cut with an ellipsis and gives its whole text
-  back on hover, a card's accessible name is its badge and its name, and
-  Ctrl+PageUp/PageDown still scroll the panes. `material::card` gains
-  `paint_card_filled` for a card whose state changes its fill, and
+  line too wide for the pane is cut with an ellipsis, and every line that had to
+  be cut gives its whole text back in the card's one hover tooltip; a supporting
+  line is drawn in the role it reports (the tags' accent, the error colour), and
+  a card under the cursor draws all of them in the ink its `secondary_container`
+  fill is checked against, because that fill is not checked against either
+  `on_surface_variant` or the accent. A card's accessible name is its badge and
+  its name, and Ctrl+PageUp/PageDown still scroll the panes. `material::card`
+  gains `paint_card_filled` for a card whose state changes its fill, and
   `material::type_scale` moves there from the Auto-fix panel so both panes
   measure their text from the window's fonts.
 - Changed: Auto-fix's definition of done for a review comment is no longer the
