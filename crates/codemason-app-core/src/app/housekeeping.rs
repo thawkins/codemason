@@ -87,6 +87,10 @@ impl App {
             // Check for completed compaction runs.
             self.poll_compaction_result();
 
+            // Apply the branch check the Agent tab's **Wrap it** entry ran off
+            // the UI thread: inject the instruction, or report the refusal.
+            self.poll_wrap_it_result();
+
             // Surface OTLP metric-export failures ("Agent Notice" + auto-disable
             // after repeated failures). The exporter records outcomes on the
             // tokio runtime, so this poll is the only path that reaches the UI.
@@ -137,6 +141,10 @@ impl App {
             // Run a queued slash command that waited for its session to be
             // focused (audit AC3-04).
             self.resume_queue_after_focus().await;
+
+            // Run the entries a completed compaction left waiting: compaction
+            // emits no `MessageEnd`, so nothing else returns to the queue.
+            self.resume_queue_after_compaction().await;
 
             // Run the same session-scoped polls for background sessions so
             // their results land while they are not focused (MULTISESSION M3).

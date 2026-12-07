@@ -4,6 +4,52 @@
 
 ### Added
 
+- Added: the ribbon's **Agent > Run** group has a **Wrap it** entry, after
+  **Resume**, drawn with the clapperboard icon (Material Symbols `movie`,
+  added to the bundled icon subset and its recorded rebuild command). It asks
+  the focused session to wrap itself up by injecting one fixed instruction
+  (`codemason_app_core::app::wrap_it::WRAP_IT_PROMPT`): commit the changes
+  **this session made** - reading `git status` first and leaving another hand's
+  edits and untracked files out of the commit, saying what was left out, because
+  a session can work in an existing checkout rather than an isolated worktree -
+  with a message that says why, push the branch, open the pull request against
+  the branch it was derived from and turn Auto-fix on - which is the
+  `autofix_add` tool's own flow - then report the request. The instruction is
+  the app's, not the user's (`MessageOrigin::WrapIt`), so it never joins the
+  recalled input history and its text is sent verbatim; a turn already running
+  takes it onto the input queue rather than being overlapped. It refuses on a
+  protected branch - `main`, `master`, `devel`, or whatever the checkout's
+  remote calls its default branch (`wrap_it::branch_is_protected`) - leaving the
+  session untouched and reporting a `[warn]` line naming the branch and saying
+  it can only be pushed by hand, because a shared branch is pushed manually. The
+  guard reads the checkout with git itself (`wrap_it::resolve_wrap_verdict`),
+  never the project's stored remote row, which can still say "no default branch"
+  after `refs/remotes/<remote>/HEAD` exists: the local ref first, then
+  `git ls-remote --symref <remote> HEAD`, so a clone that never recorded the ref
+  is still resolved. A checkout **with** a remote whose default branch cannot be
+  established is refused too, naming `git remote set-head <remote> -a`, instead
+  of being allowed on the assumption that its branch is not shared. Both reads
+  spawn git, so they run on the blocking pool and the verdict is applied by a
+  later `App::poll_wrap_it_result` from housekeeping, scoped to the session that
+  pressed it (a check that lands after a session switch is dropped): a slow
+  checkout cannot freeze the window. The instruction is checked **again** as it
+  leaves the input queue (`App::dispatch_queued_input`), because the turn it
+  waited behind can switch the checkout onto a shared branch or detach HEAD
+  first - the entry is then dropped with a warning naming the branch rather than
+  asking for a commit and push from it. And a `/compact` queued ahead of it no
+  longer strands it: compaction emits no `MessageEnd`, so the compaction poll
+  raises `SessionView::queue_awaits_drain` and the next housekeeping pass runs the
+  queue (`App::resume_queue_after_compaction`). Documented in `SPEC.md` (surface
+  table and icon list); tests in
+  `crates/codemason-app-core/tests/test_wrap_it.rs` (the rule, the fresh
+  default-branch read, the refusal on each protected name, the refusal of the
+  remote's own default, the refusal when the default cannot be established, the
+  injection on a feature branch, the queue behind a running turn, the drop when
+  the branch changes before the queue drains, the drop after a session switch,
+  and the entry released by a finished compaction - each guard verified red by
+  removing it) and the ribbon's own
+  `test_ribbon_agent_tab_has_provider_and_resume` for the entry's place and
+  action.
 - Added: `vcs.autofix.wake_on_green` (default `true`). Auto-fix has always
   published a prompt-less `ready` notice once per head commit when a request
   went green, so the user was told it could land but the session was never

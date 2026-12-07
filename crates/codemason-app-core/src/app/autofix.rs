@@ -278,7 +278,7 @@ impl App {
 
     /// The directory whose checkout answers for the focused session's branch
     /// when its record names none.
-    fn branch_directory(&self) -> std::path::PathBuf {
+    pub(crate) fn branch_directory(&self) -> std::path::PathBuf {
         if self.session.directory.as_os_str().is_empty() {
             self.cwd_path.clone()
         } else {
@@ -1477,7 +1477,7 @@ fn autofix_lines(
 
 /// The branch checked out in `dir`, or `None` outside a work tree, on a
 /// detached head, or when git cannot be run.
-fn current_branch(dir: &Path) -> Option<String> {
+pub(crate) fn current_branch(dir: &Path) -> Option<String> {
     codemason_tools_vcs::git::current_branch(dir)
         .map_err(|e| tracing::debug!(error = %e, "autofix: git unavailable for the branch"))
         .ok() // INTENTIONAL: no branch is shown when git cannot be run; logged above.

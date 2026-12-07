@@ -119,6 +119,16 @@ pub struct SessionView {
     /// parked. Slash commands act on the focused view and project, so the
     /// drain stops and resumes once the session is focused (audit AC3-04).
     pub queue_awaits_focus: bool,
+    /// A queued entry was left behind by a step that cannot await a drain - the
+    /// compaction poll, which runs synchronously. The next housekeeping pass
+    /// resumes the queue, so an entry queued behind a `/compact` is not stranded
+    /// until some unrelated turn finishes (compaction emits no `MessageEnd`).
+    pub queue_awaits_drain: bool,
+    /// The remote's default branch as the last accepted **Wrap it** press
+    /// resolved it, so the re-check a queued instruction gets as it leaves the
+    /// queue compares against the same answer without querying the remote
+    /// again. Cleared with the queue, which is the only place it is used.
+    pub wrap_it_default_branch: Option<String>,
     /// User message queued while auto-compaction runs: `(text, image_paths)`.
     pub pending_send_after_compact: Option<(String, Vec<std::path::PathBuf>)>,
     // ---- S3a: agent run lifecycle ----
@@ -436,6 +446,8 @@ impl SessionView {
             input_queue: VecDeque::new(),
             queue_next_pending: false,
             queue_awaits_focus: false,
+            queue_awaits_drain: false,
+            wrap_it_default_branch: None,
             pending_send_after_compact: None,
             session_id: None,
             agent_name,

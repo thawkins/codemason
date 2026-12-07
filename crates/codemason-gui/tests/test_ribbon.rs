@@ -269,7 +269,9 @@ fn test_ribbon_agent_tab_has_provider_and_resume() {
     let provider = setup.iter().position(|l| *l == "Provider");
     let model = setup.iter().position(|l| *l == "Model");
     assert!(provider.is_some() && provider < model, "{setup:?}");
-    assert_eq!(labels("Run").last(), Some(&"Resume"));
+    // Wrap it comes after Resume: the two are the tail of the Run group.
+    let run = labels("Run");
+    assert_eq!(run[run.len() - 2..], ["Resume", "Wrap it"], "{run:?}");
     let last = QUICK_ACCESS.last().expect("quick access");
     assert_eq!(last.label, "Resume");
     assert_eq!(

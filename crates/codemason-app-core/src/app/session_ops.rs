@@ -37,7 +37,9 @@ use crate::app::state::{
 use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
 
 // Helpers
+use crate::app::autofix::current_branch;
 use crate::app::helpers::{MentionSpan, short_id, short_session_id};
+use crate::app::wrap_it::branch_is_protected;
 
 /// How long a permission request must have been the front of the queue
 /// before `y`, `a` or `n` answers it (see `App::permission_answerable`).
@@ -1959,6 +1961,10 @@ impl App {
         // emptied, so drop it with the entries (FR-024).
         self.session.queue_next_pending = false;
         self.session.queue_awaits_focus = false;
+        self.session.queue_awaits_drain = false;
+        // The default branch kept for a queued **Wrap it** entry's re-check is
+        // only ever read with that entry, so it goes with the queue.
+        self.session.wrap_it_default_branch = None;
         // The queue-entry panel has nothing left to list once the queue is
         // emptied, so it closes with the entries.
         self.queue_show_open = false;
@@ -3773,6 +3779,23 @@ impl App {
         }
     }
 
+    /// Resume a queue drain that a completed compaction left waiting.
+    ///
+    /// A `/compact` queued ahead of another entry starts compaction from
+    /// [`App::dispatch_queued_input`] and leaves the boundary busy; compaction
+    /// emits no `MessageEnd`, so nothing else would come back for the entry
+    /// behind it and it would sit in the queue until an unrelated turn
+    /// finished. [`App::poll_compaction_result`] raises this marker when it
+    /// clears the boundary, and this runs the drain on the next housekeeping
+    /// pass. It goes through the shared [`App::advance_input_queue`], so its
+    /// boundary guard - not this method - decides whether a turn or a fresh
+    /// compaction still owns the boundary.
+    pub async fn resume_queue_after_compaction(&mut self) {
+        if std::mem::take(&mut self.session.queue_awaits_drain) {
+            self.advance_input_queue().await;
+        }
+    }
+
     /// Dispatch one queued entry, routing a slash command back through the
     /// slash-command executor instead of the chat path (spec `inputqueue`
     /// FR-017 amendment).
@@ -3805,6 +3828,41 @@ impl App {
                 "autofix: queued wake-up dropped; Auto-fix is off"
             );
             return false;
+        }
+        // A queued **Wrap it** instruction is checked again here. The turn it
+        // waited behind can have switched the checkout from a feature branch to
+        // a shared one (or detached HEAD) after the press passed its own check,
+        // and the instruction would then commit and push from a branch this
+        // action refuses. Both reads are local (`symbolic-ref`), so no remote is
+        // queried on this path: the default branch the press resolved is the one
+        // the re-check compares against.
+        if origin == MessageOrigin::WrapIt {
+            let default_branch = self.session.wrap_it_default_branch.clone();
+            let branch = current_branch(&self.branch_directory());
+            let refusal = match branch.as_deref() {
+                None => Some(
+                    "[warn] wrap it: this session is not on a branch - the queued instruction was \
+                     dropped"
+                        .to_string(),
+                ),
+                Some(branch) if branch_is_protected(branch, default_branch.as_deref()) => {
+                    Some(format!(
+                        "[warn] wrap it: `{branch}` is a protected branch - the queued instruction \
+                         was dropped, it can only be pushed by hand"
+                    ))
+                }
+                Some(_) => None,
+            };
+            if let Some(status) = refusal {
+                self.status = status;
+                self.push_log_no_agent(
+                    LogLevel::Warn,
+                    "wrap it: queued instruction dropped - the checkout is no longer on a branch \
+                     that may be pushed"
+                        .to_string(),
+                );
+                return false;
+            }
         }
         // FR-002/FR-031: the input field stays live while a turn runs, so a
         // queued entry must not clear or replace the draft the user is typing.

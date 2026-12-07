@@ -771,3 +771,5 @@ mod test_slash_mid_turn;
 mod test_ui_command;
 #[path = "test_ui_command_toggle_parity.rs"]
 mod test_ui_command_toggle_parity;
+#[path = "test_wrap_it.rs"]
+mod test_wrap_it;
