@@ -14,10 +14,11 @@
   that can land in one line and end the turn, and the standing rule not to wait
   for CI. A session that wants the notice without spending a model turn per
   landing request sets `wake_on_green: false`, which is written to the config so
-  the opt-out survives a save. The wake never merges -
-  that stays Auto-merge's decision or the user's - and it stands down when
-  Auto-merge is armed for the binding, because the merge is then the action and
-  the `merged` notice already says what happened. Nothing about the verdict
+  the opt-out survives a save, and is carried through `Config::merge` so it
+  survives being loaded alongside another config layer as well. The wake never
+  merges - that stays Auto-merge's decision or the user's - and it stands down
+  when Auto-merge is armed for the binding, because the merge is then the action
+  and the `merged` notice already says what happened. Nothing about the verdict
   changed: only the shape of the event does, so the wake-up inherits the
   notice's once-per-commit dedup, its "never announced for a commit the session
   was already woken about" suppression, its `BEGIN IMMEDIATE` guard
@@ -39,9 +40,14 @@
   guard-rail ordering, once per commit, again on a new commit),
   `test_autofix_watcher_green_wake_stands_down_for_auto_merge` and
   `test_autofix_watcher_green_wake_skips_a_commit_already_woken_about`; each was
-  run red by removing the part it guards. The default, the documented key and
-  both halves of the opt-out are pinned in
-  `crates/codemason-config/tests/test_autofix_wake_on_green.rs`.
+  run red by removing the part it guards. The default, the documented key, both
+  halves of the opt-out and the load path are pinned in
+  `crates/codemason-config/tests/test_autofix_wake_on_green.rs`:
+  `wake_on_green_off_survives_the_config_merge` (an opt-out in a higher-precedence
+  layer reaches the loaded config instead of being dropped by a merge that
+  forgot the field, and an omitted key leaves the default alone) and
+  `wake_on_green_comes_only_from_a_trusted_layer` (a project overlay cannot reach
+  the setting at all, because `merge_project` drops its whole `vcs` section).
 - Added: `github_reply_review_thread` and `github_resolve_review_thread`, with
   GitLab's `gitlab_reply_to_discussion` and `gitlab_resolve_discussion`, so a
   review comment can be answered where the reviewer wrote it and closed once it
