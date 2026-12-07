@@ -62,6 +62,16 @@ pub(super) fn launch_root() -> PathBuf {
     root_of(&std::env::current_dir().unwrap_or_default())
 }
 
+/// Whether `root` is a linked git worktree, i.e. its `.git` entry is a file
+/// pointing at the main checkout's `worktrees/<name>` directory rather than a
+/// directory of its own.
+///
+/// codemason creates every session worktree this way, and such a worktree is
+/// its own project root, so it needs its own code index.
+pub(super) fn is_linked_worktree(root: &Path) -> bool {
+    root.join(".git").is_file()
+}
+
 impl App {
     /// Moves the project-scoped services from the project of `old_directory`
     /// to the project of the current `cwd_path` (spec MULTISESSION M8).
@@ -102,11 +112,18 @@ impl App {
     /// Opens a project's code index when its config enables indexing and
     /// codemason has been used there before (it has a `.codemason` directory), so
     /// focusing a session never creates index files in an unrelated project.
+    ///
+    /// A linked git worktree is exempt from that "used here before" gate: it is
+    /// one of the session worktrees codemason itself created, it is its own
+    /// project root (`project_root` stops at its `.git` file), and it never has
+    /// a `.codemason` directory until something creates one. Without the
+    /// exemption every worktree session ran with no code index at all, so its
+    /// tools reported "not available" and the model fell back to `Grep`.
     fn open_project_services(&mut self, root: &Path) -> ProjectServices {
         let config = self.session_processor.load_config_for(root);
         self.open_project_mcp(root, &config);
         let enabled = config.code_index.enabled;
-        if !enabled || !root.join(".codemason").is_dir() {
+        if !enabled || (!root.join(".codemason").is_dir() && !is_linked_worktree(root)) {
             return ProjectServices {
                 code_index_enabled: enabled,
                 ..ProjectServices::default()

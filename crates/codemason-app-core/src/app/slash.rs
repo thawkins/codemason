@@ -9816,6 +9816,19 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 }
             }
         }
+        // Bind the live index to the focused project's root. The agent's tool
+        // context resolves `SessionProcessor::code_index_for(working_dir)`,
+        // which reads this per-project registry (falling back to the launch
+        // index only when the root is the launch project's). Opening an index
+        // and assigning `App::code_index` alone left a session in any other
+        // project - every worktree session - with codeindex tools that still
+        // answered "not available".
+        if let Some(ref index) = self.code_index {
+            self.session_processor.register_project_code_index(
+                super::project_services::root_of(&self.cwd_path),
+                Arc::clone(index),
+            );
+        }
         match persisted {
             Ok(_) => {
                 // P-2: invalidate the cached config so the next turn
@@ -9854,6 +9867,10 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         }
         self.code_index_watch_session = None;
         self.code_index = None;
+        // Drop the registry entry too, or `code_index_for` keeps handing the
+        // disabled index to the tools of this project's sessions.
+        self.session_processor
+            .release_project_code_index(&super::project_services::root_of(&self.cwd_path));
         if was_active {
             self.append_assistant_text(
                                 "[no] **Code index:** disabled and deactivated. Codeindex tools will no longer be available.\n\n\

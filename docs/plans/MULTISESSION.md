@@ -509,14 +509,22 @@ M8 - Per-project services (R4 decided: per project) (about 1.5-2 weeks)
   session in that project is first focused (if that project's config
   enables indexing), and drops it when no open session uses the project.
   Specs, custom agents and plugin commands are reloaded on project change.
-  Implemented in `crates/codemason-tui/src/app/project_services.rs` and
+  Implemented in `crates/codemason-app-core/src/app/project_services.rs` and
   `SessionProcessor::code_index_for` / `register_project_code_index` /
   `release_project_code_index`. A project's index is opened only when its
   config enables indexing and it already has a `.codemason` directory, so
-  focusing a session never creates files in an unrelated project. A
+  focusing a session never creates files in an unrelated project; a linked
+  git worktree is the one exception, because it is a worktree codemason
+  created for a session, it is its own project root (`project_root` stops at
+  its `.git` file) and it never has a `.codemason` directory until one is
+  created, so it gets its own index. `/codeindex on` registers the index it
+  opens under the focused project's root and `/codeindex off` releases it, so
+  a session in any project - every worktree session included - resolves the
+  index its tools need. A
   directory outside every open project gets no index (codeindex tools
   report it unavailable) rather than the launch project's. Verified by
-  `crates/codemason-tui/tests/test_project_services.rs` (4 tests).
+  `crates/codemason-app-core/tests/test_startup_services.rs` (the worktree
+  gate and the toggle's registration) alongside the release/fallback tests.
 - Phase B implementation: `SessionProcessor::open_project_mcp` /
   `release_project_mcp` / `tool_registry_for` / `project_mcp_client`. A
   project's registry is the base tools without any MCP wrapper

@@ -397,6 +397,23 @@
 
 ### Fixed
 
+- Fixed: a session running in its own git worktree had no code index at all, so
+  `codeindex_search`, `codeindex_symbols`, `codeindex_references`,
+  `codeindex_dependencies`, `codeindex_path`, `codeindex_explain` and the rest
+  answered "Code index is not available" and the agent fell back to `Grep` for
+  every symbol lookup. The index is per checkout (`<root>/.codemason/codeindex`),
+  and a worktree is its own project root (`Storage::project_root` stops at its
+  `.git` file), so the launch project's index was never resolved for it; on top
+  of that `App::open_project_services` only opened a project's index when that
+  project already had a `.codemason` directory, which a freshly created worktree
+  never has, and `/codeindex on` assigned the index to `App::code_index` without
+  registering it under the focused project's root, so even after it reported
+  "enabled and activated" the tools kept answering "not available". A linked
+  worktree now gets its own index without the `.codemason` gate, `/codeindex on`
+  registers what it opens where `SessionProcessor::code_index_for` looks, and
+  `/codeindex off` releases that entry. It costs one initial reindex per worktree.
+  `tests/test_startup_services.rs` holds both halves, and both fail with the fix
+  reverted.
 - Fixed: the project-key migration and scope predicate left three ways for one
   checkout to reach another's memories. A team's bucket written before the
   `team:<name>` namespace existed kept `project_id = ''`, so a project called

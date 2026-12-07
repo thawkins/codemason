@@ -256,3 +256,81 @@ async fn test_startup_services_prefetch_the_store_indexes() {
         "the disabled connector catalogue is not fetched"
     );
 }
+
+/// Create a linked-worktree-shaped checkout under `parent`: `.git` is a file
+/// (as git writes it for a linked worktree) and there is no `.codemason`
+/// directory, which is exactly what a codemason session worktree looks like.
+fn linked_worktree(parent: &Path) -> PathBuf {
+    let worktree = parent.join("worktrees/session-branch");
+    std::fs::create_dir_all(&worktree).expect("create worktree");
+    std::fs::write(
+        worktree.join(".git"),
+        "gitdir: /nowhere/.git/worktrees/session-branch\n",
+    )
+    .expect("write .git file");
+    std::fs::write(
+        worktree.join("lib.rs"),
+        "pub fn leaf() -> i32 {\n    7\n}\n",
+    )
+    .expect("write source");
+    worktree
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_focusing_a_worktree_session_opens_its_own_code_index() {
+    let env = scratch_env("worktree-index");
+    let worktree = linked_worktree(&env.dir);
+    let mut app = offline_app();
+    assert!(
+        !worktree.join(".codemason").exists(),
+        "a fresh session worktree has no .codemason directory"
+    );
+
+    app.open_new_session_in(worktree.clone())
+        .expect("focus a session in the worktree");
+
+    assert!(
+        worktree.join(".codemason/codeindex").is_dir(),
+        "the worktree is its own project and gets its own index directory"
+    );
+    assert!(
+        app.session_processor.code_index_for(&worktree).is_some(),
+        "the worktree's sessions resolve a live code index"
+    );
+    assert!(
+        app.code_index.is_some(),
+        "the focused project's index is the App's live index"
+    );
+    app.stop_project_services();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_codeindex_toggle_registers_where_the_tools_look() {
+    let env = scratch_env("worktree-codeindex-toggle");
+    let worktree = linked_worktree(&env.dir);
+    let mut app = offline_app();
+    app.open_new_session_in(worktree.clone())
+        .expect("focus a session in the worktree");
+
+    app.execute_slash_command("/codeindex off").await;
+    assert!(app.code_index.is_none(), "off drops the live index");
+    assert!(
+        app.session_processor.code_index_for(&worktree).is_none(),
+        "off drops the registry entry the tools resolve, not just the App field"
+    );
+
+    app.execute_slash_command("/codeindex on").await;
+    assert_eq!(app.status, "codeindex: on");
+    assert!(app.code_index.is_some(), "on opens an index");
+    assert!(
+        app.session_processor.code_index_for(&worktree).is_some(),
+        "on binds the index where the agent's tool context looks for it"
+    );
+
+    if let Some(mut session) = app.code_index_watch_session.take() {
+        session.stop();
+    }
+    app.stop_project_services();
+}
