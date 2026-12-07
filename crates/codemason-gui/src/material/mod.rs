@@ -266,6 +266,33 @@ pub(crate) fn label_font(ctx: &egui::Context, size: f32) -> egui::FontId {
     }
 }
 
+/// The factor the window's body type size bears to the M3 body size: 1.0 for
+/// the scale [`crate::metrics::text_size`] writes, and more when the reader's
+/// text is set larger.
+///
+/// A component that reserves room for text - a card's lines - must measure
+/// that room from the fonts the text is drawn in rather than from a number of
+/// points written down, or a window that sets its body text at 20 points gets
+/// 14 point lines in rows sized for the 14 point scale.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context, for its style and its fonts.
+///
+/// # Returns
+///
+/// The scale factor, never less than half: text squeezed below that would not
+/// be text.
+pub(crate) fn type_scale(ctx: &egui::Context) -> f32 {
+    let body = egui::TextStyle::Body.resolve(&ctx.global_style());
+    let row = |font: &egui::FontId| ctx.fonts_mut(|fonts| fonts.row_height(font));
+    let nominal = row(&egui::FontId::proportional(crate::metrics::text_size::BODY));
+    if nominal <= 0.0 {
+        return 1.0;
+    }
+    (row(&body) / nominal).max(0.5)
+}
+
 /// The Material "standard" motion duration, in seconds.
 pub const MOTION_DURATION: f32 = 0.2;
 

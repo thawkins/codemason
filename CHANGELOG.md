@@ -203,6 +203,25 @@
 
 ### Changed
 
+- Changed: the Tasks and Memory panes list their rows as Material cards instead
+  of padded monospace lines. Each task is one outlined card whose first line
+  carries its state as a badge (`To do`, `Active`, `Done`, `Blocked`) and its
+  owner at the right edge, with the title under it as the window's bold
+  proportional body type and the task in progress's active form and a
+  `Blocked by #id` line under that; each memory is a card with its category as a
+  badge, `#id - confidence - size` at the right edge of that line, the memory's
+  content as proportional body text, and its tags and source as supporting
+  lines. The memory pane's header names how many of the project's memories it
+  lists (the pane lists at most 100) and their total size, its category headings
+  survive as section headings, and the card under the cursor fills with
+  `secondary_container` and takes `on_secondary_container` ink as a selected
+  list item does, scrolling itself into view when Up/Down move the cursor. A
+  line too wide for the pane is cut with an ellipsis and gives its whole text
+  back on hover, a card's accessible name is its badge and its name, and
+  Ctrl+PageUp/PageDown still scroll the panes. `material::card` gains
+  `paint_card_filled` for a card whose state changes its fill, and
+  `material::type_scale` moves there from the Auto-fix panel so both panes
+  measure their text from the window's fonts.
 - Changed: Auto-fix's definition of done for a review comment is no longer the
   pushed commit. `autofix::prompt`'s review ask said "Address each comment with
   a code change where one is needed, then commit and push. Reply to a comment
