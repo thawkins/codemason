@@ -4,6 +4,28 @@
 
 ### Added
 
+- Added: a right-click on a memory card in the Memory pane (`Alt+M`) opens that
+  card's own context menu, whose `Delete` item asks before it acts and then
+  removes the memory the card draws. It is the same confirmation `Delete` on the
+  cursor row opens (`App::pending_memory_delete`, drawn by
+  `codemason_gui::dialogs::confirm`) and the same store call, reached through
+  the new `App::prompt_memory_delete_row` - which moves the cursor to the
+  right-clicked row first, so the question, the preview it shows and the memory
+  it deletes all belong to the card the pointer was on rather than to whichever
+  row the cursor happened to hold, and nothing leaves the store until the
+  question is answered. Drawn from the Material menu surface
+  (`codemason_gui::material::menu`) with one `MenuItem` role, so assistive
+  technology reads it as a menu, and keyed by the memory's own id rather than by
+  the card's place in the list, so a memory forgotten elsewhere while the menu is
+  open leaves the menu with its memory instead of handing it to the card that
+  inherited the vacated place - and its `Delete` can therefore never ask about a
+  memory the pointer was not on. Tests in
+  `crates/codemason-gui/tests/test_panel_cards.rs` (the menu holds one `Delete`
+  item, opens nothing else, and choosing it arms the confirmation for the
+  right-clicked memory while both memories remain; and the menu still deletes its
+  own memory after a refresh that moves its card) and
+  `crates/codemason-gui/tests/test_memory_panel_gui.rs` (confirming deletes that
+  row and leaves the other one).
 - Added: the ribbon's **Agent > Run** group has a **Wrap it** entry, after
   **Resume**, drawn with the clapperboard icon (Material Symbols `movie`,
   added to the bundled icon subset and its recorded rebuild command). It asks

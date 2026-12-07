@@ -355,3 +355,62 @@ async fn test_memory_delete_confirmation_deletes_memory() {
 
     crate::frame::publish(&mut app);
 }
+
+#[tokio::test]
+async fn test_memory_card_menu_delete_asks_about_and_deletes_its_row() {
+    // The Memory pane's card menu asks through `App::prompt_memory_delete_row`,
+    // which arms the confirmation for the row whose card asked rather than for
+    // the cursor's row. Confirming then deletes that memory and leaves the other.
+    // System temp dir on purpose: this test needs a directory outside any git
+    // repository or project, and target/temp is inside the workspace.
+    let dir = TempDir::new().expect("tempdir");
+    let _guard = with_cwd(dir.path());
+
+    let mut app = make_app();
+    seed_project_memory(&app.storage, dir.path(), "First: alpha");
+    seed_project_memory(&app.storage, dir.path(), "Second: beta");
+    app.show_memory = true;
+    app.show_log = false;
+    app.show_profile = false;
+    app.show_tasks_panel = false;
+
+    crate::frame::publish(&mut app);
+    assert_eq!(app.memory_row_count, 2);
+
+    // The cursor stays on the first row: the card menu is a pointer on a card,
+    // not the cursor, so the question has to name the second memory.
+    app.select_memory_row(0);
+    app.prompt_memory_delete_row(1);
+    {
+        let pending = app
+            .pending_memory_delete
+            .as_ref()
+            .expect("the card menu's Delete asks before it deletes");
+        assert_eq!(pending.id, 2, "the question names the row that asked");
+        assert!(
+            pending.preview.contains("Second"),
+            "the question does not show the memory's content: {}",
+            pending.preview
+        );
+    }
+
+    // Asking deletes nothing.
+    app.memory_cache_dirty = true;
+    crate::frame::publish(&mut app);
+    assert_eq!(app.memory_row_count, 2, "asking deletes nothing");
+
+    app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        .await;
+    assert!(
+        app.pending_memory_delete.is_none(),
+        "confirming delete must clear the dialog"
+    );
+
+    app.refresh_memory_cache();
+    assert_eq!(app.memory_row_count, 1, "the confirmed memory is deleted");
+    assert!(
+        app.memory_cache_entries[0].content.contains("First"),
+        "the wrong memory was deleted: {:?}",
+        app.memory_cache_entries[0].content
+    );
+}
