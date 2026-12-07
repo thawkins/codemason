@@ -344,6 +344,7 @@ fn decay_confidence_leaves_fresh_memories_untouched() {
             "test",
             0.9,
             "",
+            "",
             "s1",
             &[],
         )
@@ -377,6 +378,7 @@ fn word_overlap_dedup_detects_near_identical_content() {
             "pattern",
             "test",
             0.5,
+            "",
             "",
             "s0",
             &[],
@@ -450,6 +452,11 @@ fn duplicate_detection_is_scoped_to_each_project() {
     let beta = root.path().join("beta");
     for dir in [&alpha, &beta] {
         std::fs::create_dir_all(dir.join("tests")).expect("mkdir");
+        // Each of the two checkouts is its own project. Without the `.git` mark
+        // `project_root` walks up to the repository that holds `target/temp`, so
+        // both directories would be one project - and identical content in one
+        // project *is* a duplicate.
+        std::fs::write(dir.join(".git"), "gitdir: /nonexistent\n").expect("git mark");
     }
 
     // Same file name and same content in two checkouts: the extracted candidate

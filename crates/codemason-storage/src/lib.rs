@@ -23,10 +23,11 @@ pub use snapshot::{IncrementalSnapshot, Snapshot};
 pub use storage::{
     AutofixBinding, AutofixClaim, AutofixState, AutofixWakeup, BackgroundTaskRow,
     ConversationStats, CronEventRow, CycleError, DedupScope, DiffStats, InitiativeMilestone,
-    InitiativeRow, KgEntityRow, KgRelationshipRow, MemoryRow, MessageSearchResult, NOTICE_KIND,
-    ProjectSessions, RequestKey, RequestProblem, RunCostSummaryRow, SCHEMA_VERSION, SessionKind,
-    SessionRequest, SessionRow, SessionSearchParams, SidebarSection, Storage, TaskDerived, TaskRow,
-    TaskUpdateParams, TaskView, compute_task_dag, decrypt_key, detect_cycle, encrypt_key,
+    InitiativeRow, KgEntityRow, KgRelationshipRow, MemoryRow, MemoryScope, MessageSearchResult,
+    NOTICE_KIND, ProjectSessions, RequestKey, RequestProblem, RunCostSummaryRow, SCHEMA_VERSION,
+    SessionKind, SessionRequest, SessionRow, SessionSearchParams, SidebarSection, Storage,
+    TaskDerived, TaskRow, TaskUpdateParams, TaskView, compute_task_dag, decrypt_key, detect_cycle,
+    encrypt_key,
 };
 
 // Automation run-history types (spec `openhands` T-016; FR-018). Re-exported

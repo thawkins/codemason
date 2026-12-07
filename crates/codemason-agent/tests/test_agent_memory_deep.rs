@@ -447,12 +447,16 @@ fn extract_dedup_against_stored_memory_suppresses_candidate() {
     // Seed a memory whose content is exactly the candidate an edit would
     // produce -> the FTS/word-overlap dedup path returns true.
     let rel = "settings.toml";
+    // Keyed by the directory, as a row an earlier release wrote is: that is the
+    // legacy key the session's scope matches on.
+    let legacy_key = dir.path().to_string_lossy().to_string();
     storage
         .create_memory(
             &format!("Configuration file: {rel}"),
             "pattern",
             "seed",
             0.5,
+            &legacy_key,
             "",
             "s0",
             &[],
@@ -571,7 +575,7 @@ fn extract_session_summary_with_legacy_path_key() {
 fn extract_decay_applies_to_aged_memory() {
     let storage = Storage::open_in_memory().expect("storage");
     storage
-        .create_memory("aged fact", "fact", "test", 0.9, "", "s1", &[])
+        .create_memory("aged fact", "fact", "test", 0.9, "", "", "s1", &[])
         .expect("create");
 
     // Age the memory by rewinding its timestamps via the raw connection.

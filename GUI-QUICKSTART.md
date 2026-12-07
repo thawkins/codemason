@@ -1098,7 +1098,9 @@ and can update them with `memory_write` / `memory_replace` during a session.
 
 In addition, the `memory_store` tool writes **structured memories** to the
 SQLite store with a category, tags, and confidence score. Successful writes now
-report `stored: true`, and the Memory pane reflects the update.
+report `stored: true`, and the Memory pane reflects the update. Rows are keyed
+to the project they belong to, so every session in the same checkout - in its
+own worktree or not, and after a restart - reads the same memories.
 
 ### Typical uses
 

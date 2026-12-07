@@ -69,6 +69,7 @@ async fn test_memory_store_and_search() {
             0.8,
             "",
             "",
+            "",
             &[],
         )
         .unwrap();

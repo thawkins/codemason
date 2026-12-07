@@ -123,13 +123,15 @@ fn shown(rig: &Rig, role: Role, label: &str) -> bool {
 
 /// Store a memory of `category` for the App's project.
 fn remember(app: &App, content: &str, category: &str) -> i64 {
+    let dir = app.cwd_path.display().to_string();
     app.storage
         .create_memory(
             content,
             category,
             "test",
             0.9,
-            &app.cwd_path.display().to_string(),
+            &dir,
+            &app.storage.memory_scope(&app.cwd_path).project_id,
             "",
             &["gui".to_string()],
         )
@@ -140,7 +142,7 @@ fn remember(app: &App, content: &str, category: &str) -> i64 {
 fn memory_count(rig: &Rig) -> u64 {
     let app = rig.harness.state().app();
     app.storage
-        .count_memories_for_project(&app.cwd_path)
+        .count_memories_in_scope(&app.storage.memory_scope(&app.cwd_path))
         .expect("count memories")
 }
 

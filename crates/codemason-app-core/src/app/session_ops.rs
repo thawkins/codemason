@@ -4315,17 +4315,18 @@ impl App {
         }
     }
 
-    /// Clear every structured memory scoped to the current project directory.
+    /// Clear every structured memory in the current project's scope.
     ///
     /// Only the project's own memories are removed - other projects' entries are
     /// left untouched. The outcome is reported in the chat transcript and the
     /// memory panel is refreshed.
     pub fn clear_project_memory(&mut self) {
-        // Use the real, non-collapsed working directory so this clears the same
-        // project key the Memory panel lists (`cwd_path`), not whatever the
+        // The real, non-collapsed working directory, scoped to the project it
+        // belongs to: that is the same scope the Memory panel lists
+        // (`cwd_path`) and the one `memory_store` writes under, not whatever the
         // process cwd happens to be.
-        let project_dir = self.cwd_path.clone();
-        let output = match self.storage.clear_memories_for_project(&project_dir) {
+        let scope = self.storage.memory_scope(&self.cwd_path);
+        let output = match self.storage.clear_memories_in_scope(&scope) {
             Ok(n) => {
                 self.memory_cache_dirty = true;
                 format!(

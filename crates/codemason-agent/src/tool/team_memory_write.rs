@@ -158,6 +158,12 @@ impl Tool for TeamMemoryWriteTool {
         }
 
         // Append (or overwrite with no existing bucket): create a new memory.
+        //
+        // A team's memory is a bucket keyed by the team name, not by a project,
+        // so it carries a key in its own namespace: a project-scoped recall must
+        // never pick up a team note (and a project's `memory_forget` must never
+        // delete one) merely because the team name matches a directory name.
+        // Reads use `list_memories(team_name, ..)`, which does not look at it.
         StructuredMemory::validate_category(category).map_err(|e| anyhow::anyhow!("{e}"))?;
         let id = storage.create_memory(
             trimmed,
@@ -165,6 +171,7 @@ impl Tool for TeamMemoryWriteTool {
             "team_memory_write",
             confidence,
             team_name,
+            &format!("team:{team_name}"),
             &ctx.session_id,
             &tags,
         )?;

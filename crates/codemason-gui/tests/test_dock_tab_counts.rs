@@ -208,7 +208,7 @@ fn test_memory_tab_title_counts_the_memories() {
     let project = app.cwd_path.display().to_string();
     for (content, category) in [("prefers tabs", "preference"), ("uses nextest", "fact")] {
         app.storage
-            .create_memory(content, category, "test", 0.9, &project, "", &[])
+            .create_memory(content, category, "test", 0.9, &project, "", "", &[])
             .expect("store memory");
     }
     app.memory_cache_dirty = true;
@@ -228,7 +228,16 @@ fn test_memory_tab_title_counts_past_the_panel_cap() {
     let project = app.cwd_path.display().to_string();
     for n in 0..105 {
         app.storage
-            .create_memory(&format!("fact {n}"), "fact", "test", 0.9, &project, "", &[])
+            .create_memory(
+                &format!("fact {n}"),
+                "fact",
+                "test",
+                0.9,
+                &project,
+                "",
+                "",
+                &[],
+            )
             .expect("store memory");
     }
     app.memory_cache_dirty = true;
@@ -266,6 +275,7 @@ fn test_dock_draws_the_counted_tab_titles() {
                 "test",
                 0.9,
                 &app.cwd_path.display().to_string(),
+                "",
                 "",
                 &[],
             )

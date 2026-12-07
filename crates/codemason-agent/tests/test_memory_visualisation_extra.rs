@@ -18,6 +18,7 @@ fn row(id: i64, content: &str, category: &str, confidence: f64, access: i64) -> 
         source: "test".to_string(),
         confidence,
         project: String::new(),
+        project_id: String::new(),
         session_id: "s1".to_string(),
         created_at: "2026-01-01T00:00:00Z".to_string(),
         updated_at: "2026-01-01T00:00:00Z".to_string(),
@@ -127,6 +128,7 @@ fn generate_visualisation_wires_all_three_views_from_storage() {
             "test",
             0.8,
             "",
+            "",
             "s1",
             &["rust".to_string()],
         )
@@ -137,6 +139,7 @@ fn generate_visualisation_wires_all_three_views_from_storage() {
             "pattern",
             "test",
             0.7,
+            "",
             "",
             "s1",
             &["rust".to_string()],

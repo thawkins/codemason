@@ -670,8 +670,11 @@ impl ExtractionEngine {
         let query = search_terms.join(" ");
         // Scoped to this project (`cross_project: false`): an unscoped search
         // saw every checkout's rows, so beta's identical note was dropped as a
-        // duplicate of alpha's even though beta could never recall alpha's.
-        match storage.search_memories_for_project(working_dir, &query, None, None, 3, 0.0, false) {
+        // duplicate of alpha's even though beta could never recall alpha's. The
+        // scope is the project, not the session's own directory, so a note
+        // stored by an earlier session in another worktree is still a duplicate.
+        let scope = storage.memory_scope(working_dir);
+        match storage.search_memories_in_scope(&scope, &query, None, None, 3, 0.0, false) {
             Ok(results) => {
                 // Simple heuristic: if any existing memory has >70% word overlap, it's a dup.
                 for existing in &results {
@@ -787,10 +790,11 @@ impl ExtractionEngine {
                 reason: candidate.reason.clone(),
             });
         } else {
-            // Auto-store the candidate under this run's project key. The key
-            // matches what `memory_store` and `list_memories_for_project` use,
-            // so the row is visible to the project that produced it.
+            // Auto-store the candidate under this run's project key. The key is
+            // the one `memory_store` and `list_memories_in_scope` use, so the
+            // row is visible to the project that produced it.
             let project = working_dir.to_string_lossy().to_string();
+            let scope = storage.memory_scope(working_dir);
 
             match storage.create_memory(
                 &candidate.content,
@@ -798,6 +802,7 @@ impl ExtractionEngine {
                 &candidate.source,
                 candidate.confidence,
                 &project,
+                &scope.project_id,
                 session_id,
                 &candidate.tags,
             ) {

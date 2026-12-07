@@ -24,6 +24,7 @@ fn create_memory_commits_memory_tags_and_fts() {
             "test",
             0.9,
             "/proj",
+            "",
             "sess-1",
             &tags,
         )
@@ -49,7 +50,16 @@ fn create_memory_commits_memory_tags_and_fts() {
 fn delete_memory_removes_base_and_fts_rows() {
     let storage = Storage::open_in_memory().expect("storage");
     let id = storage
-        .create_memory("deletable memory", "fact", "test", 0.8, "/proj", "s1", &[])
+        .create_memory(
+            "deletable memory",
+            "fact",
+            "test",
+            0.8,
+            "/proj",
+            "",
+            "s1",
+            &[],
+        )
         .expect("create");
 
     // The FTS row is present before the delete.
@@ -80,7 +90,7 @@ fn delete_memories_by_filter_removes_all_matching() {
     let storage = Storage::open_in_memory().expect("storage");
     for (content, conf) in [("keep alpha", 0.9), ("drop beta", 0.1), ("drop gamma", 0.2)] {
         storage
-            .create_memory(content, "fact", "test", conf, "/proj", "s1", &[])
+            .create_memory(content, "fact", "test", conf, "/proj", "", "s1", &[])
             .expect("create");
     }
 
@@ -140,7 +150,16 @@ fn delete_messages_removes_base_and_fts_rows() {
 fn search_memories_still_bumps_access_count() {
     let storage = Storage::open_in_memory().expect("storage");
     let id = storage
-        .create_memory("access counter probe", "fact", "test", 0.7, "/p", "s", &[])
+        .create_memory(
+            "access counter probe",
+            "fact",
+            "test",
+            0.7,
+            "/p",
+            "",
+            "s",
+            &[],
+        )
         .expect("create");
 
     let hits = storage

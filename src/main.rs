@@ -2786,8 +2786,11 @@ fn run_memory_command(command: MemoryCommands, storage: &Arc<Storage>) -> Result
         MemoryCommands::List => {
             let mut stdout = std::io::stdout().lock();
 
-            // List structured memory stats scoped to the current directory.
-            let memory_count = storage.count_memories_for_project(&project_dir)?;
+            // List structured memory stats for the project the working
+            // directory belongs to: the same scope `memory_store` writes under,
+            // so a run from a worktree sees the checkout's memories.
+            let scope = storage.memory_scope(&project_dir);
+            let memory_count = storage.count_memories_in_scope(&scope)?;
             writeln!(stdout, "Structured memories: {memory_count}")?;
 
             if memory_count == 0 {

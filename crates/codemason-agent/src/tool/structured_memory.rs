@@ -98,15 +98,18 @@ impl Tool for MemoryStoreTool {
 
         StructuredMemory::validate_tags(&tags).map_err(|e| anyhow::anyhow!("Invalid tags: {e}"))?;
 
-        // Use the full canonical working directory path as the project key so
-        // that stored memories are discoverable by UI panels and slash commands
-        // that query by `std::env::current_dir()` (e.g. the TUI memory panel).
-        let project = ctx.working_dir.to_string_lossy().to_string();
-
+        // The row is keyed by the project the session belongs to, not by the
+        // session's own directory: a session in its own git worktree runs in a
+        // directory of its own, so a directory key made the store look empty to
+        // the next session and after every restart. `project` is still recorded
+        // - it is what a row written before the key existed is matched on, and
+        // it says where the memory came from.
         let storage = ctx
             .storage
             .as_ref()
             .context("Structured memory requires storage (SQLite) but none is available")?;
+        let scope = storage.memory_scope_for_session(&ctx.session_id, &ctx.working_dir);
+        let project = scope.directory.to_string_lossy().to_string();
 
         let id = storage.create_memory(
             content,
@@ -114,6 +117,7 @@ impl Tool for MemoryStoreTool {
             source,
             confidence,
             &project,
+            &scope.project_id,
             &ctx.session_id,
             &tags,
         )?;
@@ -236,7 +240,10 @@ impl Tool for MemoryRecallTool {
         // cross-project recall. `memory.cross_project.enabled` is documented as
         // defaulting to `false` and was read by nothing, so an unscoped search
         // was the effective behaviour - a session could read and quote memories
-        // recorded in an unrelated checkout.
+        // recorded in an unrelated checkout. The scope is the project the
+        // session belongs to, not its own directory, so a session in a fresh
+        // worktree (and after a restart) still recalls what the project's
+        // earlier sessions stored.
         let storage = ctx
             .storage
             .as_ref()
@@ -245,9 +252,10 @@ impl Tool for MemoryRecallTool {
             .config
             .as_deref()
             .is_some_and(|c| c.memory.cross_project.enabled);
+        let scope = storage.memory_scope_for_session(&ctx.session_id, &ctx.working_dir);
 
-        let entries = storage.search_memories_for_project(
-            &ctx.working_dir,
+        let entries = storage.search_memories_in_scope(
+            &scope,
             query,
             categories.as_deref(),
             tags.as_deref(),
@@ -413,11 +421,12 @@ impl Tool for MemoryForgetTool {
         let cross_project = requested_unscoped && sharing_enabled;
 
         // Delete by specific ID.
+        let scope = storage.memory_scope_for_session(&ctx.session_id, &ctx.working_dir);
         if let Some(id) = input["id"].as_i64() {
             let deleted = if cross_project {
                 storage.delete_memory(id)?
             } else {
-                storage.delete_memory_in_project(id, &ctx.working_dir)?
+                storage.delete_memory_in_scope(id, &scope)?
             };
             if deleted {
                 let _ = ctx.event_bus.publish(Event::MemoryForgotten {
@@ -484,8 +493,8 @@ impl Tool for MemoryForgetTool {
                     tags.as_deref(),
                 )?
             } else {
-                storage.delete_memories_by_filter_in_project(
-                    &ctx.working_dir,
+                storage.delete_memories_by_filter_in_scope(
+                    &scope,
                     older_than_days,
                     max_confidence,
                     category.as_deref(),

@@ -1069,7 +1069,7 @@ async fn memory_delete_confirmation_deletes_and_reports() {
     let mut app = support::make_app();
     let id = app
         .storage
-        .create_memory("a memory", "fact", "test", 0.8, "proj", "sess", &[])
+        .create_memory("a memory", "fact", "test", 0.8, "proj", "", "sess", &[])
         .expect("create memory");
     app.pending_memory_delete = Some(PendingMemoryDelete {
         id,

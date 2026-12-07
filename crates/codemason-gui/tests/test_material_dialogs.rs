@@ -665,6 +665,7 @@ fn open_memory_view(app: &mut App) -> String {
             source: "sweep".to_string(),
             confidence: 0.7,
             project: ".".to_string(),
+            project_id: String::new(),
             session_id: SESSION.to_string(),
             created_at: "2026-01-01T00:00:00Z".to_string(),
             updated_at: "2026-01-01T00:00:00Z".to_string(),

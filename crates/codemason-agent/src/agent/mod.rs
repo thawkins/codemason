@@ -2142,7 +2142,12 @@ pub fn build_memory_prompt_section(
             .and_then(|c| c.retrieval.max_memory_tokens)
             .filter(|&b| b > 0);
 
-        if let Ok(memories) = sqlite_storage.list_memories_for_project(working_dir, max_rows)
+        // The scope is the project the working directory belongs to, not the
+        // directory itself: a session in its own git worktree would otherwise
+        // load only the memories it wrote itself, and a new session after a
+        // restart would load none.
+        let memory_scope = sqlite_storage.memory_scope(working_dir);
+        if let Ok(memories) = sqlite_storage.list_memories_in_scope(&memory_scope, max_rows)
             && !memories.is_empty()
         {
             // PERF-039: the token cost of a rendered memory entry is stable for

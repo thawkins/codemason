@@ -8265,7 +8265,10 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
 
     /// Run the `/memory` slash command.
     fn slash_memory(&mut self, args: &str) {
-        let project_dir = self.cwd_path.clone();
+        // The project the launch directory belongs to: the scope the Memory
+        // panel lists and `memory_store` writes under, so a session in its own
+        // worktree still sees what the project's earlier sessions stored.
+        let scope = self.storage.memory_scope(&self.cwd_path);
 
         match args.trim() {
             "show" | "" => {
@@ -8287,7 +8290,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
 
                 let mut output = String::from("From: /memory show\n\n");
 
-                match self.storage.count_memories_for_project(&project_dir) {
+                match self.storage.count_memories_in_scope(&scope) {
                     Ok(count) => {
                         output.push_str(&format!("**Structured memories:** {count}\n\n"));
                     }
@@ -8298,7 +8301,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     }
                 }
 
-                match self.storage.list_memories_for_project(&project_dir, 50) {
+                match self.storage.list_memories_in_scope(&scope, 50) {
                     Ok(rows) => {
                         if rows.is_empty() {
                             output.push_str("(no memories for this project)\n");

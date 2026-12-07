@@ -79,9 +79,13 @@ pub(super) fn ensure_project_on(conn: &Connection, worktree: &str) -> Result<Pro
 /// Resolves the project id for a new session in `directory`.
 ///
 /// A directory that is some session's own worktree belongs to that session's
-/// project; otherwise the project is the one rooted at the directory's work
-/// tree root.
-pub(super) fn project_id_for_directory(conn: &Connection, directory: &str) -> Result<String> {
+/// project. A worktree whose session has been deleted still belongs to the
+/// project that created it - the `<name>-<first 8 of the project id>` layout
+/// says which, and the migration that re-keys memories reads it too - so
+/// resolving it must not mint a second project for the same checkout. Anything
+/// else is the project rooted at the directory's work tree root, created when
+/// it is not on record.
+pub(super) fn project_id_for_directory_on(conn: &Connection, directory: &str) -> Result<String> {
     let root = crate::project::project_root(directory);
     let owner: Option<String> = conn
         .query_row(
@@ -92,7 +96,10 @@ pub(super) fn project_id_for_directory(conn: &Connection, directory: &str) -> Re
         .optional()?;
     match owner {
         Some(id) => Ok(id),
-        None => Ok(ensure_project_on(conn, &root)?.id),
+        None => match super::worktree_owner_project_id(conn, &root)? {
+            Some(id) => Ok(id),
+            None => Ok(ensure_project_on(conn, &root)?.id),
+        },
     }
 }
 
@@ -132,13 +139,30 @@ impl Storage {
     /// Returns an error if the database write or read fails.
     pub fn project_for_directory(&self, directory: &str) -> Result<ProjectRow> {
         let conn = lock_conn!(self)?;
-        let id = project_id_for_directory(&conn, directory)?;
+        let id = project_id_for_directory_on(&conn, directory)?;
         let row = conn.query_row(
             &format!("SELECT {PROJECT_COLUMNS} FROM projects WHERE id = ?1"),
             params![id],
             project_row,
         )?;
         Ok(row)
+    }
+
+    /// The id of the project a session working in `directory` belongs to,
+    /// creating that project if it is not on record yet.
+    ///
+    /// A session worktree resolves to the project that owns it; a directory
+    /// that is no session's worktree resolves to the project rooted at its git
+    /// work tree (see [`crate::project::project_root`]). This is the key
+    /// structured memories are scoped by (see
+    /// [`Storage::memory_scope`](crate::storage::Storage::memory_scope)).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database read or write fails.
+    pub fn project_id_for_directory(&self, directory: &str) -> Result<String> {
+        let conn = lock_conn!(self)?;
+        project_id_for_directory_on(&conn, directory)
     }
 
     /// Fetches a project by id, archived ones included.
