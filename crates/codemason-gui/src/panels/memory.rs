@@ -30,6 +30,11 @@
 //! `/memory clear` asks before clearing every memory. A click on a memory's
 //! card moves the cursor there (`App::select_memory_row`).
 //!
+//! A right-click on a card opens that card's own menu, whose `Delete` asks the
+//! same confirmation before it deletes the memory the card draws
+//! (`App::prompt_memory_delete_row`), so the pointer deletes a memory it can see
+//! rather than whichever one the cursor happens to be on.
+//!
 //! The list follows app-core's `memory_scroll_offset` (Ctrl+PageUp/PageDown,
 //! lines from the top) and keeps the cursor's card in view when the keys move
 //! it. It is drawn in the Material side-sheet frame ([`sheet_frame`]), so it is
@@ -40,11 +45,12 @@
 //! `egui`.
 
 use codemason_app_core::app::App;
-use egui::Role;
+use egui::{Response, Role};
 
 use super::item_card::{self, Card, CardLine, LineTone, Metrics};
 use super::rows::{Follow, label_panel};
 use crate::material::badge::BadgeTone;
+use crate::material::menu::{menu_frame, menu_item};
 use crate::material::sheet::sheet_frame;
 use crate::material::strip::{self, Weight};
 use crate::metrics::text_size;
@@ -61,6 +67,9 @@ pub const EMPTY_HINT: &str = "The agent saves what it learns here.";
 
 /// The key hint under the list, worded as the Agents window's legend.
 pub const KEY_HINT: &str = "Up/Down select  Enter open  Del delete";
+
+/// The card menu's one item: delete the memory the card draws, after asking.
+pub const DELETE: &str = "Delete";
 
 /// The scroll area's id salt.
 const SCROLL_ID: &str = "memory_rows";
@@ -145,6 +154,46 @@ fn listed(listed: usize, total: u64, bytes: usize) -> String {
     }
 }
 
+/// The card's one-entry menu, opened by a right-click on the card.
+///
+/// Its item is [`DELETE`], and choosing it asks before it acts: app-core arms
+/// the same confirmation `Delete` on the cursor row arms
+/// (`App::pending_memory_delete`, drawn by `crate::dialogs::confirm`), so
+/// nothing leaves the store until the reader confirms.
+///
+/// # Arguments
+///
+/// * `response` - the card's response, which is what the menu belongs to.
+/// * `palette` - the colours.
+///
+/// # Returns
+///
+/// `true` when the menu's item was chosen this frame.
+fn card_menu(response: &Response, palette: &Palette) -> bool {
+    // A right-click opens the menu and a primary click closes it, as the
+    // Auto-fix pane's cards do. The contents are drawn only while the menu is
+    // open, so a closed menu costs one secondary-click check per card.
+    let open = if response.container_secondary_clicked() {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if response.clicked() {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    egui::Popup::menu(response)
+        .at_pointer_fixed()
+        .open_memory(open)
+        .frame(menu_frame(palette))
+        .show(|ui| {
+            let item = menu_item(ui, palette, None, DELETE, None);
+            // While the item holds the keyboard, `Enter` presses it rather than
+            // opening the memory the cursor is on.
+            super::keyboard_owner::register(ui.ctx(), item.id);
+            item.clicked()
+        })
+        .is_some_and(|done| done.inner)
+}
+
 /// Draw the Memory panel into `ui`, refreshing app-core's memory cache first
 /// when it is dirty, and move the cursor to a clicked card.
 ///
@@ -152,7 +201,8 @@ fn listed(listed: usize, total: u64, bytes: usize) -> String {
 ///
 /// * `ui` - the Memory pane's body.
 /// * `app` - the App whose memories are drawn; a click selects through
-///   `App::select_memory_row`.
+///   `App::select_memory_row`, and the card menu's `Delete` asks through
+///   `App::prompt_memory_delete_row`.
 /// * `palette` - the colours to draw with.
 pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     app.refresh_memory_cache();
@@ -176,6 +226,7 @@ pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     }
     let follow = Follow::FromTop(app.memory_scroll_offset);
     let mut clicked = None;
+    let mut deleted = None;
     let rect = sheet_frame(palette)
         .show(ui, |ui| {
             let mut scroll = item_card::scroll_area(SCROLL_ID);
@@ -253,6 +304,9 @@ pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                             if response.clicked() {
                                 clicked = Some(*index);
                             }
+                            if card_menu(&response, palette) {
+                                deleted = Some(*index);
+                            }
                         }
                     }
                     strip::line(
@@ -270,6 +324,10 @@ pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     label_panel(ui, rect, "memory_list", Role::List, MEMORY_LABEL);
     if let Some(index) = clicked {
         app.select_memory_row(index);
+        ui.ctx().request_repaint();
+    }
+    if let Some(index) = deleted {
+        app.prompt_memory_delete_row(index);
         ui.ctx().request_repaint();
     }
 }

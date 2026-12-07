@@ -98,4 +98,20 @@ impl App {
     pub fn select_memory_row(&mut self, index: usize) {
         self.memory_cursor = index.min(self.memory_row_count.saturating_sub(1));
     }
+
+    /// Ask to delete the memory on row `index` - the Memory pane's card menu.
+    ///
+    /// The cursor moves to that row and `pending_memory_delete` carries the
+    /// confirmation (the window's memory-delete dialog draws it), so the card
+    /// menu asks before it acts and its answer is the same dialog `Delete` on
+    /// the cursor row asks. Nothing is deleted until it is confirmed.
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - the row whose card asked, in the panel's category-then-id
+    ///   order; an index past the last row asks about the last one.
+    pub fn prompt_memory_delete_row(&mut self, index: usize) {
+        self.select_memory_row(index);
+        self.prompt_memory_delete_from_cursor();
+    }
 }

@@ -16,7 +16,7 @@ mod support_material;
 use codemason_app_core::app::App;
 use codemason_gui::fonts::BOLD_FAMILY;
 use codemason_gui::palette::{Palette, rgb};
-use codemason_gui::panels::memory::memory_ui;
+use codemason_gui::panels::memory::{DELETE, memory_ui};
 use codemason_gui::panels::tasks::tasks_ui;
 use egui::FontFamily;
 use egui::accesskit::Role;
@@ -186,6 +186,27 @@ fn draw_stateful(app: App, check: impl FnOnce(&mut Harness<'static, App>)) {
         .build_ui_state(move |ui, app: &mut App| memory_ui(ui, app, &palette), app);
     harness.run();
     check(&mut harness);
+}
+
+/// Right-click on `pos`: press the secondary button, then release it a frame
+/// later. egui only registers a click when the release lands within its click
+/// window of the press, so the gap between the two is one step, not several.
+fn right_click(harness: &mut Harness<'static, App>, pos: egui::Pos2) {
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(pos));
+    harness.run();
+    harness.input_mut().events.push(button(true));
+    harness.step();
+    harness.input_mut().events.push(button(false));
+    harness.run();
 }
 
 #[test]
@@ -444,6 +465,73 @@ fn test_memory_card_gives_back_a_cut_supporting_line_on_hover() {
         assert!(
             was_whole(harness.output(), &whole),
             "hovering the card did not give the cut tags line back"
+        );
+    });
+}
+
+#[test]
+fn test_memory_card_menu_asks_to_delete_that_card() {
+    // A right-click on a card offers one item, `Delete`, and the menu belongs to
+    // the card it was opened on: choosing it asks about that memory, not about
+    // the one the cursor happens to be on, and nothing leaves the store until
+    // the question is answered.
+    let app = app_with_tasks(&[]);
+    let fact = remember(&app, "uses nextest for tests", "fact", &["testing"]);
+    let preference = remember(&app, "prefers tabs", "preference", &["style"]);
+    draw_stateful(app, |harness| {
+        // The cache is ordered by category then id, so the `fact` memory is the
+        // first card and the cursor starts on it; the menu is opened on the
+        // `preference` card below it.
+        let card = harness.get_by_label_contains("prefers tabs").rect();
+        right_click(harness, card.center());
+
+        let item = harness.get_by_role_and_label(Role::MenuItem, DELETE);
+        assert_eq!(
+            harness.query_all_by_role(Role::MenuItem).count(),
+            1,
+            "the card's menu holds one item"
+        );
+        // The menu is a context menu: it opens at the pointer it was asked
+        // from, so it belongs to the card under that pointer.
+        assert!(
+            item.rect().expand(12.0).contains(card.center()),
+            "the menu did not open at the pointer it was asked from: item {:?} at {:?}",
+            item.rect(),
+            card.center()
+        );
+        assert!(
+            harness.state().pending_memory_delete.is_none(),
+            "opening the menu arms nothing"
+        );
+
+        harness
+            .get_by_role_and_label(Role::MenuItem, DELETE)
+            .click();
+        harness.run();
+
+        let pending = harness
+            .state()
+            .pending_memory_delete
+            .as_ref()
+            .expect("choosing Delete asks before it deletes");
+        assert_eq!(
+            pending.id, preference,
+            "the question names the card the menu was opened on"
+        );
+        assert_ne!(pending.id, fact, "the question names the cursor's memory");
+        assert!(
+            pending.preview.contains("prefers tabs"),
+            "the question does not show the memory's content: {}",
+            pending.preview
+        );
+        assert!(
+            harness
+                .state()
+                .storage
+                .get_memory(preference)
+                .expect("read")
+                .is_some(),
+            "asking deletes nothing"
         );
     });
 }
