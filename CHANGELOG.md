@@ -405,8 +405,10 @@
   `surface_container_low`, so the only visible change is the inset.
   `tests/test_side_panel_padding.rs` draws each panel into a pane of a known
   rectangle offset from the window origin and asserts the list's rectangle
-  begins exactly one `PADDING` inside the pane's top-left corner and never
-  overruns it.
+  begins exactly one `PADDING` inside the pane's top-left corner and ends
+  inside the pane inset by the same on its right and bottom - both trailing
+  edges are measured against the padded bounds, so a margin that collapses to
+  zero fails rather than merely leaving the list inside the pane.
 - Fixed: the project-key migration and scope predicate left three ways for one
   checkout to reach another's memories. A team's bucket written before the
   `team:<name>` namespace existed kept `project_id = ''`, so a project called

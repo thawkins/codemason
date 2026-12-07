@@ -53,21 +53,28 @@ fn list_rect(
     harness.get_by_role_and_label(Role::List, label).rect()
 }
 
-/// Assert `rect` is `label`'s list, inset by [`PADDING`] from the pane's top
-/// left corner and inside the pane on its other two sides.
+/// Assert `rect` is `label`'s list, starting at the pane's top left corner
+/// inset by [`PADDING`] and ending inside the pane inset by the same on its
+/// trailing sides.
+///
+/// Both trailing edges are compared with the *padded* bounds rather than the
+/// pane's, so a right or bottom margin that collapses to zero - the list
+/// running flush against the border again - fails here instead of leaving the
+/// list merely inside the pane.
 fn assert_inset(rect: egui::Rect, label: &str) {
     let pane = pane();
+    let padded = pane.shrink(PADDING);
     assert!(
-        (rect.left() - (pane.left() + PADDING)).abs() < 0.5,
-        "{label} list not inset at the left: {rect:?} in {pane:?}"
+        (rect.left() - padded.left()).abs() < 0.5,
+        "{label} list not inset at the left: {rect:?} in {padded:?}"
     );
     assert!(
-        (rect.top() - (pane.top() + PADDING)).abs() < 0.5,
-        "{label} list not inset at the top: {rect:?} in {pane:?}"
+        (rect.top() - padded.top()).abs() < 0.5,
+        "{label} list not inset at the top: {rect:?} in {padded:?}"
     );
     assert!(
-        rect.right() <= pane.right() && rect.bottom() <= pane.bottom(),
-        "{label} list overruns the pane: {rect:?} in {pane:?}"
+        rect.right() <= padded.right() + 0.5 && rect.bottom() <= padded.bottom() + 0.5,
+        "{label} list overruns the padded pane on the right or bottom: {rect:?} in {padded:?}"
     );
 }
 
