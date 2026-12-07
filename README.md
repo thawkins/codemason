@@ -284,7 +284,9 @@ per-project state lives in `.codemason/`. Start with
   rather than pushing the transcript down, and a click places the caret where it
   landed instead of at the end it started from; at its left end, beside the button
   that collapses every expanded block, a down-arrow **Scroll to the bottom of
-  the transcript** button brings the transcript back to its newest line.
+  the transcript** button brings the transcript back to its newest line, and
+  at its right end a **Clear** button empties the draft (closing any `/` or `@`
+  completion opened for it) and puts the caret back at its start.
   `Ctrl+P` opens a command palette over
   actions, slash commands, themes, agents and sessions; every shortcut can be
   rebound in

@@ -1873,3 +1873,173 @@ fn test_escape_without_the_attach_menu_still_stops_the_turn() {
         "a plain Esc still halts the agent"
     );
 }
+
+// ===========================================================================
+// The Clear button at the right end of the field
+// ===========================================================================
+
+#[test]
+fn test_clear_button_sits_right_of_the_prompt_field() {
+    use codemason_gui::panels::prompt::CLEAR_LABEL;
+
+    let (_rt, mut harness) = rig(|_| {});
+    harness.run();
+
+    let button = harness
+        .get_by_role_and_label(Role::Button, CLEAR_LABEL)
+        .rect();
+    let field = prompt(&harness).rect();
+    assert!(
+        button.left() >= field.right() - 0.5,
+        "the Clear button is right of the field: {button:?} vs {field:?}"
+    );
+    assert!(
+        (button.center().y - field.center().y).abs() <= field.height() / 2.0,
+        "the Clear button is on the field's row: {button:?} vs {field:?}"
+    );
+    // Adjacent: the row reserves the button's own width plus its spacing, so a
+    // wider gap would mean the field was not given that room back.
+    let gap = button.left() - field.right();
+    assert!(
+        gap < 24.0,
+        "the Clear button is adjacent to the field, not merely somewhere right: gap {gap}"
+    );
+    // And inside the window: a button the row forgot to reserve room for is
+    // pushed past the pane's right edge and clipped.
+    assert!(
+        button.right() <= harness.ctx.content_rect().right(),
+        "the Clear button is inside the window: {button:?}"
+    );
+}
+
+#[test]
+fn test_clear_button_empties_the_draft() {
+    use codemason_gui::panels::prompt::CLEAR_LABEL;
+
+    let (_rt, mut harness) = rig(|_| {});
+    focus_prompt(&mut harness);
+    prompt(&harness).type_text("a draft to throw away");
+    harness.run();
+    assert_eq!(
+        harness.state().app().session.input,
+        "a draft to throw away",
+        "the draft reached the App's buffer"
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, CLEAR_LABEL)
+        .click();
+    harness.run();
+
+    assert_eq!(harness.state().app().session.input, "");
+    assert_eq!(harness.state().app().session.input_cursor, 0);
+    assert_eq!(prompt_text(&harness), "");
+}
+
+#[test]
+fn test_clear_button_stays_in_the_pane_when_the_draft_scrolls() {
+    use codemason_gui::panels::prompt::{CLEAR_LABEL, prompt_visible_height};
+
+    // Thirty rows is past the eight-row cap, so the field stops growing and
+    // scrolls: the row takes the branch that sizes the field to a viewport and
+    // draws the button after the scroll area rather than in a plain row. The
+    // button still has to be on screen, and it still has to clear.
+    let long = vec!["line"; 30].join("\n");
+    let (_rt, mut harness) = rig(move |app| app.session.input = long);
+    // The scrolling branch is chosen from the text height measured a frame
+    // earlier, so the first frame draws the growing row and the second scrolls.
+    harness.run();
+    harness.run();
+
+    let scrolled = prompt_visible_height(&harness.ctx).expect("the prompt was drawn");
+    let field = prompt(&harness).rect();
+    assert!(
+        field.height() > scrolled + 1.0,
+        "the editor scrolls: its text is {} tall, its viewport {scrolled}",
+        field.height()
+    );
+    let pane = harness.ctx.content_rect();
+    let button = harness
+        .get_by_role_and_label(Role::Button, CLEAR_LABEL)
+        .rect();
+    assert!(
+        button.right() <= pane.right(),
+        "the Clear button is inside the window: {button:?} vs {pane:?}"
+    );
+    assert!(
+        button.left() >= field.right() - 0.5,
+        "the scrolling row keeps the button right of the field: {button:?} vs {field:?}"
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, CLEAR_LABEL)
+        .click();
+    // Two frames again: the row scrolls for one more frame while the height it
+    // switched on is still the cleared draft's predecessor.
+    harness.run();
+    harness.run();
+
+    assert_eq!(
+        harness.state().app().session.input,
+        "",
+        "the long draft is gone"
+    );
+    assert_eq!(harness.state().app().session.input_cursor, 0);
+    let cleared = prompt_visible_height(&harness.ctx).expect("the prompt was drawn");
+    assert!(
+        cleared < scrolled / 2.0,
+        "clearing shrinks the field back towards one row: {scrolled} -> {cleared}"
+    );
+    let button = harness
+        .get_by_role_and_label(Role::Button, CLEAR_LABEL)
+        .rect();
+    assert!(
+        button.right() <= pane.right(),
+        "the Clear button stays inside the window after clearing: {button:?}"
+    );
+}
+
+/// Type `draft` into the prompt of a fresh shell (in `project`, when given),
+/// check that `menu` opened, click Clear, and return the draft that is left and
+/// how many `menu` nodes are still on screen.
+fn clear_a_draft_that_opened(project: Option<PathBuf>, draft: &str, menu: &str) -> (String, usize) {
+    use codemason_gui::panels::prompt::CLEAR_LABEL;
+
+    let text = draft.to_string();
+    let (_rt, mut harness) = rig(move |app| {
+        if let Some(project) = project {
+            app.cwd_path = project;
+        }
+    });
+    focus_prompt(&mut harness);
+    prompt(&harness).type_text(&text);
+    harness.run();
+    harness.get_by_label(menu);
+
+    harness
+        .get_by_role_and_label(Role::Button, CLEAR_LABEL)
+        .click();
+    harness.run();
+
+    (
+        harness.state().app().session.input.clone(),
+        harness.query_all_by_label(menu).count(),
+    )
+}
+
+#[test]
+fn test_clear_button_closes_the_completion_menus_of_the_cleared_draft() {
+    use codemason_gui::panels::prompt::SLASH_LABEL;
+
+    let (draft, rows) = clear_a_draft_that_opened(None, "/", SLASH_LABEL);
+    assert_eq!(draft, "");
+    assert_eq!(rows, 0, "the command list of the cleared draft is gone");
+
+    // The `@` file browser is opened by the draft the same way, and it goes
+    // with it: a browser left open would list files for a reference nobody
+    // typed.
+    let project = scratch_project("clear-mention", &["hello_world.rs"]);
+    let (draft, rows) = clear_a_draft_that_opened(Some(project), "see @hello", MENTION_LABEL);
+    assert_eq!(draft, "");
+    assert_eq!(rows, 0, "the file browser of the cleared draft is gone");
+}
