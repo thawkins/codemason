@@ -9786,12 +9786,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             // would give every session in it search results missing every
             // file outside `src/`.
             let root = super::project_services::root_of(&self.cwd_path);
-            let index_config = codemason_codeindex::types::CodeIndexConfig {
-                enabled: true,
-                project_root: root.clone(),
-                index_dir: root.join(".codemason/codeindex"),
-                scan_config: codemason_codeindex::types::ScanConfig::default(),
-            };
+            let index_config = super::project_services::code_index_config(&root);
             match codemason_codeindex::CodeIndex::open(&index_config) {
                 Ok(idx) => {
                     let arc_idx = Arc::new(idx);

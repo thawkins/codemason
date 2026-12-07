@@ -20,6 +20,7 @@ mod support;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -274,6 +275,105 @@ fn linked_worktree(parent: &Path) -> PathBuf {
     )
     .expect("write source");
     worktree
+}
+
+/// Runs git in `dir`, asserting success, and returns its trimmed stdout.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// A real repository at `parent/repo` and a real linked worktree of it at
+/// `parent/session-branch`, whose `.git` is the file git writes. Returns the
+/// worktree's path.
+///
+/// The repository has no `.gitignore`, which is the case that matters: the
+/// agent's state directory is then whatever codemason itself does about it.
+fn real_worktree(parent: &Path) -> PathBuf {
+    let repo = parent.join("repo");
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(repo.join("lib.rs"), "pub fn leaf() -> i32 {\n    7\n}\n").expect("source");
+    git(&repo, &["add", "lib.rs"]);
+    git(&repo, &["commit", "--quiet", "-m", "initial"]);
+    let worktree = parent.join("session-branch");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            &worktree.display().to_string(),
+            "-b",
+            "session-branch",
+        ],
+    );
+    worktree
+}
+
+/// What the session's own changes are, as the worktree guards see them
+/// (`Cleanup`, `project prune`, the delete-session removal and `autofix_add`
+/// all run this same command).
+fn worktree_changes(worktree: &Path) -> String {
+    git(
+        worktree,
+        &["status", "--porcelain", "--untracked-files=normal"],
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_a_worktree_sessions_index_does_not_make_the_worktree_dirty() {
+    let env = scratch_env("worktree-clean");
+    let worktree = real_worktree(&env.dir);
+    assert_eq!(
+        worktree_changes(&worktree),
+        "",
+        "the fixture worktree starts clean"
+    );
+    let mut app = offline_app();
+
+    app.open_new_session_in(worktree.clone())
+        .expect("focus a session in the worktree");
+
+    assert!(
+        worktree.join(".codemason/codeindex").is_dir(),
+        "the worktree got its own index"
+    );
+    assert_eq!(
+        worktree_changes(&worktree),
+        "",
+        "codemason's own state directory is not the session's uncommitted work"
+    );
+    // The guard must still see the work the session really did: a worktree is
+    // only removable while nothing in it would be discarded.
+    std::fs::write(
+        worktree.join("lib.rs"),
+        "pub fn leaf() -> i32 {\n    8\n}\n",
+    )
+    .expect("edit the source");
+    assert!(
+        worktree_changes(&worktree).contains("lib.rs"),
+        "an edited tracked file is still a change: {}",
+        worktree_changes(&worktree)
+    );
+    app.stop_project_services();
+    drop(app.code_index_watch_session.take());
 }
 
 #[tokio::test(flavor = "multi_thread")]

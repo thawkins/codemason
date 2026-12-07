@@ -517,11 +517,20 @@ M8 - Per-project services (R4 decided: per project) (about 1.5-2 weeks)
   unrelated project. A linked git worktree is the one exception: it is a
   worktree codemason created for a session, it is its own project root
   (`project_root` stops at its `.git` file) and it never has a `.codemason`
-  directory until one is created, so it gets its own index. The exception
-  reads the `.git` file and requires a gitdir under `worktrees/`, which is
-  what `git worktree add` writes; a submodule's `.git` file names
-  `modules/<path>` and a submodule belongs to its superproject, so it gets no
-  index of its own. The background startup opens the *launch* project's index;
+  directory until one is created, so it gets its own index. The index
+  directory has to stay inside the project (SEC-016), so a worktree's index is
+  the worktree's own `<root>/.codemason/codeindex`; codemason sets that
+  directory up self-ignoring (`<root>/.codemason/.gitignore` holding `*`) so a
+  session's checkout never reads as having uncommitted changes because of the
+  agent's own bookkeeping - `Cleanup`, `project prune`, the delete-session
+  worktree removal and Auto-fix's uncommitted-changes note all act on that
+  verdict. `code_index_config` builds the configuration for all three sites
+  that open an index (startup, project focus and `/codeindex on`), and a
+  checkout that already has its index is left alone. The exception reads the
+  `.git` file and requires a gitdir under `worktrees/`, which is what
+  `git worktree add` writes; a submodule's `.git` file names `modules/<path>`
+  and a submodule belongs to its superproject, so it gets no index of its own.
+  The background startup opens the *launch* project's index;
   if another project was focused first, that result is parked for the launch
   project (and registered there) rather than installed over the focused
   project's index and watcher. `/codeindex on` opens (and registers) the index

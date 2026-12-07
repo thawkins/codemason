@@ -400,12 +400,7 @@ fn open_code_index(
         tracing::debug!("Code index is disabled in config");
         return done(None, None, None, "\n[ok] Code index: disabled\n");
     }
-    let index_config = codemason_codeindex::types::CodeIndexConfig {
-        enabled: true,
-        project_root: cwd.clone(),
-        index_dir: cwd.join(".codemason/codeindex"),
-        scan_config: codemason_codeindex::types::ScanConfig::default(),
-    };
+    let index_config = super::project_services::code_index_config(&cwd);
     let index = match codemason_codeindex::CodeIndex::open(&index_config) {
         Ok(index) => Arc::new(index),
         Err(e) => {

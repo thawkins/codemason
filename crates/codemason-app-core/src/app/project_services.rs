@@ -95,6 +95,60 @@ pub(super) fn is_linked_worktree(root: &Path) -> bool {
         .is_some_and(|name| name == "worktrees")
 }
 
+/// The code index configuration of the project rooted at `root`.
+///
+/// Opening an index creates `<root>/.codemason/codeindex`, and the index
+/// directory has to stay inside the project (SEC-016), so it cannot be moved
+/// out of a session worktree. In a worktree that directory is inside a
+/// checkout git reports on: without an ignore rule, every session worktree
+/// starts with an untracked `.codemason/` and reads as having uncommitted
+/// changes. Cleanup, `project prune`, the delete-session worktree removal and
+/// Auto-fix's uncommitted-changes note all take that verdict, so codemason's
+/// own bookkeeping would keep every worktree it created unremovable.
+///
+/// A linked worktree therefore gets `<root>/.codemason/.gitignore` holding
+/// `*`, which hides the state directory and itself from git. A project's main
+/// checkout has that directory before indexing is opened (the "used here
+/// before" gate requires it), so codemason creates nothing there and writes no
+/// marker.
+pub(super) fn code_index_config(root: &Path) -> codemason_codeindex::types::CodeIndexConfig {
+    if is_linked_worktree(root) {
+        mark_state_dir_ignored(root);
+    }
+    codemason_codeindex::types::CodeIndexConfig {
+        enabled: true,
+        project_root: root.to_path_buf(),
+        index_dir: root.join(".codemason/codeindex"),
+        scan_config: codemason_codeindex::types::ScanConfig::default(),
+    }
+}
+
+/// Writes `<root>/.codemason/.gitignore` (`*`) unless the project already has
+/// one, so the state directory never counts as a change in `git status`.
+///
+/// Only a state directory codemason is about to set up is marked: an index
+/// directory that already exists was opened by a codemason that wrote the
+/// marker with it, and adding files to a checkout that is already set up would
+/// change a tree the session only asked to open.
+///
+/// A failure is logged, not fatal: the index still works, and the alternative
+/// (refusing to open it) would leave the session with no code index at all.
+fn mark_state_dir_ignored(root: &Path) {
+    let state_dir = root.join(".codemason");
+    let marker = state_dir.join(".gitignore");
+    if marker.is_file() || state_dir.join("codeindex").is_dir() {
+        return;
+    }
+    let written = std::fs::create_dir_all(&state_dir).and_then(|()| std::fs::write(&marker, "*\n"));
+    if let Err(e) = written {
+        tracing::warn!(
+            error = %e,
+            root = %root.display(),
+            "failed to mark the project state directory ignored"
+        );
+    }
+}
+
 impl App {
     /// Moves the project-scoped services from the project of `old_directory`
     /// to the project of the current `cwd_path` (spec MULTISESSION M8).
@@ -152,12 +206,7 @@ impl App {
                 ..ProjectServices::default()
             };
         }
-        let index_config = codemason_codeindex::types::CodeIndexConfig {
-            enabled: true,
-            project_root: root.to_path_buf(),
-            index_dir: root.join(".codemason/codeindex"),
-            scan_config: codemason_codeindex::types::ScanConfig::default(),
-        };
+        let index_config = code_index_config(root);
         let index = match codemason_codeindex::CodeIndex::open(&index_config) {
             Ok(index) => Arc::new(index),
             Err(e) => {

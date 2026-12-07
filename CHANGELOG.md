@@ -428,6 +428,24 @@
   codeindex tools. `tests/test_startup_services.rs` and
   `tests/test_project_services.rs` cover all of it, and each fails with its fix
   reverted.
+- Fixed: a worktree session's new index made its own checkout read as having
+  uncommitted changes. `CodeIndexConfig::index_dir` has to stay inside the
+  project (SEC-016), so an index opened for a worktree lives in
+  `<worktree>/.codemason/codeindex`, which git reports as an untracked
+  `.codemason/` in every session worktree - and `Cleanup`, `project prune`, the
+  delete-session worktree removal and Auto-fix's `autofix_add` note all refuse
+  or warn on a dirty checkout, so the agent's own bookkeeping kept every
+  worktree it created unremovable. A linked worktree's state directory is now
+  marked self-ignoring (`<worktree>/.codemason/.gitignore` holding `*`) as
+  codemason sets it up, so git never sees it; a checkout that already has its
+  index is left alone. `code_index_config` builds that configuration for all
+  three sites that open an index (startup, project focus and `/codeindex on`),
+  and the test fixtures that focused a session inside the workspace
+  (`tests/slash_support/mod.rs`) now carry their own `.git`, so a test's
+  project is its fixture and not the checkout the test tree sits in.
+  `tests/test_startup_services.rs::test_a_worktree_sessions_index_does_not_make_the_worktree_dirty`
+  fails with the marker removed, and `tests/test_cleanup_command.rs` and
+  `tests/test_project_command.rs` cover the guards end to end.
 - Fixed: the project-key migration and scope predicate left three ways for one
   checkout to reach another's memories. A team's bucket written before the
   `team:<name>` namespace existed kept `project_id = ''`, so a project called
