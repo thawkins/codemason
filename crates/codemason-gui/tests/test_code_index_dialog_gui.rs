@@ -33,6 +33,16 @@ fn scratch(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// A scratch directory that is a project of its own: a `.git` entry of its own,
+/// so `codemason_storage::project_root` stops there rather than walking up to
+/// the checkout that contains `target/temp`. Canonical, as the resolved root is.
+fn project(name: &str) -> PathBuf {
+    let root = scratch(name);
+    std::fs::create_dir_all(&root).expect("scratch project");
+    std::fs::write(root.join(".git"), "gitdir: elsewhere\n").expect("scratch .git");
+    root.canonicalize().expect("canonical scratch project")
+}
+
 /// A code index over the scratch tree at `root`, with `file` indexed.
 fn indexed(root: &Path, file: &str) -> Arc<CodeIndex> {
     let config = CodeIndexConfig {
@@ -96,22 +106,24 @@ fn test_code_index_home_tab_carries_the_resources_group() {
 
 #[test]
 fn test_code_index_report_without_an_index_says_where_it_would_live_and_how() {
+    // A session can run in a subdirectory of its checkout, and the index is
+    // opened at the checkout's root, so that is the location the dialog reports.
+    let root = project("codeindex-dialog-off");
+    let session = root.join("src");
+    std::fs::create_dir_all(&session).expect("scratch session dir");
     let mut app = support::make_app();
-    app.cwd_path = scratch("codeindex-dialog-off");
+    app.cwd_path = session;
     app.code_index = None;
     app.code_index_enabled = false;
     let report = report(&app);
     assert_eq!(row(&report.rows, "Status"), "Not active");
     assert_eq!(row(&report.rows, "Enabled"), "No");
-    assert!(
-        report.location.ends_with(".codemason/codeindex"),
-        "{}",
-        report.location
-    );
-    assert!(
-        report
-            .location
-            .starts_with(&app.cwd_path.to_string_lossy().to_string())
+    assert_eq!(
+        report.location,
+        root.join(".codemason")
+            .join("codeindex")
+            .display()
+            .to_string()
     );
     let hint = report.hint.expect("a hint");
     assert!(hint.contains("/codeindex on"), "{hint}");
@@ -126,9 +138,11 @@ fn test_code_index_report_says_an_enabled_index_has_not_opened_yet() {
     assert_eq!(row(&report.rows, "Status"), "Not active");
     assert_eq!(row(&report.rows, "Enabled"), "Yes");
     let hint = report.hint.expect("a hint");
-    // The index is on, so the hint is not the "turn it on" one.
-    assert!(!hint.contains("/codeindex on"), "{hint}");
-    assert!(hint.contains("not opened yet"), "{hint}");
+    assert!(hint.contains("not open"), "{hint}");
+    // An enabled index can stay unopened - a new non-launch project, or an open
+    // that failed - and reopening the dialog does not retry it, so the hint
+    // names the command that opens or retries it.
+    assert!(hint.contains("/codeindex on"), "{hint}");
 }
 
 #[test]
@@ -170,6 +184,63 @@ fn test_code_index_report_counts_an_indexed_file() {
             .to_string()
     );
     assert_eq!(report.hint, None);
+}
+
+#[test]
+fn test_code_index_report_names_a_reindex_the_status_probe_answered_through() {
+    // `full_reindex` parses each chunk without holding the store lock and
+    // yields between chunks, so the status probe answers all the way through
+    // one: the running reindex still has to be named, not reported as `Active`.
+    let root = scratch("codeindex-dialog-reindexing");
+    std::fs::create_dir_all(&root).expect("scratch root");
+    std::fs::write(root.join("thing.rs"), "pub fn thing() -> u32 { 42 }\n")
+        .expect("scratch source");
+    let index = indexed(&root, "thing.rs");
+    index.set_reindex_progress_for_test(3, 10);
+    let mut app = support::make_app();
+    app.cwd_path = root.clone();
+    app.code_index = Some(index);
+    app.code_index_enabled = true;
+    let report = report(&app);
+    assert_eq!(row(&report.rows, "Status"), "Reindexing (3 of 10 files)");
+    // The figures came back, so this is not the busy fallback.
+    assert!(
+        report.rows.iter().any(|(name, _)| name == "Files indexed"),
+        "{:?}",
+        report.rows
+    );
+}
+
+#[test]
+fn test_code_index_report_reads_the_graph_row_from_the_status_probe() {
+    // The graph row is drawn from the status the report already read, not from
+    // a second graph query: that one aggregates its totals with a dozen COUNTs
+    // on every call, and the dialog is drawn on every frame.
+    let root = scratch("codeindex-dialog-graph");
+    std::fs::create_dir_all(root.join("src")).expect("scratch root");
+    std::fs::write(
+        root.join("src/main.rs"),
+        "fn caller() {\n    callee();\n}\n\nfn callee() {\n    println!(\"hi\");\n}\n",
+    )
+    .expect("scratch source");
+    let index = indexed(&root, "src/main.rs");
+    let build = index.build_graph().expect("build the graph");
+    assert!(build.edges_total > 0, "the fixture must produce edges");
+    let expected = index.graph_status().expect("the graph's own totals");
+    let mut app = support::make_app();
+    app.cwd_path = root.clone();
+    app.code_index = Some(index);
+    app.code_index_enabled = true;
+    let report = report(&app);
+    assert_eq!(
+        row(&report.rows, "Graph"),
+        format!(
+            "{} edges, {} nodes, {} communities",
+            count(expected.total_edges),
+            count(expected.nodes),
+            count(expected.communities)
+        )
+    );
 }
 
 #[test]
@@ -216,7 +287,7 @@ fn test_code_index_report_warns_when_the_full_text_index_is_empty() {
 fn test_code_index_dialog_shows_the_report() {
     // A test that asserts on a cwd-derived path pins the cwd rather than
     // inheriting the process's.
-    let project = scratch("codeindex-dialog-window");
+    let project = project("codeindex-dialog-window");
     let mut app = support::make_app();
     app.cwd_path = project.clone();
     let (_runtime, harness) = opened("codemason-dark", app);

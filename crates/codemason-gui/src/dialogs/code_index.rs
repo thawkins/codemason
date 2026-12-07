@@ -8,22 +8,26 @@
 //! [`crate::dialogs::overlay_open`]), so nothing acts on the session behind it.
 //!
 //! The report ([`report`]) is read with the same lock-free probes
-//! `/codeindex show` uses - `CodeIndex::try_status`, `graph_busy`,
-//! `reindex_progress`, `try_graph_status` - so a background reindex or graph
-//! build leaves the window answering rather than frozen, and the dialog says
-//! what that background work is doing instead of showing figures it cannot
-//! read.
+//! `/codeindex show` uses - `CodeIndex::try_status`, `graph_busy` and
+//! `reindex_progress` - so a background reindex or graph build leaves the
+//! window answering rather than frozen, and the dialog says what that
+//! background work is doing instead of showing figures it cannot read. The
+//! graph's totals come from the status that same probe returned, not from a
+//! second graph query, so drawing the dialog runs no uncached scan per frame.
 //!
 //! Whether it is open is GUI state (egui memory), not App state: no other
 //! frontend draws it.
 //!
-//! Material has no definition row that wraps its value, so the index's path is
-//! drawn as a plain wrapped label under its own caption; every other row is a
-//! Material list item (a caption with its value at the row's right edge, cut
-//! with an ellipsis when it is long, hovered to read it whole).
+//! Every row is a Material list item, its caption as the headline and its value
+//! as the supporting line: that line is elided when it does not fit and shows
+//! whole on hover, so a long language breakdown or a reindex's progress can
+//! always be read. The index's path is drawn separately, as a wrapped line
+//! under its own caption, because it is long enough that an ellipsis would hide
+//! all of it.
 //!
 //! Dependencies: `egui`, `codemason-app-core` (the App and the code index it
-//! holds), `codemason-codeindex` (the status it reports), `codemason-types`
+//! holds), `codemason-codeindex` (the status it reports), `codemason-storage`
+//! (the project root an unopened index would live under), `codemason-types`
 //! (sizes), and this crate's Material components and palette.
 
 use codemason_app_core::app::App;
@@ -86,11 +90,14 @@ pub fn report(app: &App) -> Report {
     let enabled = if app.code_index_enabled { "Yes" } else { "No" };
     let Some(index) = app.code_index.as_deref() else {
         // No index is open for this project: say where it would live and how
-        // to give it one.
-        let root = app.cwd_path.to_string_lossy();
+        // to open one. The root is the checkout's, not the session
+        // directory's - a session may run in a subdirectory of it - because
+        // that is the root `/codeindex on` and the project services open the
+        // index under.
+        let root = codemason_storage::project_root(&app.cwd_path.display().to_string());
         let hint = if app.code_index_enabled {
-            "The index is enabled but has not opened yet. Open this dialog again \
-             once it has started."
+            "The index is enabled but is not open. Open or retry it with \
+             /codeindex on."
         } else {
             "The code index is off. Turn it on with /codeindex on."
         };
@@ -108,7 +115,7 @@ pub fn report(app: &App) -> Report {
         Some(stats) => {
             rows.insert(0, (String::from("Status"), status(index)));
             rows.extend(stats_rows(&stats));
-            rows.push((String::from("Graph"), graph(index)));
+            rows.push((String::from("Graph"), graph(index, &stats)));
             fts_warning(&stats)
         }
         // The store or FTS lock is held by a background run: report what the
@@ -182,18 +189,20 @@ fn stats_rows(stats: &IndexStats) -> Vec<(String, String)> {
 
 /// What the index is doing now, for the status row of an index that answered.
 ///
+/// A reindex parses its chunks without holding the store lock and yields between
+/// them, so the status probe can answer all the way through one: the running
+/// operation is reported from the progress counters even when the figures came
+/// back.
+///
 /// # Arguments
 ///
 /// * `index` - the code index.
 ///
 /// # Returns
 ///
-/// `Active`, naming a graph build the index answered through.
+/// `Active`, or the background run that is still working.
 fn status(index: &CodeIndex) -> String {
-    match graph_progress(index) {
-        Some(progress) => format!("Active - building the code graph ({progress})"),
-        None => String::from("Active"),
-    }
+    activity(index).unwrap_or_else(|| String::from("Active"))
 }
 
 /// What the index is doing now, when it could not answer: which background run
@@ -207,14 +216,25 @@ fn status(index: &CodeIndex) -> String {
 ///
 /// The status row's value.
 fn busy(index: &CodeIndex) -> String {
+    activity(index).unwrap_or_else(|| String::from("Busy - a background operation holds the index"))
+}
+
+/// The background operation the index is running, read from its lock-free
+/// counters.
+///
+/// # Arguments
+///
+/// * `index` - the code index.
+///
+/// # Returns
+///
+/// The reindex in progress, else the graph build, or `None` when neither runs.
+fn activity(index: &CodeIndex) -> Option<String> {
     let (done, total) = index.reindex_progress();
     if total > 0 && done < total {
-        return format!("Reindexing ({done} of {total} files)");
+        return Some(format!("Reindexing ({done} of {total} files)"));
     }
-    match graph_progress(index) {
-        Some(progress) => format!("Building the code graph ({progress})"),
-        None => String::from("Busy - a background operation holds the index"),
-    }
+    graph_progress(index).map(|progress| format!("Building the code graph ({progress})"))
 }
 
 /// The graph build's progress, when one is running.
@@ -241,34 +261,36 @@ fn graph_progress(index: &CodeIndex) -> Option<String> {
 /// The graph row: what the semantic edge graph holds, or that it has not been
 /// built.
 ///
+/// The totals come from the status the caller already read rather than from
+/// [`CodeIndex::try_graph_status`], which aggregates them with a dozen separate
+/// COUNT queries - including the de-duplicated union behind the node count - on
+/// every call: the dialog is redrawn each frame, so that would stall it
+/// repeatedly on a large graph. [`IndexStats`] carries the same three totals,
+/// computed once per status probe.
+///
 /// # Arguments
 ///
-/// * `index` - the code index.
+/// * `index` - the code index, for whether a build is running.
+/// * `stats` - the status the index just reported.
 ///
 /// # Returns
 ///
 /// The row's value.
-fn graph(index: &CodeIndex) -> String {
+fn graph(index: &CodeIndex, stats: &IndexStats) -> String {
     let building = graph_progress(index);
-    match index.try_graph_status() {
-        Some(status) if status.total_edges > 0 => {
-            let mut value = format!(
-                "{} edges, {} nodes, {} communities",
-                count(status.total_edges),
-                count(status.nodes),
-                count(status.communities)
-            );
-            if let Some(progress) = building {
-                value.push_str(&format!(" - rebuilding ({progress})"));
-            }
-            value
-        }
-        Some(_) => {
-            building.unwrap_or_else(|| String::from("Not built - run /codeindex graph build"))
-        }
-        // The store lock is held: the graph's own totals cannot be read now.
-        None => building.unwrap_or_else(|| String::from("Unavailable - the index is busy")),
+    if stats.graph_total_edges == 0 {
+        return building.unwrap_or_else(|| String::from("Not built - run /codeindex graph build"));
     }
+    let mut value = format!(
+        "{} edges, {} nodes, {} communities",
+        count(stats.graph_total_edges),
+        count(stats.graph_nodes),
+        count(stats.graph_communities)
+    );
+    if let Some(progress) = building {
+        value.push_str(&format!(" - rebuilding ({progress})"));
+    }
+    value
 }
 
 /// What to do when the full-text index does not match the symbols it should
@@ -391,12 +413,15 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> bool {
         WIDTH,
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            // The value is the supporting line, which is elided and shows whole
+            // on hover; as trailing text it would be cut and give no way to
+            // read the rest, and it would squeeze the caption to do it.
             for (label, value) in &report.rows {
-                list_item(ui, palette, label, None, Some(value), false);
+                list_item(ui, palette, label, Some(value.as_str()), None, false);
             }
             ui.add_space(space::MD);
-            // The path is the one value long enough to be cut, so it is a
-            // wrapped line of its own under its caption.
+            // An ellipsis would hide most of a path, so it is a wrapped line of
+            // its own under its caption.
             ui.label(
                 egui::RichText::new(LOCATION_LABEL)
                     .size(text_size::SMALL)

@@ -14,20 +14,26 @@
   documents, the source it read and its size on disk
   (`codemason_types::strutil::format_size`), the language breakdown, the last
   full and incremental runs, and what the semantic edge graph holds - or that it
-  has not been built, naming `/codeindex graph build` - with the index's own
-  `<project>/.codemason/codeindex` path drawn whole under its caption rather
-  than cut at the dialog's edge. Every figure comes from the lock-free probes
-  `/codeindex show` already reads (`CodeIndex::try_status`,
-  `try_graph_status`, `graph_busy`, `reindex_progress`), so a background reindex
-  or graph build leaves the window answering, and its figures are reported as
-  the background run that holds the index instead of the dialog blocking on the
-  store lock. Every reason for having no figures is said rather than shown as an
-  empty table: with no index open the dialog says whether it is off (naming
-  `/codeindex on`) or enabled but not yet opened, and a hint under the table
-  names `/codeindex rebuild` when the full-text index is empty or out of step
-  with the symbols. Close, `Esc` or a click outside dismisses it, and while it
-  is open the shell routes no keys to the App and gates the native menu as
-  modal, so a shortcut cannot act on the session behind it.
+  has not been built, naming `/codeindex graph build`. Every figure comes from
+  the lock-free probes `/codeindex show` already reads
+  (`CodeIndex::try_status`, `graph_busy`, `reindex_progress`) - the graph's own
+  totals included - so a background reindex or graph build leaves the window
+  answering, no uncached scan runs on a rendered frame, and the running work is
+  reported as what holds the index instead of the dialog blocking on the store
+  lock. Each value is the row's supporting line, elided when it does not fit and
+  shown whole on hover, and the index's own `<project>/.codemason/codeindex` path
+  is drawn whole under its caption rather than cut at the dialog's edge. Every
+  reason for having no figures is said rather than shown as an empty table: with
+  no index open the dialog says whether it is off or enabled but not open, both
+  naming `/codeindex on` to turn it on or to retry opening it, and the location
+  it reports is the checkout's root - the one that command opens the index under
+  - not the session's own subdirectory. A hint under the table names
+  `/codeindex rebuild` when the full-text index is empty or out of step with the
+  symbols, and a full-text count that cannot be read is reported as a busy index
+  rather than as an empty one, so a background commit never reads as a broken
+  search index. Close, `Esc` or a click outside dismisses it, and while it is
+  open the shell routes no keys to the App and gates the native menu as modal, so
+  a shortcut cannot act on the session behind it.
 
 ## [1.0.189] - 2026-12-07
 
