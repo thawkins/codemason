@@ -33,7 +33,9 @@
 //! A right-click on a card opens that card's own menu, whose `Delete` asks the
 //! same confirmation before it deletes the memory the card draws
 //! (`App::prompt_memory_delete_row`), so the pointer deletes a memory it can see
-//! rather than whichever one the cursor happens to be on.
+//! rather than whichever one the cursor happens to be on. Each card and its menu
+//! are drawn in an id scope keyed by the memory's own id, so a refresh that drops
+//! or reorders rows cannot hand an open menu to another memory.
 //!
 //! The list follows app-core's `memory_scroll_offset` (Ctrl+PageUp/PageDown,
 //! lines from the top) and keeps the cursor's card in view when the keys move
@@ -161,15 +163,25 @@ fn listed(listed: usize, total: u64, bytes: usize) -> String {
 /// (`App::pending_memory_delete`, drawn by `crate::dialogs::confirm`), so
 /// nothing leaves the store until the reader confirms.
 ///
+/// The menu is keyed by `memory`, the memory's own id, rather than by the id
+/// egui derives from the card's response. The card's response id is
+/// position-based, and the list is re-read whenever the cache is dirty, so a
+/// memory forgotten elsewhere while this menu is open (a tool call, another
+/// turn) moves every card below it up one place and the card that inherits the
+/// vacated position would inherit the open menu with it - its `Delete` would
+/// then ask about, and delete, a memory the pointer was never on. Keyed by the
+/// id, the menu follows its memory to its new place instead.
+///
 /// # Arguments
 ///
 /// * `response` - the card's response, which is what the menu belongs to.
+/// * `memory` - the memory's own id, which is what the menu's state belongs to.
 /// * `palette` - the colours.
 ///
 /// # Returns
 ///
 /// `true` when the menu's item was chosen this frame.
-fn card_menu(response: &Response, palette: &Palette) -> bool {
+fn card_menu(response: &Response, memory: i64, palette: &Palette) -> bool {
     // A right-click opens the menu and a primary click closes it, as the
     // Auto-fix pane's cards do. The contents are drawn only while the menu is
     // open, so a closed menu costs one secondary-click check per card.
@@ -181,6 +193,7 @@ fn card_menu(response: &Response, palette: &Palette) -> bool {
         None
     };
     egui::Popup::menu(response)
+        .id(egui::Id::unique(("memory_card_menu", memory)))
         .at_pointer_fixed()
         .open_memory(open)
         .frame(menu_frame(palette))
@@ -283,28 +296,50 @@ pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                                 ));
                             }
                             let body = row.content.replace('\n', " ");
-                            let response = item_card::card(
-                                ui,
-                                palette,
-                                &metrics,
-                                &Card {
-                                    badge: (&word, category_tone(&row.category)),
-                                    trailing: &facts,
-                                    headline: None,
-                                    headline_colour: content,
-                                    body: Some(&body),
-                                    lines: &lines,
-                                    selected,
-                                    clickable: true,
-                                },
-                            );
+                            // The card and its menu live inside an id scope keyed
+                            // by the memory itself, not by the card's position in
+                            // the list. Every id the card allocates (its response,
+                            // and the menu popup egui derives from that response) is
+                            // a child of that scope, so a refresh that drops or
+                            // reorders rows cannot move an open menu onto another
+                            // memory. The list is re-read whenever the cache is
+                            // dirty, and a memory forgotten elsewhere (a tool call,
+                            // another turn) while the menu is open makes every card
+                            // below it inherit the place of the one before: with
+                            // position-based ids that card would draw the open menu
+                            // and its `Delete` would ask about, and delete, the
+                            // memory the pointer was never on.
+                            let (response, chosen) = ui
+                                .push_id(row.id, |ui| {
+                                    let response = item_card::card(
+                                        ui,
+                                        palette,
+                                        &metrics,
+                                        &Card {
+                                            badge: (&word, category_tone(&row.category)),
+                                            trailing: &facts,
+                                            headline: None,
+                                            headline_colour: content,
+                                            body: Some(&body),
+                                            lines: &lines,
+                                            selected,
+                                            clickable: true,
+                                        },
+                                    );
+                                    let chosen = card_menu(&response, row.id, palette);
+                                    (response, chosen)
+                                })
+                                .inner;
+                            // The follow memo stays outside the scope: it records
+                            // which row the cursor was on, which is one fact about
+                            // the pane, not one per card.
                             if selected {
                                 item_card::keep_in_view(ui, SCROLL_ID, cursor, response.rect);
                             }
                             if response.clicked() {
                                 clicked = Some(*index);
                             }
-                            if card_menu(&response, palette) {
+                            if chosen {
                                 deleted = Some(*index);
                             }
                         }

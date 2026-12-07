@@ -537,6 +537,67 @@ fn test_memory_card_menu_asks_to_delete_that_card() {
 }
 
 #[test]
+fn test_memory_card_menu_stays_with_its_memory_when_the_list_refreshes() {
+    // A memory forgotten elsewhere while a card's menu is open makes every card
+    // below it inherit the place of the one before. The menu belongs to the
+    // memory it was opened on, so its Delete must still ask about that memory
+    // rather than about the card that took its position in the list.
+    let app = app_with_tasks(&[]);
+    let alpha = remember(&app, "alpha memory", "fact", &[]);
+    remember(&app, "beta memory", "fact", &[]);
+    let gamma = remember(&app, "gamma memory", "fact", &[]);
+    let delta = remember(&app, "delta memory", "fact", &[]);
+    draw_stateful(app, |harness| {
+        // One category ordered by id, so the menu is opened on the third card
+        // and `delta`'s card sits in the position it will inherit.
+        let card = harness.get_by_label_contains("gamma memory").rect();
+        right_click(harness, card.center());
+        harness.get_by_role_and_label(Role::MenuItem, DELETE);
+
+        // Forget the first memory, as a tool call or another turn would, then
+        // let the pane re-read the list: `gamma`'s card moves up to where
+        // `beta`'s was, and `delta`'s card takes the position the menu was
+        // opened in.
+        harness
+            .state_mut()
+            .storage
+            .delete_memory(alpha)
+            .expect("forget the first memory");
+        harness.state_mut().memory_cache_dirty = true;
+        harness.run();
+
+        assert_eq!(
+            harness.query_all_by_role(Role::MenuItem).count(),
+            1,
+            "the refresh did not hand the open menu to a second card"
+        );
+        harness
+            .get_by_role_and_label(Role::MenuItem, DELETE)
+            .click();
+        harness.run();
+
+        let pending = harness
+            .state()
+            .pending_memory_delete
+            .as_ref()
+            .expect("choosing Delete asks before it deletes");
+        assert_eq!(
+            pending.id, gamma,
+            "the question names the memory the menu was opened on"
+        );
+        assert_ne!(
+            pending.id, delta,
+            "the question names the memory that took the card's position"
+        );
+        assert!(
+            pending.preview.contains("gamma memory"),
+            "the question does not show the memory's content: {}",
+            pending.preview
+        );
+    });
+}
+
+#[test]
 fn test_memory_panel_follows_the_apps_scroll_offset() {
     // Twenty memories in a pane that shows the first few: app-core counts the
     // Ctrl+PageUp/PageDown offset in lines, and the pane nudges its scroll

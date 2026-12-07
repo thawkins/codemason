@@ -15,10 +15,15 @@
   row the cursor happened to hold, and nothing leaves the store until the
   question is answered. Drawn from the Material menu surface
   (`codemason_gui::material::menu`) with one `MenuItem` role, so assistive
-  technology reads it as a menu. Tests in
+  technology reads it as a menu, and keyed by the memory's own id rather than by
+  the card's place in the list, so a memory forgotten elsewhere while the menu is
+  open leaves the menu with its memory instead of handing it to the card that
+  inherited the vacated place - and its `Delete` can therefore never ask about a
+  memory the pointer was not on. Tests in
   `crates/codemason-gui/tests/test_panel_cards.rs` (the menu holds one `Delete`
   item, opens nothing else, and choosing it arms the confirmation for the
-  right-clicked memory while both memories remain) and
+  right-clicked memory while both memories remain; and the menu still deletes its
+  own memory after a refresh that moves its card) and
   `crates/codemason-gui/tests/test_memory_panel_gui.rs` (confirming deletes that
   row and leaves the other one).
 - Added: the ribbon's **Agent > Run** group has a **Wrap it** entry, after
