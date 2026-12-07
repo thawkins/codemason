@@ -46,8 +46,12 @@
 //!   mergeable and the poll found nothing outstanding - no failed check, none
 //!   still running, no conflict, no unresolved review thread, no outstanding
 //!   "request changes" - a [`READY_KIND`] notice is published once per head
-//!   commit with no prompt, so the user is told the request can land instead
-//!   of the poll being silent. CI has to be a positive result for that commit
+//!   commit, so the user is told the request can land instead of the poll being
+//!   silent. It also carries a prompt, so the session is woken to confirm and
+//!   report the mergeable commit; `vcs.autofix.wake_on_green: false` leaves the
+//!   notice alone. Both shapes share one row, one dedup and one
+//!   suppression rule, and neither merges anything (that is Auto-merge's, which
+//!   owns the same verdict). CI has to be a positive result for that commit
 //!   rather than the absence of a failure: on GitLab the head commit needs a
 //!   successful pipeline, because a missing, older-commit, `manual`, `skipped`
 //!   or job-less failed pipeline supports no "green" claim and `mergeable`
@@ -1981,6 +1985,9 @@ pub struct AutofixWatcher {
     sources: SourceResolver,
     max_attempts: u32,
     poll: Duration,
+    /// Whether a ready request wakes its session instead of only being
+    /// announced (`vcs.autofix.wake_on_green`).
+    wake_on_green: bool,
     /// How long one tick may run before its unreached bindings are deferred.
     tick_budget: Duration,
     /// Consecutive failed polls per binding, so a forge that is down or
@@ -1996,6 +2003,7 @@ impl std::fmt::Debug for AutofixWatcher {
         f.debug_struct("AutofixWatcher")
             .field("max_attempts", &self.max_attempts)
             .field("poll", &self.poll)
+            .field("wake_on_green", &self.wake_on_green)
             .finish_non_exhaustive()
     }
 }
@@ -2008,7 +2016,8 @@ impl AutofixWatcher {
     /// * `storage` - bindings and trigger records.
     /// * `event_bus` - where triggers are published.
     /// * `sources` - API client per remote.
-    /// * `config` - `vcs.autofix` settings (poll interval, attempt cap).
+    /// * `config` - `vcs.autofix` settings (poll interval, attempt cap,
+    ///   whether a green request wakes the session).
     #[must_use]
     pub fn new(
         storage: Arc<Storage>,
@@ -2022,6 +2031,7 @@ impl AutofixWatcher {
             sources,
             max_attempts: config.max_attempts(),
             poll: Duration::from_secs(config.poll_secs()),
+            wake_on_green: config.wake_on_green(),
             tick_budget: default_tick_budget(config.poll_secs()),
             backoff: Mutex::new(HashMap::new()),
             wake: Arc::new(Notify::new()),
@@ -2449,10 +2459,16 @@ impl AutofixWatcher {
         // `ready` is the one good-news case: nothing is outstanding, so there
         // is no `items` entry to fire and the poll would otherwise say
         // nothing at all. It is reported once per head commit (a new commit is
-        // a new verdict) and carries no prompt - the user merges.
+        // a new verdict) and carries no prompt - the user merges - unless
+        // `vcs.autofix.wake_on_green` asks for the session to be woken about it.
         if snap.ready {
             let quiet = events.is_empty();
-            if let Some(event) = self.ready_notice(binding, &request, &snap, quiet) {
+            // Auto-merge acts on this very verdict. Waking the session to
+            // "verify and report" a request that is about to merge would spend a
+            // turn the merge makes pointless, and the `merged` notice that
+            // follows says more than the wake could, so the merge wins.
+            let wake = self.wake_on_green && !self.merges_when_ready(binding);
+            if let Some(event) = self.ready_notice(binding, &request, &snap, quiet, wake) {
                 events.push(event);
             }
             // Auto-merge acts on the same verdict but keeps its own claim, so
@@ -2672,9 +2688,30 @@ impl AutofixWatcher {
         }
     }
 
-    /// The informational "nothing is outstanding, this request can be merged"
-    /// notice for a ready snapshot, if it has not been reported for this head
-    /// commit already.
+    /// Whether Auto-merge will act on the ready verdict for `binding`, making a
+    /// green wake-up redundant.
+    ///
+    /// An unreadable state is `false`, and that is safe: the merge path re-reads
+    /// [`Storage::automerge_armed`] inside its own claim immediately before it
+    /// calls the forge, so this read decides only whether a wake would be
+    /// pointless. It never decides whether a merge happens.
+    fn merges_when_ready(&self, binding: &SessionRequest) -> bool {
+        match self.storage.automerge_armed(binding) {
+            Ok(armed) => armed,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    session_id = %binding.session_id,
+                    "autofix: could not read Auto-merge"
+                );
+                false
+            }
+        }
+    }
+
+    /// The "nothing is outstanding, this request can be merged" event for a
+    /// ready snapshot, if it has not been reported for this head commit
+    /// already.
     ///
     /// Nothing is reported for a commit the session was already woken about.
     /// Any recorded wake-up means the session was asked to change this commit,
@@ -2691,6 +2728,14 @@ impl AutofixWatcher {
     /// binding can record a wake-up for this commit between any read and the
     /// write, and the notice would then be published over work in progress.
     ///
+    /// `wake` is the only difference between the two shapes the event takes, and
+    /// it changes nothing about the recording: the same row, the same dedup, the
+    /// same refusal for a commit being worked on. A prompt makes it a wake-up
+    /// (`App::handle_autofix_trigger` dispatches a message for a non-empty prompt
+    /// and appends a notice for an empty one), so a project that wants the agent
+    /// to confirm and report a mergeable commit sets
+    /// `vcs.autofix.wake_on_green`.
+    ///
     /// # Arguments
     ///
     /// * `binding` - the polled binding.
@@ -2698,16 +2743,19 @@ impl AutofixWatcher {
     /// * `snap` - this poll's snapshot; its `head_sha` is the dedup key and
     ///   the commit the wake-up history is read for.
     /// * `quiet` - whether nothing was published in this tick.
+    /// * `wake` - whether the event carries a prompt that wakes the session.
     ///
     /// # Returns
     ///
-    /// The notice, or `None` when it does not apply or was already reported.
+    /// The notice or wake-up, or `None` when it does not apply or was already
+    /// reported.
     fn ready_notice(
         &self,
         binding: &SessionRequest,
         request: &str,
         snap: &Snapshot,
         quiet: bool,
+        wake: bool,
     ) -> Option<Event> {
         if !quiet {
             return None;
@@ -2739,7 +2787,11 @@ impl AutofixWatcher {
             session_id: session_id.to_string(),
             kind: READY_KIND.to_string(),
             summary,
-            prompt: String::new(),
+            prompt: if wake {
+                ready_prompt(request, snap)
+            } else {
+                String::new()
+            },
             request: request_identity(binding),
         })
     }
@@ -3054,17 +3106,11 @@ fn prompt(
     // headline it now follows carries only this module's words and the
     // binding's number, never a forge-chosen string.
     let head = format!(
-        "Auto-fix: {what} on {request} (commit {short_sha}).\n\n\
-         Never merge the {request} and never force-push; always resolve review threads once you \
-         have addressed them.\n\n\
-         {request} \"{title}\" (branch `{branch}`)."
+        "Auto-fix: {what} on {request} (commit {short_sha}).\n\n{}\n\n\
+         {request} \"{title}\" (branch `{branch}`).",
+        guard_rail(request)
     );
-    let tail = format!(
-        "{ask}\n\nWhen the work is done - or there is nothing to act on - end the turn. \
-         Auto-fix polls this {request} and wakes this session again when CI fails, the branch \
-         conflicts or someone comments, so never wait for CI yourself: no `gh run watch`, no \
-         `gh pr checks --watch`, no sleep or polling loop. Nothing new to do means stop, not watch."
-    );
+    let tail = format!("{ask}\n\n{}", no_wait(request));
     // The quoted items are the only unbounded part, so they get what the fixed
     // text leaves of the budget.
     let budget = MAX_PROMPT_BYTES.saturating_sub(head.len() + tail.len() + 4);
@@ -3078,6 +3124,60 @@ fn prompt(
     out.push_str("\n\n");
     out.push_str(&tail);
     out
+}
+
+/// The guard rail every wake-up leads with, before any forge-chosen text.
+///
+/// It used to be the last sentence before the ask, which put it *after* the
+/// request's title - and anyone who can open a request against the bound
+/// repository writes that title, so a model reading top-down met a stranger's
+/// instruction before this module's. The headline above it carries only this
+/// module's words and the binding's number.
+fn guard_rail(request: &str) -> String {
+    format!(
+        "Never merge the {request} and never force-push; always resolve review threads once you \
+         have addressed them."
+    )
+}
+
+/// The closing instruction every wake-up ends with: act, then stop.
+///
+/// Without it a session woken about a red check tends to sit in `gh run watch`
+/// for the length of the CI run, spending turns on a wait the watcher already
+/// performs.
+fn no_wait(request: &str) -> String {
+    format!(
+        "When the work is done - or there is nothing to act on - end the turn. \
+         Auto-fix polls this {request} and wakes this session again when CI fails, the branch \
+         conflicts or someone comments, so never wait for CI yourself: no `gh run watch`, no \
+         `gh pr checks --watch`, no sleep or polling loop. Nothing new to do means stop, not watch."
+    )
+}
+
+/// The wake-up for a request that went green (`vcs.autofix.wake_on_green`,
+/// which is on unless it is turned off).
+///
+/// The same shape and the same guard rail as [`prompt`], for the same reason: a
+/// green request still carries a forge-chosen title and branch, and this session
+/// still must not merge it. Merging is Auto-merge's decision or the user's, so
+/// the ask is to confirm and report the commit that can land, not to land it.
+///
+/// There are no items to quote - that is what green means - so the text is the
+/// fixed part alone and never approaches [`MAX_PROMPT_BYTES`].
+fn ready_prompt(request: &str, snap: &Snapshot) -> String {
+    let short_sha = codemason_types::strutil::short_prefix(&snap.head_sha, 10);
+    let title = inline(&codemason_types::sanitize::redact_secrets(&snap.title));
+    let branch = quoted_branch(&snap.source_branch);
+    let ask = "Nothing is outstanding: the checks passed on this commit, the forge reports the \
+               request mergeable and every review thread is resolved, so this is the commit that \
+               can land. Report that in one line - the commit that is ready to merge - and end the \
+               turn. Do not merge it: merging is Auto-merge's call or the user's.";
+    format!(
+        "Auto-fix: {request} went green (commit {short_sha}).\n\n{}\n\n\
+         {request} \"{title}\" (branch `{branch}`).\n\n{ask}\n\n{}",
+        guard_rail(request),
+        no_wait(request)
+    )
 }
 
 /// One item, cut to [`MAX_ITEM_BYTES`] with [`CUT_MARKER`].

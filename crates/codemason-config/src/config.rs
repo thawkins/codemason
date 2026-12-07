@@ -3728,6 +3728,12 @@ impl Config {
         override_some(&mut base.vcs.autofix.poll_secs, autofix.poll_secs);
         override_some(&mut base.vcs.autofix.max_attempts, autofix.max_attempts);
         override_some(&mut base.vcs.autofix.default_on, autofix.default_on);
+        // `wake_on_green` defaults to on, so a merge that dropped it would leave
+        // the accessor's `unwrap_or(true)` in force and silently discard the
+        // documented opt-out in a higher-precedence file. It is an `Option` for
+        // exactly this reason: omitted stays `None` (default applies), explicit
+        // `false` is carried through as `Some(false)`.
+        override_some(&mut base.vcs.autofix.wake_on_green, autofix.wake_on_green);
     }
 
     /// The `code_index` section of [`Self::merge_inner`].
@@ -4300,6 +4306,21 @@ pub struct VcsAutofixConfig {
     /// asking. Set it to `false` to bind without watching.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_on: Option<bool>,
+    /// Whether a request that goes green wakes its session instead of only
+    /// being announced; default `true`.
+    ///
+    /// Every other trigger describes work to do; a green request has none, so
+    /// the ready verdict is also published as a one-line notice. Waking the
+    /// session on top of that notice means the agent confirms and reports the
+    /// commit that can land, which is what someone watching a finished request
+    /// wants, so it is on unless it is turned off. It stands down on its own
+    /// when Auto-merge is armed, where the merge says more than a wake would.
+    ///
+    /// It is global rather than per binding because it costs a model turn on
+    /// every request that lands, which a team decides once rather than per pull
+    /// request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_on_green: Option<bool>,
 }
 
 impl VcsAutofixConfig {
@@ -4320,6 +4341,12 @@ impl VcsAutofixConfig {
     #[must_use]
     pub fn default_on(&self) -> bool {
         self.default_on.unwrap_or(true)
+    }
+
+    /// Whether a request that goes green wakes its session: default `true`.
+    #[must_use]
+    pub fn wake_on_green(&self) -> bool {
+        self.wake_on_green.unwrap_or(true)
     }
 }
 

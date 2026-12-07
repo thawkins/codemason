@@ -91,6 +91,15 @@ async fn test_autofix_status_tool_lists_watched_requests() {
     assert_eq!(meta["watcher"]["state"], "never_started");
     assert!(text.contains("never started"), "{text}");
     assert_eq!(meta["config"]["max_attempts"], 3);
+    assert_eq!(
+        meta["config"]["wake_on_green"], true,
+        "the settings report says whether a green request wakes the session, so \
+         a default that is on can be confirmed: {meta}"
+    );
+    assert!(
+        text.contains("green wakes on"),
+        "the rendered settings say it too: {text}"
+    );
 
     let (text, meta) = run(&storage, json!({ "all": true })).await;
     let modes: Vec<(&str, &str)> = meta["requests"]
@@ -232,7 +241,7 @@ fn test_autofix_status_tool_renders_an_unreadable_attempt_as_unknown() {
         "watcher": { "state": "running", "pid": 1, "last_poll_at": "2020-01-01T00:00:00+00:00",
                      "poll_secs": 60, "max_attempts": 3, "watched_last_poll": 1,
                      "triggered_last_poll": 0, "problems": [] },
-        "config": { "max_attempts": 3, "default_on": true, "poll_secs": 60 },
+        "config": { "max_attempts": 3, "default_on": true, "poll_secs": 60, "wake_on_green": true },
         "requests": [{
             "session_id": "s", "session_title": "S", "label": "PR #7", "forge": "github",
             "host": "github.com", "repo": "acme/app", "number": 7, "title": "Fix",

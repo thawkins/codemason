@@ -1266,7 +1266,8 @@ impl App {
     /// A trigger with a prompt is sent to session `session_id` as a user
     /// message, or queued when that session is busy; a session that is not
     /// open is opened in the background first. A trigger without a prompt
-    /// (`paused`, `closed`, `ready`) is shown as a notice. A background session
+    /// (`paused`, `closed`, and `ready` unless `vcs.autofix.wake_on_green` asks
+    /// for the green wake-up) is shown as a notice. A background session
     /// is marked unread and the `on_notification` hook runs with kind
     /// `autofix`.
     ///

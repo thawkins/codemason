@@ -112,10 +112,16 @@ pub fn render(report: &Value) -> String {
         }
     }
     out.push_str(&format!(
-        "Settings: poll every {}s, pause after {} attempts, new bindings start {}\n\n",
+        "Settings: poll every {}s, pause after {} attempts, new bindings start {}, \
+         green wakes {}\n\n",
         config["poll_secs"],
         config["max_attempts"],
         if config["default_on"] == json!(true) {
+            "on"
+        } else {
+            "off"
+        },
+        if config["wake_on_green"] == json!(true) {
             "on"
         } else {
             "off"
@@ -283,6 +289,7 @@ fn json_report(
             "poll_secs": settings.poll_secs(),
             "max_attempts": settings.max_attempts(),
             "default_on": settings.default_on(),
+            "wake_on_green": settings.wake_on_green(),
         },
         "watched_count": bindings.iter().filter(|b| b.is_watched()).count(),
         "bound_count": bindings.len(),
