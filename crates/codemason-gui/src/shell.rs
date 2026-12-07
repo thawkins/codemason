@@ -467,6 +467,7 @@ impl Shell {
                     sources.runtime.block_on(self.app.run_ui_command(command));
                 }
                 Some(MenuAction::About) => dialogs::about::open(ctx),
+                Some(MenuAction::CodeIndex) => dialogs::code_index::open(ctx),
                 Some(MenuAction::Swarm) => dialogs::swarm::open(ctx),
                 Some(MenuAction::Cleanup) => dialogs::cleanup::open(ctx, &self.app),
                 Some(MenuAction::SpecCreate) => dialogs::spec_create::open(ctx),
@@ -598,6 +599,7 @@ impl Shell {
         if !quit_asking {
             dialogs::diff_view::show(ui.ctx(), &mut self.app, &palette);
             dialogs::about::show(ui.ctx(), &palette);
+            dialogs::code_index::show(ui.ctx(), &self.app, &palette);
             if let Some(goal) = dialogs::swarm::show(ui.ctx(), &palette) {
                 self.app.start_swarm(&goal, None);
             }
@@ -828,6 +830,7 @@ impl Shell {
             // A dialog opens from egui memory alone, so it needs no runtime:
             // the window still answers its ribbon before it is wired up.
             MenuAction::About => dialogs::about::open(ctx),
+            MenuAction::CodeIndex => dialogs::code_index::open(ctx),
             MenuAction::Swarm => dialogs::swarm::open(ctx),
             MenuAction::Cleanup => dialogs::cleanup::open(ctx, &self.app),
             MenuAction::SpecCreate => dialogs::spec_create::open(ctx),

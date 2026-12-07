@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added: the ribbon's Home tab has a new **Resources** group carrying a
+  **CodeIndex** entry, drawn with the `database` icon (added to the bundled icon
+  subset and its recorded rebuild command). It opens a Material dialog
+  (`dialogs::code_index`) reporting what the code index is doing, how big its
+  index is and where it lives: the status row names an active index, a reindex
+  in progress (`Reindexing (42 of 900 files)`), a graph build or a locked index;
+  the rows give the enabled flag, files indexed, symbols, references, full-text
+  documents, the source it read and its size on disk
+  (`codemason_types::strutil::format_size`), the language breakdown, the last
+  full and incremental runs, and what the semantic edge graph holds - or that it
+  has not been built, naming `/codeindex graph build` - with the index's own
+  `<project>/.codemason/codeindex` path drawn whole under its caption rather
+  than cut at the dialog's edge. Every figure comes from the lock-free probes
+  `/codeindex show` already reads (`CodeIndex::try_status`,
+  `try_graph_status`, `graph_busy`, `reindex_progress`), so a background reindex
+  or graph build leaves the window answering, and its figures are reported as
+  the background run that holds the index instead of the dialog blocking on the
+  store lock. Every reason for having no figures is said rather than shown as an
+  empty table: with no index open the dialog says whether it is off (naming
+  `/codeindex on`) or enabled but not yet opened, and a hint under the table
+  names `/codeindex rebuild` when the full-text index is empty or out of step
+  with the symbols. Close, `Esc` or a click outside dismisses it, and while it
+  is open the shell routes no keys to the App and gates the native menu as
+  modal, so a shortcut cannot act on the session behind it.
+
 ## [1.0.189] - 2026-12-07
 
 The ribbon's **Agent > Run** group carries both ends of a pull request: **Wrap

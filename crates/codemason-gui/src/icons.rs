@@ -140,11 +140,13 @@ pub enum Icon {
     Autofix,
     /// Delete something unused (`delete`).
     Delete,
+    /// The code index (`database`).
+    Database,
 }
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 56] = [
         Self::Read,
         Self::Edit,
         Self::Command,
@@ -200,6 +202,7 @@ impl Icon {
         Self::Quote,
         Self::Autofix,
         Self::Delete,
+        Self::Database,
     ];
 
     /// The icon's character in the Material Symbols font.
@@ -261,6 +264,7 @@ impl Icon {
             Self::Quote => "\u{e244}",
             Self::Autofix => "\u{e863}",
             Self::Delete => "\u{e872}",
+            Self::Database => "\u{f20e}",
         }
     }
 
@@ -323,6 +327,7 @@ impl Icon {
             Self::Quote => "qt",
             Self::Autofix => "afx",
             Self::Delete => "del",
+            Self::Database => "db",
         }
     }
 }

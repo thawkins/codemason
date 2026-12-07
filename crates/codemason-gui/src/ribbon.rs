@@ -210,6 +210,14 @@ pub const TABS: &[RibbonTab] = &[
                 label: "Turn",
                 items: &[STOP, command("Compact", Icon::Compact, UiCommand::Compact)],
             },
+            RibbonGroup {
+                label: "Resources",
+                items: &[RibbonItem {
+                    label: "CodeIndex",
+                    icon: Icon::Database,
+                    action: RibbonAction::Menu(MenuAction::CodeIndex),
+                }],
+            },
         ],
     },
     RibbonTab {
