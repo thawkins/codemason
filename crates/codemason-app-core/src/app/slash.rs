@@ -9780,12 +9780,16 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text("[ok] **Code index** is already active and enabled.");
             }
         } else {
-            // Create and initialize the code index
-            let cwd = self.cwd_path.clone();
+            // Create and initialize the code index. The index belongs to the
+            // project, not to whatever subdirectory the prompt is in: scanning
+            // `src/` and then registering the result for the whole project
+            // would give every session in it search results missing every
+            // file outside `src/`.
+            let root = super::project_services::root_of(&self.cwd_path);
             let index_config = codemason_codeindex::types::CodeIndexConfig {
                 enabled: true,
-                project_root: cwd.clone(),
-                index_dir: cwd.join(".codemason/codeindex"),
+                project_root: root.clone(),
+                index_dir: root.join(".codemason/codeindex"),
                 scan_config: codemason_codeindex::types::ScanConfig::default(),
             };
             match codemason_codeindex::CodeIndex::open(&index_config) {
@@ -9867,10 +9871,12 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         }
         self.code_index_watch_session = None;
         self.code_index = None;
-        // Drop the registry entry too, or `code_index_for` keeps handing the
-        // disabled index to the tools of this project's sessions.
+        // Record the project as explicitly disabled. Dropping the registry
+        // entry alone is not enough: `code_index_for` would fall through to
+        // the immutable launch index that startup installed, so the launch
+        // project's sessions would keep their codeindex tools.
         self.session_processor
-            .release_project_code_index(&super::project_services::root_of(&self.cwd_path));
+            .disable_project_code_index(&super::project_services::root_of(&self.cwd_path));
         if was_active {
             self.append_assistant_text(
                                 "[no] **Code index:** disabled and deactivated. Codeindex tools will no longer be available.\n\n\

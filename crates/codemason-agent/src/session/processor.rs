@@ -648,8 +648,14 @@ pub struct SessionProcessor {
     /// Code indexes of other open projects, keyed by project root
     /// (`codemason_storage::project_root`). Registered and released by the
     /// surface that owns the sessions (spec MULTISESSION M8).
-    pub project_code_indexes:
-        parking_lot::Mutex<std::collections::HashMap<PathBuf, Arc<codemason_codeindex::CodeIndex>>>,
+    ///
+    /// `Some(index)` is a project's open index. `None` records that the
+    /// project's index was explicitly disabled (see
+    /// [`Self::disable_project_code_index`]), which keeps a disabled launch
+    /// project from being served the immutable [`Self::code_index`] fallback.
+    pub project_code_indexes: parking_lot::Mutex<
+        std::collections::HashMap<PathBuf, Option<Arc<codemason_codeindex::CodeIndex>>>,
+    >,
     /// MCP clients and tool registries of other open projects that have
     /// their own MCP configuration, keyed by project root
     /// (spec MULTISESSION M8).
@@ -2066,6 +2072,11 @@ impl SessionProcessor {
     /// (spec MULTISESSION M8): the launch project's index for a directory in
     /// the launch project, otherwise that project's registered index.
     ///
+    /// A project whose index was explicitly disabled
+    /// ([`Self::disable_project_code_index`]) has none, launch project
+    /// included: the disabled state is recorded in `project_code_indexes`, so
+    /// it also masks the launch fallback.
+    ///
     /// # Arguments
     ///
     /// * `working_dir` - a session's working directory.
@@ -2080,8 +2091,10 @@ impl SessionProcessor {
         let root = PathBuf::from(codemason_storage::project_root(
             &working_dir.display().to_string(),
         ));
-        if let Some(index) = self.project_code_indexes.lock().get(&root) {
-            return Some(Arc::clone(index));
+        match self.project_code_indexes.lock().get(&root) {
+            Some(Some(index)) => return Some(Arc::clone(index)),
+            Some(None) => return None,
+            None => {}
         }
         let launch_root = std::env::current_dir()
             .map(|cwd| PathBuf::from(codemason_storage::project_root(&cwd.display().to_string())));
@@ -2254,7 +2267,9 @@ impl SessionProcessor {
         project_root: PathBuf,
         index: Arc<codemason_codeindex::CodeIndex>,
     ) {
-        self.project_code_indexes.lock().insert(project_root, index);
+        self.project_code_indexes
+            .lock()
+            .insert(project_root, Some(index));
         self.invalidate_tool_cache();
     }
 
@@ -2269,6 +2284,22 @@ impl SessionProcessor {
         {
             self.invalidate_tool_cache();
         }
+    }
+
+    /// Records that a project's code index was explicitly disabled
+    /// (`/codeindex off`), so [`Self::code_index_for`] reports it unavailable
+    /// to that project's sessions (spec MULTISESSION M8).
+    ///
+    /// Releasing the registry entry alone is not enough for the launch
+    /// project: its sessions would fall through to the immutable
+    /// [`Self::code_index`] set at startup and keep their tools. Registering
+    /// an index for the project ([`Self::register_project_code_index`], which
+    /// `/codeindex on` does) clears the record again.
+    pub fn disable_project_code_index(&self, project_root: &std::path::Path) {
+        self.project_code_indexes
+            .lock()
+            .insert(project_root.to_path_buf(), None);
+        self.invalidate_tool_cache();
     }
 
     /// Resolve the per-turn config for a session working in `directory`

@@ -304,19 +304,46 @@ impl super::App {
     }
 
     /// Wire a code-index startup result into the App.
+    ///
+    /// The startup thread opens the *launch* project's index. If the user has
+    /// already focused a session in another project by the time the result
+    /// arrives (a worktree session, typically), the live fields hold that
+    /// project's index and watcher: installing the launch index over them would
+    /// drop the focused project's watcher and leave `/codeindex` acting on the
+    /// launch checkout. The launch project's services are parked - and
+    /// registered, so its own sessions still resolve them - instead.
     fn apply_code_index_startup(&mut self, result: CodeIndexStartupResult) {
-        if let Some(index) = result.index {
-            self.set_code_index(Some(index));
+        let CodeIndexStartupResult {
+            index,
+            watch_session,
+            fallback_thread,
+            message,
+            elapsed,
+        } = result;
+        let launch = super::project_services::launch_root();
+        if super::project_services::root_of(&self.cwd_path) == launch {
+            if let Some(index) = index {
+                self.set_code_index(Some(index));
+            }
+            self.code_index_watch_session = watch_session;
+        } else if let Some(index) = index {
+            self.session_processor
+                .register_project_code_index(launch.clone(), Arc::clone(&index));
+            let parked = super::project_services::ProjectServices {
+                code_index: Some(index),
+                watch_session,
+                code_index_enabled: true,
+            };
+            if let Some(previous) = self.project_services.insert(launch, parked) {
+                previous.stop();
+            }
         }
-        if let Some(session) = result.watch_session {
-            self.code_index_watch_session = Some(session);
-        }
-        self.code_index_fallback_thread = result.fallback_thread;
-        if !result.message.is_empty() {
-            self.append_assistant_text(&result.message);
+        self.code_index_fallback_thread = fallback_thread;
+        if !message.is_empty() {
+            self.append_assistant_text(&message);
         }
         if let Some(ref mut timings) = self.startup_timings {
-            timings.record("Code index (background)", result.elapsed);
+            timings.record("Code index (background)", elapsed);
         }
     }
 }

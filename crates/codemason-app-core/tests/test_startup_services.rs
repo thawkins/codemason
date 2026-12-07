@@ -334,3 +334,122 @@ async fn test_codeindex_toggle_registers_where_the_tools_look() {
     }
     app.stop_project_services();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_startup_services_do_not_overwrite_a_focused_worktree_index() {
+    let env = scratch_env("worktree-startup");
+    let launch = env.dir.join("project");
+    // Make the scratch project its own project root, as the launch checkout is.
+    std::fs::create_dir_all(launch.join(".git")).expect(".git");
+    let launch = launch.canonicalize().expect("canonical launch project");
+    let worktree = linked_worktree(&env.dir);
+    let worktree = worktree.canonicalize().expect("canonical worktree");
+    let mut app = offline_app();
+    app.open_startup_session(&StartupSession::New);
+    app.start_background_services();
+    // Focus a worktree session before the launch index has been delivered.
+    app.open_new_session_in(worktree.clone())
+        .expect("focus a session in the worktree");
+
+    app.await_code_index_startup().await;
+
+    let live = app
+        .code_index
+        .as_ref()
+        .expect("the worktree's index stays the live one");
+    assert_eq!(live.project_root(), worktree.as_path());
+    assert!(
+        app.code_index_watch_session.is_some(),
+        "the worktree keeps its watcher"
+    );
+    let parked = app
+        .project_services
+        .get(&launch)
+        .expect("the launch project's services are parked");
+    assert_eq!(
+        parked
+            .code_index
+            .as_ref()
+            .map(|index| index.project_root().to_path_buf()),
+        Some(launch.clone()),
+        "the startup result is parked for the launch project, not installed over the worktree"
+    );
+    assert!(
+        app.session_processor.code_index_for(&launch).is_some(),
+        "a launch-project session still resolves the launch index"
+    );
+    assert!(
+        app.session_processor.code_index_for(&worktree).is_some(),
+        "the worktree's sessions still resolve their own index"
+    );
+    app.stop_project_services();
+    drop(app.code_index_watch_session.take());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_codeindex_on_from_a_subdirectory_indexes_the_whole_project() {
+    let env = scratch_env("codeindex-subdir");
+    let project = env.dir.join("project");
+    std::fs::create_dir_all(project.join(".git")).expect(".git");
+    std::fs::create_dir_all(project.join("src")).expect("src");
+    std::fs::write(
+        project.join("src/lib.rs"),
+        "pub fn leaf() -> i32 {\n    1\n}\n",
+    )
+    .expect("src");
+    let project = project.canonicalize().expect("canonical project");
+    let mut app = offline_app();
+    app.open_startup_session(&StartupSession::New);
+    app.open_new_session_in(project.join("src"))
+        .expect("focus a session in the project's src directory");
+
+    app.execute_slash_command("/codeindex on").await;
+
+    let index = app.code_index.as_ref().expect("the index opens");
+    assert_eq!(
+        index.project_root(),
+        project.as_path(),
+        "the index belongs to the project, not to the subdirectory the prompt is in"
+    );
+    assert!(
+        project.join(".codemason/codeindex").is_dir(),
+        "the index is stored at the project root"
+    );
+    assert!(
+        !project.join("src/.codemason").exists(),
+        "nothing is created in the subdirectory"
+    );
+    assert!(
+        app.session_processor.code_index_for(&project).is_some(),
+        "every session in the project resolves the index it exposes"
+    );
+    drop(app.code_index_watch_session.take());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_codeindex_off_after_startup_unbinds_the_launch_index() {
+    let env = scratch_env("codeindex-off-startup");
+    let launch = env.dir.join("project");
+    std::fs::create_dir_all(launch.join(".git")).expect(".git");
+    let launch = launch.canonicalize().expect("canonical launch project");
+    let mut app = offline_app();
+    app.open_startup_session(&StartupSession::New);
+    app.start_background_services();
+    app.await_code_index_startup().await;
+    assert!(app.code_index.is_some(), "startup opened the launch index");
+    assert!(
+        app.session_processor.code_index_for(&launch).is_some(),
+        "the launch project resolves the index startup installed"
+    );
+
+    app.execute_slash_command("/codeindex off").await;
+
+    assert!(
+        app.session_processor.code_index_for(&launch).is_none(),
+        "off unbinds the launch index itself, not only a registry entry"
+    );
+    app.stop_project_services();
+}

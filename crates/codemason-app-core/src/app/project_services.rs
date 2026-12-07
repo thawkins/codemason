@@ -42,7 +42,7 @@ impl std::fmt::Debug for ProjectServices {
 
 impl ProjectServices {
     /// Stops the project's reindex and watcher.
-    fn stop(self) {
+    pub(super) fn stop(self) {
         if let Some(index) = &self.code_index {
             index.request_stop();
         }
@@ -63,13 +63,36 @@ pub(super) fn launch_root() -> PathBuf {
 }
 
 /// Whether `root` is a linked git worktree, i.e. its `.git` entry is a file
-/// pointing at the main checkout's `worktrees/<name>` directory rather than a
-/// directory of its own.
+/// naming a gitdir under the main checkout's `worktrees/` directory.
 ///
-/// codemason creates every session worktree this way, and such a worktree is
-/// its own project root, so it needs its own code index.
+/// codemason creates every session worktree with `git worktree add`, and such a
+/// worktree is its own project root, so it needs its own code index.
+///
+/// A submodule also has a `.git` file, but it names `.git/modules/<name>`: a
+/// submodule belongs to its superproject rather than being a project of its
+/// own, so it does not get this exemption (focusing a session in an untouched
+/// submodule must not create `.codemason/codeindex` in it).
 pub(super) fn is_linked_worktree(root: &Path) -> bool {
-    root.join(".git").is_file()
+    let Ok(content) = std::fs::read_to_string(root.join(".git")) else {
+        return false;
+    };
+    let Some(gitdir) = content.trim().strip_prefix("gitdir:") else {
+        return false;
+    };
+    let gitdir = Path::new(gitdir.trim());
+    // `git worktree add` writes an absolute path, but `worktree.useRelativePaths`
+    // makes it relative to the worktree itself.
+    let gitdir = if gitdir.is_absolute() {
+        gitdir.to_path_buf()
+    } else {
+        root.join(gitdir)
+    };
+    // A linked worktree's gitdir is `<main>/.git/worktrees/<name>`; a
+    // submodule's is `<super>/.git/modules/<path>`.
+    gitdir
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == "worktrees")
 }
 
 impl App {

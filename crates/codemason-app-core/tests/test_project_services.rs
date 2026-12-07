@@ -134,6 +134,44 @@ async fn test_project_services_project_without_codemason_dir_gets_no_index() {
     shut_down(app);
 }
 
+#[tokio::test]
+async fn test_project_services_submodule_gets_no_index() {
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp/project_services/submodule");
+    let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
+    std::fs::create_dir_all(dir.join(".git")).expect("superproject .git");
+    let submodule = dir.join("vendor/lib");
+    std::fs::create_dir_all(&submodule).expect("submodule");
+    // git writes a submodule's `.git` file the same way as a linked worktree's,
+    // but it names `.git/modules/<name>`.
+    std::fs::write(
+        submodule.join(".git"),
+        "gitdir: ../../.git/modules/vendor/lib\n",
+    )
+    .expect("submodule .git file");
+    std::fs::write(
+        submodule.join("lib.rs"),
+        "pub fn leaf() -> u8 {\n    0\n}\n",
+    )
+    .expect("source");
+    let submodule = submodule.canonicalize().expect("canonical submodule");
+    let (mut app, _a, b) = app_with_project_session(&submodule).await;
+
+    app.switch_to_session(&b)
+        .expect("focus the submodule's session");
+
+    assert!(
+        app.code_index.is_none(),
+        "a submodule belongs to its superproject and gets no index of its own"
+    );
+    assert!(
+        !submodule.join(".codemason").exists(),
+        "focusing a session in an untouched submodule creates no index files"
+    );
+    assert!(app.session_processor.code_index_for(&submodule).is_none());
+    shut_down(app);
+}
+
 /// A local streamable-HTTP MCP server advertising one `ping` tool.
 async fn spawn_mcp_server() -> std::net::SocketAddr {
     use axum::response::IntoResponse;

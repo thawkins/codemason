@@ -511,20 +511,31 @@ M8 - Per-project services (R4 decided: per project) (about 1.5-2 weeks)
   Specs, custom agents and plugin commands are reloaded on project change.
   Implemented in `crates/codemason-app-core/src/app/project_services.rs` and
   `SessionProcessor::code_index_for` / `register_project_code_index` /
-  `release_project_code_index`. A project's index is opened only when its
-  config enables indexing and it already has a `.codemason` directory, so
-  focusing a session never creates files in an unrelated project; a linked
-  git worktree is the one exception, because it is a worktree codemason
-  created for a session, it is its own project root (`project_root` stops at
-  its `.git` file) and it never has a `.codemason` directory until one is
-  created, so it gets its own index. `/codeindex on` registers the index it
-  opens under the focused project's root and `/codeindex off` releases it, so
-  a session in any project - every worktree session included - resolves the
-  index its tools need. A
+  `release_project_code_index` / `disable_project_code_index`. A project's
+  index is opened only when its config enables indexing and it already has a
+  `.codemason` directory, so focusing a session never creates files in an
+  unrelated project. A linked git worktree is the one exception: it is a
+  worktree codemason created for a session, it is its own project root
+  (`project_root` stops at its `.git` file) and it never has a `.codemason`
+  directory until one is created, so it gets its own index. The exception
+  reads the `.git` file and requires a gitdir under `worktrees/`, which is
+  what `git worktree add` writes; a submodule's `.git` file names
+  `modules/<path>` and a submodule belongs to its superproject, so it gets no
+  index of its own. The background startup opens the *launch* project's index;
+  if another project was focused first, that result is parked for the launch
+  project (and registered there) rather than installed over the focused
+  project's index and watcher. `/codeindex on` opens (and registers) the index
+  at the focused project's root, not at the subdirectory the prompt is in, and
+  `/codeindex off` records the project as explicitly disabled, which also
+  masks the immutable launch index installed at startup, so a session in any
+  project - every worktree session included - resolves exactly the index its
+  tools should see. A
   directory outside every open project gets no index (codeindex tools
   report it unavailable) rather than the launch project's. Verified by
   `crates/codemason-app-core/tests/test_startup_services.rs` (the worktree
-  gate and the toggle's registration) alongside the release/fallback tests.
+  gate, the parked startup result, the toggle's registration and the
+  subdirectory root) and `tests/test_project_services.rs` (the submodule
+  gate) alongside the release/fallback tests.
 - Phase B implementation: `SessionProcessor::open_project_mcp` /
   `release_project_mcp` / `tool_registry_for` / `project_mcp_client`. A
   project's registry is the base tools without any MCP wrapper

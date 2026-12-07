@@ -412,7 +412,21 @@
   worktree now gets its own index without the `.codemason` gate, `/codeindex on`
   registers what it opens where `SessionProcessor::code_index_for` looks, and
   `/codeindex off` releases that entry. It costs one initial reindex per worktree.
-  `tests/test_startup_services.rs` holds both halves, and both fail with the fix
+  The exemption is for linked worktrees only: its `.git` file must name a gitdir
+  under `worktrees/`, because a submodule's `.git` file names `modules/<path>`
+  and a submodule belongs to its superproject, so focusing a session in an
+  untouched submodule still creates no index files. The background index startup
+  delivers the launch project's index; when another project has been focused in
+  the meantime that result is parked for the launch project (and registered, so
+  its sessions still resolve it) instead of being installed over the focused
+  project's index and watcher, and `/codeindex` keeps acting on the project the
+  prompt is in. `/codeindex on` opens its index at the project root rather than
+  at the subdirectory the prompt is in, so it does not register a `src/`-only
+  index for every session in the project, and `/codeindex off` records the
+  project as explicitly disabled, so the immutable launch index installed at
+  startup is masked too and the launch project's sessions really lose their
+  codeindex tools. `tests/test_startup_services.rs` and
+  `tests/test_project_services.rs` cover all of it, and each fails with its fix
   reverted.
 - Fixed: the project-key migration and scope predicate left three ways for one
   checkout to reach another's memories. A team's bucket written before the
