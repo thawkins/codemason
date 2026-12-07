@@ -458,6 +458,20 @@
   `tests/test_startup_services.rs::test_a_worktree_sessions_index_does_not_make_the_worktree_dirty`
   fails with the marker removed, and `tests/test_cleanup_command.rs` and
   `tests/test_project_command.rs` cover the guards end to end.
+- Fixed: the background index startup rooted its index at the raw process cwd
+  instead of the launch *project's* root. `apply_code_index_startup` parks that
+  result under `launch_root()` - the canonical project root - so the parked index
+  named a different project from the one it was parked under wherever the two
+  forms disagree: on Windows for every launch at the project root, because
+  `current_dir()` carries no verbatim (`\\?\`) prefix while a canonical project
+  root does, which failed `Windows check & test`; and on every platform for a
+  launch from a subdirectory of a repository, where startup indexed - and wrote
+  `.codemason/codeindex` into - the subdirectory as if it were a project of its
+  own. The startup index is now opened for `launch_root()`, the same root it is
+  parked under and that `release_unused_projects` reasons about.
+  `tests/test_startup_services.rs::test_startup_index_belongs_to_the_project_not_the_launch_subdirectory`
+  reproduces the subdirectory case on any platform and fails with the fix
+  reverted (`left: .../project/src`, `right: .../project`).
 - Fixed: the project-key migration and scope predicate left three ways for one
   checkout to reach another's memories. A team's bucket written before the
   `team:<name>` namespace existed kept `project_id = ''`, so a project called

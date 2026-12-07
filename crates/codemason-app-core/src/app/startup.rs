@@ -227,7 +227,16 @@ impl super::App {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let processor = Arc::clone(&self.session_processor);
         let cwd = std::env::current_dir().unwrap_or_default();
-        let index_root = cwd.clone();
+        // The startup index is the launch *project's* index: it is parked under
+        // `launch_root()` when the user has focused another project by the time
+        // it arrives, and `release_unused_projects` reason about the same root.
+        // Building it from the raw `cwd` instead would root the index at a path
+        // that is not that project root - on Windows `current_dir()` carries no
+        // verbatim (`\\?\`) prefix while `canonicalize()` gives every project
+        // root one - so the parked index would name a different project from
+        // the one it is parked under. It is also what makes a launch from a
+        // subdirectory index the whole project rather than the subdirectory.
+        let index_root = super::project_services::launch_root();
         tokio::task::spawn_blocking(move || {
             let result = open_code_index(&processor, index_root);
             let _ = tx.send(result); // INTENTIONAL: the App may be gone at shutdown

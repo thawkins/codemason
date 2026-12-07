@@ -435,6 +435,56 @@ async fn test_codeindex_toggle_registers_where_the_tools_look() {
     app.stop_project_services();
 }
 
+/// The startup index belongs to the launch *project*, not to the directory the
+/// process was started in.
+///
+/// `apply_code_index_startup` parks the startup index under the canonical
+/// project root, so an index rooted at a launch subdirectory would name a
+/// project the App never handles and would store its files outside the
+/// project's own state directory. A launch at the project root itself hits the
+/// same disagreement on Windows, where `current_dir()` carries no verbatim
+/// (`\\?\`) prefix but a canonical project root does; a subdirectory reproduces
+/// it on every platform.
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_startup_index_belongs_to_the_project_not_the_launch_subdirectory() {
+    let env = scratch_env("startup-subdir-index");
+    let project = env.dir.join("project");
+    // Make the scratch project its own project root, as the launch checkout is.
+    std::fs::create_dir_all(project.join(".git")).expect(".git");
+    std::fs::create_dir_all(project.join("src")).expect("src");
+    std::fs::write(
+        project.join("src/lib.rs"),
+        "pub fn leaf() -> i32 {\n    1\n}\n",
+    )
+    .expect("src");
+    let project = project.canonicalize().expect("canonical project");
+    // env-isolation: scratch_env holds the binary-wide env lock for this test
+    std::env::set_current_dir(project.join("src")).expect("launch from the subdirectory");
+
+    let mut app = offline_app();
+    app.open_startup_session(&StartupSession::New);
+    app.start_background_services();
+
+    app.await_code_index_startup().await;
+
+    let index = app.code_index.as_ref().expect("the startup index opens");
+    assert_eq!(
+        index.project_root(),
+        project.as_path(),
+        "the startup index is rooted at the project, not at the directory codemason was launched from"
+    );
+    assert!(
+        project.join(".codemason/codeindex").is_dir(),
+        "the index is stored in the project's own state directory"
+    );
+    assert!(
+        !project.join("src/.codemason").exists(),
+        "nothing is created in the launch subdirectory"
+    );
+    drop(app.code_index_watch_session.take());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
 async fn test_startup_services_do_not_overwrite_a_focused_worktree_index() {
