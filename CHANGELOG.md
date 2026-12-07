@@ -397,6 +397,16 @@
 
 ### Fixed
 
+- Fixed: the GUI **Tasks** and **Memory** side panes drew their lists flush into
+  the pane's own edges while every other Material surface is inset from them.
+  Both now draw through `codemason_gui::material::sheet::sheet_frame`, so the
+  list sits 12 points inside the pane and its selection highlight no longer
+  runs under the pane's border. The frame's fill is the dock pane's own
+  `surface_container_low`, so the only visible change is the inset.
+  `tests/test_side_panel_padding.rs` draws each panel into a pane of a known
+  rectangle offset from the window origin and asserts the list's rectangle
+  begins exactly one `PADDING` inside the pane's top-left corner and never
+  overruns it.
 - Fixed: the project-key migration and scope predicate left three ways for one
   checkout to reach another's memories. A team's bucket written before the
   `team:<name>` namespace existed kept `project_id = ''`, so a project called
