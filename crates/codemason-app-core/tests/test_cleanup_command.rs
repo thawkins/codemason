@@ -937,6 +937,20 @@ async fn test_cleanup_inventory_offers_a_live_worktree_as_protected() {
     assert_eq!(report.removed.len(), 1, "{report:?}");
     assert!(report.skipped.is_empty(), "{report:?}");
     assert!(!worktree.exists(), "the forced removal took the worktree");
+
+    // Removing the checkout releases the code index codemason opened inside it.
+    // Windows cannot delete a file another handle holds open, and the index
+    // keeps its SQLite database in `<worktree>/.codemason/codeindex`, so a
+    // removal that left it open was refused by git there; and no registration
+    // may be left pointing at a checkout that is gone.
+    assert!(
+        app.code_index.is_none(),
+        "the removed checkout's code index was released"
+    );
+    assert!(
+        app.session_processor.code_index_for(&worktree).is_none(),
+        "no code index is registered for the removed checkout"
+    );
 }
 
 #[tokio::test]

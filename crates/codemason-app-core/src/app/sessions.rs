@@ -24,6 +24,7 @@ use codemason_agent::message::{Message, Role};
 use codemason_agent::project::worktree::{delete_branch, remove_worktree};
 
 use super::helpers::short_session_id;
+use super::project_services::root_of;
 use super::session_ops::recover_poisoned;
 use super::session_view::{Attention, SessionView};
 use super::state::App;
@@ -2339,6 +2340,11 @@ impl App {
         // Unforced on purpose: the answer ticked "delete the worktree", not
         // "discard whatever is in it". Work in the checkout keeps it, and the
         // Cleanup dialog offers it again with the reason and its Force box.
+        //
+        // The checkout's code index is released first: on Windows its open
+        // database file inside the worktree would make git's removal fail, and
+        // the worktree the person asked to delete would be kept.
+        self.release_project_index(&root_of(path));
         match remove_worktree(&self.storage, &project, path, false) {
             Ok(_) => {
                 if let Some(branch) = branch

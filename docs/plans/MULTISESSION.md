@@ -526,7 +526,11 @@ M8 - Per-project services (R4 decided: per project) (about 1.5-2 weeks)
   worktree removal and Auto-fix's uncommitted-changes note all act on that
   verdict. `code_index_config` builds the configuration for all three sites
   that open an index (startup, project focus and `/codeindex on`), and a
-  checkout that already has its index is left alone. The exception reads the
+  checkout that already has its index is left alone. Removing a worktree
+  releases that checkout's index first (`App::release_project_index`), because
+  its open database files live inside the directory git is about to delete and
+  Windows refuses to delete a file another handle holds - the Cleanup dialog
+  and the delete-session removal both go through it. The exception reads the
   `.git` file and requires a gitdir under `worktrees/`, which is what
   `git worktree add` writes; a submodule's `.git` file names `modules/<path>`
   and a submodule belongs to its superproject, so it gets no index of its own.

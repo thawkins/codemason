@@ -92,6 +92,7 @@ use codemason_agent::team::{TeamManager, TeamStatus, TeamStore, blocking_members
 use codemason_types::event::Event;
 
 use crate::app::App;
+use crate::app::project_services::root_of;
 
 /// The team-name prefix a swarm run gives its team (`swarm-<YYYYMMDD-HHMMSS>`).
 pub const SWARM_PREFIX: &str = "swarm-";
@@ -886,6 +887,11 @@ impl App {
                                 .skipped
                                 .push(format!("{}: {reason}", entry.label)),
                             Ok(()) => {
+                                // Release codemason's own index for the checkout
+                                // before git deletes the directory: on Windows an
+                                // open database file inside it makes the removal
+                                // fail and the worktree is kept.
+                                self.release_project_index(&root_of(&entry.path));
                                 match remove_worktree(
                                     &self.storage,
                                     &project,

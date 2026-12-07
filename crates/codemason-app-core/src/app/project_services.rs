@@ -186,6 +186,44 @@ impl App {
         }
     }
 
+    /// Stops and drops the code index codemason holds for the project rooted at
+    /// `root`, so nothing codemason keeps open outlives the checkout.
+    ///
+    /// Windows refuses to delete a file another handle still holds, and a
+    /// project's index keeps its SQLite database (and its full-text index) open
+    /// inside `<root>/.codemason/codeindex`. A worktree removed while its index
+    /// is open therefore cannot be deleted: `git worktree remove` reports
+    /// `failed to delete '<path>': Invalid argument` and the checkout is kept,
+    /// although the person asked for it to go. The two removal paths that a
+    /// person drives - the Cleanup dialog and deleting a session - release the
+    /// index first through this.
+    ///
+    /// The focused project's services live in the `App`'s own fields and every
+    /// other project's in [`App::project_services`], so both are released, along
+    /// with the session processor's registry, which is what tool dispatch
+    /// reads.
+    ///
+    /// # Arguments
+    ///
+    /// * `root` - the project root, as [`root_of`] resolves it.
+    ///
+    /// # Returns
+    ///
+    /// Nothing: a project that has no index is left as it is.
+    pub(super) fn release_project_index(&mut self, root: &Path) {
+        if root_of(&self.cwd_path) == root {
+            if let Some(index) = self.code_index.take() {
+                index.request_stop();
+            }
+            // Dropping the session stops the watcher and joins its worker, whose
+            // own handle on the index would otherwise keep the database open.
+            self.code_index_watch_session = None;
+        } else if let Some(services) = self.project_services.remove(root) {
+            services.stop();
+        }
+        self.session_processor.release_project_code_index(root);
+    }
+
     /// Opens a project's code index when its config enables indexing and
     /// codemason has been used there before (it has a `.codemason` directory), so
     /// focusing a session never creates index files in an unrelated project.

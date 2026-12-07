@@ -472,6 +472,23 @@
   `tests/test_startup_services.rs::test_startup_index_belongs_to_the_project_not_the_launch_subdirectory`
   reproduces the subdirectory case on any platform and fails with the fix
   reverted (`left: .../project/src`, `right: .../project`).
+- Fixed: a session worktree could not be removed while its own code index was
+  open. A project's index keeps its SQLite database and full-text index open
+  inside `<worktree>/.codemason/codeindex`, and Windows refuses to delete a file
+  another handle still holds: `git worktree remove` then reported
+  `error: failed to delete '<path>': Invalid argument`, so the Cleanup dialog
+  kept a checkout the person had ticked (Force included) and deleting a session
+  with `Delete its worktree and branch too` kept the worktree, naming git's error
+  instead of removing it. The Cleanup pass and the delete-session checkout
+  removal now release the checkout's code index first
+  (`App::release_project_index`: the focused project's index and watcher from
+  the `App`'s own fields, a parked project's from `App::project_services`, and
+  the `SessionProcessor` registry that tool dispatch reads), so no handle of
+  codemason's outlives the directory; on Linux the open file was deletable and
+  the removal looked fine, which is why only `Windows check & test` saw it.
+  `tests/test_cleanup_command.rs::test_cleanup_inventory_offers_a_live_worktree_as_protected`
+  now asserts the removed checkout's index is gone and unregistered, and fails
+  with the release removed.
 - Fixed: the project-key migration and scope predicate left three ways for one
   checkout to reach another's memories. A team's bucket written before the
   `team:<name>` namespace existed kept `project_id = ''`, so a project called
