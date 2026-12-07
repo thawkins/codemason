@@ -15,7 +15,9 @@
 //! what the panel will hold ([`EMPTY_TEXT`], [`EMPTY_HINT`]).
 //!
 //! The lines are virtualised ([`show_lines`]); the list follows app-core's
-//! `tasks_scroll_offset` (Ctrl+PageUp/PageDown, lines from the bottom).
+//! `tasks_scroll_offset` (Ctrl+PageUp/PageDown, lines from the bottom). The list
+//! is drawn in the Material side-sheet frame ([`sheet_frame`]), so it is inset
+//! from the pane's edges instead of running into them.
 //!
 //! Dependencies: `codemason-app-core`, `codemason-storage` (the DAG) and
 //! `egui`.
@@ -25,6 +27,7 @@ use codemason_app_core::styled::ThemeColor;
 use egui::{Color32, Role};
 
 use super::rows::{Follow, Line, label_panel, show_lines};
+use crate::material::sheet::sheet_frame;
 use crate::palette::Palette;
 
 /// Accessible label of the task list.
@@ -116,7 +119,7 @@ fn lines(app: &App, palette: &Palette) -> Vec<Line> {
 }
 
 /// Draw the Tasks panel into `ui`, refreshing app-core's task cache first
-/// when it is dirty.
+/// when it is dirty, inside [`sheet_frame`]'s padding.
 ///
 /// # Arguments
 ///
@@ -126,14 +129,18 @@ fn lines(app: &App, palette: &Palette) -> Vec<Line> {
 pub fn tasks_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     app.refresh_tasks_cache();
     let lines = lines(app, palette);
-    let drawn = show_lines(
-        ui,
-        "tasks_rows",
-        lines.len(),
-        |index| lines.get(index).cloned().unwrap_or_default(),
-        None,
-        |_| false,
-        Follow::FromBottom(app.tasks_scroll_offset),
-    );
+    let drawn = sheet_frame(palette)
+        .show(ui, |ui| {
+            show_lines(
+                ui,
+                "tasks_rows",
+                lines.len(),
+                |index| lines.get(index).cloned().unwrap_or_default(),
+                None,
+                |_| false,
+                Follow::FromBottom(app.tasks_scroll_offset),
+            )
+        })
+        .inner;
     label_panel(ui, drawn.rect, "tasks_list", Role::List, TASKS_LABEL);
 }

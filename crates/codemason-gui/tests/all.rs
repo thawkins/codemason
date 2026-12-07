@@ -242,6 +242,8 @@ mod test_sessions_row_card;
 mod test_sessions_row_tooltip;
 #[path = "test_sessions_team_rows_gui.rs"]
 mod test_sessions_team_rows_gui;
+#[path = "test_side_panel_padding.rs"]
+mod test_side_panel_padding;
 #[path = "test_side_panels.rs"]
 mod test_side_panels;
 #[path = "test_startup.rs"]
