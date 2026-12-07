@@ -21,7 +21,9 @@
 //!
 //! The lines are virtualised ([`show_lines`]); the cursor row is kept in
 //! view, and the list follows app-core's `memory_scroll_offset`
-//! (Ctrl+PageUp/PageDown, lines from the top).
+//! (Ctrl+PageUp/PageDown, lines from the top). The list is drawn in the Material
+//! side-sheet frame ([`sheet_frame`]), so it is inset from the pane's edges
+//! instead of running into them.
 //!
 //! Dependencies: `codemason-app-core`, `codemason-types` (byte truncation)
 //! and `egui`.
@@ -33,6 +35,7 @@ use codemason_app_core::styled::ThemeColor;
 use egui::Role;
 
 use super::rows::{Follow, Line, label_panel, show_lines};
+use crate::material::sheet::sheet_frame;
 use crate::palette::Palette;
 
 /// Accessible label of the memory list.
@@ -157,7 +160,8 @@ fn lines(app: &App, palette: &Palette) -> Vec<(Line, Option<usize>)> {
 }
 
 /// Draw the Memory panel into `ui`, refreshing app-core's memory cache first
-/// when it is dirty, and move the cursor to a clicked row.
+/// when it is dirty, and move the cursor to a clicked row. The list is drawn
+/// inside [`sheet_frame`]'s padding.
 ///
 /// # Arguments
 ///
@@ -175,15 +179,19 @@ pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                 .position(|(_, row)| *row == Some(app.memory_cursor))
         })
         .flatten();
-    let drawn = show_lines(
-        ui,
-        "memory_rows",
-        lines.len(),
-        |index| lines.get(index).map(|(l, _)| l.clone()).unwrap_or_default(),
-        cursor_line,
-        |index| lines.get(index).is_some_and(|(_, row)| row.is_some()),
-        Follow::FromTop(app.memory_scroll_offset),
-    );
+    let drawn = sheet_frame(palette)
+        .show(ui, |ui| {
+            show_lines(
+                ui,
+                "memory_rows",
+                lines.len(),
+                |index| lines.get(index).map(|(l, _)| l.clone()).unwrap_or_default(),
+                cursor_line,
+                |index| lines.get(index).is_some_and(|(_, row)| row.is_some()),
+                Follow::FromTop(app.memory_scroll_offset),
+            )
+        })
+        .inner;
     label_panel(ui, drawn.rect, "memory_list", Role::List, MEMORY_LABEL);
     if let Some(row) = drawn
         .clicked

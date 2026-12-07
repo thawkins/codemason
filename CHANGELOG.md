@@ -397,6 +397,18 @@
 
 ### Fixed
 
+- Fixed: the GUI **Tasks** and **Memory** side panes drew their lists flush into
+  the pane's own edges while every other Material surface is inset from them.
+  Both now draw through `codemason_gui::material::sheet::sheet_frame`, so the
+  list sits 12 points inside the pane and its selection highlight no longer
+  runs under the pane's border. The frame's fill is the dock pane's own
+  `surface_container_low`, so the only visible change is the inset.
+  `tests/test_side_panel_padding.rs` draws each panel into a pane of a known
+  rectangle offset from the window origin and asserts the list's rectangle
+  begins exactly one `PADDING` inside the pane's top-left corner and ends
+  inside the pane inset by the same on its right and bottom - both trailing
+  edges are measured against the padded bounds, so a margin that collapses to
+  zero fails rather than merely leaving the list inside the pane.
 - Fixed: a session running in its own git worktree had no code index at all, so
   `codeindex_search`, `codeindex_symbols`, `codeindex_references`,
   `codeindex_dependencies`, `codeindex_path`, `codeindex_explain` and the rest
