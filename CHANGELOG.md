@@ -915,6 +915,19 @@
   attaches the token only while the hop stays on the configured instance, so the
   log comes back without a credential ever leaving the instance (PR #198 review).
 
+### Security
+
+- Security: `serde_json` is upgraded from 1.0.154 to 1.0.157 for
+  RUSTSEC-2026-0649. Deserializing a `serde_json::value::RawValue` out of a
+  `serde_json::Map<String, Value>` skipped JSON validation, so a map carrying the
+  private `$serde_json::private::RawValue` key could yield a `RawValue` that was
+  not a single valid JSON value - commas or newlines it contained were then
+  emitted verbatim into the larger structure it was serialized into, which is how
+  an untrusted `role` field came to override the one the caller wrote. The
+  patched release is `>=1.0.157`; the workspace's `serde_json = "1"` constraint
+  already admitted it, so only `Cargo.lock` changed. `cargo deny check`
+  (advisories, bans, licenses, sources) and `cargo audit` are clean.
+
 ## [1.0.188] - 2026-12-04
 
 The prompt's `@` file browser opens on the `@` keystroke itself, the **Agent**
