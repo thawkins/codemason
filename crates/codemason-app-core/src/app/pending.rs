@@ -131,6 +131,9 @@ impl App {
             // A **Wrap it** press is waiting for the branch check it spawned, so
             // the pass that applies the verdict has to run without input.
             || self.wrap_it_check_outstanding()
+            // The same for a **Merge it** press and the request it is reading
+            // from its forge.
+            || self.merge_it_check_outstanding()
             || self.autofix_panel_reading();
         let sessions = std::iter::once(&self.session)
             .chain(self.background.iter())

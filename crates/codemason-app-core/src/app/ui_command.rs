@@ -63,6 +63,9 @@ pub enum UiCommand {
     /// Ask the session to commit, push, open its request and turn Auto-fix on
     /// ([`App::wrap_it`]).
     WrapIt,
+    /// Ask the session to merge the request it is bound to, once its forge says
+    /// that request is green and mergeable ([`App::merge_it`]).
+    MergeIt,
     /// Open the Claude plugin catalogue.
     Plugins,
     /// Open the connector catalogue.
@@ -165,6 +168,7 @@ impl App {
                 let _ = self.slash_resume("");
             }
             UiCommand::WrapIt => self.wrap_it(),
+            UiCommand::MergeIt => self.merge_it(),
             UiCommand::Plugins => {
                 self.open_plugin_store_category(StoreKind::Claude, "", false, CategoryFilter::all())
             }

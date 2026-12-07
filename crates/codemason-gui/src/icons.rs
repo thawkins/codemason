@@ -120,6 +120,8 @@ pub enum Icon {
     Resume,
     /// Wrap a session up: commit, push, open the request (`movie`).
     Clapper,
+    /// Merge the bound request: two streams joining into one (`call_merge`).
+    Merge,
     /// The plugin store (`extension`).
     Plugins,
     /// The connector catalogue (`hub`).
@@ -142,7 +144,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 55] = [
         Self::Read,
         Self::Edit,
         Self::Command,
@@ -188,6 +190,7 @@ impl Icon {
         Self::Provider,
         Self::Resume,
         Self::Clapper,
+        Self::Merge,
         Self::Plugins,
         Self::Connectors,
         Self::Mcp,
@@ -248,6 +251,7 @@ impl Icon {
             Self::Provider => "\u{e2bd}",
             Self::Resume => "\u{e037}",
             Self::Clapper => "\u{e404}",
+            Self::Merge => "\u{e0b3}",
             Self::Plugins => "\u{e87b}",
             Self::Connectors => "\u{e9f4}",
             Self::Mcp => "\u{e875}",
@@ -309,6 +313,7 @@ impl Icon {
             Self::Provider => "api",
             Self::Resume => "|>",
             Self::Clapper => "clap",
+            Self::Merge => "mrg",
             Self::Plugins => "plg",
             Self::Connectors => "con",
             Self::Mcp => "mcp",

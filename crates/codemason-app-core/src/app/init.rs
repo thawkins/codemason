@@ -152,6 +152,7 @@ impl App {
             ),
             pending_project_sessions: Arc::new(std::sync::Mutex::new(Vec::new())),
             wrap_it_check: Arc::new(std::sync::Mutex::new(None)),
+            merge_it_check: Arc::new(std::sync::Mutex::new(None)),
             last_request_sweep: None,
             autofix_wake: None,
             autofix_polling: None,

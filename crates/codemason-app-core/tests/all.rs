@@ -763,6 +763,8 @@ mod profile_isolation;
 mod test_context_menu_keys;
 #[path = "test_history_merge.rs"]
 mod test_history_merge;
+#[path = "test_merge_it.rs"]
+mod test_merge_it;
 #[path = "test_quit_confirmation.rs"]
 mod test_quit_confirmation;
 #[path = "test_slash_mid_turn.rs"]

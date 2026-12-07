@@ -4,6 +4,43 @@
 
 ### Added
 
+- Added: the ribbon's **Agent > Run** group has a **Merge it** entry, directly
+  after **Wrap it**, drawn with the `call_merge` icon - two streams joining into
+  one - added to the bundled icon subset and its recorded rebuild command. It
+  asks the focused session to merge the pull request (or merge request) it is
+  bound to, and only offers that when there is something to merge. The press
+  reads the session's binding first (`App::session_request_of`), so a session
+  bound to nothing is answered without any request being made; a bound request
+  is then read from its own forge (`codemason_agent::autofix::fetch_snapshot`,
+  against the remote the **binding** names and with that host's credentials, so
+  a project record re-pointed at another remote cannot redirect it) and
+  `merge_it::merge_verdict` allows the merge only for a request that is `open`
+  **and** `Snapshot::ready` - the same verdict Auto-fix's "ready to merge"
+  notice and Auto-merge act on, which is fail-closed: a running check, a failing
+  check, a conflict, an unresolved review thread, a reviewer still asking for
+  changes, or a picture the poll could not read is never ready. A request that
+  is merged, closed or not ready is refused too, and every refusal raises the
+  single-button Material alert box (title `Can't merge`) instead of only setting
+  the status line, because a click that appears to do nothing is the one answer
+  it must never give: the body names the request and what holds it (`PR #12
+  cannot be merged: a check is failing`, `it conflicts with its target branch`,
+  `a review thread is unresolved`, the forge's own structural reason when it gave
+  one, or that its checks have not finished), and a session with no request is
+  told to use **Wrap it** to open and bind one. Reading the forge is a round
+  trip, so it runs on the runtime and the verdict is applied by a later
+  `App::poll_merge_it_result` from housekeeping, scoped to the session that
+  pressed it. An allowed merge injects
+  `codemason_app_core::app::merge_it::merge_instruction` as an app turn
+  (`MessageOrigin::MergeIt`), which names the request and its URL as values,
+  names the `github_merge_pr` / `gitlab_merge_mr` tool, and tells the session to
+  stop and report rather than merge if the forge refuses. Documented in
+  `SPEC.md` (surface table and icon list); tests in
+  `crates/codemason-app-core/tests/test_merge_it.rs` (the open-and-ready rule,
+  the refusal of a merged and of a closed request, each hold named, the forge's
+  own structural reason preferred, an unfinished check refused rather than
+  invented, the alert box for no session, for no binding and for a request that
+  cannot be read) and the ribbon's own
+  `test_ribbon_agent_tab_has_provider_and_resume` for the entry's place.
 - Added: a right-click on a memory card in the Memory pane (`Alt+M`) opens that
   card's own context menu, whose `Delete` item asks before it acts and then
   removes the memory the card draws. It is the same confirmation `Delete` on the
