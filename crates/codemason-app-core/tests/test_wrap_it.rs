@@ -2,6 +2,10 @@
 //! (`codemason_app_core::app::UiCommand::WrapIt`): it asks the focused session
 //! to commit, push, open its request and turn Auto-fix on, and it refuses to
 //! ask anything at all on a shared branch.
+//!
+//! The branch check spawns git, so the press only starts it; these tests wait
+//! for the verdict the way the window does, through
+//! [`codemason_app_core::app::App::poll_wrap_it_result`].
 
 #[path = "support/mod.rs"]
 mod support;
@@ -10,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use codemason_app_core::app::UiCommand;
-use codemason_app_core::app::wrap_it::{WRAP_IT_PROMPT, branch_is_protected};
+use codemason_app_core::app::wrap_it::{WRAP_IT_PROMPT, branch_is_protected, default_branch_of};
 
 /// Run `git args` in `dir`, failing the test when it does.
 fn git(dir: &Path, args: &[&str]) {
@@ -28,14 +32,20 @@ fn git(dir: &Path, args: &[&str]) {
     );
 }
 
-/// A fresh git repository under `target/temp/wrap_it`, on `branch`. No commit
-/// is made: an unborn branch already answers `symbolic-ref -q HEAD`.
-fn repo_on(name: &str, branch: &str) -> PathBuf {
+/// The scratch root the fixtures live under (`target/temp`, never the repo).
+fn scratch(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/temp/wrap_it")
         .join(name);
     let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: the fixture may not exist yet
     std::fs::create_dir_all(&dir).expect("fixture dir");
+    dir
+}
+
+/// A fresh git repository under `target/temp/wrap_it`, on `branch`. No commit
+/// is made: an unborn branch already answers `symbolic-ref -q HEAD`.
+fn repo_on(name: &str, branch: &str) -> PathBuf {
+    let dir = scratch(name);
     git(
         &dir,
         &["init", "--quiet", &format!("--initial-branch={branch}")],
@@ -43,9 +53,38 @@ fn repo_on(name: &str, branch: &str) -> PathBuf {
     dir.canonicalize().expect("canonical")
 }
 
+/// A clone of a repository whose remote calls `trunk` its default branch, so
+/// `refs/remotes/origin/HEAD` names it. Returns the clone.
+fn clone_on_remote_default(name: &str) -> PathBuf {
+    let root = scratch(name);
+    let origin = root.join("origin.git");
+    git(
+        &root,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--initial-branch=trunk",
+            origin.to_str().expect("utf-8 path"),
+        ],
+    );
+    let seed = root.join("seed");
+    git(
+        &root,
+        &["clone", "--quiet", origin.to_str().expect("utf-8"), "seed"],
+    );
+    git(&seed, &["commit", "--quiet", "--allow-empty", "-m", "init"]);
+    git(&seed, &["push", "--quiet", "origin", "trunk"]);
+    let work = root.join("work");
+    git(
+        &root,
+        &["clone", "--quiet", origin.to_str().expect("utf-8"), "work"],
+    );
+    work.canonicalize().expect("canonical")
+}
+
 /// An app whose focused session works in a repository on `branch`.
-fn app_on(name: &str, branch: &str) -> (codemason_app_core::app::App, PathBuf) {
-    let dir = repo_on(name, branch);
+fn app_in(dir: PathBuf) -> codemason_app_core::app::App {
     let mut app = support::make_app();
     let session = app
         .session_processor
@@ -54,8 +93,29 @@ fn app_on(name: &str, branch: &str) -> (codemason_app_core::app::App, PathBuf) {
         .expect("session");
     app.session.session_id = Some(session.id);
     app.session.directory = dir.clone();
-    app.cwd_path = dir.clone();
-    (app, dir)
+    app.cwd_path = dir;
+    app
+}
+
+/// An app whose focused session works in a repository on `branch`.
+fn app_on(name: &str, branch: &str) -> (codemason_app_core::app::App, PathBuf) {
+    let dir = repo_on(name, branch);
+    (app_in(dir.clone()), dir)
+}
+
+/// Wait for the branch check the press spawned to land and be applied, holding
+/// the frame that would apply it (the window does this in housekeeping).
+async fn settle(app: &mut codemason_app_core::app::App) {
+    for _ in 0..600 {
+        if app.poll_wrap_it_result() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!(
+        "the wrap it branch check did not land within 3s; status {:?}",
+        app.status
+    );
 }
 
 #[test]
@@ -72,6 +132,21 @@ fn test_wrap_it_protected_branch_rule() {
     assert!(!branch_is_protected("feature/wrap", Some("main")));
 }
 
+#[test]
+fn test_wrap_it_reads_the_remote_default_branch_from_the_checkout() {
+    // The clone's own `refs/remotes/origin/HEAD` is the answer, not a stored
+    // project row: the read is fresh every time it is asked.
+    let dir = clone_on_remote_default("default_branch_read");
+    assert_eq!(
+        default_branch_of(&dir),
+        Ok(Some("trunk".to_string())),
+        "the checkout names its remote's default branch"
+    );
+    // A checkout with no remote has no shared branch to guard.
+    let local = repo_on("default_branch_none", "feature/local");
+    assert_eq!(default_branch_of(&local), Ok(None));
+}
+
 #[tokio::test]
 async fn test_wrap_it_refuses_on_a_protected_branch() {
     for branch in ["main", "master", "devel"] {
@@ -79,6 +154,7 @@ async fn test_wrap_it_refuses_on_a_protected_branch() {
         let before = app.session.messages.len();
 
         app.run_ui_command(UiCommand::WrapIt).await;
+        settle(&mut app).await;
 
         assert_eq!(
             app.session.messages.len(),
@@ -100,6 +176,49 @@ async fn test_wrap_it_refuses_on_a_protected_branch() {
 }
 
 #[tokio::test]
+async fn test_wrap_it_refuses_the_remotes_own_default_branch() {
+    let dir = clone_on_remote_default("refused_trunk");
+    let mut app = app_in(dir);
+    let before = app.session.messages.len();
+
+    app.run_ui_command(UiCommand::WrapIt).await;
+    settle(&mut app).await;
+
+    assert_eq!(app.session.messages.len(), before, "nothing is injected");
+    assert_eq!(app.input_queue_len(), 0, "nothing is queued");
+    assert!(
+        app.status.contains("protected branch") && app.status.contains("trunk"),
+        "the default branch is refused by name, got {:?}",
+        app.status
+    );
+}
+
+#[tokio::test]
+async fn test_wrap_it_refuses_when_the_default_branch_cannot_be_established() {
+    // A checkout with a remote and no `refs/remotes/origin/HEAD`, whose remote
+    // cannot be asked either: the guard refuses rather than assuming the branch
+    // is not shared.
+    let dir = repo_on("unknown_default", "feature/unknown");
+    git(
+        &dir,
+        &["remote", "add", "origin", "file:///nonexistent/wrap.git"],
+    );
+    let mut app = app_in(dir);
+    let before = app.session.messages.len();
+
+    app.run_ui_command(UiCommand::WrapIt).await;
+    settle(&mut app).await;
+
+    assert_eq!(app.session.messages.len(), before, "nothing is injected");
+    assert_eq!(app.input_queue_len(), 0, "nothing is queued");
+    assert!(
+        app.status.contains("set-head"),
+        "the refusal says how to record the default branch, got {:?}",
+        app.status
+    );
+}
+
+#[tokio::test]
 async fn test_wrap_it_injects_the_instruction_on_a_feature_branch() {
     let (mut app, _dir) = app_on("feature_branch", "feature/wrap-it");
     // INTENTIONAL: the prompt is what the session records; the turn it opens
@@ -108,6 +227,7 @@ async fn test_wrap_it_injects_the_instruction_on_a_feature_branch() {
     let before = app.session.messages.len();
 
     app.run_ui_command(UiCommand::WrapIt).await;
+    settle(&mut app).await;
 
     let last = app.session.messages.last().expect("the injected message");
     assert_eq!(app.session.messages.len(), before + 1);
@@ -123,6 +243,12 @@ async fn test_wrap_it_injects_the_instruction_on_a_feature_branch() {
         !app.input_history.iter().any(|h| h == WRAP_IT_PROMPT),
         "the injected instruction is not a recalled prompt"
     );
+    // The instruction says what to leave alone, so a shared checkout's
+    // unrelated edits are not swept into the commit and published.
+    assert!(
+        WRAP_IT_PROMPT.contains("did not touch in this session"),
+        "the instruction scopes the commit to this session's own changes"
+    );
 }
 
 #[tokio::test]
@@ -132,9 +258,97 @@ async fn test_wrap_it_queues_behind_a_running_turn() {
     let before = app.session.messages.len();
 
     app.run_ui_command(UiCommand::WrapIt).await;
+    settle(&mut app).await;
 
     assert_eq!(app.input_queue_len(), 1, "the instruction is queued");
     assert_eq!(app.session.messages.len(), before, "no turn was started");
     let queued = app.session.input_queue.front().expect("queued entry");
     assert_eq!(queued.text, WRAP_IT_PROMPT);
+}
+
+#[tokio::test]
+async fn test_wrap_it_drops_a_queued_instruction_when_the_branch_changes() {
+    // The running turn switches the checkout onto a shared branch after the
+    // press passed its own check: the queued instruction is dropped instead of
+    // asking for a commit and push from a branch this action refuses.
+    let (mut app, dir) = app_on("queued_branch_change", "feature/queued-then-main");
+    app.session.is_processing = true;
+    app.run_ui_command(UiCommand::WrapIt).await;
+    settle(&mut app).await;
+    assert_eq!(app.input_queue_len(), 1, "the instruction is queued");
+
+    // What the running turn does: check out `main`.
+    git(&dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    app.session.is_processing = false;
+    let before = app.session.messages.len();
+
+    app.advance_input_queue().await;
+
+    assert_eq!(
+        app.input_queue_len(),
+        0,
+        "the dropped entry is not requeued"
+    );
+    assert_eq!(app.session.messages.len(), before, "no turn was started");
+    assert!(
+        app.status.contains("protected branch") && app.status.contains("dropped"),
+        "the drop says the branch is protected, got {:?}",
+        app.status
+    );
+}
+
+#[tokio::test]
+async fn test_wrap_it_drops_a_check_that_lands_after_a_session_switch() {
+    // The verdict belongs to the session that was focused when it was pressed.
+    let (mut app, _dir) = app_on("session_switch", "feature/session-switch");
+    let before = app.session.messages.len();
+
+    app.run_ui_command(UiCommand::WrapIt).await;
+    app.session.session_id = Some("another-session".to_string());
+    settle(&mut app).await;
+
+    assert_eq!(
+        app.session.messages.len(),
+        before,
+        "the instruction does not land in the session the reader moved to"
+    );
+    assert_eq!(app.input_queue_len(), 0);
+}
+
+#[tokio::test]
+async fn test_wrap_it_queued_behind_compaction_runs_when_compaction_ends() {
+    // `/compact` leaves the boundary busy and emits no `MessageEnd`, so the
+    // entry queued behind it has to be released by the compaction poll.
+    let (mut app, _dir) = app_on("behind_compaction", "feature/behind-compaction");
+    app.session.selected_model = Some("unregistered-test-model".to_string());
+    app.session.is_processing = true;
+    app.run_ui_command(UiCommand::WrapIt).await;
+    settle(&mut app).await;
+    assert_eq!(app.input_queue_len(), 1, "the instruction is queued");
+
+    // The queued `/compact` ran: the boundary is owned by compaction.
+    app.session.is_processing = false;
+    app.session.compact_in_progress = true;
+    {
+        let mut guard = app.session.compact_result.lock().expect("compact slot");
+        *guard = Some(Ok(Vec::new()));
+    }
+
+    app.poll_compaction_result();
+    assert!(
+        app.session.queue_awaits_drain,
+        "the compaction poll asks for the queue to be drained"
+    );
+    // The compaction replaced the in-memory history, so the count the dispatch
+    // is measured against is taken after it.
+    let before = app.session.messages.len();
+
+    app.resume_queue_after_compaction().await;
+
+    assert!(
+        !app.session.queue_awaits_drain,
+        "the marker is consumed by the drain"
+    );
+    assert_eq!(app.input_queue_len(), 0, "the queued entry ran");
+    assert_eq!(app.session.messages.len(), before + 1);
 }

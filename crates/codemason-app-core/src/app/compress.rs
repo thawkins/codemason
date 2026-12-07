@@ -74,8 +74,21 @@ impl App {
 
         // FR-012-style chaining: once compaction fully completed, send the
         // message the user typed before auto-compaction was triggered.
-        if let Some((queued_text, queued_images)) = self.session.pending_send_after_compact.take() {
+        let dispatched = if let Some((queued_text, queued_images)) =
+            self.session.pending_send_after_compact.take()
+        {
             self.dispatch_user_message(queued_text, queued_images);
+            true
+        } else {
+            false
+        };
+        // A `/compact` that was itself queued starts compaction from the queue
+        // drain and leaves the boundary busy, and compaction emits no
+        // `MessageEnd`, so no turn boundary comes back for the entry behind it.
+        // Raise the drain marker unless a turn was just dispatched above, and
+        // the next housekeeping pass runs the queue (`resume_queue_after_compaction`).
+        if !dispatched && !self.session.input_queue.is_empty() {
+            self.session.queue_awaits_drain = true;
         }
     }
 

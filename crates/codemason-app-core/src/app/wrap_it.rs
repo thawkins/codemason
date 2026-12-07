@@ -12,27 +12,76 @@
 //! refuses there, says which branch it is and that pushing it is manual, and
 //! leaves the session untouched.
 //!
-//! Dependencies: `codemason-tools-vcs` (the branch the checkout is on) and the
-//! session dispatch path (`App::dispatch_message`).
+//! The branch and the remote's default branch are read by git from the checkout
+//! itself ([`resolve_wrap_verdict`]), never from the project's stored remote
+//! row: that row is cached, and can still say "no default branch" for a
+//! checkout whose `refs/remotes/<remote>/HEAD` has existed for a while. A
+//! checkout with a remote whose default branch cannot be established at all is
+//! refused too, in both places, rather than allowed on the assumption that it
+//! is not a shared branch. Reading it spawns git, so it runs on the blocking
+//! pool and a later [`App::poll_wrap_it_result`] applies the verdict: a slow
+//! checkout cannot freeze the window while the check runs.
+//!
+//! Dependencies: `codemason-tools-vcs` (the branch and the remote), the session
+//! dispatch path (`App::dispatch_message`), the queued-input drain
+//! (`App::dispatch_queued_input`) and the housekeeping poll (`App::housekeeping`).
+
+use std::path::Path;
+use std::sync::Arc;
 
 use super::autofix::current_branch;
+use super::session_ops::recover_poisoned;
 use super::{App, MessageOrigin, QueuedInput};
 
 /// The branch names a wrap-up never commits or pushes from: shared branches a
 /// session's own work does not belong on.
 pub const PROTECTED_BRANCHES: [&str; 3] = ["main", "master", "devel"];
 
+/// The remote whose default branch the guard reads.
+const REMOTE: &str = "origin";
+
 /// The instruction the entry injects into the focused session.
 pub const WRAP_IT_PROMPT: &str = "\
 Wrap this session up.
 
-1. Commit every change in this session's checkout, with a message that says why
-   the change was made, not only what changed.
+1. Commit the changes this session made, with a message that says why the change
+   was made, not only what changed. Read `git status` first, and leave anything
+   you did not touch in this session out of the commit - another hand's edits and
+   files it left untracked stay uncommitted - and say what you left out.
 2. Push the branch.
 3. Open the pull request (or merge request) that merges this branch into the
    branch it was derived from, and turn Auto-fix on for it: the `autofix_add`
    tool does the push, the request and the Auto-fix binding in one step.
 4. Report the request's number, title and URL.";
+
+/// What a **Wrap it** press decided for the focused session's checkout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WrapVerdict {
+    /// The checkout is on a branch a session may push.
+    Wrap {
+        /// The branch the checkout is on.
+        branch: String,
+        /// The remote's default branch as this check resolved it, kept so the
+        /// instruction can be re-checked when it leaves the input queue.
+        default_branch: Option<String>,
+    },
+    /// Refused: the status line says why, and nothing is injected.
+    Refuse {
+        /// The status line to show.
+        status: String,
+    },
+}
+
+/// One finished branch check, waiting for the UI thread to apply it.
+#[derive(Debug, Clone)]
+pub struct WrapCheck {
+    /// The session that was focused when the entry was pressed. The verdict
+    /// belongs to it: a check that lands after the reader moved on applies to
+    /// nothing.
+    pub session_id: String,
+    /// What the check decided.
+    pub verdict: WrapVerdict,
+}
 
 /// Whether `branch` is a shared branch a session must not push to: one of
 /// [`PROTECTED_BRANCHES`], or the name the project's remote calls its default
@@ -48,33 +97,214 @@ pub fn branch_is_protected(branch: &str, default_branch: Option<&str>) -> bool {
     PROTECTED_BRANCHES.contains(&branch) || default_branch == Some(branch)
 }
 
+/// The branch `dir`'s `origin` remote calls its default, read from the checkout
+/// and then, when it does not carry that ref, from the remote itself.
+///
+/// # Arguments
+///
+/// * `dir` - the checkout to read.
+///
+/// # Returns
+///
+/// `Ok(Some(branch))` when it is known, `Ok(None)` when the checkout has no
+/// `origin` remote (so there is no shared branch to guard), and `Err(reason)`
+/// when it has one and its default cannot be established - which the caller
+/// refuses on rather than guessing.
+///
+/// # Errors
+///
+/// Returns the reason the answer could not be established.
+pub fn default_branch_of(dir: &Path) -> Result<Option<String>, String> {
+    // A checkout with no `origin` remote has no shared branch to guard. Reading
+    // the branch at all means git runs here, so a failure is that of a checkout
+    // that is a repository without `origin`.
+    let Some(url) = git_trimmed(&["remote", "get-url", REMOTE], dir) else {
+        return Ok(None);
+    };
+    // Fresh: this is the ref the project's stored remote row is derived from, and
+    // the stored row can be older than the ref.
+    let head_ref = format!("refs/remotes/{REMOTE}/HEAD");
+    if let Some(head) = git_trimmed(&["symbolic-ref", "--short", &head_ref], dir)
+        && let Some(branch) = head.strip_prefix(&format!("{REMOTE}/"))
+        && !branch.is_empty()
+    {
+        return Ok(Some(branch.to_string()));
+    }
+    // The ref is missing (a checkout made by `git init` plus `remote add`, or a
+    // clone that never recorded it), so ask the remote once.
+    if let Some(answer) = git_trimmed(&["ls-remote", "--symref", REMOTE, "HEAD"], dir) {
+        for line in answer.lines() {
+            let mut parts = line.split_whitespace();
+            if let (Some("ref:"), Some(target)) = (parts.next(), parts.next())
+                && let Some(branch) = target.strip_prefix("refs/heads/")
+                && !branch.is_empty()
+            {
+                return Ok(Some(branch.to_string()));
+            }
+        }
+    }
+    Err(format!(
+        "`{url}` did not answer which branch is its default, so no branch is known to be shared"
+    ))
+}
+
+/// Decide whether `dir` may be wrapped: the branch it is on, and whether that
+/// branch is one a session may push.
+///
+/// Spawns git (twice, and the remote once when the checkout does not carry
+/// `refs/remotes/<remote>/HEAD`), so the caller runs it off the UI thread.
+///
+/// # Arguments
+///
+/// * `dir` - the focused session's checkout.
+#[must_use]
+pub fn resolve_wrap_verdict(dir: &Path) -> WrapVerdict {
+    let Some(branch) = current_branch(dir) else {
+        return WrapVerdict::Refuse {
+            status: "[warn] wrap it: this session is not on a branch - check one out first"
+                .to_string(),
+        };
+    };
+    let default_branch = match default_branch_of(dir) {
+        Ok(default) => default,
+        Err(reason) => {
+            return WrapVerdict::Refuse {
+                status: format!(
+                    "[warn] wrap it: {reason} - record it with `git remote set-head {REMOTE} -a` \
+                     in the checkout and try again"
+                ),
+            };
+        }
+    };
+    if branch_is_protected(&branch, default_branch.as_deref()) {
+        return WrapVerdict::Refuse {
+            status: format!(
+                "[warn] wrap it: `{branch}` is a protected branch - it can only be pushed by hand"
+            ),
+        };
+    }
+    WrapVerdict::Wrap {
+        branch,
+        default_branch,
+    }
+}
+
+/// Trimmed stdout of one git command, or `None` when it failed or printed
+/// nothing.
+fn git_trimmed(args: &[&str], dir: &Path) -> Option<String> {
+    let output = codemason_tools_vcs::git::run_git_output(args, dir)
+        .map_err(|e| tracing::debug!(error = %e, "wrap it: git unavailable"))
+        .ok()?; // INTENTIONAL: no answer is a `None` here; the reason was logged above.
+    if !output.success {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?; // INTENTIONAL: git's output is text; a non-UTF-8 answer is no answer.
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
 impl App {
     /// Ask the focused session to commit, push, open its request and turn
     /// Auto-fix on, by injecting [`WRAP_IT_PROMPT`] into it.
     ///
-    /// Refused on a protected branch ([`branch_is_protected`]): the session
-    /// stays untouched and the status line names the branch and says it can
-    /// only be pushed by hand.
+    /// The branch check ([`resolve_wrap_verdict`]) spawns git, so it runs on the
+    /// blocking pool and its verdict is applied by a later
+    /// [`App::poll_wrap_it_result`] - the press returns at once and a slow
+    /// checkout does not freeze the window while it is read.
     ///
-    /// A turn already running takes the instruction onto the input queue
-    /// rather than overlapping it, as every other app-dispatched turn does.
+    /// Refused on a protected branch, on a checkout that is on no branch, and on
+    /// a checkout whose remote's default branch cannot be established
+    /// ([`default_branch_of`]): the session stays untouched and the status line
+    /// says which of those it is.
+    ///
+    /// A turn already running takes the instruction onto the input queue rather
+    /// than overlapping it, as every other app-dispatched turn does; the
+    /// instruction is checked again as it leaves that queue
+    /// ([`App::dispatch_queued_input`]), because the turn it waited behind can
+    /// switch the checkout to a shared branch first.
     pub fn wrap_it(&mut self) {
-        let Some(branch) = current_branch(&self.branch_directory()) else {
-            self.status =
-                "[warn] wrap it: this session is not on a branch - check one out first".to_string();
+        let Some(session_id) = self.session.session_id.clone() else {
+            self.status = "[warn] No active session".to_string();
             return;
         };
-        let default_branch = self
-            .focused_project()
-            .ok()
-            .and_then(|project| project.remote)
-            .and_then(|remote| remote.default_branch);
-        if branch_is_protected(&branch, default_branch.as_deref()) {
-            self.status = format!(
-                "[warn] wrap it: `{branch}` is a protected branch - it can only be pushed by hand"
-            );
+        if self.wrap_it_check_outstanding() {
+            self.status = "wrap it: still checking the branch".to_string();
             return;
         }
+        let slot = Arc::clone(&self.wrap_it_check);
+        let dir = self.branch_directory();
+        self.status = "wrap it: checking the branch...".to_string();
+        tokio::spawn(async move {
+            let verdict = tokio::task::spawn_blocking(move || resolve_wrap_verdict(&dir))
+                .await
+                .unwrap_or_else(|error| WrapVerdict::Refuse {
+                    status: format!("[warn] wrap it: the branch check did not finish - {error}"),
+                });
+            let mut guard = recover_poisoned(slot.lock(), "wrap_it_check");
+            *guard = Some(WrapCheck {
+                session_id,
+                verdict,
+            });
+        });
+    }
+
+    /// Apply a finished branch check that [`App::wrap_it`] left on the blocking
+    /// pool, injecting the instruction or reporting the refusal.
+    ///
+    /// A check belongs to the session that was focused when it was pressed: if
+    /// the reader moved to another session before it landed, it is dropped
+    /// rather than sent to whatever is focused now.
+    ///
+    /// # Returns
+    ///
+    /// `true` when a finished check was taken off the slot, so a caller can tell
+    /// "applied (or dropped with its session)" from "still running".
+    pub fn poll_wrap_it_result(&mut self) -> bool {
+        let check = {
+            let mut guard = recover_poisoned(self.wrap_it_check.lock(), "wrap_it_check");
+            guard.take()
+        };
+        let Some(check) = check else {
+            return false;
+        };
+        if self.session.session_id.as_deref() != Some(check.session_id.as_str()) {
+            tracing::debug!(
+                session_id = check.session_id,
+                "wrap it: the branch check landed after the session changed; dropped"
+            );
+            return true;
+        }
+        match check.verdict {
+            WrapVerdict::Refuse { status } => self.status = status,
+            WrapVerdict::Wrap {
+                branch,
+                default_branch,
+            } => {
+                // Kept for the re-check a queued instruction gets as it leaves
+                // the queue: it compares against the default branch this press
+                // resolved, without querying the remote again.
+                self.session.wrap_it_default_branch = default_branch;
+                self.start_wrap_turn(&branch);
+            }
+        }
+        true
+    }
+
+    /// Whether a branch check is still running, so a second press does not
+    /// overwrite the first one's verdict, and so the window keeps waking for the
+    /// pass that applies it.
+    #[must_use]
+    pub(crate) fn wrap_it_check_outstanding(&self) -> bool {
+        recover_poisoned(self.wrap_it_check.lock(), "wrap_it_check").is_some()
+    }
+
+    /// Dispatch the instruction for a checkout that passed its check, or queue
+    /// it behind the running turn.
+    ///
+    /// # Arguments
+    ///
+    /// * `branch` - the branch the check allowed, for the status line.
+    fn start_wrap_turn(&mut self, branch: &str) {
         // The same gate an Auto-fix wake-up uses: a dispatched turn sets
         // `cancel_flag` at once but `is_processing` only on `MessageStart`, so
         // both are read and a second command queues instead of overlapping.

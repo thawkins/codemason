@@ -128,6 +128,9 @@ impl App {
             || queue_outstanding(&self.subagent_launch_results)
             || queue_outstanding(&self.startup_notices)
             || queue_outstanding(&self.pending_project_sessions)
+            // A **Wrap it** press is waiting for the branch check it spawned, so
+            // the pass that applies the verdict has to run without input.
+            || self.wrap_it_check_outstanding()
             || self.autofix_panel_reading();
         let sessions = std::iter::once(&self.session)
             .chain(self.background.iter())

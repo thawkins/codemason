@@ -3709,6 +3709,11 @@ pub struct App {
     /// waiting to be focused (spec `projects`).
     pub pending_project_sessions:
         Arc<std::sync::Mutex<Vec<crate::app::projects::PendingProjectSession>>>,
+    /// The finished branch check of the last **Wrap it** press, waiting for
+    /// [`App::poll_wrap_it_result`] to apply it (see [`crate::app::wrap_it`]).
+    /// The check spawns git, so it runs on the blocking pool and lands here
+    /// rather than blocking the press.
+    pub wrap_it_check: Arc<std::sync::Mutex<Option<crate::app::wrap_it::WrapCheck>>>,
     /// When the poll loop last looked for projects with due request counts.
     pub last_request_sweep: Option<std::time::Instant>,
     /// Wakes the running Auto-fix watcher; `None` until
