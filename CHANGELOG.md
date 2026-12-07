@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [1.0.189] - 2026-12-07
+
+The ribbon's **Agent > Run** group carries both ends of a pull request: **Wrap
+it** commits and pushes the focused session's work, opens the request and turns
+Auto-fix on, and **Merge it** lands the request the session is bound to under
+the same fail-closed ready verdict Auto-merge acts on. Auto-fix wakes the
+session when a request goes green, and its review follow-through answers a
+comment on its own thread and resolves it. Structured memories are keyed by
+project rather than by session directory, so one project can no longer read
+another's rows. The Cleanup dialog grew tabs, a git-driven worktree scan and a
+per-tab Force, the code index gives a linked worktree its own index rooted at
+the launch project, and the GUI's Tasks and Memory panes are drawn as Material
+cards. The deep-refactor audit's cars G to Z landed alongside: structural
+cleanup, ten of the longest functions split into phase helpers, and dead code
+removed.
+
 ### Added
 
 - Added: the ribbon's **Agent > Run** group has a **Merge it** entry, directly
@@ -338,6 +354,16 @@
 
 ### Changed
 
+- Changed: `github_merge_pr` and `gitlab_merge_mr` gained the optional `sha`
+  parameter, the API's merge precondition, so any caller that has checked a head
+  commit can pin the merge to it and have the forge refuse a merge of a branch
+  that has moved past it. Without `sha` both tools behave exactly as before, so
+  the addition is not a behaviour change for existing callers. **Merge it** does
+  not rely on it: the press merges through
+  `codemason_agent::autofix::merge_request`, which always sends the checked
+  commit, because an injected instruction cannot guarantee a tool argument.
+  Documented in `docs/howtos/tools/github.md` and `docs/howtos/tools/gitlab.md`
+  under each tool's parameter table.
 - Changed: the Tasks and Memory panes list their rows as Material cards instead
   of padded monospace lines. Each task is one outlined card whose first line
   carries its state as a badge (`To do`, `Active`, `Done`, `Blocked`) and its
@@ -599,6 +625,29 @@
 
 ### Fixed
 
+- Fixed: **Wrap it**'s in-flight check did not count as outstanding work, so a
+  second press during one read the empty result slot as "nothing running" -
+  `wrap_it_check_outstanding` looked only at the result slot, which is `None`
+  for the whole time the spawned git check runs. Two presses then started
+  competing checks whose verdicts overwrote each other, and the GUI - which
+  keeps its housekeeping wake only while `has_pending_work` says something is
+  outstanding - could stop waking for the very pass that would have applied the
+  verdict. It now counts the worker's own handle on the slot
+  (`Arc::strong_count > 1`) beside the slot's contents, the rule
+  `pending::slot_outstanding` states and `autofix_panel_reading` already
+  follows: a job holding the slot is a job that will still deposit there.
+  `test_wrap_it_counts_the_running_check_as_outstanding_work` holds a worker's
+  clone of the slot and requires `has_pending_work` to be true with it and false
+  without it. The same defect was fixed in **Merge it** in the commit that
+  introduced it.
+- Fixed: the **Wrap it** fixture tests borrowed whatever git identity the host
+  happened to supply, so they failed on CI with `fatal: empty ident name` - a
+  runner has no `user.name`, while a developer machine falls back to the passwd
+  gecos. Both fixtures now pass the identity with `-c` on every git call and drop
+  the machine's own config and git's identity environment variables, so the
+  fixture is the only source, and they assert it with `git var
+  GIT_AUTHOR_IDENT`, which fails on any host whose identity is not theirs - the
+  dependency is checked rather than assumed.
 - Fixed: the bash security layer 4 syntax check (`validate_bash_syntax`) capped
   `bash -n` at one second and treated a timeout as a syntax error, so a shell
   that was merely slow to *start* refused a valid command: on a loaded Windows

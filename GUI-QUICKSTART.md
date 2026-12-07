@@ -84,7 +84,7 @@ for it):
 - A ribbon carries the commands. Its tabs are File (open a project, a new
   project folder, Quit), Home (sessions, undo and redo, copy, stop, compact),
   Insert (attach images, templates), Agent (provider, model, agent, loop, swarm,
-  resume, and a Maintenance group holding Cleanup), View (the Log,
+  resume, wrap, merge, and a Maintenance group holding Cleanup), View (the Log,
   Profile, Tasks and Memory panels, theme), Review (cost, stats, doctor), Spec
   (Create, List, Implement) and Help (About). Every button runs a command
   codemason already has

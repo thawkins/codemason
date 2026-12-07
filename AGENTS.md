@@ -87,8 +87,7 @@ differ, this file wins; the resolutions are stated inline.
   guard checks that cover it (listed in AGENTS-LANGUAGE.md, "AI-Assisted
   Changes"). Work reaches `main` only through a pull request a human reviews.
   The guide's picture of agents that plan and ship end-to-end on their own does
-  not apply here: autonomy ends at a local commit, and pushing still needs the
-  explicit instruction in "GitHub Access".
+  not apply here: autonomy ends at a local commit.
 - **A generated test must prove something.** Write the test, then show it fails
   without the fix (remove or invert the fix, see the failure, restore it). Never
   edit or weaken an existing assertion to make a change pass; an existing test
@@ -203,7 +202,6 @@ If yes, send.
 - When asked to "push to remote", update the SPEC.md, README.md, STATS.md, QUICKSTART.md and CHANGELOG.md files with all recent activity and spec changes, construct a suitable commit message based on recent activity, commit all changes and push the changes to the remote repository.
 - When asked to "push release to remote", update the release number, and then follow the "push to remote" process. **Commit Message Rule**: Do not use "chore: bump version to ...", instead use "Version: <version_number>".
 - When initializing a new repo, add BUG, FEATURE, TASK and CHANGE issue templates only do this once.
-- **CRITICAL — NEVER push without explicit instruction**: Do not push changes to remote unless the user explicitly says words like "push to remote", "push to github", "push these changes", or "commit and push". This is a strict, non-negotiable rule. Even if you have modified files and the user says "looks good" or "that works", you still MUST NOT push until the user gives an explicit push command.
 - Do not tag releases unless specifically told to.
 - DO NOT use "git checkout" to rewind files, this ALWAYS results in lost work.
 - **Do not poll pull requests.** Do not use `gh pr` (or any equivalent polling loop) to monitor a GitHub pull request. Enable Auto-fix on the PR instead (`autofix_add`, or the session menu's Auto-fix entry): it watches the request and wakes this session when CI fails, the branch conflicts or a reviewer comments.

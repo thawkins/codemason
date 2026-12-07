@@ -1579,6 +1579,24 @@ row's menu: once the request is ready (checks green on the latest commit, no
 conflicts, every review thread resolved, and the forge says it can merge) it
 is merged with the repository's default method and its branch is deleted.
 The request's card in the Auto-fix panel then starts with `auto-merge on`.
+The ribbon's **Agent > Run** group carries both ends of that cycle without a
+typed prompt. **Wrap it**, after **Resume**, asks the focused session to commit
+the changes *it* made (reading `git status` first and leaving another hand's
+edits and untracked files out of the commit), push the branch, open the pull
+request against the branch it was derived from and turn Auto-fix on; it refuses
+on a protected branch - `main`, `master`, `devel`, or whatever the checkout's
+remote calls its default branch, read from git itself rather than from a cached
+project row - and it re-checks the branch when the instruction leaves the input
+queue, in case the turn it waited behind switched the checkout. **Merge it**,
+after **Wrap it**, merges the request the session is bound to, but only when the
+same fail-closed ready verdict Auto-merge acts on allows it, and it merges at
+the commit that check approved: the merge is done on the binding's own
+repository and host, so a session bound to a request elsewhere cannot merge that
+repository's same-numbered request and a GitHub Enterprise binding is reached
+through its configured API URL. When it cannot merge it raises a `Can't merge`
+box naming the request and what holds it (a failing or unfinished check, a
+conflict, an unresolved review thread, a reviewer still asking for changes)
+rather than a click that appears to do nothing.
 Auto-merge belongs to that one request: when the session is bound to a
 different request (a new pull request the agent opens, say), it is off again
 until you turn it on for the new one. A GitHub App that is installed on the

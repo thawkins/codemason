@@ -2,6 +2,43 @@
 
 **Version:** 1.0.188
 
+> **A finished request can be landed and a session wrapped up from the window,
+> and the Tasks and Memory panes became cards (unreleased).** No crate is added
+> or removed. The ribbon's **Agent > Run** group gains **Wrap it** and, directly
+> after it, **Merge it** (`MenuAction::Command(UiCommand::WrapIt | MergeIt)`;
+> `crates/codemason-app-core/src/app/wrap_it.rs`, new, and `app/merge_it.rs`,
+> new), both applied from housekeeping rather than the UI thread
+> (`App::poll_wrap_it_result`, `App::poll_merge_it_result`) so a slow checkout or
+> forge cannot freeze the window. **Merge it** merges through the path Auto-merge
+> already uses, `codemason_agent::autofix::merge_request` (+322 in
+> `autofix.rs`), which names the repository and host from the session's
+> *binding* and sends the checked head commit as the forge's `sha` precondition;
+> `github_merge_pr` / `gitlab_merge_mr` gain that optional `sha` for their own
+> callers (`crates/codemason-tools-vcs/src/github/github_prs.rs` +320,
+> `gitlab/gitlab_mrs.rs` +249). Both entries count a press that is still running
+> as outstanding work (`Arc::strong_count` on the result slot, the rule
+> `pending::slot_outstanding` states), so a second press cannot start a competing
+> check. The Tasks and Memory panes draw through one shared card painter
+> (`crates/codemason-gui/src/panels/item_card.rs`, new, +548;
+> `material/card.rs` +31 for `CardLine`/`LineTone`), and a memory card carries its
+> own context menu keyed by the memory's id rather than by its row, so a list
+> refresh cannot hand an open `Delete` to the card that took the vacated place
+> (`panels/memory.rs` +428). `crates/codemason-storage/src/storage.rs` (+639/-)
+> moves structured memories onto a project scope (schema 19), so a session in its
+> own worktree recalls what the project's other sessions stored; pinned by
+> `tests/test_memory_project_migration.rs` (+373) and
+> `test_memory_crud.rs` (270/-). Measured on this tree at `1.0.188` with
+> `git ls-files 'crates/**/*.rs' 'src/*.rs'`: **2,421** Rust files and
+> **1,837,200** lines, of which **1,549** files sit under a crate's `tests/`.
+> (The counts quoted in the notes below were taken with `find crates src -name
+> '*.rs'`, which also walks the git-ignored `crates/*/target/temp/` scratch tree
+> and so overstates the file count; the tracked figures above are the ones to
+> compare across releases.) The two ribbon entries and the card panes are
+> documented in `README.md`, `QUICKSTART.md`, `GUI-QUICKSTART.md` and `SPEC.md`;
+> `CHANGELOG.md` carries the entries. `cargo check` and `cargo audit` (1,627
+> advisories, 1,031 crates, no vulnerabilities) are clean on this tree; the
+> per-feature suites named above are the pins the changes were landed with.
+>
 > **The Cleanup dialog became a tickable tree, worked through a step at a time
 > (unreleased).** No crate is added or removed. The dialog gains three tabs -
 > **Worktrees**, **Swarm folders**, **Team folders**, each labelled with its

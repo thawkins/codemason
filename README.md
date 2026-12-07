@@ -286,7 +286,18 @@ per-project state lives in `.codemason/`. Start with
   that collapses every expanded block, a down-arrow **Scroll to the bottom of
   the transcript** button brings the transcript back to its newest line, and
   at its right end a **Clear** button empties the draft (closing any `/` or `@`
-  completion opened for it) and puts the caret back at its start.
+  completion opened for it) and puts the caret back at its start. The ribbon's
+  **Agent > Run** group carries both ends of the pull-request cycle without a
+  typed prompt: **Wrap it**, after **Resume**, asks the focused session to commit
+  what *it* changed, push the branch, open the request and turn Auto-fix on
+  (refusing on a protected branch, and reading the remote's default branch with
+  git rather than from a cached project row), and **Merge it**, after **Wrap
+  it**, merges the request the session is bound to - only when the same
+  fail-closed ready verdict Auto-merge acts on allows it, pinned to the commit
+  that was checked, and performed on the binding's own repository and host so a
+  checkout in another repository cannot redirect it - raising a `Can't merge`
+  box that names what holds the request instead of appearing to do nothing when
+  it cannot.
   `Ctrl+P` opens a command palette over
   actions, slash commands, themes, agents and sessions; every shortcut can be
   rebound in
