@@ -4300,6 +4300,17 @@ pub struct VcsAutofixConfig {
     /// asking. Set it to `false` to bind without watching.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_on: Option<bool>,
+    /// Whether a request that goes green wakes its session instead of only
+    /// being announced; default `false`.
+    ///
+    /// Every other trigger describes work to do. A green request has none, so
+    /// the ready verdict is published as a notice and the session is left
+    /// alone; a project that wants the agent to verify and report the mergeable
+    /// commit sets this to `true`. It is global rather than per binding because
+    /// it costs a model turn on every request that lands, which a team decides
+    /// once rather than per pull request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_on_green: Option<bool>,
 }
 
 impl VcsAutofixConfig {
@@ -4320,6 +4331,12 @@ impl VcsAutofixConfig {
     #[must_use]
     pub fn default_on(&self) -> bool {
         self.default_on.unwrap_or(true)
+    }
+
+    /// Whether a request that goes green wakes its session: default `false`.
+    #[must_use]
+    pub fn wake_on_green(&self) -> bool {
+        self.wake_on_green.unwrap_or(false)
     }
 }
 

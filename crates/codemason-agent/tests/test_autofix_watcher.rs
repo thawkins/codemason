@@ -56,6 +56,36 @@ fn github_watcher(storage: &Arc<Storage>, server: &MockServer) -> AutofixWatcher
     )
 }
 
+/// A GitHub watcher over `config` rather than the defaults, for the settings a
+/// test is about (`wake_on_green`).
+fn github_watcher_with(
+    storage: &Arc<Storage>,
+    server: &MockServer,
+    config: &VcsAutofixConfig,
+) -> AutofixWatcher {
+    let uri = server.uri();
+    let sources: SourceResolver = Arc::new(move |_| {
+        Some(RequestSource::GitHub(GitHubClient::with_base_url(
+            uri.clone(),
+            "t".to_string(),
+        )))
+    });
+    AutofixWatcher::new(
+        Arc::clone(storage),
+        Arc::new(EventBus::default()),
+        sources,
+        config,
+    )
+}
+
+/// `vcs.autofix` with the green wake-up asked for.
+fn wake_on_green() -> VcsAutofixConfig {
+    VcsAutofixConfig {
+        wake_on_green: Some(true),
+        ..VcsAutofixConfig::default()
+    }
+}
+
 fn gitlab_watcher(storage: &Arc<Storage>, server: &MockServer) -> AutofixWatcher {
     let uri = server.uri();
     let sources: SourceResolver = Arc::new(move |_| {
@@ -1442,6 +1472,130 @@ async fn test_autofix_watcher_github_reports_ready_to_merge_once_per_commit() {
     let pushed = triggers(&watcher.tick().await);
     assert_eq!(pushed.len(), 1, "{pushed:?}");
     assert_eq!(pushed[0].0, "ready");
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_green_wakes_the_session_when_configured() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher_with(&storage, &server, &wake_on_green());
+
+    GithubPoll::default().mount(&server).await;
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    let (kind, summary, prompt) = &fired[0];
+    assert_eq!(kind, "ready", "the green wake-up keeps the ready kind");
+    assert_eq!(
+        summary,
+        "PR #7 ready to merge: checks are green, no conflicts, no unresolved review threads"
+    );
+    assert!(
+        prompt.contains("Auto-fix: PR #7 went green (commit aaaaaaaaaa)."),
+        "the headline names the commit that can land: {prompt}"
+    );
+    // The guard rail still leads, and still forbids the two things this session
+    // must never do to a request it did not open.
+    let guard = prompt
+        .find("Never merge the PR #7 and never force-push")
+        .expect("the guard rail is in the wake-up");
+    assert!(
+        guard < prompt.find("Fix").expect("the title is quoted below it"),
+        "the guard rail precedes the forge-chosen title: {prompt}"
+    );
+    assert!(
+        prompt.contains("every review thread is resolved"),
+        "it says what it checked: {prompt}"
+    );
+    assert!(
+        prompt.contains("Do not merge it"),
+        "merging stays Auto-merge's call: {prompt}"
+    );
+
+    assert!(
+        watcher.tick().await.is_empty(),
+        "the same commit is not woken about twice"
+    );
+
+    // A new commit is a new verdict, and a new wake-up.
+    GithubPoll {
+        sha: SHA_B,
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    let pushed = triggers(&watcher.tick().await);
+    assert_eq!(pushed.len(), 1, "{pushed:?}");
+    assert_eq!(pushed[0].0, "ready");
+    assert!(
+        pushed[0].2.contains("commit bbbbbbbbbb"),
+        "the new commit is named: {}",
+        pushed[0].2
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_green_wake_stands_down_for_auto_merge() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(
+        storage.set_session_automerge("s", true).expect("automerge"),
+        "Auto-merge is armed for this binding"
+    );
+    let watcher = github_watcher_with(&storage, &server, &wake_on_green());
+
+    // Mounted after the poll, which resets the server: the merge settings read
+    // and the merge itself.
+    GithubPoll::default().mount(&server).await;
+    get(
+        &server,
+        "/repos/acme/app",
+        json!({ "allow_squash_merge": true, "delete_branch_on_merge": true }),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/app/pulls/7/merge"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "merged": true })))
+        .mount(&server)
+        .await;
+
+    let fired = triggers(&watcher.tick().await);
+    let ready = fired
+        .iter()
+        .find(|(kind, _, _)| kind == "ready")
+        .unwrap_or_else(|| panic!("the ready verdict is still reported: {fired:?}"));
+    assert!(
+        ready.2.is_empty(),
+        "the merge is the action, so nothing wakes the session: {ready:?}"
+    );
+    assert!(
+        fired.iter().any(|(kind, _, _)| kind == "merged"),
+        "the merge is reported instead: {fired:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_green_wake_skips_a_commit_already_woken_about() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher_with(&storage, &server, &wake_on_green());
+
+    // The session was woken to fix this very commit; a re-run that then goes
+    // green is not news about work that is still in flight.
+    GithubPoll {
+        checks: &[(11, "completed", "failure")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    let red = triggers(&watcher.tick().await);
+    assert_eq!(red.len(), 1, "{red:?}");
+    assert_eq!(red[0].0, "ci");
+
+    GithubPoll::default().mount(&server).await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a commit the session was woken about is never announced green"
+    );
 }
 
 #[tokio::test]
