@@ -125,9 +125,17 @@ fn test_status_bar_shows_autopilot_on_after_alt_o() {
 
 #[test]
 fn test_status_bar_counts_down_the_autopilot_time_limit() {
-    // Alt+O arms a 5000 s limit; a frame drawn moments after the start stamp
-    // is still inside the first second, so the full 01:23:20 shows.
-    let rig = rig(press_alt_o);
+    // Alt+O arms a 5000 s limit. The countdown is drawn from the start stamp,
+    // so the stamp is taken again immediately before the frame that asserts it:
+    // on a loaded machine a whole second can pass between arming autopilot and
+    // the frame that drew it, which turned the full 01:23:20 into 01:23:19.
+    let mut rig = rig(press_alt_o);
+    rig.harness
+        .state_mut()
+        .app_mut()
+        .session
+        .autopilot_started_at = Some(std::time::Instant::now());
+    rig.harness.run();
     rig.harness.get_by_label("[01:23:20]");
 }
 

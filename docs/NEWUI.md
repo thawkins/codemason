@@ -138,7 +138,7 @@ egui keeps.
 | Segmented button | `segmented.rs` | Used for ribbon view toggles |
 | Tabs (primary) | `tabs.rs` | 3 pt active indicator under label |
 | Menu | `menu.rs` | `surface_container`, elevation 2, 48 pt rows |
-| Card (elevated/filled/outlined) | `card.rs` | Elevation via layered soft shadows |
+| Card (elevated/filled/outlined) | `card.rs` | Elevation via layered soft shadows; `paint_card` and `paint_card_filled` paint that surface for a card the caller lays out itself, the filled variant for a card whose state changes its fill (the selected row of a list) |
 | Text field (outlined) | `text_field.rs` | Wraps `TextEdit`; label, supporting text, error state |
 | Dialog | `dialog.rs` | 28 pt radius, `surface_container_high`, actions bottom-right |
 | Navigation drawer / side sheet frame | `sheet.rs` | Frames for left and right panes |
@@ -228,6 +228,13 @@ Done for the `document-*` themes, with these differences:
      Material frame.
 - The slider holds a new zoom until the pointer is released: applying it
   while dragging rescales the slider under the pointer.
+   - Superseded: the Tasks and Memory panes no longer draw `panels/rows.rs`
+     lines. Each row is one Material card (`panels/item_card.rs`: an outlined
+     surface with the row's state as a badge, its name in the window's bold
+     proportional body type, its facts at the right edge and anything else worth
+     saying on supporting lines under it), so a task or a memory reads as a card
+     rather than as a monospace row with padded columns. `rows.rs` still draws
+     the Log and Profile panes.
 
 1. **Left drawer**: Sessions pane framed as a standard navigation drawer
    (`surface_container_low`, active row as `secondary_container` pill).

@@ -70,8 +70,37 @@ pub fn card_frame(kind: CardKind, palette: &Palette) -> Frame {
 /// * `rect` - the card's rectangle.
 pub fn paint_card(ui: &egui::Ui, kind: CardKind, palette: &Palette, rect: egui::Rect) {
     let frame = card_frame(kind, palette);
+    paint_over(ui, &frame, rect, frame.fill);
+}
+
+/// Paint `kind`'s card surface into `rect` filled with `fill` instead of the
+/// kind's own fill, for a card whose state changes its colour - the selected
+/// row of a list fills with `secondary_container` - while it keeps the kind's
+/// corners and border.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to paint in.
+/// * `kind` - the card's style.
+/// * `palette` - the colours.
+/// * `rect` - the card's rectangle.
+/// * `fill` - the role the card's surface is filled with.
+pub fn paint_card_filled(
+    ui: &egui::Ui,
+    kind: CardKind,
+    palette: &Palette,
+    rect: egui::Rect,
+    fill: egui::Color32,
+) {
+    paint_over(ui, &card_frame(kind, palette), rect, fill);
+}
+
+/// Fill `rect` and stroke its border as `frame` says, with `fill` as the
+/// surface. Both painters above draw here, so a card looks one way however it
+/// was placed.
+fn paint_over(ui: &egui::Ui, frame: &Frame, rect: egui::Rect, fill: egui::Color32) {
     let painter = ui.painter();
-    painter.rect_filled(rect, frame.corner_radius, frame.fill);
+    painter.rect_filled(rect, frame.corner_radius, fill);
     if frame.stroke != Stroke::NONE {
         painter.rect_stroke(rect, frame.corner_radius, frame.stroke, StrokeKind::Inside);
     }

@@ -76,7 +76,7 @@ use crate::material::feedback::plain_tooltip;
 use crate::material::list::{DENSE_HEIGHT, Disclosure, dense_item};
 use crate::material::menu::menu_item;
 use crate::material::strip;
-use crate::material::{elided_galley, label_font, paint_focus_ring, paint_state_layer};
+use crate::material::{elided_galley, label_font, paint_focus_ring, paint_state_layer, type_scale};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
@@ -408,33 +408,6 @@ pub use codemason_types::autofix_text::AUTOMERGE_FACT;
 
 /// Space between the lines of a card, in points.
 const LINE_GAP: f32 = space::XS;
-
-/// The factor the window's body type size bears to the M3 body size: 1.0 for
-/// the scale [`crate::metrics::text_size`] writes, and more when the reader's
-/// text is set larger.
-///
-/// A card's lines are the text it draws, so every height it reserves is
-/// measured from these fonts rather than written down as a number of points: a
-/// window that sets its body text at 20 points must not draw 14 point lines in
-/// rows sized for a 14 point scale.
-///
-/// # Arguments
-///
-/// * `ctx` - the window's context, for its style and its fonts.
-///
-/// # Returns
-///
-/// The scale factor, never less than half: a card whose lines were squeezed
-/// below that would not be a card.
-fn type_scale(ctx: &egui::Context) -> f32 {
-    let body = egui::TextStyle::Body.resolve(&ctx.global_style());
-    let row = |font: &FontId| ctx.fonts_mut(|fonts| fonts.row_height(font));
-    let nominal = row(&FontId::proportional(text_size::BODY));
-    if nominal <= 0.0 {
-        return 1.0;
-    }
-    (row(&body) / nominal).max(0.5)
-}
 
 /// One card's line heights, its inset and the fonts those lines are painted
 /// in, in points, every one of them measured from the window.

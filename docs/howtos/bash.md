@@ -202,8 +202,8 @@ agent's filesystem view inside its sandbox. This layer is **never** overridden.
 
 ### Layer 4 — Syntax validation
 
-`validate_bash_syntax()` runs the command through the shell's own parser with a **1-second
-timeout** and `kill_on_drop(true)`:
+`validate_bash_syntax()` runs the command through the shell's own parser with a
+**10-second timeout** (`bash::SYNTAX_CHECK_TIMEOUT`) and `kill_on_drop(true)`:
 
 ```bash
 bash -n -c "<command>"
@@ -211,6 +211,12 @@ bash -n -c "<command>"
 
 A non-zero exit produces `Bash syntax error: <stderr>` and the command is rejected. This
 uses the actual discovered shell (not a hardcoded `sh`) so it works on Git Bash too.
+The check only parses, so it finishes in milliseconds once the shell is running: the
+budget is really a *spawn* budget. It was one second, which a loaded Windows runner
+exceeded while starting `bash.exe`, refusing a valid `echo canonical` as unparsable
+("Bash syntax check timed out"); ten seconds covers a cold contended spawn and still
+bounds a hung parser well below the 120 s a command itself may take. A timeout is still
+a refusal, so an unchecked command never runs.
 Syntax validation is **skipped for PowerShell** (which has its own runtime parser and no
 `-n` equivalent). This layer is never overridden.
 

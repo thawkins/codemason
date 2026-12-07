@@ -1,0 +1,495 @@
+//! The Tasks and Memory panes draw their rows as Material cards
+//! (`codemason_gui::panels::item_card`): an outlined surface per row, a state
+//! badge and the row's facts on its first line, its name in the window's bold
+//! proportional type, and the facts that qualify it under it.
+//!
+//! The tests read the frame the way the window draws it - the painted galleys
+//! and their fonts, the card rectangles accesskit publishes, and the colours
+//! the cards are filled and inked with - so a regression to a monospace column
+//! of padded words, or to one flat list without cards, fails here.
+
+#[path = "support/mod.rs"]
+mod support;
+#[path = "support_material.rs"]
+mod support_material;
+
+use codemason_app_core::app::App;
+use codemason_gui::fonts::BOLD_FAMILY;
+use codemason_gui::palette::{Palette, rgb};
+use codemason_gui::panels::memory::memory_ui;
+use codemason_gui::panels::tasks::tasks_ui;
+use egui::FontFamily;
+use egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+/// The painted text of the last frame, as `(text, font, colour)`.
+fn painted(output: &egui::FullOutput) -> Vec<(String, egui::FontId, egui::Color32)> {
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => {
+                let format = &text.galley.job.sections.first()?.format;
+                Some((
+                    text.galley.job.text.clone(),
+                    format.font_id.clone(),
+                    format.color,
+                ))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The font the last frame painted `text` in.
+fn painted_font(output: &egui::FullOutput, text: &str) -> egui::FontId {
+    painted(output)
+        .into_iter()
+        .find(|(painted, _, _)| painted == text)
+        .unwrap_or_else(|| panic!("{text} was not painted"))
+        .1
+}
+
+/// The colour the last frame painted `text` in.
+fn painted_colour(output: &egui::FullOutput, text: &str) -> egui::Color32 {
+    painted(output)
+        .into_iter()
+        .find(|(painted, _, _)| painted == text)
+        .unwrap_or_else(|| panic!("{text} was not painted"))
+        .2
+}
+
+/// Whether the last frame painted `text` at all.
+fn was_painted(output: &egui::FullOutput, text: &str) -> bool {
+    painted(output)
+        .iter()
+        .any(|(painted, _, _)| painted == text)
+}
+
+/// Whether the last frame cut `text` short with an ellipsis, or drew it whole.
+///
+/// A cut galley keeps its whole text in `job.text` and only lays out the part
+/// that fits, so the two cases are told apart by `elided`, not by the text.
+fn was_cut(output: &egui::FullOutput, text: &str) -> Vec<bool> {
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.job.text == text => Some(shape.galley.elided),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the last frame drew the whole of `text`, uncut, somewhere.
+fn was_whole(output: &egui::FullOutput, text: &str) -> bool {
+    was_cut(output, text).iter().any(|elided| !elided)
+}
+
+/// A stored session id, so the Tasks pane has a session whose rows it lists.
+const SESSION: &str = "session-under-test";
+
+/// An App with one stored task per `(title, status, active form)`.
+fn app_with_tasks(tasks: &[(&str, &str, &str)]) -> App {
+    let mut app = support::make_app();
+    let dir = app.cwd_path.display().to_string();
+    app.storage
+        .create_session(SESSION, &dir)
+        .expect("store session");
+    app.session.session_id = Some(SESSION.to_string());
+    for (index, (title, status, active)) in tasks.iter().enumerate() {
+        let active = (!active.is_empty()).then_some(*active);
+        app.storage
+            .create_task(
+                &format!("t-{index}"),
+                SESSION,
+                title,
+                "",
+                status,
+                active,
+                None,
+                "{}",
+                &[],
+            )
+            .expect("store task");
+    }
+    app
+}
+
+/// An App with one pending task titled `Write the parser`, owned by `owner`.
+fn app_with_task_owned_by(owner: &str) -> App {
+    let mut app = support::make_app();
+    let dir = app.cwd_path.display().to_string();
+    app.storage
+        .create_session(SESSION, &dir)
+        .expect("store session");
+    app.session.session_id = Some(SESSION.to_string());
+    app.storage
+        .create_task(
+            "t-0",
+            SESSION,
+            "Write the parser",
+            "",
+            "pending",
+            None,
+            Some(owner),
+            "{}",
+            &[],
+        )
+        .expect("store task");
+    app
+}
+
+/// Store a memory of `category`, with the tags and source the pane lists.
+fn remember(app: &App, content: &str, category: &str, tags: &[&str]) -> i64 {
+    let dir = app.cwd_path.display().to_string();
+    let tags: Vec<String> = tags.iter().map(|tag| (*tag).to_string()).collect();
+    app.storage
+        .create_memory(
+            content,
+            category,
+            "the agent",
+            0.9,
+            &dir,
+            &app.storage.memory_scope(&app.cwd_path).project_id,
+            "",
+            &tags,
+        )
+        .expect("store memory")
+}
+
+/// Draw `panel` over `app` with the window's fonts installed, then run
+/// `check` against the harness that drew it.
+///
+/// The harness borrows `app`, so it cannot be returned from here: every
+/// assertion about the drawing is made inside `check`.
+fn draw<R>(
+    app: &mut App,
+    panel: impl Fn(&mut egui::Ui, &mut App, &Palette) + 'static,
+    check: impl FnOnce(&mut Harness<'_, ()>) -> R,
+) -> R {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(360.0, 640.0))
+        .build_ui(move |ui| panel(ui, app, &palette));
+    harness.run();
+    check(&mut harness)
+}
+
+/// Draw the Memory panel over `app`, which the harness keeps as its state, so
+/// a test can change the App between frames.
+fn draw_stateful(app: App, check: impl FnOnce(&mut Harness<'static, App>)) {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(360.0, 640.0))
+        .build_ui_state(move |ui, app: &mut App| memory_ui(ui, app, &palette), app);
+    harness.run();
+    check(&mut harness);
+}
+
+#[test]
+fn test_task_card_names_itself_with_its_state_and_title() {
+    let mut app = app_with_tasks(&[
+        ("Write the parser", "pending", ""),
+        ("Ship the release", "completed", ""),
+    ]);
+    draw(&mut app, tasks_ui, |harness| {
+        // The pane is one list of cards, and each card is one item whose name
+        // is its state badge followed by its title.
+        let card = harness.get_by_label_contains("To do, Write the parser");
+        assert_eq!(card.accesskit_node().role(), Role::ListItem);
+        harness.get_by_label_contains("Done, Ship the release");
+    });
+}
+
+#[test]
+fn test_task_card_draws_its_state_as_a_badge_and_its_title_as_body_type() {
+    let mut app = app_with_tasks(&[("Write the parser", "pending", "")]);
+    draw(&mut app, tasks_ui, |harness| {
+        let output = harness.output();
+        // The state is its own painted pill, not a word padded into a column in
+        // front of the title.
+        assert!(
+            was_painted(output, "To do"),
+            "the state badge was not painted"
+        );
+        // The title is the window's bold proportional body type, as a Material
+        // card's headline is, rather than the monospace grid the pane drew, and
+        // it is set larger than the badge's caption beside it.
+        let title = painted_font(output, "Write the parser");
+        assert_eq!(
+            title.family,
+            FontFamily::Name(BOLD_FAMILY.into()),
+            "the task title is not in the bold UI family"
+        );
+        assert!(
+            title.size > painted_font(output, "To do").size,
+            "the task title is not larger than the badge's caption: {:?}",
+            title.size
+        );
+    });
+}
+
+#[test]
+fn test_task_cards_are_laid_out_as_cards_with_room_between_them() {
+    let mut app = app_with_tasks(&[
+        ("Write the parser", "pending", ""),
+        ("Ship the release", "in_progress", "Shipping the release"),
+        ("Update the docs", "pending", ""),
+    ]);
+    draw(&mut app, tasks_ui, |harness| {
+        let first = harness.get_by_label_contains("Write the parser").rect();
+        let second = harness.get_by_label_contains("Ship the release").rect();
+        let third = harness.get_by_label_contains("Update the docs").rect();
+        // A card reserves card-sized room: two insets and its first line at
+        // least, where a plain row of text was one line high.
+        let least = 2.0 * f32::from(codemason_gui::material::card::PADDING);
+        assert!(
+            first.height() >= least,
+            "the card is not card-sized: {first:?}"
+        );
+        // The cards are stacked in order, each starting below the one before
+        // and never overlapping it: the height each reserves is the room it
+        // draws in.
+        assert!(
+            first.bottom() <= second.top() && second.bottom() <= third.top(),
+            "cards overlap or are out of order: {first:?} {second:?} {third:?}"
+        );
+        // A task in progress has its active form under its title.
+        assert!(was_painted(harness.output(), "-> Shipping the release"));
+    });
+}
+
+#[test]
+fn test_task_card_paints_its_title_when_its_facts_are_cut() {
+    // An owner's name longer than the room beside the badge is cut with an
+    // ellipsis. The title is a different block on the card, so it is drawn
+    // whatever happened to the first line: a card whose facts did not fit used
+    // to be left with an empty headline line.
+    let owner = "the release-engineering rotation that owns the parser rewrite, \
+                the release that ships it, and every backport cut from the \
+                release branch";
+    let mut app = app_with_task_owned_by(owner);
+    draw(&mut app, tasks_ui, |harness| {
+        let output = harness.output();
+        assert!(
+            was_cut(output, owner).contains(&true),
+            "the owner name was not cut, so the test proves nothing"
+        );
+        assert!(
+            was_painted(output, "Write the parser"),
+            "the title was dropped because the facts beside it were cut"
+        );
+    });
+}
+
+#[test]
+fn test_memory_card_draws_its_content_as_body_text_over_its_tags() {
+    let mut app = app_with_tasks(&[]);
+    remember(&app, "uses nextest for tests", "fact", &["testing"]);
+    draw(&mut app, memory_ui, |harness| {
+        let output = harness.output();
+        // The category is a badge and the content is the card's body text, in
+        // the window's proportional body type - not a monospace line of padded
+        // fields.
+        assert!(
+            was_painted(output, "Fact"),
+            "the category badge was not painted"
+        );
+        let body = painted_font(output, "uses nextest for tests");
+        assert_eq!(body.family, FontFamily::Proportional);
+        // The facts under the content are supporting text: smaller than the
+        // body.
+        let tags = painted_font(output, "tags: testing");
+        assert!(
+            tags.size < body.size,
+            "the supporting text is not smaller than the body: {tags:?} vs {body:?}"
+        );
+        // The id, confidence and size ride at the right edge of the badge line.
+        assert!(was_painted(output, "#1 - 0.90 - 22 B"));
+    });
+}
+
+#[test]
+fn test_selected_memory_card_leaves_its_badge_visible() {
+    // A `preference` memory is the only one, so the cursor is on it: the card
+    // is filled with `secondary_container`, and nothing else on it may be. A
+    // badge drawn in the `Secondary` tone fills with that same role and would
+    // vanish into the card under it.
+    let mut app = app_with_tasks(&[]);
+    remember(&app, "prefers tabs", "preference", &["style"]);
+    let palette = support_material::palette();
+    draw(&mut app, memory_ui, |harness| {
+        let selection = rgb(palette.m3.secondary_container);
+        let filled: Vec<egui::Rect> = harness
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.fill == selection => Some(rect.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            filled.len(),
+            1,
+            "something beside the card is filled with the selection role: {filled:?}"
+        );
+        assert!(was_painted(harness.output(), "Preference"));
+    });
+}
+
+#[test]
+fn test_memory_card_under_the_cursor_takes_the_selection_roles() {
+    let mut app = app_with_tasks(&[]);
+    remember(&app, "uses nextest for tests", "fact", &["testing"]);
+    remember(&app, "prefers tabs", "preference", &["style"]);
+    let palette = support_material::palette();
+    draw(&mut app, memory_ui, |harness| {
+        let output = harness.output();
+        // The cache is ordered by category then id, so `fact` is the first card
+        // and the cursor starts there: it is filled with `secondary_container`
+        // and its content takes `on_secondary_container`, as a selected list
+        // item does.
+        let selected = rgb(palette.m3.secondary_container);
+        assert!(
+            output.shapes.iter().any(|clipped| matches!(
+                &clipped.shape,
+                egui::Shape::Rect(rect) if rect.fill == selected
+            )),
+            "the selected card was not filled with secondary_container"
+        );
+        assert_eq!(
+            painted_colour(output, "uses nextest for tests"),
+            rgb(palette.m3.on_secondary_container),
+        );
+        // The card the cursor is not on keeps the surface's own roles.
+        assert_eq!(
+            painted_colour(output, "prefers tabs"),
+            rgb(palette.m3.on_surface)
+        );
+    });
+}
+
+#[test]
+fn test_selected_memory_card_draws_its_supporting_lines_in_its_own_ink() {
+    // The cursor is on the only memory, so its card is filled with
+    // `secondary_container`. `on_surface_variant` is not checked against that
+    // fill, and neither is the tertiary accent the tags take, so every line
+    // under the content takes the ink that card's own text takes.
+    let mut app = app_with_tasks(&[]);
+    remember(&app, "prefers tabs", "preference", &["style"]);
+    let palette = support_material::palette();
+    draw(&mut app, memory_ui, |harness| {
+        let ink = rgb(palette.m3.on_secondary_container);
+        let output = harness.output();
+        assert_eq!(
+            painted_colour(output, "tags: style"),
+            ink,
+            "the selected card's tags are not in the ink its fill is checked \
+             against"
+        );
+        assert_eq!(
+            painted_colour(output, "source: the agent"),
+            ink,
+            "the selected card's source is not in the ink its fill is checked \
+             against"
+        );
+        assert_ne!(ink, rgb(palette.m3.on_surface_variant));
+    });
+}
+
+#[test]
+fn test_memory_card_gives_back_a_cut_supporting_line_on_hover() {
+    // A tag list wider than the pane is cut with an ellipsis. The supporting
+    // lines are not the row's name, but their whole text still has to be
+    // recoverable: the card's tooltip carries every line it had to cut, not
+    // only the first.
+    let tags = [
+        "testing",
+        "nextest",
+        "cargo",
+        "rust",
+        "performance",
+        "ci",
+        "coverage",
+        "profiling",
+        "benchmarks",
+        "release",
+        "toolchain",
+        "formatting",
+        "linting",
+        "guards",
+        "security",
+        "audits",
+        "dependencies",
+        "packaging",
+    ];
+    let mut app = app_with_tasks(&[]);
+    remember(&app, "prefers tabs", "preference", &tags);
+    // The pane lists a memory's tags in their own order, not the order they were
+    // stored in.
+    let mut ordered = tags.to_vec();
+    ordered.sort_unstable();
+    let whole = format!("tags: {}", ordered.join(", "));
+    draw(&mut app, memory_ui, |harness| {
+        assert!(
+            was_cut(harness.output(), &whole).contains(&true),
+            "the tags line was not cut, so the test proves nothing"
+        );
+        let card = harness.get_by_label_contains("prefers tabs").rect();
+        harness.hover_at(card.center());
+        harness.run();
+        assert!(
+            was_whole(harness.output(), &whole),
+            "hovering the card did not give the cut tags line back"
+        );
+    });
+}
+
+#[test]
+fn test_memory_panel_follows_the_apps_scroll_offset() {
+    // Twenty memories in a pane that shows the first few: app-core counts the
+    // Ctrl+PageUp/PageDown offset in lines, and the pane nudges its scroll
+    // area by one line's height for each, so the cards move up.
+    let app = app_with_tasks(&[]);
+    for index in 0..20 {
+        remember(&app, &format!("memory number {index}"), "fact", &[]);
+    }
+    draw_stateful(app, |harness| {
+        let before = harness.get_by_label_contains("memory number 0").rect();
+        harness.state_mut().memory_scroll_offset = 5;
+        harness.run();
+        let after = harness.get_by_label_contains("memory number 0").rect();
+        assert!(
+            after.top() < before.top(),
+            "the pane did not follow the offset: {before:?} then {after:?}"
+        );
+    });
+}
+
+#[test]
+fn test_memory_panel_keeps_the_cursor_in_view() {
+    // The last of twenty memories starts below the pane; moving the cursor to
+    // it (as Up/Down do) scrolls it into view.
+    let app = app_with_tasks(&[]);
+    for index in 0..20 {
+        remember(&app, &format!("memory number {index}"), "fact", &[]);
+    }
+    draw_stateful(app, |harness| {
+        let pane = harness.ctx.input(|input| input.viewport_rect());
+        let before = harness.get_by_label_contains("memory number 19").rect();
+        assert!(
+            before.top() > pane.bottom(),
+            "the last card starts on screen, so the test proves nothing: {before:?}"
+        );
+        harness.state_mut().memory_cursor = 19;
+        harness.run();
+        let after = harness.get_by_label_contains("memory number 19").rect();
+        assert!(
+            after.top() >= pane.top() && after.bottom() <= pane.bottom(),
+            "the cursor's card was not scrolled into view: {after:?} in {pane:?}"
+        );
+    });
+}

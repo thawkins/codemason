@@ -263,6 +263,29 @@
 
 ### Changed
 
+- Changed: the Tasks and Memory panes list their rows as Material cards instead
+  of padded monospace lines. Each task is one outlined card whose first line
+  carries its state as a badge (`To do`, `Active`, `Done`, `Blocked`) and its
+  owner at the right edge, with the title under it as the window's bold
+  proportional body type and the task in progress's active form and a
+  `Blocked by #id` line under that; each memory is a card with its category as a
+  badge, `#id - confidence - size` at the right edge of that line, the memory's
+  content as proportional body text, and its tags and source as supporting
+  lines. The memory pane's header names how many of the project's memories it
+  lists (the pane lists at most 100) and their total size, its category headings
+  survive as section headings, and the card under the cursor fills with
+  `secondary_container` and takes `on_secondary_container` ink as a selected
+  list item does, scrolling itself into view when Up/Down move the cursor. A
+  line too wide for the pane is cut with an ellipsis, and every line that had to
+  be cut gives its whole text back in the card's one hover tooltip; a supporting
+  line is drawn in the role it reports (the tags' accent, the error colour), and
+  a card under the cursor draws all of them in the ink its `secondary_container`
+  fill is checked against, because that fill is not checked against either
+  `on_surface_variant` or the accent. A card's accessible name is its badge and
+  its name, and Ctrl+PageUp/PageDown still scroll the panes. `material::card`
+  gains `paint_card_filled` for a card whose state changes its fill, and
+  `material::type_scale` moves there from the Auto-fix panel so both panes
+  measure their text from the window's fonts.
 - Changed: Auto-fix's definition of done for a review comment is no longer the
   pushed commit. `autofix::prompt`'s review ask said "Address each comment with
   a code change where one is needed, then commit and push. Reply to a comment
@@ -501,6 +524,19 @@
 
 ### Fixed
 
+- Fixed: the bash security layer 4 syntax check (`validate_bash_syntax`) capped
+  `bash -n` at one second and treated a timeout as a syntax error, so a shell
+  that was merely slow to *start* refused a valid command: on a loaded Windows
+  runner a cold `bash.exe` spawn exceeded the budget and `echo canonical` was
+  rejected with `Bash syntax check timed out`. The check only parses, so the
+  budget is a spawn budget, not a parse budget; it is now
+  `bash::SYNTAX_CHECK_TIMEOUT` (10 s), which covers a cold contended spawn and
+  still bounds a hung parser far below the 120 s a command itself may take. A
+  timeout is still a refusal, so an unchecked command never runs, and the new
+  budget is pinned by `tests/test_bash_syntax_check_budget.rs` (the budget is
+  generous enough for a spawn and under the command timeout) plus a behavioural
+  test that runs the exact command the Windows runner refused through
+  `validate_shell_command`. Documented in `docs/howtos/bash.md` layer 4.
 - Fixed: the GUI **Tasks** and **Memory** side panes drew their lists flush into
   the pane's own edges while every other Material surface is inset from them.
   Both now draw through `codemason_gui::material::sheet::sheet_frame`, so the

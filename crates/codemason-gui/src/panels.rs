@@ -19,12 +19,15 @@
 //! - [`plan_widget`] is the inline plan-review widget a plan awaiting the
 //!   reader's decision is drawn as inside the transcript.
 //! - [`rows`] is the line list the side panels draw with.
+//! - [`item_card`] is the Material card the Tasks and Memory panes list rows
+//!   in.
 
 pub mod autofix;
 pub mod code_block;
 pub mod context;
 pub mod diff;
 pub mod empty_state;
+pub mod item_card;
 pub mod keyboard_owner;
 pub mod log;
 pub mod memory;
