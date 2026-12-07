@@ -1595,7 +1595,7 @@ cannot set them); the enterprise token comes from `GH_ENTERPRISE_TOKEN`:
       "hosts": [{ "host": "github.example.com", "api_url": "https://github.example.com/api/v3" }]
     },
     "autofix": {
-      "poll_secs": 60, "max_attempts": 3, "default_on": true, "wake_on_green": false
+      "poll_secs": 60, "max_attempts": 3, "default_on": true, "wake_on_green": true
     }
   }
 }

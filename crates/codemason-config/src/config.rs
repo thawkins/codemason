@@ -4301,14 +4301,18 @@ pub struct VcsAutofixConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_on: Option<bool>,
     /// Whether a request that goes green wakes its session instead of only
-    /// being announced; default `false`.
+    /// being announced; default `true`.
     ///
-    /// Every other trigger describes work to do. A green request has none, so
-    /// the ready verdict is published as a notice and the session is left
-    /// alone; a project that wants the agent to verify and report the mergeable
-    /// commit sets this to `true`. It is global rather than per binding because
-    /// it costs a model turn on every request that lands, which a team decides
-    /// once rather than per pull request.
+    /// Every other trigger describes work to do; a green request has none, so
+    /// the ready verdict is also published as a one-line notice. Waking the
+    /// session on top of that notice means the agent confirms and reports the
+    /// commit that can land, which is what someone watching a finished request
+    /// wants, so it is on unless it is turned off. It stands down on its own
+    /// when Auto-merge is armed, where the merge says more than a wake would.
+    ///
+    /// It is global rather than per binding because it costs a model turn on
+    /// every request that lands, which a team decides once rather than per pull
+    /// request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake_on_green: Option<bool>,
 }
@@ -4333,10 +4337,10 @@ impl VcsAutofixConfig {
         self.default_on.unwrap_or(true)
     }
 
-    /// Whether a request that goes green wakes its session: default `false`.
+    /// Whether a request that goes green wakes its session: default `true`.
     #[must_use]
     pub fn wake_on_green(&self) -> bool {
-        self.wake_on_green.unwrap_or(false)
+        self.wake_on_green.unwrap_or(true)
     }
 }
 

@@ -464,11 +464,12 @@ per-project state lives in `.codemason/`. Start with
   reports the request mergeable and the poll finds nothing outstanding
   (checks green, no conflict, no unresolved review thread, no reviewer still
   asking for changes) it posts a one-line `PR #67 ready to merge` notice,
-  once per commit, so a finished request is never silent. With
-  `vcs.autofix.wake_on_green: true` that same verdict wakes the session
-  instead of only announcing it, so the agent confirms and reports the
-  commit that can land (it never merges - that is Auto-merge's or your
-  call, and the wake stands down when Auto-merge is on). "Checks green" is
+  once per commit, so a finished request is never silent. That same verdict
+  also wakes the session, so the agent confirms and reports the commit that
+  can land (it never merges - that is Auto-merge's or your call, and the wake
+  stands down when Auto-merge is on); set
+  `vcs.autofix.wake_on_green: false` to keep the notice and skip the turn.
+  "Checks green" is
   evidence, not the absence of a failure: on GitLab the head commit needs a
   successful pipeline - a missing one, one for another commit, or a
   `manual`/`skipped` one is not a green verdict - because `mergeable` alone is

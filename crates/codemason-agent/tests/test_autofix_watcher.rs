@@ -86,7 +86,27 @@ fn wake_on_green() -> VcsAutofixConfig {
     }
 }
 
+/// `vcs.autofix` with the green wake-up turned off, so a ready request is only
+/// announced. The default is on, so a test about the notice shape has to opt
+/// out to keep testing it.
+fn notice_only() -> VcsAutofixConfig {
+    VcsAutofixConfig {
+        wake_on_green: Some(false),
+        ..VcsAutofixConfig::default()
+    }
+}
+
 fn gitlab_watcher(storage: &Arc<Storage>, server: &MockServer) -> AutofixWatcher {
+    gitlab_watcher_with(storage, server, &VcsAutofixConfig::default())
+}
+
+/// A GitLab watcher over `config` rather than the defaults, for the settings a
+/// test is about (`wake_on_green`).
+fn gitlab_watcher_with(
+    storage: &Arc<Storage>,
+    server: &MockServer,
+    config: &VcsAutofixConfig,
+) -> AutofixWatcher {
     let uri = server.uri();
     let sources: SourceResolver = Arc::new(move |_| {
         Some(RequestSource::GitLab(GitLabClient::with_credentials(
@@ -98,7 +118,7 @@ fn gitlab_watcher(storage: &Arc<Storage>, server: &MockServer) -> AutofixWatcher
         Arc::clone(storage),
         Arc::new(EventBus::default()),
         sources,
-        &VcsAutofixConfig::default(),
+        config,
     )
 }
 
@@ -1443,7 +1463,7 @@ fn kinds(events: &[Event]) -> Vec<String> {
 async fn test_autofix_watcher_github_reports_ready_to_merge_once_per_commit() {
     let server = MockServer::start().await;
     let storage = storage_with_binding("github", "acme/app");
-    let watcher = github_watcher(&storage, &server);
+    let watcher = github_watcher_with(&storage, &server, &notice_only());
 
     GithubPoll::default().mount(&server).await;
     let fired = triggers(&watcher.tick().await);
@@ -1455,7 +1475,8 @@ async fn test_autofix_watcher_github_reports_ready_to_merge_once_per_commit() {
     );
     assert!(
         fired[0].2.is_empty(),
-        "a ready notice tells the user, it sends the session no prompt"
+        "with `wake_on_green: false` a ready notice tells the user and sends the \
+         session no prompt"
     );
     assert!(
         watcher.tick().await.is_empty(),
@@ -2037,7 +2058,7 @@ async fn test_autofix_watcher_github_ready_is_not_reported_when_state_is_unknown
 async fn test_autofix_watcher_gitlab_reports_ready_to_merge() {
     let server = MockServer::start().await;
     let storage = storage_with_binding("gitlab", "group/project");
-    let watcher = gitlab_watcher(&storage, &server);
+    let watcher = gitlab_watcher_with(&storage, &server, &notice_only());
     let project = "/api/v4/projects/group%2Fproject";
 
     // A pipeline still working through its stages has no verdict yet.
@@ -2074,7 +2095,10 @@ async fn test_autofix_watcher_gitlab_reports_ready_to_merge() {
             fired[0].1,
             "MR !7 ready to merge: checks are green, no conflicts, no unresolved review threads"
         );
-        assert!(fired[0].2.is_empty(), "a ready notice sends no prompt");
+        assert!(
+            fired[0].2.is_empty(),
+            "with `wake_on_green: false` a ready notice sends no prompt"
+        );
     }
 }
 

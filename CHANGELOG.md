@@ -4,14 +4,17 @@
 
 ### Added
 
-- Added: `vcs.autofix.wake_on_green` (default `false`). Auto-fix has always
+- Added: `vcs.autofix.wake_on_green` (default `true`). Auto-fix has always
   published a prompt-less `ready` notice once per head commit when a request
   went green, so the user was told it could land but the session was never
-  asked to look. With the setting on, that same event carries a prompt and
-  wakes the bound session: `Auto-fix: <request> went green (commit <sha>)`, the
+  asked to look. That same event now also carries a prompt and wakes the bound
+  session, because a finished request that says nothing is the case the feature
+  exists to fix: `Auto-fix: <request> went green (commit <sha>)`, the
   guard rail first, the request's title and branch, an ask to report the commit
   that can land in one line and end the turn, and the standing rule not to wait
-  for CI. The wake never merges -
+  for CI. A session that wants the notice without spending a model turn per
+  landing request sets `wake_on_green: false`, which is written to the config so
+  the opt-out survives a save. The wake never merges -
   that stays Auto-merge's decision or the user's - and it stands down when
   Auto-merge is armed for the binding, because the merge is then the action and
   the `merged` notice already says what happened. Nothing about the verdict
@@ -25,8 +28,10 @@
   requested, fail-closed) is untouched. It is a global setting rather than a
   per-binding one because it spends a model turn on every request that lands,
   and it is read when the watcher is constructed, so a change takes effect on
-  the next watcher start. The prompt's guard rail and its "do not wait for CI"
-  closing are now shared functions (`autofix::guard_rail`, `autofix::no_wait`)
+  the next watcher start; `autofix_status` reports the value the watcher was
+  built with, so the default can be confirmed rather than assumed. The prompt's
+  guard rail and its "do not wait for CI" closing are now shared functions
+  (`autofix::guard_rail`, `autofix::no_wait`)
   so the green wake-up and the CI, conflict and review wake-ups cannot drift
   apart. Documented in `SPEC.md` 5.2 and the Auto-fix section, `README.md`,
   `QUICKSTART.md` and `GUI-QUICKSTART.md`. Tests:
@@ -34,7 +39,9 @@
   guard-rail ordering, once per commit, again on a new commit),
   `test_autofix_watcher_green_wake_stands_down_for_auto_merge` and
   `test_autofix_watcher_green_wake_skips_a_commit_already_woken_about`; each was
-  run red by removing the part it guards.
+  run red by removing the part it guards. The default, the documented key and
+  both halves of the opt-out are pinned in
+  `crates/codemason-config/tests/test_autofix_wake_on_green.rs`.
 - Added: `github_reply_review_thread` and `github_resolve_review_thread`, with
   GitLab's `gitlab_reply_to_discussion` and `gitlab_resolve_discussion`, so a
   review comment can be answered where the reviewer wrote it and closed once it

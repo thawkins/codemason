@@ -46,10 +46,10 @@
 //!   mergeable and the poll found nothing outstanding - no failed check, none
 //!   still running, no conflict, no unresolved review thread, no outstanding
 //!   "request changes" - a [`READY_KIND`] notice is published once per head
-//!   commit with no prompt, so the user is told the request can land instead
-//!   of the poll being silent. With `vcs.autofix.wake_on_green` the same event
-//!   carries a prompt instead, so the session is woken to confirm and report
-//!   the mergeable commit; both shapes share one row, one dedup and one
+//!   commit, so the user is told the request can land instead of the poll being
+//!   silent. It also carries a prompt, so the session is woken to confirm and
+//!   report the mergeable commit; `vcs.autofix.wake_on_green: false` leaves the
+//!   notice alone. Both shapes share one row, one dedup and one
 //!   suppression rule, and neither merges anything (that is Auto-merge's, which
 //!   owns the same verdict). CI has to be a positive result for that commit
 //!   rather than the absence of a failure: on GitLab the head commit needs a
@@ -3154,7 +3154,8 @@ fn no_wait(request: &str) -> String {
     )
 }
 
-/// The wake-up for a request that went green (`vcs.autofix.wake_on_green`).
+/// The wake-up for a request that went green (`vcs.autofix.wake_on_green`,
+/// which is on unless it is turned off).
 ///
 /// The same shape and the same guard rail as [`prompt`], for the same reason: a
 /// green request still carries a forge-chosen title and branch, and this session

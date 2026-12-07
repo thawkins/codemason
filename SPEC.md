@@ -1835,7 +1835,7 @@ provider entry (`thinking`, `env`, `models`) still merges.
       ]
     },
     "autofix": {
-      "poll_secs": 60, "max_attempts": 3, "default_on": true, "wake_on_green": false
+      "poll_secs": 60, "max_attempts": 3, "default_on": true, "wake_on_green": true
     }
   }
 }
@@ -3145,27 +3145,30 @@ reads is the one `autofix_attempts` counts, `autofix_resumed_at` included, so
 `/autofix on` clears the suppression exactly as it clears the attempt
 history.
 
-**Waking on green** (`vcs.autofix.wake_on_green`, default `false`). Every other
-trigger describes work to do; a ready request has none, so by default the event
-is a notice and the session is left alone. A project that wants the agent to
-confirm and report the mergeable commit sets `wake_on_green: true`, and the same
-event carries a prompt instead: `Auto-fix: <request> went green (commit <sha>)`,
-the guard rail, the request's title and branch, an ask to report the commit that
-can land in one line and end the turn, and the standing reminder not to wait for
-CI. The ask never merges - that stays Auto-merge's decision or the user's - and
-a green wake-up stands down when
-Auto-merge is armed for the binding, because the merge is then the action and
-the `merged` notice that follows says what happened. Nothing else about the
-verdict changes: the shape of the event is the only difference, so the wake-up
-shares the notice's once-per-head-commit dedup, its `woken_at_commit`
-suppression (a commit the session was asked to change is never announced green,
-however its re-run checks end), its "still bound, still on, not paused" guard
-inside `Storage::record_autofix_ready_notice`'s transaction, and the handler's
-refusals for a session whose Auto-fix was turned off or whose binding moved
-between publish and handle. It is a global setting rather than a per-binding one
-because it costs a model turn on every request that lands. The setting is read
-when the watcher is constructed, so changing it takes effect on the next
-watcher start (in the GUI, the next session switch or restart).
+**Waking on green** (`vcs.autofix.wake_on_green`, default `true`). Every other
+trigger describes work to do; a ready request has none, so the ready verdict is
+always published as a one-line notice. On top of that notice the event also
+carries a prompt that wakes the bound session, because a finished request that
+says nothing is the case Auto-fix exists to fix: `Auto-fix: <request> went green
+(commit <sha>)`, the guard rail, the request's title and branch, an ask to report
+the commit that can land in one line and end the turn, and the standing reminder
+not to wait for CI. The ask never merges - that stays Auto-merge's decision or
+the user's - and a green wake-up stands down when Auto-merge is armed for the
+binding, because the merge is then the action and the `merged` notice that
+follows says what happened. A session that wants the notice without spending a
+model turn per landing request sets `wake_on_green: false`, and the event goes
+back to being a prompt-less notice. Nothing else about the verdict changes: the
+shape of the event is the only difference, so the wake-up shares the notice's
+once-per-head-commit dedup, its `woken_at_commit` suppression (a commit the
+session was asked to change is never announced green, however its re-run checks
+end), its "still bound, still on, not paused" guard inside
+`Storage::record_autofix_ready_notice`'s transaction, and the handler's refusals
+for a session whose Auto-fix was turned off or whose binding moved between
+publish and handle. It is a global setting rather than a per-binding one because
+it costs a model turn on every request that lands. The setting is read when the
+watcher is constructed, so changing it takes effect on the next watcher start (in
+the GUI, the next session switch or restart), and `autofix_status` reports the
+value it actually built the watcher with.
 
 **Auto-merge** (`session_requests.automerge`, `Storage::set_session_automerge`,
 the session menu's `Auto-merge: on/off`). When the watcher records the ready
