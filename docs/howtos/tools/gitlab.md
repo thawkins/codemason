@@ -120,6 +120,11 @@ Get full issue details, or close an issue.
 | `squash` | boolean | no (merge) | Squash commits on merge (default `false`) |
 | `delete_source_branch` | boolean | no (merge) | Delete the source branch after merge (default `false`) |
 | `message` | string | no (merge) | Merge commit message |
+| `sha` | string | no (merge) | Head commit to pin the merge to; the forge refuses the merge if the branch has moved past it |
+
+Pass `sha` whenever the merge follows a readiness check: without it the forge
+merges whatever the source branch head is by the time the call arrives, which
+can be a commit nobody looked at.
 
 ---
 

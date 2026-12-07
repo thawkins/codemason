@@ -1,46 +1,62 @@
-//! The Agent ribbon's **Merge it** command: the one click that asks the focused
-//! session to merge the pull request (or merge request) it is bound to.
+//! The Agent ribbon's **Merge it** command: the one click that merges the pull
+//! request (or merge request) the focused session is bound to.
 //!
-//! Like **Wrap it** ([`crate::app::wrap_it`]) the command injects a fixed
-//! instruction ([`merge_instruction`]) into the session instead of calling the
-//! forge itself, so the session reports the merge in its own words and the tool
-//! call that landed the commit is the session's own.
+//! Unlike **Wrap it** ([`crate::app::wrap_it`]), which hands the whole job to
+//! the session, the merge is performed here, on the path Auto-merge already
+//! uses ([`merge_request`]). Two of that path's properties are the reason, and
+//! the tools a session could be told to call instead have neither:
 //!
-//! It only offers the merge when there is something to merge. The session's
-//! binding is read first ([`App::session_request_of`]), and a session bound to
-//! nothing is refused before any request is made. A bound request is then read
-//! from its forge ([`fetch_snapshot`]) and asked whether it is green and
-//! mergeable - the same `ready` verdict Auto-fix's "ready to merge" notice and
-//! Auto-merge act on, which is fail-closed: a running check, a failing check, a
-//! conflict, an unresolved review thread, a reviewer still asking for changes,
-//! or a picture the poll could not read is never ready. A request that is
-//! merged, closed or not ready is refused too.
+//! - It names the repository and the host from the **binding**
+//!   ([`App::merge_source_for`]), never from the checkout's `origin`. A session
+//!   bound to a request in another repository therefore cannot merge that
+//!   repository's same-numbered request, and a GitHub Enterprise binding is
+//!   reached through its configured API URL and token rather than failing on a
+//!   public-GitHub-only detection path. `github_merge_pr` and `gitlab_merge_mr`
+//!   resolve their target by shelling `git remote get-url origin` and parse
+//!   only `github.com`, so handing them a binding they were not pointed at is
+//!   the one thing they cannot honour.
+//! - It passes the head commit the readiness check approved as the forge's
+//!   `sha` precondition, so a commit pushed while the check was in flight is
+//!   refused by the forge instead of merged unlooked-at. Neither tool sends a
+//!   precondition, so a merge through them lands whatever the branch head is
+//!   by then.
+//!
+//! The press still only offers the merge when there is something to merge. The
+//! session's binding is read first ([`App::session_request_of`]), and a session
+//! bound to nothing is refused before any request is made. A bound request is
+//! then read from its forge ([`fetch_snapshot`]) and asked whether it is green
+//! and mergeable - the same `ready` verdict Auto-fix's "ready to merge" notice
+//! and Auto-merge act on, which is fail-closed: a running check, a failing
+//! check, a conflict, an unresolved review thread, a reviewer still asking for
+//! changes, or a picture the poll could not read is never ready. A request that
+//! is merged, closed or not ready is refused too, and nothing is sent to the
+//! forge.
 //!
 //! A refusal is an alert box, not a status line: the press is a request for an
 //! answer, and "nothing happened" is the one answer a click must never give.
-//! The box is the single-button Material notice dialog
-//! ([`App::open_notice`]), so it is dismissed with Enter, Esc or OK and takes
-//! no other key.
+//! The box is the single-button Material notice dialog ([`App::open_notice`]),
+//! so it is dismissed with Enter, Esc or OK and takes no other key.
 //!
-//! Reading the forge is a network round trip, so it runs on the runtime and a
-//! later [`App::poll_merge_it_result`] applies the verdict: the window is not
-//! frozen while the forge answers, and a check that lands after the reader moved
-//! to another session is dropped rather than raised over the wrong one.
+//! Reading the request and merging it are network round trips, so they run on
+//! the runtime and a later [`App::poll_merge_it_result`] applies the result: the
+//! window is not frozen while the forge answers, and a refusal that lands after
+//! the reader moved to another session is dropped rather than raised over the
+//! wrong one.
 //!
-//! The check is not repeated as the instruction leaves the input queue (unlike
-//! **Wrap it**'s branch check): the instruction itself tells the session to stop
-//! and report rather than merge if the forge refuses, and a merge the forge
-//! refuses at a commit that moved is exactly the case the forge is there to
-//! catch.
+//! Once the forge reports the merge, [`merge_report`] tells the session what
+//! landed, so the transcript of the session the press was made in records the
+//! outcome and the reader learns which commit arrived.
 //!
-//! Dependencies: `codemason-agent` (the request source, the snapshot and its
-//! `ready` verdict), `codemason-types` (the credential redactor), the session
-//! dispatch path ([`App::dispatch_message`]) and the housekeeping poll
-//! ([`App::housekeeping`]).
+//! Dependencies: `codemason-agent` (the request source, the snapshot, its
+//! `ready` verdict and the merge itself), `codemason-types` (the credential
+//! redactor), the session dispatch path ([`App::dispatch_message`]) and the
+//! housekeeping poll ([`App::housekeeping`]).
 
 use std::sync::Arc;
 
-use codemason_agent::autofix::{Snapshot, TriggerKind, fetch_snapshot};
+use codemason_agent::autofix::{
+    MergeOutcome, Snapshot, TriggerKind, fetch_snapshot, merge_request,
+};
 use codemason_agent::project::ProjectRemote;
 use codemason_agent::project::requests::{RequestSource, RequestState};
 use codemason_storage::SessionRequest;
@@ -51,67 +67,113 @@ use super::session_ops::recover_poisoned;
 use super::{MessageOrigin, QueuedInput};
 
 /// The headline of the alert box a refused press raises. Its body says which
-/// request, and what holds it.
+/// request, and what held it back.
 pub const MERGE_IT_REFUSED_TITLE: &str = "Can't merge";
 
-/// The instruction the entry injects once the check has allowed the merge.
+/// How many hex characters of a commit a report shows, which is what the forge
+/// and `git log --oneline` show.
+const SHORT_SHA: usize = 7;
+
+/// The commit `head_sha` cut to [`SHORT_SHA`] characters.
 ///
-/// The request is named as a value rather than left for the session to work out:
-/// a session can be bound to one request and have earlier ones in its history,
-/// and the instruction must name the one that was checked.
+/// # Arguments
+///
+/// * `head_sha` - the full hash the readiness check approved.
+#[must_use]
+pub fn short_sha(head_sha: &str) -> String {
+    head_sha.chars().take(SHORT_SHA).collect()
+}
+
+/// The turn the entry injects once the forge has merged the request.
+///
+/// It says the merge is already done, so the session does not go looking for a
+/// tool to run: what is left is to tell the reader which commit landed.
+///
+/// The request is named as a value rather than left for the session to work
+/// out: a session can be bound to one request and have earlier ones in its
+/// history, and the report must be about the one that was merged.
 ///
 /// # Arguments
 ///
 /// * `label` - the request as the forge names it, `PR #12` or `MR !5`.
 /// * `url` - the request's browser URL.
+/// * `head_sha` - the commit the merge landed at.
+/// * `note` - what clean-up the merge could not finish, if anything.
 #[must_use]
-pub fn merge_instruction(label: &str, url: &str) -> String {
+pub fn merge_report(label: &str, url: &str, head_sha: &str, note: Option<&str>) -> String {
+    let note = match note {
+        Some(note) => format!("\n\n{note}"),
+        None => String::new(),
+    };
     format!(
-        "Merge {label}.\n\n\
-         The request at {url} is open, and its forge reports it green and mergeable: its \
-         checks passed, it does not conflict with its target branch, and no review thread \
-         is unresolved. Merge it with the `github_merge_pr` tool, or `gitlab_merge_mr` for a \
-         merge request, deleting the source branch when the forge offers it, and report the \
-         commit that landed and the request's new state. If the forge refuses the merge, stop \
-         and report what it said."
+        "Merged {label} at {}.\n\n\
+         This was done for you when the entry was pressed, not by a tool call, so there is \
+         nothing left to merge and nothing to check: {url} is merged, at exactly the commit \
+         the readiness check approved ({head_sha}). A commit pushed after that check is \
+         refused by the forge rather than merged, so no unchecked commit can have landed.{note}\n\n\
+         Tell the reader in one line which commit landed, then stop.",
+        short_sha(head_sha)
     )
 }
 
-/// What a **Merge it** press decided for the focused session's request.
+/// What a **Merge it** press asked the forge for, and whether it may happen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeVerdict {
-    /// The request is open, green and mergeable: the instruction to inject.
-    Merge {
-        /// The text to send the session.
-        prompt: String,
+    /// The request is open, green and mergeable, and its merge must be
+    /// performed at exactly this commit.
+    Ready {
+        /// The head commit the check saw. Handing it to the forge as the merge
+        /// precondition is what stops a later push from being merged unseen.
+        head_sha: String,
     },
-    /// Refused: the alert box says why, and nothing is injected.
+    /// Refused: the alert box says why, and nothing is sent to the forge.
     Refuse {
         /// The alert box's body.
         message: String,
     },
 }
 
-/// One finished readiness check, waiting for the UI thread to apply it.
-#[derive(Debug, Clone)]
-pub struct MergeCheck {
-    /// The session that was focused when the entry was pressed. The verdict
-    /// belongs to it: a check that lands after the reader moved on raises
-    /// nothing.
-    pub session_id: String,
-    /// What the check decided.
-    pub verdict: MergeVerdict,
+/// What a **Merge it** press did once the forge answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeResult {
+    /// The forge merged the request at `head_sha`.
+    Merged {
+        /// The request as the forge names it, `PR #12` or `MR !5`.
+        label: String,
+        /// The request's browser URL.
+        url: String,
+        /// The commit the merge landed at.
+        head_sha: String,
+        /// What clean-up the merge could not finish, if anything.
+        note: Option<String>,
+    },
+    /// Nothing was merged. `message` is the alert box's body: a readiness
+    /// refusal, a forge that refused the merge, or a request that could not be
+    /// read at all.
+    Refuse {
+        /// The alert box's body.
+        message: String,
+    },
 }
 
-/// Decide whether the request `label` at `url` may be merged, from `snapshot`.
+/// One finished press, waiting for the UI thread to apply it.
+#[derive(Debug, Clone)]
+pub struct MergeCheck {
+    /// The session that was focused when the entry was pressed. A refusal
+    /// belongs to it: one that lands after the reader moved on raises nothing.
+    pub session_id: String,
+    /// What the press did.
+    pub result: MergeResult,
+}
+
+/// Decide whether `snapshot` may be merged.
 ///
 /// # Arguments
 ///
 /// * `label` - the request as the forge names it, `PR #12` or `MR !5`.
-/// * `url` - the request's browser URL, for the instruction.
 /// * `snapshot` - the forge's view of the request.
 #[must_use]
-pub fn merge_verdict(label: &str, url: &str, snapshot: &Snapshot) -> MergeVerdict {
+pub fn merge_verdict(label: &str, snapshot: &Snapshot) -> MergeVerdict {
     if snapshot.state != RequestState::Open {
         return MergeVerdict::Refuse {
             message: format!(
@@ -121,8 +183,8 @@ pub fn merge_verdict(label: &str, url: &str, snapshot: &Snapshot) -> MergeVerdic
         };
     }
     if snapshot.ready {
-        return MergeVerdict::Merge {
-            prompt: merge_instruction(label, url),
+        return MergeVerdict::Ready {
+            head_sha: snapshot.head_sha.clone(),
         };
     }
     MergeVerdict::Refuse {
@@ -158,18 +220,83 @@ fn why_not_ready(snapshot: &Snapshot) -> String {
     holds.join(", ")
 }
 
+/// Read the request, decide, and merge it when the check allows - the whole
+/// round trip one press spawns.
+///
+/// Both the read and the merge name the request through `remote`, which
+/// [`App::merge_source_for`] built from the session's binding, and the merge
+/// carries the checked commit as its precondition. The press cannot be
+/// redirected by anything the checkout says.
+///
+/// # Arguments
+///
+/// * `source` - the forge client for the binding's host.
+/// * `remote` - the binding's host and repository.
+/// * `number` - the request's number or iid.
+/// * `label` - the request as the forge names it, for the messages.
+/// * `url` - the request's browser URL, for the report.
+async fn check_and_merge(
+    source: &RequestSource,
+    remote: &ProjectRemote,
+    number: u64,
+    label: &str,
+    url: &str,
+) -> MergeResult {
+    let snapshot = match fetch_snapshot(source, remote, number).await {
+        Ok(snapshot) => snapshot,
+        Err(e) => {
+            return MergeResult::Refuse {
+                // The forge's own failure text can quote the response body a
+                // credential was sent in, so it is redacted before it is shown.
+                message: format!(
+                    "{label} could not be read from the forge: {}",
+                    codemason_types::sanitize::redact_secrets(&e.to_string())
+                ),
+            };
+        }
+    };
+    let head_sha = match merge_verdict(label, &snapshot) {
+        MergeVerdict::Refuse { message } => return MergeResult::Refuse { message },
+        MergeVerdict::Ready { head_sha } => head_sha,
+    };
+    // A press is a one-shot request made by the reader, not a setting that can
+    // be turned off mid-flight, so the merge is never cancelled from here. The
+    // commit it lands is pinned by `snapshot.head_sha`.
+    let always_armed = || true;
+    match merge_request(source, remote, number, &snapshot, &always_armed).await {
+        Ok(MergeOutcome::Merged(note)) => MergeResult::Merged {
+            label: label.to_string(),
+            url: url.to_string(),
+            head_sha,
+            note,
+        },
+        Ok(MergeOutcome::Cancelled) => MergeResult::Refuse {
+            message: format!("{label} was not merged."),
+        },
+        Ok(MergeOutcome::Failed(reason)) => MergeResult::Refuse {
+            message: format!("{label} could not be merged: {reason}"),
+        },
+        Err(e) => MergeResult::Refuse {
+            message: format!(
+                "{label} could not be merged: {}",
+                codemason_types::sanitize::redact_secrets(&e.to_string())
+            ),
+        },
+    }
+}
+
 impl App {
-    /// Ask the focused session to merge the request it is bound to, once the
-    /// forge says that request is green and mergeable.
+    /// Merge the request the focused session is bound to, once the forge says
+    /// that request is green and mergeable.
     ///
     /// A press with no session, with a session bound to no request, with a
     /// binding that cannot be read, or with no credentials for the request's
     /// forge raises its alert box at once - none of those needs the network. The
-    /// rest is a round trip, so [`merge_verdict`] runs on the runtime and
+    /// rest is a round trip, so [`check_and_merge`] runs on the runtime and
     /// [`App::poll_merge_it_result`] applies it: the press returns at once.
     ///
-    /// A turn already running takes the instruction onto the input queue rather
-    /// than overlapping it, as every other app-dispatched turn does.
+    /// A turn already running takes the report onto the input queue rather than
+    /// overlapping it, as every other app-dispatched turn does.
     pub fn merge_it(&mut self) {
         let Some(session_id) = self.session.session_id.clone() else {
             self.open_notice(
@@ -180,7 +307,7 @@ impl App {
             return;
         };
         if self.merge_it_check_outstanding() {
-            self.status = "merge it: still checking the request".to_string();
+            self.status = "merge it: still working on the request".to_string();
             return;
         }
         let request = match self.session_request_of(&session_id) {
@@ -213,35 +340,24 @@ impl App {
         let slot = Arc::clone(&self.merge_it_check);
         self.status = "merge it: checking the request...".to_string();
         tokio::spawn(async move {
-            let verdict = match fetch_snapshot(&source, &remote, number).await {
-                Ok(snapshot) => merge_verdict(&label, &url, &snapshot),
-                Err(e) => MergeVerdict::Refuse {
-                    // The forge's own failure text can quote the response body a
-                    // credential was sent in, so it is redacted before it is shown.
-                    message: format!(
-                        "{label} could not be read from the forge: {}",
-                        codemason_types::sanitize::redact_secrets(&e.to_string())
-                    ),
-                },
-            };
+            let result = check_and_merge(&source, &remote, number, &label, &url).await;
             let mut guard = recover_poisoned(slot.lock(), "merge_it_check");
-            *guard = Some(MergeCheck {
-                session_id,
-                verdict,
-            });
+            *guard = Some(MergeCheck { session_id, result });
         });
     }
 
-    /// Apply a finished readiness check that [`App::merge_it`] left on the
-    /// runtime, injecting the instruction or raising the refusal.
+    /// Apply a finished press that [`App::merge_it`] left on the runtime,
+    /// injecting the report or raising the refusal.
     ///
-    /// A check belongs to the session that was focused when it was pressed: if
-    /// the reader moved to another session before it landed, it is dropped rather
-    /// than merged from whatever is focused now.
+    /// A refusal belongs to the session that was focused when the entry was
+    /// pressed: if the reader moved to another session before it landed, it is
+    /// dropped rather than raised over the wrong one. A merge that already
+    /// happened is a fact about the forge, so it is reported in the status line
+    /// even then rather than leaving the window silent about it.
     ///
     /// # Returns
     ///
-    /// `true` when a finished check was taken off the slot, so a caller can tell
+    /// `true` when a finished press was taken off the slot, so a caller can tell
     /// "applied (or dropped with its session)" from "still running".
     pub fn poll_merge_it_result(&mut self) -> bool {
         let check = {
@@ -252,27 +368,46 @@ impl App {
             return false;
         };
         if self.session.session_id.as_deref() != Some(check.session_id.as_str()) {
+            if let MergeResult::Merged {
+                label, head_sha, ..
+            } = &check.result
+            {
+                self.status = format!("merge it: {label} merged at {}", short_sha(head_sha));
+            }
             tracing::debug!(
                 session_id = check.session_id,
-                "merge it: the readiness check landed after the session changed; dropped"
+                "merge it: the press landed after the session changed; not reported there"
             );
             return true;
         }
-        match check.verdict {
-            MergeVerdict::Refuse { message } => {
+        match check.result {
+            MergeResult::Refuse { message } => {
                 self.open_notice(MERGE_IT_REFUSED_TITLE, message, None);
             }
-            MergeVerdict::Merge { prompt } => self.start_merge_turn(prompt),
+            MergeResult::Merged {
+                label,
+                url,
+                head_sha,
+                note,
+            } => {
+                self.start_merge_turn(merge_report(&label, &url, &head_sha, note.as_deref()));
+            }
         }
         true
     }
 
-    /// Whether a readiness check is still running, so a second press does not
-    /// overwrite the first one's verdict, and so the window keeps waking for the
-    /// pass that applies it.
+    /// Whether a press is still running, so a second press does not start a
+    /// competing check that overwrites the first one's result, and so the window
+    /// keeps waking for the pass that applies it.
+    ///
+    /// The worker holds a clone of the slot from the moment the press spawns
+    /// until it has deposited, so `Arc::strong_count > 1` is exactly "a result
+    /// will still arrive here". The slot itself is `None` throughout that
+    /// window, which is why reading only the slot would report none.
     #[must_use]
     pub(crate) fn merge_it_check_outstanding(&self) -> bool {
-        recover_poisoned(self.merge_it_check.lock(), "merge_it_check").is_some()
+        Arc::strong_count(&self.merge_it_check) > 1
+            || recover_poisoned(self.merge_it_check.lock(), "merge_it_check").is_some()
     }
 
     /// The request's forge remote and an API client for it, built from the
@@ -280,7 +415,9 @@ impl App {
     ///
     /// The binding names the host, repository and forge it was made against, and
     /// that is the request this press was asked to merge: a project record that
-    /// has since been re-pointed at another remote must not redirect it.
+    /// has since been re-pointed at another remote must not redirect it, and
+    /// this is also what reaches a GitHub Enterprise host through its configured
+    /// API URL.
     ///
     /// # Errors
     ///
@@ -314,12 +451,12 @@ impl App {
         Ok((remote, source))
     }
 
-    /// Dispatch the instruction for a request that passed its check, or queue it
-    /// behind the running turn.
+    /// Dispatch the report for a merge that landed, or queue it behind the
+    /// running turn.
     ///
     /// # Arguments
     ///
-    /// * `prompt` - the instruction [`merge_verdict`] built for the request.
+    /// * `prompt` - the turn [`merge_report`] built for the merge.
     fn start_merge_turn(&mut self, prompt: String) {
         // The same gate an Auto-fix wake-up uses: a dispatched turn sets
         // `cancel_flag` at once but `is_processing` only on `MessageStart`, so

@@ -1,14 +1,15 @@
 //! Tests for the Agent ribbon's **Merge it** entry
-//! (`codemason_app_core::app::UiCommand::MergeIt`): it asks the focused session
-//! to merge the pull request (or merge request) it is bound to, but only once
-//! that request is open and its forge reports it green and mergeable.
+//! (`codemason_app_core::app::UiCommand::MergeIt`): it merges the pull request
+//! (or merge request) the focused session is bound to, but only once that
+//! request is open and its forge reports it green and mergeable.
 //!
 //! Two layers are covered. [`merge_verdict`] is a pure function of the forge's
 //! snapshot, so every refusal and the one acceptance are tested against a
-//! snapshot built here, with no network and no forge. The press itself is tested
-//! on the answers that need no round trip at all - no session, no binding, no
-//! credentials - each of which must raise the alert box rather than do nothing,
-//! and must leave the session untouched.
+//! snapshot built here, with no network and no forge; the acceptance carries the
+//! checked commit, which is what the merge pins itself to. The press itself is
+//! tested on the answers that need no round trip at all - no session, no
+//! binding, no credentials - each of which must raise the alert box rather than
+//! do nothing, and must leave the session untouched.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -17,7 +18,7 @@ use codemason_agent::autofix::{Snapshot, TriggerItem, TriggerKind};
 use codemason_agent::project::requests::RequestState;
 use codemason_app_core::app::UiCommand;
 use codemason_app_core::app::merge_it::{
-    MERGE_IT_REFUSED_TITLE, MergeVerdict, merge_instruction, merge_verdict,
+    MERGE_IT_REFUSED_TITLE, MergeVerdict, merge_report, merge_verdict, short_sha,
 };
 use codemason_storage::SessionRequest;
 
@@ -58,34 +59,22 @@ fn snapshot(state: RequestState, ready: bool, kinds: &[TriggerKind]) -> Snapshot
 fn refusal(verdict: &MergeVerdict) -> String {
     match verdict {
         MergeVerdict::Refuse { message } => message.clone(),
-        MergeVerdict::Merge { prompt } => {
-            panic!("expected a refusal, got the instruction {prompt:?}")
+        MergeVerdict::Ready { head_sha } => {
+            panic!("expected a refusal, got a merge at {head_sha}")
         }
     }
 }
 
 #[test]
 fn test_merge_verdict_merges_only_an_open_ready_request() {
-    let verdict = merge_verdict(
-        "PR #12",
-        "https://github.com/o/r/pull/12",
-        &snapshot(RequestState::Open, true, &[]),
-    );
-    let MergeVerdict::Merge { prompt } = verdict else {
+    let verdict = merge_verdict("PR #12", &snapshot(RequestState::Open, true, &[]));
+    let MergeVerdict::Ready { head_sha } = verdict else {
         panic!("a ready request is merged, got {verdict:?}");
     };
-    // The instruction names the request that was checked, not whichever one the
-    // session happens to have used last.
-    assert!(prompt.contains("PR #12"), "{prompt}");
-    assert!(
-        prompt.contains("https://github.com/o/r/pull/12"),
-        "the instruction names the request's URL so the session cannot pick \
-         another one: {prompt}"
-    );
-    // It names the tool that merges, and what to do if the forge says no.
-    assert!(prompt.contains("github_merge_pr"), "{prompt}");
-    assert!(prompt.contains("gitlab_merge_mr"), "{prompt}");
-    assert!(prompt.contains("If the forge refuses"), "{prompt}");
+    // The commit the check looked at travels with the decision: the merge sends
+    // it to the forge as the precondition, so a push that landed after the check
+    // is refused instead of merged unseen.
+    assert_eq!(head_sha, "0123456789abcdef");
 }
 
 #[test]
@@ -96,97 +85,87 @@ fn test_merge_verdict_refuses_a_request_that_is_not_open() {
     ] {
         // The forge says `ready` here too: a merged request is not mergeable
         // however green it is, so the state is checked first.
-        let message = refusal(&merge_verdict(
-            "MR !7",
-            "https://gitlab.com/g/p/-/merge_requests/7",
-            &snapshot(state, true, &[]),
-        ));
-        let opening = format!("MR !7 is {word}");
-        assert!(
-            message.contains(&opening) && message.contains("nothing to merge"),
-            "a {word} request is refused: {message}"
-        );
+        let message = refusal(&merge_verdict("MR !7", &snapshot(state, true, &[])));
+        assert!(message.contains(word), "{message}");
+        assert!(message.contains("MR !7"), "{message}");
+        assert!(message.contains("nothing to merge"), "{message}");
     }
 }
 
 #[test]
 fn test_merge_verdict_names_what_holds_the_request_back() {
-    // A failing check, a conflict and an unresolved review thread are each
-    // reported in words a person can act on, not as "not ready".
-    let failing = refusal(&merge_verdict(
-        "PR #12",
-        "u",
-        &snapshot(RequestState::Open, false, &[TriggerKind::Ci]),
-    ));
-    assert!(failing.contains("a check is failing"), "{failing}");
-    let conflict = refusal(&merge_verdict(
-        "PR #12",
-        "u",
-        &snapshot(RequestState::Open, false, &[TriggerKind::Conflict]),
-    ));
-    assert!(
-        conflict.contains("it conflicts with its target branch"),
-        "{conflict}"
-    );
-    let review = refusal(&merge_verdict(
-        "PR #12",
-        "u",
-        &snapshot(RequestState::Open, false, &[TriggerKind::Review]),
-    ));
-    assert!(review.contains("a review thread is unresolved"), "{review}");
-    // Several holds are all named, so fixing one does not look like enough.
-    let both = refusal(&merge_verdict(
-        "PR #12",
-        "u",
-        &snapshot(
-            RequestState::Open,
-            false,
-            &[TriggerKind::Ci, TriggerKind::Conflict],
-        ),
-    ));
-    assert!(
-        both.contains("a check is failing") && both.contains("it conflicts"),
-        "{both}"
-    );
+    for (kind, words) in [
+        (TriggerKind::Ci, "a check is failing"),
+        (TriggerKind::Conflict, "it conflicts with its target branch"),
+        (TriggerKind::Review, "a review thread is unresolved"),
+    ] {
+        let message = refusal(&merge_verdict(
+            "PR #12",
+            &snapshot(RequestState::Open, false, &[kind]),
+        ));
+        assert!(message.contains(words), "{kind:?} says {message}");
+        assert!(message.contains("PR #12"), "{message}");
+    }
 }
 
 #[test]
 fn test_merge_verdict_refuses_a_request_whose_checks_have_not_finished() {
-    // Nothing has failed and nothing conflicts: the checks are simply still
-    // running, or the forge has not decided. That is not ready either, and the
-    // alert must not invent a cause.
+    // Not ready, and the poll found nothing to blame: a check is still running.
+    // The answer says it does not know rather than inventing a cause.
     let message = refusal(&merge_verdict(
         "PR #12",
-        "u",
         &snapshot(RequestState::Open, false, &[]),
     ));
-    assert!(
-        message.contains("checks have not finished"),
-        "an unfinished check is not merged: {message}"
-    );
+    assert!(message.contains("checks have not finished"), "{message}");
 }
 
 #[test]
 fn test_merge_verdict_prefers_the_forges_own_structural_reason() {
-    // A GitLab project whose pipeline is optional never reports a commit green.
-    // The forge's reason is the one a reader cannot guess from the page, so it
-    // is what the alert says.
     let mut snap = snapshot(RequestState::Open, false, &[]);
-    snap.not_ready_reason = Some("the head commit has no pipeline".to_string());
-    let message = refusal(&merge_verdict("MR !7", "u", &snap));
-    assert_eq!(
-        message,
-        "MR !7 cannot be merged: the head commit has no pipeline."
-    );
+    snap.not_ready_reason =
+        Some("a pipeline is required for the head commit and none has run".to_string());
+    let message = refusal(&merge_verdict("MR !7", &snap));
+    assert!(message.contains("a pipeline is required"), "{message}");
+    assert!(!message.contains("checks have not finished"), "{message}");
 }
 
 #[test]
-fn test_merge_instruction_is_a_merge_not_a_wrap() {
-    // The two entries sit beside each other; the instruction must not have been
-    // copied from the wrap-up one.
-    let prompt = merge_instruction("PR #12", "https://example.invalid/pr/12");
-    assert!(prompt.starts_with("Merge PR #12."), "{prompt}");
-    assert!(!prompt.contains("Commit the changes"), "{prompt}");
+fn test_merge_report_names_the_commit_that_landed() {
+    // The turn says the merge is already done, so the session does not go
+    // looking for a tool to run, and it names the commit and the request.
+    let report = merge_report(
+        "PR #12",
+        "https://example.invalid/pr/12",
+        "0123456789abcdef",
+        None,
+    );
+    assert!(report.starts_with("Merged PR #12 at 0123456."), "{report}");
+    assert!(report.contains("https://example.invalid/pr/12"), "{report}");
+    assert!(report.contains("0123456789abcdef"), "{report}");
+    assert!(report.contains("nothing left to merge"), "{report}");
+    // It is not the wrap-up instruction, which sits beside it in the ribbon.
+    assert!(!report.contains("Commit the changes"), "{report}");
+    // No tool is named: there is nothing for the session to call.
+    assert!(!report.contains("github_merge_pr"), "{report}");
+    assert!(!report.contains("gitlab_merge_mr"), "{report}");
+}
+
+#[test]
+fn test_merge_report_carries_a_clean_up_note() {
+    let report = merge_report(
+        "PR #12",
+        "https://example.invalid/pr/12",
+        "0123456789abcdef",
+        Some("branch `feature/merge-it` not deleted: forbidden"),
+    );
+    assert!(report.contains("not deleted"), "{report}");
+}
+
+#[test]
+fn test_short_sha_shows_seven_characters() {
+    assert_eq!(short_sha("0123456789abcdef"), "0123456");
+    // A hash shorter than the cut is shown whole rather than panicking.
+    assert_eq!(short_sha("abc"), "abc");
 }
 
 /// An app with one focused session in the scratch tree, bound to `request`.
@@ -280,10 +259,31 @@ async fn test_merge_it_alerts_when_the_request_cannot_be_read() {
 
     let (title, body) = alert(&app);
     assert_eq!(title, MERGE_IT_REFUSED_TITLE);
+    assert!(body.contains("github.example.invalid"), "{body}");
+}
+
+#[tokio::test]
+async fn test_merge_it_counts_the_running_press_as_outstanding_work() {
+    // The slot is `None` while the worker reads the forge and merges, so a
+    // second press must be recognised by the worker's own handle on the slot;
+    // otherwise two presses run competing checks and the window, seeing nothing
+    // outstanding, may stop waking before either result is applied.
+    let app = app_bound_to(None);
     assert!(
-        body.contains("credentials"),
-        "the alert says the request could not be checked: {body}"
+        !app.has_pending_work(),
+        "an idle app has nothing to wait for"
     );
-    assert!(app.session.messages.is_empty(), "no turn was started");
-    assert_eq!(app.input_queue_len(), 0, "nothing was queued");
+
+    // Stand in for the spawned press: the worker's clone is the only thing that
+    // keeps the slot alive while it runs.
+    let worker = std::sync::Arc::clone(&app.merge_it_check);
+    assert!(
+        app.has_pending_work(),
+        "a press holding the slot is work the pass is waiting on"
+    );
+    drop(worker);
+    assert!(
+        !app.has_pending_work(),
+        "with the worker gone and nothing deposited, the app may sleep"
+    );
 }

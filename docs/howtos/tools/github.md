@@ -156,6 +156,11 @@ Merge an open PR. The PR must be mergeable and required checks must pass.
 | `number` | integer | yes | PR number | `42` |
 | `method` | enum | no | `merge` (default), `squash`, `rebase` | `"squash"` |
 | `message` | string | no | Custom merge commit message | — |
+| `sha` | string | no | Head commit to pin the merge to; the forge refuses the merge if the branch has moved past it | `"a1b2c3d..."` |
+
+Pass `sha` whenever the merge follows a readiness check: without it the forge
+merges whatever the branch head is by the time the call arrives, which can be a
+commit nobody looked at.
 
 ---
 
