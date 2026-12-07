@@ -16,19 +16,56 @@ use std::process::Command;
 use codemason_app_core::app::UiCommand;
 use codemason_app_core::app::wrap_it::{WRAP_IT_PROMPT, branch_is_protected, default_branch_of};
 
-/// Run `git args` in `dir`, failing the test when it does.
-fn git(dir: &Path, args: &[&str]) {
+/// Run `git args` in `dir`, failing the test when it does. Returns stdout.
+///
+/// The identity is passed on the command line and the machine's own config is
+/// dropped: a commit must not depend on whether the host (a CI runner does not)
+/// has a `user.name`/`user.email` to fall back on.
+fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Wrap It Test",
+            "-c",
+            "user.email=wrap-it@example.invalid",
+        ])
+        .args(["-c", "commit.gpgsign=false"])
         .args(args)
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        // A harness may export command-line-scope config; drop it so the fixture
+        // sees the same config on every machine.
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        // Git's own identity variables out-rank `-c`, so drop them too: the
+        // flags above are then the only identity this fixture offers, exactly as
+        // on a runner that has no `user.name` at all.
+        .env_remove("GIT_AUTHOR_NAME")
+        .env_remove("GIT_AUTHOR_EMAIL")
+        .env_remove("GIT_COMMITTER_NAME")
+        .env_remove("GIT_COMMITTER_EMAIL")
+        .env_remove("EMAIL")
         .output()
         .expect("run git");
     assert!(
         output.status.success(),
         "git {args:?} failed: {}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// Assert the commits made in `dir` carry the fixture's own identity.
+///
+/// Without this a commit silently borrows whatever the host supplies and the
+/// fixture only fails on a runner that supplies nothing (observed as `fatal:
+/// empty ident name` in CI), so the dependency has to be checked, not assumed.
+fn assert_fixture_identity(dir: &Path) {
+    let ident = git(dir, &["var", "GIT_AUTHOR_IDENT"]);
+    assert!(
+        ident.starts_with("Wrap It Test <wrap-it@example.invalid>"),
+        "the fixture commit identity is not its own: {ident}"
     );
 }
 
@@ -73,6 +110,7 @@ fn clone_on_remote_default(name: &str) -> PathBuf {
         &root,
         &["clone", "--quiet", origin.to_str().expect("utf-8"), "seed"],
     );
+    assert_fixture_identity(&seed);
     git(&seed, &["commit", "--quiet", "--allow-empty", "-m", "init"]);
     git(&seed, &["push", "--quiet", "origin", "trunk"]);
     let work = root.join("work");
