@@ -2475,6 +2475,11 @@ pub enum MessageOrigin {
     /// app rather than typed, so it is not the user's history and cannot be a
     /// slash command.
     Plan,
+    /// A turn this app dispatched from the Agent ribbon's **Wrap it** entry:
+    /// commit, push, open the request, turn Auto-fix on. Its text is fixed by
+    /// the app rather than typed, so it is not the user's history and cannot be
+    /// a slash command.
+    WrapIt,
 }
 
 /// One queued user message: the text plus any image attachments staged when the

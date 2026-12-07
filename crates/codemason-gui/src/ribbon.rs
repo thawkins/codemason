@@ -243,6 +243,7 @@ pub const TABS: &[RibbonTab] = &[
                         action: RibbonAction::Menu(MenuAction::Swarm),
                     },
                     command("Resume", Icon::Resume, UiCommand::Resume),
+                    command("Wrap it", Icon::Clapper, UiCommand::WrapIt),
                 ],
             },
             RibbonGroup {

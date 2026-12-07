@@ -4,6 +4,27 @@
 
 ### Added
 
+- Added: the ribbon's **Agent > Run** group has a **Wrap it** entry, after
+  **Resume**, drawn with the clapperboard icon (Material Symbols `movie`,
+  added to the bundled icon subset and its recorded rebuild command). It asks
+  the focused session to wrap itself up by injecting one fixed instruction
+  (`codemason_app_core::app::wrap_it::WRAP_IT_PROMPT`): commit the session's
+  changes with a message that says why, push the branch, open the pull request
+  against the branch it was derived from and turn Auto-fix on - which is the
+  `autofix_add` tool's own flow - then report the request. The instruction is
+  the app's, not the user's (`MessageOrigin::WrapIt`), so it never joins the
+  recalled input history and its text is sent verbatim; a turn already running
+  takes it onto the input queue rather than being overlapped. It refuses on a
+  protected branch - `main`, `master`, `devel`, or whatever the project's
+  remote calls its default branch (`wrap_it::branch_is_protected`) - leaving
+  the session untouched and reporting a `[warn]` line naming the branch and
+  saying it can only be pushed by hand, because a shared branch is pushed
+  manually. Documented in `SPEC.md`; tests
+  `crates/codemason-app-core/tests/test_wrap_it.rs` (the rule, the refusal on
+  each protected name, the injection on a feature branch, and the queue behind
+  a running turn, with the guard verified red by removing it) and the ribbon's
+  own `test_ribbon_agent_tab_has_provider_and_resume` for the entry's place and
+  action.
 - Added: `vcs.autofix.wake_on_green` (default `true`). Auto-fix has always
   published a prompt-less `ready` notice once per head commit when a request
   went green, so the user was told it could land but the session was never

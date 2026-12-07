@@ -118,6 +118,8 @@ pub enum Icon {
     Provider,
     /// Resume a halted agent (`play_arrow`).
     Resume,
+    /// Wrap a session up: commit, push, open the request (`movie`).
+    Clapper,
     /// The plugin store (`extension`).
     Plugins,
     /// The connector catalogue (`hub`).
@@ -140,7 +142,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 54] = [
         Self::Read,
         Self::Edit,
         Self::Command,
@@ -185,6 +187,7 @@ impl Icon {
         Self::Restore,
         Self::Provider,
         Self::Resume,
+        Self::Clapper,
         Self::Plugins,
         Self::Connectors,
         Self::Mcp,
@@ -244,6 +247,7 @@ impl Icon {
             Self::Restore => "\u{e3e0}",
             Self::Provider => "\u{e2bd}",
             Self::Resume => "\u{e037}",
+            Self::Clapper => "\u{e404}",
             Self::Plugins => "\u{e87b}",
             Self::Connectors => "\u{e9f4}",
             Self::Mcp => "\u{e875}",
@@ -304,6 +308,7 @@ impl Icon {
             Self::Restore => "[=]",
             Self::Provider => "api",
             Self::Resume => "|>",
+            Self::Clapper => "clap",
             Self::Plugins => "plg",
             Self::Connectors => "con",
             Self::Mcp => "mcp",

@@ -60,6 +60,9 @@ pub enum UiCommand {
     Template,
     /// Continue a halted agent.
     Resume,
+    /// Ask the session to commit, push, open its request and turn Auto-fix on
+    /// ([`App::wrap_it`]).
+    WrapIt,
     /// Open the Claude plugin catalogue.
     Plugins,
     /// Open the connector catalogue.
@@ -161,6 +164,7 @@ impl App {
                 // INTENTIONAL: a non-halted agent is reported in the status line.
                 let _ = self.slash_resume("");
             }
+            UiCommand::WrapIt => self.wrap_it(),
             UiCommand::Plugins => {
                 self.open_plugin_store_category(StoreKind::Claude, "", false, CategoryFilter::all())
             }
