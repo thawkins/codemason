@@ -3728,6 +3728,12 @@ impl Config {
         override_some(&mut base.vcs.autofix.poll_secs, autofix.poll_secs);
         override_some(&mut base.vcs.autofix.max_attempts, autofix.max_attempts);
         override_some(&mut base.vcs.autofix.default_on, autofix.default_on);
+        // `wake_on_green` defaults to on, so a merge that dropped it would leave
+        // the accessor's `unwrap_or(true)` in force and silently discard the
+        // documented opt-out in a higher-precedence file. It is an `Option` for
+        // exactly this reason: omitted stays `None` (default applies), explicit
+        // `false` is carried through as `Some(false)`.
+        override_some(&mut base.vcs.autofix.wake_on_green, autofix.wake_on_green);
     }
 
     /// The `code_index` section of [`Self::merge_inner`].

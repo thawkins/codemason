@@ -70,6 +70,81 @@ fn wake_on_green_off_is_read_from_the_documented_key() {
 }
 
 #[test]
+fn wake_on_green_off_survives_the_config_merge() {
+    // Regression: `Config::merge_vcs` copied the other three Auto-fix fields and
+    // forgot this one, so normal configuration loading dropped it.
+    //
+    // A forgotten field is not harmless here. `wake_on_green` defaults to on, so
+    // an overlay's explicit `false` was discarded and the accessor's
+    // `unwrap_or(true)` re-armed the wake the user had turned off - silently,
+    // because the key is written correctly and only the merge loses it. The
+    // direct-deserialisation tests above cannot see this: they never merge.
+    let overlay: Config =
+        serde_json::from_str(r#"{ "vcs": { "autofix": { "wake_on_green": false } } }"#)
+            .expect("parse an overlay with the opt-out");
+    let merged = Config::merge(Config::default(), overlay);
+
+    assert!(
+        !merged.vcs.autofix.wake_on_green(),
+        "the merge must carry the opt-out, not re-default it to on"
+    );
+    assert_eq!(
+        merged.vcs.autofix.wake_on_green,
+        Some(false),
+        "the merged value stays explicit, so saving the merged config keeps the opt-out"
+    );
+
+    // And the other direction: the default does not need the key, so a merge
+    // that leaves `None` in place still means on.
+    let omitted: Config =
+        serde_json::from_str(r#"{ "username": "someone" }"#).expect("parse an overlay with no vcs");
+    let merged = Config::merge(Config::default(), omitted);
+    assert!(
+        merged.vcs.autofix.wake_on_green(),
+        "an overlay that omits the key leaves the default (on) alone"
+    );
+}
+
+#[test]
+fn wake_on_green_comes_only_from_a_trusted_layer() {
+    // Why the regression above is pinned at `Config::merge` instead of by
+    // writing two config files and loading them: a project's
+    // `.codemason/codemason.json` is untrusted repository content, and
+    // `Config::merge_project` drops its whole `vcs` section, because a GitHub
+    // Enterprise host names the URL that receives the token (SESSIONMENU FR-21).
+    // So `vcs.autofix.*` only ever arrives from a trusted layer, and the
+    // repository a session happens to sit in cannot turn the wake on or off.
+    let global: Config =
+        serde_json::from_str(r#"{ "vcs": { "autofix": { "wake_on_green": false } } }"#)
+            .expect("parse the user-global config");
+    let project: Config =
+        serde_json::from_str(r#"{ "vcs": { "autofix": { "wake_on_green": true } } }"#)
+            .expect("parse a project config");
+
+    let from_project = Config::merge_project(global, project.clone());
+    assert!(
+        !from_project.vcs.autofix.wake_on_green(),
+        "a project overlay must not re-enable the wake the user turned off"
+    );
+    assert_eq!(
+        from_project.vcs.autofix.wake_on_green,
+        Some(false),
+        "the lower layer's explicit value is untouched: the project's `true` never reached the merge"
+    );
+
+    // The same overlay through the trusted merge (the user-global layers, where
+    // an explicit value does win) does enable it, so the strip above is the
+    // project rule and not a blanket "off always wins".
+    let lower: Config =
+        serde_json::from_str(r#"{ "vcs": { "autofix": { "wake_on_green": false } } }"#)
+            .expect("parse the lower layer");
+    assert!(
+        Config::merge(lower, project).vcs.autofix.wake_on_green(),
+        "an explicitly enabled overlay overrides a lower layer's opt-out"
+    );
+}
+
+#[test]
 fn wake_on_green_unset_is_serialised_nowhere() {
     // An unset field is skipped, so a config file that never mentions it is not
     // rewritten with it on the next save. The default then applies, and the
