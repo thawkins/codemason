@@ -406,6 +406,20 @@ const DEFAULT_TIMEOUT_SECS: u64 = 120;
 /// whatever was captured rather than hanging forever.
 const POST_EXIT_DRAIN_TIMEOUT_SECS: u64 = 5;
 
+/// How long the layer-4 syntax check (`bash -n`) may take before the command is
+/// refused as unparsable.
+///
+/// The check spawns the shell to parse the command and nothing else, so the
+/// parse itself finishes in milliseconds: this budget is really a *spawn*
+/// budget. One second was too tight. A cold `bash.exe` start on a loaded
+/// Windows runner (`Defender` scanning freshly built binaries, one process per
+/// test, 16+ running at once) exceeded it, and a valid `echo canonical` was
+/// refused with `Bash syntax check timed out` instead of running. Ten seconds
+/// leaves that headroom while still bounding a genuinely hung parser, and stays
+/// far below the 120 s a command itself may take. A timeout still refuses the
+/// command: the layer fails closed rather than let an unchecked command through.
+pub const SYNTAX_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Upper bound on how many leading bytes of stdout/stderr are buffered in
 /// memory per stream while a command runs.
 ///
@@ -988,7 +1002,7 @@ async fn validate_bash_syntax(cmd: &str) -> Result<()> {
     };
 
     let result = tokio::time::timeout(
-        std::time::Duration::from_secs(1),
+        SYNTAX_CHECK_TIMEOUT,
         Command::new(program)
             .args(&args)
             .stdin(std::process::Stdio::null())
@@ -1098,10 +1112,10 @@ pub fn build_powershell_wrapper(state_file: &str, script_file: &str) -> String {
 /// This is the single canonical implementation of the ordered security checks
 /// (safe-command log, banned tools, directory escape, denied command names,
 /// denied patterns, user denylist, obfuscation, syntax). The syntax check runs
-/// last because it is the only one that starts a process (`bash -n`, capped
-/// at one second): run earlier, a slow spawn on a loaded machine rejected a
-/// dangerous command as "syntax check timed out" instead of naming the layer
-/// that catches it. It is called once by
+/// last because it is the only one that starts a process (`bash -n`, capped at
+/// [`SYNTAX_CHECK_TIMEOUT`]): run earlier, a slow spawn on a loaded machine
+/// rejected a dangerous command as "syntax check timed out" instead of naming
+/// the layer that catches it. It is called once by
 /// [`BashTool::execute`] before executing and by [`spawn_background_shell`]
 /// before spawning a long-running process, so the two paths cannot drift
 /// (ANTIPAT F-13).

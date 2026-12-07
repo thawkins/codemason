@@ -464,6 +464,19 @@
 
 ### Fixed
 
+- Fixed: the bash security layer 4 syntax check (`validate_bash_syntax`) capped
+  `bash -n` at one second and treated a timeout as a syntax error, so a shell
+  that was merely slow to *start* refused a valid command: on a loaded Windows
+  runner a cold `bash.exe` spawn exceeded the budget and `echo canonical` was
+  rejected with `Bash syntax check timed out`. The check only parses, so the
+  budget is a spawn budget, not a parse budget; it is now
+  `bash::SYNTAX_CHECK_TIMEOUT` (10 s), which covers a cold contended spawn and
+  still bounds a hung parser far below the 120 s a command itself may take. A
+  timeout is still a refusal, so an unchecked command never runs, and the new
+  budget is pinned by `tests/test_bash_syntax_check_budget.rs` (the budget is
+  generous enough for a spawn and under the command timeout) plus a behavioural
+  test that runs the exact command the Windows runner refused through
+  `validate_shell_command`. Documented in `docs/howtos/bash.md` layer 4.
 - Fixed: the GUI **Tasks** and **Memory** side panes drew their lists flush into
   the pane's own edges while every other Material surface is inset from them.
   Both now draw through `codemason_gui::material::sheet::sheet_frame`, so the

@@ -90,6 +90,8 @@ mod test_bash_reset_tool;
 
 #[path = "test_bash_shell_program.rs"]
 mod test_bash_shell_program;
+#[path = "test_bash_syntax_check_budget.rs"]
+mod test_bash_syntax_check_budget;
 #[path = "test_bash_wrapper_quoting.rs"]
 mod test_bash_wrapper_quoting;
 

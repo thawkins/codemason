@@ -193,10 +193,10 @@ async fn sandbox_bash_is_gated_by_the_seven_layer_validator() {
 
 #[tokio::test]
 async fn sandbox_bash_names_the_static_layer_before_checking_syntax() {
-    // The syntax check is the one layer that starts a process (`bash -n`,
-    // one second), so it runs last: run first, a slow spawn on a loaded
-    // Windows runner rejected `rm -rf /` as "syntax check timed out" instead
-    // of naming the pattern layer. A command that is both dangerous and
+    // The syntax check is the one layer that starts a process (`bash -n`, a
+    // few seconds of spawn budget), so it runs last: run first, a slow spawn on
+    // a loaded Windows runner rejected `rm -rf /` as "syntax check timed out"
+    // instead of naming the pattern layer. A command that is both dangerous and
     // unparsable shows the order without depending on timing.
     let (message, host_runs) = reject_bash("rm -rf / (").await;
     assert!(
