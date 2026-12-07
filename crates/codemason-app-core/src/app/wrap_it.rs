@@ -293,9 +293,15 @@ impl App {
     /// Whether a branch check is still running, so a second press does not
     /// overwrite the first one's verdict, and so the window keeps waking for the
     /// pass that applies it.
+    ///
+    /// The worker holds a clone of the slot from the moment the press spawns
+    /// until it has deposited, so `Arc::strong_count > 1` is exactly "a verdict
+    /// will still arrive here". The slot itself is `None` throughout that
+    /// window, which is why reading only the slot would report none.
     #[must_use]
     pub(crate) fn wrap_it_check_outstanding(&self) -> bool {
-        recover_poisoned(self.wrap_it_check.lock(), "wrap_it_check").is_some()
+        Arc::strong_count(&self.wrap_it_check) > 1
+            || recover_poisoned(self.wrap_it_check.lock(), "wrap_it_check").is_some()
     }
 
     /// Dispatch the instruction for a checkout that passed its check, or queue

@@ -73,6 +73,7 @@ pub use self::session_ops::{PERMISSION_ANSWER_DELAY, emit_log_entry_to_tracing};
 pub use self::session_registry::SessionRegistry;
 pub use self::session_view::{Attention, SessionView};
 pub use self::sessions::title_from_prompt;
+pub mod merge_it;
 pub mod skillgen;
 mod slash;
 pub mod spec_menu;

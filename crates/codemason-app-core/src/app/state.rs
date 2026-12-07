@@ -2480,6 +2480,11 @@ pub enum MessageOrigin {
     /// the app rather than typed, so it is not the user's history and cannot be
     /// a slash command.
     WrapIt,
+    /// A turn this app dispatched from the Agent ribbon's **Merge it** entry:
+    /// merge the request the session is bound to. Its text is fixed by the app
+    /// rather than typed, so it is not the user's history and cannot be a slash
+    /// command.
+    MergeIt,
 }
 
 /// One queued user message: the text plus any image attachments staged when the
@@ -3714,6 +3719,11 @@ pub struct App {
     /// The check spawns git, so it runs on the blocking pool and lands here
     /// rather than blocking the press.
     pub wrap_it_check: Arc<std::sync::Mutex<Option<crate::app::wrap_it::WrapCheck>>>,
+    /// The finished readiness check of the last **Merge it** press, waiting for
+    /// [`App::poll_merge_it_result`] to apply it (see [`crate::app::merge_it`]).
+    /// Reading the request is a round trip to its forge, so it runs on the
+    /// runtime and lands here rather than blocking the press.
+    pub merge_it_check: Arc<std::sync::Mutex<Option<crate::app::merge_it::MergeCheck>>>,
     /// When the poll loop last looked for projects with due request counts.
     pub last_request_sweep: Option<std::time::Instant>,
     /// Wakes the running Auto-fix watcher; `None` until

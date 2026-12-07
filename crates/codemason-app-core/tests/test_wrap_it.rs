@@ -390,3 +390,29 @@ async fn test_wrap_it_queued_behind_compaction_runs_when_compaction_ends() {
     assert_eq!(app.input_queue_len(), 0, "the queued entry ran");
     assert_eq!(app.session.messages.len(), before + 1);
 }
+
+#[test]
+fn test_wrap_it_counts_the_running_check_as_outstanding_work() {
+    // The slot is `None` while the blocking git check runs, so a second press
+    // must be recognised by the worker's own handle on the slot; otherwise two
+    // presses run competing checks and the window, seeing nothing outstanding,
+    // may stop waking before either verdict is applied.
+    let (app, _dir) = app_on("wrap_it_outstanding", "feature/outstanding");
+    assert!(
+        !app.has_pending_work(),
+        "an idle app has nothing to wait for"
+    );
+
+    // Stand in for the spawned press: the worker's clone is the only thing that
+    // keeps the slot alive while it runs.
+    let worker = std::sync::Arc::clone(&app.wrap_it_check);
+    assert!(
+        app.has_pending_work(),
+        "a press holding the slot is work the pass is waiting on"
+    );
+    drop(worker);
+    assert!(
+        !app.has_pending_work(),
+        "with the worker gone and nothing deposited, the app may sleep"
+    );
+}

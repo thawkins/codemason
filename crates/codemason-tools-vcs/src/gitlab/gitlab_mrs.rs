@@ -339,9 +339,11 @@ impl Tool for GitLabMergeMrTool {
         "Merge an open GitLab merge request. \
          Required parameter: 'iid' (integer) - the project-scoped MR IID. \
          Optional: 'squash' (boolean, default false) squashes commits on merge; 'message' (string) provides a custom merge commit message; \
-         'delete_source_branch' (boolean, default false) removes the source branch after a successful merge. \
+         'delete_source_branch' (boolean, default false) removes the source branch after a successful merge; \
+         'sha' (string) is the head commit the merge is pinned to - the API's merge precondition. \
          Requires GitLab configuration and a GitLab-backed git repo. \
-         Common gotcha: the MR must be mergeable and not have unresolved threads or blocking checks; protected target branches may enforce squash-only merges."
+         Common gotcha: the MR must be mergeable and not have unresolved threads or blocking checks; protected target branches may enforce squash-only merges. \
+         Pass 'sha' whenever the merge is the result of a readiness check: without it the forge merges whatever the branch head is by the time the call arrives, which may be a commit nobody looked at."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -364,6 +366,10 @@ impl Tool for GitLabMergeMrTool {
                 "delete_source_branch": {
                     "type": "boolean",
                     "description": "Delete source branch after merge (default: false)"
+                },
+                "sha": {
+                    "type": "string",
+                    "description": "Head commit the merge is pinned to; the forge refuses the merge if the branch has moved past it"
                 }
             },
             "required": ["iid"]
@@ -389,6 +395,13 @@ impl Tool for GitLabMergeMrTool {
         });
         if let Some(msg) = input["message"].as_str() {
             body["merge_commit_message"] = Value::String(msg.to_string());
+        }
+        // The API's `sha` precondition: the merge is refused unless the source
+        // branch still points at the commit the caller checked, so a push that
+        // landed in between is never merged unseen. Omitted, the forge merges
+        // the head.
+        if let Some(sha) = input["sha"].as_str() {
+            body["sha"] = Value::String(sha.to_string());
         }
 
         client

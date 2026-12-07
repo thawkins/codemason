@@ -484,9 +484,11 @@ impl Tool for GitHubMergePrTool {
         "Merge an open GitHub pull request using the configured merge method. \
          Required parameter: 'number' (integer) - the PR number. \
          Optional: 'method' (enum 'merge', 'squash', 'rebase', default 'merge') selects the merge strategy; \
-         'message' (string) provides a custom merge commit message. \
+         'message' (string) provides a custom merge commit message; \
+         'sha' (string) is the head commit the merge is pinned to - the API's merge precondition. \
          Requires a configured GitHub authentication and a GitHub-backed git repo. \
-         Common gotcha: the PR must be mergeable and all required checks must pass; protected branches may reject merges from this tool."
+         Common gotcha: the PR must be mergeable and all required checks must pass; protected branches may reject merges from this tool. \
+         Pass 'sha' whenever the merge is the result of a readiness check: without it the forge merges whatever the branch head is by the time the call arrives, which may be a commit nobody looked at."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -506,6 +508,10 @@ impl Tool for GitHubMergePrTool {
                 "message": {
                     "type": "string",
                     "description": "Optional merge commit message"
+                },
+                "sha": {
+                    "type": "string",
+                    "description": "Head commit the merge is pinned to; the forge refuses the merge if the branch has moved past it"
                 }
             },
             "required": ["number"]
@@ -527,6 +533,12 @@ impl Tool for GitHubMergePrTool {
         let mut body = json!({"merge_method": method});
         if let Some(msg) = input["message"].as_str() {
             body["commit_message"] = Value::String(msg.to_string());
+        }
+        // The API's `sha` precondition: the merge is refused unless the branch
+        // still points at the commit the caller checked, so a push that landed
+        // in between is never merged unseen. Omitted, the forge merges the head.
+        if let Some(sha) = input["sha"].as_str() {
+            body["sha"] = Value::String(sha.to_string());
         }
 
         client
