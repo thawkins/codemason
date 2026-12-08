@@ -2,8 +2,8 @@
 //! come from the theme's tokens.
 
 use codemason_app_core::styled::ThemeColor;
-use codemason_app_core::theme_tokens::{Rgb, ThemeCatalog, ThemeSelection};
-use codemason_gui::palette::{Palette, mix, rgb, to_rgb};
+use codemason_app_core::theme_tokens::{Rgb, ThemeCatalog, ThemeSelection, contrast_ratio};
+use codemason_gui::palette::{Palette, TEXT_CONTRAST, mix, readable_text, rgb, to_rgb};
 use egui::Color32;
 
 /// The palette of the built-in theme `name`.
@@ -200,4 +200,40 @@ fn test_palette_lifecycle_falls_back_for_a_theme_that_names_no_progress_or_done(
     let p = Palette::from_tokens(&tokens);
     assert_eq!(p.progress, rgb(tokens.state.warning));
     assert_eq!(p.done, rgb(tokens.accent));
+}
+
+#[test]
+fn test_palette_state_text_reaches_the_small_text_contrast_floor() {
+    // A state role is picked to read as a dot, a fill or a badge; on a dialog
+    // surface several themes' roles are too dim to carry 11-point text (nord's
+    // error reaches 2.85:1 there), so what `readable_text` returns is what a
+    // pane draws.
+    for name in ThemeCatalog::builtin().names() {
+        let p = palette(name);
+        let surface = rgb(p.m3.surface_container_high);
+        for (role, ink) in [
+            ("error", p.error),
+            ("warning", p.warning),
+            ("success", p.success),
+            ("progress", p.progress),
+            ("done", p.done),
+        ] {
+            let drawn = readable_text(surface, ink);
+            let ratio = contrast_ratio(to_rgb(drawn), to_rgb(surface));
+            assert!(ratio >= TEXT_CONTRAST, "{name} {role}: {ratio:.2}");
+        }
+    }
+}
+
+#[test]
+fn test_palette_readable_text_lifts_only_what_it_must() {
+    let p = palette("nord");
+    let surface = rgb(p.m3.surface_container_high);
+    // Body text already reads on the dialog surface, so it is left alone.
+    assert_eq!(readable_text(surface, p.text), p.text);
+    // nord's error role does not, so it is lifted toward an ink that does.
+    assert!(contrast_ratio(to_rgb(p.error), to_rgb(surface)) < TEXT_CONTRAST);
+    let lifted = readable_text(surface, p.error);
+    assert_ne!(lifted, p.error);
+    assert!(contrast_ratio(to_rgb(lifted), to_rgb(surface)) >= TEXT_CONTRAST);
 }

@@ -34,7 +34,9 @@
 //! it - and red ([`State::Broken`]) for an empty full-text index, which breaks
 //! code search. A plain figure (a count, a size, a timestamp) has no state and
 //! stays in the ordinary supporting role, as does an index the project turned
-//! off on purpose.
+//! off on purpose. That colour is lifted to a readable contrast on the dialog's
+//! own surface ([`row_colours`]): a state role is picked to read as a dot or a
+//! badge, and several themes' roles are too dim to carry 11-point text.
 //!
 //! Dependencies: `egui`, `codemason-app-core` (the App and the code index it
 //! holds), `codemason-codeindex` (the status it reports), `codemason-storage`
@@ -52,7 +54,7 @@ use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::dialog_actions;
 use crate::material::list::{ListColors, list_item_inked};
 use crate::metrics::{space, text_size};
-use crate::palette::{Palette, rgb};
+use crate::palette::{Palette, readable_text, rgb};
 
 /// Title of the dialog, also its accessible name.
 pub const CODE_INDEX_TITLE: &str = "Code Index";
@@ -94,7 +96,11 @@ pub enum State {
 }
 
 impl State {
-    /// The colour this state is drawn in, from the theme's state roles.
+    /// The colour this state is named by, from the theme's state roles.
+    ///
+    /// This is the role itself, as the rest of the window draws it on a dot, a
+    /// fill or a badge. It is not necessarily readable as small text: see
+    /// [`row_colours`], which lifts it for the supporting line that carries it.
     ///
     /// # Arguments
     ///
@@ -112,6 +118,37 @@ impl State {
             Self::Attention => palette.warning,
             Self::Broken => palette.error,
         }
+    }
+}
+
+/// The list colours one row is drawn in.
+///
+/// A row in a state takes that state's colour in the supporting line, lifted
+/// until it reads at [`crate::palette::TEXT_CONTRAST`] on the dialog's own
+/// `surface_container_high` fill: a state role is picked to read as a dot or a
+/// badge, and several themes' roles fall under the 4.5:1 small text asks for on
+/// that surface (nord's `error` and `progress` reach 2.85:1 and 3.33:1). A row
+/// with no state keeps the ordinary supporting role.
+///
+/// # Arguments
+///
+/// * `palette` - the colours.
+/// * `state` - the state the row's value is in, or `None` for a bare figure.
+///
+/// # Returns
+///
+/// The colours of the row's list item.
+#[must_use]
+pub fn row_colours(palette: &Palette, state: Option<State>) -> ListColors {
+    match state {
+        Some(state) => ListColors {
+            variant: readable_text(
+                rgb(palette.m3.surface_container_high),
+                state.colour(palette),
+            ),
+            ..ListColors::normal(palette)
+        },
+        None => ListColors::normal(palette),
     }
 }
 
@@ -588,15 +625,9 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> bool {
             // on hover; as trailing text it would be cut and give no way to
             // read the rest, and it would squeeze the caption to do it.
             for row in &report.rows {
-                // A value in a lifecycle state is drawn in that state's colour;
-                // a bare figure keeps the ordinary supporting role.
-                let colours = match row.state {
-                    Some(state) => ListColors {
-                        variant: state.colour(palette),
-                        ..ListColors::normal(palette)
-                    },
-                    None => ListColors::normal(palette),
-                };
+                // A value in a lifecycle state is drawn in that state's colour,
+                // lifted to a readable contrast; a bare figure keeps the
+                // ordinary supporting role.
                 list_item_inked(
                     ui,
                     palette,
@@ -604,7 +635,7 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> bool {
                     Some(&row.value),
                     None,
                     false,
-                    colours,
+                    row_colours(palette, row.state),
                     |_| (),
                 );
             }

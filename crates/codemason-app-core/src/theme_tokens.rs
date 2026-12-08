@@ -609,6 +609,12 @@ impl ThemeTokens {
     /// Setting an `m3.*` key on a theme without its own Material roles first
     /// stores the derived roles, so the other roles keep their look.
     ///
+    /// Setting `state.progress` or `state.done` on a theme that names neither
+    /// stores both, for the same reason: [`ThemeTokens::colours`] lists those
+    /// two from their fallbacks so the theme editor can offer them, and an
+    /// edit to a key the file omits would otherwise be dropped instead of
+    /// saved. A theme that names one of them keeps the other as it was.
+    ///
     /// # Returns
     ///
     /// `false`, with the theme unchanged, when `key` names no colour.
@@ -616,6 +622,11 @@ impl ThemeTokens {
         let mut edited = self.clone();
         if key.starts_with("m3.") && edited.m3.is_none() {
             edited.m3 = Some(edited.roles());
+        }
+        if key == "state.progress" || key == "state.done" {
+            let (progress, done) = (self.progress(), self.done());
+            edited.state.progress.get_or_insert(progress);
+            edited.state.done.get_or_insert(done);
         }
         let Ok(mut json) = serde_json::to_value(&edited) else {
             return false;

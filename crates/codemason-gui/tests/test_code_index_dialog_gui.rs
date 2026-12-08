@@ -12,17 +12,18 @@ use std::sync::Arc;
 
 use codemason_app_core::app::App;
 use codemason_app_core::log_channel::tui_log_channel;
-use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
+use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection, contrast_ratio};
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::types::{CodeIndexConfig, IndexStats};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::code_index::{
     CLOSE_CODE_INDEX, CODE_INDEX_TITLE, LOCATION_LABEL, Row, State, count, fts_state, fts_warning,
-    is_open, report,
+    is_open, report, row_colours,
 };
 use codemason_gui::icons::Icon;
 use codemason_gui::keys::default_keymap;
-use codemason_gui::palette::Palette;
+use codemason_gui::material::list::ListColors;
+use codemason_gui::palette::{Palette, TEXT_CONTRAST, rgb, to_rgb};
 use codemason_gui::platform::menu::MenuAction;
 use codemason_gui::ribbon::{HOME_TAB, RibbonAction, TABS};
 use craft_keymap::Platform;
@@ -420,4 +421,45 @@ fn test_code_index_esc_dismisses() {
     });
     harness.run();
     assert!(!is_open(&harness.ctx));
+}
+
+#[test]
+fn test_code_index_row_colours_reach_the_small_text_contrast_floor() {
+    // The value is 11-point text on the dialog's own `surface_container_high`
+    // fill, so every state a row can be in has to reach the small text floor in
+    // every theme, not only in the themes whose roles happen to be bright.
+    for name in ThemeCatalog::builtin().names() {
+        let tokens = ThemeCatalog::builtin().get(name).expect("listed");
+        let palette = Palette::from_tokens(&tokens);
+        let surface = rgb(palette.m3.surface_container_high);
+        for state in [
+            State::Ready,
+            State::Working,
+            State::Attention,
+            State::Broken,
+        ] {
+            let drawn = row_colours(&palette, Some(state)).variant;
+            let ratio = contrast_ratio(to_rgb(drawn), to_rgb(surface));
+            assert!(ratio >= TEXT_CONTRAST, "{name} {state:?}: {ratio:.2}");
+        }
+    }
+}
+
+#[test]
+fn test_code_index_row_colour_lifts_a_role_too_dim_for_text() {
+    // nord's error is a dot colour: on the dialog surface it reaches 2.85:1, so
+    // a row that drew the role itself would be hard to read. The row draws a
+    // lifted version of it instead, and a row with no state keeps the ordinary
+    // supporting role.
+    let tokens = ThemeCatalog::builtin().get("nord").expect("nord");
+    let palette = Palette::from_tokens(&tokens);
+    let surface = rgb(palette.m3.surface_container_high);
+    assert!(contrast_ratio(to_rgb(palette.error), to_rgb(surface)) < TEXT_CONTRAST);
+    let drawn = row_colours(&palette, Some(State::Broken)).variant;
+    assert_ne!(drawn, palette.error);
+    assert!(contrast_ratio(to_rgb(drawn), to_rgb(surface)) >= TEXT_CONTRAST);
+    assert_eq!(
+        row_colours(&palette, None).variant,
+        ListColors::normal(&palette).variant
+    );
 }

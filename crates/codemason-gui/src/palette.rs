@@ -15,7 +15,7 @@
 use codemason_app_core::app::App;
 use codemason_app_core::styled::ThemeColor;
 use codemason_app_core::syntax_highlight::SyntaxRole;
-use codemason_app_core::theme_tokens::{M3Roles, Rgb, ThemeTokens};
+use codemason_app_core::theme_tokens::{M3Roles, Rgb, ThemeTokens, contrast_ratio};
 use egui::Color32;
 
 /// Channel levels of the xterm-256 6x6x6 colour cube (indices 16..232).
@@ -23,6 +23,13 @@ const CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
 /// How much of the accent is mixed into the background for a selection.
 const SELECTION_MIX: f32 = 0.35;
+
+/// The contrast WCAG 2.2 asks of text below 18.66 points bold or 24 points.
+pub const TEXT_CONTRAST: f32 = 4.5;
+
+/// How many steps [`readable_text`] tries between `ink` and the ink it mixes
+/// toward, so the lift is the smallest one that reads.
+const READABLE_STEPS: u8 = 20;
 
 /// How much of a state colour is mixed into the background for its container,
 /// the fill behind that state's text. It is the mix
@@ -57,6 +64,44 @@ pub fn mix(base: Color32, over: Color32, amount: f32) -> Color32 {
         channel(base.g(), over.g()),
         channel(base.b(), over.b()),
     )
+}
+
+/// `ink` lifted until it reaches [`TEXT_CONTRAST`] on `background`.
+///
+/// A theme's state colours are picked to read as fills, dots and badges rather
+/// than as 11-point supporting text on a dialog surface: nord's `error`
+/// reaches only 2.85:1 there and its `progress` 3.33:1, under the 4.5:1 small
+/// text asks for. The colour is mixed toward whichever of black or white reads
+/// better on that surface, so the hue that names the state survives while the
+/// contrast is raised; a colour that already reaches [`TEXT_CONTRAST`] is
+/// returned unchanged, so a theme whose roles are already readable is drawn
+/// exactly as its author wrote it.
+///
+/// # Arguments
+///
+/// * `background` - the fill the text is drawn on.
+/// * `ink` - the colour the state names.
+///
+/// # Returns
+///
+/// `ink` when it reads on `background`, else the smallest mix of `ink` toward
+/// black or white that does - or that ink itself, when neither can (a mid grey
+/// surface).
+#[must_use]
+pub fn readable_text(background: Color32, ink: Color32) -> Color32 {
+    let contrast = |colour: Color32| contrast_ratio(to_rgb(colour), to_rgb(background));
+    if contrast(ink) >= TEXT_CONTRAST {
+        return ink;
+    }
+    let toward = if contrast(Color32::WHITE) >= contrast(Color32::BLACK) {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    };
+    (1..=READABLE_STEPS)
+        .map(|step| mix(ink, toward, f32::from(step) / f32::from(READABLE_STEPS)))
+        .find(|candidate| contrast(*candidate) >= TEXT_CONTRAST)
+        .unwrap_or(toward)
 }
 
 /// The resolved colours of one theme.

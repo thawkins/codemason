@@ -312,8 +312,9 @@ per-project state lives in `.codemason/`. Start with
   graph build or an index held by a background run, yellow for an enabled index
   that never opened and a graph never built, and red for an empty full-text
   index, which breaks code search - so the dialog answers "is the index all
-  right?" before a figure is read, and a bare count, size or timestamp keeps
-  the ordinary supporting role.
+  right?" before a figure is read, each state colour lifted to a readable
+  contrast on the dialog's own surface, and a bare count, size or timestamp
+  keeps the ordinary supporting role.
   `Ctrl+P` opens a command palette over
   actions, slash commands, themes, agents and sessions; every shortcut can be
   rebound in
