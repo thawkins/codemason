@@ -143,6 +143,33 @@ async fn printable_char_dismisses_banner_and_is_typed() {
     );
 }
 
+#[tokio::test]
+async fn a_choice_confirmation_keeps_its_keys_when_a_run_finishes() {
+    // Every two-option dialog answers by moving the choice to the clicked button
+    // first (`Right`) and then pressing `Enter`, so a banner that used up that
+    // `Right` answered the opposite of the button that was clicked. Here that
+    // would make a click on `No` clear the project's memory.
+    let mut app = app_with_session("s1");
+    app.open_memory_clear_confirm();
+    app.memory_clear_confirm_toggle();
+    assert!(app.memory_clear_confirm_is_yes(), "Yes is selected");
+
+    app.session.run_cost_banner = Some("run complete".to_string());
+    app.session.run_cost_banner_at = Some(std::time::Instant::now());
+
+    // The `Right` the `No` button sends must reach the dialog, not be used up
+    // dismissing the banner.
+    app.handle_key_event(key(KeyCode::Right)).await;
+    assert!(
+        !app.memory_clear_confirm_is_yes(),
+        "the No button's Right must move the answer, not dismiss the banner"
+    );
+    assert!(
+        app.memory_clear_confirm_open,
+        "moving the answer leaves the question open"
+    );
+}
+
 // ===========================================================================
 // Memory-view overlay key routing (PageUp/Down, Up/Down, Esc)
 // ===========================================================================
