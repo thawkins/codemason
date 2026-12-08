@@ -12,11 +12,17 @@
 //! the same backends the `/research` arms call, so the report, the status line
 //! and the log entry are identical to a typed command's.
 //!
-//! [`research_index`] is the one place the List dialog's rows come from. It is
-//! synchronous - a dialog draws on the UI thread and cannot await - and reads
-//! what `/research list` reads: every item directory under the research root,
-//! parsed from its report's frontmatter, newest first, with archived items left
-//! out exactly as the command leaves them out without `--all`.
+//! [`research_index`] is the one place the List dialog's rows come from. It
+//! reads what `/research list` reads: every item directory under the research
+//! root, parsed from its report's frontmatter, newest first, with archived items
+//! left out exactly as the command leaves them out without `--all`. Reading a
+//! whole collection means opening every report, so it never runs on the frame
+//! that opens the dialog:
+//! [`App::open_research_list`](crate::app::App::open_research_list) runs it on
+//! the blocking pool and the pass that applies the result
+//! ([`App::poll_research_list`](crate::app::App::poll_research_list)) deposits it
+//! as [`App::research_list_rows`](crate::app::App::research_list_rows), so the
+//! dialog draws at once in its loading state and fills when the scan lands.
 //!
 //! [`CREATE_OPTIONS`] is the one place the option list lives: it is what a
 //! dialog draws (one field per entry, grouped by [`OptionSpec::group`]) and
@@ -995,6 +1001,20 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
     // time.
     rows.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
     rows
+}
+
+/// What a background read of a project's research items deposits for
+/// [`App::poll_research_list`](crate::app::App::poll_research_list).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResearchListScan {
+    /// The `research/` root the rows were read from.
+    ///
+    /// A scan that lands after the reader moved to another session describes
+    /// that session's project, not this one's, so the pass compares it with the
+    /// root in front of the reader now.
+    pub root: std::path::PathBuf,
+    /// The rows, newest first, as [`research_index`] returned them.
+    pub rows: Vec<ResearchRow>,
 }
 
 /// The report file in an item directory: its newest dated report, or the

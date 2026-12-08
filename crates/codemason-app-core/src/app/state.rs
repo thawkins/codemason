@@ -4374,6 +4374,18 @@ pub struct App {
     pub output_view: Option<OutputViewState>,
     /// Active `/research open` markdown viewer overlay state.
     pub research_view: Option<ResearchViewState>,
+    /// The Research menu's List dialog: the rows its last scan read, `None`
+    /// while a scan is running (and before one has been asked for).
+    ///
+    /// [`App::open_research_list`] clears this and reads the project's items on
+    /// the blocking pool, so the frame that opens the dialog does not wait for
+    /// the whole collection to be opened; [`App::poll_research_list`] puts the
+    /// rows back, and the dialog draws them.
+    pub research_list_rows: Option<Vec<crate::app::research_menu::ResearchRow>>,
+    /// Where [`App::open_research_list`]'s scan deposits the rows it read, for
+    /// [`App::poll_research_list`] to apply.
+    pub research_list_scan:
+        Arc<std::sync::Mutex<Option<crate::app::research_menu::ResearchListScan>>>,
     /// Active benchmark task ID.
     pub active_bench_task_id: Option<String>,
     /// Human-readable summary for the active benchmark task.

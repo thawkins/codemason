@@ -376,9 +376,15 @@ per-project state lives in `.codemason/`. Start with
   button against each row - Update runs `/research update <name>`, replaying
   the invocation the item recorded and rewriting its report, and View runs
   `/research open <name>`, showing that item's `RESEARCH.md` in a markdown
-  viewer with the transcript's own renderer; each button is named for the
-  item it acts on, `Close`/`Esc` leaves both alone, and the table is re-read
-  whenever the dialog opens). A **Help** tab's **About** opens a
+  viewer with the transcript's own renderer, which pages with
+  PageUp/PageDown, moves a line at a time with the arrows and jumps to either
+  end with Ctrl+PageUp/PageDown, its position shared with the wheel and the
+  scroll bar; each button is named for the item it acts on, `Close`/`Esc`
+  leaves both alone, and the table is re-read whenever the dialog opens - off
+  the UI thread, so the dialog opens at once in a reading state and fills when
+  the scan lands rather than freezing the window on a large collection, and
+  its columns scroll sideways so the two buttons stay reachable in a window
+  too narrow to hold them). A **Help** tab's **About** opens a
   Material dialog with the CodeMason lockup (dark or light to match the theme),
   the version and the repository link; Close, `Esc` or a click outside dismisses
   it, it fits the smallest window, and app shortcuts do not act behind it.

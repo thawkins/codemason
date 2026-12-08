@@ -46,7 +46,19 @@
   row. The rows are read when the dialog opens
   (`codemason_app_core::app::research_menu::research_index`, from the same
   report frontmatter `/research list` reads, with archived items left out as
-  that command leaves them out without `--all`), so a table is never stale.
+  that command leaves them out without `--all`), so a table is never stale - but
+  off the UI thread: opening a collection means opening every one of its
+  reports, so `App::open_research_list` reads them on the blocking pool and
+  `App::poll_research_list` applies them in the housekeeping pass
+  (`App::research_list_rows` is `None` until it does, and keeps the window awake
+  in `App::has_pending_work`). The dialog therefore opens at once in a reading
+  state - "Reading this project's research items..." over an indeterminate
+  progress bar - and fills when the scan lands, instead of freezing the window
+  on a large collection or slow storage; a scan that lands after the reader
+  moved to another session is not shown, and the pass re-reads the project in
+  front of them. The table's columns are as wide as they need and scroll
+  sideways, heading row and item rows together, so a 640-point window reaches
+  **Update** and **View** rather than losing them past the dialog's edge.
   **Update** runs `/research update <name>` through
   `App::research_update_from_menu` - replay the invocation the item recorded and
   rewrite its report in the message window - and **View** runs
@@ -58,7 +70,13 @@
   a screen reader hears which row a button belongs to, and `Close`, `Esc` or a
   click outside closes the table and runs nothing. The dialog is part of
   `dialogs::overlay_open`, and `/research open` now draws that viewer in the GUI
-  rather than setting a state nothing showed. Every short `/research` query
+  rather than setting a state nothing showed. The viewer's keys are the TUI's -
+  PageUp/PageDown scroll, Up/Down by a line, Ctrl+PageUp/PageDown jump to either
+  end - and the position is one, shared with the wheel and the scroll bar: the
+  body is moved only when app-core's `scroll_offset` changed under it, and
+  wherever it settles is written back with the room it has, so a key continues
+  from where the pointer left off (the tool-output overlay's synchronisation).
+  Every short `/research` query
   still publishes its result as
   one `Event::ReportBlock`, which the window draws as a message of its own with
   a break on either side, so a table can neither merge into a running turn's

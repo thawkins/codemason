@@ -1,7 +1,7 @@
 //! Tests for the Research menu's List backend: the rows
 //! [`research_index`](codemason_app_core::app::research_menu::research_index)
-//! reads for the dialog, and the App method that points it at the focused
-//! session's `research/` root.
+//! reads for the dialog, and the App scan that reads them off the UI thread
+//! (`App::open_research_list` and `App::poll_research_list`).
 //!
 //! The items are written into a scratch tree under `target/temp`, never the
 //! repository, so each test owns everything it asserts on.
@@ -177,8 +177,30 @@ fn test_research_index_of_a_project_with_no_research_root_is_empty() {
     );
 }
 
-#[test]
-fn test_research_list_rows_reads_the_focused_sessions_research_root() {
+/// Wait for the scan [`App::open_research_list`] spawned to land and be applied
+/// by [`App::poll_research_list`], which the window's housekeeping pass runs.
+///
+/// A scan that lands for another project is replaced rather than applied, so
+/// the wait is for rows, not for the first pass that had something to take.
+async fn settle(app: &mut App) {
+    for _ in 0..600 {
+        app.poll_research_list();
+        if app.research_list_rows().is_some() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("the research list scan did not land within 3s");
+}
+
+/// The rows a settled scan left, which every caller of [`settle`] reads.
+fn rows_of(app: &App) -> &[ResearchRow] {
+    app.research_list_rows()
+        .expect("the applied scan sets the rows")
+}
+
+#[tokio::test]
+async fn test_research_list_rows_reads_the_focused_sessions_research_root() {
     let scratch = Scratch::new("app");
     scratch.item(
         "from-session",
@@ -189,8 +211,51 @@ fn test_research_list_rows_reads_the_focused_sessions_research_root() {
     );
     let mut app: App = support::make_app();
     app.cwd_path = scratch.root.clone();
-    let rows = app.research_list_rows();
+    // The scan is not waited for: opening the dialog must not open every report
+    // on the thread that draws the window, so a fresh open has no rows yet.
+    app.open_research_list();
+    assert!(
+        app.research_list_rows().is_none(),
+        "the dialog has nothing to draw until the scan lands"
+    );
+    settle(&mut app).await;
+    let rows = rows_of(&app);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].name, "from-session");
     assert_eq!(rows[0].title, "From the session");
+}
+
+#[tokio::test]
+async fn test_research_list_scan_of_another_project_is_not_shown() {
+    let first = Scratch::new("first");
+    first.item(
+        "from-first",
+        "RESEARCH-2025-02-14.md",
+        "From the first project",
+        "complete",
+        "2025-02-14T09:00:00Z",
+    );
+    let second = Scratch::new("second");
+    second.item(
+        "from-second",
+        "RESEARCH-2025-02-14.md",
+        "From the second project",
+        "complete",
+        "2025-02-15T09:00:00Z",
+    );
+    let mut app: App = support::make_app();
+    app.cwd_path = first.root.clone();
+    app.open_research_list();
+    // The reader moves to another session while the scan is still running, so
+    // what it read is not the list in front of them: the pass re-reads this
+    // project rather than showing the other one's items.
+    app.cwd_path = second.root.clone();
+    settle(&mut app).await;
+    let rows = rows_of(&app);
+    let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["from-second"],
+        "the rows are the project in front of the reader, not the one scanned"
+    );
 }

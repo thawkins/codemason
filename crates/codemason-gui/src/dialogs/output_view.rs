@@ -215,7 +215,10 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
 
 /// A non-negative count of rows as app-core's `u16` line count, rounded to
 /// the nearest row and saturating.
-fn lines(rows: f32) -> u16 {
+///
+/// Shared with the research viewer, which synchronises its body with app-core's
+/// line offset the same way.
+pub(crate) fn lines(rows: f32) -> u16 {
     let rounded = rows.round().clamp(0.0, f32::from(u16::MAX));
     // The value is clamped to the u16 range above, so the cast is exact.
     rounded as u16

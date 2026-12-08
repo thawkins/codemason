@@ -20,8 +20,9 @@ use codemason_gui::dialogs::research_create::{
     CANCEL_CREATE, NAME_LABEL, OK_CREATE, RESEARCH_CREATE_TITLE, TOPIC_LABEL,
     is_open as create_open,
 };
+use codemason_gui::dialogs::research_list as list_dialog;
 use codemason_gui::dialogs::research_list::{
-    CLOSE_LIST, NOTHING_TO_SHOW, RESEARCH_LIST_TITLE, UPDATE_LABEL, VIEW_LABEL,
+    CLOSE_LIST, NOTHING_TO_SHOW, READING, RESEARCH_LIST_TITLE, UPDATE_LABEL, VIEW_LABEL,
     is_open as list_open,
 };
 use codemason_gui::dialogs::research_view::RESEARCH_VIEW_TITLE;
@@ -112,6 +113,35 @@ fn open_entry(harness: &mut Harness<'static, Shell>, entry: &str) {
     harness.run();
     harness.get_by_label(entry).click();
     harness.run();
+}
+
+/// Open the Research tab's List dialog and wait for the rows it reads.
+///
+/// The click is stepped rather than run to rest: the reading state animates its
+/// progress bar, so the window keeps asking for frames until the rows land.
+fn open_list(harness: &mut Harness<'static, Shell>) {
+    harness.get_by_label("Research").click();
+    harness.run();
+    harness.get_by_label("List").click();
+    harness.run_steps(1);
+    wait_for_rows(harness);
+}
+
+/// Wait for the scan the List dialog started to land and be applied.
+///
+/// The rows are read on the blocking pool, so the dialog opens before they
+/// arrive and the window's housekeeping pass fills them in: a test that asserts
+/// on a row waits here rather than on a frame count.
+fn wait_for_rows(harness: &mut Harness<'static, Shell>) {
+    for _ in 0..600 {
+        harness.run_steps(1);
+        if harness.state().app().research_list_rows().is_some() {
+            harness.run();
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("the research list scan did not land within 3s");
 }
 
 /// Show the dialog's option-group tab labelled `group`.
@@ -410,7 +440,7 @@ fn test_research_list_opens_a_table_of_the_projects_items() {
     let scratch = Scratch::new("list");
     scratch.item("topic-a", "Topic A");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
-    open_entry(&mut harness, "List");
+    open_list(&mut harness);
     assert!(list_open(&harness.ctx), "the List entry opens the table");
     // The dialog is titled, and the row carries the item's name, title and
     // status.
@@ -462,7 +492,7 @@ fn test_research_list_columns_line_up_and_actions_sit_beside_them() {
     );
     scratch.item("topic-b", "Topic B");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
-    open_entry(&mut harness, "List");
+    open_list(&mut harness);
     let dialog = harness
         .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_LIST_TITLE)
         .rect();
@@ -508,7 +538,7 @@ fn test_research_list_columns_line_up_and_actions_sit_beside_them() {
 fn test_research_list_with_no_items_says_so() {
     let scratch = Scratch::new("list-empty");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
-    open_entry(&mut harness, "List");
+    open_list(&mut harness);
     assert!(list_open(&harness.ctx));
     assert!(
         harness.query_all_by_label(NOTHING_TO_SHOW).next().is_some(),
@@ -522,7 +552,7 @@ fn test_research_list_close_leaves_the_work_alone() {
     scratch.item("topic-a", "Topic A");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     let mut bus = harness.state().app().event_bus.subscribe();
-    open_entry(&mut harness, "List");
+    open_list(&mut harness);
     harness.get_by_label(CLOSE_LIST).click();
     harness.run();
     assert!(!list_open(&harness.ctx), "Close closes the dialog");
@@ -538,7 +568,7 @@ fn test_research_list_esc_closes_running_nothing() {
     scratch.item("topic-a", "Topic A");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     let mut bus = harness.state().app().event_bus.subscribe();
-    open_entry(&mut harness, "List");
+    open_list(&mut harness);
     harness.key_press(egui::Key::Escape);
     harness.run();
     assert!(!list_open(&harness.ctx), "Esc closes the table");
@@ -554,7 +584,7 @@ fn test_research_list_update_runs_the_update_command() {
     scratch.item("topic-a", "Topic A");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     let mut bus = harness.state().app().event_bus.subscribe();
-    open_entry(&mut harness, "List");
+    open_list(&mut harness);
     harness
         .get_by_label(&format!("{UPDATE_LABEL} topic-a"))
         .click();
@@ -578,7 +608,7 @@ fn test_research_list_view_opens_the_items_report_in_the_viewer() {
     scratch.item("topic-a", "Topic A");
     let (runtime, mut harness) = rig(scratch.dir.dir());
     let mut bus = harness.state().app().event_bus.subscribe();
-    open_entry(&mut harness, "List");
+    open_list(&mut harness);
     harness
         .get_by_label(&format!("{VIEW_LABEL} topic-a"))
         .click();
@@ -624,4 +654,185 @@ fn test_research_list_view_opens_the_items_report_in_the_viewer() {
             .is_some(),
         "the viewer renders the report's markdown"
     );
+}
+
+#[test]
+fn test_research_list_says_it_is_waiting_while_the_rows_are_read() {
+    /// The dialog on its own: the App, and whether it has been opened yet.
+    struct Probe {
+        /// The App whose research items are read.
+        app: codemason_app_core::app::App,
+        /// Whether the dialog has been opened, so it is opened once.
+        opened: bool,
+    }
+    // Nothing applies the scan in this harness - that is the window's
+    // housekeeping pass - so the dialog stays in the state it opens in: what it
+    // says while the rows are being read. Opening a large collection must not
+    // hold a frame up, which is why it says that rather than drawing an empty
+    // table.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let _enter = runtime.enter();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(900.0, 700.0))
+        .build_ui_state(
+            |ui, probe: &mut Probe| {
+                if !probe.opened {
+                    probe.opened = true;
+                    list_dialog::open(ui.ctx(), &mut probe.app);
+                }
+                if list_dialog::show(ui.ctx(), &probe.app).is_some() {
+                    unreachable!("no row is drawn while the list is unread");
+                }
+            },
+            Probe {
+                app: support::make_app(),
+                opened: false,
+            },
+        );
+    // A dialog's first frame lays it out with no size yet; it is drawn from the
+    // second frame on.
+    harness.run_steps(2);
+    assert!(
+        harness.state().app.research_list_rows().is_none(),
+        "the rows are read off the UI thread, so they are not there yet"
+    );
+    assert!(
+        harness.query_all_by_label(READING).next().is_some(),
+        "the dialog says it is reading"
+    );
+    assert!(
+        harness.query_all_by_label(NOTHING_TO_SHOW).next().is_none(),
+        "an unread list is not an empty one"
+    );
+}
+
+#[test]
+fn test_research_list_scrolls_sideways_to_its_actions_in_a_narrow_window() {
+    let scratch = Scratch::new("list-narrow");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    // The smallest window the shell runs in.
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    open_list(&mut harness);
+    let dialog = harness
+        .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_LIST_TITLE)
+        .rect();
+    let view = format!("{VIEW_LABEL} topic-a");
+    let before = harness.get_by_label(&view).rect();
+    assert!(
+        before.right() > dialog.right(),
+        "the columns are wider than a narrow dialog: {} vs {}",
+        before.right(),
+        dialog.right()
+    );
+    // The table scrolls sideways - the heading row and the item rows together -
+    // so the actions can be brought into view instead of being cut off past the
+    // dialog's edge.
+    harness.hover_at(dialog.center());
+    harness.run_steps(3);
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Page,
+        delta: egui::vec2(-1.0, 0.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(30);
+    let after = harness.get_by_label(&view).rect();
+    assert!(
+        after.left() < before.left() - 1.0,
+        "the table scrolled sideways: {} vs {}",
+        after.left(),
+        before.left()
+    );
+    assert!(
+        after.right() <= dialog.right() + 0.5,
+        "the actions come inside the dialog: {} vs {}",
+        after.right(),
+        dialog.right()
+    );
+}
+
+#[test]
+fn test_research_view_keys_page_the_report_and_keep_one_position() {
+    let scratch = Scratch::new("view-keys");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    // A report far taller than the viewer, so it has somewhere to scroll: the
+    // document itself is the fixture, since a viewer only needs its markdown.
+    let markdown: String = (1..=200)
+        .map(|n| format!("Paragraph {n} of the report.\n\n"))
+        .collect();
+    runtime.block_on(
+        harness
+            .state_mut()
+            .app_mut()
+            .handle_event(Event::OpenResearchView {
+                name: "topic-a".to_string(),
+                path: scratch.dir.dir().join("RESEARCH.md"),
+                markdown,
+            }),
+    );
+    harness.run();
+    let room = {
+        let view = harness
+            .state()
+            .app()
+            .research_view
+            .as_ref()
+            .expect("the report is open");
+        assert!(
+            view.max_scroll > 10,
+            "the body's room is what app-core's keys page inside: {}",
+            view.max_scroll
+        );
+        assert_eq!(
+            view.scroll_offset, view.max_scroll,
+            "it opens on the report's first line"
+        );
+        view.max_scroll
+    };
+    // The first paragraph, whose place is where the body is drawn: the key has
+    // to move the drawing, not only the number app-core keeps.
+    let first = "Paragraph 1 of the report";
+    let before = harness
+        .query_all_by_label_contains(first)
+        .next()
+        .expect("the report's first paragraph is drawn")
+        .rect();
+    // PgDn moves toward the end of the report: app-core's offset counts from the
+    // bottom, and the drawn body follows it, so the key and the body are one
+    // position rather than two.
+    harness.key_press(egui::Key::PageDown);
+    harness.run();
+    let after = harness
+        .query_all_by_label_contains(first)
+        .next()
+        .expect("the first paragraph is still drawn")
+        .rect();
+    assert!(
+        after.top() < before.top() - 1.0,
+        "the body followed the key: {} vs {}",
+        after.top(),
+        before.top()
+    );
+    let paged = harness
+        .state()
+        .app()
+        .research_view
+        .as_ref()
+        .expect("still open")
+        .scroll_offset;
+    assert!(paged < room, "PgDn moved on: {paged} of {room}");
+    // And PgUp comes back, from wherever the page left it.
+    harness.key_press(egui::Key::PageUp);
+    harness.run();
+    let back = harness
+        .state()
+        .app()
+        .research_view
+        .as_ref()
+        .expect("still open")
+        .scroll_offset;
+    assert!(back > paged, "PgUp came back: {back} vs {paged}");
 }
