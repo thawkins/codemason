@@ -5,7 +5,9 @@
 //! it press commits the session's work, pushes its branch and opens a pull
 //! request: a click that lands by mistake must not start any of it. Confirm (or
 //! Enter) closes the dialog and runs the command ([`show`] returns `true`);
-//! Cancel, Esc or a click outside closes it and runs nothing.
+//! Cancel, Esc or a click outside closes it and runs nothing. Enter counts only
+//! while this dialog is the one in front, and a keyboard-focused Cancel answers
+//! Cancel - see [`show`].
 //!
 //! While it is open the shell sends no keys to the App (`is_open` is part of
 //! `dialogs::overlay_open`), so Enter and Esc answer this dialog rather than
@@ -117,11 +119,27 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
             crate::dialogs::material_hint(ui, palette, WRAP_IT_HINT);
         },
     );
-    let entered = !fresh && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+    // Enter answers the question only while this dialog is the one in front. A
+    // running session can raise its permission dialog over this one - the shell
+    // draws `dialogs::show` after this - and that dialog owns the keyboard
+    // until it is answered, so Enter meant for it must not start a commit and a
+    // push here. The two facts come from `ModalResponse`, which egui's own
+    // Escape check reads under the same conditions, so Enter and Escape agree
+    // on whose dialog it is ([`egui::ModalResponse::should_close`]).
+    let entered = !fresh
+        && modal.is_top_modal
+        && !modal.any_popup_open
+        && ctx.input(|i| i.key_pressed(egui::Key::Enter));
     // Esc or a click outside cancels too.
-    if confirm || entered || cancel || modal.should_close() {
+    let cancelled = cancel || modal.should_close();
+    let confirmed = confirm || entered;
+    if cancelled || confirmed {
         ctx.data_mut(|d| d.remove::<bool>(state_id()));
-        return confirm || entered;
+        // Cancel wins when both arrive: egui answers a keyboard-focused button
+        // on Enter without consuming the key, so Enter on a focused Cancel
+        // clicks Cancel *and* sets `entered`. The answer the person gave is the
+        // one the focused button shows.
+        return confirmed && !cancelled;
     }
     false
 }

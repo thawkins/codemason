@@ -14,7 +14,12 @@
   nothing, and the dialog is part of `dialogs::overlay_open`, so while it asks
   the shell routes no keys to the App: `Enter` and `Esc` answer the question
   instead of sending the prompt or stopping a turn. The frame that opens it does
-  not answer it, so the press that asked cannot also confirm.
+  not answer it, so the press that asked cannot also confirm. `Enter` counts only
+  while this dialog is the one in front (the modal's `is_top_modal` with no popup
+  open, the two facts egui's own `Esc` check reads), so a permission dialog a
+  running session raises over it keeps the keyboard; and because egui answers a
+  keyboard-focused button on `Enter` without consuming the key, a focused
+  **Cancel** is decided first and never commits, pushes or opens a request.
 - Added: the ribbon's Home tab has a new **Resources** group carrying a
   **CodeIndex** entry, drawn with the `database` icon (added to the bundled icon
   subset and its recorded rebuild command). It opens a Material dialog
