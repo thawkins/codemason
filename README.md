@@ -306,7 +306,14 @@ per-project state lives in `.codemason/`. Start with
   source it read and its size on disk, the language breakdown and the last
   full and incremental runs - what the semantic graph holds, and the
   `<project>/.codemason/codeindex` path it all lives at, with a hint naming
-  `/codeindex on` or `/codeindex rebuild` when there is something to fix.
+  `/codeindex on` or `/codeindex rebuild` when there is something to fix. Each
+  value that is in a state is drawn in that state's colour - green for an index
+  that is answering and a graph that has been built, orange for a reindex, a
+  graph build or an index held by a background run, yellow for an enabled index
+  that never opened and a graph never built, and red for an empty full-text
+  index, which breaks code search - so the dialog answers "is the index all
+  right?" before a figure is read, and a bare count, size or timestamp keeps
+  the ordinary supporting role.
   `Ctrl+P` opens a command palette over
   actions, slash commands, themes, agents and sessions; every shortcut can be
   rebound in

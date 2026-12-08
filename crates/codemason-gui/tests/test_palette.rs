@@ -27,6 +27,8 @@ fn test_palette_semantic_colors_are_the_theme_tokens() {
             (ThemeColor::Error, tokens.state.error),
             (ThemeColor::Warning, tokens.state.warning),
             (ThemeColor::Success, tokens.state.success),
+            (ThemeColor::Progress, tokens.progress()),
+            (ThemeColor::Done, tokens.done()),
             (ThemeColor::Info, tokens.state.info),
             (ThemeColor::Border, tokens.border.base),
             (ThemeColor::Raised, tokens.bg.raised1),
@@ -144,4 +146,58 @@ fn test_palette_mix_and_rgb_round_trip() {
     // The selection is the accent mixed into the background.
     let p = palette("codemason-dark");
     assert_eq!(p.selection, mix(p.background, p.accent, 0.35));
+}
+
+#[test]
+fn test_palette_lifecycle_states_are_distinct_in_every_theme() {
+    // Red is a failure, green is good, orange is work underway, purple is work
+    // finished and yellow is an alert: the five states a pane reports a
+    // lifecycle with must be five different colours, or a row cannot tell them
+    // apart.
+    for name in ThemeCatalog::builtin().names() {
+        let p = palette(name);
+        let states = [
+            ("error", p.error),
+            ("success", p.success),
+            ("progress", p.progress),
+            ("done", p.done),
+            ("warning", p.warning),
+        ];
+        for (index, (label, colour)) in states.iter().enumerate() {
+            for (other, colour_other) in &states[index + 1..] {
+                assert_ne!(colour, colour_other, "{name}: {label} reads as {other}");
+            }
+        }
+    }
+}
+
+#[test]
+fn test_palette_state_containers_are_the_state_mixed_into_the_background() {
+    let p = palette("codemason-dark");
+    let pairs = [
+        (p.error_container, p.error),
+        (p.warning_container, p.warning),
+        (p.success_container, p.success),
+        (p.progress_container, p.progress),
+        (p.done_container, p.done),
+    ];
+    for (container, state) in pairs {
+        assert_eq!(container, mix(p.background, state, 0.2));
+    }
+}
+
+#[test]
+fn test_palette_lifecycle_falls_back_for_a_theme_that_names_no_progress_or_done() {
+    // A theme file written before these tokens existed must still load, and
+    // must still tell work underway from work finished: progress falls back to
+    // its own warm colour, done to its accent.
+    let mut tokens = (*ThemeCatalog::builtin()
+        .get("codemason-dark")
+        .expect("built-in theme"))
+    .clone();
+    tokens.state.progress = None;
+    tokens.state.done = None;
+    let p = Palette::from_tokens(&tokens);
+    assert_eq!(p.progress, rgb(tokens.state.warning));
+    assert_eq!(p.done, rgb(tokens.accent));
 }

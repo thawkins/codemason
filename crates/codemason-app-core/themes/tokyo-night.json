@@ -22,7 +22,9 @@
     "success": "#9ece6a",
     "warning": "#e0af68",
     "error": "#f7768e",
-    "info": "#7dcfff"
+    "info": "#7dcfff",
+    "progress": "#ff9e64",
+    "done": "#bb9af7"
   },
   "diff": {
     "added": "#9ece6a",

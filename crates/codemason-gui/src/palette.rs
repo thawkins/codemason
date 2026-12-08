@@ -24,6 +24,12 @@ const CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 /// How much of the accent is mixed into the background for a selection.
 const SELECTION_MIX: f32 = 0.35;
 
+/// How much of a state colour is mixed into the background for its container,
+/// the fill behind that state's text. It is the mix
+/// [`ThemeTokens::roles`] gives `error_container`, so a state container and a
+/// Material one are made the same way.
+const CONTAINER_MIX: f32 = 0.2;
+
 /// The egui colour of a theme colour.
 #[must_use]
 pub const fn rgb(color: Rgb) -> Color32 {
@@ -69,14 +75,28 @@ pub struct Palette {
     pub muted: Color32,
     /// [`ThemeColor::Subtle`]: de-emphasised text.
     pub subtle: Color32,
-    /// [`ThemeColor::Error`].
+    /// [`ThemeColor::Error`]: a failure, or anything that cannot proceed.
     pub error: Color32,
-    /// [`ThemeColor::Warning`].
+    /// [`ThemeColor::Warning`]: an alert that wants attention.
     pub warning: Color32,
-    /// [`ThemeColor::Success`].
+    /// [`ThemeColor::Success`]: ready, healthy, or an outcome that went well.
     pub success: Color32,
-    /// [`ThemeColor::Info`].
+    /// [`ThemeColor::Progress`]: work that is underway.
+    pub progress: Color32,
+    /// [`ThemeColor::Done`]: work that has finished.
+    pub done: Color32,
+    /// [`ThemeColor::Info`]: a neutral notice, never a lifecycle state.
     pub info: Color32,
+    /// The fill behind `error` text: `error` mixed into the background.
+    pub error_container: Color32,
+    /// The fill behind `warning` text.
+    pub warning_container: Color32,
+    /// The fill behind `success` text.
+    pub success_container: Color32,
+    /// The fill behind `progress` text.
+    pub progress_container: Color32,
+    /// The fill behind `done` text.
+    pub done_container: Color32,
     /// [`ThemeColor::Border`]: resting outlines.
     pub border: Color32,
     /// The outline of the focused or hovered widget.
@@ -165,16 +185,28 @@ impl Palette {
     pub fn from_tokens(tokens: &ThemeTokens) -> Self {
         let background = rgb(tokens.bg.base);
         let accent = rgb(tokens.accent);
+        let error = rgb(tokens.state.error);
+        let warning = rgb(tokens.state.warning);
+        let success = rgb(tokens.state.success);
+        let progress = rgb(tokens.progress());
+        let done = rgb(tokens.done());
         Self {
             dark: tokens.dark,
             accent,
             text: rgb(tokens.text.base),
             muted: rgb(tokens.text.muted),
             subtle: rgb(tokens.text.subtle),
-            error: rgb(tokens.state.error),
-            warning: rgb(tokens.state.warning),
-            success: rgb(tokens.state.success),
+            error,
+            warning,
+            success,
+            progress,
+            done,
             info: rgb(tokens.state.info),
+            error_container: mix(background, error, CONTAINER_MIX),
+            warning_container: mix(background, warning, CONTAINER_MIX),
+            success_container: mix(background, success, CONTAINER_MIX),
+            progress_container: mix(background, progress, CONTAINER_MIX),
+            done_container: mix(background, done, CONTAINER_MIX),
             border: rgb(tokens.border.base),
             border_focus: rgb(tokens.border.focus),
             background,
@@ -221,6 +253,10 @@ impl Palette {
     /// green, yellow and cyan the error, success, warning and info colours,
     /// blue the accent and magenta the fifth categorical colour. A bright
     /// variant is the same colour as its normal one.
+    ///
+    /// [`ThemeColor::Progress`] and [`ThemeColor::Done`] name states no ANSI
+    /// colour does - work underway and work finished - so they have no
+    /// alias here: a pane that reports a lifecycle asks for them by name.
     #[must_use]
     pub fn color(&self, color: ThemeColor) -> Color32 {
         match color {
@@ -231,6 +267,8 @@ impl Palette {
             ThemeColor::Error | ThemeColor::Red | ThemeColor::LightRed => self.error,
             ThemeColor::Warning | ThemeColor::Yellow | ThemeColor::LightYellow => self.warning,
             ThemeColor::Success | ThemeColor::Green | ThemeColor::LightGreen => self.success,
+            ThemeColor::Progress => self.progress,
+            ThemeColor::Done => self.done,
             ThemeColor::Info | ThemeColor::Cyan | ThemeColor::LightCyan => self.info,
             ThemeColor::Border => self.border,
             ThemeColor::Raised => self.raised1,
