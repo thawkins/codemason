@@ -329,7 +329,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 &[(SELECT, plain(Key::Enter)), (CANCEL, plain(Key::Esc))],
                 !shown.is_empty(),
             );
-            ui.add_space(space::LG);
+            ui.add_space(space::MD);
             material_hint(ui, &palette, HINT);
         },
     );
@@ -372,15 +372,9 @@ fn empty_state(ui: &mut egui::Ui, palette: &Palette, provider: &str, filter: &st
         )
     };
     ui.add_space(space::LG);
-    ui.label(
-        egui::RichText::new(headline)
-            .size(text_size::BODY)
-            .color(rgb(palette.m3.on_surface)),
-    );
-    ui.label(
-        egui::RichText::new(next)
-            .size(text_size::SMALL)
-            .color(rgb(palette.m3.on_surface_variant)),
-    );
+    // Two hint lines, as an empty list elsewhere says it: the headline, then
+    // what to try.
+    material_hint(ui, palette, &headline);
+    material_hint(ui, palette, &next);
     ui.add_space(space::LG);
 }

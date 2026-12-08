@@ -116,7 +116,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                             });
                     }
                 });
-            ui.add_space(space::SM);
+            ui.add_space(space::LG);
             // Save and Cancel sit at the trailing edge, as in every dialog;
             // the destructive Reset is a text button apart at the leading
             // edge, so it never outranks Cancel.

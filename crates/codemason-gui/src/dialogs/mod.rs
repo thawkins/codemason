@@ -876,7 +876,7 @@ pub(crate) fn body_height(ctx: &egui::Context, share: f32, reserved: f32) -> f32
 
 /// Room a Material dialog leaves around it in the window: its own padding
 /// on both sides plus a margin, in points.
-const DIALOG_WINDOW_MARGIN: f32 = 80.0;
+pub(crate) const DIALOG_WINDOW_MARGIN: f32 = 80.0;
 
 /// Draw a Material dialog titled `title`, `width` points wide: the
 /// `surface_container_high` surface with its headline, the title as its

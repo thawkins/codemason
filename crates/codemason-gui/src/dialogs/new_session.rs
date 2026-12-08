@@ -30,8 +30,8 @@ use super::{material_actions, material_hint, material_modal, plain};
 use crate::material::text_field::{
     focus_led_by, outlined_bound_field, outlined_bound_field_with_id,
 };
-use crate::metrics::{space, text_size};
-use crate::palette::{palette_for, rgb};
+use crate::metrics::space;
+use crate::palette::palette_for;
 
 /// The button that starts the session (Enter).
 pub const CREATE: &str = "Create";
@@ -123,11 +123,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         &title,
         WIDTH,
         |ui| {
-            ui.label(
-                egui::RichText::new(hint)
-                    .size(text_size::SMALL)
-                    .color(rgb(palette.m3.on_surface_variant)),
-            );
+            material_hint(ui, &palette, hint);
             ui.add_space(space::SM);
             let name = outlined_bound_field_with_id(
                 ui,
@@ -140,7 +136,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 0,
             );
             let branch = dialog.branch.as_mut().map(|branch| {
-                ui.add_space(space::SM);
+                ui.add_space(space::LG);
                 outlined_bound_field(ui, &palette, BRANCH_LABEL, branch, None, false, 0)
             });
             // A click into a field makes egui give it the keyboard, and the

@@ -29,6 +29,7 @@ use crate::dialogs::material_modal_sized;
 use crate::icons::Icon;
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
+use crate::material::dialog::HEADLINE_SIZE;
 use crate::material::feedback::{linear_progress, plain_tooltip};
 use crate::material::icon_button::{IconButtonKind, icon_button, icon_button_dense};
 use crate::material::list::{AvatarItem, avatar_list_item};
@@ -209,7 +210,7 @@ fn header(
             ui.set_height(HEADER_HEIGHT);
             ui.label(
                 RichText::new(snap.title)
-                    .size(text_size::TITLE)
+                    .size(HEADLINE_SIZE)
                     .color(rgb(m3.on_surface)),
             );
             if let Some(kind) = snap.plugin_kind {
@@ -656,7 +657,7 @@ fn details(
                             ui.add(
                                 Label::new(
                                     RichText::new(&row.name)
-                                        .size(text_size::TITLE)
+                                        .size(text_size::LARGE)
                                         .color(rgb(m3.on_surface)),
                                 )
                                 .wrap(),

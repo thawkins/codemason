@@ -82,6 +82,9 @@ pub const OK_CREATE: &str = "Start research";
 /// The button that closes the dialog without starting anything.
 pub const CANCEL_CREATE: &str = "Cancel";
 
+/// The dialog's keyboard hint: the keys it answers.
+const HINT: &str = "Enter start  Esc cancel";
+
 /// Width of the dialog, in points.
 const WIDTH: f32 = 620.0;
 
@@ -275,9 +278,9 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<ResearchCreate> {
             // unusable value stays unusable where it was typed.
             let ok_ready = ready(&state);
             if let Some(problem) = state.problem() {
-                crate::dialogs::material_hint(ui, palette, &problem);
-                ui.add_space(space::SM);
+                crate::material::dialog::dialog_error(ui, palette, &problem);
             }
+            ui.add_space(space::LG);
             dialog_actions(ui, |ui| {
                 let start = ui
                     .add_enabled_ui(ok_ready, |ui| {
@@ -287,6 +290,8 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<ResearchCreate> {
                 ok = (start.clicked() || entered) && ok_ready;
                 cancel = button(ui, palette, ButtonKind::Text, None, CANCEL_CREATE).clicked();
             });
+            ui.add_space(space::MD);
+            crate::dialogs::material_hint(ui, palette, HINT);
         },
     );
     // Esc or a click outside cancels too.

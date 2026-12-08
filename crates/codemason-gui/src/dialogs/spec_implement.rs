@@ -53,6 +53,9 @@ pub const OK_IMPLEMENT: &str = "Implement spec";
 /// The button that closes the dialog without implementing anything.
 pub const CANCEL_IMPLEMENT: &str = "Cancel";
 
+/// The dialog's keyboard hint: the keys it answers.
+const HINT: &str = "Enter implement  Esc cancel";
+
 /// Width of the dialog, in points.
 const WIDTH: f32 = 560.0;
 
@@ -179,9 +182,9 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecPick> {
                 .specs
                 .get(state.selected)
                 .filter(|spec| spec.implementable());
-            if state.specs.is_empty() {
-                material_hint(ui, palette, "Nothing to implement until a spec exists.");
-            } else if chosen.is_none() {
+            // The empty list already said what to do above, so only a list of
+            // unimplementable specs needs its reason here.
+            if !state.specs.is_empty() && chosen.is_none() {
                 material_hint(
                     ui,
                     palette,
@@ -200,6 +203,8 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecPick> {
                 implement |= run.clicked() && ready;
                 cancel = button(ui, palette, ButtonKind::Text, None, CANCEL_IMPLEMENT).clicked();
             });
+            ui.add_space(space::MD);
+            material_hint(ui, palette, HINT);
         },
     );
     // Esc or a click outside cancels too.

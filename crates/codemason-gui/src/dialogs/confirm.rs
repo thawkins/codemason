@@ -116,6 +116,10 @@ pub const COMPACT_PRUNE_TITLE: &str = "Delete every compaction summary?";
 
 /// Enter and Esc as the TUI names them in these dialogs.
 const ENTER: KeyInput = plain(Key::Enter);
+
+/// The body line of a destructive confirmation whose headline asks the
+/// question: the same sentence, so every irreversible answer reads alike.
+const IRREVERSIBLE: &str = "This cannot be undone.";
 /// See [`ENTER`].
 const ESC: KeyInput = plain(Key::Esc);
 
@@ -335,6 +339,7 @@ pub fn show_db_prune(ctx: &egui::Context, app: &mut App) -> bool {
         &title,
         WIDTH,
         |ui| {
+            dialog_body(ui, &palette, IRREVERSIBLE);
             yes_no_actions(ui, &palette, PRUNE_DELETE, yes);
             ui.add_space(space::LG);
             material_hint(
@@ -461,6 +466,7 @@ pub fn show_compact_prune(ctx: &egui::Context, app: &mut App) -> bool {
         COMPACT_PRUNE_TITLE,
         WIDTH,
         |ui| {
+            dialog_body(ui, &palette, IRREVERSIBLE);
             yes_no_actions(ui, &palette, COMPACT_DELETE, yes);
             ui.add_space(space::LG);
             material_hint(
@@ -598,6 +604,7 @@ pub fn show_memory_clear(ctx: &egui::Context, app: &mut App) -> bool {
         MEMORY_CLEAR_TITLE,
         WIDTH,
         |ui| {
+            dialog_body(ui, &palette, IRREVERSIBLE);
             yes_no_actions(ui, &palette, MEMORY_CLEAR_ACTION, yes);
             ui.add_space(space::LG);
             material_hint(
@@ -641,6 +648,7 @@ pub fn show_queue_clear(ctx: &egui::Context, app: &mut App) -> bool {
         QUEUE_CLEAR_TITLE,
         WIDTH,
         |ui| {
+            dialog_body(ui, &palette, IRREVERSIBLE);
             yes_no_actions(ui, &palette, QUEUE_CLEAR_ACTION, yes);
             ui.add_space(space::LG);
             material_hint(

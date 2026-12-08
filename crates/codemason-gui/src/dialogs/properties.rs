@@ -227,14 +227,14 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             if let Some(error) = dialog.error.as_deref() {
                 crate::material::dialog::dialog_error(ui, &palette, error);
             }
-            ui.add_space(space::SM);
+            ui.add_space(space::LG);
             material_actions(
                 ui,
                 &palette,
                 &[(SAVE, plain(Key::Enter)), (CANCEL, plain(Key::Esc))],
                 true,
             );
-            ui.add_space(space::LG);
+            ui.add_space(space::MD);
             material_hint(ui, &palette, HINT);
         },
     );

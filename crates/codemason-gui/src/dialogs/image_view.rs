@@ -31,6 +31,9 @@ pub const ACTUAL_SIZE: &str = "Actual size";
 /// The button that fits the image to the window again.
 pub const FIT_TO_WINDOW: &str = "Fit to window";
 
+/// The view's keyboard hint: the key it answers.
+const HINT: &str = "Esc close";
+
 /// The share of the window the image may take, each way.
 const BODY_SHARE: f32 = 0.75;
 
@@ -113,6 +116,13 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
         return false;
     };
     let window = ctx.content_rect().size();
+    // The dialog never asks for more room than the window leaves once the
+    // frame's own margin is taken, so a narrow window shrinks it rather than
+    // clipping it.
+    let room = egui::vec2(
+        (window.x - super::DIALOG_WINDOW_MARGIN).max(1.0),
+        (window.y - super::DIALOG_WINDOW_MARGIN).max(1.0),
+    );
     // The image's own size, once loaded, for Actual size.
     crate::image_load::refresh_if_changed(ctx, &uri);
     let natural = crate::image_load::decode_hint(ctx, &uri).and_then(|hint| {
@@ -128,7 +138,9 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
         .frame(dialog_frame(palette))
         .show(ctx, |ui| {
             let inner = ui.vertical(|ui| {
-                let body = (window * BODY_SHARE).max(egui::Vec2::splat(MIN_BODY));
+                let body = (window * BODY_SHARE)
+                    .max(egui::Vec2::splat(MIN_BODY))
+                    .min(room);
                 // Exact sizes, so the dialog does not grow into the room
                 // it is given frame after frame.
                 let shown = natural.map_or(egui::Vec2::splat(MIN_BODY), |size| {
@@ -138,7 +150,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
                         fitted(size, body, crate::image_load::is_svg(&uri))
                     }
                 });
-                ui.set_width(shown.x.max(MIN_DIALOG_WIDTH));
+                ui.set_width(shown.x.max(MIN_DIALOG_WIDTH).min(room.x));
                 dialog_headline(ui, palette, &name);
                 let image = egui::Image::new(uri.as_str()).alt_text(format!("Image: {name}"));
                 match natural {
@@ -166,12 +178,16 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
                         actual = !actual;
                     }
                 });
+                ui.add_space(space::MD);
+                crate::dialogs::material_hint(ui, palette, HINT);
             });
             inner.response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Dialog, true, IMAGE_VIEW_TITLE)
             });
         });
-    if close || modal.backdrop_response.clicked() {
+    // The Close button, Esc, or a click on the backdrop, as every other
+    // dialog closes.
+    if close || modal.should_close() {
         ctx.data_mut(|d| {
             d.remove::<ImageRef>(shown_id());
             d.remove::<bool>(actual_id());

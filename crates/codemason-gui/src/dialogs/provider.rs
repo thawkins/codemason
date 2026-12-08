@@ -612,10 +612,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 && let Some(error) = view.error.as_ref()
             {
                 crate::material::dialog::dialog_error(ui, &palette, error);
-                ui.add_space(space::SM);
             }
-            material_actions(ui, &palette, &view.buttons, true);
             ui.add_space(space::LG);
+            material_actions(ui, &palette, &view.buttons, true);
+            ui.add_space(space::MD);
             material_hint(ui, &palette, view.hint);
         },
     );

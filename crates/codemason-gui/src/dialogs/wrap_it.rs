@@ -110,12 +110,11 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
         WIDTH,
         |ui| {
             dialog_body(ui, palette, WRAP_IT_BODY);
-            ui.add_space(space::LG);
             dialog_actions(ui, |ui| {
                 confirm = button(ui, palette, ButtonKind::Filled, None, CONFIRM_WRAP_IT).clicked();
                 cancel = button(ui, palette, ButtonKind::Text, None, CANCEL_WRAP_IT).clicked();
             });
-            ui.add_space(space::LG);
+            ui.add_space(space::MD);
             crate::dialogs::material_hint(ui, palette, WRAP_IT_HINT);
         },
     );

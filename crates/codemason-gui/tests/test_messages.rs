@@ -583,6 +583,43 @@ async fn test_image_thumbnail_opens_the_image_view() {
     assert!(!dialog(&harness));
 }
 
+/// Esc closes the image view. It is a Material dialog, so it answers the same
+/// key as every other one; it used to close only on a backdrop click.
+#[tokio::test]
+async fn test_image_view_esc_closes() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/test_messages_image_esc");
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("shot.png");
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 40, 40, 255]))
+        .save(&path)
+        .expect("write png");
+    let mut app = support::make_app();
+    app.session.messages = vec![image_message(&path)];
+    let mut harness = shell_harness(app);
+    egui_extras::install_image_loaders(&harness.ctx);
+    harness.run();
+    harness.get_by_label("Image: shot.png").click();
+    harness.run();
+    let dialog = |harness: &Harness<'_, Shell>| {
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Dialog, IMAGE_VIEW_TITLE)
+            .is_some()
+    };
+    assert!(dialog(&harness));
+    for pressed in [true, false] {
+        harness.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: Some(egui::Key::Escape),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    harness.run();
+    assert!(!dialog(&harness));
+}
+
 #[tokio::test]
 async fn test_missing_image_is_named_not_drawn() {
     let mut app = support::make_app();
