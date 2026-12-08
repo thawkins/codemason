@@ -343,7 +343,7 @@ pub fn locks_prompt(app: &App) -> bool {
 /// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
 /// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
 /// dialogs, the Research Create and Research List dialogs, the diff overlay,
-/// the Template dialog or the Wrap it confirmation.
+/// the image view, the Template dialog or the Wrap it confirmation.
 ///
 /// Both the key router and the native-menu gate read this one list, so a
 /// new overlay cannot be added to one and missed by the other (the Template
@@ -368,6 +368,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || research_create::is_open(ctx)
         || research_list::is_open(ctx)
         || diff_view::is_open(ctx)
+        || image_view::shown(ctx).is_some()
         || template::is_open(ctx)
         || wrap_it::is_open(ctx)
 }
@@ -889,7 +890,7 @@ pub(crate) fn body_height(ctx: &egui::Context, share: f32, reserved: f32) -> f32
 
 /// Room a Material dialog leaves around it in the window: its own padding
 /// on both sides plus a margin, in points.
-const DIALOG_WINDOW_MARGIN: f32 = 80.0;
+pub(crate) const DIALOG_WINDOW_MARGIN: f32 = 80.0;
 
 /// Draw a Material dialog titled `title`, `width` points wide: the
 /// `surface_container_high` surface with its headline, the title as its

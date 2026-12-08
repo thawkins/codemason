@@ -51,7 +51,7 @@ per-project state lives in `.codemason/`. Start with
 | ![Tool calls](assets/screens/codemason-gui-session.png) | ![Context panel](assets/screens/codemason-gui-context.png) |
 | **Tool calls** - edits shown as inline diffs in the transcript | **Context panel** - what the next request will send, by category |
 | ![Provider setup](assets/screens/codemason-gui-provider.png) | ![Model picker](assets/screens/codemason-gui-model.png) |
-| **Provider setup** - cloud and local providers | **Model picker** - filterable, with context size and favourites |
+| **Provider setup** - cloud and local providers | **Model picker** - filterable, with capabilities, context size and favourites |
 | ![Agent picker](assets/screens/codemason-gui-agent.png) | ![Theme picker](assets/screens/codemason-gui-theme.png) |
 | **Agent picker** - built-in and custom agent profiles | **Themes** - Material light/dark plus community palettes, previewed live |
 

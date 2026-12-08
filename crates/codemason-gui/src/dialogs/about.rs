@@ -17,17 +17,20 @@
 
 use egui::Id;
 
-use crate::dialogs::material_modal_response;
+use crate::dialogs::{material_hint, material_modal_response};
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::dialog_actions;
-use crate::metrics::space;
-use crate::palette::Palette;
+use crate::metrics::{space, text_size};
+use crate::palette::{Palette, rgb};
 
 /// Title of the dialog, also its accessible name.
 pub const ABOUT_TITLE: &str = "About CodeMason";
 
 /// The button that closes the dialog.
 pub const CLOSE_ABOUT: &str = "Close";
+
+/// The dialog's keyboard hint: the key it answers.
+const HINT: &str = "Esc close";
 
 /// The version shown, the workspace's.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -126,7 +129,11 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
             );
             ui.add_space(space::LG);
             ui.vertical_centered(|ui| {
-                ui.label(format!("Version {VERSION}"));
+                ui.label(
+                    egui::RichText::new(format!("Version {VERSION}"))
+                        .size(text_size::BODY)
+                        .color(rgb(palette.m3.on_surface_variant)),
+                );
                 // Material has no link component; egui's hyperlink takes
                 // the theme's link colour (crate::theme).
                 ui.hyperlink_to(REPOSITORY_URL, REPOSITORY_URL);
@@ -135,6 +142,8 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
             dialog_actions(ui, |ui| {
                 close = button(ui, palette, ButtonKind::Text, None, CLOSE_ABOUT).clicked();
             });
+            ui.add_space(space::MD);
+            material_hint(ui, palette, HINT);
         },
     );
     // Esc or a click outside closes it too.

@@ -73,6 +73,9 @@ pub const OK_CREATE: &str = "Create spec";
 /// The button that closes the dialog without creating anything.
 pub const CANCEL_CREATE: &str = "Cancel";
 
+/// The dialog's keyboard hint: the keys it answers.
+const HINT: &str = "Enter create  Esc cancel";
+
 /// Width of the dialog, in points.
 const WIDTH: f32 = 560.0;
 
@@ -262,6 +265,8 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecCreate> {
                 ok = (create.clicked() || entered) && ready;
                 cancel = button(ui, palette, ButtonKind::Text, None, CANCEL_CREATE).clicked();
             });
+            ui.add_space(space::MD);
+            crate::dialogs::material_hint(ui, palette, HINT);
         },
     );
     // Esc or a click outside cancels too.

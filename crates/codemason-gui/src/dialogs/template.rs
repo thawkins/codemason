@@ -53,6 +53,9 @@ pub const APPLY: &str = "Apply";
 /// The button that closes the dialog without applying anything.
 pub const CANCEL: &str = "Cancel";
 
+/// The dialog's keyboard hint: the keys it answers.
+const HINT: &str = "Enter apply  Esc cancel";
+
 /// Width of the dialog, in points.
 const WIDTH: f32 = 520.0;
 
@@ -213,6 +216,8 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<TemplatePick> {
                 apply |= (apply_button.clicked() || entered) && ready;
                 cancel |= button(ui, palette, ButtonKind::Text, None, CANCEL).clicked();
             });
+            ui.add_space(space::MD);
+            material_hint(ui, palette, HINT);
         },
     );
 
