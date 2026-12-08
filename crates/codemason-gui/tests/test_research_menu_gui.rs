@@ -213,6 +213,79 @@ fn wait_for_text(bus: &mut tokio::sync::broadcast::Receiver<Event>) -> String {
     }
 }
 
+/// How long a closing dialog is watched for a report, in milliseconds.
+///
+/// A research command is dispatched onto the runtime
+/// (`App::spawn_research_query`), so a report the dialog should not have started
+/// arrives a moment after the click that did not start one.
+const COMMAND_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The events a research command publishes when it runs: the report a finished
+/// query opens ([`Event::ReportBlock`]), a run's own streamed delta, the viewer
+/// a row's **View** opens, and the question a run asks.
+///
+/// # Arguments
+///
+/// * `event` - the event read off the App's bus.
+fn is_research_command_event(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::ReportBlock { .. }
+            | Event::TextDelta { .. }
+            | Event::OpenResearchView { .. }
+            | Event::QuestionRequested { .. }
+    )
+}
+
+/// Assert that a dialog closed by `closed_by` ran no `/research` command.
+///
+/// What Close and Esc promise is that they run nothing, so this looks for what a
+/// research command publishes - a report block or a streamed delta (the verbs
+/// `update`, `list`, `search`, `show` all produce one), the viewer **View**
+/// opens, a question a run asks - and for a report written into the transcript.
+/// The dispatch is asynchronous, so the bus is watched for [`COMMAND_SETTLE`]
+/// rather than read once.
+///
+/// The App's bus is shared with every other subsystem, so asserting it *silent*
+/// tests those subsystems instead: a housekeeping pass refreshes the sidebar's
+/// project remotes off the UI thread, and that read publishes
+/// [`Event::ProjectUpdated`] wherever it lands - inside this window on a loaded
+/// machine, which is how the whole-bus assertion this replaces failed on CI.
+///
+/// # Arguments
+///
+/// * `bus` - the App's event bus subscription, taken before the dialog opened.
+/// * `app` - the App, for the transcript a run would write its report into.
+/// * `closed_by` - what closed the dialog (`Close`, `Esc`), for the message.
+fn assert_no_research_command_ran(
+    bus: &mut tokio::sync::broadcast::Receiver<Event>,
+    app: &codemason_app_core::app::App,
+    closed_by: &str,
+) {
+    let deadline = std::time::Instant::now() + COMMAND_SETTLE;
+    while std::time::Instant::now() < deadline {
+        match bus.try_recv() {
+            Ok(event) if is_research_command_event(&event) => {
+                panic!("{closed_by} runs nothing, yet a research command published {event:?}")
+            }
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            // A lag can drop events, so the report could have gone with them:
+            // the transcript check below is the other half of this one.
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                panic!("the event bus closed while {closed_by} was checked")
+            }
+        }
+    }
+    assert!(
+        transcript_text(app).is_empty(),
+        "{closed_by} runs nothing, so nothing is reported"
+    );
+}
+
 #[test]
 fn test_research_tab_sits_after_spec_and_before_help_with_create_and_list() {
     let labels: Vec<&str> = TABS.iter().map(|t| t.label).collect();
@@ -556,10 +629,7 @@ fn test_research_list_close_leaves_the_work_alone() {
     harness.get_by_label(CLOSE_LIST).click();
     harness.run();
     assert!(!list_open(&harness.ctx), "Close closes the dialog");
-    assert!(
-        bus.try_recv().is_err(),
-        "closing runs nothing, so nothing is reported"
-    );
+    assert_no_research_command_ran(&mut bus, harness.state().app(), "Close");
 }
 
 #[test]
@@ -572,10 +642,7 @@ fn test_research_list_esc_closes_running_nothing() {
     harness.key_press(egui::Key::Escape);
     harness.run();
     assert!(!list_open(&harness.ctx), "Esc closes the table");
-    assert!(
-        bus.try_recv().is_err(),
-        "Esc runs nothing, so nothing is reported"
-    );
+    assert_no_research_command_ran(&mut bus, harness.state().app(), "Esc");
 }
 
 #[test]
