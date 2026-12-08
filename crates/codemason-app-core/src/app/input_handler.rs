@@ -456,6 +456,13 @@ impl App {
             // a banner dismissal must never eat the answer that decides
             // whether the app exits.
             let is_quit = self.quit_confirm_open;
+            // The `Merge the request?` confirmation answers `Enter` (merge) and
+            // `Esc` (cancel), and its `Cancel` button moves the choice itself
+            // before it answers: with `Merge` selected it sends `Right` then
+            // `Enter`. A banner that used up that `Right` would leave `Merge`
+            // selected, and the `Enter` behind it would merge the request the
+            // click was cancelling.
+            let is_merge_it = self.merge_it_confirm_open();
             // The always-on quit keys (Ctrl+C/Ctrl+D) also fall through, so
             // quitting works identically while the cost banner is showing
             // (LOW-6).
@@ -463,6 +470,7 @@ impl App {
                 && !is_confirm
                 && !is_rename
                 && !is_quit
+                && !is_merge_it
                 && !input::is_global_quit_key(key)
             {
                 return KeyRoute::Handled;

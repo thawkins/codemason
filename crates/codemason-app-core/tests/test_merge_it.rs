@@ -356,6 +356,45 @@ async fn test_cancelling_closes_the_dialog_and_merges_nothing() {
 }
 
 #[tokio::test]
+async fn test_a_finishing_run_cannot_turn_cancel_into_a_merge() {
+    // A run that finishes while the question is open puts the run-cost banner
+    // up, and the banner used to swallow the first non-character key. The GUI's
+    // `Cancel` button answers by moving the choice itself first: with `Merge`
+    // selected it sends `Right` then `Enter`. So a banner that used up that
+    // `Right` left `Merge` selected, and the `Enter` behind it merged the
+    // request the click was cancelling.
+    let mut app = app_bound_to(None);
+    ask_to_merge(&mut app, unreadable_request());
+    app.handle_key_event(key(KeyCode::Right)).await;
+    assert!(app.merge_it_confirm_is_yes(), "Merge is selected");
+
+    app.session.run_cost_banner = Some("run complete".to_string());
+    app.session.run_cost_banner_at = Some(std::time::Instant::now());
+
+    // The `Right` the `Cancel` button sends must reach the dialog, not be used
+    // up dismissing the banner.
+    app.handle_key_event(key(KeyCode::Right)).await;
+    assert!(
+        !app.merge_it_confirm_is_yes(),
+        "the Cancel button's Right must move the answer, not dismiss the banner"
+    );
+
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(
+        !app.merge_it_confirm_open(),
+        "the answer closes the question"
+    );
+    assert!(
+        !app.notice_open,
+        "a click on Cancel must not run the merge path: {:?}",
+        app.status
+    );
+    assert!(app.session.messages.is_empty(), "no turn was started");
+    assert_eq!(app.input_queue_len(), 0, "nothing was queued");
+}
+
+#[tokio::test]
 async fn test_merging_lands_the_request_the_dialog_named() {
     // The session is bound to nothing here, so a merge that re-read the binding
     // would say exactly that. The confirmation named a request instead, and that

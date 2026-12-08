@@ -770,6 +770,43 @@ fn test_merge_it_dialog_merge_button_runs_the_merge() {
 }
 
 #[test]
+fn test_merge_it_dialog_cancel_survives_a_finishing_run() {
+    // The run-cost banner dismisses itself on the next key, and it used to use up
+    // the `Right` that a two-option dialog's buttons send to move the choice to
+    // themselves. With `Merge` selected that left `Merge` selected, so the
+    // `Enter` behind the `Right` merged - a click on `Cancel` that merged the
+    // request it was cancelling.
+    let (_rt, _events, mut harness) = rig(|app| {
+        app.open_merge_it_confirm(SESSION.to_string(), merge_it_request());
+    });
+    harness.run();
+    // Put the choice on Merge, then let a run finish while the question is up.
+    harness.state_mut().app_mut().merge_it_confirm_toggle();
+    harness.state_mut().app_mut().session.run_cost_banner = Some("run complete".to_string());
+    harness.state_mut().app_mut().session.run_cost_banner_at = Some(std::time::Instant::now());
+    harness.run();
+    assert!(
+        harness.state().app().merge_it_confirm_is_yes(),
+        "Merge is selected, which is when Cancel has to move the choice"
+    );
+
+    harness.get_by_label(CONFIRM_CANCEL).click();
+    harness.run();
+
+    let app = harness.state().app();
+    assert!(
+        !app.merge_it_confirm_open(),
+        "Cancel dismisses the question"
+    );
+    assert!(
+        !app.notice_open,
+        "Cancel must not run the merge path: {:?}",
+        app.status
+    );
+    assert_eq!(app.input_queue_len(), 0, "nothing was queued");
+}
+
+#[test]
 fn test_loop_dialog_rejects_empty_goal() {
     let (_rt, _events, mut harness) = rig(codemason_app_core::app::open_loop_setup);
     harness.run();
