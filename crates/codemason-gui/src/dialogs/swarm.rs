@@ -37,6 +37,9 @@ pub const OK_SWARM: &str = "Ok";
 /// The button that closes the dialog without running anything.
 pub const CANCEL_SWARM: &str = "Cancel";
 
+/// The dialog's keyboard hint: the keys it answers.
+const HINT: &str = "Enter start  Esc cancel";
+
 /// Width of the dialog, in points.
 const WIDTH: f32 = 520.0;
 
@@ -135,6 +138,8 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<String> {
                 ok = (ok_button.clicked() || entered) && ready;
                 cancel = button(ui, palette, ButtonKind::Text, None, CANCEL_SWARM).clicked();
             });
+            ui.add_space(space::MD);
+            crate::dialogs::material_hint(ui, palette, HINT);
         },
     );
     // Esc or a click outside cancels too.

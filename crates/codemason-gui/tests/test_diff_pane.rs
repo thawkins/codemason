@@ -554,3 +554,21 @@ fn test_escape_closes_the_diff_overlay() {
     // The transcript is still there behind it.
     harness.get_by_label(OPEN_DIFF);
 }
+
+/// The overlay keeps inside the smallest window (480 x 320 points). Its pane
+/// loses the headline drawn above it from the window's own height as well, or
+/// the frame ends up taller than the window and its edges are cut off.
+#[test]
+fn test_diff_overlay_fits_the_smallest_window() {
+    let (_rt, mut harness) = shell();
+    harness.run();
+    open_overlay(&mut harness);
+    harness.set_size(egui::vec2(480.0, 320.0));
+    harness.run();
+    let window = harness.ctx.content_rect();
+    let overlay = overlay_rect(&harness);
+    assert!(
+        window.contains_rect(overlay),
+        "{overlay:?} outside {window:?}"
+    );
+}

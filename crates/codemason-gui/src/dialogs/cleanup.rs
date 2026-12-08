@@ -234,21 +234,21 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<CleanupChoice> {
             if state.entries.is_empty() {
                 // An empty list only means "nothing unused" when the scan could
                 // read every group. Otherwise it found nothing because it could
-                // not look, and saying "nothing unused" would be a false clean.
-                let text = if state.problems.is_empty() {
-                    NOTHING_TO_CLEAN.to_string()
+                // not look, and saying "nothing unused" would be a false clean -
+                // so an unreadable scan is reported in the error role, as it is
+                // under a partial list.
+                if state.problems.is_empty() {
+                    crate::material::dialog::dialog_body(ui, palette, NOTHING_TO_CLEAN);
                 } else {
-                    incomplete_text(&state.problems)
-                };
-                ui.label(
-                    egui::RichText::new(text)
-                        .size(crate::metrics::text_size::BODY)
-                        .color(crate::palette::rgb(palette.m3.on_surface_variant)),
-                );
-                ui.add_space(space::LG);
+                    let text = incomplete_text(&state.problems);
+                    crate::material::dialog::dialog_error(ui, palette, &text);
+                    ui.add_space(space::LG);
+                }
                 dialog_actions(ui, |ui| {
                     close = button(ui, palette, ButtonKind::Text, None, CANCEL_CLEANUP).clicked();
                 });
+                ui.add_space(space::MD);
+                crate::dialogs::material_hint(ui, palette, HINT);
                 return;
             }
             // One tab per kind, each carrying how many items it holds, so the
@@ -332,24 +332,28 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<CleanupChoice> {
             let ticked = |index: usize| state.checked.get(index).copied().unwrap_or(false);
             let any_in_tab = rows.iter().copied().any(ticked);
             let all_in_tab = !rows.is_empty() && rows.iter().copied().all(ticked);
-            if ui
-                .add_enabled_ui(!all_in_tab, |ui| {
-                    button(ui, palette, ButtonKind::Text, None, SELECT_ALL)
-                })
-                .inner
-                .clicked()
-            {
-                select_all = true;
-            }
-            if ui
-                .add_enabled_ui(any_in_tab, |ui| {
-                    button(ui, palette, ButtonKind::Text, None, SELECT_NONE)
-                })
-                .inner
-                .clicked()
-            {
-                select_none = true;
-            }
+            // Both on one row: two 40-point buttons stacked would push the
+            // list and the action row apart.
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled_ui(!all_in_tab, |ui| {
+                        button(ui, palette, ButtonKind::Text, None, SELECT_ALL)
+                    })
+                    .inner
+                    .clicked()
+                {
+                    select_all = true;
+                }
+                if ui
+                    .add_enabled_ui(any_in_tab, |ui| {
+                        button(ui, palette, ButtonKind::Text, None, SELECT_NONE)
+                    })
+                    .inner
+                    .clicked()
+                {
+                    select_none = true;
+                }
+            });
             // One Force state, drawn on every tab: it is the answer to "remove
             // these even though something still holds them", and Delete removes
             // the ticked rows of every tab at once, so a per-tab flag would be a
@@ -363,6 +367,12 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<CleanupChoice> {
             };
             if checkbox_row(ui, palette, state.force, FORCE_LABEL, supporting).clicked() {
                 state.force = !state.force;
+            }
+            // A group that could not be read must say so above the action it
+            // arms, or an incomplete scan reads as a complete one.
+            if !state.problems.is_empty() {
+                let text = incomplete_text(&state.problems);
+                crate::material::dialog::dialog_error(ui, &palette, &text);
             }
             ui.add_space(space::LG);
             let any = state.checked.iter().any(|checked| *checked);
@@ -384,13 +394,6 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<CleanupChoice> {
                 }
             });
             ui.add_space(space::MD);
-            // The list is only part of the tree when a group could not be read:
-            // say so, or an incomplete scan reads as a complete one.
-            if !state.problems.is_empty() {
-                let text = incomplete_text(&state.problems);
-                crate::material::dialog::dialog_error(ui, &palette, &text);
-                ui.add_space(space::XS);
-            }
             crate::dialogs::material_hint(ui, palette, HINT);
         },
     );

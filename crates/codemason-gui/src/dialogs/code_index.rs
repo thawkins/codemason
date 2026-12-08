@@ -433,14 +433,14 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> bool {
                     .size(text_size::SMALL)
                     .color(rgb(palette.m3.on_surface)),
             );
-            if let Some(hint) = &report.hint {
-                ui.add_space(space::LG);
-                material_hint(ui, palette, hint);
-            }
             ui.add_space(space::LG);
             dialog_actions(ui, |ui| {
                 close = button(ui, palette, ButtonKind::Text, None, CLOSE_CODE_INDEX).clicked();
             });
+            if let Some(hint) = &report.hint {
+                ui.add_space(space::MD);
+                material_hint(ui, palette, hint);
+            }
         },
     );
     // Esc or a click outside closes it too.

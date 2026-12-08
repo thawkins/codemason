@@ -26,9 +26,10 @@ use std::time::Duration;
 use codemason_app_core::app::App;
 use egui::Id;
 
+use super::material_hint;
 use crate::material::card::{CardKind, card_frame};
 use crate::material::feedback::{circular_progress, linear_progress};
-use crate::metrics::space;
+use crate::metrics::{space, text_size};
 use crate::palette::{Palette, palette_for, rgb};
 
 /// Accessible label of the model-list loading window.
@@ -82,7 +83,7 @@ fn window(
                     ui.vertical(|ui| {
                         ui.label(
                             egui::RichText::new(label)
-                                .size(crate::metrics::text_size::SMALL)
+                                .size(text_size::SMALL)
                                 .color(rgb(palette.m3.on_surface_variant)),
                         );
                         ui.add_space(space::XS);
@@ -114,24 +115,25 @@ pub fn show(ctx: &egui::Context, app: &App) {
                     circular_progress(ui, &palette, SPINNER_LABEL);
                     ui.add_space(space::MD);
                     ui.vertical(|ui| {
-                        ui.strong(format!(
-                            "{} ({})",
-                            loading_text(&state.provider_name),
-                            state.provider_id
-                        ));
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} ({})",
+                                loading_text(&state.provider_name),
+                                state.provider_id
+                            ))
+                            .size(text_size::BODY)
+                            .color(rgb(palette.m3.on_surface)),
+                        );
                         ui.add_space(space::XS);
                         ui.label(
                             egui::RichText::new("Fetching model list...")
+                                .size(text_size::SMALL)
                                 .color(rgb(palette.m3.on_surface_variant)),
                         );
                     });
                 });
                 ui.add_space(space::SM);
-                ui.label(
-                    egui::RichText::new("Esc to cancel")
-                        .size(crate::metrics::text_size::SMALL)
-                        .color(rgb(palette.m3.on_surface_variant)),
-                );
+                material_hint(ui, &palette, "Esc to cancel");
             },
         );
         ctx.request_repaint_after(TICK);
@@ -145,14 +147,19 @@ pub fn show(ctx: &egui::Context, app: &App) {
             "codemason_model_download",
             DOWNLOAD_LABEL,
             |ui| {
-                ui.strong(format!(
-                    "{} ({})",
-                    download_text(&state.model_id),
-                    state.provider_id
-                ));
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} ({})",
+                        download_text(&state.model_id),
+                        state.provider_id
+                    ))
+                    .size(text_size::BODY)
+                    .color(rgb(palette.m3.on_surface)),
+                );
                 ui.add_space(space::XS);
                 ui.label(
-                    egui::RichText::new(format!("{percent:.1}% * {elapsed} elapsed"))
+                    egui::RichText::new(format!("{percent:.1}% - {elapsed} elapsed"))
+                        .size(text_size::SMALL)
                         .color(rgb(palette.m3.on_surface_variant)),
                 );
                 ui.add_space(space::SM);

@@ -461,3 +461,43 @@ fn test_spec_implement_cancel_closes_running_nothing() {
     assert!(transcript_text(app).is_empty(), "Cancel ran nothing");
     assert!(!app.session.is_processing);
 }
+
+#[test]
+fn test_spec_implement_enter_implements_the_highlighted_spec() {
+    let scratch = Scratch::new("implement-enter");
+    scratch
+        .spec("alpha", "The alpha spec", "approved")
+        .plan("alpha");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_entry(&mut harness, "Implement");
+    assert!(implement_open(&harness.ctx));
+    // The hint offers Enter, so Enter implements what the picker highlights.
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(!implement_open(&harness.ctx));
+    let app = harness.state().app();
+    let text = transcript_text(app);
+    assert!(text.contains("alpha"), "the highlighted spec runs: {text}");
+    assert!(
+        app.status.contains("alpha"),
+        "the spec runs: {}",
+        app.status
+    );
+}
+
+#[test]
+fn test_spec_implement_enter_runs_nothing_for_a_closed_spec() {
+    let scratch = Scratch::new("implement-enter-closed");
+    scratch.spec("done", "Already done", "implemented");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_entry(&mut harness, "Implement");
+    // Enter obeys the same rule as the button: `/spec impl` refuses a spec that
+    // is already implemented, so the picker must not start it either.
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(implement_open(&harness.ctx));
+    assert!(
+        transcript_text(harness.state().app()).is_empty(),
+        "Enter ran nothing"
+    );
+}
