@@ -144,6 +144,7 @@ egui keeps.
 | Navigation drawer / side sheet frame | `sheet.rs` | Frames for left and right panes |
 | Chip (assist/filter) | `chip.rs` | Replaces ad-hoc chips in panels |
 | Header strip, one-line text, paragraph | `strip.rs` | A named fact per line: caption left, value right, both cut with an ellipsis and each giving its whole text back through the plain tooltip; `line` is the same treatment for a heading or a count, `paragraph` the wrapped form for a pane's own explanation |
+| Stepper (phase/stage rail) | `stepper.rs` | One node per step joined by a connector, labelled beneath: `success` when a step finished, `progress` for the one under way (filled, with a `progress_container` ring), `error` when it failed, hollow `outline_variant`/`muted` for one still to come or skipped. One accessible `ProgressIndicator` names the position (`Phases: step 4 of 7 - Specs`) rather than reading nine labels aloud. Used by the research run card (`panels/research_widget.rs`); `paint_stepper` draws the nodes into a caller's own rect |
 | Slider, linear and circular progress, plain and rich tooltip, snackbar | `feedback.rs` | Snackbar replaces `dialogs/banner.rs` styling; `card_frame` is the rich tooltip container (`surface_container`, elevation 2, medium corners), and `card_divider` separates its facts from a caller's rows |
 
 `theme.rs::visuals_for` maps egui's default widgets onto the same roles, so any

@@ -3,8 +3,9 @@
 //! The shell renders the dock ([`crate::dock`], craft-ui's `DockArea`)
 //! above the status bar ([`status_bar_ui`]), and over them the App's active
 //! modal dialog ([`dialogs::show`]). Each dock pane maps to its panel: the
-//! message transcript ([`MessagesView`]) under the running research and
-//! deck progress views ([`research_ui`]), the input queue ([`queue_ui`])
+//! message transcript ([`MessagesView`]), whose research progress messages are
+//! drawn as their cards in place
+//! ([`crate::panels::research_widget`]), the input queue ([`queue_ui`])
 //! above the prompt editor ([`prompt_ui`]), which edits the App's own input
 //! buffer, the sessions sidebar ([`SessionsView`]), the log panel
 //! ([`log_ui`]), the profiler table ([`profile_ui`]), the task list
@@ -74,7 +75,6 @@ use crate::panels::messages::MessagesView;
 use crate::panels::profile::profile_ui;
 use crate::panels::prompt::{PromptInput, prompt_ui};
 use crate::panels::queue::queue_ui;
-use crate::panels::research::research_ui;
 use crate::panels::sessions::SessionsView;
 use crate::panels::status_bar::status_bar_ui;
 use crate::panels::tasks::tasks_ui;
@@ -1678,7 +1678,6 @@ fn m3_dock_style(style: &mut DockStyle, palette: &Palette) {
 fn messages_body(ui: &mut egui::Ui, app: &mut App, messages: &mut MessagesView, palette: &Palette) {
     dialogs::context_menu::install(ui.ctx());
     dialogs::context_menu::clear_selection_after_menu(ui.ctx(), app);
-    research_ui(ui, app, palette);
     if crate::panels::empty_state::is_empty_session(app) {
         crate::panels::empty_state::empty_state_ui(ui, app, palette);
     }

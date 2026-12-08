@@ -137,7 +137,11 @@ impl ActivitySummary {
             // A plan awaiting review is likewise the block the user must act
             // on, so it is never folded into a run.
             | TranscriptBlock::Plan { .. }
-            | TranscriptBlock::PlanSettled { .. } => {}
+            | TranscriptBlock::PlanSettled { .. }
+            // A research run reports its own progress in its own card, so it
+            // is not activity to fold: folding it would hide the rail that
+            // says where the run is.
+            | TranscriptBlock::ResearchRun { .. } => {}
         }
     }
 

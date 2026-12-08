@@ -23,6 +23,9 @@ use crate::app::state::{
 // Helpers
 use crate::app::helpers::{hard_break_lines, short_id, short_session_id, summarise_error};
 use crate::app::session_ops::recover_poisoned;
+// The header the transcript recognises a progress message by lives beside its
+// detector, so the writer and the reader of the line cannot drift apart.
+use crate::message_blocks::RESEARCH_PROGRESS_HEADER;
 use crate::text_utils::truncate_str;
 
 /// Maximum number of characters of an error string shown in the log/status
@@ -45,10 +48,6 @@ const ERROR_PREVIEW_CHARS: usize = 200;
 /// itself after two minutes and the waiting tool call got a default the reader
 /// never chose.
 pub(super) const QUESTION_TIMEOUT_SECS: u64 = codemason_types::question::ANSWER_TIMEOUT.as_secs();
-
-/// First-line prefix of every research progress message, as emitted by
-/// `ResearchProgress::render` and the deck tracker.
-const RESEARCH_PROGRESS_HEADER: &str = "[research] Research Progress";
 
 /// The exact first line of the progress message for run `name`.
 fn research_progress_header_line(name: &str) -> String {

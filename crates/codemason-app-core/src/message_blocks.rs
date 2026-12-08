@@ -62,6 +62,39 @@ pub enum ToolState {
 /// [`split_autofix_prompt`]).
 pub const AUTOFIX_PROMPT_PREFIX: &str = "Auto-fix: ";
 
+/// First line of every research progress message, as emitted by
+/// `ResearchProgress::render` and [`crate::deck_progress::DeckTracker::render`]:
+/// the header, then the run's name in backticks.
+///
+/// A frontend that can draw the run itself reads the name from that line and
+/// resolves it against its own live tracker
+/// ([`App::research_progress`](crate::app::App::research_progress)), rather
+/// than re-parsing the log list beneath it. The message stays the record, so
+/// the tracker being gone (a new run under the same name) leaves the text to
+/// draw.
+pub const RESEARCH_PROGRESS_HEADER: &str = "[research] Research Progress";
+
+/// The run name a research progress message names, if `text` is one.
+///
+/// The message has to open with [`RESEARCH_PROGRESS_HEADER`] and name its run
+/// in backticks on that same first line. Anything else - a reply that merely
+/// opens the same way, a name carrying a backtick of its own - is not one.
+///
+/// # Arguments
+///
+/// * `text` - a message's first text part.
+///
+/// # Returns
+///
+/// The run's name, or `None` when `text` is not a research progress message.
+#[must_use]
+pub fn split_research_progress(text: &str) -> Option<&str> {
+    let first = text.lines().next()?;
+    let rest = first.strip_prefix(RESEARCH_PROGRESS_HEADER)?;
+    let name = rest.strip_prefix(" - `")?.strip_suffix('`')?;
+    (!name.is_empty() && !name.contains('`')).then_some(name)
+}
+
 /// One block of a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TranscriptBlock {
@@ -190,6 +223,21 @@ pub enum TranscriptBlock {
         /// The decision the reader took.
         decision: crate::app::PlanDecision,
     },
+    /// A research run's progress message (`ResearchProgress::render`).
+    ///
+    /// The body is an ASCII log of the run's phases, which a frontend with a
+    /// live tracker can draw as a card instead - a rail of phases, one
+    /// activity line and the counters, with the log one click away. The block
+    /// carries the run's *name* rather than a snapshot, because the tracker in
+    /// [`App::research_progress`](crate::app::App::research_progress) is the
+    /// one source of truth; [`part_block`] keeps the message text beside it so
+    /// a frontend that no longer holds the run has the log to fall back on.
+    ResearchRun {
+        /// The run's name, as the message's first line spells it.
+        name: String,
+        /// The message verbatim: the log the card stands in for.
+        text: String,
+    },
 }
 
 impl TranscriptBlock {
@@ -200,6 +248,7 @@ impl TranscriptBlock {
         match self {
             Self::Markdown(text) | Self::Plain(text) | Self::Code { text, .. } => text.clone(),
             Self::Autofix { headline, details } => format!("{headline}\n\n{details}"),
+            Self::ResearchRun { text, .. } => text.clone(),
             Self::Notice(lines) | Self::Thinking(lines) | Self::Tool { lines, .. } => lines
                 .iter()
                 .map(StyledLine::text)
@@ -565,7 +614,13 @@ fn part_block<S: BuildHasher>(
                     },
                     None => TranscriptBlock::Plain(text),
                 },
-                Role::Assistant | Role::Compaction => TranscriptBlock::Markdown(text),
+                Role::Assistant | Role::Compaction => match split_research_progress(&text) {
+                    Some(name) => TranscriptBlock::ResearchRun {
+                        name: name.to_string(),
+                        text,
+                    },
+                    None => TranscriptBlock::Markdown(text),
+                },
             })
         }
         MessagePart::ToolCall { tool, state, .. } => {
