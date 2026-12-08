@@ -1610,6 +1610,25 @@ pub struct PendingRowAction {
     pub also_worktree: bool,
 }
 
+/// The request an Agent-ribbon **Merge it** press asks about
+/// ([`crate::app::merge_it`]).
+///
+/// A merge lands a whole pull request on a shared branch, so the press asks
+/// first. Reuses the shape of the queue-clear / memory-clear confirmations: a
+/// selected option whose default is `No`, so a stray `Enter` merges nothing.
+#[derive(Debug, Clone)]
+pub struct PendingMergeIt {
+    /// The session the press was made in: the forge's answer is applied there,
+    /// and one that lands after the reader moved on is dropped.
+    pub session_id: String,
+    /// The request the dialog names - and the one the merge acts on, so what
+    /// was confirmed is what merges even if the binding changed meanwhile.
+    pub request: codemason_storage::SessionRequest,
+    /// Selected option index within the dialog:
+    /// [`MERGE_IT_CONFIRM_YES`] (`Merge`) or [`MERGE_IT_CONFIRM_NO`] (`Cancel`).
+    pub selected: usize,
+}
+
 /// Pending rollback offer after a goal-driven loop terminated (FR-020, T-013).
 ///
 /// Populated when [`Event::LoopChangeSummary`] arrives: the user is offered a
@@ -3724,6 +3743,10 @@ pub struct App {
     /// Reading the request is a round trip to its forge, so it runs on the
     /// runtime and lands here rather than blocking the press.
     pub merge_it_check: Arc<std::sync::Mutex<Option<crate::app::merge_it::MergeCheck>>>,
+    /// The request an Agent-ribbon **Merge it** press is asking about, while the
+    /// `Merge`/`Cancel` confirmation is on screen. `None` when nothing is asked;
+    /// nothing is sent to the forge until the question is answered `Merge`.
+    pub merge_it_confirm: Option<PendingMergeIt>,
     /// When the poll loop last looked for projects with due request counts.
     pub last_request_sweep: Option<std::time::Instant>,
     /// Wakes the running Auto-fix watcher; `None` until
@@ -6037,6 +6060,13 @@ pub const ROW_ACTION_CONFIRM_YES: usize = 0;
 /// `No` is the default selection so a stray `Enter` cannot terminate a task or
 /// teammate (FR-069).
 pub const ROW_ACTION_CONFIRM_NO: usize = 1;
+
+/// Index of the `Merge` option in the **Merge it** confirmation dialog.
+pub const MERGE_IT_CONFIRM_YES: usize = 0;
+
+/// Index of the `Cancel` option in the **Merge it** confirmation dialog.
+/// `Cancel` is the default selection so a stray `Enter` merges nothing.
+pub const MERGE_IT_CONFIRM_NO: usize = 1;
 
 /// Row index of the `Next` option in the queue-control menu (spec `inputqueue`
 /// FR-021).

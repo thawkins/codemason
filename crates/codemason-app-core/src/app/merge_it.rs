@@ -21,6 +21,13 @@
 //!   precondition, so a merge through them lands whatever the branch head is
 //!   by then.
 //!
+//! The press does not merge on the click. A merge lands a whole request on a
+//! shared branch, so the press first raises a `Merge`/`Cancel` confirmation
+//! ([`App::open_merge_it_confirm`]) naming the request it is about, with
+//! `Cancel` selected so a stray `Enter` merges nothing; only the `Merge` answer
+//! ([`App::merge_it_confirm_accept`]) reads the request and merges it - and it
+//! merges the request the dialog named, so what was confirmed is what lands.
+//!
 //! The press still only offers the merge when there is something to merge. The
 //! session's binding is read first ([`App::session_request_of`]), and a session
 //! bound to nothing is refused before any request is made. A bound request is
@@ -64,7 +71,32 @@ use codemason_storage::SessionRequest;
 use super::App;
 use super::autofix::label_of;
 use super::session_ops::recover_poisoned;
-use super::{MessageOrigin, QueuedInput};
+use super::{
+    MERGE_IT_CONFIRM_NO, MERGE_IT_CONFIRM_YES, MessageOrigin, PendingMergeIt, QueuedInput,
+};
+
+/// The headline of the confirmation an Agent-ribbon **Merge it** press raises
+/// before it merges anything.
+pub const MERGE_IT_CONFIRM_TITLE: &str = "Merge the request?";
+
+/// The line the **Merge it** confirmation shows for `request`: which request it
+/// is, where, and the branch that merges.
+///
+/// The number and repository are what the forge acts on, so they are named
+/// rather than left to the reader to infer from the session.
+///
+/// # Arguments
+///
+/// * `request` - the request the press is asking about.
+#[must_use]
+pub fn merge_it_confirm_body(request: &SessionRequest) -> String {
+    format!(
+        "Merge {} in {} (branch {})?",
+        label_of(request),
+        request.repo,
+        request.head_branch
+    )
+}
 
 /// The headline of the alert box a refused press raises. Its body says which
 /// request, and what held it back.
@@ -286,18 +318,24 @@ async fn check_and_merge(
 }
 
 impl App {
-    /// Merge the request the focused session is bound to, once the forge says
-    /// that request is green and mergeable.
+    /// Ask to merge the request the focused session is bound to.
     ///
-    /// A press with no session, with a session bound to no request, with a
-    /// binding that cannot be read, or with no credentials for the request's
-    /// forge raises its alert box at once - none of those needs the network. The
-    /// rest is a round trip, so [`check_and_merge`] runs on the runtime and
-    /// [`App::poll_merge_it_result`] applies it: the press returns at once.
+    /// The press merges nothing itself: it refuses at once when there is nothing
+    /// that could be merged (no session, no binding, an unreadable binding, no
+    /// credentials for the request's forge), and otherwise raises the
+    /// `Merge`/`Cancel` confirmation naming the request. Answering `Merge`
+    /// ([`App::merge_it_confirm_accept`]) is what reads the request from its
+    /// forge and merges it once it is green and mergeable.
     ///
-    /// A turn already running takes the report onto the input queue rather than
-    /// overlapping it, as every other app-dispatched turn does.
+    /// The refusals raise the alert box rather than being deferred to the
+    /// confirmation: asking "merge this?" and then refusing would be a question
+    /// whose answer the press already knew.
     pub fn merge_it(&mut self) {
+        // A press while the question is still on screen leaves it as it is: the
+        // reader is already being asked about one request.
+        if self.merge_it_confirm.is_some() {
+            return;
+        }
         let Some(session_id) = self.session.session_id.clone() else {
             self.open_notice(
                 MERGE_IT_REFUSED_TITLE,
@@ -327,6 +365,85 @@ impl App {
                 return;
             }
         };
+        if let Err(message) = self.merge_source_for(&request) {
+            self.open_notice(MERGE_IT_REFUSED_TITLE, message, None);
+            return;
+        }
+        self.open_merge_it_confirm(session_id, request);
+    }
+
+    /// Arm the `Merge`/`Cancel` confirmation for `request`.
+    ///
+    /// Only arms the question: nothing is sent to the forge until the reader
+    /// answers `Merge` ([`App::merge_it_confirm_accept`]). The selection resets
+    /// to `Cancel` every time it opens, so a stray `Enter` merges nothing.
+    ///
+    /// Public so a frontend test can raise the dialog without a live forge.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session the press was made in.
+    /// * `request` - the request the dialog names, and the one a `Merge` lands.
+    pub fn open_merge_it_confirm(&mut self, session_id: String, request: SessionRequest) {
+        self.merge_it_confirm = Some(PendingMergeIt {
+            session_id,
+            request,
+            selected: MERGE_IT_CONFIRM_NO,
+        });
+    }
+
+    /// Whether the **Merge it** confirmation is on screen.
+    #[must_use]
+    pub fn merge_it_confirm_open(&self) -> bool {
+        self.merge_it_confirm.is_some()
+    }
+
+    /// Whether the confirmation's selection is on `Merge`.
+    #[must_use]
+    pub fn merge_it_confirm_is_yes(&self) -> bool {
+        self.merge_it_confirm
+            .as_ref()
+            .is_some_and(|pending| pending.selected == MERGE_IT_CONFIRM_YES)
+    }
+
+    /// Flip the confirmation between `Merge` and `Cancel`.
+    ///
+    /// The dialog offers exactly two answers, so any horizontal move (`Left` /
+    /// `Right` / `Tab` / `BackTab`) simply toggles the current selection.
+    pub fn merge_it_confirm_toggle(&mut self) {
+        let Some(pending) = self.merge_it_confirm.as_mut() else {
+            return;
+        };
+        pending.selected = if pending.selected == MERGE_IT_CONFIRM_YES {
+            MERGE_IT_CONFIRM_NO
+        } else {
+            MERGE_IT_CONFIRM_YES
+        };
+    }
+
+    /// Dismiss the confirmation without merging (`Cancel`, `Esc`, or a click
+    /// outside it). Nothing is sent to the forge and the binding is untouched.
+    pub fn merge_it_confirm_cancel(&mut self) {
+        self.merge_it_confirm = None;
+    }
+
+    /// Answer the confirmation with `Merge`: read the request it named from that
+    /// request's forge and merge it once it is green and mergeable.
+    ///
+    /// The request merged is the one the dialog named, not whatever the session
+    /// is bound to by the time the answer arrives: what the reader confirmed is
+    /// what lands. The rest is [`App::merge_it`]'s path - the readiness check,
+    /// the pinned `sha`, and the report - so a request that is not ready is
+    /// refused by the same alert box rather than merged.
+    pub fn merge_it_confirm_accept(&mut self) {
+        let Some(pending) = self.merge_it_confirm.take() else {
+            return;
+        };
+        let PendingMergeIt {
+            session_id,
+            request,
+            ..
+        } = pending;
         let (remote, source) = match self.merge_source_for(&request) {
             Ok(pair) => pair,
             Err(message) => {

@@ -807,6 +807,19 @@ impl App {
                     self.dismiss_notice();
                 }
             }
+            // `Merge the request?` confirmation (opened by the Agent ribbon's
+            // **Merge it** entry). Nothing is sent to the forge until this arm
+            // runs, and it merges the request the dialog named.
+            InputAction::ConfirmMergeIt => {
+                if self.merge_it_confirm_open() {
+                    self.merge_it_confirm_accept();
+                }
+            }
+            InputAction::CancelMergeIt => {
+                // Dismissing with `Cancel`/`Esc` merges nothing; only the dialog
+                // state is reset.
+                self.merge_it_confirm_cancel();
+            }
             // `Clear this project's memory?` confirmation dialog (opened by
             // `/memory clear`). Memory is removed only here, on an explicit
             // `Yes`.

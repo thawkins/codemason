@@ -139,6 +139,7 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::MemoryDelete => row(Surface::Dialog, open_memory_delete),
         ActiveDialog::MemoryClear => row(Surface::Dialog, open_memory_clear),
         ActiveDialog::QueueClear => row(Surface::Dialog, open_queue_clear),
+        ActiveDialog::MergeItConfirm => row(Surface::Dialog, open_merge_it_confirm),
         ActiveDialog::MemoryView => row(Surface::Dialog, open_memory_view),
     }
 }
@@ -182,6 +183,7 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::MemoryDelete,
     ActiveDialog::MemoryClear,
     ActiveDialog::QueueClear,
+    ActiveDialog::MergeItConfirm,
     ActiveDialog::MemoryView,
 ];
 
@@ -653,6 +655,25 @@ fn open_queue_clear(app: &mut App) -> String {
     app.queue_clear_confirm_open = true;
     app.queue_clear_confirm_selected = codemason_app_core::app::QUEUE_CLEAR_CONFIRM_NO;
     QUEUE_CLEAR_TITLE.to_string()
+}
+
+/// The **Merge it** confirmation.
+fn open_merge_it_confirm(app: &mut App) -> String {
+    app.open_merge_it_confirm(
+        SESSION.to_string(),
+        codemason_storage::SessionRequest {
+            session_id: SESSION.to_string(),
+            forge: "github".to_string(),
+            host: "github.example.invalid".to_string(),
+            repo: "owner/name".to_string(),
+            number: 12,
+            title: "Add the merge entry".to_string(),
+            web_url: "https://github.example.invalid/owner/name/pull/12".to_string(),
+            head_branch: "feature/merge-it".to_string(),
+            state: "open".to_string(),
+        },
+    );
+    codemason_app_core::app::merge_it::MERGE_IT_CONFIRM_TITLE.to_string()
 }
 
 /// The full-memory view.

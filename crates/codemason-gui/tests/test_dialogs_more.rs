@@ -14,6 +14,9 @@
 mod support;
 
 use codemason_agent::event::Event;
+use codemason_app_core::app::merge_it::{
+    MERGE_IT_CONFIRM_TITLE, MERGE_IT_REFUSED_TITLE, merge_it_confirm_body,
+};
 use codemason_app_core::app::{
     App, ConfigSavePickerState, ContextAction, HistoryPickerState, LoopSetupField,
     PendingForceCleanup, PlanApprovalState, PlanDecision, ProviderSetupStep, QUESTION_ANSWER_DELAY,
@@ -27,7 +30,8 @@ use codemason_gui::Shell;
 use codemason_gui::dialogs::banner::{BANNER_LABEL, DISMISS_BANNER};
 use codemason_gui::dialogs::confirm::{
     CANCEL as CONFIRM_CANCEL, COMPACT_DELETE, COMPACT_PRUNE_TITLE, FORCE_CLEANUP_TITLE,
-    KEEP_CHANGES, NOTICE_OK, PRUNE_DELETE, ROLLBACK_TITLE, ROUTER_SAVE_TITLE, db_prune_title,
+    KEEP_CHANGES, MERGE_IT_CONFIRM_ACTION, NOTICE_OK, PRUNE_DELETE, ROLLBACK_TITLE,
+    ROUTER_SAVE_TITLE, db_prune_title,
 };
 use codemason_gui::dialogs::context_menu::{CONTEXT_MENU_LABEL, item_label};
 use codemason_gui::dialogs::loop_setup::{AGENTS_LABEL, CHECKPOINTS_LABEL, LOOP_TITLE, START};
@@ -89,6 +93,25 @@ fn rig(
         .with_size(egui::vec2(1000.0, 800.0))
         .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
     (runtime, events_tx, harness)
+}
+
+/// The request the **Merge it** confirmation tests are about.
+///
+/// Its host can never have credentials, so the merge path answers with its alert
+/// box instead of reaching a forge - which is what proves the dialog's button
+/// reached app-core's merge rather than doing nothing.
+fn merge_it_request() -> codemason_storage::SessionRequest {
+    codemason_storage::SessionRequest {
+        session_id: SESSION.to_string(),
+        forge: "github".to_string(),
+        host: "github.example.invalid".to_string(),
+        repo: "owner/name".to_string(),
+        number: 12,
+        title: "Add the merge entry".to_string(),
+        web_url: "https://github.example.invalid/owner/name/pull/12".to_string(),
+        head_branch: "feature/merge-it".to_string(),
+        state: "open".to_string(),
+    }
 }
 
 /// The agent asks question `id` with `options` (free text when empty).
@@ -684,6 +707,66 @@ fn test_compact_prune_dialog_no_cancels_and_yes_deletes() {
     let app = harness.state().app();
     assert!(!app.compact_prune_confirm_open, "Delete all prunes");
     assert_eq!(app.status, "compact: pruned 0");
+}
+
+#[test]
+fn test_merge_it_dialog_asks_and_cancel_merges_nothing() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        app.open_merge_it_confirm(SESSION.to_string(), merge_it_request());
+    });
+    harness.run();
+    assert!(dialog_shown(&harness, MERGE_IT_CONFIRM_TITLE));
+    assert_eq!(
+        active(harness.state().app()),
+        Some(ActiveDialog::MergeItConfirm)
+    );
+
+    // The dialog names the request it is about, so the reader can tell what a
+    // `Merge` would land. The wording is app-core's, so it is read from there
+    // rather than copied: the body must reach the dialog unchanged.
+    let body = merge_it_confirm_body(&merge_it_request());
+    assert!(body.contains("PR #12"), "{body}");
+    assert!(
+        harness.query_by_label(&body).is_some(),
+        "the dialog shows app-core's body: {body}"
+    );
+
+    harness.get_by_label(CONFIRM_CANCEL).click();
+    harness.run();
+    let app = harness.state().app();
+    assert!(
+        !app.merge_it_confirm_open(),
+        "Cancel dismisses the question"
+    );
+    assert!(!app.notice_open, "cancelling is not a refusal");
+    assert!(app.session.messages.is_empty(), "no turn was started");
+}
+
+#[test]
+fn test_merge_it_dialog_merge_button_runs_the_merge() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        app.open_merge_it_confirm(SESSION.to_string(), merge_it_request());
+    });
+    harness.run();
+    assert!(dialog_shown(&harness, MERGE_IT_CONFIRM_TITLE));
+    assert!(
+        !harness.state().app().merge_it_confirm_is_yes(),
+        "Cancel is the default answer, so a stray Enter merges nothing"
+    );
+
+    // Merge moves app-core's own cursor to itself (Right) before it sends Enter,
+    // so the two-option choice stays app-core's. The request's forge has no
+    // credentials here, so the merge path answers with its alert box - which is
+    // proof the button reached it.
+    harness.get_by_label(MERGE_IT_CONFIRM_ACTION).click();
+    harness.run();
+    let app = harness.state().app();
+    assert!(
+        !app.merge_it_confirm_open(),
+        "the answer closes the question"
+    );
+    assert!(app.notice_open, "the merge path answered: {:?}", app.status);
+    assert_eq!(app.notice_title, MERGE_IT_REFUSED_TITLE);
 }
 
 #[test]

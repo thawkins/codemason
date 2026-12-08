@@ -63,8 +63,10 @@ pub enum UiCommand {
     /// Ask the session to commit, push, open its request and turn Auto-fix on
     /// ([`App::wrap_it`]).
     WrapIt,
-    /// Ask the session to merge the request it is bound to, once its forge says
-    /// that request is green and mergeable ([`App::merge_it`]).
+    /// Ask to merge the request the session is bound to: raise the
+    /// `Merge`/`Cancel` confirmation, whose `Merge` answer runs
+    /// [`App::merge_it_confirm_accept`] once the forge says the request is green
+    /// and mergeable.
     MergeIt,
     /// Open the Claude plugin catalogue.
     Plugins,

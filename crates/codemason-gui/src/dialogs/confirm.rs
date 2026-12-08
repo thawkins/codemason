@@ -653,6 +653,60 @@ pub fn show_queue_clear(ctx: &egui::Context, app: &mut App) -> bool {
     true
 }
 
+/// The **Merge it** confirmation's confirming button: it merges the request.
+pub const MERGE_IT_CONFIRM_ACTION: &str = "Merge";
+
+/// Draw the `Merge the request?` confirmation (`App::merge_it_confirm`) the Agent
+/// ribbon's **Merge it** entry raises before it merges anything.
+///
+/// `Cancel` is selected when it opens, so a stray Enter merges nothing. `Merge`
+/// runs app-core's `ConfirmMergeIt`, which reads the request the dialog named
+/// from its forge and merges it only when it is green and mergeable; a request
+/// that is not is refused by the alert box rather than merged.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `app` - the App whose pending merge is read.
+///
+/// # Returns
+///
+/// `true` while the confirmation is open.
+pub fn show_merge_it_confirm(ctx: &egui::Context, app: &mut App) -> bool {
+    let Some(pending) = app.merge_it_confirm.as_ref() else {
+        return false;
+    };
+    let body = codemason_app_core::app::merge_it::merge_it_confirm_body(&pending.request);
+    let title = codemason_app_core::app::merge_it::MERGE_IT_CONFIRM_TITLE;
+    let yes = app.merge_it_confirm_is_yes();
+    let palette = crate::palette::palette_for(app, ctx);
+    material_modal(
+        ctx,
+        &palette,
+        "codemason_merge_it_dialog",
+        title,
+        WIDTH,
+        |ui| {
+            dialog_body(ui, &palette, &body);
+            ui.add_space(space::SM);
+            material_hint(
+                ui,
+                &palette,
+                "The request is checked first: one that is not green and mergeable is refused",
+            );
+            ui.add_space(space::LG);
+            yes_no_actions(ui, &palette, MERGE_IT_CONFIRM_ACTION, yes);
+            ui.add_space(space::LG);
+            material_hint(
+                ui,
+                &palette,
+                &format!("Left/Right move  Enter on {MERGE_IT_CONFIRM_ACTION} merges  Esc cancels"),
+            );
+        },
+    );
+    true
+}
+
 /// Draw the Memory panel's delete confirmation
 /// (`App::pending_memory_delete`): the memory's id and preview; Enter
 /// deletes it, Esc keeps it.
