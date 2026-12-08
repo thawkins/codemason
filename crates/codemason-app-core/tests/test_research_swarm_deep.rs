@@ -845,17 +845,55 @@ fn joined_text(app: &codemason_app_core::app::App) -> String {
         .join("\n")
 }
 
+/// A scratch directory for one test, guaranteed to start empty.
 fn temp_dir(tag: &str) -> std::path::PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = crate::test_temp_root().join(format!(
+    fresh_scratch_dir(crate::test_temp_root().join(format!(
         "codemason-tui-deep-{}-{}-{}",
         std::process::id(),
         tag,
         n
-    ));
+    )))
+}
+
+/// Create `dir` empty, discarding anything already at that path.
+///
+/// The name is unique only within one process, and CI restores the whole
+/// `target/` directory - `target/temp/` included - from a cache keyed on
+/// `Cargo.lock`, so an earlier run leaves a directory of the same name behind
+/// whenever the operating system re-issues a process id. A fixture that must
+/// start empty (the `/research open` case needs its item not to exist yet)
+/// inherited that state and failed with `AlreadyExists("viewable")`, so the
+/// path is wiped instead of reused.
+fn fresh_scratch_dir(dir: std::path::PathBuf) -> std::path::PathBuf {
+    if dir.exists() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     let _ = std::fs::create_dir_all(&dir);
     dir
+}
+
+/// A scratch tree a previous run left behind must not make a fixture look
+/// already populated: the failing Windows CI job found `viewable` present
+/// before it created it.
+#[tokio::test]
+async fn research_create_succeeds_over_a_scratch_dir_a_previous_run_left_behind() {
+    let base = crate::test_temp_root().join(format!(
+        "codemason-tui-deep-leftover-{}",
+        std::process::id()
+    ));
+    let stale = fresh_scratch_dir(base.clone());
+    std::fs::create_dir_all(stale.join("research").join("viewable")).expect("seed the stale item");
+
+    let dir = fresh_scratch_dir(base);
+
+    codemason_research::ResearchManager::new(dir.join("research"))
+        .create("viewable", "Viewable Title", "a topic")
+        .await
+        .expect("create item over a wiped scratch dir");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
