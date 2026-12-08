@@ -2074,6 +2074,25 @@ fn markdown_ui(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, root:
         .show(ui, cache, &autolink_bare_urls(text));
 }
 
+/// Draw a whole document as markdown, as the transcript draws a reply's.
+///
+/// This is the transcript's own renderer for a surface outside the transcript
+/// that shows a document of its own - the research viewer, which shows an
+/// item's `RESEARCH.md`. Everything the transcript does applies unchanged, so a
+/// report reads here as it reads in a reply: a table's border is drawn wider,
+/// a relative image path resolves against `root` (the document's own folder)
+/// and a bare URL is drawn as a link.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `cache` - the renderer's cache; a caller keeps it between frames.
+/// * `text` - the document, as markdown.
+/// * `root` - the folder a relative path in it is read from.
+pub fn markdown_document(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, root: &Path) {
+    markdown_ui(ui, cache, text, root);
+}
+
 /// Where an image in a reply is read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplyImageSource {

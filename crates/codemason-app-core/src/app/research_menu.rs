@@ -1,14 +1,22 @@
-//! The `Research` menu's backend: the `/research create` option list, and the
-//! values a frontend's Create dialog hands over.
+//! The `Research` menu's backend: the `/research create` option list, the
+//! values a frontend's Create dialog hands over, and the items its List dialog
+//! shows.
 //!
-//! The menu's two entries are `/research create` and `/research list`, but
-//! neither travels as command text: the frontend asks for
+//! Neither entry travels as command text: the frontend asks for
 //! [`CREATE_OPTIONS`] to draw a field per option and calls
 //! [`App::research_create_from_menu`](crate::app::App::research_create_from_menu)
-//! or [`App::research_list_from_menu`](crate::app::App::research_list_from_menu)
-//! with the answer - the same backends the `/research` arms call, so the
-//! report, the status line and the log entry are identical to a typed
-//! command's.
+//! with the answer, and it reads [`research_index`] to draw the List dialog and
+//! acts on a row through
+//! [`App::research_update_from_menu`](crate::app::App::research_update_from_menu)
+//! or [`App::research_open_from_menu`](crate::app::App::research_open_from_menu) -
+//! the same backends the `/research` arms call, so the report, the status line
+//! and the log entry are identical to a typed command's.
+//!
+//! [`research_index`] is the one place the List dialog's rows come from. It is
+//! synchronous - a dialog draws on the UI thread and cannot await - and reads
+//! what `/research list` reads: every item directory under the research root,
+//! parsed from its report's frontmatter, newest first, with archived items left
+//! out exactly as the command leaves them out without `--all`.
 //!
 //! [`CREATE_OPTIONS`] is the one place the option list lives: it is what a
 //! dialog draws (one field per entry, grouped by [`OptionSpec::group`]) and
@@ -25,13 +33,15 @@
 //! start at all.
 //!
 //! Dependencies: `codemason-research` (the command the dialog builds, the
-//! name rule, and the `--age` span parser).
+//! name rule, the `--age` span parser, the report's frontmatter and the report
+//! file naming).
 
 use std::collections::BTreeMap;
 
 use codemason_research::cli::{ResearchCliCommand, parse_depth, parse_mode, parse_tier};
+use codemason_research::io::pick_research_file_name;
 use codemason_research::run_config::OutputFormat;
-use codemason_research::{AgeSpan, ResearchName};
+use codemason_research::{AgeSpan, ResearchIo, ResearchItem, ResearchName, ResearchStatus};
 
 /// How an option's value is written, which is also how it is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -883,4 +893,121 @@ fn quote(value: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// One row of the Research menu's List dialog: an item under the focused
+/// session's `research/` root, as `/research list` reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResearchRow {
+    /// The item's name - its directory under the research root, and the value
+    /// `/research update <name>` and `/research open <name>` take.
+    pub name: String,
+    /// The title from the report's frontmatter.
+    pub title: String,
+    /// The free-form topic the run was created for.
+    pub topic: String,
+    /// The lifecycle status (`draft`, `in-progress`, `complete`).
+    pub status: String,
+    /// The creation instant, RFC 3339.
+    pub created_at: String,
+    /// The last-write instant, RFC 3339.
+    pub modified_at: String,
+}
+
+impl ResearchRow {
+    /// The `YYYY-MM-DD` day the item was last written, as the dialog's
+    /// `Updated` column shows it.
+    ///
+    /// A frontmatter date that does not start with a date is shown whole
+    /// rather than cut short.
+    #[must_use]
+    pub fn updated(&self) -> &str {
+        self.modified_at.get(..10).unwrap_or(&self.modified_at)
+    }
+}
+
+/// Every research item under `research_root`, newest first, archived items
+/// left out.
+///
+/// This is what the Research menu's List dialog draws: a dialog cannot await,
+/// so the same items `/research list` lists are read here synchronously, from
+/// each item's report frontmatter. The root is read on every call, so a dialog
+/// opened after an item was added, updated or removed elsewhere shows what is
+/// on disk now.
+///
+/// # Arguments
+///
+/// * `research_root` - the focused session's `research/` directory.
+///
+/// # Returns
+///
+/// The rows, newest first; an empty list when the directory does not exist or
+/// cannot be read, so the dialog says there is nothing rather than failing.
+#[must_use]
+pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
+    let Ok(entries) = std::fs::read_dir(research_root) else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Some(dir_name) = dir.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        // `_templates` and anything dotted is not an item.
+        if dir_name.starts_with('_') || dir_name.starts_with('.') {
+            continue;
+        }
+        let Ok(name) = ResearchName::try_new(dir_name) else {
+            continue;
+        };
+        // One unreadable item (no report yet, a hand edit that will not parse,
+        // permissions) must not hide every other item from the dialog.
+        let Some(report) = report_path(&dir) else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(&report) else {
+            continue;
+        };
+        let (frontmatter, _) = ResearchIo::split_frontmatter(&text);
+        let Ok(item) = ResearchItem::from_frontmatter(&frontmatter) else {
+            continue;
+        };
+        // `/research list` leaves archived items out without `--all`, and the
+        // menu has no `--all`, so the dialog does not offer them either.
+        if item.status == ResearchStatus::Archived {
+            continue;
+        }
+        rows.push(ResearchRow {
+            name: name.to_string(),
+            title: item.title,
+            topic: item.topic,
+            status: item.status.as_str().to_string(),
+            created_at: item.created_at.to_rfc3339(),
+            modified_at: item.modified_at.to_rfc3339(),
+        });
+    }
+    // Newest first, as `/research list` sorts. Every timestamp is rendered by
+    // the same RFC 3339 writer, so comparing them as text is comparing them in
+    // time.
+    rows.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+    rows
+}
+
+/// The report file in an item directory: its newest dated report, or the
+/// legacy undated `RESEARCH.md`.
+///
+/// # Arguments
+///
+/// * `dir` - the item's directory.
+fn report_path(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let names: Vec<String> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+        .collect();
+    pick_research_file_name(&names).map(|name| dir.join(name))
 }

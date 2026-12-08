@@ -1217,16 +1217,58 @@ impl App {
         }
     }
 
-    /// List the research items under the focused session's `research/` root
-    /// in the message window, as `/research list` does (with no filters).
-    pub fn research_list_from_menu(&mut self) {
-        // A list reads no turn state, so it is safe mid-turn. The table is
-        // published as one `Event::ReportBlock` when it is ready, which is
-        // where the message break on either side of it is applied - see
-        // `spawn_research_query`. Setting one here instead would be consumed
-        // by any text that arrived first (a running turn's next delta), and
-        // would leave a second rapid activation's table to run onto this one.
-        self.handle_research_command("list");
+    /// The research items the Research menu's List dialog shows, under the
+    /// focused session's `research/` root.
+    ///
+    /// The rows are read from disk on every call
+    /// ([`codemason_research`]'s frontmatter, the same source `/research list`
+    /// reads), so the dialog never shows an item that has since been removed
+    /// and never misses one that has since been written.
+    ///
+    /// # Returns
+    ///
+    /// The rows, newest first, or an empty list when there is no `research/`
+    /// root yet.
+    #[must_use]
+    pub fn research_list_rows(&self) -> Vec<crate::app::research_menu::ResearchRow> {
+        crate::app::research_menu::research_index(&self.cwd_path.join("research"))
+    }
+
+    /// Re-run the research item `name`, as `/research update <name>` does:
+    /// replay the invocation its frontmatter recorded and overwrite
+    /// `RESEARCH.md` with a fresh run.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name, as the List dialog's row carries it.
+    pub fn research_update_from_menu(&mut self, name: &str) {
+        // Each menu action is a command of its own, so it opens its own report
+        // block, exactly as `research_create_from_menu` does.
+        self.session.force_new_message = true;
+        if self.research_menu_refuse_while_busy("/research update") {
+            return;
+        }
+        self.dispatch_research_command(
+            codemason_research::cli::ResearchCliCommand::Update {
+                name: name.to_string(),
+            },
+            format!("/research update {name}"),
+        );
+    }
+
+    /// Open the research item `name` in the markdown viewer, as
+    /// `/research open <name>` does.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name, as the List dialog's row carries it.
+    pub fn research_open_from_menu(&mut self, name: &str) {
+        self.dispatch_research_command(
+            codemason_research::cli::ResearchCliCommand::Open {
+                name: name.to_string(),
+            },
+            format!("/research open {name}"),
+        );
     }
 
     /// Refuse a Research menu action that would start work while a turn is

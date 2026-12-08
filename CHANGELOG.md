@@ -39,9 +39,27 @@
   for its own two reserved characters, and recorded parsing reads a quoted token
   as a literal - so a topic of `Why "Rust" now` keeps its quotes and a topic of
   `--use-local` stays a topic instead of setting the switch.
-  **List** runs `/research list`'s backend (`App::research_list_from_menu`), so
-  the project's research items appear in the message window exactly as the typed
-  command reports them. Every short `/research` query publishes its result as
+  **List** opens a large Material dialog
+  (`codemason_gui::dialogs::research_list`) holding the project's research items
+  as a scrollable table - each row's name, title, status as a badge and the day
+  it was last written - with an **Update** and a **View** button against every
+  row. The rows are read when the dialog opens
+  (`codemason_app_core::app::research_menu::research_index`, from the same
+  report frontmatter `/research list` reads, with archived items left out as
+  that command leaves them out without `--all`), so a table is never stale.
+  **Update** runs `/research update <name>` through
+  `App::research_update_from_menu` - replay the invocation the item recorded and
+  rewrite its report in the message window - and **View** runs
+  `/research open <name>` through `App::research_open_from_menu`, which shows
+  that item's `RESEARCH.md` in a Material markdown viewer
+  (`codemason_gui::dialogs::research_view`) drawn with the transcript's own
+  renderer, its relative images resolved against the item's folder. Each
+  button's accessible name carries the item it acts on (`Update rust-async`), so
+  a screen reader hears which row a button belongs to, and `Close`, `Esc` or a
+  click outside closes the table and runs nothing. The dialog is part of
+  `dialogs::overlay_open`, and `/research open` now draws that viewer in the GUI
+  rather than setting a state nothing showed. Every short `/research` query
+  still publishes its result as
   one `Event::ReportBlock`, which the window draws as a message of its own with
   a break on either side, so a table can neither merge into a running turn's
   streamed text nor run onto a second table activated before the first arrived.
