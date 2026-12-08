@@ -371,7 +371,10 @@ fn draw_option(
             // is the preselected entry without the dialog writing a flag the
             // reader never asked for (a forced `--format report` would also
             // defeat `--mode competitive`'s comparison-table implication).
-            let unset = format!("Default ({})", choice.default_value());
+            // That resolution is why the label is asked for on every frame: it
+            // is the whole answer's default, not the option's alone, and
+            // choosing `competitive` changes what an unset format means.
+            let unset = format!("Default ({})", state.resolved_default(choice));
             let mut labels: Vec<&str> = Vec::with_capacity(choice.values().len() + 1);
             labels.push(&unset);
             labels.extend_from_slice(choice.values());

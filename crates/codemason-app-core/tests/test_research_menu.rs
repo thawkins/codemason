@@ -9,7 +9,7 @@
 //! apply to every option a person did not fill in.
 
 use codemason_app_core::app::research_menu::{
-    CREATE_OPTIONS, GROUPS, Integer, Kind, ResearchCreate, option, valid_research_name,
+    CREATE_OPTIONS, Choice, GROUPS, Integer, Kind, ResearchCreate, option, valid_research_name,
 };
 use codemason_research::ResearchRunRequest;
 use codemason_research::cli::ResearchCliCommand;
@@ -579,4 +579,35 @@ fn test_a_research_name_is_the_commands_own_rule() {
     assert!(!valid_research_name("ru"), "at least three characters");
     assert!(!valid_research_name("rust async"), "no spaces");
     assert!(!valid_research_name(""), "not empty");
+}
+
+#[test]
+fn test_an_unset_format_resolves_to_what_the_mode_implies() {
+    let mut create = bare();
+    // Every option but the format resolves to its own fallback, whatever the
+    // rest of the answer holds.
+    for choice in [Choice::Depth, Choice::Tier, Choice::Mode] {
+        assert_eq!(create.resolved_default(choice), choice.default_value());
+    }
+    assert_eq!(
+        create.resolved_default(Choice::Format),
+        "report",
+        "with no mode chosen an unset format is the plain report"
+    );
+    // `--mode competitive` makes `run_request` produce a comparison table
+    // unless a format was given, so the dialog must name that, not the
+    // fallback: it is what the reader is about to get.
+    set(&mut create, "--mode", "competitive");
+    assert_eq!(
+        create.resolved_default(Choice::Format),
+        "comparison-table",
+        "competitive mode implies a comparison table"
+    );
+    // The rule reads the mode through the command's own parser, so an alias a
+    // typed invocation accepts resolves the same way.
+    set(&mut create, "--mode", "comp");
+    assert_eq!(create.resolved_default(Choice::Format), "comparison-table");
+    // Another mode leaves the format at the fallback.
+    set(&mut create, "--mode", "supervisor");
+    assert_eq!(create.resolved_default(Choice::Format), "report");
 }

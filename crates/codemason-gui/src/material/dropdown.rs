@@ -17,7 +17,7 @@
 
 use egui::{Id, Response, Sense, Shape, Vec2};
 
-use super::menu::{menu_frame, menu_item};
+use super::menu::{ITEM_HEIGHT, SURFACE_PADDING, menu_frame, menu_item};
 use super::text_field::{self, Look, decorate, text_area};
 use super::{content_colour, elided_galley, icon_galley};
 use crate::icons::Icon;
@@ -32,6 +32,13 @@ const CHEVRON_SIZE: f32 = 24.0;
 
 /// Space between the value and the trailing chevron, in points.
 const CHEVRON_GAP: f32 = 12.0;
+
+/// How many entries the menu shows before it scrolls.
+///
+/// A research project can hold more items than a menu has room for, and so can
+/// a run of projects with names alike; past this the rows scroll inside the
+/// menu instead of continuing off the window, where nothing could reach them.
+const VISIBLE_ROWS: f32 = 8.0;
 
 /// The widget id of the dropdown labelled `label`.
 ///
@@ -103,9 +110,12 @@ pub fn dropdown_with_id(
     error: bool,
 ) -> Response {
     let width = ui.available_width();
-    // A box as tall as the outlined field's, and the field's own box so the two
-    // line up on the same grid.
-    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::click());
+    // The box is laid out here and its interaction registered under the
+    // caller's id, rather than taking the id the allocation would invent: a
+    // dropdown's identity is `dropdown_id(label)`, which a caller uses to focus
+    // it, so it must not shift when a widget is added above it.
+    let (rect, _space) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::hover());
+    let mut response = ui.interact(rect, id, Sense::click());
     let value = options.get(*selected).copied().unwrap_or("");
     // The label always floats: a dropdown always shows an entry, so the box is
     // never empty.
@@ -164,14 +174,28 @@ pub fn dropdown_with_id(
             .width(rect.width())
             .frame(menu_frame(palette))
             .show(|ui| {
-                let mut chosen = None;
-                for (index, option) in options.iter().enumerate() {
-                    let icon = (index == *selected).then_some(Icon::Check);
-                    if menu_item(ui, palette, icon, option, None).clicked() {
-                        chosen = Some(index);
-                    }
-                }
-                chosen
+                // A list with more entries than the window has room for scrolls
+                // inside the menu. Without the cap the rows past the eighth are
+                // drawn below the bottom of the screen, where neither a click
+                // nor the keyboard can reach them.
+                let padding = SURFACE_PADDING * 2.0;
+                let room = (ui.ctx().content_rect().height() - padding).max(ITEM_HEIGHT);
+                let max_height = (ITEM_HEIGHT * VISIBLE_ROWS).min(room);
+                egui::ScrollArea::vertical()
+                    .id_salt(id.with("rows"))
+                    .max_height(max_height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        let mut chosen = None;
+                        for (index, option) in options.iter().enumerate() {
+                            let icon = (index == *selected).then_some(Icon::Check);
+                            if menu_item(ui, palette, icon, option, None).clicked() {
+                                chosen = Some(index);
+                            }
+                        }
+                        chosen
+                    })
+                    .inner
             })
             .and_then(|inner| inner.inner);
         if let Some(index) = chosen {

@@ -140,7 +140,7 @@ egui keeps.
 | Menu | `menu.rs` | `surface_container`, elevation 2, 48 pt rows |
 | Card (elevated/filled/outlined) | `card.rs` | Elevation via layered soft shadows; `paint_card` and `paint_card_filled` paint that surface for a card the caller lays out itself, the filled variant for a card whose state changes its fill (the selected row of a list) |
 | Text field (outlined) | `text_field.rs` | Wraps `TextEdit`; label, supporting text, error state |
-| Dropdown (exposed dropdown menu) | `dropdown.rs` | The outlined field's box holding the selected entry, a trailing chevron, and a Material menu of the rest; the caller's value is the selected index, so a value the list does not hold cannot be entered |
+| Dropdown (exposed dropdown menu) | `dropdown.rs` | The outlined field's box holding the selected entry, a trailing chevron, and a Material menu of the rest; the caller's value is the selected index, so a value the list does not hold cannot be entered. A menu longer than the window scrolls inside itself, and the field is the widget `dropdown_id(label)` names, so it can be focused |
 | Dialog | `dialog.rs` | 28 pt radius, `surface_container_high`, actions bottom-right |
 | Navigation drawer / side sheet frame | `sheet.rs` | Frames for left and right panes |
 | Chip (assist/filter) | `chip.rs` | Replaces ad-hoc chips in panels |

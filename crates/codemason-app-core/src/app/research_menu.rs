@@ -30,7 +30,7 @@
 use std::collections::BTreeMap;
 
 use codemason_research::cli::{ResearchCliCommand, parse_depth, parse_mode, parse_tier};
-use codemason_research::run_config::OutputFormat;
+use codemason_research::run_config::{OutputFormat, ResearchMode};
 use codemason_research::{AgeSpan, ResearchName};
 
 /// How an option's value is written, which is also how it is checked.
@@ -118,12 +118,15 @@ impl Choice {
         }
     }
 
-    /// The value the run uses when this option is left out.
+    /// The value the run uses when this option is left out and nothing else
+    /// changes it.
     ///
     /// It is the fallback `run_request` applies to an absent flag (`depth`
     /// standard, `tier` full, `mode` tiered, `format` report), so a dialog can
     /// name the value an unset option resolves to instead of leaving the
-    /// reader to guess.
+    /// reader to guess. `--format` is the one exception: another option
+    /// changes what its absence means, so a frontend showing what an unset
+    /// entry resolves to asks [`ResearchCreate::resolved_default`] instead.
     #[must_use]
     pub const fn default_value(self) -> &'static str {
         match self {
@@ -633,6 +636,28 @@ impl ResearchCreate {
             Some(false) => self.values.insert(flag, OFF.to_string()),
             None => self.values.remove(flag),
         };
+    }
+
+    /// The value an unset `choice` resolves to, given the values held here.
+    ///
+    /// `--format` is the one option another changes. `run_request` implies
+    /// `comparison-table` for an unset format when `--mode competitive` was
+    /// chosen, and `report` otherwise, so naming the static fallback there
+    /// would tell the reader a report is about to be written when a comparison
+    /// table is. Every other option resolves to its
+    /// [`Choice::default_value`]. The two rules must stay in step: this one is
+    /// what the dialog says, that one is what the run does.
+    ///
+    /// # Arguments
+    ///
+    /// * `choice` - the enumerated option being left out.
+    #[must_use]
+    pub fn resolved_default(&self, choice: Choice) -> &'static str {
+        let competitive = parse_mode(self.text("--mode")) == Some(ResearchMode::Competitive);
+        match choice {
+            Choice::Format if competitive => OutputFormat::ComparisonTable.as_str(),
+            _ => choice.default_value(),
+        }
     }
 
     /// The first option whose value cannot be used, as the message a typed

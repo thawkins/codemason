@@ -147,6 +147,44 @@ impl Entry {
     }
 }
 
+/// One entry per project, labelled by name and, where two projects share that
+/// name, by worktree as well.
+///
+/// Storage derives a project's name from the last component of its path (its
+/// `default_project_name`), so `/work/client/app` and `/work/server/app` are
+/// both `app`. Two rows reading `app` would leave the reader unable to tell
+/// which checkout receives the spec, so a shared name carries the path that
+/// separates them - and only a shared one, so the usual row stays short.
+///
+/// # Arguments
+///
+/// * `projects` - each project's name and worktree, in the order to offer them.
+///
+/// # Returns
+///
+/// The entries, in that order.
+fn disambiguated(projects: impl IntoIterator<Item = (String, String)>) -> Vec<Entry> {
+    let projects: Vec<(String, String)> = projects.into_iter().collect();
+    // A name is shared when another project carries it too. The list is the
+    // projects one window knows, tens at most, so the square comparison is
+    // cheaper here than the map it would take to avoid it.
+    let shared: Vec<bool> = projects
+        .iter()
+        .map(|(name, _)| projects.iter().filter(|(other, _)| other == name).count() > 1)
+        .collect();
+    projects
+        .into_iter()
+        .zip(shared)
+        .map(|((name, worktree), shared)| {
+            if shared {
+                Entry::new(format!("{name} ({worktree})"), worktree)
+            } else {
+                Entry::new(name, worktree)
+            }
+        })
+        .collect()
+}
+
 /// A blank option field is no value; a filled one is its trimmed text.
 ///
 /// # Arguments
@@ -184,13 +222,13 @@ impl State {
                 .map(|name| Entry::new(name.clone(), name)),
         );
         let mut folders = vec![Entry::new(THIS_PROJECT, "")];
-        folders.extend(
+        folders.extend(disambiguated(
             app.storage
                 .list_projects()
                 .unwrap_or_default()
                 .into_iter()
-                .map(|project| Entry::new(project.name, project.worktree)),
-        );
+                .map(|project| (project.name, project.worktree)),
+        ));
         Self {
             research,
             folders,

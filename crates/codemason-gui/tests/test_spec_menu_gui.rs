@@ -362,6 +362,83 @@ fn test_spec_create_targets_the_project_chosen_from_its_dropdown() {
 }
 
 #[test]
+fn test_spec_create_tells_two_projects_with_one_name_apart() {
+    let scratch = Scratch::new("create-folder-same-name");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    // A project is named after the last component of its path, so these two are
+    // both `app`. A dropdown offering two rows reading `app` would leave the
+    // reader unable to say which checkout receives the spec.
+    let client = scratch.dir.dir().join("client").join("app");
+    let server = scratch.dir.dir().join("server").join("app");
+    let mut rows = Vec::new();
+    for dir in [&client, &server] {
+        std::fs::create_dir_all(dir).expect("project directory");
+        rows.push(
+            harness
+                .state()
+                .app()
+                .storage
+                .ensure_project(&dir.to_string_lossy())
+                .expect("the project"),
+        );
+    }
+    assert_eq!(rows[0].name, "app");
+    assert_eq!(
+        rows[1].name, "app",
+        "the premise: storage derives both names from the last path component"
+    );
+    open_entry(&mut harness, "Create");
+    // Name and requirement first, while the dialog's own focus reaches them;
+    // the dropdown then chooses which of the two checkouts is written into.
+    harness.get_by_label(NAME_LABEL).type_text("websocket");
+    harness.run();
+    harness.get_by_label(REQUIREMENT_LABEL).click();
+    harness.run();
+    harness
+        .get_by_label(REQUIREMENT_LABEL)
+        .type_text("real-time collaboration");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::ComboBox, FOLDER_LABEL)
+        .click();
+    harness.run();
+    // Each row carries the path that separates it from the other...
+    let labels: Vec<String> = rows
+        .iter()
+        .map(|row| format!("{} ({})", row.name, row.worktree))
+        .collect();
+    for label in &labels {
+        harness.get_by_role_and_label(Role::MenuItem, label);
+    }
+    // ...and the chosen one stays readable in the field, so the answer can be
+    // checked before Create is pressed.
+    harness
+        .get_by_role_and_label(Role::MenuItem, &labels[0])
+        .click();
+    harness.run();
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::ComboBox, FOLDER_LABEL)
+            .value()
+            .as_deref(),
+        Some(labels[0].as_str()),
+        "the box names the checkout that will receive the spec"
+    );
+    harness.get_by_label(OK_CREATE).click();
+    harness.run();
+    assert!(!create_open(&harness.ctx), "Create closed the dialog");
+    let text = transcript_text(harness.state().app());
+    assert!(
+        text.contains(&rows[0].worktree),
+        "the first project's root reached the backend: {text}"
+    );
+    assert!(
+        !text.contains(&rows[1].worktree),
+        "the identically-named project was not the target: {text}"
+    );
+}
+
+#[test]
 fn test_spec_create_ok_starts_the_generation_with_the_typed_values() {
     let scratch = Scratch::new("create-ok");
     scratch.research("realtime-collab");

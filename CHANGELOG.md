@@ -104,12 +104,23 @@
   with the value it then resolves to (`Default (standard)`), so the run's
   configured default still applies until another entry is picked - and a forced
   `--format report` cannot defeat `--mode competitive`'s comparison-table
-  implication. The Spec dialog's optional **From research** and **Target folder**
+  implication. That name follows the rest of the answer, so choosing
+  `competitive` for the mode relabels the unset format to
+  `Default (comparison-table)`, which is what the run then produces, while the
+  option itself stays unwritten. A menu holding more entries than the window
+  has room for scrolls inside itself rather than drawing the later ones below
+  the bottom of the screen, and the field is the widget `dropdown_id(label)`
+  names, so a caller can focus it and its identity does not shift when
+  something is added above it. The Spec dialog's optional **From research** and
+  **Target folder**
   are dropdowns too, over the project's research items
   (`spec_menu::research_index`, read once when the dialog opens) and the projects
   the window knows, each with the entry that leaves the option out (`None`,
   `This project`) preselected, so a linked artifact or a target folder can only
-  be one the window can actually see.
+  be one the window can actually see. A project's row reads its name and, where
+  two projects share that name - storage derives it from the last path
+  component, so `/work/client/app` and `/work/server/app` are both `app` - its
+  worktree as well, so the row says which checkout receives the spec.
 
 ## [1.0.189] - 2026-12-07
 

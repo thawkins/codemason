@@ -14,7 +14,7 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use codemason_app_core::app::research_menu::{CREATE_OPTIONS, GROUPS, Kind};
+use codemason_app_core::app::research_menu::{CREATE_OPTIONS, GROUPS, Kind, ResearchCreate};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::research_create::{
     CANCEL_CREATE, NAME_LABEL, OK_CREATE, RESEARCH_CREATE_TITLE, TOPIC_LABEL,
@@ -279,7 +279,10 @@ fn test_research_create_offers_every_choice_as_a_dropdown_on_its_default() {
                 continue;
             };
             let field = harness.get_by_role_and_label(Role::ComboBox, spec.label);
-            let default = format!("Default ({})", choice.default_value());
+            let default = format!(
+                "Default ({})",
+                ResearchCreate::default().resolved_default(choice)
+            );
             assert_eq!(
                 field.value().as_deref(),
                 Some(default.as_str()),
@@ -311,6 +314,51 @@ fn test_research_create_offers_every_choice_as_a_dropdown_on_its_default() {
         }
     }
     assert_eq!(checked, 4, "every enumerated option was checked");
+}
+
+#[test]
+fn test_research_create_names_the_format_competitive_mode_implies() {
+    let scratch = Scratch::new("create-format-default");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_entry(&mut harness, "Create");
+    let format = CREATE_OPTIONS
+        .iter()
+        .find(|spec| spec.flag == "--format")
+        .expect("the format option");
+    let mode = CREATE_OPTIONS
+        .iter()
+        .find(|spec| spec.flag == "--mode")
+        .expect("the mode option");
+    // With no mode chosen, an unset format is the plain report.
+    open_tab(&mut harness, format.group);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::ComboBox, format.label)
+            .value()
+            .as_deref(),
+        Some("Default (report)"),
+        "no mode chosen leaves the format at the run's own fallback"
+    );
+    // `--mode competitive` implies `--format comparison-table` in the backend,
+    // so the unset format must say so rather than claim a report is coming.
+    open_tab(&mut harness, mode.group);
+    harness
+        .get_by_role_and_label(Role::ComboBox, mode.label)
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::MenuItem, "competitive")
+        .click();
+    harness.run();
+    open_tab(&mut harness, format.group);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::ComboBox, format.label)
+            .value()
+            .as_deref(),
+        Some("Default (comparison-table)"),
+        "the unset format names what competitive mode produces"
+    );
 }
 
 #[test]
