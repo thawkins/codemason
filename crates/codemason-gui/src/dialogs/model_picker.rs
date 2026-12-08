@@ -2,8 +2,12 @@
 //!
 //! Draws `ProviderSetupStep::SelectModel` (after `/model` or `/provider`)
 //! and `ProviderSetupStep::SelectRouterModel` (a router bucket's model) as a
-//! list of the step's models with the highlighted one (`selected`) marked,
-//! as the TUI's model table does.
+//! list of the step's models with the highlighted one (`selected`) marked.
+//!
+//! Each row is a Material three-line list item: the model's name and id, a
+//! supporting line carrying its context window and cost tier, and its
+//! capabilities (`Text`, `Vision`, `Tools`, `Reasoning`) as Material badges,
+//! so two models can be compared before one is chosen.
 //!
 //! A filter field above the list narrows it to the models whose name or id
 //! fuzzy-matches the typed text (`codemason_app_core::fuzzy`), best match
@@ -26,7 +30,8 @@ use codemason_app_core::input_event::Key;
 use egui::Id;
 
 use super::{material_actions, material_hint, material_modal, plain, send_key};
-use crate::material::list::list_item;
+use crate::material::badge::{BadgeTone, badge};
+use crate::material::list::{AVATAR_ITEM_HEIGHT, AvatarItem, avatar_list_item};
 use crate::material::text_field::{field_id, outlined_text_field};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, palette_for, rgb};
@@ -34,8 +39,9 @@ use crate::palette::{Palette, palette_for, rgb};
 /// Width of the dialog's content, in points.
 const WIDTH: f32 = 520.0;
 
-/// Tallest the model list grows before it scrolls, in points.
-const LIST_HEIGHT: f32 = 360.0;
+/// Tallest the model list grows before it scrolls, in points: six rows of
+/// [`AVATAR_ITEM_HEIGHT`].
+const LIST_HEIGHT: f32 = 6.0 * AVATAR_ITEM_HEIGHT;
 
 /// The keys the picker answers to.
 const HINT: &str = "Up/Down move  Enter select  Ctrl+F favourite  Esc cancel";
@@ -57,6 +63,19 @@ pub const CANCEL: &str = "Cancel";
 
 /// The mark before a favourite model's name.
 pub const FAVORITE_MARK: &str = "*";
+
+/// The capability badge of a model that takes a text prompt. Every model in
+/// the list takes text, so every row carries it.
+pub const CAPABILITY_TEXT: &str = "Text";
+
+/// The capability badge of a model that takes images.
+pub const CAPABILITY_VISION: &str = "Vision";
+
+/// The capability badge of a model that can call tools.
+pub const CAPABILITY_TOOLS: &str = "Tools";
+
+/// The capability badge of a model that reasons before it answers.
+pub const CAPABILITY_REASONING: &str = "Reasoning";
 
 /// The egui memory slot of the filter text.
 fn filter_id() -> Id {
@@ -224,6 +243,53 @@ fn context_label(tokens: usize) -> String {
     }
 }
 
+/// The capability badges a model's row shows, in a fixed order so the same
+/// capability sits in the same place down the list.
+///
+/// # Arguments
+///
+/// * `model` - the entry the row is drawn for.
+///
+/// # Returns
+///
+/// `Text` (every model takes a text prompt), then `Vision`, `Tools` and
+/// `Reasoning` for the ones the model supports.
+fn capabilities(model: &ModelPickerEntry) -> Vec<&'static str> {
+    let mut caps = vec![CAPABILITY_TEXT];
+    if model.vision {
+        caps.push(CAPABILITY_VISION);
+    }
+    if model.tool_use {
+        caps.push(CAPABILITY_TOOLS);
+    }
+    if model.reasoning {
+        caps.push(CAPABILITY_REASONING);
+    }
+    caps
+}
+
+/// The row's supporting line: the context window the model holds and its cost
+/// tier, e.g. `128K context  Low`.
+///
+/// # Arguments
+///
+/// * `model` - the entry the row is drawn for.
+///
+/// # Returns
+///
+/// The line's text; a model that advertises no window says so rather than
+/// reading `0 context`.
+fn supporting_line(model: &ModelPickerEntry) -> String {
+    if model.context_window == 0 {
+        return format!("context unknown  {}", model.cost_tier);
+    }
+    format!(
+        "{} context  {}",
+        context_label(model.context_window),
+        model.cost_tier
+    )
+}
+
 /// Draw the model picker while the App shows a model list.
 ///
 /// # Arguments
@@ -252,9 +318,17 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             };
             // The id only adds something when the name does not already
             // carry it (local and cloud Ollama names are their ids).
-            let id = (!m.name.to_lowercase().contains(&m.id.to_lowercase())).then(|| m.id.clone());
-            let detail = format!("{}  {}", context_label(m.context_window), m.cost_tier);
-            Row { name, id, detail }
+            let id = if m.name.to_lowercase().contains(&m.id.to_lowercase()) {
+                String::new()
+            } else {
+                m.id.clone()
+            };
+            Row {
+                name,
+                id,
+                supporting: supporting_line(m),
+                capabilities: capabilities(m),
+            }
         })
         .collect();
     let mut text = filter(ctx);
@@ -297,20 +371,29 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         for &i in &shown {
                             let row = &rows[i];
-                            let item = list_item(
+                            let item = AvatarItem {
+                                headline: &row.name,
+                                subtitle: &row.id,
+                                supporting: &row.supporting,
+                                selected: i == selected,
+                            };
+                            let (response, _) = avatar_list_item(
                                 ui,
                                 &palette,
-                                &row.name,
-                                row.id.as_deref(),
-                                Some(&row.detail),
-                                i == selected,
+                                &item,
+                                |ui| {
+                                    for capability in &row.capabilities {
+                                        badge(ui, &palette, BadgeTone::Neutral, capability);
+                                    }
+                                },
+                                |_| (),
                             );
                             if i == selected && moved {
-                                item.scroll_to_me(None);
+                                response.scroll_to_me(None);
                             }
-                            if item.double_clicked() {
+                            if response.double_clicked() {
                                 clicked = Some((i, true));
-                            } else if item.clicked() {
+                            } else if response.clicked() {
                                 clicked = Some((i, false));
                             }
                         }
@@ -350,11 +433,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
 }
 
 /// One model's row: its name (starred when a favourite), its id when the
-/// name does not show it, and its context window and cost tier.
+/// name does not show it, its context window and cost tier, and the
+/// capability badges the row carries.
 struct Row {
     name: String,
-    id: Option<String>,
-    detail: String,
+    id: String,
+    supporting: String,
+    capabilities: Vec<&'static str>,
 }
 
 /// What an empty list says: that the provider listed no models (with what

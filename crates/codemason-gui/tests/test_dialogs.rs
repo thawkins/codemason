@@ -17,7 +17,8 @@ use codemason_app_core::app::{App, ModelPickerEntry, PERMISSION_ANSWER_DELAY, Pr
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::model_picker::{
-    FAVORITE_MARK, FILTER_LABEL, MODEL_PICKER_TITLE, MODELS_LABEL, filter_field_id,
+    CAPABILITY_REASONING, CAPABILITY_TEXT, CAPABILITY_TOOLS, CAPABILITY_VISION, FAVORITE_MARK,
+    FILTER_LABEL, MODEL_PICKER_TITLE, MODELS_LABEL, filter_field_id,
 };
 use codemason_gui::dialogs::permission::{
     ALLOW_ONCE, ALWAYS_ALLOW, CHANGES_LABEL, COMMAND_LABEL, DENY, PERMISSION_TITLE,
@@ -196,6 +197,17 @@ fn selected_model(harness: &Harness<'static, Shell>) -> Option<String> {
     harness.state().app().session.selected_model.clone()
 }
 
+/// Whether a model row headed `name` is shown.
+///
+/// A row is one Material list item named by its headline, and the headline is
+/// also drawn as a label inside it, so the query names the row's role rather
+/// than matching both nodes.
+fn row_shown(harness: &Harness<'static, Shell>, name: &str) -> bool {
+    harness
+        .query_by_role_and_label(Role::ListItem, name)
+        .is_some()
+}
+
 #[test]
 fn test_permission_dialog_allow_once_resolves_request() {
     let (_rt, events, mut harness) = rig(|_| {});
@@ -297,8 +309,8 @@ fn test_model_picker_filter_narrows_list() {
             .query_by_role_and_label(Role::Dialog, MODEL_PICKER_TITLE)
             .is_some()
     );
-    assert!(harness.query_by_label("GPT-4o").is_some());
-    assert!(harness.query_by_label("Claude Sonnet 4").is_some());
+    assert!(row_shown(&harness, "GPT-4o"));
+    assert!(row_shown(&harness, "Claude Sonnet 4"));
 
     // Typed as egui-winit sends it: each press with its text.
     for (key, text) in [
@@ -316,11 +328,11 @@ fn test_model_picker_filter_narrows_list() {
         "the focused filter takes the typing"
     );
     assert!(
-        harness.query_by_label("GPT-4o").is_none(),
+        !row_shown(&harness, "GPT-4o"),
         "the filter hides the models that do not match"
     );
-    assert!(harness.query_by_label("Claude Sonnet 4").is_some());
-    assert!(harness.query_by_label("Claude Sonnet 3").is_some());
+    assert!(row_shown(&harness, "Claude Sonnet 4"));
+    assert!(row_shown(&harness, "Claude Sonnet 3"));
     assert!(
         harness
             .query_by_role_and_label(Role::List, MODELS_LABEL)
@@ -351,9 +363,95 @@ fn test_model_picker_fuzzy_filter_matches_a_subsequence() {
     harness.get_by_label(FILTER_LABEL).type_text("gpt4");
     harness.run();
     harness.run();
-    assert!(harness.query_by_label("GPT-4o").is_some());
-    assert!(harness.query_by_label("Claude Sonnet 4").is_none());
-    assert!(harness.query_by_label("Claude Sonnet 3").is_none());
+    assert!(row_shown(&harness, "GPT-4o"));
+    assert!(!row_shown(&harness, "Claude Sonnet 4"));
+    assert!(!row_shown(&harness, "Claude Sonnet 3"));
+}
+
+#[test]
+fn test_model_picker_rows_show_capabilities_and_context_window() {
+    /// `model` with its capabilities and context window set, so one row can
+    /// be told from the other by what it carries.
+    fn configured(
+        id: &str,
+        context_window: usize,
+        vision: bool,
+        tool_use: bool,
+        reasoning: bool,
+    ) -> ModelPickerEntry {
+        ModelPickerEntry {
+            context_window,
+            vision,
+            tool_use,
+            reasoning,
+            ..model(id, id)
+        }
+    }
+    let (_rt, _events, mut harness) = rig(|app| {
+        app.provider_setup = Some(ProviderSetupStep::SelectModel {
+            provider_id: "openai".to_string(),
+            provider_name: "OpenAI (GPT)".to_string(),
+            models: vec![
+                configured("gpt-4o", 128_000, true, true, false),
+                configured("o3", 200_000, false, false, true),
+            ],
+            selected: 0,
+        });
+    });
+    harness.run();
+
+    // The context window is on the supporting line, beside the cost tier.
+    assert_eq!(
+        harness.query_all_by_label_contains("128K context").count(),
+        1,
+        "GPT-4o's context window"
+    );
+    assert_eq!(
+        harness.query_all_by_label_contains("200K context").count(),
+        1,
+        "o3's context window"
+    );
+
+    // The capabilities are badges: Text on every row, and one badge per
+    // capability the model has.
+    assert_eq!(
+        harness.query_all_by_label(CAPABILITY_TEXT).count(),
+        2,
+        "every model takes a text prompt"
+    );
+    assert_eq!(harness.query_all_by_label(CAPABILITY_VISION).count(), 1);
+    assert_eq!(harness.query_all_by_label(CAPABILITY_TOOLS).count(), 1);
+    assert_eq!(harness.query_all_by_label(CAPABILITY_REASONING).count(), 1);
+
+    // The row is still one list item named by its model, so a click on any
+    // of its lines selects it.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::ListItem, "gpt-4o")
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::ListItem, "o3")
+            .is_some()
+    );
+
+    // The three lines fit the row: the first row's badges (the rows' badges
+    // come in row order) end above its bottom edge rather than clipping.
+    let row = harness
+        .get_by_role_and_label(Role::ListItem, "gpt-4o")
+        .rect();
+    for capability in [CAPABILITY_TEXT, CAPABILITY_VISION, CAPABILITY_TOOLS] {
+        let badge = harness
+            .get_all_by_label(capability)
+            .next()
+            .unwrap_or_else(|| panic!("{capability} badge"))
+            .rect();
+        assert!(
+            row.contains_rect(badge),
+            "the {capability} badge sits inside the row: {badge:?} in {row:?}"
+        );
+    }
 }
 
 #[test]
@@ -377,10 +475,7 @@ fn test_model_picker_ctrl_f_marks_a_favourite_first() {
         vec!["openai/gpt-4o".to_string()]
     );
     let starred = format!("{FAVORITE_MARK} GPT-4o");
-    assert!(
-        harness.query_by_label(&starred).is_some(),
-        "the row is marked"
-    );
+    assert!(row_shown(&harness, &starred), "the row is marked");
     assert!(matches!(
         &harness.state().app().provider_setup,
         Some(ProviderSetupStep::SelectModel { models, selected: 0, .. })
