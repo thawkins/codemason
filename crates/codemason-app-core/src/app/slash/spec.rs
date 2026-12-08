@@ -403,6 +403,10 @@ impl App {
              again once the turn has finished, or type `{action}`, which queues \
              for the next turn boundary."
         ));
+        // `append_assistant_text` clears the break it was given, so without this
+        // the running turn's next delta would be appended into the refusal
+        // instead of starting a message of its own.
+        self.session.force_new_message = true;
         self.status = format!("spec: {action} deferred");
         true
     }
