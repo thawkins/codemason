@@ -28,6 +28,17 @@ fn test_agent_notice() {
 }
 
 #[test]
+fn test_report_block() {
+    let (name, v) = parts(&Event::ReportBlock {
+        session_id: "s1".into(),
+        text: "From: /research list".into(),
+    });
+    assert_eq!(name, "report_block");
+    assert_eq!(v["session_id"], "s1");
+    assert_eq!(v["text"], "From: /research list");
+}
+
+#[test]
 fn test_task_completed() {
     let (name, v) = parts(&Event::TaskCompleted {
         session_id: "s1".into(),

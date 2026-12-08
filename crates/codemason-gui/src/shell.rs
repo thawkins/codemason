@@ -478,6 +478,10 @@ impl Shell {
                     let specs_root = self.app.cwd_path.join("specs");
                     dialogs::spec_implement::open(ctx, &specs_root);
                 }
+                Some(MenuAction::ResearchCreate) => dialogs::research_create::open(ctx),
+                Some(MenuAction::ResearchList) => {
+                    self.app.research_list_from_menu();
+                }
                 None => tracing::debug!(?command, "menu command without an action"),
             }
             ctx.request_repaint();
@@ -625,6 +629,9 @@ impl Shell {
                 sources
                     .runtime
                     .block_on(self.app.spec_impl_from_menu(&pick.id));
+            }
+            if let Some(create) = dialogs::research_create::show(ui.ctx(), &palette) {
+                self.app.research_create_from_menu(&create);
             }
             if let Some(pick) = dialogs::template::show(ui.ctx(), &palette) {
                 self.app
@@ -841,6 +848,7 @@ impl Shell {
                 let specs_root = self.app.cwd_path.join("specs");
                 dialogs::spec_implement::open(ctx, &specs_root);
             }
+            MenuAction::ResearchCreate => dialogs::research_create::open(ctx),
             MenuAction::Command(UiCommand::Template) => {
                 // The template picker needs a name, so it asks for one.
                 dialogs::template::open(ctx, &self.app);
@@ -875,6 +883,7 @@ impl Shell {
                 };
                 runtime.block_on(self.app.spec_list_from_menu());
             }
+            MenuAction::ResearchList => self.app.research_list_from_menu(),
         }
         ctx.request_repaint();
     }

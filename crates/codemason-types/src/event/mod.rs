@@ -170,6 +170,22 @@ pub enum Event {
         /// The text fragment.
         text: String,
     },
+    /// One finished report that must be drawn as its own message.
+    ///
+    /// Unlike [`Event::TextDelta`], which continues whichever message is
+    /// current, this carries text that is complete in itself - a `/research`
+    /// query's table or refusal, produced after the command returned. A
+    /// consumer renders it as a standalone block with a message break on both
+    /// sides, so it can neither merge into streamed agent text that arrives
+    /// while the report is still being built, nor run onto a second report;
+    /// two reports published in quick succession stay separate even though
+    /// both were requested before either arrived.
+    ReportBlock {
+        /// Session the report belongs to.
+        session_id: String,
+        /// The finished report text.
+        text: String,
+    },
     /// An incremental chunk of chain-of-thought reasoning text.
     ReasoningDelta {
         /// Session this delta belongs to.
@@ -1363,6 +1379,7 @@ impl Event {
             Self::ProjectUpdated { .. } => "ProjectUpdated",
             Self::MessageStart { .. } => "MessageStart",
             Self::TextDelta { .. } => "TextDelta",
+            Self::ReportBlock { .. } => "ReportBlock",
             Self::ReasoningDelta { .. } => "ReasoningDelta",
             Self::ToolCallStart { .. } => "ToolCallStart",
             Self::ToolCallEnd { .. } => "ToolCallEnd",
@@ -1456,6 +1473,7 @@ impl Event {
             | Self::SessionUpdated { session_id, .. }
             | Self::MessageStart { session_id, .. }
             | Self::TextDelta { session_id, .. }
+            | Self::ReportBlock { session_id, .. }
             | Self::ReasoningDelta { session_id, .. }
             | Self::ToolCallStart { session_id, .. }
             | Self::ToolCallEnd { session_id, .. }

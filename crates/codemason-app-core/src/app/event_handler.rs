@@ -189,6 +189,12 @@ impl App {
                 self.session.stream_in_bytes += text.len() as u64;
                 self.append_assistant_text(text);
             }
+            Event::ReportBlock {
+                ref session_id,
+                ref text,
+            } if self.is_current_session(session_id) => {
+                self.on_report_block(text);
+            }
             Event::OpenResearchView {
                 ref name,
                 ref path,
@@ -4044,6 +4050,25 @@ impl App {
             // T-010/FR-013: message count changed; refresh the Context panel.
             self.schedule_context_snapshot_refresh();
         }
+    }
+
+    /// Append one finished report as a message of its own, with a break on
+    /// both sides of it.
+    ///
+    /// This is the presentation contract [`Event::ReportBlock`] carries, the
+    /// same one [`Self::on_agent_notice`] gives a notice: text that arrives
+    /// while the report was being built is closed off before it, so it cannot
+    /// run into the report, and the report is closed off after it, so later
+    /// text - a running turn's next delta, or a second report - starts a
+    /// message of its own instead of continuing the table.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - the report's rendered text.
+    fn on_report_block(&mut self, text: &str) {
+        self.session.force_new_message = true;
+        self.append_assistant_text(text);
+        self.session.force_new_message = true;
     }
 
     /// Append streamed reasoning text to the current assistant message.

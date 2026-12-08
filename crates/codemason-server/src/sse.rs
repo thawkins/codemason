@@ -378,6 +378,7 @@ const fn event_type_name(event: &Event) -> &'static str {
         Event::ProjectUpdated { .. } => "project_updated",
         Event::MessageStart { .. } => "message_start",
         Event::TextDelta { .. } => "text_delta",
+        Event::ReportBlock { .. } => "report_block",
         Event::ReasoningDelta { .. } => "reasoning_delta",
         Event::ToolCallStart { .. } => "tool_call_start",
         Event::ToolCallEnd { .. } => "tool_call_end",
@@ -489,6 +490,8 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
         Event::TextDelta { session_id, text } | Event::ReasoningDelta { session_id, text } => {
             to_data(&SessionText { session_id, text })
         }
+
+        Event::ReportBlock { session_id, text } => to_data(&SessionText { session_id, text }),
 
         Event::ToolCallStart {
             session_id,

@@ -173,3 +173,74 @@ fn help_message_lists_update() {
         "help table must document the update verb; got:\n{help}"
     );
 }
+
+// -- Recorded-form quoting and escapes ------------------------------------
+//
+// A recorded line is written from values, not typed, so it is read by the
+// recorded tokenizer: a quoted token is a literal rather than a flag, and `\"`
+// and `\\` stand for the two characters a value may itself hold. Typed input
+// keeps its own reading - quoting groups words, but a flag is still a flag.
+
+#[test]
+fn recorded_parse_reads_a_quoted_token_as_a_literal_not_a_flag() {
+    // A topic naming a switch would otherwise set the switch and leave the run
+    // without the topic it was recorded from.
+    let recorded = r#"create my-research "--use-local""#;
+    let req = ResearchRunRequest::from_invocation(recorded).expect("recorded form must parse");
+    assert_eq!(req.name, "my-research");
+    assert_eq!(req.topic, "--use-local");
+    assert!(!req.use_local, "a quoted token is not a switch");
+
+    let recorded = r#"create my-research "--no-oa""#;
+    let req = ResearchRunRequest::from_invocation(recorded).expect("recorded form must parse");
+    assert_eq!(req.topic, "--no-oa");
+    assert_eq!(req.open_access_recovery, None);
+}
+
+#[test]
+fn recorded_parse_keeps_escaped_quotes_and_backslashes() {
+    let recorded = r#"create my-research "Why \"Rust\" now""#;
+    let req = ResearchRunRequest::from_invocation(recorded).expect("recorded form must parse");
+    assert_eq!(req.topic, "Why \"Rust\" now");
+
+    let recorded = r#"create my-research "C:\\notes\\a b""#;
+    let req = ResearchRunRequest::from_invocation(recorded).expect("recorded form must parse");
+    assert_eq!(req.topic, r"C:\notes\a b");
+
+    // A backslash before anything but a quote or backslash is itself, so a
+    // Windows path that happens to hold one is not rewritten.
+    let recorded = r#"create my-research "C:\notes\a""#;
+    let req = ResearchRunRequest::from_invocation(recorded).expect("recorded form must parse");
+    assert_eq!(req.topic, r"C:\notes\a");
+}
+
+#[test]
+fn recorded_escapes_apply_to_a_flag_value_too() {
+    let recorded = r#"create my-research topic --brief "--use-local and a \"quote\"""#;
+    let req = ResearchRunRequest::from_invocation(recorded).expect("recorded form must parse");
+    assert_eq!(
+        req.brief.as_deref(),
+        Some("--use-local and a \"quote\""),
+        "the value is the quoted token, not a switch"
+    );
+    assert!(!req.use_local);
+}
+
+#[test]
+fn typed_parse_is_unchanged_by_the_recorded_escaping() {
+    // The typed grammar has no escape, and quoting still groups words only, so
+    // a typed quoted flag is a flag: only a recorded line is read the other way.
+    match ResearchCliCommand::parse(r#"create my-research "--use-local""#) {
+        ResearchCliCommand::Create {
+            name,
+            topic,
+            use_local,
+            ..
+        } => {
+            assert_eq!(name, "my-research");
+            assert!(topic.is_empty(), "a typed quoted flag is still a flag");
+            assert!(use_local, "a typed quoted flag still sets the switch");
+        }
+        other => panic!("expected Create, got {other:?}"),
+    }
+}

@@ -355,14 +355,23 @@ per-project state lives in `.codemason/`. Start with
   or a click outside) dismisses it; the same report is written to the
   transcript. A kept entry is never dropped from that count, so a cleanup never
   reads as complete when the guards refused something - and the **Spec** tab
-  before **Help** carries **Create**
+  carries **Create**
   (a dialog of the `/spec create` options: Name and Requirement, then the
   optional From research and Target folder, whose Create spec button waits for
   a valid spec ID and a filled requirement), **List** (this project's specs in
   the message window, as `/spec list`) and **Implement** (a picker of them with
   status and title that starts the chosen one as `/spec impl <spec-id>` does; a
   spec already implemented or verified is listed but cannot be chosen, because
-  `/spec impl` refuses it). A **Help** tab's **About** opens a
+  `/spec impl` refuses it). The **Research** tab after it, the last one before
+  **Help**, carries **Create** (a dialog of the `/research create` options:
+  Name and Topic, then one Material tab per option group - Run, Sources,
+  Models, Limits, Options - holding a field for every flag the command takes,
+  over the option list itself rather than a copy of it, so a value the command
+  would refuse is marked where it was typed and Start research waits for a
+  valid research name and every field on every tab to be usable; a blank field
+  is the option left out, so the run's configured default applies exactly as
+  it does to a typed command) and **List** (this project's research items in
+  the message window, as `/research list`). A **Help** tab's **About** opens a
   Material dialog with the CodeMason lockup (dark or light to match the theme),
   the version and the repository link; Close, `Esc` or a click outside dismisses
   it, it fits the smallest window, and app shortcuts do not act behind it.

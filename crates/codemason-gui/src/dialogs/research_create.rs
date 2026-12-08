@@ -1,0 +1,359 @@
+//! The Research menu's Create dialog: the options `/research create` takes,
+//! asked for instead of typed.
+//!
+//! The Research tab's **Create** (and the native menu's **Research > Create**)
+//! opens it ([`open`]). [`show`] draws a Material dialog with the two
+//! positionals the command reads first (**Name**, then **Topic**), then one
+//! Material tab per option group ([`GROUPS`]) holding that group's fields, so
+//! the dialog is the command's option list in one place: an option added to
+//! [`CREATE_OPTIONS`] appears here without the dialog being edited.
+//!
+//! Ok (or Enter) closes it and hands the shell the values
+//! ([`ResearchCreate`]), which passes them to
+//! [`App::research_create_from_menu`](codemason_app_core::app::App::research_create_from_menu) -
+//! the same backend `/research create`
+//! reaches, with every option as a value rather than as command text, so a
+//! topic that carries quotes or a leading `--` is exactly the topic it names.
+//! The command's own check decides each value: a number field must hold an
+//! integer of the width its flag's field takes and a choice must name one of
+//! its values, and the dialog marks the field that does not. Ok stays disabled
+//! until the name is a well-formed research name and every field - on every
+//! tab, not only the one showing - is usable.
+//!
+//! A blank field is the option left out, never a default filled in here: the
+//! run's configured value applies exactly as it does when the flag is omitted,
+//! which is what makes the dialog agree with the command line it stands for.
+//!
+//! A repeatable option (`--from-url`, `--from-file`) takes several values in
+//! one field, separated by commas: the dialog shows one field per flag, so a
+//! second URL is written beside the first rather than in a field of its own.
+//!
+//! Cancel, Esc or a click outside closes it and runs nothing. While it is open
+//! the shell sends no keys or menu commands to the App ([`is_open`]), so
+//! typing goes to the fields.
+//!
+//! Whether it is open, what has been typed and which tab is showing are GUI
+//! state (egui memory), not App state: no other frontend draws this dialog.
+//!
+//! Dependencies: `egui`, `codemason-app-core` (the option list and the name
+//! rule), and this crate's Material components and palette.
+
+use codemason_app_core::app::research_menu::{
+    CREATE_OPTIONS, GROUPS, Kind, OptionSpec, ResearchCreate, valid_research_name,
+};
+use egui::Id;
+
+use crate::dialogs::material_modal_response;
+use crate::material::button::{ButtonKind, button};
+use crate::material::checkbox::checkbox_row;
+use crate::material::dialog::dialog_actions;
+use crate::material::segmented::segmented_buttons;
+use crate::material::tabs::primary_tabs;
+use crate::material::text_field::outlined_text_field_with_id;
+use crate::metrics::space;
+use crate::palette::Palette;
+
+/// Title of the dialog, also its accessible name.
+pub const RESEARCH_CREATE_TITLE: &str = "Create research";
+
+/// Label of the name field, also its accessible name.
+pub const NAME_LABEL: &str = "Name";
+
+/// Label of the topic field, also its accessible name.
+pub const TOPIC_LABEL: &str = "Topic";
+
+/// Supporting text under the name field.
+const NAME_HINT: &str = "The run's directory name: 3-64 lowercase letters, digits and -, starting \
+                         with a letter";
+
+/// Supporting text under the topic field.
+const TOPIC_HINT: &str = "What to research; may be left blank for a run seeded from URLs or files";
+
+/// The open-access option's three segments, in the order `Some(true)`,
+/// `Some(false)` and unset are read back.
+const TRI_LABELS: [&str; 3] = ["Default", "On", "Off"];
+
+/// The button that starts the run. It is not just "Create": the ribbon's
+/// Research tab keeps its own Create button behind the dialog, and two buttons
+/// with one accessible name are ambiguous to a screen reader as well as to a
+/// test.
+pub const OK_CREATE: &str = "Start research";
+
+/// The button that closes the dialog without starting anything.
+pub const CANCEL_CREATE: &str = "Cancel";
+
+/// Width of the dialog, in points.
+const WIDTH: f32 = 620.0;
+
+/// The points the dialog needs around the scrolling field area: the headline,
+/// the two positionals, the tab strip, the action row and the surface's own
+/// padding.
+///
+/// The field area takes what is left of the window less this, so the Start and
+/// Cancel buttons stay on screen however many options a group holds - the
+/// run's 39 options would otherwise put them several screens down.
+const CHROME_HEIGHT: f32 = 470.0;
+
+/// Tallest the field area grows, in points, so a tall window does not spread a
+/// group's handful of fields over the whole dialog.
+const FIELDS_MAX_HEIGHT: f32 = 520.0;
+
+/// Shortest the field area shrinks to, in points: past this the whole dialog
+/// scrolls instead, as every other Material dialog does in a small window.
+const FIELDS_MIN_HEIGHT: f32 = 160.0;
+
+/// The egui memory slot of the dialog's values; present while it is open.
+fn state_id() -> Id {
+    Id::unique("codemason_research_create_dialog")
+}
+
+/// The egui memory slot set by [`open`] until [`show`] focuses the name field.
+fn focus_id() -> Id {
+    Id::unique("codemason_research_create_dialog_focus")
+}
+
+/// The egui memory slot of the option group the dialog is showing.
+fn tab_id() -> Id {
+    Id::unique("codemason_research_create_dialog_tab")
+}
+
+/// The editor id of the field that holds `flag`.
+///
+/// The label alone would be enough while one dialog is open, but a field id
+/// derived from the flag cannot collide with another dialog's field that
+/// happens to share a label ("Name", "Template").
+fn field_id(flag: &str) -> Id {
+    Id::unique("codemason_research_create_field").with(flag)
+}
+
+/// Open the Create dialog with every field empty, on the first tab, the name
+/// focused.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+pub fn open(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(state_id(), ResearchCreate::default()));
+    ctx.data_mut(|d| d.insert_temp(tab_id(), 0_usize));
+    ctx.data_mut(|d| d.insert_temp(focus_id(), true));
+}
+
+/// Whether the Create dialog is open.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+#[must_use]
+pub fn is_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<ResearchCreate>(state_id()))
+        .is_some()
+}
+
+/// Whether the dialog may start a run with these values.
+///
+/// The rule `/research create` applies: a well-formed item name, and no option
+/// holding a value the command would refuse.
+///
+/// # Arguments
+///
+/// * `state` - the dialog's values.
+#[must_use]
+fn ready(state: &ResearchCreate) -> bool {
+    valid_research_name(&state.name) && state.problem().is_none()
+}
+
+/// The label the tri-state segments map onto, for `value`.
+///
+/// # Arguments
+///
+/// * `value` - the option's answer, `None` when it is left to the
+///   configuration.
+#[must_use]
+fn tri_index(value: Option<bool>) -> usize {
+    match value {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    }
+}
+
+/// The answer the tri-state segments at `index` name.
+///
+/// # Arguments
+///
+/// * `index` - the selected segment.
+#[must_use]
+fn tri_value(index: usize) -> Option<bool> {
+    match index {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
+/// Draw the dialog while it is open.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `palette` - the colours.
+///
+/// # Returns
+///
+/// The values to start a run with when Ok was chosen with a usable name and no
+/// unusable option this frame (the dialog is then closed), else `None`.
+#[must_use = "the values must be run"]
+pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<ResearchCreate> {
+    let mut state = ctx.data(|d| d.get_temp::<ResearchCreate>(state_id()))?;
+    let mut ok = false;
+    let mut cancel = false;
+    let focused = ctx
+        .data_mut(|d| d.remove_temp::<bool>(focus_id()))
+        .is_some();
+    let mut tab = ctx
+        .data(|d| d.get_temp::<usize>(tab_id()))
+        .unwrap_or(0)
+        .min(GROUPS.len().saturating_sub(1));
+    let modal = material_modal_response(
+        ctx,
+        palette,
+        "codemason_research_create_modal",
+        RESEARCH_CREATE_TITLE,
+        WIDTH,
+        |ui| {
+            // A name that is typed but is not a research name is the error
+            // state, not a hint: `/research create` would refuse it.
+            let bad_name = !state.name.trim().is_empty() && !valid_research_name(&state.name);
+            let name = outlined_text_field_with_id(
+                ui,
+                palette,
+                field_id("name"),
+                NAME_LABEL,
+                &mut state.name,
+                Some(NAME_HINT),
+                bad_name,
+            );
+            if focused {
+                name.request_focus();
+            }
+            let mut submitted = name.lost_focus();
+            ui.add_space(space::LG);
+            let topic = outlined_text_field_with_id(
+                ui,
+                palette,
+                field_id("topic"),
+                TOPIC_LABEL,
+                &mut state.topic,
+                Some(TOPIC_HINT),
+                false,
+            );
+            submitted |= topic.lost_focus();
+            ui.add_space(space::LG);
+            // One tab per option group, and one row per option of the group on
+            // show, drawn from the option list itself so a new flag needs no
+            // change here.
+            primary_tabs(ui, palette, GROUPS, &mut tab);
+            ui.add_space(space::LG);
+            let group = GROUPS.get(tab).copied().unwrap_or(GROUPS[0]);
+            let fields_height = (ctx.content_rect().height() - CHROME_HEIGHT)
+                .clamp(FIELDS_MIN_HEIGHT, FIELDS_MAX_HEIGHT);
+            egui::ScrollArea::vertical()
+                .id_salt("codemason_research_create_fields")
+                .max_height(fields_height)
+                .show(ui, |ui| {
+                    for spec in CREATE_OPTIONS.iter().filter(|spec| spec.group == group) {
+                        submitted |= draw_option(ui, palette, &mut state, spec);
+                        ui.add_space(space::LG);
+                    }
+                });
+            // Enter in any field submits, as the module docs say. Each text
+            // field is a single-line editor, so Enter ends its edit instead of
+            // inserting a newline; without this it would only drop the focus and
+            // create nothing. `spec_create::show` reads its fields the same way.
+            let entered = submitted && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            // The check covers every tab, not only the group on show: an
+            // unusable value stays unusable where it was typed.
+            let ok_ready = ready(&state);
+            if let Some(problem) = state.problem() {
+                crate::dialogs::material_hint(ui, palette, &problem);
+                ui.add_space(space::SM);
+            }
+            dialog_actions(ui, |ui| {
+                let start = ui
+                    .add_enabled_ui(ok_ready, |ui| {
+                        button(ui, palette, ButtonKind::Filled, None, OK_CREATE)
+                    })
+                    .inner;
+                ok = (start.clicked() || entered) && ok_ready;
+                cancel = button(ui, palette, ButtonKind::Text, None, CANCEL_CREATE).clicked();
+            });
+        },
+    );
+    // Esc or a click outside cancels too.
+    if ok || cancel || modal.should_close() {
+        ctx.data_mut(|d| {
+            d.remove::<ResearchCreate>(state_id());
+            d.remove::<usize>(tab_id());
+        });
+        return if ok { Some(state) } else { None };
+    }
+    ctx.data_mut(|d| {
+        d.insert_temp(state_id(), state);
+        d.insert_temp(tab_id(), tab);
+    });
+    None
+}
+
+/// Draw one option's row.
+///
+/// # Arguments
+///
+/// * `ui` - the dialog's ui.
+/// * `palette` - the colours.
+/// * `state` - the values being edited.
+/// * `spec` - the option to draw.
+///
+/// # Returns
+///
+/// Whether the row's editor ended its edit this frame, which is how a dialog
+/// reads Enter in any of its text fields.
+fn draw_option(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    state: &mut ResearchCreate,
+    spec: &'static OptionSpec,
+) -> bool {
+    match spec.kind {
+        Kind::Switch => {
+            let mut on = state.is_on(spec.flag);
+            if checkbox_row(ui, palette, on, spec.label, spec.hint).clicked() {
+                on = !on;
+                state.set_on(spec.flag, on);
+            }
+            false
+        }
+        Kind::TriSwitch { .. } => {
+            crate::dialogs::material_hint(ui, palette, spec.label);
+            let mut index = tri_index(state.tri(spec.flag));
+            if segmented_buttons(ui, palette, &TRI_LABELS, &mut index).changed() {
+                state.set_tri(spec.flag, tri_value(index));
+            }
+            crate::dialogs::material_hint(ui, palette, spec.hint);
+            false
+        }
+        Kind::Text | Kind::Lines | Kind::Integer(_) | Kind::Choice(_) | Kind::Age => {
+            let error = spec.error(state.text(spec.flag)).is_some();
+            let text = state.text_mut(spec.flag);
+            let field = outlined_text_field_with_id(
+                ui,
+                palette,
+                field_id(spec.flag),
+                spec.label,
+                text,
+                Some(spec.hint),
+                error,
+            );
+            field.lost_focus()
+        }
+    }
+}

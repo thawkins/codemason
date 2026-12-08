@@ -23,6 +23,11 @@
 //!   message window, and **Spec > Implement** opens the Implement picker
 //!   ([`crate::dialogs::spec_implement`]); the Spec menu sits before Help on
 //!   every platform, and the window's ribbon carries the same three entries.
+//! - **Research > Create** opens the research Create dialog
+//!   ([`crate::dialogs::research_create`]) and **Research > List** lists the
+//!   research items in the message window. The Research menu sits after Spec
+//!   and before Help, and the ribbon's Research tab carries the same two
+//!   entries.
 //!
 //! Dependencies: `craft-menu` (model, Mac layout, driver; muda backend on
 //! macOS), `craft-keymap` (the shortcuts) and `codemason-app-core`.
@@ -52,6 +57,15 @@ pub const SPEC_LIST_COMMAND: &str = "spec.list";
 /// The command of the Spec menu's Implement item.
 pub const SPEC_IMPLEMENT_COMMAND: &str = "spec.implement";
 
+/// The Research menu's title, and the prefix of its items' commands.
+pub const RESEARCH_MENU: &str = "Research";
+
+/// The command of the Research menu's Create item.
+pub const RESEARCH_CREATE_COMMAND: &str = "research.create";
+
+/// The command of the Research menu's List item.
+pub const RESEARCH_LIST_COMMAND: &str = "research.list";
+
 /// What a menu command runs in the App.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
@@ -75,6 +89,12 @@ pub enum MenuAction {
     /// Open the Spec menu's Implement picker
     /// ([`crate::dialogs::spec_implement`]).
     SpecImplement,
+    /// Open the Research menu's Create dialog
+    /// ([`crate::dialogs::research_create`]).
+    ResearchCreate,
+    /// List the research items in the message window, as `/research list`
+    /// does.
+    ResearchList,
 }
 
 /// The app's menus, before the platform layout: the app menu, holding About.
@@ -102,6 +122,7 @@ pub fn menu_bar(keymap: &Keymap) -> MenuBar {
             )
             .role(MenuRole::App),
             spec_menu(),
+            research_menu(),
         ],
         documents: Vec::new(),
     };
@@ -130,6 +151,30 @@ pub fn spec_menu() -> Menu {
                 CommandRef::new(SPEC_IMPLEMENT_COMMAND),
                 "Implement",
             )),
+        ],
+    )
+}
+
+/// The Research menu: Create and List.
+///
+/// It sits after Spec and before Help wherever it is laid out, and is carried
+/// here so the macOS menu bar and the window's ribbon ([`crate::ribbon`]) offer
+/// the same two entries; a click reports one of [`RESEARCH_CREATE_COMMAND`] or
+/// [`RESEARCH_LIST_COMMAND`].
+///
+/// # Returns
+///
+/// The menu, with no role so the platform layout leaves it where it is.
+#[must_use]
+pub fn research_menu() -> Menu {
+    Menu::new(
+        RESEARCH_MENU,
+        vec![
+            Node::Item(Item::new(
+                CommandRef::new(RESEARCH_CREATE_COMMAND),
+                "Create",
+            )),
+            Node::Item(Item::new(CommandRef::new(RESEARCH_LIST_COMMAND), "List")),
         ],
     )
 }
@@ -172,6 +217,12 @@ pub fn menu_action(command: &CommandRef) -> Option<MenuAction> {
     }
     if *command == CommandRef::new(SPEC_IMPLEMENT_COMMAND) {
         return Some(MenuAction::SpecImplement);
+    }
+    if *command == CommandRef::new(RESEARCH_CREATE_COMMAND) {
+        return Some(MenuAction::ResearchCreate);
+    }
+    if *command == CommandRef::new(RESEARCH_LIST_COMMAND) {
+        return Some(MenuAction::ResearchList);
     }
     command_key_input(command).map(MenuAction::Key)
 }

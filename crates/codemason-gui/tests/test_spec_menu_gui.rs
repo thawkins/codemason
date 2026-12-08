@@ -149,10 +149,13 @@ fn test_spec_tab_sits_before_help_with_create_list_and_implement() {
     let labels: Vec<&str> = TABS.iter().map(|t| t.label).collect();
     let spec = labels.iter().position(|l| *l == "Spec").expect("Spec tab");
     let help = labels.iter().position(|l| *l == "Help").expect("Help tab");
+    // Spec is the last of the work tabs before Help, with the Research tab
+    // between them (`test_research_menu_gui` pins that pair).
+    assert!(spec < help, "Spec sits before Help: {labels:?}");
     assert_eq!(
-        spec + 1,
+        spec + 2,
         help,
-        "Spec sits immediately before Help: {labels:?}"
+        "Spec sits two tabs before Help, with Research between them: {labels:?}"
     );
     assert_eq!(spec_tab_labels(), ["Create", "List", "Implement"]);
 }
