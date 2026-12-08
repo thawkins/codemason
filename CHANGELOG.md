@@ -92,6 +92,25 @@
   open the shell routes no keys to the App and gates the native menu as modal, so
   a shortcut cannot act on the session behind it.
 
+### Changed
+
+- Changed: the Research and Spec **Create** dialogs no longer take typed text for
+  anything that is a fixed list. A `/research create` enumerated option
+  (`--depth`, `--tier`, `--mode`, `--format`) is now a Material dropdown
+  (`codemason_gui::material::dropdown`, the exposed dropdown menu: the outlined
+  field's box holding the selected entry, a trailing chevron, and a Material menu
+  of the rest) over the flag's own values, so the dialog can no longer hold a
+  value the command would refuse; its first entry is the option left out, named
+  with the value it then resolves to (`Default (standard)`), so the run's
+  configured default still applies until another entry is picked - and a forced
+  `--format report` cannot defeat `--mode competitive`'s comparison-table
+  implication. The Spec dialog's optional **From research** and **Target folder**
+  are dropdowns too, over the project's research items
+  (`spec_menu::research_index`, read once when the dialog opens) and the projects
+  the window knows, each with the entry that leaves the option out (`None`,
+  `This project`) preselected, so a linked artifact or a target folder can only
+  be one the window can actually see.
+
 ## [1.0.189] - 2026-12-07
 
 The ribbon's **Agent > Run** group carries both ends of a pull request: **Wrap

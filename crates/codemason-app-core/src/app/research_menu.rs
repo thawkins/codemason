@@ -118,6 +118,22 @@ impl Choice {
         }
     }
 
+    /// The value the run uses when this option is left out.
+    ///
+    /// It is the fallback `run_request` applies to an absent flag (`depth`
+    /// standard, `tier` full, `mode` tiered, `format` report), so a dialog can
+    /// name the value an unset option resolves to instead of leaving the
+    /// reader to guess.
+    #[must_use]
+    pub const fn default_value(self) -> &'static str {
+        match self {
+            Self::Depth => "standard",
+            Self::Tier => "full",
+            Self::Mode => "tiered",
+            Self::Format => "report",
+        }
+    }
+
     /// Whether `raw` names one of this choice's values.
     ///
     /// The command's own parsers decide, so every alias a typed `/research

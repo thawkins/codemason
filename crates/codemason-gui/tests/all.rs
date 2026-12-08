@@ -162,6 +162,8 @@ mod test_material_dialog;
 mod test_material_dialogs;
 #[path = "test_material_drawer_count.rs"]
 mod test_material_drawer_count;
+#[path = "test_material_dropdown.rs"]
+mod test_material_dropdown;
 #[path = "test_material_feedback.rs"]
 mod test_material_feedback;
 #[path = "test_material_icon_button.rs"]

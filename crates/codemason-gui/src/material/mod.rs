@@ -15,6 +15,8 @@
 //! - [`menu`]: the menu surface and its items;
 //! - [`card`]: elevated, filled and outlined cards;
 //! - [`text_field`]: the outlined text field;
+//! - [`dropdown`]: the exposed dropdown menu, an outlined field that offers a
+//!   fixed list of entries;
 //! - [`dialog`]: the basic dialog surface, headline, body and actions;
 //! - [`sheet`]: the navigation drawer, its items, and side sheets;
 //! - [`chip`]: assist and filter chips;
@@ -36,6 +38,7 @@ pub mod card;
 pub mod checkbox;
 pub mod chip;
 pub mod dialog;
+pub mod dropdown;
 pub mod feedback;
 pub mod icon_button;
 pub mod list;

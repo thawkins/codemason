@@ -470,7 +470,7 @@ impl Shell {
                 Some(MenuAction::CodeIndex) => dialogs::code_index::open(ctx),
                 Some(MenuAction::Swarm) => dialogs::swarm::open(ctx),
                 Some(MenuAction::Cleanup) => dialogs::cleanup::open(ctx, &self.app),
-                Some(MenuAction::SpecCreate) => dialogs::spec_create::open(ctx),
+                Some(MenuAction::SpecCreate) => dialogs::spec_create::open(ctx, &self.app),
                 Some(MenuAction::SpecList) => {
                     sources.runtime.block_on(self.app.spec_list_from_menu());
                 }
@@ -843,7 +843,7 @@ impl Shell {
             MenuAction::CodeIndex => dialogs::code_index::open(ctx),
             MenuAction::Swarm => dialogs::swarm::open(ctx),
             MenuAction::Cleanup => dialogs::cleanup::open(ctx, &self.app),
-            MenuAction::SpecCreate => dialogs::spec_create::open(ctx),
+            MenuAction::SpecCreate => dialogs::spec_create::open(ctx, &self.app),
             MenuAction::SpecImplement => {
                 let specs_root = self.app.cwd_path.join("specs");
                 dialogs::spec_implement::open(ctx, &specs_root);

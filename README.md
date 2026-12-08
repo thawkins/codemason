@@ -357,8 +357,11 @@ per-project state lives in `.codemason/`. Start with
   reads as complete when the guards refused something - and the **Spec** tab
   carries **Create**
   (a dialog of the `/spec create` options: Name and Requirement, then the
-  optional From research and Target folder, whose Create spec button waits for
-  a valid spec ID and a filled requirement), **List** (this project's specs in
+  optional From research and Target folder as dropdowns over what the window
+  can see - this project's research items, and the projects it knows, each
+  offering the entry that leaves the option out (`None`, `This project`)
+  preselected - whose Create spec button waits for a valid spec ID and a
+  filled requirement), **List** (this project's specs in
   the message window, as `/spec list`) and **Implement** (a picker of them with
   status and title that starts the chosen one as `/spec impl <spec-id>` does; a
   spec already implemented or verified is listed but cannot be chosen, because
@@ -368,7 +371,11 @@ per-project state lives in `.codemason/`. Start with
   Models, Limits, Options - holding a field for every flag the command takes,
   over the option list itself rather than a copy of it, so a value the command
   would refuse is marked where it was typed and Start research waits for a
-  valid research name and every field on every tab to be usable; a blank field
+  valid research name and every field on every tab to be usable; an enumerated
+  option - depth, tier, mode, format - is a Material dropdown over the flag's
+  own values, whose first entry leaves it out and names the value it then
+  resolves to (`Default (standard)`), so nothing can be typed that the command
+  would refuse; a blank field
   is the option left out, so the run's configured default applies exactly as
   it does to a typed command) and **List** (this project's research items in
   the message window, as `/research list`). A **Help** tab's **About** opens a

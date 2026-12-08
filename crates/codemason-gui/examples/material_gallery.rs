@@ -13,6 +13,7 @@ use codemason_gui::material::button::{ButtonKind, button};
 use codemason_gui::material::card::{CardKind, card_frame};
 use codemason_gui::material::chip::{ChipKind, chip};
 use codemason_gui::material::dialog::{dialog_actions, dialog_body, dialog_frame, dialog_headline};
+use codemason_gui::material::dropdown::dropdown;
 use codemason_gui::material::feedback::{linear_progress, plain_tooltip, slider, snackbar};
 use codemason_gui::material::icon_button::{IconButtonKind, icon_button};
 use codemason_gui::material::menu::{menu_frame, menu_item};
@@ -33,6 +34,7 @@ struct Gallery {
     zoom: f32,
     name: String,
     empty: String,
+    depth: usize,
 }
 
 impl eframe::App for Gallery {
@@ -157,6 +159,16 @@ impl eframe::App for Gallery {
                     ui.add_space(12.0);
                     outlined_text_field(ui, &palette, "Model", &mut self.empty, None, false);
                     ui.add_space(12.0);
+                    dropdown(
+                        ui,
+                        &palette,
+                        "Depth",
+                        &["Default (standard)", "shallow", "standard", "deep"],
+                        &mut self.depth,
+                        Some("One of a fixed list, never typed"),
+                        false,
+                    );
+                    ui.add_space(12.0);
                     slider(ui, &palette, &mut self.zoom, 50.0..=200.0, "Zoom");
                     linear_progress(ui, &palette, Some(0.6));
                     ui.add_space(16.0);
@@ -221,6 +233,7 @@ fn main() -> eframe::Result {
                 zoom: 100.0,
                 name: "Release prep".to_string(),
                 empty: String::new(),
+                depth: 0,
             }))
         }),
     )

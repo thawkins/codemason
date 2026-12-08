@@ -172,13 +172,17 @@ fn test_template_dialog_counts_as_an_overlay() {
     for open in [
         codemason_gui::dialogs::about::open,
         codemason_gui::dialogs::swarm::open,
-        codemason_gui::dialogs::spec_create::open,
         codemason_gui::dialogs::diff_view::open,
     ] {
         let ctx = egui::Context::default();
         open(&ctx);
         assert!(codemason_gui::dialogs::overlay_open(&ctx));
     }
+    // The Create dialogs read what they offer from the app, so they open from
+    // one; each is still an overlay the key router and the menu gate see.
+    let ctx = egui::Context::default();
+    codemason_gui::dialogs::spec_create::open(&ctx, harness.state().app());
+    assert!(codemason_gui::dialogs::overlay_open(&ctx));
 }
 
 #[test]

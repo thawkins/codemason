@@ -14,7 +14,7 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use codemason_app_core::app::research_menu::{CREATE_OPTIONS, GROUPS};
+use codemason_app_core::app::research_menu::{CREATE_OPTIONS, GROUPS, Kind};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::research_create::{
     CANCEL_CREATE, NAME_LABEL, OK_CREATE, RESEARCH_CREATE_TITLE, TOPIC_LABEL,
@@ -25,6 +25,7 @@ use codemason_gui::platform::menu::MenuAction;
 use codemason_gui::ribbon::{RibbonAction, TABS};
 use codemason_types::event::Event;
 use craft_keymap::Platform;
+use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -261,6 +262,58 @@ fn test_research_create_offers_every_create_option_on_its_group_tab() {
 }
 
 #[test]
+fn test_research_create_offers_every_choice_as_a_dropdown_on_its_default() {
+    let scratch = Scratch::new("create-choices");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_entry(&mut harness, "Create");
+    // Every enumerated option is a dropdown over the option's own values, so a
+    // value the command would refuse cannot be entered at all, and its
+    // preselected entry names the value the option resolves to when it is left
+    // out. The loop covers the option list, so a choice added there without a
+    // dialog change is caught here.
+    let mut checked = 0;
+    for group in GROUPS {
+        open_tab(&mut harness, group);
+        for spec in CREATE_OPTIONS.iter().filter(|spec| spec.group == *group) {
+            let Kind::Choice(choice) = spec.kind else {
+                continue;
+            };
+            let field = harness.get_by_role_and_label(Role::ComboBox, spec.label);
+            let default = format!("Default ({})", choice.default_value());
+            assert_eq!(
+                field.value().as_deref(),
+                Some(default.as_str()),
+                "{} ({}) does not start on its default",
+                spec.label,
+                spec.flag
+            );
+            // The entries are the option's documented values, and choosing one
+            // is what fills the option in.
+            field.click();
+            harness.run();
+            for value in choice.values() {
+                harness.get_by_role_and_label(Role::MenuItem, value);
+            }
+            harness
+                .get_by_role_and_label(Role::MenuItem, choice.default_value())
+                .click();
+            harness.run();
+            assert_eq!(
+                harness
+                    .get_by_role_and_label(Role::ComboBox, spec.label)
+                    .value()
+                    .as_deref(),
+                Some(choice.default_value()),
+                "{} shows the entry chosen",
+                spec.label
+            );
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 4, "every enumerated option was checked");
+}
+
+#[test]
 fn test_research_create_ok_stays_disabled_until_the_name_is_a_research_name() {
     let scratch = Scratch::new("create-ready");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
@@ -332,9 +385,16 @@ fn test_research_create_starts_the_run_with_the_typed_values() {
         .get_by_label(TOPIC_LABEL)
         .type_text("Rust async patterns --not-a-flag");
     harness.run();
-    harness.get_by_label("Depth").click();
+    // A choice is chosen from its dropdown, never typed: the entry that leaves
+    // the option out is preselected and names the value the run then uses, so
+    // the run's own default applies until another entry is picked.
+    let depth = harness.get_by_role_and_label(Role::ComboBox, "Depth");
+    assert_eq!(depth.value().as_deref(), Some("Default (standard)"));
+    depth.click();
     harness.run();
-    harness.get_by_label("Depth").type_text("deep");
+    harness
+        .get_by_role_and_label(Role::MenuItem, "deep")
+        .click();
     harness.run();
     harness.get_by_label(OK_CREATE).click();
     harness.run();

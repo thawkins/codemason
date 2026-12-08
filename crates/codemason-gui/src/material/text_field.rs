@@ -42,10 +42,10 @@ pub const DENSE_HEIGHT: f32 = 20.0;
 const DENSE_PADDING: f32 = 8.0;
 
 /// Horizontal padding inside the field, in points.
-const PADDING: f32 = 16.0;
+pub(crate) const PADDING: f32 = 16.0;
 
 /// Size of the input text and of the resting label, in points.
-const INPUT_SIZE: f32 = 16.0;
+pub(crate) const INPUT_SIZE: f32 = 16.0;
 
 /// Size of the floating label and of the supporting text, in points.
 const SMALL_SIZE: f32 = 12.0;
@@ -1037,18 +1037,27 @@ fn input_rect(rect: Rect) -> Rect {
     )
 }
 
+/// Where a field's value sits inside its `rect`: the box a dropdown draws its
+/// selected entry in.
+pub(crate) fn text_area(rect: Rect) -> Rect {
+    input_rect(rect)
+}
+
 /// The state a field is drawn in.
-struct Look<'a> {
-    label: &'a str,
-    empty: bool,
-    focused: bool,
-    error: bool,
-    supporting: Option<&'a str>,
+///
+/// Shared with the dropdown (`material::dropdown`), which draws its own value
+/// inside the same box and needs the same border, label and supporting text.
+pub(crate) struct Look<'a> {
+    pub(crate) label: &'a str,
+    pub(crate) empty: bool,
+    pub(crate) focused: bool,
+    pub(crate) error: bool,
+    pub(crate) supporting: Option<&'a str>,
 }
 
 /// Paint a field's border (into `border_slot`), its label (resting or
 /// floating) and its supporting text.
-fn decorate(
+pub(crate) fn decorate(
     ui: &mut egui::Ui,
     palette: &Palette,
     rect: Rect,

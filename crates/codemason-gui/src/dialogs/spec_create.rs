@@ -8,6 +8,13 @@
 //! with the supporting text the usage block gives it, so the dialog is the
 //! command's option list in one place.
 //!
+//! The two optional ones are dropdowns over what the window can see rather than
+//! fields that take typed text: **From research** offers the project's research
+//! items ([`research_index`]) and **Target folder** offers the projects the
+//! window knows, each with the entry that leaves the option out (`None`,
+//! `This project`) preselected. The lists are read once when the dialog opens,
+//! so it never changes under the reader.
+//!
 //! Ok (or Enter) closes it and hands the shell the values ([`SpecCreate`]),
 //! which passes them to
 //! [`codemason_app_core::app::App::spec_create_from_menu`] - the same backend
@@ -24,15 +31,17 @@
 //! Whether it is open and what has been typed are GUI state (egui memory),
 //! not App state: no other frontend draws this dialog.
 //!
-//! Dependencies: `egui`, `codemason-app-core` (the spec-ID rule), and this
-//! crate's Material components and palette.
+//! Dependencies: `egui`, `codemason-app-core` (the spec-ID rule and the two
+//! index reads), and this crate's Material components and palette.
 
-use codemason_app_core::app::spec_menu::valid_spec_id;
+use codemason_app_core::app::App;
+use codemason_app_core::app::spec_menu::{research_index, valid_spec_id};
 use egui::Id;
 
 use crate::dialogs::material_modal_response;
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::dialog_actions;
+use crate::material::dropdown::dropdown;
 use crate::material::text_field::{outlined_text_field, outlined_text_field_with_id};
 use crate::metrics::space;
 use crate::palette::Palette;
@@ -46,11 +55,18 @@ pub const NAME_LABEL: &str = "Name";
 /// Label of the requirement field, also its accessible name.
 pub const REQUIREMENT_LABEL: &str = "Requirement";
 
-/// Label of the research-link field, also its accessible name.
+/// Label of the research-link dropdown, also its accessible name.
 pub const FROM_RESEARCH_LABEL: &str = "From research";
 
-/// Label of the target-folder field, also its accessible name.
+/// Label of the target-folder dropdown, also its accessible name.
 pub const FOLDER_LABEL: &str = "Target folder";
+
+/// The entry that leaves the `--from-research` link out, preselected.
+pub const NO_RESEARCH: &str = "None";
+
+/// The entry that leaves the `--folder` target out, preselected: the spec
+/// lands in the project being worked in, exactly as when the flag is omitted.
+pub const THIS_PROJECT: &str = "This project";
 
 /// Supporting text under the name field.
 const NAME_HINT: &str = "The spec's directory name: letters, digits, - and _";
@@ -58,10 +74,10 @@ const NAME_HINT: &str = "The spec's directory name: letters, digits, - and _";
 /// Supporting text under the requirement field.
 const REQUIREMENT_HINT: &str = "What the feature shall do, in plain words";
 
-/// Supporting text under the research field.
+/// Supporting text under the research dropdown.
 const FROM_RESEARCH_HINT: &str = "Optional: a research artifact to link the spec to";
 
-/// Supporting text under the folder field.
+/// Supporting text under the folder dropdown.
 const FOLDER_HINT: &str = "Optional: the project whose specs/ root receives the spec";
 
 /// The button that starts the generation. It is not just "Create": the
@@ -90,17 +106,45 @@ pub struct SpecCreate {
 }
 
 /// What the dialog holds while it is open: the four fields, in the order
-/// `/spec create` documents them.
+/// `/spec create` documents them, and the entries the two dropdowns offer.
 #[derive(Debug, Clone, Default)]
 struct State {
     /// The spec identifier.
     name: String,
     /// The feature description.
     requirement: String,
-    /// The optional research artifact.
+    /// The research artifact linked to the spec, `""` for none.
     from_research: String,
-    /// The optional target folder.
+    /// The target folder's root, `""` for the project being worked in.
     folder: String,
+    /// The entries **From research** offers, [`NO_RESEARCH`] first.
+    research: Vec<Entry>,
+    /// The entries **Target folder** offers, [`THIS_PROJECT`] first.
+    folders: Vec<Entry>,
+}
+
+/// One entry of a dropdown: what it reads as, and the value it stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    /// The text the dropdown shows for it.
+    label: String,
+    /// The value handed over when it is chosen; `""` leaves the option out.
+    value: String,
+}
+
+impl Entry {
+    /// An entry reading as `label` and standing for `value`.
+    ///
+    /// # Arguments
+    ///
+    /// * `label` - the text the dropdown shows.
+    /// * `value` - the value chosen with it.
+    fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            value: value.into(),
+        }
+    }
 }
 
 /// A blank option field is no value; a filled one is its trimmed text.
@@ -119,6 +163,41 @@ fn optional(text: &str) -> Option<String> {
 }
 
 impl State {
+    /// The state a freshly opened dialog starts in: every field empty and both
+    /// dropdowns built from what the window can see.
+    ///
+    /// # Arguments
+    ///
+    /// * `app` - the window's app, for the project's `research/` directory and
+    ///   the projects the window knows.
+    ///
+    /// # Returns
+    ///
+    /// The state, with **From research** offering the project's research items
+    /// and **Target folder** the projects, each after the entry that leaves the
+    /// option out.
+    fn opened(app: &App) -> Self {
+        let mut research = vec![Entry::new(NO_RESEARCH, "")];
+        research.extend(
+            research_index(&app.cwd_path.join("research"))
+                .into_iter()
+                .map(|name| Entry::new(name.clone(), name)),
+        );
+        let mut folders = vec![Entry::new(THIS_PROJECT, "")];
+        folders.extend(
+            app.storage
+                .list_projects()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|project| Entry::new(project.name, project.worktree)),
+        );
+        Self {
+            research,
+            folders,
+            ..Self::default()
+        }
+    }
+
     /// The values to hand over, or `None` while the dialog is not ready.
     ///
     /// # Returns
@@ -152,11 +231,15 @@ fn focus_id() -> Id {
 
 /// Open the Create dialog with every field empty, the name focused.
 ///
+/// The two dropdowns' entries are read here, once, so the lists do not change
+/// under the reader while the dialog is open.
+///
 /// # Arguments
 ///
 /// * `ctx` - the window's context.
-pub fn open(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(state_id(), State::default()));
+/// * `app` - the window's app, which the entries are read from.
+pub fn open(ctx: &egui::Context, app: &App) {
+    ctx.data_mut(|d| d.insert_temp(state_id(), State::opened(app)));
     ctx.data_mut(|d| d.insert_temp(focus_id(), true));
 }
 
@@ -224,24 +307,25 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecCreate> {
                 false,
             );
             ui.add_space(space::LG);
-            let research = outlined_text_field_with_id(
+            // The two optional options are choices out of what the window can
+            // see, so they are dropdowns: a typed research name or folder path
+            // is one the command would take but nothing checked.
+            draw_choice(
                 ui,
                 palette,
-                Id::unique("codemason_spec_create_research"),
                 FROM_RESEARCH_LABEL,
+                &state.research,
                 &mut state.from_research,
-                Some(FROM_RESEARCH_HINT),
-                false,
+                FROM_RESEARCH_HINT,
             );
             ui.add_space(space::LG);
-            let folder = outlined_text_field_with_id(
+            draw_choice(
                 ui,
                 palette,
-                Id::unique("codemason_spec_create_folder"),
                 FOLDER_LABEL,
+                &state.folders,
                 &mut state.folder,
-                Some(FOLDER_HINT),
-                false,
+                FOLDER_HINT,
             );
             ui.add_space(space::LG);
             let ready = state.pick().is_some();
@@ -249,9 +333,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecCreate> {
             // single-line editor, so Enter ends its edit instead of inserting a
             // newline; without this it would only drop the focus and create
             // nothing. `swarm::show` reads its one field the same way.
-            let entered = [&name, &requirement, &research, &folder]
-                .iter()
-                .any(|field| field.lost_focus())
+            let entered = [&name, &requirement].iter().any(|field| field.lost_focus())
                 && ui.input(|i| i.key_pressed(egui::Key::Enter));
             dialog_actions(ui, |ui| {
                 let create = ui
@@ -271,4 +353,46 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecCreate> {
     }
     ctx.data_mut(|d| d.insert_temp(state_id(), state));
     None
+}
+
+/// Draw one dropdown over `entries`, keeping `value` the value of the entry it
+/// shows selected.
+///
+/// # Arguments
+///
+/// * `ui` - the dialog's ui.
+/// * `palette` - the colours.
+/// * `label` - the dropdown's label, also its accessible name.
+/// * `entries` - the entries to offer, the one standing for `""` first.
+/// * `value` - the chosen value; set when another entry is chosen.
+/// * `hint` - the supporting text under the dropdown.
+fn draw_choice(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    entries: &[Entry],
+    value: &mut String,
+    hint: &str,
+) {
+    let labels: Vec<&str> = entries.iter().map(|entry| entry.label.as_str()).collect();
+    let mut selected = entries
+        .iter()
+        .position(|entry| entry.value == *value)
+        .unwrap_or(0);
+    if dropdown(
+        ui,
+        palette,
+        label,
+        &labels,
+        &mut selected,
+        Some(hint),
+        false,
+    )
+    .changed()
+    {
+        *value = entries
+            .get(selected)
+            .map(|entry| entry.value.clone())
+            .unwrap_or_default();
+    }
 }

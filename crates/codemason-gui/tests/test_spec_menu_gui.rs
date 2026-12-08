@@ -2,8 +2,9 @@
 //! entries (Create, List, Implement), and the two dialogs they open.
 //!
 //! Create's dialog is the `/spec create` option list (Name, Requirement, then
-//! the optional From research and Target folder), and its Ok hands the values
-//! to `App::spec_create_from_menu`. Implement's picker lists the specs under
+//! the optional From research and Target folder, both dropdowns over what the
+//! window can see), and its Ok hands the values to
+//! `App::spec_create_from_menu`. Implement's picker lists the specs under
 //! the focused session's `specs/` root and hands the chosen ID to
 //! `App::spec_impl_from_menu`. List reports the specs in the message window.
 //!
@@ -17,8 +18,8 @@ mod support;
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::spec_create::{
-    CANCEL_CREATE, FOLDER_LABEL, FROM_RESEARCH_LABEL, NAME_LABEL, OK_CREATE, REQUIREMENT_LABEL,
-    SPEC_CREATE_TITLE, is_open as create_open,
+    CANCEL_CREATE, FOLDER_LABEL, FROM_RESEARCH_LABEL, NAME_LABEL, NO_RESEARCH, OK_CREATE,
+    REQUIREMENT_LABEL, SPEC_CREATE_TITLE, THIS_PROJECT, is_open as create_open,
 };
 use codemason_gui::dialogs::spec_implement::{
     CANCEL_IMPLEMENT, OK_IMPLEMENT, SPEC_IMPLEMENT_TITLE, is_open as implement_open,
@@ -27,6 +28,7 @@ use codemason_gui::keys::default_keymap;
 use codemason_gui::platform::menu::MenuAction;
 use codemason_gui::ribbon::{RibbonAction, TABS};
 use craft_keymap::Platform;
+use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -86,6 +88,23 @@ impl Scratch {
              | T-001 | Add the thing | FR-001 | S | Critical | pending | - |\n",
         )
         .expect("PLAN.md");
+        self
+    }
+
+    /// Write `research/<name>/RESEARCH-<stamp>.md`, so the Create dialog's
+    /// **From research** dropdown offers it.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the research item name (its directory name).
+    fn research(&self, name: &str) -> &Self {
+        let dir = self.dir.dir().join("research").join(name);
+        std::fs::create_dir_all(&dir).expect("research item dir");
+        std::fs::write(
+            dir.join("RESEARCH-2025-02-14.md"),
+            format!("---\nname: {name}\ntitle: {name}\n---\n\n# {name}\n"),
+        )
+        .expect("RESEARCH-2025-02-14.md");
         self
     }
 }
@@ -242,8 +261,110 @@ fn test_spec_create_ok_stays_disabled_until_the_requirement_is_filled() {
 }
 
 #[test]
+fn test_spec_create_offers_the_optional_options_as_dropdowns_on_nothing() {
+    let scratch = Scratch::new("create-dropdowns");
+    scratch.research("realtime-collab");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_entry(&mut harness, "Create");
+    // Both optional options are choices out of what the window can see, so
+    // they are dropdowns rather than fields that take typed text, and each
+    // starts on the entry that leaves the option out.
+    let research = harness.get_by_role_and_label(Role::ComboBox, FROM_RESEARCH_LABEL);
+    assert_eq!(research.value().as_deref(), Some(NO_RESEARCH));
+    let folder = harness.get_by_role_and_label(Role::ComboBox, FOLDER_LABEL);
+    assert_eq!(folder.value().as_deref(), Some(THIS_PROJECT));
+    // The project's research item is offered, not typed in.
+    research.click();
+    harness.run();
+    harness.get_by_role_and_label(Role::MenuItem, "realtime-collab");
+}
+
+#[test]
+fn test_spec_create_links_the_research_item_chosen_from_its_dropdown() {
+    let scratch = Scratch::new("create-research-dropdown");
+    scratch.research("realtime-collab");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_entry(&mut harness, "Create");
+    harness.get_by_label(NAME_LABEL).type_text("websocket");
+    harness.run();
+    harness.get_by_label(REQUIREMENT_LABEL).click();
+    harness.run();
+    harness
+        .get_by_label(REQUIREMENT_LABEL)
+        .type_text("real-time collaboration");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::ComboBox, FROM_RESEARCH_LABEL)
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::MenuItem, "realtime-collab")
+        .click();
+    harness.run();
+    harness.get_by_label(OK_CREATE).click();
+    harness.run();
+    assert!(!create_open(&harness.ctx));
+    // The chosen item reached the backend: the spec is generated with the
+    // link the dropdown offered.
+    let text = transcript_text(harness.state().app());
+    assert!(text.contains("realtime-collab"), "{text}");
+}
+
+#[test]
+fn test_spec_create_targets_the_project_chosen_from_its_dropdown() {
+    let scratch = Scratch::new("create-folder-dropdown");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    // A second project the window knows about, which the dropdown offers by
+    // name and hands over as its root.
+    let other = scratch.dir.dir().join("other-project");
+    std::fs::create_dir_all(&other).expect("other project directory");
+    let project = harness
+        .state()
+        .app()
+        .storage
+        .ensure_project(&other.to_string_lossy())
+        .expect("the second project");
+    open_entry(&mut harness, "Create");
+    harness.get_by_label(NAME_LABEL).type_text("websocket");
+    harness.run();
+    harness.get_by_label(REQUIREMENT_LABEL).click();
+    harness.run();
+    harness
+        .get_by_label(REQUIREMENT_LABEL)
+        .type_text("real-time collaboration");
+    harness.run();
+    // The entries read as project names, so the reader picks a project, not a
+    // path; the value handed over is that project's root.
+    harness
+        .get_by_role_and_label(Role::ComboBox, FOLDER_LABEL)
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::MenuItem, &project.name)
+        .click();
+    harness.run();
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::ComboBox, FOLDER_LABEL)
+            .value()
+            .as_deref(),
+        Some(project.name.as_str()),
+        "the box shows the project it will write into"
+    );
+    harness.get_by_label(OK_CREATE).click();
+    harness.run();
+    assert!(!create_open(&harness.ctx));
+    let text = transcript_text(harness.state().app());
+    assert!(
+        text.contains(&project.worktree),
+        "the target reached the backend as the project's root: {text}"
+    );
+}
+
+#[test]
 fn test_spec_create_ok_starts_the_generation_with_the_typed_values() {
     let scratch = Scratch::new("create-ok");
+    scratch.research("realtime-collab");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
     // Each field is clicked before it is typed into: typing goes to whichever
@@ -256,11 +377,13 @@ fn test_spec_create_ok_starts_the_generation_with_the_typed_values() {
         .get_by_label(REQUIREMENT_LABEL)
         .type_text("real-time collaboration --not-a-flag");
     harness.run();
-    harness.get_by_label(FROM_RESEARCH_LABEL).click();
+    harness
+        .get_by_role_and_label(Role::ComboBox, FROM_RESEARCH_LABEL)
+        .click();
     harness.run();
     harness
-        .get_by_label(FROM_RESEARCH_LABEL)
-        .type_text("realtime-collab");
+        .get_by_role_and_label(Role::MenuItem, "realtime-collab")
+        .click();
     harness.run();
     harness.get_by_label(OK_CREATE).click();
     harness.run();

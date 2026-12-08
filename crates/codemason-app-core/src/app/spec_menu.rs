@@ -14,8 +14,11 @@
 //! where the async spec manager would need the runtime re-entered around it),
 //! and it finds what `SpecIo::discover_specs` finds: an immediate
 //! subdirectory holding a readable `SPEC.md`, listed as `Draft` when its
-//! status cannot be read.
+//! status cannot be read. [`research_index`] does the same for the research
+//! items the Create dialog offers as a `--from-research` link.
 
+use codemason_research::ResearchName;
+use codemason_research::io::pick_research_file_name;
 use codemason_specs::SpecIo;
 use codemason_specs::spec::{SpecId, SpecStatus};
 
@@ -97,6 +100,57 @@ pub fn spec_index(specs_root: &std::path::Path) -> Vec<SpecEntry> {
     }
     specs.sort_by(|a, b| a.id.cmp(&b.id));
     specs
+}
+
+/// Every research item under `research_root`, ordered by name.
+///
+/// What a Create dialog offers for `--from-research`: the item names
+/// `/research list` discovers, as a plain directory read for the same reason
+/// [`spec_index`] is one. An item is a directory whose name is a well-formed
+/// research name - so `_templates` and a stray `.cache` are not items - holding
+/// a report (`RESEARCH-<date>.md`, or the legacy `RESEARCH.md`).
+///
+/// # Arguments
+///
+/// * `research_root` - the project's `research/` directory.
+///
+/// # Returns
+///
+/// The item names, ordered by name; an empty list when the directory does not
+/// exist or cannot be read, so a dialog offers nothing rather than failing.
+pub fn research_index(research_root: &std::path::Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(research_root) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| ResearchName::try_new(name).ok())
+        else {
+            continue;
+        };
+        // A directory whose run never wrote a report is not an item, so it is
+        // not offered for a spec to link to.
+        let Ok(files) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        let files: Vec<String> = files
+            .flatten()
+            .filter_map(|file| file.file_name().into_string().ok())
+            .collect();
+        if pick_research_file_name(&files).is_none() {
+            continue;
+        }
+        names.push(name.as_str().to_string());
+    }
+    names.sort();
+    names
 }
 
 /// Whether `name` is a well-formed spec identifier.

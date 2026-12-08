@@ -20,6 +20,13 @@
 //! until the name is a well-formed research name and every field - on every
 //! tab, not only the one showing - is usable.
 //!
+//! An enumerated option is never a text field. A [`Kind::Choice`] is a
+//! dropdown ([`dropdown`]) over the option's own values, so nothing can be
+//! entered that `/research create` would refuse, and a [`Kind::TriSwitch`] is
+//! the three-way segmented row. A choice's first entry is the option left out,
+//! named with the value it then resolves to (`Default (standard)`), so the
+//! preselected entry states the default a blank field stands for.
+//!
 //! A blank field is the option left out, never a default filled in here: the
 //! run's configured value applies exactly as it does when the flag is omitted,
 //! which is what makes the dialog agree with the command line it stands for.
@@ -47,6 +54,7 @@ use crate::dialogs::material_modal_response;
 use crate::material::button::{ButtonKind, button};
 use crate::material::checkbox::checkbox_row;
 use crate::material::dialog::dialog_actions;
+use crate::material::dropdown::dropdown;
 use crate::material::segmented::segmented_buttons;
 use crate::material::tabs::primary_tabs;
 use crate::material::text_field::outlined_text_field_with_id;
@@ -341,7 +349,7 @@ fn draw_option(
             crate::dialogs::material_hint(ui, palette, spec.hint);
             false
         }
-        Kind::Text | Kind::Lines | Kind::Integer(_) | Kind::Choice(_) | Kind::Age => {
+        Kind::Text | Kind::Lines | Kind::Integer(_) | Kind::Age => {
             let error = spec.error(state.text(spec.flag)).is_some();
             let text = state.text_mut(spec.flag);
             let field = outlined_text_field_with_id(
@@ -354,6 +362,46 @@ fn draw_option(
                 error,
             );
             field.lost_focus()
+        }
+        Kind::Choice(choice) => {
+            // A choice is a dropdown over the option's own values, never a
+            // field that takes typed text, so the dialog cannot hold a value
+            // the command would refuse. Its first entry leaves the option out
+            // and names the value the run then resolves it to, so the default
+            // is the preselected entry without the dialog writing a flag the
+            // reader never asked for (a forced `--format report` would also
+            // defeat `--mode competitive`'s comparison-table implication).
+            let unset = format!("Default ({})", choice.default_value());
+            let mut labels: Vec<&str> = Vec::with_capacity(choice.values().len() + 1);
+            labels.push(&unset);
+            labels.extend_from_slice(choice.values());
+            let current = state.text(spec.flag).trim().to_string();
+            let mut selected = labels
+                .iter()
+                .position(|label| *label == current)
+                .unwrap_or(0);
+            let field = dropdown(
+                ui,
+                palette,
+                spec.label,
+                &labels,
+                &mut selected,
+                Some(spec.hint),
+                false,
+            );
+            if field.changed() {
+                let value = if selected == 0 {
+                    String::new()
+                } else {
+                    labels
+                        .get(selected)
+                        .copied()
+                        .unwrap_or_default()
+                        .to_string()
+                };
+                *state.text_mut(spec.flag) = value;
+            }
+            false
         }
     }
 }

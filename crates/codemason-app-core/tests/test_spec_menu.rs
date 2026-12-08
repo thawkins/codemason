@@ -7,7 +7,7 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use codemason_app_core::app::spec_menu::{SpecEntry, spec_index, valid_spec_id};
+use codemason_app_core::app::spec_menu::{SpecEntry, research_index, spec_index, valid_spec_id};
 use codemason_specs::spec::SpecStatus;
 
 /// A scratch `specs/` root under `target/temp`, removed on drop.
@@ -64,6 +64,25 @@ impl Scratch {
              | T-001 | Add the thing | FR-001 | S | Critical | pending | - |\n",
         )
         .expect("PLAN.md");
+        self
+    }
+
+    /// The scratch tree's `research/` root, beside its `specs/` root.
+    fn research_root(&self) -> std::path::PathBuf {
+        self.root
+            .parent()
+            .map_or_else(|| self.root.join("research"), |tree| tree.join("research"))
+    }
+
+    /// Write `research/<name>/RESEARCH-<stamp>.md`, the report an item needs.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the research item name (its directory name).
+    fn research(&self, name: &str) -> &Self {
+        let dir = self.research_root().join(name);
+        std::fs::create_dir_all(&dir).expect("research item dir");
+        std::fs::write(dir.join("RESEARCH-2025-02-14.md"), "# item\n").expect("RESEARCH file");
         self
     }
 }
@@ -138,6 +157,36 @@ fn test_spec_index_of_a_missing_root_is_empty() {
     let scratch = Scratch::new("missing");
     let missing = scratch.root.join("not-there");
     assert_eq!(spec_index(&missing), []);
+}
+
+#[test]
+fn test_research_index_lists_the_items_a_spec_can_link_to() {
+    let scratch = Scratch::new("research-index");
+    scratch.research("zeta").research("alpha");
+    let root = scratch.research_root();
+    // A directory whose run never wrote a report, one whose name is not a
+    // research name, and the templates directory are not items.
+    for name in ["no-report", "Not_A_Name", "_templates"] {
+        std::fs::create_dir_all(root.join(name)).expect("directory");
+    }
+    std::fs::write(root.join("_templates/t.md"), "# template\n").expect("template");
+    assert_eq!(research_index(&root), ["alpha", "zeta"], "ordered by name");
+}
+
+#[test]
+fn test_research_index_accepts_the_legacy_report_name() {
+    let scratch = Scratch::new("research-legacy");
+    let dir = scratch.research_root().join("legacy-item");
+    std::fs::create_dir_all(&dir).expect("item dir");
+    std::fs::write(dir.join("RESEARCH.md"), "# item\n").expect("RESEARCH.md");
+    assert_eq!(research_index(&scratch.research_root()), ["legacy-item"]);
+}
+
+#[test]
+fn test_research_index_of_a_missing_root_is_empty() {
+    let scratch = Scratch::new("research-missing");
+    let missing = scratch.research_root().join("not-there");
+    assert_eq!(research_index(&missing), Vec::<String>::new());
 }
 
 #[test]
