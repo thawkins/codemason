@@ -19,6 +19,15 @@ fn builtin(name: &str) -> ThemeTokens {
         .expect("built-in theme")
 }
 
+/// The colour `key` names in what [`ThemeTokens::colours`] lists for `theme`.
+fn listed_colour(theme: &ThemeTokens, key: &str) -> Option<Rgb> {
+    theme
+        .colours()
+        .into_iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, colour)| colour)
+}
+
 #[test]
 fn test_theme_save_round_trips_every_builtin() {
     let dir = scratch();
@@ -137,6 +146,38 @@ fn test_theme_set_colour_m3_materialises_roles() {
     let roles = theme.m3.expect("roles stored");
     assert_eq!(roles.primary, Rgb(9, 9, 9));
     assert_eq!(roles.on_primary, derived.on_primary);
+}
+
+#[test]
+fn test_theme_set_colour_materialises_optional_state_tokens() {
+    // A theme written before `state.progress`/`state.done` existed names
+    // neither, yet `colours` offers both to the editor from their fallbacks. An
+    // edit to one therefore has to reach it: without materialising them the
+    // key is not in this theme's own file to be found, and the editor shows the
+    // colour while silently discarding every change to it.
+    let mut theme = builtin("nord");
+    theme.state.progress = None;
+    theme.state.done = None;
+    let fallbacks = (theme.progress(), theme.done());
+    assert_eq!(listed_colour(&theme, "state.progress"), Some(fallbacks.0));
+    assert_eq!(listed_colour(&theme, "state.done"), Some(fallbacks.1));
+
+    let marker = Rgb(9, 9, 9);
+    assert!(theme.set_colour("state.progress", marker));
+    assert_eq!(theme.state.progress, Some(marker));
+    assert_eq!(
+        theme.state.done,
+        Some(fallbacks.1),
+        "the token the edit did not name keeps its fallback"
+    );
+    assert_eq!(listed_colour(&theme, "state.progress"), Some(marker));
+
+    let mut theme = builtin("nord");
+    theme.state.progress = None;
+    theme.state.done = None;
+    assert!(theme.set_colour("state.done", marker));
+    assert_eq!(theme.state.done, Some(marker));
+    assert_eq!(theme.state.progress, Some(fallbacks.0));
 }
 
 #[test]

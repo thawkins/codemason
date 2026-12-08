@@ -15,7 +15,7 @@
 use codemason_app_core::app::App;
 use codemason_app_core::styled::ThemeColor;
 use codemason_app_core::syntax_highlight::SyntaxRole;
-use codemason_app_core::theme_tokens::{M3Roles, Rgb, ThemeTokens};
+use codemason_app_core::theme_tokens::{M3Roles, Rgb, ThemeTokens, contrast_ratio};
 use egui::Color32;
 
 /// Channel levels of the xterm-256 6x6x6 colour cube (indices 16..232).
@@ -23,6 +23,19 @@ const CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
 /// How much of the accent is mixed into the background for a selection.
 const SELECTION_MIX: f32 = 0.35;
+
+/// The contrast WCAG 2.2 asks of text below 18.66 points bold or 24 points.
+pub const TEXT_CONTRAST: f32 = 4.5;
+
+/// How many steps [`readable_text`] tries between `ink` and the ink it mixes
+/// toward, so the lift is the smallest one that reads.
+const READABLE_STEPS: u8 = 20;
+
+/// How much of a state colour is mixed into the background for its container,
+/// the fill behind that state's text. It is the mix
+/// [`ThemeTokens::roles`] gives `error_container`, so a state container and a
+/// Material one are made the same way.
+const CONTAINER_MIX: f32 = 0.2;
 
 /// The egui colour of a theme colour.
 #[must_use]
@@ -53,6 +66,44 @@ pub fn mix(base: Color32, over: Color32, amount: f32) -> Color32 {
     )
 }
 
+/// `ink` lifted until it reaches [`TEXT_CONTRAST`] on `background`.
+///
+/// A theme's state colours are picked to read as fills, dots and badges rather
+/// than as 11-point supporting text on a dialog surface: nord's `error`
+/// reaches only 2.85:1 there and its `progress` 3.33:1, under the 4.5:1 small
+/// text asks for. The colour is mixed toward whichever of black or white reads
+/// better on that surface, so the hue that names the state survives while the
+/// contrast is raised; a colour that already reaches [`TEXT_CONTRAST`] is
+/// returned unchanged, so a theme whose roles are already readable is drawn
+/// exactly as its author wrote it.
+///
+/// # Arguments
+///
+/// * `background` - the fill the text is drawn on.
+/// * `ink` - the colour the state names.
+///
+/// # Returns
+///
+/// `ink` when it reads on `background`, else the smallest mix of `ink` toward
+/// black or white that does - or that ink itself, when neither can (a mid grey
+/// surface).
+#[must_use]
+pub fn readable_text(background: Color32, ink: Color32) -> Color32 {
+    let contrast = |colour: Color32| contrast_ratio(to_rgb(colour), to_rgb(background));
+    if contrast(ink) >= TEXT_CONTRAST {
+        return ink;
+    }
+    let toward = if contrast(Color32::WHITE) >= contrast(Color32::BLACK) {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    };
+    (1..=READABLE_STEPS)
+        .map(|step| mix(ink, toward, f32::from(step) / f32::from(READABLE_STEPS)))
+        .find(|candidate| contrast(*candidate) >= TEXT_CONTRAST)
+        .unwrap_or(toward)
+}
+
 /// The resolved colours of one theme.
 ///
 /// Semantic colours are fields; [`Palette::color`] resolves any
@@ -69,14 +120,28 @@ pub struct Palette {
     pub muted: Color32,
     /// [`ThemeColor::Subtle`]: de-emphasised text.
     pub subtle: Color32,
-    /// [`ThemeColor::Error`].
+    /// [`ThemeColor::Error`]: a failure, or anything that cannot proceed.
     pub error: Color32,
-    /// [`ThemeColor::Warning`].
+    /// [`ThemeColor::Warning`]: an alert that wants attention.
     pub warning: Color32,
-    /// [`ThemeColor::Success`].
+    /// [`ThemeColor::Success`]: ready, healthy, or an outcome that went well.
     pub success: Color32,
-    /// [`ThemeColor::Info`].
+    /// [`ThemeColor::Progress`]: work that is underway.
+    pub progress: Color32,
+    /// [`ThemeColor::Done`]: work that has finished.
+    pub done: Color32,
+    /// [`ThemeColor::Info`]: a neutral notice, never a lifecycle state.
     pub info: Color32,
+    /// The fill behind `error` text: `error` mixed into the background.
+    pub error_container: Color32,
+    /// The fill behind `warning` text.
+    pub warning_container: Color32,
+    /// The fill behind `success` text.
+    pub success_container: Color32,
+    /// The fill behind `progress` text.
+    pub progress_container: Color32,
+    /// The fill behind `done` text.
+    pub done_container: Color32,
     /// [`ThemeColor::Border`]: resting outlines.
     pub border: Color32,
     /// The outline of the focused or hovered widget.
@@ -165,16 +230,28 @@ impl Palette {
     pub fn from_tokens(tokens: &ThemeTokens) -> Self {
         let background = rgb(tokens.bg.base);
         let accent = rgb(tokens.accent);
+        let error = rgb(tokens.state.error);
+        let warning = rgb(tokens.state.warning);
+        let success = rgb(tokens.state.success);
+        let progress = rgb(tokens.progress());
+        let done = rgb(tokens.done());
         Self {
             dark: tokens.dark,
             accent,
             text: rgb(tokens.text.base),
             muted: rgb(tokens.text.muted),
             subtle: rgb(tokens.text.subtle),
-            error: rgb(tokens.state.error),
-            warning: rgb(tokens.state.warning),
-            success: rgb(tokens.state.success),
+            error,
+            warning,
+            success,
+            progress,
+            done,
             info: rgb(tokens.state.info),
+            error_container: mix(background, error, CONTAINER_MIX),
+            warning_container: mix(background, warning, CONTAINER_MIX),
+            success_container: mix(background, success, CONTAINER_MIX),
+            progress_container: mix(background, progress, CONTAINER_MIX),
+            done_container: mix(background, done, CONTAINER_MIX),
             border: rgb(tokens.border.base),
             border_focus: rgb(tokens.border.focus),
             background,
@@ -221,6 +298,10 @@ impl Palette {
     /// green, yellow and cyan the error, success, warning and info colours,
     /// blue the accent and magenta the fifth categorical colour. A bright
     /// variant is the same colour as its normal one.
+    ///
+    /// [`ThemeColor::Progress`] and [`ThemeColor::Done`] name states no ANSI
+    /// colour does - work underway and work finished - so they have no
+    /// alias here: a pane that reports a lifecycle asks for them by name.
     #[must_use]
     pub fn color(&self, color: ThemeColor) -> Color32 {
         match color {
@@ -231,6 +312,8 @@ impl Palette {
             ThemeColor::Error | ThemeColor::Red | ThemeColor::LightRed => self.error,
             ThemeColor::Warning | ThemeColor::Yellow | ThemeColor::LightYellow => self.warning,
             ThemeColor::Success | ThemeColor::Green | ThemeColor::LightGreen => self.success,
+            ThemeColor::Progress => self.progress,
+            ThemeColor::Done => self.done,
             ThemeColor::Info | ThemeColor::Cyan | ThemeColor::LightCyan => self.info,
             ThemeColor::Border => self.border,
             ThemeColor::Raised => self.raised1,

@@ -21,7 +21,9 @@
     "success": "#32ff32",
     "warning": "#ffff00",
     "error": "#ff6060",
-    "info": "#00ffff"
+    "info": "#00ffff",
+    "progress": "#ff9f00",
+    "done": "#d98cff"
   },
   "diff": {
     "added": "#32ff32",

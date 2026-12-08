@@ -14,13 +14,17 @@ pub enum ThemeColor {
     Muted,
     /// De-emphasised text: timestamps, hints, gutters.
     Subtle,
-    /// Error state.
+    /// Error state: a failure, or anything that cannot proceed (red).
     Error,
-    /// Warning state.
+    /// Warning state: an alert that wants attention (yellow).
     Warning,
-    /// Success state.
+    /// Success state: ready, healthy, or an outcome that went well (green).
     Success,
-    /// Informational state.
+    /// In-progress state: work that is underway (orange).
+    Progress,
+    /// Done state: work that has finished (purple).
+    Done,
+    /// Informational state: a neutral notice, never a lifecycle state.
     Info,
     /// Border color.
     Border,

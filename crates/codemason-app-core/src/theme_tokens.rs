@@ -185,17 +185,53 @@ pub struct BorderTokens {
 }
 
 /// State colours.
+///
+/// The five states every frontend reports a lifecycle with are `error`
+/// (red), `success` (green), `progress` (orange), `done` (purple) and
+/// `warning` (yellow). `info` is the neutral colour for a notice that is none
+/// of them, and is never a lifecycle state: a pane that reports work
+/// underway uses `progress`, not `info`.
+///
+/// `progress` and `done` are optional in a theme file so that a theme written
+/// before they existed still loads; [`ThemeTokens::progress`] and
+/// [`ThemeTokens::done`] supply what such a theme gets instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StateTokens {
-    /// Success.
+    /// Success: ready, healthy, and an outcome that went well (green).
     pub success: Rgb,
-    /// Warning.
+    /// Warning: an alert that wants attention (yellow).
     pub warning: Rgb,
-    /// Error.
+    /// Error: a failure, and anything that cannot proceed (red).
     pub error: Rgb,
-    /// Information.
+    /// Information: a neutral notice, never a lifecycle state.
     pub info: Rgb,
+    /// In progress: work that is underway (orange).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Rgb>,
+    /// Done: work that has finished (purple).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<Rgb>,
+}
+
+impl StateTokens {
+    /// The in-progress colour, or `warning` for a theme that names none.
+    ///
+    /// The fallback is the theme's own warm colour, so a theme file written
+    /// before this token existed reports work underway in the nearest hue it
+    /// does define rather than in a colour from another theme.
+    #[must_use]
+    pub fn progress(&self) -> Rgb {
+        self.progress.unwrap_or(self.warning)
+    }
+
+    /// The done colour, or `fallback` for a theme that names none.
+    ///
+    /// `fallback` is the theme's accent (see [`ThemeTokens::done`]).
+    #[must_use]
+    pub fn done(&self, fallback: Rgb) -> Rgb {
+        self.done.unwrap_or(fallback)
+    }
 }
 
 /// Diff colours.
@@ -554,6 +590,11 @@ impl ThemeTokens {
     pub fn colours(&self) -> Vec<(String, Rgb)> {
         let mut full = self.clone();
         full.m3 = Some(self.roles());
+        // Materialised so a theme written before these tokens existed still
+        // lists them: the theme editor edits what this returns, and a colour
+        // it cannot list is a colour the user cannot set.
+        full.state.progress = Some(self.progress());
+        full.state.done = Some(self.done());
         let mut out = Vec::new();
         if let Ok(serde_json::Value::Object(root)) = serde_json::to_value(&full) {
             for (key, value) in &root {
@@ -568,6 +609,12 @@ impl ThemeTokens {
     /// Setting an `m3.*` key on a theme without its own Material roles first
     /// stores the derived roles, so the other roles keep their look.
     ///
+    /// Setting `state.progress` or `state.done` on a theme that names neither
+    /// stores both, for the same reason: [`ThemeTokens::colours`] lists those
+    /// two from their fallbacks so the theme editor can offer them, and an
+    /// edit to a key the file omits would otherwise be dropped instead of
+    /// saved. A theme that names one of them keeps the other as it was.
+    ///
     /// # Returns
     ///
     /// `false`, with the theme unchanged, when `key` names no colour.
@@ -575,6 +622,11 @@ impl ThemeTokens {
         let mut edited = self.clone();
         if key.starts_with("m3.") && edited.m3.is_none() {
             edited.m3 = Some(edited.roles());
+        }
+        if key == "state.progress" || key == "state.done" {
+            let (progress, done) = (self.progress(), self.done());
+            edited.state.progress.get_or_insert(progress);
+            edited.state.done.get_or_insert(done);
         }
         let Ok(mut json) = serde_json::to_value(&edited) else {
             return false;
@@ -599,6 +651,26 @@ impl ThemeTokens {
             }
             Err(_) => false, // no-error-ok: a key that broke the shape names no colour
         }
+    }
+
+    /// The theme's in-progress colour (orange): work that is underway.
+    ///
+    /// A theme file that names no `state.progress` reports work underway in
+    /// its `state.warning`, so an older theme still distinguishes "running"
+    /// from "idle" and from "failed".
+    #[must_use]
+    pub fn progress(&self) -> Rgb {
+        self.state.progress()
+    }
+
+    /// The theme's done colour (purple): work that has finished.
+    ///
+    /// A theme file that names no `state.done` reports finished work in its
+    /// `accent`, so an older theme still tells "done" from "in progress" and
+    /// from "failed".
+    #[must_use]
+    pub fn done(&self) -> Rgb {
+        self.state.done(self.accent)
     }
 
     /// The theme's Material Design 3 colour roles.
@@ -696,6 +768,8 @@ impl ThemeTokens {
             ("state.warning", self.state.warning, UI_CONTRAST),
             ("state.error", self.state.error, UI_CONTRAST),
             ("state.info", self.state.info, UI_CONTRAST),
+            ("state.progress", self.progress(), UI_CONTRAST),
+            ("state.done", self.done(), UI_CONTRAST),
         ];
         let mut failures: Vec<String> = checks
             .into_iter()

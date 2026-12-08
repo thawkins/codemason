@@ -1,7 +1,8 @@
 //! Tests for the Code Index dialog (`codemason_gui::dialogs::code_index`): the
 //! Home tab's `Resources > CodeIndex` opens it, it reports what the index holds
 //! and where it lives, it says why it has no figures when there is nothing to
-//! report, and Close or Esc dismisses it.
+//! report, it colours each value by the state it is in, and Close or Esc
+//! dismisses it.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -11,15 +12,18 @@ use std::sync::Arc;
 
 use codemason_app_core::app::App;
 use codemason_app_core::log_channel::tui_log_channel;
-use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
+use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection, contrast_ratio};
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::types::{CodeIndexConfig, IndexStats};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::code_index::{
-    CLOSE_CODE_INDEX, CODE_INDEX_TITLE, LOCATION_LABEL, count, fts_warning, is_open, report,
+    CLOSE_CODE_INDEX, CODE_INDEX_TITLE, LOCATION_LABEL, Row, State, count, fts_state, fts_warning,
+    is_open, report, row_colours,
 };
 use codemason_gui::icons::Icon;
 use codemason_gui::keys::default_keymap;
+use codemason_gui::material::list::ListColors;
+use codemason_gui::palette::{Palette, TEXT_CONTRAST, rgb, to_rgb};
 use codemason_gui::platform::menu::MenuAction;
 use codemason_gui::ribbon::{HOME_TAB, RibbonAction, TABS};
 use craft_keymap::Platform;
@@ -59,11 +63,18 @@ fn indexed(root: &Path, file: &str) -> Arc<CodeIndex> {
 }
 
 /// The value of the row named `label` in `rows`.
-fn row<'a>(rows: &'a [(String, String)], label: &str) -> &'a str {
-    rows.iter().find(|(name, _)| name == label).map_or_else(
+fn row<'a>(rows: &'a [Row], label: &str) -> &'a str {
+    rows.iter().find(|row| row.label == label).map_or_else(
         || panic!("no `{label}` row in {rows:?}"),
-        |(_, value)| value,
+        |row| row.value.as_str(),
     )
+}
+
+/// The state the row named `label` in `rows` is drawn in.
+fn state_of(rows: &[Row], label: &str) -> Option<State> {
+    rows.iter()
+        .find(|row| row.label == label)
+        .map_or_else(|| panic!("no `{label}` row in {rows:?}"), |row| row.state)
 }
 
 /// A shell with the Code Index dialog opened from the Home tab's
@@ -117,6 +128,8 @@ fn test_code_index_report_without_an_index_says_where_it_would_live_and_how() {
     app.code_index_enabled = false;
     let report = report(&app);
     assert_eq!(row(&report.rows, "Status"), "Not active");
+    // Off on purpose is idle, not an alert: no state colour at all.
+    assert_eq!(state_of(&report.rows, "Status"), None);
     assert_eq!(row(&report.rows, "Enabled"), "No");
     assert_eq!(
         report.location,
@@ -136,6 +149,9 @@ fn test_code_index_report_says_an_enabled_index_has_not_opened_yet() {
     app.code_index_enabled = true;
     let report = report(&app);
     assert_eq!(row(&report.rows, "Status"), "Not active");
+    // Enabled and never opened is a step waiting to be taken, not a healthy
+    // index and not an idle one, so it is coloured as an alert.
+    assert_eq!(state_of(&report.rows, "Status"), Some(State::Attention));
     assert_eq!(row(&report.rows, "Enabled"), "Yes");
     let hint = report.hint.expect("a hint");
     assert!(hint.contains("not open"), "{hint}");
@@ -161,8 +177,13 @@ fn test_code_index_report_counts_an_indexed_file() {
     app.code_index_enabled = true;
     let report = report(&app);
     assert_eq!(row(&report.rows, "Status"), "Active");
+    assert_eq!(state_of(&report.rows, "Status"), Some(State::Ready));
     assert_eq!(row(&report.rows, "Enabled"), "Yes");
     assert_eq!(row(&report.rows, "Files indexed"), "1");
+    // A figure has no state: only a value that says how the index is doing is
+    // coloured.
+    assert_eq!(state_of(&report.rows, "Files indexed"), None);
+    assert_eq!(state_of(&report.rows, "Index size"), None);
     assert!(
         row(&report.rows, "Symbols").parse::<u64>().unwrap_or(0) > 0,
         "{:?}",
@@ -170,11 +191,13 @@ fn test_code_index_report_counts_an_indexed_file() {
     );
     assert!(row(&report.rows, "Index size").ends_with(" B"));
     assert_eq!(row(&report.rows, "Languages"), "rust (1)");
-    // No graph build ran, so the row names the command that builds one.
+    // No graph build ran, so the row names the command that builds one and
+    // asks for it in the alert colour.
     assert_eq!(
         row(&report.rows, "Graph"),
         "Not built - run /codeindex graph build"
     );
+    assert_eq!(state_of(&report.rows, "Graph"), Some(State::Attention));
     // The location is the index's own project root, not the launch cwd.
     assert_eq!(
         report.location,
@@ -183,7 +206,10 @@ fn test_code_index_report_counts_an_indexed_file() {
             .display()
             .to_string()
     );
+    // A healthy full-text index and no hint about it go together: the figure is
+    // left plain.
     assert_eq!(report.hint, None);
+    assert_eq!(state_of(&report.rows, "Full-text documents"), None);
 }
 
 #[test]
@@ -203,9 +229,11 @@ fn test_code_index_report_names_a_reindex_the_status_probe_answered_through() {
     app.code_index_enabled = true;
     let report = report(&app);
     assert_eq!(row(&report.rows, "Status"), "Reindexing (3 of 10 files)");
+    // Work underway is the progress colour, not the ready one and not an alert.
+    assert_eq!(state_of(&report.rows, "Status"), Some(State::Working));
     // The figures came back, so this is not the busy fallback.
     assert!(
-        report.rows.iter().any(|(name, _)| name == "Files indexed"),
+        report.rows.iter().any(|row| row.label == "Files indexed"),
         "{:?}",
         report.rows
     );
@@ -241,6 +269,8 @@ fn test_code_index_report_reads_the_graph_row_from_the_status_probe() {
             count(expected.communities)
         )
     );
+    // A built graph is ready, and no build is running behind it.
+    assert_eq!(state_of(&report.rows, "Graph"), Some(State::Ready));
 }
 
 #[test]
@@ -281,6 +311,50 @@ fn test_code_index_report_warns_when_the_full_text_index_is_empty() {
     assert_eq!(fts_warning(&in_step), None);
     // An index of nothing has nothing to be out of step with.
     assert_eq!(fts_warning(&IndexStats::default()), None);
+}
+
+#[test]
+fn test_code_index_full_text_row_is_red_when_empty_and_yellow_when_behind() {
+    // Code search cannot work at all on an empty index: that is a failure, and
+    // it is drawn as one.
+    let empty = IndexStats {
+        total_symbols: 1200,
+        fts_doc_count: 0,
+        ..IndexStats::default()
+    };
+    assert_eq!(fts_state(&empty), Some(State::Broken));
+    // Behind by half or more, search works but finds too little: an alert, not a
+    // failure.
+    let stale = IndexStats {
+        total_symbols: 1200,
+        fts_doc_count: 100,
+        ..IndexStats::default()
+    };
+    assert_eq!(fts_state(&stale), Some(State::Attention));
+    // Exactly half is in step, as the warning's own threshold has it.
+    let half = IndexStats {
+        total_symbols: 1200,
+        fts_doc_count: 600,
+        ..IndexStats::default()
+    };
+    assert_eq!(fts_state(&half), None);
+    // Nothing indexed yet is nothing to colour.
+    assert_eq!(fts_state(&IndexStats::default()), None);
+}
+
+#[test]
+fn test_code_index_state_colours_are_the_window_state_roles() {
+    // The vocabulary the whole window uses: green ready, orange working, yellow
+    // wanting attention, red broken. A theme that drew any of these in another
+    // role's colour would make the dialog read wrongly.
+    for name in ThemeCatalog::builtin().names() {
+        let tokens = ThemeCatalog::builtin().get(name).expect("listed theme");
+        let palette = Palette::from_tokens(&tokens);
+        assert_eq!(State::Ready.colour(&palette), palette.success, "{name}");
+        assert_eq!(State::Working.colour(&palette), palette.progress, "{name}");
+        assert_eq!(State::Attention.colour(&palette), palette.warning, "{name}");
+        assert_eq!(State::Broken.colour(&palette), palette.error, "{name}");
+    }
 }
 
 #[test]
@@ -347,4 +421,45 @@ fn test_code_index_esc_dismisses() {
     });
     harness.run();
     assert!(!is_open(&harness.ctx));
+}
+
+#[test]
+fn test_code_index_row_colours_reach_the_small_text_contrast_floor() {
+    // The value is 11-point text on the dialog's own `surface_container_high`
+    // fill, so every state a row can be in has to reach the small text floor in
+    // every theme, not only in the themes whose roles happen to be bright.
+    for name in ThemeCatalog::builtin().names() {
+        let tokens = ThemeCatalog::builtin().get(name).expect("listed");
+        let palette = Palette::from_tokens(&tokens);
+        let surface = rgb(palette.m3.surface_container_high);
+        for state in [
+            State::Ready,
+            State::Working,
+            State::Attention,
+            State::Broken,
+        ] {
+            let drawn = row_colours(&palette, Some(state)).variant;
+            let ratio = contrast_ratio(to_rgb(drawn), to_rgb(surface));
+            assert!(ratio >= TEXT_CONTRAST, "{name} {state:?}: {ratio:.2}");
+        }
+    }
+}
+
+#[test]
+fn test_code_index_row_colour_lifts_a_role_too_dim_for_text() {
+    // nord's error is a dot colour: on the dialog surface it reaches 2.85:1, so
+    // a row that drew the role itself would be hard to read. The row draws a
+    // lifted version of it instead, and a row with no state keeps the ordinary
+    // supporting role.
+    let tokens = ThemeCatalog::builtin().get("nord").expect("nord");
+    let palette = Palette::from_tokens(&tokens);
+    let surface = rgb(palette.m3.surface_container_high);
+    assert!(contrast_ratio(to_rgb(palette.error), to_rgb(surface)) < TEXT_CONTRAST);
+    let drawn = row_colours(&palette, Some(State::Broken)).variant;
+    assert_ne!(drawn, palette.error);
+    assert!(contrast_ratio(to_rgb(drawn), to_rgb(surface)) >= TEXT_CONTRAST);
+    assert_eq!(
+        row_colours(&palette, None).variant,
+        ListColors::normal(&palette).variant
+    );
 }

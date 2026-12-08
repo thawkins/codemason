@@ -19,9 +19,11 @@
   "accent": "#5fafff",
   "state": {
     "success": "#4ec98a",
-    "warning": "#e5b454",
+    "warning": "#f2d24b",
     "error": "#f2707a",
-    "info": "#56c2d6"
+    "info": "#56c2d6",
+    "progress": "#f5952b",
+    "done": "#c792ea"
   },
   "diff": {
     "added": "#4ec98a",
