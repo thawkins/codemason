@@ -121,6 +121,19 @@
   two projects share that name - storage derives it from the last path
   component, so `/work/client/app` and `/work/server/app` are both `app` - its
   worktree as well, so the row says which checkout receives the spec.
+- Changed: the GUI model picker (`/model`, `/provider` and a Model Router tier's
+  model list) now shows what each model can do and how much it holds, so two
+  models can be compared before one is chosen. Every row is a Material
+  three-line list item (`material::list::avatar_list_item`) instead of the
+  two-line one: the model's name and id, a supporting line carrying its context
+  window and cost tier (`128K context  Low`, or `context unknown` for a model
+  that advertises no window rather than a misleading `0 context`), and its
+  capabilities as Material badges - `Text` on every model, then `Vision`,
+  `Tools` and `Reasoning` for the ones the model has
+  (`crates/codemason-gui/src/dialogs/model_picker.rs`). The badges sit on the row
+  and select it when clicked, like the rest of its lines; the filter, favourites,
+  keyboard handling and the selected row's ink are unchanged. The list shows six
+  rows before it scrolls (`LIST_HEIGHT` now follows `AVATAR_ITEM_HEIGHT`).
 
 ## [1.0.189] - 2026-12-07
 
