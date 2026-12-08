@@ -28,6 +28,10 @@ pub const DIFF_VIEW_TITLE: &str = "Diff";
 /// The share of the window the overlay takes, each way.
 const BODY_SHARE: f32 = 0.85;
 
+/// The points the overlay's own headline and the gap under it take. Both height
+/// bounds below measure the pane, so the pane's room is the window less this.
+const CHROME: f32 = HEADLINE_SIZE + space::LG;
+
 /// The egui memory slot of whether the overlay is open.
 fn open_id() -> Id {
     Id::unique("codemason_diff_view_open")
@@ -68,16 +72,16 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) -> bool {
         return false;
     }
     let window = ctx.content_rect().size();
-    // The pane keeps its share of the window, less the headline drawn above
-    // it, and never more than the window leaves once the dialog's own margin
-    // is taken, so the overlay fits a short window instead of overflowing it.
+    // The pane keeps its share of the window and never more than the window
+    // leaves once the dialog's own margin is taken, so the overlay fits a short
+    // window instead of overflowing it. Both of those bound the *pane*, not the
+    // frame, so both lose the headline drawn above it: taking the margin off the
+    // window alone still leaves a pane that pushes the frame past the edge.
     let room_x = (window.x - super::DIALOG_WINDOW_MARGIN).max(0.0);
-    let room_y = (window.y - super::DIALOG_WINDOW_MARGIN).max(0.0);
-    let share = window.y * BODY_SHARE;
-    let body_y = share - HEADLINE_SIZE - space::LG;
+    let room_y = (window.y - super::DIALOG_WINDOW_MARGIN - CHROME).max(0.0);
     let size = egui::vec2(
         (window.x * BODY_SHARE).min(room_x),
-        body_y.min(room_y).max(0.0),
+        window.y.mul_add(BODY_SHARE, -CHROME).min(room_y).max(0.0),
     );
     let mut closed = false;
     let modal = egui::Modal::new(Id::unique("codemason_diff_view_modal"))
@@ -86,14 +90,17 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) -> bool {
             dialog_headline(ui, palette, DIFF_VIEW_TITLE);
             // An exact size, so the hunks' scroll area fills it rather than
             // growing the overlay frame after frame.
-            let inner = ui.allocate_ui(size, |ui| {
+            ui.allocate_ui(size, |ui| {
                 ui.set_min_size(size);
                 closed = crate::panels::diff::diff_view_ui(ui, &mut app.diff_pane, palette);
             });
-            inner.response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Dialog, true, DIFF_VIEW_TITLE)
-            });
         });
+    // The dialog is the whole overlay, its headline and its padding included, so
+    // its bounds are the frame's. A pane-sized node would claim the overlay ends
+    // above its own padding, which is the part a short window cuts off.
+    modal
+        .response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Dialog, true, DIFF_VIEW_TITLE));
     if closed || modal.should_close() {
         ctx.data_mut(|d| d.remove::<bool>(open_id()));
     }

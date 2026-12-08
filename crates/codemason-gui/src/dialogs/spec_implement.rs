@@ -6,8 +6,8 @@
 //! under the focused session's `specs/` root with its status and title, so the
 //! choice is made from what is on disk rather than from a remembered ID.
 //!
-//! Implement (or a double-click on a row) closes it and hands the shell the
-//! chosen ID ([`SpecPick`]), which passes it to
+//! Implement (or Enter, or a double-click on a row) closes it and hands the
+//! shell the chosen ID ([`SpecPick`]), which passes it to
 //! [`codemason_app_core::app::App::spec_impl_from_menu`] - the same backend
 //! `/spec impl <spec-id>` reaches, so the plan's tasks run in dependency order
 //! exactly as a typed command runs them, but the ID travels as a value rather
@@ -83,6 +83,13 @@ fn state_id() -> Id {
     Id::unique("codemason_spec_implement_dialog")
 }
 
+/// The egui memory slot set by [`open`] until [`show`] has drawn one frame: the
+/// Enter that opened the dialog (a focused ribbon button answers Enter) must not
+/// also answer it.
+fn fresh_id() -> Id {
+    Id::unique("codemason_spec_implement_fresh")
+}
+
 /// The index of the first spec that can be implemented, if any.
 ///
 /// The highlight starts there, so Enter implements something valid rather than
@@ -110,6 +117,7 @@ pub fn open(ctx: &egui::Context, specs_root: &std::path::Path) {
     let specs = spec_index(specs_root);
     let selected = first_implementable(&specs).unwrap_or(0);
     ctx.data_mut(|d| d.insert_temp(state_id(), State { specs, selected }));
+    ctx.data_mut(|d| d.insert_temp(fresh_id(), true));
 }
 
 /// Whether the Implement picker is open.
@@ -136,6 +144,11 @@ pub fn is_open(ctx: &egui::Context) -> bool {
 #[must_use = "the pick must be run"]
 pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecPick> {
     let mut state = ctx.data(|d| d.get_temp::<State>(state_id()))?;
+    // The first frame only draws: the key press that opened the dialog is not
+    // an answer to it.
+    let fresh = ctx
+        .data_mut(|d| d.remove_temp::<bool>(fresh_id()))
+        .is_some();
     let mut implement = false;
     let mut cancel = false;
     let mut clicked: Option<usize> = None;
@@ -207,6 +220,28 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecPick> {
             material_hint(ui, palette, HINT);
         },
     );
+    // Enter implements the highlighted spec, as the hint says, but only one
+    // `/spec impl` would accept: a spec that is already implemented must not
+    // start. It counts only while this dialog is the one in front, because a
+    // running session can raise its permission dialog over this one and that
+    // dialog owns the keyboard until it is answered. Both facts come from
+    // `ModalResponse`, which egui's own Escape check reads under the same
+    // conditions (`ModalResponse::should_close`), so Enter and Escape agree on
+    // whose dialog it is.
+    let entered = !fresh
+        && modal.is_top_modal
+        && !modal.any_popup_open
+        && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+    let ready = state
+        .specs
+        .get(state.selected)
+        .is_some_and(SpecEntry::implementable);
+    implement |= entered && ready;
+    // Cancel wins when both arrive: egui answers a keyboard-focused button on
+    // Enter without consuming the key, so Enter on a focused Cancel clicks
+    // Cancel *and* sets `entered`. The answer the person gave is the one the
+    // focused button shows.
+    implement &= !cancel;
     // Esc or a click outside cancels too.
     if implement || cancel || modal.should_close() {
         ctx.data_mut(|d| d.remove::<State>(state_id()));

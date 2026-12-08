@@ -620,6 +620,64 @@ async fn test_image_view_esc_closes() {
     assert!(!dialog(&harness));
 }
 
+/// A harness whose transcript holds one image, with the image view open on it.
+/// `name` names the `target/temp` directory the PNG is written to, so two tests
+/// cannot race over one file.
+fn open_image_view(name: &str) -> Harness<'static, Shell> {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp")
+        .join(name);
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("shot.png");
+    // Large enough that the fitted size is the room the view gives it: a small
+    // image keeps its own size and never reaches the bound under test.
+    image::RgbaImage::from_pixel(2000, 2000, image::Rgba([200, 40, 40, 255]))
+        .save(&path)
+        .expect("write png");
+    let mut app = support::make_app();
+    app.session.messages = vec![image_message(&path)];
+    let mut harness = shell_harness(app);
+    egui_extras::install_image_loaders(&harness.ctx);
+    harness.run();
+    harness.get_by_label("Image: shot.png").click();
+    harness.run();
+    harness
+}
+
+/// The image view is a dialog, so the shell keeps the keyboard away from the App
+/// while it is open ([`codemason_gui::dialogs::overlay_open`]): Esc closes the
+/// view instead of acting on the session behind it, and a permission request
+/// raised meanwhile cannot take the key first.
+#[tokio::test]
+async fn test_image_view_holds_the_keys() {
+    let mut harness = open_image_view("test_messages_image_keys");
+    assert!(codemason_gui::dialogs::overlay_open(&harness.ctx));
+    harness.get_by_label(CLOSE_IMAGE).click();
+    harness.run();
+    assert!(!codemason_gui::dialogs::overlay_open(&harness.ctx));
+}
+
+/// The view keeps inside the smallest window (480 x 320 points): the image
+/// shrinks to the room the headline, action row and hint leave, rather than
+/// pushing the buttons off the bottom of the window.
+#[tokio::test]
+async fn test_image_view_fits_the_smallest_window() {
+    let mut harness = open_image_view("test_messages_image_small");
+    harness.set_size(egui::vec2(480.0, 320.0));
+    harness.run();
+    let window = harness.ctx.content_rect();
+    let dialog = harness
+        .get_by_role_and_label(egui::accesskit::Role::Dialog, IMAGE_VIEW_TITLE)
+        .rect();
+    assert!(
+        window.contains_rect(dialog),
+        "{dialog:?} outside {window:?}"
+    );
+    // The actions stay reachable: drawn inside the window, not clipped away.
+    let close = harness.get_by_label(CLOSE_IMAGE).rect();
+    assert!(window.contains_rect(close), "{close:?} outside {window:?}");
+}
+
 #[tokio::test]
 async fn test_missing_image_is_named_not_drawn() {
     let mut app = support::make_app();

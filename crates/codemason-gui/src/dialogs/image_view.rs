@@ -3,9 +3,11 @@
 //! A click on an image in the transcript (an attachment's thumbnail, or an
 //! image in a reply) opens it here ([`open`]); [`show`] draws it in a
 //! Material dialog, fitted to the window, or at its own size (scrolling)
-//! after Actual size, until the Close button or a click outside closes it.
-//! Esc is left to app-core, which owns the keyboard, so it cannot both close
-//! the view and act on the session.
+//! after Actual size, and never larger than the room the dialog has left for
+//! it, so its headline, buttons and hint stay reachable in a short window.
+//! The Close button, Esc or a click outside closes it. While it is open the
+//! shell sends no key to the App ([`crate::dialogs::overlay_open`]), so Esc
+//! cannot both close the view and act on the session behind it.
 //!
 //! The view is GUI state (egui memory), not App state: no other frontend
 //! shows images.
@@ -116,12 +118,15 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
         return false;
     };
     let window = ctx.content_rect().size();
-    // The dialog never asks for more room than the window leaves once the
-    // frame's own margin is taken, so a narrow window shrinks it rather than
-    // clipping it.
-    let room = egui::vec2(
-        (window.x - super::DIALOG_WINDOW_MARGIN).max(1.0),
-        (window.y - super::DIALOG_WINDOW_MARGIN).max(1.0),
+    // The widest the dialog gets: the window less the margin its own frame
+    // takes, so a narrow window shrinks it rather than clipping it.
+    let room_x = (window.x - super::DIALOG_WINDOW_MARGIN).max(1.0);
+    // The image's budget. It is the image's share of the window *less* the
+    // headline, the action row and the hint drawn around it, so a short window
+    // shrinks the image instead of pushing those controls off the bottom.
+    let body = egui::vec2(
+        (window.x * BODY_SHARE).min(room_x),
+        super::body_height(ctx, BODY_SHARE, super::DIALOG_CHROME),
     );
     // The image's own size, once loaded, for Actual size.
     crate::image_load::refresh_if_changed(ctx, &uri);
@@ -138,19 +143,18 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
         .frame(dialog_frame(palette))
         .show(ctx, |ui| {
             let inner = ui.vertical(|ui| {
-                let body = (window * BODY_SHARE)
-                    .max(egui::Vec2::splat(MIN_BODY))
-                    .min(room);
                 // Exact sizes, so the dialog does not grow into the room
-                // it is given frame after frame.
-                let shown = natural.map_or(egui::Vec2::splat(MIN_BODY), |size| {
+                // it is given frame after frame. The placeholder drawn before
+                // the image loads is only as large as the room it has.
+                let placeholder = egui::Vec2::splat(MIN_BODY).min(body);
+                let shown = natural.map_or(placeholder, |size| {
                     if actual {
                         size.min(body)
                     } else {
                         fitted(size, body, crate::image_load::is_svg(&uri))
                     }
                 });
-                ui.set_width(shown.x.max(MIN_DIALOG_WIDTH).min(room.x));
+                ui.set_width(shown.x.max(MIN_DIALOG_WIDTH).min(room_x));
                 dialog_headline(ui, palette, &name);
                 let image = egui::Image::new(uri.as_str()).alt_text(format!("Image: {name}"));
                 match natural {
