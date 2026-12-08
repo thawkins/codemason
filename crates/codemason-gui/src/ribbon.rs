@@ -315,6 +315,24 @@ pub const TABS: &[RibbonTab] = &[
         }],
     },
     RibbonTab {
+        label: "Research",
+        groups: &[RibbonGroup {
+            label: "Research",
+            items: &[
+                RibbonItem {
+                    label: "Create",
+                    icon: Icon::Add,
+                    action: RibbonAction::Menu(MenuAction::ResearchCreate),
+                },
+                RibbonItem {
+                    label: "List",
+                    icon: Icon::Tasks,
+                    action: RibbonAction::Menu(MenuAction::ResearchList),
+                },
+            ],
+        }],
+    },
+    RibbonTab {
         label: "Help",
         groups: &[RibbonGroup {
             label: "Help",

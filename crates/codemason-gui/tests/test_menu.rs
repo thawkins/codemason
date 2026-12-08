@@ -16,8 +16,9 @@ use codemason_gui::Shell;
 use codemason_gui::dialogs::confirm::QUIT_CONFIRM_TITLE;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::platform::menu::{
-    ABOUT_COMMAND, MenuAction, SPEC_CREATE_COMMAND, SPEC_IMPLEMENT_COMMAND, SPEC_LIST_COMMAND,
-    SPEC_MENU, mac_menu_layout, menu_action, menu_bar,
+    ABOUT_COMMAND, MenuAction, RESEARCH_CREATE_COMMAND, RESEARCH_LIST_COMMAND, RESEARCH_MENU,
+    SPEC_CREATE_COMMAND, SPEC_IMPLEMENT_COMMAND, SPEC_LIST_COMMAND, SPEC_MENU, mac_menu_layout,
+    menu_action, menu_bar,
 };
 use craft_keymap::{Chord, CommandRef, Platform};
 use craft_menu::{Backend, Builtin, Dispatch, Event, ItemRole, MenuBar, MenuRole, NativeMenu};
@@ -78,8 +79,9 @@ fn test_mac_layout_has_about_and_a_quit_that_asks_the_window_to_close() {
 
 #[test]
 fn test_menu_bar_carries_the_spec_menu_before_help() {
-    // The Spec menu sits before Help wherever it is laid out, and its three
-    // items are the ones the ribbon's Spec tab runs.
+    // The Spec menu sits before Help wherever it is laid out - with the
+    // Research menu between them - and its three items are the ones the
+    // ribbon's Spec tab runs.
     let bar = menu_bar(&default_keymap(Platform::Mac));
     let titles: Vec<&str> = bar.menus.iter().map(|m| m.title.as_str()).collect();
     let spec = bar
@@ -87,10 +89,20 @@ fn test_menu_bar_carries_the_spec_menu_before_help() {
         .iter()
         .position(|m| m.title == SPEC_MENU)
         .expect("Spec menu");
+    let research = bar
+        .menus
+        .iter()
+        .position(|m| m.title == RESEARCH_MENU)
+        .expect("Research menu");
     assert_eq!(
-        spec,
+        research,
+        spec + 1,
+        "the Research menu comes straight after Spec: {titles:?}"
+    );
+    assert_eq!(
+        research,
         titles.len() - 1,
-        "the Spec menu comes after every other menu the app owns: {titles:?}"
+        "the Research menu comes after every other menu the app owns: {titles:?}"
     );
     let labels: Vec<&str> = items(&bar.menus[spec])
         .iter()
@@ -109,6 +121,45 @@ fn test_menu_bar_carries_the_spec_menu_before_help() {
     }
     if let Some(help) = titles.iter().position(|t| *t == "Help") {
         assert!(spec < help, "Spec comes before Help: {titles:?}");
+    }
+}
+
+#[test]
+fn test_research_menu_commands_run_their_own_actions() {
+    let bar = menu_bar(&default_keymap(Platform::Mac));
+    let research = bar
+        .menus
+        .iter()
+        .position(|m| m.title == RESEARCH_MENU)
+        .expect("Research menu");
+    let labels: Vec<&str> = items(&bar.menus[research])
+        .iter()
+        .map(|i| i.label.as_str())
+        .collect();
+    assert_eq!(labels, ["Create", "List"]);
+    assert_eq!(
+        menu_action(&CommandRef::new(RESEARCH_CREATE_COMMAND)),
+        Some(MenuAction::ResearchCreate)
+    );
+    assert_eq!(
+        menu_action(&CommandRef::new(RESEARCH_LIST_COMMAND)),
+        Some(MenuAction::ResearchList)
+    );
+    // The layout keeps the pair in place, as it does Spec.
+    let layout = mac_menu_layout(&default_keymap(Platform::Mac));
+    let titles: Vec<&str> = layout.bar.menus.iter().map(|m| m.title.as_str()).collect();
+    let research = titles
+        .iter()
+        .position(|t| *t == RESEARCH_MENU)
+        .expect("Research");
+    if let Some(window) = titles.iter().position(|t| *t == "Window") {
+        assert!(
+            research < window,
+            "Research comes before Window: {titles:?}"
+        );
+    }
+    if let Some(help) = titles.iter().position(|t| *t == "Help") {
+        assert!(research <= help, "Research comes before Help: {titles:?}");
     }
 }
 

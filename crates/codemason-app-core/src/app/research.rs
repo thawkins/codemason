@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::research_adapter::TuiResearchObserver;
 
+use crate::app::research_menu::ResearchCreate;
 use crate::app::session_ops::QUESTION_DISMISSED_MARKER;
 use crate::app::state::{App, LogLevel};
 
@@ -439,13 +440,34 @@ impl App {
 
     pub(crate) fn handle_research_command(&mut self, args: &str) {
         use codemason_research::cli::ResearchCliCommand;
-        use codemason_research::{
-            OutputFormat, ResearchIo, ResearchManager, ResearchMode, ResearchName,
-        };
 
         let cmd = ResearchCliCommand::parse(args);
         // Record the verbatim slash command for frontmatter replay.
         let invocation = format!("/research {args}");
+        self.dispatch_research_command(cmd, invocation);
+    }
+
+    /// Run an already-parsed `/research` command.
+    ///
+    /// The typed command parses its arguments and calls this; the Research
+    /// menu's Create dialog builds the command from the values it collected
+    /// and calls it with the invocation its options spell, so both reach the
+    /// same arms, report in the same words and record the same frontmatter.
+    ///
+    /// # Arguments
+    ///
+    /// * `cmd` - the parsed command.
+    /// * `invocation` - the `/research …` line the run records for replay.
+    fn dispatch_research_command(
+        &mut self,
+        cmd: codemason_research::cli::ResearchCliCommand,
+        invocation: String,
+    ) {
+        use codemason_research::cli::ResearchCliCommand;
+        use codemason_research::{
+            OutputFormat, ResearchIo, ResearchManager, ResearchMode, ResearchName,
+        };
+
         if matches!(cmd, ResearchCliCommand::Help) {
             self.show_research_help();
             return;
@@ -1160,6 +1182,80 @@ impl App {
                 ));
             }
         }
+    }
+
+    /// Start a run from the Research menu's Create dialog.
+    ///
+    /// The same path `/research create <name> [topic] [flags]` takes: the
+    /// gather, analysis and synthesis phases run in the background and report
+    /// into the message window as they always do, but every option arrives as
+    /// a value rather than as command text, so a topic or a brief carrying
+    /// quotes or a leading `--` is exactly the text it names.
+    ///
+    /// # Arguments
+    ///
+    /// * `create` - the option values the dialog collected.
+    pub fn research_create_from_menu(&mut self, create: &ResearchCreate) {
+        // Each menu action is a command of its own, so it opens its own report
+        // block - what `execute_slash_command_inner` does for a typed command -
+        // instead of continuing whatever report came before it.
+        self.session.force_new_message = true;
+        if self.research_menu_refuse_while_busy("/research create") {
+            return;
+        }
+        match create.to_command() {
+            Ok(cmd) => self.dispatch_research_command(cmd, create.invocation()),
+            Err(reason) => {
+                // The dialog gates Create on the same rule, so this is the
+                // report of a caller that skipped it rather than a refusal a
+                // person can produce.
+                self.status = "research: create invalid option".to_string();
+                self.append_assistant_text(&format!(
+                    "From: /research create\n\n**Error:** {reason}"
+                ));
+            }
+        }
+    }
+
+    /// List the research items under the focused session's `research/` root
+    /// in the message window, as `/research list` does (with no filters).
+    pub fn research_list_from_menu(&mut self) {
+        // A list reads no turn state, so it is safe mid-turn - but a second
+        // activation must not append its table to the previous one's report,
+        // which is what `force_new_message` is for here.
+        self.session.force_new_message = true;
+        self.handle_research_command("list");
+    }
+
+    /// Refuse a Research menu action that would start work while a turn is
+    /// executing, reporting why.
+    ///
+    /// The menu's backends are called directly, so they bypass
+    /// [`Self::run_or_queue_slash_command`], which queues an ordinary command
+    /// for the next turn boundary (FR-017/FR-005). A create run started
+    /// alongside a turn would gather into the same session's message window
+    /// while the turn is still writing to it.
+    ///
+    /// # Arguments
+    ///
+    /// * `action` - the command the menu entry stands for, as the report and
+    ///   the status line name it.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the action was refused, so the caller must not run it.
+    fn research_menu_refuse_while_busy(&mut self, action: &str) -> bool {
+        if !self.is_input_blocked() {
+            return false;
+        }
+        self.append_assistant_text(&format!(
+            "From: {action}\n\n\
+             [warn] The agent is still executing - nothing was started. Run it \
+             again once the turn has finished, or type `{action}`, which queues \
+             for the next turn boundary."
+        ));
+        self.status = format!("research: {action} deferred");
+        true
     }
 
     /// Claim `name` for a new `/research <verb>` run.

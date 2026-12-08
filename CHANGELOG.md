@@ -4,6 +4,35 @@
 
 ### Added
 
+- Added: a **Research** tab in the ribbon and a **Research** menu in the native
+  menu bar, straight after **Spec** and last before **Help**, with a **Research**
+  group carrying **Create** and **List**. **Create** opens a Material dialog
+  (`codemason_gui::dialogs::research_create`) that presents every option
+  `/research create` takes: the two positionals (**Name**, **Topic**) and one
+  Material tab per option group - **Run**, **Sources**, **Models**, **Limits**,
+  **Options** - holding a field for each of the 39 flags the command documents
+  (`--depth`, `--tier`, `--mode`, `--format`, `--iterations`, `--brief`,
+  `--from-url`, `--from-file`, `--sources-dir`, `--template`, `--age`, the six
+  `--use-*`/`--papers` switches, `--oa-enable`/`--no-oa` as a three-way choice,
+  the four `--*-model` flags, and every `--max-*`/`--*-concurrently`/timeout
+  bound). The fields come from the option list itself
+  (`codemason_app_core::app::research_menu::CREATE_OPTIONS`), which is also what
+  the backend reads, so a flag cannot be offered and then dropped on the way to
+  the run. `Start research` (`Enter`) hands the values to
+  `App::research_create_from_menu`, the same backend `/research create` reaches,
+  with every option as a value rather than as command text, so a topic carrying
+  quotes or a leading `--` is the topic it names; a value the command would
+  refuse (an integer field that is not an integer of that width, a choice that
+  names none of its values, a malformed `--age`) is marked in its field and
+  refuses the same value in the command's own words, and `Start research` waits
+  for a valid research name and every field on every tab. A blank field is the
+  option left out, never a default filled in by the dialog, so the run's
+  configured values still apply. The dialog's field area is bounded and scrolls,
+  so `Start research` and `Cancel` stay on screen; `Cancel`, `Esc` or a click
+  outside runs nothing, and the dialog is part of `dialogs::overlay_open`.
+  **List** runs `/research list`'s backend (`App::research_list_from_menu`), so
+  the project's research items appear in the message window exactly as the typed
+  command reports them.
 - Added: the ribbon's Agent > Run **Wrap it** entry asks before it acts. A click
   opens a Material confirmation dialog
   (`codemason_gui::dialogs::wrap_it`) whose body names what the command is about

@@ -74,6 +74,7 @@ pub use self::session_registry::SessionRegistry;
 pub use self::session_view::{Attention, SessionView};
 pub use self::sessions::title_from_prompt;
 pub mod merge_it;
+pub mod research_menu;
 pub mod skillgen;
 mod slash;
 pub mod spec_menu;

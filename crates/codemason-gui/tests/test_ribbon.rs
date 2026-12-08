@@ -79,7 +79,9 @@ fn test_ribbon_commands_are_ones_the_window_has() {
                 | MenuAction::Cleanup
                 | MenuAction::SpecCreate
                 | MenuAction::SpecList
-                | MenuAction::SpecImplement,
+                | MenuAction::SpecImplement
+                | MenuAction::ResearchCreate
+                | MenuAction::ResearchList,
             )
             | RibbonAction::Files(_) => {}
         }

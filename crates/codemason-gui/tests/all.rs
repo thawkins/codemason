@@ -234,6 +234,8 @@ mod test_question_widget;
 mod test_quit_confirm_gui;
 #[path = "test_research.rs"]
 mod test_research;
+#[path = "test_research_menu_gui.rs"]
+mod test_research_menu_gui;
 #[path = "test_ribbon_overflow_gui.rs"]
 mod test_ribbon_overflow_gui;
 #[path = "test_runtime_context.rs"]

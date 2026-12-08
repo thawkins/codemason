@@ -58,6 +58,7 @@ pub mod progress;
 pub mod properties;
 pub mod provider;
 pub mod rename;
+pub mod research_create;
 pub mod router;
 pub mod session_menu;
 pub mod shortcuts;
@@ -335,7 +336,8 @@ pub fn locks_prompt(app: &App) -> bool {
 
 /// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
 /// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
-/// dialogs, the diff overlay, the Template dialog or the Wrap it confirmation.
+/// dialogs, the Research Create dialog, the diff overlay, the Template dialog
+/// or the Wrap it confirmation.
 ///
 /// Both the key router and the native-menu gate read this one list, so a
 /// new overlay cannot be added to one and missed by the other (the Template
@@ -357,6 +359,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || cleanup_progress::is_open(ctx)
         || spec_create::is_open(ctx)
         || spec_implement::is_open(ctx)
+        || research_create::is_open(ctx)
         || diff_view::is_open(ctx)
         || template::is_open(ctx)
         || wrap_it::is_open(ctx)
