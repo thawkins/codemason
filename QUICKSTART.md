@@ -1580,7 +1580,10 @@ conflicts, every review thread resolved, and the forge says it can merge) it
 is merged with the repository's default method and its branch is deleted.
 The request's card in the Auto-fix panel then starts with `auto-merge on`.
 The ribbon's **Agent > Run** group carries both ends of that cycle without a
-typed prompt. **Wrap it**, after **Resume**, asks the focused session to commit
+typed prompt. **Wrap it**, after **Resume**, asks first - a confirmation dialog
+names what it is about to do, and the command runs only when you confirm it with
+the filled button or `Enter` (`Esc` or Cancel closes the dialog and runs
+nothing) - then asks the focused session to commit
 the changes *it* made (reading `git status` first and leaving another hand's
 edits and untracked files out of the commit), push the branch, open the pull
 request against the branch it was derived from and turn Auto-fix on; it refuses

@@ -68,6 +68,7 @@ pub mod swarm;
 pub mod template;
 pub mod theme_editor;
 pub mod which_key;
+pub mod wrap_it;
 
 use codemason_app_core::app::{App, ProviderSetupStep};
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
@@ -334,7 +335,7 @@ pub fn locks_prompt(app: &App) -> bool {
 
 /// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
 /// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
-/// dialogs, the diff overlay or the Template dialog.
+/// dialogs, the diff overlay, the Template dialog or the Wrap it confirmation.
 ///
 /// Both the key router and the native-menu gate read this one list, so a
 /// new overlay cannot be added to one and missed by the other (the Template
@@ -358,6 +359,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || spec_implement::is_open(ctx)
         || diff_view::is_open(ctx)
         || template::is_open(ctx)
+        || wrap_it::is_open(ctx)
 }
 
 /// Draw the active dialog ([`active`]), if any.

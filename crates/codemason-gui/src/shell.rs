@@ -603,6 +603,9 @@ impl Shell {
             if let Some(goal) = dialogs::swarm::show(ui.ctx(), &palette) {
                 self.app.start_swarm(&goal, None);
             }
+            if dialogs::wrap_it::show(ui.ctx(), &palette) {
+                self.run_wrap_it(ui.ctx());
+            }
             if let Some(choice) = dialogs::cleanup::show(ui.ctx(), &palette) {
                 self.run_cleanup(ui.ctx(), choice);
             }
@@ -842,6 +845,11 @@ impl Shell {
                 // The template picker needs a name, so it asks for one.
                 dialogs::template::open(ctx, &self.app);
             }
+            MenuAction::Command(UiCommand::WrapIt) => {
+                // Wrap it commits, pushes and opens a request, so it asks first
+                // (`dialogs::wrap_it::show` runs it once the answer is yes).
+                dialogs::wrap_it::open(ctx);
+            }
             // Everything below runs an App method, which `tokio::spawn`s, so
             // it needs the runtime the window's sources carry.
             MenuAction::Key(key) => {
@@ -871,9 +879,27 @@ impl Shell {
         ctx.request_repaint();
     }
 
-    /// Run a status-bar service chip's toggle as the ribbon runs its commands.
+    /// Run the status-bar service chip's toggle as the ribbon runs its commands.
     fn run_service_command(&mut self, ctx: &egui::Context, command: UiCommand) {
         self.run_ribbon_action(ctx, RibbonAction::Menu(MenuAction::Command(command)));
+    }
+
+    /// Run the **Wrap it** command, now that its confirmation was answered.
+    ///
+    /// The command itself is app-core's ([`App::wrap_it`] through
+    /// `App::run_ui_command`), so the click that answers the dialog reaches the
+    /// same backend as the ribbon entry would have; the difference is only that
+    /// the person said yes first. Without attached sources there is no runtime
+    /// to run it on, so nothing runs.
+    fn run_wrap_it(&mut self, ctx: &egui::Context) {
+        let Some(sources) = self.sources.as_ref() else {
+            tracing::debug!("wrap it not run");
+            return;
+        };
+        sources
+            .runtime
+            .block_on(self.app.run_ui_command(UiCommand::WrapIt));
+        ctx.request_repaint();
     }
 
     /// Start removing the cleanup entries the person ticked, and report what

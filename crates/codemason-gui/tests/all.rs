@@ -363,6 +363,8 @@ mod test_teams_tui_gui;
 mod test_template_dialog_gui;
 #[path = "test_title_bar.rs"]
 mod test_title_bar;
+#[path = "test_wrap_it_confirmation_gui.rs"]
+mod test_wrap_it_confirmation_gui;
 
 /// Redirects the user-profile variables before any test runs.
 #[path = "../../../tests/common/profile_isolation.rs"]

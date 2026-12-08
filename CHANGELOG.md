@@ -4,6 +4,22 @@
 
 ### Added
 
+- Added: the ribbon's Agent > Run **Wrap it** entry asks before it acts. A click
+  opens a Material confirmation dialog
+  (`codemason_gui::dialogs::wrap_it`) whose body names what the command is about
+  to do - commit the changes this session made, push the branch, open the pull
+  request and turn Auto-fix on - and only the filled `Yes, wrap it` button (or
+  `Enter`) runs it, through the same `UiCommand::WrapIt` backend the click used
+  to reach. `Cancel`, `Esc` or a click outside closes the dialog and runs
+  nothing, and the dialog is part of `dialogs::overlay_open`, so while it asks
+  the shell routes no keys to the App: `Enter` and `Esc` answer the question
+  instead of sending the prompt or stopping a turn. The frame that opens it does
+  not answer it, so the press that asked cannot also confirm. `Enter` counts only
+  while this dialog is the one in front (the modal's `is_top_modal` with no popup
+  open, the two facts egui's own `Esc` check reads), so a permission dialog a
+  running session raises over it keeps the keyboard; and because egui answers a
+  keyboard-focused button on `Enter` without consuming the key, a focused
+  **Cancel** is decided first and never commits, pushes or opens a request.
 - Added: the ribbon's Home tab has a new **Resources** group carrying a
   **CodeIndex** entry, drawn with the `database` icon (added to the bundled icon
   subset and its recorded rebuild command). It opens a Material dialog
