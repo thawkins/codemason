@@ -106,6 +106,8 @@ mod test_bridge;
 mod test_cleanup_dialog_gui;
 #[path = "test_clipboard.rs"]
 mod test_clipboard;
+#[path = "test_code_index_dialog_gui.rs"]
+mod test_code_index_dialog_gui;
 #[path = "test_command_palette.rs"]
 mod test_command_palette;
 #[path = "test_dialog_bounds_gui.rs"]

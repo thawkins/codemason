@@ -41,6 +41,7 @@ pub mod about;
 pub mod banner;
 pub mod cleanup;
 pub mod cleanup_progress;
+pub mod code_index;
 pub mod confirm;
 pub mod context_menu;
 pub mod diff_view;
@@ -342,6 +343,7 @@ pub fn locks_prompt(app: &App) -> bool {
 #[must_use]
 pub fn overlay_open(ctx: &egui::Context) -> bool {
     about::is_open(ctx)
+        || code_index::is_open(ctx)
         || swarm::is_open(ctx)
         || cleanup::is_open(ctx)
         || cleanup_progress::is_open(ctx)

@@ -73,6 +73,7 @@ fn test_ribbon_commands_are_ones_the_window_has() {
             RibbonAction::Menu(
                 MenuAction::Key(_)
                 | MenuAction::About
+                | MenuAction::CodeIndex
                 | MenuAction::Swarm
                 | MenuAction::Cleanup
                 | MenuAction::SpecCreate

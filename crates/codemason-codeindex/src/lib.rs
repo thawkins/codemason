@@ -233,6 +233,17 @@ impl CodeIndex {
         self.graph_total.store(total, Ordering::Relaxed);
     }
 
+    /// Set the reindex progress counters directly (for testing).
+    ///
+    /// A real reindex parses each chunk without holding the store lock, so a
+    /// status probe can answer while one is running; the counters are what say
+    /// so. Setting them is the only way to reproduce that from a test.
+    #[doc(hidden)]
+    pub fn set_reindex_progress_for_test(&self, done: u32, total: u32) {
+        self.reindex_done.store(done, Ordering::Relaxed);
+        self.reindex_total.store(total, Ordering::Relaxed);
+    }
+
     /// Lock the store, recovering a poisoned guard so a panicking thread
     /// during indexing cannot cascade panics into every subsequent user call.
     ///
@@ -497,9 +508,15 @@ impl CodeIndex {
         let mut stats = store.get_stats().ok()?;
         drop(store);
 
-        if let Ok(fts) = self.fts.try_lock() {
-            stats.fts_doc_count = fts.doc_count().unwrap_or(0);
-        }
+        // A status without the full-text count is not a status this probe can
+        // give honestly: `get_stats` leaves `fts_doc_count` at 0, so a held
+        // FTS lock would be reported as an *empty* index (and every caller's
+        // "FTS is empty, rebuild it" warning would fire on a healthy index
+        // that a background commit is merely writing to). Report the index as
+        // busy instead, as the contract above states.
+        let fts = self.fts.try_lock().ok()?;
+        stats.fts_doc_count = fts.doc_count().unwrap_or(0);
+        drop(fts);
 
         // Graph dataset counts. `edge_count` and `community_count` are plain
         // COUNT(*)s over the indexed edge tables, but `graph_node_count` has to

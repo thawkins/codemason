@@ -62,6 +62,8 @@ pub enum MenuAction {
     Command(UiCommand),
     /// Open the About dialog ([`crate::dialogs::about`]).
     About,
+    /// Open the Code Index dialog ([`crate::dialogs::code_index`]).
+    CodeIndex,
     /// Open the Swarm prompt dialog ([`crate::dialogs::swarm`]).
     Swarm,
     /// Open the Cleanup dialog ([`crate::dialogs::cleanup`]).

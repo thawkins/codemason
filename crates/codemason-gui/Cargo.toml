@@ -16,6 +16,9 @@ workspace = true
 codemason-agent = { path = "../codemason-agent" }
 codemason-storage = { path = "../codemason-storage" }
 codemason-app-core = { workspace = true }
+# The Code Index dialog reports what the code index says (`IndexStats`,
+# `GraphStatus`); the crate is already in the build through app-core.
+codemason-codeindex = { path = "../codemason-codeindex" }
 codemason-connectors = { workspace = true }
 # The Plugin Store dialog names the store kind (`StoreKind`).
 codemason-plugins = { workspace = true }

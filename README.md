@@ -297,7 +297,14 @@ per-project state lives in `.codemason/`. Start with
   that was checked, and performed on the binding's own repository and host so a
   checkout in another repository cannot redirect it - raising a `Can't merge`
   box that names what holds the request instead of appearing to do nothing when
-  it cannot.
+  it cannot. The ribbon's **Home > Resources** group carries **CodeIndex**, a
+  dialog reporting what the code index is doing (active, reindexing a file
+  count, building the code graph, or held by a background run), how big its
+  index is - indexed files, symbols, references, full-text documents, the
+  source it read and its size on disk, the language breakdown and the last
+  full and incremental runs - what the semantic graph holds, and the
+  `<project>/.codemason/codeindex` path it all lives at, with a hint naming
+  `/codeindex on` or `/codeindex rebuild` when there is something to fix.
   `Ctrl+P` opens a command palette over
   actions, slash commands, themes, agents and sessions; every shortcut can be
   rebound in

@@ -144,6 +144,25 @@ fn test_try_status_returns_none_when_store_locked() {
     );
 }
 
+#[test]
+fn test_try_status_returns_none_when_fts_locked() {
+    let dir = TempDir::new().unwrap();
+    write_rust_file(&dir);
+    let idx = CodeIndex::open(&make_config(&dir)).unwrap();
+    idx.full_reindex().unwrap();
+
+    // The full-text count is only known while its own mutex is free. Reporting
+    // a status without it leaves `fts_doc_count` at the 0 that `get_stats`
+    // starts from, which every caller reads as "the FTS index is empty, rebuild
+    // it" - a false alarm on a healthy index that a background commit is merely
+    // writing to.
+    let _fts = idx.fts_for_test();
+    assert!(
+        idx.try_status().is_none(),
+        "try_status must return None while the FTS lock is held"
+    );
+}
+
 /// The status poll must not redo the graph node union on every frame.
 ///
 /// `graph_node_count` is `COUNT(*)` over the de-duplicated union of both
