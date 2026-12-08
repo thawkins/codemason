@@ -161,6 +161,34 @@
 
 ### Changed
 
+- Changed: a `/research` run's progress is drawn as a **Material card in the
+  transcript of the session that started it**, in place of the run's own
+  progress message (`codemason_gui::panels::research_widget`). The transcript
+  recognises that message (`TranscriptBlock::ResearchRun`, from the
+  `[research] Research Progress - \`<name>\`` first line) and draws the live
+  tracker behind it: a header (a spinner that turns while the run goes, the run
+  name, and a `Complete`/`Failed` badge once it has stopped), the topic on one
+  line, a **phase rail** - the new `material::stepper`, one node per phase the
+  run has reported, in run order, so ten synthesis steps are one node - one
+  activity line (the last step's detail, first line only, cut at the card's
+  edge with the whole text on hover), the counts as one cluster with zeros left
+  out (`12 fetched - 1 failed - 3 excluded`, never `0 failed`), the web phase's
+  window as a `linear_progress` bar with the seconds left beside it instead of a
+  text countdown, and a `28 steps` disclosure that opens the full log at the
+  small size. Three rules do the work, and they are why a step is not simply
+  redrawn smaller: colour carries state and text does not (only the rail's
+  nodes, the bar and the state badge are coloured - the old view painted a whole
+  sentence in `error`), one row per phase rather than per event, and nothing is
+  deleted (every step is one click away). A `/research deck` run draws the same
+  card over its fixed stage list, so one run is one shape whichever command
+  started it. The panel that drew the same trackers a second time above the
+  transcript (`panels::research::research_ui`) is removed: one run, one surface,
+  plus the status bar's existing `web:MM:SS` chip for a reader who has scrolled
+  away. `ResearchProgress` also records the web phase's window
+  (`web_phase_secs`) beside its deadline, which the bar needs and the deadline
+  alone cannot give, and `codemason_app_core::deck_progress` re-exports
+  `DeckStepStatus` so a frontend can name a stage row's type.
+
 - Changed: the GUI model picker (`/model`, `/provider` and a Model Router tier's
   model list) now shows what each model can do and how much it holds, so two
   models can be compared before one is chosen. Every row is a Material

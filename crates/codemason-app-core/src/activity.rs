@@ -141,7 +141,11 @@ impl ActivitySummary {
             // A spec run's progress card is the run's own report: folding it
             // into an activity row would hide the progress it exists to show.
             | TranscriptBlock::Spec { .. }
-            | TranscriptBlock::SpecSettled { .. } => {}
+            | TranscriptBlock::SpecSettled { .. }
+            // A research run reports its own progress in its own card, so it
+            // is not activity to fold: folding it would hide the rail that
+            // says where the run is.
+            | TranscriptBlock::ResearchRun { .. } => {}
         }
     }
 

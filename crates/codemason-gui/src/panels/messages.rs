@@ -101,6 +101,7 @@ use codemason_app_core::markdown::{
 use codemason_app_core::message_blocks::{ToolState, TranscriptBlock, message_to_blocks};
 use codemason_app_core::message_lines::MESSAGE_STREAM_MIN_INTERVAL;
 use codemason_app_core::message_text::canonical_tool_name;
+use codemason_app_core::research_progress::ResearchProgress;
 use codemason_app_core::styled::StyledLine;
 use codemason_app_core::transcript_prefs::{ThinkingDisplay, TranscriptPrefs, Verbosity};
 use codemason_types::sanitize_terminal::sanitize_terminal;
@@ -117,6 +118,7 @@ use crate::panels::code_block::{CodeAction, code_block_ui};
 use crate::panels::mermaid::{is_mermaid, mermaid_ui};
 use crate::panels::plan_widget;
 use crate::panels::question_widget::{self, QuestionAction, QuestionBlock, QuestionChoice};
+use crate::panels::research_widget;
 use crate::panels::spec_widget;
 use crate::styled_text::{Bold, FONT_SIZE, styled_to_layout_job};
 
@@ -529,6 +531,7 @@ impl Entry {
                     TranscriptBlock::SpecSettled { outcome, .. } => {
                         spec_widget::settled_height(outcome, rows.label)
                     }
+                    TranscriptBlock::ResearchRun { .. } => research_card_height(rows),
                     TranscriptBlock::Code { .. } => lines.mul_add(
                         rows.code,
                         rows.header + space::XS + CARD_PADDING + CARD_STROKE,
@@ -653,6 +656,35 @@ fn plan_card_height(text: &str, rows: RowHeights) -> f32 {
 /// The height the record is expected to take.
 fn settled_plan_card_height(rows: RowHeights) -> f32 {
     CARD_STROKE.mul_add(2.0, CARD_PADDING.mul_add(2.0, rows.label))
+}
+
+/// The estimated height of a research run's collapsed card, in points: the
+/// card's padding, its header, the topic, the phase rail, the activity line,
+/// the counts and the disclosure row.
+///
+/// Its opened log is not modelled, as an opened Auto-fix row's details are
+/// not: the estimate only has to be close, because the card is measured once
+/// it is laid out and the view keeps that height from then on.
+///
+/// # Arguments
+///
+/// * `rows` - the row heights of the current style.
+///
+/// # Returns
+///
+/// The height the card is expected to take.
+fn research_card_height(rows: RowHeights) -> f32 {
+    // The header, the topic, the activity and the counts are one row each; the
+    // rail is a node and the label beneath it; the disclosure is a dense row.
+    let labels = rows.label.mul_add(
+        4.0,
+        crate::material::stepper::NODE + crate::material::stepper::LABEL_GAP,
+    );
+    let chrome = CARD_PADDING.mul_add(2.0, crate::material::list::DENSE_HEIGHT);
+    // The card spaces its bands by `space::SM`, with a tighter gap either side
+    // of the rail.
+    let gaps = space::SM.mul_add(4.0, space::XS * 2.0);
+    CARD_STROKE.mul_add(2.0, labels + chrome + gaps)
 }
 
 /// The row heights a message estimate is built from.
@@ -1079,6 +1111,7 @@ impl MessagesView {
                         // its asking session and request id (FR-003).
                         app.session.session_id.as_deref().unwrap_or_default(),
                         &app.cwd_path,
+                        &app.research_progress,
                     );
                     if to_bottom {
                         // Scroll to the end of the content; once there, the
@@ -1854,6 +1887,7 @@ impl MessagesView {
         prefs: TranscriptPrefs,
         session: &str,
         root: &Path,
+        research: &[ResearchProgress],
     ) {
         let width = ui.available_width().max(1.0);
         if self.offsets_dirty {
@@ -1901,6 +1935,7 @@ impl MessagesView {
                 thinking: prefs.thinking,
                 session,
                 root,
+                research,
             };
             draw_message(&mut child, entry, style, &mut self.markdown, &mut actions);
             for action in actions {
@@ -1967,6 +2002,10 @@ struct BlockStyle<'a> {
     /// The session's folder: relative image paths in replies resolve
     /// against it.
     root: &'a Path,
+    /// Every run app-core is tracking, so a research progress message can be
+    /// drawn as its card from the live tracker rather than re-parsed from the
+    /// log the message holds (see [`crate::panels::research_widget`]).
+    research: &'a [ResearchProgress],
 }
 
 /// Draw one message: its frame for the role, then its blocks. A pending
@@ -2051,6 +2090,7 @@ fn draw_blocks(
         thinking,
         session,
         root,
+        research,
     } = style;
     ui.spacing_mut().item_spacing.y = space::XS;
     let mut drawn = 0;
@@ -2196,6 +2236,24 @@ fn draw_blocks(
                     },
                 );
             }
+            // A research run is drawn as its card from the live tracker, so the
+            // rail, the counts and the clock are the ones app-core holds. The
+            // message's own log is the fallback: a tracker replaced by a new run
+            // under the same name leaves the text to draw rather than a card
+            // describing a run that is gone.
+            //
+            // The tracker is matched by name *and* the session that owns it,
+            // because the tracker list is app-wide while a message belongs to
+            // this session's transcript: a second session starting a run under
+            // the same name would otherwise be drawn over this run's saved log.
+            TranscriptBlock::ResearchRun { name, text } => {
+                match research.iter().find(|progress| {
+                    &progress.name == name && progress.session_id.as_deref() == Some(style.session)
+                }) {
+                    Some(progress) => research_widget::run_ui(ui, palette, progress),
+                    None => markdown_ui(ui, markdown, text, root),
+                }
+            }
             TranscriptBlock::Tool {
                 lines,
                 status_label,
@@ -2235,7 +2293,10 @@ fn hides_as_thinking(block: &TranscriptBlock) -> bool {
         | TranscriptBlock::Plan { .. }
         | TranscriptBlock::PlanSettled { .. }
         | TranscriptBlock::Spec { .. }
-        | TranscriptBlock::SpecSettled { .. } => false,
+        | TranscriptBlock::SpecSettled { .. }
+        // A run's card is its own surface: it is never thinking, never folded
+        // into an activity run, and holds no diff.
+        | TranscriptBlock::ResearchRun { .. } => false,
     }
 }
 
@@ -2959,9 +3020,10 @@ fn activity_ui(
                     | TranscriptBlock::Plan { .. }
                     | TranscriptBlock::PlanSettled { .. }
                     | TranscriptBlock::Spec { .. }
-                    | TranscriptBlock::SpecSettled { .. } => {}
-                    TranscriptBlock::Diff(diff) => {
-                        diff_ui(ui, id.with(index), entry, diff, palette, actions);
+                    | TranscriptBlock::SpecSettled { .. }
+                    | TranscriptBlock::ResearchRun { .. } => {}
+                TranscriptBlock::Diff(diff) => {
+                    diff_ui(ui, id.with(index), entry, diff, palette, actions);
                     }
                 }
             }
@@ -2991,7 +3053,8 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
                     | TranscriptBlock::Plan { .. }
                     | TranscriptBlock::PlanSettled { .. }
                     | TranscriptBlock::Spec { .. }
-                    | TranscriptBlock::SpecSettled { .. } => None,
+                    | TranscriptBlock::SpecSettled { .. }
+                    | TranscriptBlock::ResearchRun { .. } => None,
                 }));
             }
             TranscriptBlock::Markdown(_)
@@ -3007,7 +3070,8 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
             | TranscriptBlock::Plan { .. }
             | TranscriptBlock::PlanSettled { .. }
             | TranscriptBlock::Spec { .. }
-            | TranscriptBlock::SpecSettled { .. } => {}
+            | TranscriptBlock::SpecSettled { .. }
+            | TranscriptBlock::ResearchRun { .. } => {}
         }
     }
     diffs
@@ -3064,7 +3128,8 @@ fn thinking_only(group: &ActivityGroup) -> Option<Vec<&[StyledLine]>> {
             | TranscriptBlock::Plan { .. }
             | TranscriptBlock::PlanSettled { .. }
             | TranscriptBlock::Spec { .. }
-            | TranscriptBlock::SpecSettled { .. } => None,
+            | TranscriptBlock::SpecSettled { .. }
+            | TranscriptBlock::ResearchRun { .. } => None,
         })
         .collect()
 }

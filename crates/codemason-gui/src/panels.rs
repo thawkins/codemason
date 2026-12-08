@@ -40,7 +40,7 @@ pub mod profile;
 pub mod prompt;
 pub mod question_widget;
 pub mod queue;
-pub mod research;
+pub mod research_widget;
 pub mod rows;
 pub mod sessions;
 pub mod spec_widget;

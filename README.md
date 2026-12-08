@@ -240,7 +240,14 @@ per-project state lives in `.codemason/`. Start with
   driver `/resume` continues it from while nothing is executing - and,
   once the run ends, one filled record in the card's place naming the outcome
   (`implemented`, `completed` or `stopped`) and how to resume a stopped run, so a
-  nine-task run no longer leaves nine messages restating its progress, native
+  nine-task run no longer leaves nine messages restating its progress, a running
+  `/research` run drawn as a Material card in the transcript of the session that
+  started it - a spinner, the run's name and topic, a rail of the phases it has
+  reported with the one under way marked, one line saying what it is doing
+  now, its fetched/failed/excluded counts with the zeros left out, the web
+  phase's window as a bar, and a `28 steps` row that opens the full log - so
+  the progress reads as one picture instead of a list of a line per event,
+  and a `/research deck` run draws the same card over its stage list, native
   file dialogs for attaching images and opening projects (an image staged for
   the next message shows as a removable thumbnail above the editor, its close
   mark drops just that image and leaves the file on disk, and double-clicking
