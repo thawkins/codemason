@@ -227,7 +227,14 @@ per-project state lives in `.codemason/`. Start with
   the decision once it is taken, so the plan is read where it was written
   without a modal covering the transcript, a background session's plan never
   blocks the window, and `Tab`/`Enter` reach the card's own buttons without
-  also cycling agents or sending the prompt's draft, native
+  also cycling agents or sending the prompt's draft, a running `/research`
+  run drawn as a Material card in the transcript of the session that started
+  it - a spinner, the run's name and topic, a rail of the phases it has
+  reported with the one under way marked, one line saying what it is doing
+  now, its fetched/failed/excluded counts with the zeros left out, the web
+  phase's window as a bar, and a `28 steps` row that opens the full log - so
+  the progress reads as one picture instead of a list of a line per event,
+  and a `/research deck` run draws the same card over its stage list, native
   file dialogs for attaching images and opening projects (an image staged for
   the next message shows as a removable thumbnail above the editor, its close
   mark drops just that image and leaves the file on disk, and double-clicking

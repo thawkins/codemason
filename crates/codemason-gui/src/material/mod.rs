@@ -19,6 +19,7 @@
 //! - [`sheet`]: the navigation drawer, its items, and side sheets;
 //! - [`chip`]: assist and filter chips;
 //! - [`badge`]: small state-label pills;
+//! - [`stepper`]: a horizontal rail of steps, one node each, labelled beneath;
 //! - [`strip`]: a header's named facts, one strip per line, and the single
 //!   lines and paragraphs a pane states under them;
 //! - [`thumbnail`]: a removable image thumbnail;
@@ -42,6 +43,7 @@ pub mod list;
 pub mod menu;
 pub mod segmented;
 pub mod sheet;
+pub mod stepper;
 pub mod strip;
 pub mod tabs;
 pub mod text_field;

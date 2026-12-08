@@ -104,6 +104,14 @@ pub struct ResearchProgress {
     /// the TUI renders a live countdown from this instant (FR-010, FR-013).
     /// Cleared when the web phase ends or the deadline is reached.
     pub web_phase_deadline: Option<std::time::Instant>,
+    /// The window the web phase was given, in seconds, as `web_phase_start`
+    /// reported it.
+    ///
+    /// Stored beside [`Self::web_phase_deadline`] so a surface can draw the
+    /// phase's elapsed share as a determinate bar instead of re-deriving the
+    /// window from the deadline alone, which it cannot: the deadline says when
+    /// the phase ends, not when it began. Cleared with the deadline.
+    pub web_phase_secs: Option<u64>,
     /// The stage rows of a `/research deck` run (spec `diffdeck` FR-031).
     ///
     /// Empty for every other research command. A deck run's progress is a
@@ -117,6 +125,16 @@ pub struct ResearchProgress {
     /// also reports a finalize-phase `Done` ("tier done") before its count,
     /// so for it that step is not the end.
     pub completes_at_finalize: bool,
+    /// The session that started this run, stamped when app-core registers it.
+    ///
+    /// A frontend resolves a run's progress message against its live tracker by
+    /// name *and* owning session: [`App::research_progress`] is app-wide while a
+    /// message belongs to one session's transcript, so a second session starting
+    /// a run under the same name must not be drawn over the first session's
+    /// finished log.
+    ///
+    /// [`App::research_progress`]: crate::app::App#structfield.research_progress
+    pub session_id: Option<String>,
 }
 
 impl ResearchProgress {
@@ -136,8 +154,10 @@ impl ResearchProgress {
             youtube_count: 0,
             excluded_count: 0,
             web_phase_deadline: None,
+            web_phase_secs: None,
             deck: None,
             completes_at_finalize: false,
+            session_id: None,
         }
     }
 
@@ -175,8 +195,17 @@ impl ResearchProgress {
             && status == StepStatus::Done
         {
             self.done = true;
-            self.web_phase_deadline = None;
+            self.clear_web_deadline();
         }
+    }
+
+    /// Clear the web phase's deadline and the window it was given.
+    ///
+    /// The two are one fact, so every site that ends the phase's clock - the
+    /// deadline notice, the run finishing, the run failing - clears both.
+    fn clear_web_deadline(&mut self) {
+        self.web_phase_deadline = None;
+        self.web_phase_secs = None;
     }
 
     /// Record one step update (the body of [`Self::apply`]).
@@ -219,7 +248,7 @@ impl ResearchProgress {
         if is_deadline_event {
             // Clear the wall-clock deadline first, before rewriting the
             // detail text, so the clear predicate still matches (T-006/T-009).
-            self.web_phase_deadline = None;
+            self.clear_web_deadline();
             detail = format!(
                 "**Web phase deadline reached** - {} source(s) captured before timeout; proceeding to synthesis",
                 self.fetched_count
@@ -243,12 +272,13 @@ impl ResearchProgress {
             {
                 self.web_phase_deadline =
                     Some(std::time::Instant::now() + std::time::Duration::from_secs(secs));
+                self.web_phase_secs = Some(secs);
             }
         }
         // The web phase has ended when we see the deadline-reached diagnostic
         // or when the run leaves the web phase for analysis/synthesis.
         if phase == SessionPhase::Web && detail.contains("web_deadline") {
-            self.web_phase_deadline = None;
+            self.clear_web_deadline();
         }
         // If the last step is the same phase and now we're marking it done
         // or skipped, update it in place rather than appending a duplicate
@@ -282,7 +312,7 @@ impl ResearchProgress {
         self.youtube_count = youtube_count;
         self.excluded_count = excluded_count;
         self.done = true;
-        self.web_phase_deadline = None;
+        self.clear_web_deadline();
     }
 
     /// Mark the run as ended by a failure.
@@ -291,7 +321,7 @@ impl ResearchProgress {
     /// this it would stay "running" and keep any web-phase countdown alive.
     pub fn fail(&mut self) {
         self.done = true;
-        self.web_phase_deadline = None;
+        self.clear_web_deadline();
     }
 
     /// Render the tracker as a markdown log list for the message window.

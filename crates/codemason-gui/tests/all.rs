@@ -174,6 +174,8 @@ mod test_material_menu;
 mod test_material_segmented;
 #[path = "test_material_sheet.rs"]
 mod test_material_sheet;
+#[path = "test_material_stepper.rs"]
+mod test_material_stepper;
 #[path = "test_material_strip.rs"]
 mod test_material_strip;
 #[path = "test_material_tabs.rs"]
@@ -236,6 +238,8 @@ mod test_quit_confirm_gui;
 mod test_research;
 #[path = "test_research_menu_gui.rs"]
 mod test_research_menu_gui;
+#[path = "test_research_widget.rs"]
+mod test_research_widget;
 #[path = "test_ribbon_overflow_gui.rs"]
 mod test_ribbon_overflow_gui;
 #[path = "test_runtime_context.rs"]

@@ -226,6 +226,21 @@ async fn test_finished_run_frees_its_name() {
     assert!(freed, "the name is released when the run's task ends");
 }
 
+/// A run records the session that owns it, so a transcript can tell this run's
+/// tracker from another session's run of the same name.
+#[tokio::test]
+async fn test_a_run_records_the_session_that_owns_it() {
+    let mut app = app_with_session();
+    app.begin_research_progress(ResearchProgress::new("item", "item"));
+    assert_eq!(item_tracker(&app).session_id.as_deref(), Some("s1"));
+
+    // A run whose first notice arrives before its tracker was seeded belongs to
+    // the same session, or its message could not be resolved back to it.
+    let mut app = app_with_session();
+    cluster_report(&mut app, SessionPhase::Setup, "done", "workspace ready").await;
+    assert_eq!(item_tracker(&app).session_id.as_deref(), Some("s1"));
+}
+
 /// Publish one cluster-style progress report for run `item`.
 async fn cluster_report(app: &mut App, phase: SessionPhase, status: &str, detail: &str) {
     app.handle_event(Event::AgentNotice {

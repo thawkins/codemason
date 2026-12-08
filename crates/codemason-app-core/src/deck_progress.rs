@@ -23,8 +23,13 @@
 
 use std::sync::Arc;
 
-use codemason_research::deck_progress::{DeckEvent, DeckProgress, DeckStage, DeckStepStatus};
+use codemason_research::deck_progress::{DeckEvent, DeckProgress, DeckStage};
 use codemason_types::event::{Event, EventBus};
+
+/// A stage's state, re-exported because [`DeckStageRow::status`] is one: a
+/// frontend that draws a tracker has to be able to name its rows' type, and
+/// `codemason-gui` does not depend on the research crate.
+pub use codemason_research::deck_progress::DeckStepStatus;
 
 /// A sentinel marking an [`Event::AgentNotice`] message as a deck progress
 /// update. The remainder of the message is a JSON payload produced by

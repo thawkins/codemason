@@ -1,0 +1,314 @@
+//! Tests for `codemason_gui::panels::research_widget` on its own: the rules
+//! that make the card quiet. A run's steps become one row per phase, zero
+//! counts are left out, a run that ended says how, and the card draws one
+//! group node whose rail names the phase the run is in.
+
+#[path = "support_material.rs"]
+mod support_material;
+
+use std::time::{Duration, Instant};
+
+use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
+use codemason_gui::material::stepper::StepState;
+use codemason_gui::panels::research_widget::{
+    COMPLETE_WORD, Outcome, PHASES_LABEL, PhaseRow, RUN_LABEL, activity, counters,
+    deadline_fraction, outcome, phase_rows, phase_title, run_ui,
+};
+use egui::accesskit::Role;
+use egui_kittest::kittest::Queryable;
+
+/// A run that has reported setup done and is searching the web.
+fn searching() -> ResearchProgress {
+    let mut progress = ResearchProgress::new("rust-async", "async rust runtimes");
+    progress.apply(SessionPhase::Setup, StepStatus::Done, "workspace ready");
+    progress.apply(
+        SessionPhase::Web,
+        StepStatus::Started,
+        "searching 12 queries",
+    );
+    progress
+}
+
+#[test]
+fn test_research_widget_rows_are_one_per_phase() {
+    let mut progress = searching();
+    // Ten more reports, all in the synthesis phase a tiered run collapses its
+    // pipeline steps onto.
+    for step in 0..10 {
+        progress.apply(
+            SessionPhase::Synthesize,
+            StepStatus::Started,
+            format!("pipeline step: {step}"),
+        );
+    }
+    let rows = phase_rows(&progress);
+    assert_eq!(
+        rows,
+        vec![
+            PhaseRow {
+                phase: "setup",
+                state: StepState::Done
+            },
+            // The run has moved on from the web phase into synthesis, so the web
+            // node is finished rather than a second node ringing as current.
+            PhaseRow {
+                phase: "web",
+                state: StepState::Done
+            },
+            PhaseRow {
+                phase: "synthesize",
+                state: StepState::Current
+            },
+        ]
+    );
+}
+
+#[test]
+fn test_research_widget_rows_keep_the_last_status_of_a_phase() {
+    let mut progress = searching();
+    progress.apply(SessionPhase::Web, StepStatus::Done, "3 sources captured");
+    // The web phase keeps its finished state and does not gain a second row.
+    assert_eq!(
+        phase_rows(&progress),
+        vec![
+            PhaseRow {
+                phase: "setup",
+                state: StepState::Done
+            },
+            PhaseRow {
+                phase: "web",
+                state: StepState::Done
+            },
+        ]
+    );
+}
+
+#[test]
+fn test_research_widget_rows_are_in_run_order_whatever_order_they_arrive() {
+    let mut progress = ResearchProgress::new("rust-async", "async rust");
+    // A pipeline can report a later phase first when an earlier one is skipped.
+    progress.apply(
+        SessionPhase::Synthesize,
+        StepStatus::Started,
+        "synthesizing",
+    );
+    progress.apply(SessionPhase::Setup, StepStatus::Done, "workspace ready");
+    progress.apply(SessionPhase::Assemble, StepStatus::Started, "assembling");
+    let order: Vec<&str> = phase_rows(&progress).iter().map(|row| row.phase).collect();
+    assert_eq!(order, vec!["setup", "synthesize", "assemble"]);
+}
+
+#[test]
+fn test_research_widget_does_not_ring_a_phase_the_run_has_moved_past() {
+    // What a real run reports: Setup starts, its options are stored separately
+    // so no `Done` ever arrives for it, and Web starts next. Setup must not stay
+    // current - the rail would ring it for the rest of the run and announce it.
+    let mut progress = ResearchProgress::new("rust-async", "async rust");
+    progress.apply(
+        SessionPhase::Setup,
+        StepStatus::Started,
+        "resolving options",
+    );
+    progress.apply(SessionPhase::Web, StepStatus::Started, "searching");
+    assert_eq!(
+        phase_rows(&progress),
+        vec![
+            PhaseRow {
+                phase: "setup",
+                state: StepState::Done
+            },
+            PhaseRow {
+                phase: "web",
+                state: StepState::Current
+            },
+        ]
+    );
+}
+
+#[test]
+fn test_research_widget_rings_only_the_newest_open_phase() {
+    // Gathering phases can overlap; the rail can only say where the run is, and
+    // that is the phase it started most recently.
+    let mut progress = ResearchProgress::new("rust-async", "async rust");
+    progress.apply(SessionPhase::Web, StepStatus::Started, "searching");
+    progress.apply(
+        SessionPhase::Local,
+        StepStatus::Started,
+        "reading the corpus",
+    );
+    assert_eq!(
+        phase_rows(&progress),
+        vec![
+            PhaseRow {
+                phase: "web",
+                state: StepState::Done
+            },
+            PhaseRow {
+                phase: "local",
+                state: StepState::Current
+            },
+        ]
+    );
+}
+
+#[test]
+fn test_research_widget_rings_nothing_once_the_run_has_stopped() {
+    let mut progress = ResearchProgress::new("rust-async", "async rust");
+    progress.apply(SessionPhase::Web, StepStatus::Started, "searching");
+    progress.finish(3, 0, 0, 0);
+    assert_eq!(
+        phase_rows(&progress),
+        vec![PhaseRow {
+            phase: "web",
+            state: StepState::Pending
+        }]
+    );
+}
+
+#[test]
+fn test_research_widget_counts_leave_zeros_out() {
+    let mut progress = searching();
+    // Nothing fetched, failed or excluded yet: the card says nothing.
+    assert_eq!(counters(&progress), Vec::<String>::new());
+    progress.fetched_count = 12;
+    assert_eq!(counters(&progress), vec!["12 fetched".to_string()]);
+    progress.failed_count = 1;
+    assert_eq!(
+        counters(&progress),
+        vec!["12 fetched".to_string(), "1 failed".to_string()]
+    );
+}
+
+#[test]
+fn test_research_widget_counts_name_the_report_once_it_is_written() {
+    let mut progress = searching();
+    progress.fetched_count = 12;
+    progress.finish(40, 6, 1, 3);
+    // The finished run counts sources, not fetches, and reads as English.
+    assert_eq!(
+        counters(&progress),
+        vec![
+            "40 sources".to_string(),
+            "6 PDFs".to_string(),
+            "1 YouTube video".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn test_research_widget_outcome_says_how_a_run_ended() {
+    let mut progress = searching();
+    assert_eq!(outcome(&progress), Outcome::Running);
+    progress.finish(4, 0, 0, 0);
+    assert_eq!(outcome(&progress), Outcome::Complete);
+
+    // A run that failed reports an error as its last step.
+    let mut failed = searching();
+    failed.apply(
+        SessionPhase::Finalize,
+        StepStatus::Error,
+        "rust-async failed: provider unreachable",
+    );
+    failed.fail();
+    assert_eq!(outcome(&failed), Outcome::Failed);
+
+    // `/research cluster` finishes without a source count; that is not a
+    // failure.
+    let mut cluster = ResearchProgress::new("concepts", "concepts").completing_at_finalize();
+    cluster.apply(
+        SessionPhase::Finalize,
+        StepStatus::Done,
+        "wrote CONCEPTS.md",
+    );
+    assert_eq!(outcome(&cluster), Outcome::Complete);
+}
+
+#[test]
+fn test_research_widget_activity_is_the_last_detail_on_one_line() {
+    let mut progress = searching();
+    assert_eq!(activity(&progress), "searching 12 queries");
+    // Only the first line: a multi-line detail must not grow the card.
+    progress.apply(
+        SessionPhase::Web,
+        StepStatus::Started,
+        "line one\nline two\nline three",
+    );
+    assert_eq!(activity(&progress), "line one");
+    // Before any report the card still says something.
+    assert_eq!(
+        activity(&ResearchProgress::new("fresh", "topic")),
+        "Starting"
+    );
+}
+
+#[test]
+fn test_research_widget_deadline_fraction_measures_the_window() {
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(100);
+    // 100 of 200 seconds left is half the window gone.
+    assert!((deadline_fraction(deadline, 200, now) - 0.5).abs() < 0.01);
+    // An expired deadline is all of it.
+    assert!((deadline_fraction(now, 200, now) - 1.0).abs() < 0.01);
+    // A window of no seconds cannot be divided.
+    assert!((deadline_fraction(deadline, 0, now) - 1.0).abs() < 0.01);
+}
+
+#[test]
+fn test_research_widget_phase_titles_are_readable() {
+    assert_eq!(phase_title("setup"), "Setup");
+    assert_eq!(phase_title("synthesize"), "Synthesis");
+    assert_eq!(phase_title("supervisor_delegate"), "Research");
+    // An unknown phase is shown as it is rather than dropped.
+    assert_eq!(phase_title("future_phase"), "future_phase");
+}
+
+#[test]
+fn test_research_widget_draws_one_group_with_its_rail() {
+    let palette = support_material::palette();
+    let progress = searching();
+    let harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 320.0))
+        .build_ui(move |ui| run_ui(ui, &palette, &progress));
+    harness.get_by_role_and_label(Role::Group, &format!("{RUN_LABEL} - rust-async"));
+    // The rail replaces the step rows, and names the phase the run is in.
+    harness.get_by_role_and_label(
+        Role::ProgressIndicator,
+        "Research phases: step 2 of 2 - Web",
+    );
+}
+
+#[test]
+fn test_research_widget_draws_no_log_until_it_is_opened() {
+    let palette = support_material::palette();
+    let progress = searching();
+    let harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 320.0))
+        .build_ui(move |ui| run_ui(ui, &palette, &progress));
+    // The card is quiet: the two steps are behind one row.
+    harness.get_by_role_and_label(Role::ListItem, "2 steps");
+    assert!(harness.query_by_label_contains("workspace ready").is_none());
+    assert!(
+        harness
+            .query_by_label_contains("searching 12 queries")
+            .is_some()
+    );
+}
+
+#[test]
+fn test_research_widget_draws_a_completed_run_as_complete() {
+    let palette = support_material::palette();
+    let mut progress = searching();
+    progress.apply(SessionPhase::Web, StepStatus::Done, "3 sources captured");
+    progress.finish(4, 0, 0, 0);
+    let harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 320.0))
+        .build_ui(move |ui| run_ui(ui, &palette, &progress));
+    harness.get_by_label(COMPLETE_WORD);
+    harness.get_by_label("4 sources");
+    // No node is left turning on a finished card: every step is done, so the
+    // rail counts them.
+    harness.get_by_role_and_label(
+        Role::ProgressIndicator,
+        &format!("{PHASES_LABEL}: 2 of 2 done"),
+    );
+}
