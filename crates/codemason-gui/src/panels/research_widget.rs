@@ -37,9 +37,10 @@
 //! - **One line per phase, not per event.** [`phase_rows`] groups the tracker's
 //!   steps by phase and keeps the last status, so ten synthesis steps are one
 //!   node.
-//! - **Nothing is deleted.** Every step is one click away in the disclosure,
-//!   demoted to the small size and cut at the edge, so the card never hides a
-//!   fact - it only stops repeating it.
+//! - **Nothing is deleted.** The disclosure opens the run's whole record - the
+//!   progress message's own body, status icons, continuation lines, resolved
+//!   options and final totals included - so the card never hides a fact: it
+//!   only stops repeating it above the fold.
 //!
 //! A `/research deck` run draws the same card over its fixed stage list
 //! ([`DeckTracker`]), so one run is one shape whichever command started it.
@@ -50,7 +51,7 @@
 use std::time::Instant;
 
 use codemason_app_core::deck_progress::{DeckStepStatus, DeckTracker};
-use codemason_app_core::research_progress::{ResearchProgress, ResearchStep, StepStatus};
+use codemason_app_core::research_progress::{ResearchProgress, StepStatus};
 use egui::{RichText, Role, Sense, WidgetInfo};
 
 use crate::icons::{Icon, icon_label};
@@ -127,8 +128,8 @@ pub enum Outcome {
 pub struct PhaseRow {
     /// The phase's name, as `SessionPhase::as_str` spells it.
     pub phase: &'static str,
-    /// The last status the run reported for it.
-    pub status: StepStatus,
+    /// Where the phase is on the rail.
+    pub state: StepState,
 }
 
 /// How `progress` ended.
@@ -164,11 +165,16 @@ pub fn outcome(progress: &ResearchProgress) -> Outcome {
 }
 
 /// The phase rail of a research run: the phases its steps named, in
-/// [`PHASE_ORDER`], each with the last status reported for it.
+/// [`PHASE_ORDER`], each drawn in the state the run has left it in.
 ///
 /// Grouping is what turns seventeen pipeline steps into the phases they belong
 /// to. A phase the run never named is left out rather than drawn pending, so
 /// the rail is as long as the run, not as long as the pipeline could be.
+///
+/// A phase a run reports as started is not always reported finished -
+/// `/research` starts Setup and stores its configuration separately, then
+/// starts Web - so only the newest open phase is drawn current and the ones the
+/// run has moved past are drawn finished (see [`settle_open_states`]).
 ///
 /// # Arguments
 ///
@@ -179,34 +185,50 @@ pub fn outcome(progress: &ResearchProgress) -> Outcome {
 /// One row per reported phase, in run order.
 #[must_use]
 pub fn phase_rows(progress: &ResearchProgress) -> Vec<PhaseRow> {
-    let mut rows: Vec<PhaseRow> = Vec::new();
-    for step in &progress.steps {
-        match rows.iter_mut().find(|row| row.phase == step.phase) {
-            Some(row) => row.status = step.status,
-            None => rows.push(PhaseRow {
-                phase: step.phase,
-                status: step.status,
-            }),
+    // Each phase, the last status reported for it, and the index of that report
+    // - the report order is what says which open phase the run is actually in.
+    let mut grouped: Vec<(&'static str, StepStatus, usize)> = Vec::new();
+    for (index, step) in progress.steps.iter().enumerate() {
+        match grouped
+            .iter_mut()
+            .find(|(phase, _, _)| *phase == step.phase)
+        {
+            Some((_, status, last)) => {
+                *status = step.status;
+                *last = index;
+            }
+            None => grouped.push((step.phase, step.status, index)),
         }
     }
-    rows.sort_by_key(|row| {
+    grouped.sort_by_key(|(phase, _, _)| {
         PHASE_ORDER
             .iter()
-            .position(|phase| *phase == row.phase)
+            .position(|ordered| ordered == phase)
             .unwrap_or(PHASE_ORDER.len())
     });
-    rows
+    let current = grouped
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, status, _))| *status == StepStatus::Started)
+        .max_by_key(|(_, (_, _, last))| *last)
+        .map(|(position, _)| position);
+    let mut states: Vec<StepState> = grouped
+        .iter()
+        .map(|(_, status, _)| step_state(*status))
+        .collect();
+    settle_open_states(&mut states, progress.is_running(), current);
+    grouped
+        .iter()
+        .zip(states)
+        .map(|((phase, _, _), state)| PhaseRow { phase, state })
+        .collect()
 }
 
-/// The rail state a step status maps to.
-///
-/// A step that is still `Started` when the run has stopped is drawn pending
-/// rather than current: nothing is running any more, and a node that keeps
-/// turning on a finished card would say otherwise.
-fn step_state(status: StepStatus, running: bool) -> StepState {
+/// The rail state a step status maps to, before [`settle_open_states`] decides
+/// which open step is the current one.
+fn step_state(status: StepStatus) -> StepState {
     match status {
-        StepStatus::Started if running => StepState::Current,
-        StepStatus::Started => StepState::Pending,
+        StepStatus::Started => StepState::Current,
         StepStatus::Done => StepState::Done,
         StepStatus::Error => StepState::Failed,
         StepStatus::Excluded | StepStatus::Skipped => StepState::Skipped,
@@ -215,12 +237,47 @@ fn step_state(status: StepStatus, running: bool) -> StepState {
 
 /// The rail state a deck stage status maps to, with [`step_state`]'s rule for a
 /// stage a stopped run never finished.
-fn stage_state(status: DeckStepStatus, running: bool) -> StepState {
+fn stage_state(status: DeckStepStatus) -> StepState {
     match status {
-        DeckStepStatus::Started if running => StepState::Current,
-        DeckStepStatus::Started => StepState::Pending,
+        DeckStepStatus::Started => StepState::Current,
         DeckStepStatus::Done => StepState::Done,
         DeckStepStatus::Skipped => StepState::Skipped,
+    }
+}
+
+/// Leave one step marked current: the newest open one, and only while the run
+/// is going.
+///
+/// A run reports a step as started and does not always report it finished, and
+/// gathering phases can overlap, so a naive mapping leaves several steps current
+/// at once. That draws a ring round a phase the run has left behind and - since
+/// the labels are painted, not widgets, and the rail speaks as one node - makes
+/// [`crate::material::stepper::accessible_label`] announce the first of them, so
+/// a screen-reader user is told the run is in Setup while it synthesises. The
+/// step the run is in is the newest one it has started; the ones it has moved
+/// past are drawn finished, because the pipeline did move past them.
+///
+/// A stopped run marks nothing current: a node that keeps turning on a finished
+/// card would say the run is still going.
+///
+/// # Arguments
+///
+/// * `states` - the rail's states, in rail order, each already mapped from its
+///   status.
+/// * `running` - whether the run is still going.
+/// * `current` - the position in `states` of the newest open step.
+fn settle_open_states(states: &mut [StepState], running: bool, current: Option<usize>) {
+    for (index, state) in states.iter_mut().enumerate() {
+        if *state != StepState::Current {
+            continue;
+        }
+        *state = if !running {
+            StepState::Pending
+        } else if current == Some(index) {
+            StepState::Current
+        } else {
+            StepState::Done
+        };
     }
 }
 
@@ -319,22 +376,41 @@ fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
 }
 
-/// One step of the opened log: the phase and the detail's first line.
+/// The run's whole record, as the card's disclosure lists it: the progress
+/// message's own body, its header line aside (the card's header replaces that).
 ///
-/// The phase stays in the log because a log without it cannot be read once it
-/// is open; it is the *summary* that drops it.
-fn log_text(step: &ResearchStep) -> String {
-    let detail = step.detail.lines().next().unwrap_or_default().trim();
-    if detail.is_empty() {
-        step.phase.to_string()
-    } else {
-        format!("{} - {detail}", step.phase)
+/// The bands above the disclosure condense the run; this does not condense
+/// anything. It is the text the message holds - every step's status icon, the
+/// continuation lines of a multi-line detail, the resolved options and the final
+/// totals - because a summary that dropped them would replace the record rather
+/// than stand in front of it. Both trackers render it, so a `/research deck`
+/// run's stages keep their own statuses too.
+fn record(progress: &ResearchProgress) -> String {
+    let rendered = match &progress.deck {
+        Some(deck) => deck.render(&progress.name),
+        None => progress.render(),
+    };
+    match rendered.split_once('\n') {
+        Some((_, body)) => body.to_string(),
+        None => String::new(),
     }
 }
 
-/// One stage of a deck run's opened log.
-fn stage_log_text(row: &codemason_app_core::deck_progress::DeckStageRow) -> String {
-    format!("{} - {}{}", row.stage.label(), row.counter(), row.detail)
+/// Draw `record` in the opened disclosure, one line each.
+///
+/// A line is cut at the card's edge like every other line in the card, and its
+/// whole text is on hover: the record is reachable without widening the window.
+fn show_record(ui: &mut egui::Ui, palette: &Palette, record: &str) {
+    for text in record.trim_end().lines() {
+        line(
+            ui,
+            palette,
+            text,
+            text_size::SMALL,
+            rgb(palette.m3.on_surface_variant),
+            Weight::Regular,
+        );
+    }
 }
 
 /// The disclosure's own word for what it opens.
@@ -366,7 +442,7 @@ pub fn run_ui(ui: &mut egui::Ui, palette: &Palette, progress: &ResearchProgress)
         ui.add_space(space::XS);
         match &progress.deck {
             Some(deck) => deck_body(ui, palette, progress, deck, outcome),
-            None => research_body(ui, palette, progress, outcome),
+            None => research_body(ui, palette, progress),
         }
     });
     let response = ui.interact(
@@ -424,17 +500,11 @@ fn state_badge(outcome: Outcome) -> Option<(BadgeTone, &'static str)> {
 }
 
 /// A research run's rail, activity, counters, deadline bar and log.
-fn research_body(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    progress: &ResearchProgress,
-    outcome: Outcome,
-) {
-    let running = outcome == Outcome::Running;
+fn research_body(ui: &mut egui::Ui, palette: &Palette, progress: &ResearchProgress) {
     let rows = phase_rows(progress);
     let steps: Vec<Step<'_>> = rows
         .iter()
-        .map(|row| Step::new(phase_title(row.phase), step_state(row.status, running)))
+        .map(|row| Step::new(phase_title(row.phase), row.state))
         .collect();
     if !steps.is_empty() {
         stepper(ui, palette, &steps, PHASES_LABEL);
@@ -442,6 +512,7 @@ fn research_body(
     ui.add_space(space::XS);
     activity_and_counts(ui, palette, progress);
     deadline(ui, palette, progress);
+    let record = record(progress);
     log(
         ui,
         palette,
@@ -449,16 +520,7 @@ fn research_body(
         progress.steps.len(),
         "step",
         |ui| {
-            for step in &progress.steps {
-                line(
-                    ui,
-                    palette,
-                    &log_text(step),
-                    text_size::SMALL,
-                    rgb(palette.m3.on_surface_variant),
-                    Weight::Regular,
-                );
-            }
+            show_record(ui, palette, &record);
         },
     );
 }
@@ -472,10 +534,23 @@ fn deck_body(
     outcome: Outcome,
 ) {
     let running = outcome == Outcome::Running;
+    let mut states: Vec<StepState> = deck
+        .rows
+        .iter()
+        .map(|row| stage_state(row.status))
+        .collect();
+    // The stage the run is in is the last one it started; a deck run walks its
+    // fixed list in order, so the newest start is the last one reported.
+    let current = deck
+        .rows
+        .iter()
+        .rposition(|row| row.status == DeckStepStatus::Started);
+    settle_open_states(&mut states, running, current);
     let steps: Vec<Step<'_>> = deck
         .rows
         .iter()
-        .map(|row| Step::new(row.stage.label(), stage_state(row.status, running)))
+        .zip(states)
+        .map(|(row, state)| Step::new(row.stage.label(), state))
         .collect();
     if !steps.is_empty() {
         stepper(ui, palette, &steps, STAGES_LABEL);
@@ -492,6 +567,7 @@ fn deck_body(
             Weight::Regular,
         );
     }
+    let record = record(progress);
     log(
         ui,
         palette,
@@ -499,16 +575,7 @@ fn deck_body(
         deck.rows.len(),
         "stage",
         |ui| {
-            for row in &deck.rows {
-                line(
-                    ui,
-                    palette,
-                    &stage_log_text(row),
-                    text_size::SMALL,
-                    rgb(palette.m3.on_surface_variant),
-                    Weight::Regular,
-                );
-            }
+            show_record(ui, palette, &record);
         },
     );
 }

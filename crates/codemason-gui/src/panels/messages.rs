@@ -1991,8 +1991,15 @@ fn draw_blocks(
             // message's own log is the fallback: a tracker replaced by a new run
             // under the same name leaves the text to draw rather than a card
             // describing a run that is gone.
+            //
+            // The tracker is matched by name *and* the session that owns it,
+            // because the tracker list is app-wide while a message belongs to
+            // this session's transcript: a second session starting a run under
+            // the same name would otherwise be drawn over this run's saved log.
             TranscriptBlock::ResearchRun { name, text } => {
-                match research.iter().find(|progress| &progress.name == name) {
+                match research.iter().find(|progress| {
+                    &progress.name == name && progress.session_id.as_deref() == Some(style.session)
+                }) {
                     Some(progress) => research_widget::run_ui(ui, palette, progress),
                     None => markdown_ui(ui, markdown, text, root),
                 }

@@ -1801,11 +1801,12 @@ impl App {
                 // `/research create` handler seeded the tracker (or
                 // the run was started through a non-TUI path). Create
                 // it on demand so progress is never lost.
-                self.research_progress
-                    .push(crate::research_progress::ResearchProgress::new(
-                        decoded.name.clone(),
-                        decoded.topic.clone(),
-                    ));
+                let mut created = crate::research_progress::ResearchProgress::new(
+                    decoded.name.clone(),
+                    decoded.topic.clone(),
+                );
+                self.own_research_progress(&mut created);
+                self.research_progress.push(created);
                 let Some(last) = self.research_progress.last_mut() else {
                     // Logically unreachable: the entry was just pushed.
                     tracing::debug!("research progress list empty immediately after push");
@@ -3900,6 +3901,7 @@ impl App {
                 let mut progress =
                     crate::research_progress::ResearchProgress::new(name.clone(), name.clone());
                 progress.deck = Some(tracker);
+                self.own_research_progress(&mut progress);
                 self.research_progress.push(progress);
             }
         }
@@ -3917,9 +3919,10 @@ impl App {
     /// the new tracker is added.
     pub fn begin_research_progress(
         &mut self,
-        progress: crate::research_progress::ResearchProgress,
+        mut progress: crate::research_progress::ResearchProgress,
     ) {
         let name = progress.name.clone();
+        self.own_research_progress(&mut progress);
         if self.research_progress.iter().any(|p| p.name == name) {
             self.research_progress.retain(|p| p.name != name);
             let header_line = research_progress_header_line(&name);
@@ -3943,6 +3946,17 @@ impl App {
         }
         self.research_progress.push(progress);
         self.refresh_research_progress_message(&name);
+    }
+
+    /// Stamp `progress` with the session that owns it.
+    ///
+    /// The tracker list is app-wide while a progress message belongs to one
+    /// session's transcript, so the session a run belongs to is recorded on the
+    /// tracker: a transcript then resolves its message against the tracker by
+    /// name *and* session, and a same-named run in another session leaves the
+    /// message's own log to draw.
+    fn own_research_progress(&self, progress: &mut crate::research_progress::ResearchProgress) {
+        progress.session_id = self.session.session_id.clone();
     }
 
     /// Refresh the research progress message shown for topic `name`.

@@ -43,6 +43,22 @@ fn test_material_stepper_names_a_failed_step_over_a_pending_one() {
 }
 
 #[test]
+fn test_material_stepper_names_the_step_under_way_over_an_earlier_failure() {
+    // A run can fail a phase and carry on, so a rail reading done - failed -
+    // current is on its current step. Searching for both kinds in one pass would
+    // announce the failure and tell a screen-reader user the run had stopped.
+    let steps = [
+        Step::new("setup", StepState::Done),
+        Step::new("web", StepState::Failed),
+        Step::new("synthesize", StepState::Current),
+    ];
+    assert_eq!(
+        accessible_label(&steps, "Phases"),
+        "Phases: step 3 of 3 - synthesize"
+    );
+}
+
+#[test]
 fn test_material_stepper_counts_a_finished_run_as_done() {
     let steps = [
         Step::new("setup", StepState::Done),

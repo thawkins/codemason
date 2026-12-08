@@ -9,6 +9,7 @@ mod support_material;
 use std::time::{Duration, Instant};
 
 use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
+use codemason_gui::material::stepper::StepState;
 use codemason_gui::panels::research_widget::{
     COMPLETE_WORD, Outcome, PHASES_LABEL, PhaseRow, RUN_LABEL, activity, counters,
     deadline_fraction, outcome, phase_rows, phase_title, run_ui,
@@ -46,15 +47,17 @@ fn test_research_widget_rows_are_one_per_phase() {
         vec![
             PhaseRow {
                 phase: "setup",
-                status: StepStatus::Done
+                state: StepState::Done
             },
+            // The run has moved on from the web phase into synthesis, so the web
+            // node is finished rather than a second node ringing as current.
             PhaseRow {
                 phase: "web",
-                status: StepStatus::Started
+                state: StepState::Done
             },
             PhaseRow {
                 phase: "synthesize",
-                status: StepStatus::Started
+                state: StepState::Current
             },
         ]
     );
@@ -70,11 +73,11 @@ fn test_research_widget_rows_keep_the_last_status_of_a_phase() {
         vec![
             PhaseRow {
                 phase: "setup",
-                status: StepStatus::Done
+                state: StepState::Done
             },
             PhaseRow {
                 phase: "web",
-                status: StepStatus::Done
+                state: StepState::Done
             },
         ]
     );
@@ -93,6 +96,73 @@ fn test_research_widget_rows_are_in_run_order_whatever_order_they_arrive() {
     progress.apply(SessionPhase::Assemble, StepStatus::Started, "assembling");
     let order: Vec<&str> = phase_rows(&progress).iter().map(|row| row.phase).collect();
     assert_eq!(order, vec!["setup", "synthesize", "assemble"]);
+}
+
+#[test]
+fn test_research_widget_does_not_ring_a_phase_the_run_has_moved_past() {
+    // What a real run reports: Setup starts, its options are stored separately
+    // so no `Done` ever arrives for it, and Web starts next. Setup must not stay
+    // current - the rail would ring it for the rest of the run and announce it.
+    let mut progress = ResearchProgress::new("rust-async", "async rust");
+    progress.apply(
+        SessionPhase::Setup,
+        StepStatus::Started,
+        "resolving options",
+    );
+    progress.apply(SessionPhase::Web, StepStatus::Started, "searching");
+    assert_eq!(
+        phase_rows(&progress),
+        vec![
+            PhaseRow {
+                phase: "setup",
+                state: StepState::Done
+            },
+            PhaseRow {
+                phase: "web",
+                state: StepState::Current
+            },
+        ]
+    );
+}
+
+#[test]
+fn test_research_widget_rings_only_the_newest_open_phase() {
+    // Gathering phases can overlap; the rail can only say where the run is, and
+    // that is the phase it started most recently.
+    let mut progress = ResearchProgress::new("rust-async", "async rust");
+    progress.apply(SessionPhase::Web, StepStatus::Started, "searching");
+    progress.apply(
+        SessionPhase::Local,
+        StepStatus::Started,
+        "reading the corpus",
+    );
+    assert_eq!(
+        phase_rows(&progress),
+        vec![
+            PhaseRow {
+                phase: "web",
+                state: StepState::Done
+            },
+            PhaseRow {
+                phase: "local",
+                state: StepState::Current
+            },
+        ]
+    );
+}
+
+#[test]
+fn test_research_widget_rings_nothing_once_the_run_has_stopped() {
+    let mut progress = ResearchProgress::new("rust-async", "async rust");
+    progress.apply(SessionPhase::Web, StepStatus::Started, "searching");
+    progress.finish(3, 0, 0, 0);
+    assert_eq!(
+        phase_rows(&progress),
+        vec![PhaseRow {
+            phase: "web",
+            state: StepState::Pending
+        }]
+    );
 }
 
 #[test]

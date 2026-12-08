@@ -137,8 +137,8 @@ pub fn label_colour(state: StepState, palette: &Palette) -> Color32 {
 ///
 /// # Returns
 ///
-/// `<label>: step <n> of <m> - <name>` for the first step under way (or the
-/// first failed one when none is under way), else `<label>: <k> of <m> done`
+/// `<label>: step <n> of <m> - <name>` for the step under way, else for the
+/// first failed one when none is under way, else `<label>: <k> of <m> done`
 /// when every step reached is finished, and `<label>: nothing to show` for an
 /// empty rail.
 #[must_use]
@@ -147,9 +147,18 @@ pub fn accessible_label(steps: &[Step<'_>], label: &str) -> String {
     if total == 0 {
         return format!("{label}: nothing to show");
     }
+    // The step under way wins over a failed one: a run can fail a phase and
+    // carry on (a gather phase that loses sources still synthesises), so a rail
+    // reading `[Done, Failed, Current]` is on its current step, not its failed
+    // one. Searching for both in one pass would announce whichever came first.
     let position = steps
         .iter()
-        .position(|step| matches!(step.state, StepState::Current | StepState::Failed));
+        .position(|step| step.state == StepState::Current)
+        .or_else(|| {
+            steps
+                .iter()
+                .position(|step| step.state == StepState::Failed)
+        });
     match position {
         Some(index) => format!(
             "{label}: step {} of {total} - {}",

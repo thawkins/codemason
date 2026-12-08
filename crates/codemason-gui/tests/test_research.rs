@@ -222,9 +222,50 @@ fn test_research_card_opens_its_log_when_the_disclosure_is_clicked() {
         .get_by_role_and_label(Role::ListItem, "2 steps")
         .click();
     harness.run();
-    // Opened: the log the card stands in for, phase and all.
-    let setup = node_text(&harness, "setup - workspace ready");
-    assert_eq!(setup, "setup - workspace ready");
+    // Opened: the log the card stands in for, complete - the step's own status
+    // icon, phase and detail, exactly as the message holds them. A condensed
+    // summary would drop the icon, leaving no way to tell a finished step from a
+    // failed or skipped one.
+    let setup = node_text(&harness, "  [ok] setup    - workspace ready");
+    assert_eq!(setup, "  [ok] setup    - workspace ready");
+}
+
+#[test]
+fn test_research_card_is_not_drawn_over_another_sessions_run_of_the_same_name() {
+    let (rt, mut harness) = harness(|_app| {});
+    notice(
+        &rt,
+        &mut harness,
+        "rust-async",
+        SessionPhase::Web,
+        "started",
+        "searching",
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Group, "Research progress - rust-async")
+            .is_some()
+    );
+    // Another session starts a run under the same name. app-core keeps one
+    // tracker per name, and it belongs to that session now: this transcript's
+    // message must fall back to the log it holds rather than describe a run that
+    // is not its own.
+    let app = harness.state_mut().app_mut();
+    for progress in &mut app.research_progress {
+        progress.session_id = Some("another-session".to_string());
+    }
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Group, "Research progress - rust-async")
+            .is_none()
+    );
+    // The message itself is still there, drawn as the log it holds.
+    assert!(
+        harness
+            .query_by_label_contains("Research Progress")
+            .is_some()
+    );
 }
 
 #[test]
@@ -283,7 +324,10 @@ fn test_research_card_reports_a_failed_run_with_its_reason() {
 #[test]
 fn test_deck_run_draws_its_stage_rail_and_reason() {
     let (rt, mut harness) = harness(|app| {
+        app.session.session_id = Some("s1".to_string());
         let mut progress = ResearchProgress::new("q3-review", "q3-review");
+        // The tracker belongs to the session whose transcript shows the message.
+        progress.session_id = Some("s1".to_string());
         let mut deck = DeckTracker::new();
         deck_report(&mut deck, "select", "done", "3 items");
         deck_report(&mut deck, "read", "started", "reading sources");

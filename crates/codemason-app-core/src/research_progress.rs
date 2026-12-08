@@ -125,6 +125,16 @@ pub struct ResearchProgress {
     /// also reports a finalize-phase `Done` ("tier done") before its count,
     /// so for it that step is not the end.
     pub completes_at_finalize: bool,
+    /// The session that started this run, stamped when app-core registers it.
+    ///
+    /// A frontend resolves a run's progress message against its live tracker by
+    /// name *and* owning session: [`App::research_progress`] is app-wide while a
+    /// message belongs to one session's transcript, so a second session starting
+    /// a run under the same name must not be drawn over the first session's
+    /// finished log.
+    ///
+    /// [`App::research_progress`]: crate::app::App#structfield.research_progress
+    pub session_id: Option<String>,
 }
 
 impl ResearchProgress {
@@ -147,6 +157,7 @@ impl ResearchProgress {
             web_phase_secs: None,
             deck: None,
             completes_at_finalize: false,
+            session_id: None,
         }
     }
 
