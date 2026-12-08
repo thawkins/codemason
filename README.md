@@ -288,7 +288,9 @@ per-project state lives in `.codemason/`. Start with
   at its right end a **Clear** button empties the draft (closing any `/` or `@`
   completion opened for it) and puts the caret back at its start. The ribbon's
   **Agent > Run** group carries both ends of the pull-request cycle without a
-  typed prompt: **Wrap it**, after **Resume**, asks the focused session to commit
+  typed prompt: **Wrap it**, after **Resume**, asks in a confirmation dialog
+  first (confirm with the filled button or `Enter`, cancel with `Esc`, and
+  nothing runs until you answer), then asks the focused session to commit
   what *it* changed, push the branch, open the request and turn Auto-fix on
   (refusing on a protected branch, and reading the remote's default branch with
   git rather than from a cached project row), and **Merge it**, after **Wrap
