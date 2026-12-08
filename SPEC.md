@@ -4143,11 +4143,34 @@ The `SPEC.md`/`PLAN.md` round-trip preserves everything the writer does not own:
 - **Discovery.** One unreadable spec is reported and skipped; it no longer
   aborts discovery for every other spec.
 - **Status writes.** `/spec impl` reports a failed write to `implemented` as an
-  error and leaves `SPEC.md` at its previous status instead of reading the
-  mutated in-memory status back as success. `/spec status` reports the
-  transition it performed (it previously compared the status against itself),
-  deleting the active spec deactivates it, and `/spec deactivate` invalidates
-  the cached spec section of the system prompt.
+  error in the run's settled record (10.10g) and leaves `SPEC.md` at its previous
+  status instead of reading the mutated in-memory status back as success.
+  `/spec status` reports the transition it performed (it previously compared the
+  status against itself), deleting the active spec deactivates it, and
+  `/spec deactivate` invalidates the cached spec section of the system prompt.
+
+### 10.10g Spec Run Progress Card
+
+A `/spec impl` run is reported in the transcript of the session running it as
+one card, not as one message per task. The card is anchored to the message that
+was last when the run was asked for (`SessionView::spec_anchor`), so it is drawn
+where the run was requested rather than after everything the transcript ends
+with. It carries the run's rank as a badge, a bar of the fraction of finished
+tasks, and one row per task of a five-row window centred on the running task
+(two rows above it); the tasks before and after the window are counted in one
+fold row each, so the card's height does not grow with the plan's length. A
+task's state is carried by its row's swatch colour and its trailing word, never
+by a bracket token in the text.
+
+The per-task advance, the finish and a blocked stop are written to the log
+instead of the transcript. A run that ends leaves one settled record
+(`SessionView::spec_settled`, one slot per session) in the card's place: how many
+tasks completed and the outcome - `Implemented` (the spec moved to
+`implemented`), `LeftAs` (every task completed but the spec's own status was not
+`in_progress`) or `Stopped` (a blocked task, or a failed write, with the note
+naming it and the `/spec impl` command that resumes it). The live run
+(`spec_impl_state`) is cleared when the run ends, so a renderer draws either the
+card or the record for one run, never both.
 
 ### 10.11 Constitutional Amendment Process
 

@@ -227,7 +227,15 @@ per-project state lives in `.codemason/`. Start with
   the decision once it is taken, so the plan is read where it was written
   without a modal covering the transcript, a background session's plan never
   blocks the window, and `Tab`/`Enter` reach the card's own buttons without
-  also cycling agents or sending the prompt's draft, native
+  also cycling agents or sending the prompt's draft, a `/spec impl` run drawn as
+  one progress card where the run was asked for - its kicker with a `3 of 5`
+  badge, the spec's id, a bar of the share of finished tasks, and at most five
+  task rows (the running task two rows from the top, the tasks either side of
+  the window counted in a `+ 2 more tasks` fold row) whose swatch carries each
+  task's state - green finished, orange running, muted not yet reached - and,
+  once the run ends, one filled record in the card's place naming the outcome
+  (`implemented`, `completed` or `stopped`) and how to resume a stopped run, so a
+  nine-task run no longer leaves nine messages restating its progress, native
   file dialogs for attaching images and opening projects (an image staged for
   the next message shows as a removable thumbnail above the editor, its close
   mark drops just that image and leaves the file on disk, and double-clicking

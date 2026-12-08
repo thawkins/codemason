@@ -34,7 +34,7 @@ use super::state::{
     ContextPartitionSnapshot, InputRenderCache, LlmRequestStat, MessageLineGroup,
     PendingForceCleanup, PendingQuestion, PlanApprovalState, QueuedInput, RoleMode,
     RollbackOfferState, SETTLED_PLANS_MAX, SETTLED_QUESTIONS_MAX, SettledPlan, SettledQuestion,
-    SpecImplState,
+    SettledSpec, SpecImplState,
 };
 
 /// State owned by one open session.
@@ -274,6 +274,21 @@ pub struct SessionView {
     /// pending plan is drawn as a widget; once it settles the widget is
     /// replaced by the record kept here.
     pub settled_plans: Vec<SettledPlan>,
+    /// The last `/spec impl` run this session finished or stopped, drawn where
+    /// its progress card stood.
+    ///
+    /// One slot, not a list: a session drives one run at a time, and starting
+    /// the next one replaces the record of the last. The live run lives in
+    /// [`Self::spec_impl_state`], which is cleared when the run ends - this is
+    /// what the transcript shows from then on.
+    pub spec_settled: Option<SettledSpec>,
+    /// The transcript message the live `/spec impl` run's progress card is
+    /// drawn after: the message that was last when the run was asked for.
+    ///
+    /// A transcript concern, so it lives here beside the settled record rather
+    /// than on [`SpecImplState`], which the driver may build without a
+    /// transcript at all.
+    pub spec_anchor: Option<String>,
     // ---- S5: usage, context snapshot and TODO cache ----
     /// Cumulative (input, output) token counts.
     pub token_usage: (u64, u64),
@@ -492,6 +507,8 @@ impl SessionView {
             questions: Vec::new(),
             settled_questions: Vec::new(),
             settled_plans: Vec::new(),
+            spec_settled: None,
+            spec_anchor: None,
             token_usage: (0, 0),
             llm_request_stats: Vec::new(),
             last_input_tokens: 0,
@@ -693,6 +710,8 @@ impl std::fmt::Debug for SessionView {
             .field("questions", &self.questions.len())
             .field("settled_questions", &self.settled_questions.len())
             .field("settled_plans", &self.settled_plans.len())
+            .field("spec_settled", &self.spec_settled.is_some())
+            .field("spec_anchor", &self.spec_anchor)
             .field("token_usage", &self.token_usage)
             .field("last_input_tokens", &self.last_input_tokens)
             .field("selected_model", &self.selected_model)

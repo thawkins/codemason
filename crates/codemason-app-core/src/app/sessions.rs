@@ -2058,6 +2058,8 @@ impl App {
         self.session.undo_stack.clear();
         self.session.settled_questions.clear();
         self.session.settled_plans.clear();
+        self.session.spec_settled = None;
+        self.session.spec_anchor = None;
         // A plan whose review finished during an idle turn sits in this slot,
         // not in `settled_plans`: left here it would still be drawn and would
         // restore its text into the empty transcript on approval.

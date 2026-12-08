@@ -1581,6 +1581,7 @@ dependencies = [
  "codemason-connectors",
  "codemason-llm",
  "codemason-plugins",
+ "codemason-specs",
  "codemason-storage",
  "codemason-tools-core",
  "codemason-types",

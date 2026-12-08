@@ -4481,12 +4481,18 @@ impl App {
         // case: agents implement the task, end their turn (often via
         // `agent_complete`), but don't update the spec task status.
         if task_status == codemason_specs::spec::TaskStatus::Blocked {
+            let anchor = self.session.spec_anchor.take();
             self.session.spec_impl_state = None;
-            self.append_assistant_text(&format!(
-                "From: /spec impl\n\n[stop] Task **{}** ({}/{}) is **blocked** - run stopped.\n\n\
-                 Re-run `/spec impl {}` to resume from this task.",
-                current_task_id, state.current_rank, state.total, state.spec_id,
-            ));
+            self.session.spec_settled = Some(crate::app::SettledSpec {
+                spec_id: state.spec_id.clone(),
+                done: state.current_rank.saturating_sub(1),
+                total: state.total,
+                outcome: crate::app::SpecOutcome::Stopped(format!(
+                    "task `{}` is blocked; re-run `/spec impl {}` to resume",
+                    current_task_id, state.spec_id,
+                )),
+                anchor,
+            });
             self.push_log_no_agent(
                 LogLevel::Warn,
                 format!("spec impl: task {} blocked - run stopped", current_task_id),
@@ -4534,10 +4540,16 @@ impl App {
         if let Some(s) = self.session.spec_impl_state.as_mut() {
             s.current_rank = next_rank;
         }
-        self.append_assistant_text(&format!(
-            "From: /spec impl\n\n[ok] Task **{}** completed ({}/{}). Next: **{}**.",
-            current_task_id, state.current_rank, state.total, next_task_id,
-        ));
+        // The run's progress card in the transcript already reports this, so
+        // the advance is a log line rather than a message: one card whose bar
+        // moves says more than a line of chatter per task.
+        self.push_log_no_agent(
+            LogLevel::Info,
+            format!(
+                "spec impl: task {} completed ({}/{}), next {}",
+                current_task_id, state.current_rank, state.total, next_task_id,
+            ),
+        );
         self.dispatch_spec_impl_task(prompt, &state.spec_id, next_rank, state.total);
     }
 
@@ -4611,9 +4623,9 @@ impl App {
         } else {
             None
         };
-        let (status_note, status_line) = match transition_result {
+        let (outcome, status_line) = match transition_result {
             Some(Ok(())) => (
-                "Spec status set to `implemented`.".to_string(),
+                crate::app::SpecOutcome::Implemented,
                 format!("spec: {} implemented", state.spec_id),
             ),
             Some(Err(e)) => {
@@ -4622,27 +4634,37 @@ impl App {
                     format!("spec impl: failed to transition to implemented: {e}"),
                 );
                 (
-                    format!(
-                        "**Error:** failed to set the spec status to `implemented`: {e}. \
-                         SPEC.md still says `{}`.",
+                    crate::app::SpecOutcome::Stopped(format!(
+                        "every task completed, but the spec status could not be set to \
+                         `implemented`: {e} (SPEC.md still says `{}`)",
                         prior_status.as_str()
-                    ),
+                    )),
                     format!("spec: {} status update failed", state.spec_id),
                 )
             }
             None => (
-                format!(
-                    "Spec status left as `{}` (only an `in_progress` spec moves to \
-                     `implemented`).",
+                crate::app::SpecOutcome::LeftAs(format!(
+                    "every task completed; the spec status is left as `{}` (only an \
+                     `in_progress` spec moves to `implemented`)",
                     prior_status.as_str()
-                ),
+                )),
                 format!("spec: {} tasks complete", state.spec_id),
             ),
         };
-        self.append_assistant_text(&format!(
-            "From: /spec impl\n\n[done] All {} tasks completed for spec **{}**. {}",
-            state.total, state.spec_id, status_note,
-        ));
+        // One settled card in place of the progress card and the per-task
+        // chatter, rather than another message restating the run.
+        let anchor = self.session.spec_anchor.take();
+        self.session.spec_settled = Some(crate::app::SettledSpec {
+            spec_id: state.spec_id.clone(),
+            done: state.total,
+            total: state.total,
+            outcome,
+            anchor,
+        });
+        self.push_log_no_agent(
+            LogLevel::Info,
+            format!("spec impl: {} tasks completed", state.total),
+        );
         self.status = status_line;
     }
 }

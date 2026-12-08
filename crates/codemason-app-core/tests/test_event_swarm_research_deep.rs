@@ -28,7 +28,7 @@ use codemason_agent::mcp::{McpServer, McpStatus};
 use codemason_agent::message::{Message, MessagePart, Role};
 use codemason_agent::team::{Mailbox, MemberStatus, SwarmState, TeamConfig, TeamMember, TeamStore};
 use codemason_app_core::app::App;
-use codemason_app_core::app::{ProviderSetupStep, SpecImplState};
+use codemason_app_core::app::{ProviderSetupStep, SpecImplState, SpecOutcome};
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -711,6 +711,18 @@ async fn advance_spec_impl_auto_completes_and_dispatches_the_next_task() {
         Some(2),
         "the rank advances"
     );
+    // The advance is a log line, not a message: the run's progress card in the
+    // transcript already reports it, and a message per task made a five-task run
+    // five assistant messages that each restated the last.
+    assert!(
+        !joined_text(&app).contains("Task **T-001** completed"),
+        "the advance must not add a transcript message: {}",
+        joined_text(&app)
+    );
+    assert!(
+        logged(&app, "task T-001 completed (1/2), next T-002"),
+        "the advance is reported in the log instead"
+    );
     let text = joined_text(&app);
     assert!(
         text.contains("auto-marked task T-001 as completed")
@@ -753,7 +765,21 @@ async fn advance_spec_impl_finishes_the_run_and_transitions_the_spec() {
 
     assert!(app.session.spec_impl_state.is_none(), "the run stops");
     assert_eq!(app.status, "spec: sample implemented");
-    assert!(joined_text(&app).contains("All 2 tasks completed"));
+    // The run leaves one settled record, in place of the progress card, rather
+    // than a closing message restating it.
+    let settled = app
+        .session
+        .spec_settled
+        .as_ref()
+        .expect("a settled record for the finished run");
+    assert_eq!(settled.spec_id, "sample");
+    assert_eq!((settled.done, settled.total), (2, 2));
+    assert_eq!(settled.outcome, SpecOutcome::Implemented);
+    assert!(
+        !joined_text(&app).contains("All 2 tasks completed"),
+        "the record replaces the closing message: {}",
+        joined_text(&app)
+    );
 }
 
 #[cfg(unix)]
@@ -810,8 +836,27 @@ async fn advance_spec_impl_reports_a_failed_implemented_write() {
     std::fs::set_permissions(&spec_dir, std::fs::Permissions::from_mode(0o755)).ok();
 
     assert_eq!(app.status, "spec: sample status update failed");
+    // The failure is carried by the settled record, so the transcript does not
+    // claim the status was set.
+    let settled = app
+        .session
+        .spec_settled
+        .as_ref()
+        .expect("a settled record for the finished run");
+    assert!(
+        matches!(settled.outcome, SpecOutcome::Stopped(_)),
+        "a failed write is a stopped outcome, got {:?}",
+        settled.outcome
+    );
+    assert!(
+        settled
+            .outcome
+            .label()
+            .contains("could not be set to `implemented`"),
+        "the record names the failure: {}",
+        settled.outcome.label()
+    );
     let text = joined_text(&app);
-    assert!(text.contains("failed to set the spec status"), "{text}");
     assert!(!text.contains("Spec status set to `implemented`"), "{text}");
     let spec_md = std::fs::read_to_string(spec_dir.join("SPEC.md")).expect("read SPEC.md");
     assert!(spec_md.contains("status: in_progress"), "{spec_md}");
@@ -880,9 +925,31 @@ async fn advance_spec_impl_with_a_blocked_task_stops_the_run() {
     .await;
 
     assert!(app.session.spec_impl_state.is_none());
-    let text = joined_text(&app);
-    assert!(text.contains("[stop] Task **T-001**"), "got: {text}");
     assert!(!app.session.is_processing);
+    // The run stops with a settled record naming what stopped it, not a
+    // message restating the run.
+    let settled = app
+        .session
+        .spec_settled
+        .as_ref()
+        .expect("a settled record for the stopped run");
+    assert!(
+        matches!(settled.outcome, SpecOutcome::Stopped(_)),
+        "got {:?}",
+        settled.outcome
+    );
+    let note = settled.outcome.label();
+    assert!(note.contains("T-001"), "the record names the task: {note}");
+    assert!(note.contains("blocked"), "the record says why: {note}");
+    assert!(
+        note.contains("/spec impl sample"),
+        "the record says how to resume: {note}"
+    );
+    assert_eq!((settled.done, settled.total), (0, 2));
+    assert!(
+        !joined_text(&app).contains("[stop] Task **T-001**"),
+        "the record replaces the stop message"
+    );
 }
 
 // ===========================================================================

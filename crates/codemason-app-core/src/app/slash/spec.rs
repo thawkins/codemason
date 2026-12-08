@@ -801,27 +801,25 @@ impl App {
                                     }
                                     let mut lines =
                                         vec!["From: /spec list".to_string(), String::new()];
-                                    lines.push(format!(
-                                        "| {:<20} | {:<12} | {:<30} |",
-                                        "ID", "Status", "Title"
-                                    ));
+                                    // A Markdown table draws its own header
+                                    // rule, so the cells need no padding and the
+                                    // title is not cut: a reader gets the whole
+                                    // value, and `mdtable` escapes the pipes a
+                                    // title may carry.
                                     lines.push(
-                                        "|".to_string()
-                                            + &"-".repeat(22)
-                                            + "|"
-                                            + &"-".repeat(14)
-                                            + "|"
-                                            + &"-".repeat(32)
-                                            + "|",
+                                        codemason_types::mdtable::table(
+                                            &["ID", "Status", "Title"],
+                                            specs.iter().map(|spec| {
+                                                vec![
+                                                    spec.id.as_str().to_string(),
+                                                    spec.status.as_str().to_string(),
+                                                    spec.title.clone(),
+                                                ]
+                                            }),
+                                        )
+                                        .trim_end()
+                                        .to_string(),
                                     );
-                                    for spec in &specs {
-                                        lines.push(format!(
-                                            "| {:<20} | {:<12} | {:<30} |",
-                                            spec.id.as_str(),
-                                            spec.status.as_str(),
-                                            spec.title.chars().take(30).collect::<String>()
-                                        ));
-                                    }
                                     Ok((count, lines.join("\n")))
                                 })
                             });
@@ -1438,6 +1436,14 @@ impl App {
                             // lazily by `spec_task_update` calls from
                             // the agent (creates-or-updates), not by
                             // pre-created milestone rows here.
+                            //
+                            // A new run replaces the record of the last
+                            // one, and its progress card is anchored to
+                            // the summary just written, so it is drawn
+                            // where the run was asked for.
+                            self.session.spec_settled = None;
+                            self.session.spec_anchor =
+                                self.session.messages.last().map(|m| m.id.clone());
                             self.session.spec_impl_state = Some(crate::app::state::SpecImplState {
                                 spec_id: spec_id.clone(),
                                 specs_root: specs_root.clone(),

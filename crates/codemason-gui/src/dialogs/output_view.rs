@@ -179,6 +179,11 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
                         plan: None,
                         plan_anchor: None,
                         plans_settled: &[],
+                        // A stored session's transcript carries no spec run
+                        // either: no card and no settled record.
+                        spec: None,
+                        spec_anchor: None,
+                        spec_settled: None,
                         answerable: &[],
                     };
                     // The node is made before the transcript, so its messages

@@ -190,6 +190,74 @@ pub enum TranscriptBlock {
         /// The decision the reader took.
         decision: crate::app::PlanDecision,
     },
+    /// A `/spec impl` run in progress, drawn as a progress card where the run
+    /// was asked for.
+    ///
+    /// A run publishes one message per task, which is what the card replaces:
+    /// the reader sees one card whose bar and rows move, instead of a line of
+    /// chatter per task telling them what the card says.
+    Spec {
+        /// The spec being implemented.
+        spec_id: String,
+        /// The run's tasks, in execution order.
+        tasks: Vec<SpecTaskRow>,
+        /// 1-based rank of the task being worked on.
+        current_rank: usize,
+        /// How many tasks the run executes.
+        total: usize,
+    },
+    /// A `/spec impl` run that has ended, drawn as a one-line record where its
+    /// progress card stood.
+    SpecSettled {
+        /// The spec the run implemented.
+        spec_id: String,
+        /// How many tasks completed.
+        done: usize,
+        /// How many tasks the run meant to execute.
+        total: usize,
+        /// How the run ended.
+        outcome: crate::app::SpecOutcome,
+    },
+}
+
+/// Where one task of a spec run stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecTaskState {
+    /// The task finished.
+    Done,
+    /// The task the run is working on.
+    Current,
+    /// A task the run has not reached.
+    Pending,
+}
+
+impl SpecTaskState {
+    /// The state's name, for a row's trailing column and for assistive
+    /// technology.
+    ///
+    /// # Returns
+    ///
+    /// `"done"`, `"running"` or `"pending"`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Current => "running",
+            Self::Pending => "pending",
+        }
+    }
+}
+
+/// One task row of a spec run's progress card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpecTaskRow {
+    /// The task's id, e.g. `T-003`.
+    pub id: String,
+    /// Its title, as PLAN.md names it. Empty when the runner no longer holds
+    /// the task.
+    pub title: String,
+    /// Where the task stands.
+    pub state: SpecTaskState,
 }
 
 impl TranscriptBlock {
@@ -246,6 +314,33 @@ impl TranscriptBlock {
             Self::PlanSettled { decision } => {
                 format!("Plan decided: {}", decision.label())
             }
+            Self::Spec {
+                spec_id,
+                tasks,
+                current_rank,
+                total,
+            } => {
+                let mut text = format!("Spec progress: {spec_id} ({current_rank}/{total})");
+                for task in tasks {
+                    text.push('\n');
+                    text.push_str(&format!(
+                        "{} {} ({})",
+                        task.id,
+                        task.title,
+                        task.state.label()
+                    ));
+                }
+                text
+            }
+            Self::SpecSettled {
+                spec_id,
+                done,
+                total,
+                outcome,
+            } => format!(
+                "Spec settled: {spec_id} ({done}/{total}) {}",
+                outcome.label()
+            ),
         }
     }
 
@@ -335,6 +430,55 @@ impl TranscriptBlock {
     #[must_use]
     pub fn plan_settled(decision: crate::app::PlanDecision) -> Self {
         Self::PlanSettled { decision }
+    }
+
+    /// The progress-card block of a `/spec impl` run.
+    ///
+    /// # Arguments
+    ///
+    /// * `state` - the run's live state: what it implements, which tasks it
+    ///   executes and how far it has come.
+    ///
+    /// # Returns
+    ///
+    /// A [`TranscriptBlock::Spec`] snapshot of it, sanitised like every other
+    /// block's text (SEC-080).
+    #[must_use]
+    pub fn spec(state: &crate::app::SpecImplState) -> Self {
+        let tasks = state
+            .task_rows()
+            .into_iter()
+            .map(|row| SpecTaskRow {
+                id: sanitize_terminal(&row.id).into_owned(),
+                title: sanitize_terminal(&row.title).into_owned(),
+                state: row.state,
+            })
+            .collect();
+        Self::Spec {
+            spec_id: sanitize_terminal(&state.spec_id).into_owned(),
+            tasks,
+            current_rank: state.current_rank,
+            total: state.total,
+        }
+    }
+
+    /// The settled-record block of a `/spec impl` run that has ended.
+    ///
+    /// # Arguments
+    ///
+    /// * `record` - the record its session kept.
+    ///
+    /// # Returns
+    ///
+    /// A [`TranscriptBlock::SpecSettled`] naming the outcome.
+    #[must_use]
+    pub fn spec_settled(record: &crate::app::SettledSpec) -> Self {
+        Self::SpecSettled {
+            spec_id: sanitize_terminal(&record.spec_id).into_owned(),
+            done: record.done,
+            total: record.total,
+            outcome: record.outcome.clone(),
+        }
     }
 }
 
