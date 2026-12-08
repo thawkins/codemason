@@ -33,6 +33,13 @@
 //! A run that has ended is drawn by [`settled_ui`] as one line saying how it
 //! ended, so the transcript keeps a trace of the run without repeating it.
 //!
+//! A run that was *halted* is drawn by the same card as a running one, with a
+//! [`SPEC_HALTED_NOTE`] line under its bar. Stop keeps the run - and the driver
+//! `/resume` needs - in place, but nothing executes meanwhile, so the task the
+//! run stopped at reads `paused` in a resting swatch rather than `running` in a
+//! progress one. A card that said `running` indefinitely would describe a task
+//! no thread is doing.
+//!
 //! Nothing here responds to a click: the card reports, it does not drive the
 //! run. Stopping or retrying a run is a separate control with its own
 //! permission story.
@@ -41,7 +48,7 @@
 //! `material`, `metrics` and `palette`.
 
 use codemason_app_core::app::SpecOutcome;
-use codemason_app_core::message_blocks::{SpecTaskRow, SpecTaskState};
+use codemason_app_core::message_blocks::{SPEC_HALTED_NOTE, SpecTaskRow, SpecTaskState};
 use egui::{Align, Color32, Layout, RichText};
 
 use crate::material::badge::{BadgeTone, badge};
@@ -85,6 +92,10 @@ pub struct SpecBlock<'a> {
     pub current_rank: usize,
     /// How many tasks the run executes.
     pub total: usize,
+    /// Whether the session is halted, so the run is paused rather than
+    /// executing: Stop keeps the driver `/resume` continues it from, but the
+    /// task it stopped at is not running.
+    pub halted: bool,
 }
 
 impl SpecBlock<'_> {
@@ -165,7 +176,13 @@ pub fn running_ui(ui: &mut egui::Ui, palette: &Palette, block: &SpecBlock<'_>) {
             badge(
                 ui,
                 palette,
-                BadgeTone::Progress,
+                // The rank badge is the card's "underway" mark; a halted run is
+                // not underway, and its note below names what it is waiting for.
+                if block.halted {
+                    BadgeTone::Neutral
+                } else {
+                    BadgeTone::Progress
+                },
                 &format!("{} of {}", block.current_rank.max(1), block.total),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -192,6 +209,14 @@ pub fn running_ui(ui: &mut egui::Ui, palette: &Palette, block: &SpecBlock<'_>) {
                 block.total
             ),
         );
+        if block.halted {
+            ui.add_space(space::XS);
+            ui.label(
+                RichText::new(SPEC_HALTED_NOTE)
+                    .size(text_size::SMALL + 1.0)
+                    .color(rgb(palette.m3.on_surface_variant)),
+            );
+        }
         ui.add_space(space::SM);
         let (start, end) = block.window();
         if start > 0 {
@@ -202,14 +227,21 @@ pub fn running_ui(ui: &mut egui::Ui, palette: &Palette, block: &SpecBlock<'_>) {
             );
         }
         for task in &block.tasks[start..end] {
+            // A halted run's current task is paused, not running: the word and
+            // the swatch are the two things that said otherwise.
+            let word = if block.halted {
+                task.state.paused_label()
+            } else {
+                task.state.label()
+            };
             dense_item(
                 ui,
                 palette,
                 0.0,
                 Disclosure::None,
-                Some(state_colour(palette, task.state)),
+                Some(state_colour(palette, task.state, block.halted)),
                 &headline(task),
-                &[task.state.label()],
+                &[word],
             );
         }
         let after = block.tasks.len() - end;
@@ -288,7 +320,13 @@ pub fn settled_ui(ui: &mut egui::Ui, palette: &Palette, block: &SettledSpecBlock
 pub fn card_height(block: &SpecBlock<'_>, row_height: f32) -> f32 {
     let (start, end) = block.window();
     let rows = (end - start + block.fold_rows()) as f32;
-    let head = kicker_height(row_height) + space::XS + STACKED_TRACK_HEIGHT + space::SM;
+    // A halted run's note sits between the bar and the rows.
+    let note = if block.halted {
+        space::XS + row_height
+    } else {
+        0.0
+    };
+    let head = kicker_height(row_height) + space::XS + STACKED_TRACK_HEIGHT + note + space::SM;
     CARD_STROKE.mul_add(
         2.0,
         padding().mul_add(2.0, rows.mul_add(DENSE_HEIGHT, head)),
@@ -327,17 +365,23 @@ fn kicker_height(row_height: f32) -> f32 {
 /// The colour of one task's swatch: green once it finished, orange while it
 /// runs, and the muted outline until the run reaches it.
 ///
+/// A halted run's current task is drawn in the plain `outline` role instead of
+/// the progress colour: nothing is executing, but it still marks where the run
+/// stopped - which the lighter `outline_variant` of an unreached task does not.
+///
 /// # Arguments
 ///
 /// * `palette` - the colours.
 /// * `state` - where the task stands.
+/// * `halted` - whether the session is halted rather than executing.
 ///
 /// # Returns
 ///
 /// The swatch's colour.
-fn state_colour(palette: &Palette, state: SpecTaskState) -> Color32 {
+fn state_colour(palette: &Palette, state: SpecTaskState, halted: bool) -> Color32 {
     match state {
         SpecTaskState::Done => palette.success,
+        SpecTaskState::Current if halted => rgb(palette.m3.outline),
         SpecTaskState::Current => palette.progress,
         SpecTaskState::Pending => rgb(palette.m3.outline_variant),
     }

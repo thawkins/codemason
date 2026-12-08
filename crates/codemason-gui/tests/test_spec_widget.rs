@@ -12,7 +12,9 @@
 //!   either side of the window in one fold row each;
 //! - the card is anchored directly after the message the run was started at;
 //! - a run that has ended is drawn as a one-line record in the card's place,
-//!   naming how it ended, and the two are never drawn for one run at once.
+//!   naming how it ended, and the two are never drawn for one run at once;
+//! - a run that was halted is drawn as paused, naming `/resume`, rather than
+//!   going on reporting the task it stopped at as running.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -21,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 use codemason_agent::message::Message;
 use codemason_app_core::app::{App, SettledSpec, SpecImplState, SpecOutcome};
+use codemason_app_core::message_blocks::SPEC_HALTED_NOTE;
 use codemason_gui::palette::palette_for;
 use codemason_gui::panels::messages::MessagesView;
 use codemason_gui::panels::spec_widget::{SPEC_PROGRESS_LABEL, SPEC_SETTLED_LABEL, TASKS_MAX_ROWS};
@@ -291,4 +294,42 @@ async fn test_a_run_whose_status_was_left_alone_says_so() {
         "the record is badged with the outcome's own word"
     );
     harness.get_by_label_contains(note);
+}
+
+#[tokio::test]
+async fn test_an_executing_run_labels_its_current_task_running() {
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let mut harness = harness(app_with_run(temp.path(), TWO, 2, None).await);
+    harness.run();
+
+    harness.get_by_label_contains("T-002 Test the thing  running");
+    assert!(
+        harness.query_by_label_contains(SPEC_HALTED_NOTE).is_none(),
+        "a run that is executing does not claim to be paused"
+    );
+}
+
+/// Stop halts the turn but keeps the run - and the driver `/resume` continues it
+/// from - in place, so the card is still drawn while nothing executes. It must
+/// not go on labelling the task it stopped at `running`: no thread is doing that
+/// task, and an indefinite `running` is a card that lies about the session.
+#[tokio::test]
+async fn test_a_halted_run_is_drawn_paused_and_names_the_way_back() {
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let mut app = app_with_run(temp.path(), TWO, 2, None).await;
+    app.session.agent_halted = true;
+    let mut harness = harness(app);
+    harness.run();
+
+    assert_eq!(
+        harness.state().view.spec_count(),
+        1,
+        "the halted run is still listed where it stopped"
+    );
+    harness.get_by_label_contains("T-002 Test the thing  paused");
+    harness.get_by_label_contains(SPEC_HALTED_NOTE);
+    assert!(
+        harness.query_by_label_contains("running").is_none(),
+        "a halted run's current task must not read as running"
+    );
 }

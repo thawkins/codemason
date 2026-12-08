@@ -6,7 +6,9 @@
 
 use crate::term_events::CrosstermAppExt;
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
+use codemason_agent::event::{Event, FinishReason};
 use codemason_app_core::app::App;
+use codemason_app_core::app::SpecImplState;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -25,6 +27,39 @@ async fn app_with_sidebar() -> (App, String, String) {
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+/// Write the two-task spec `sample` under `root`, and return the specs root and
+/// the runner a `/spec impl` run drives.
+async fn sample_spec(
+    root: &std::path::Path,
+) -> (std::path::PathBuf, codemason_specs::SpecImplRunner) {
+    let specs_root = root.join("specs");
+    let dir = specs_root.join("sample");
+    std::fs::create_dir_all(&dir).expect("create spec dir");
+    std::fs::write(
+        dir.join("SPEC.md"),
+        "---\nstatus: in_progress\n---\n# Sample Spec\n\n## Requirements\n\n\
+         FR-001: The system shall always expose the sample behaviour.\n",
+    )
+    .expect("write SPEC.md");
+    std::fs::write(
+        dir.join("PLAN.md"),
+        "# Plan\n\n## Tasks\n\n\
+         | ID | Title | Requirement | Effort | Priority | Dependencies |\n\
+         |---|---|---|---|---|---|\n\
+         | T-001 | Build the thing | FR-001 | S | Critical | - |\n\
+         | T-002 | Test the thing | FR-001 | S | High | T-001 |\n",
+    )
+    .expect("write PLAN.md");
+    let runner = codemason_specs::SpecImplRunner::new(
+        "sample",
+        specs_root.clone(),
+        codemason_specs::ImplOptions::default(),
+    )
+    .await
+    .expect("build runner");
+    (specs_root, runner)
 }
 
 #[tokio::test]
@@ -156,6 +191,55 @@ async fn test_session_menu_reset_clears_the_open_view() {
 
     assert!(app.session.messages.is_empty(), "the view is emptied");
     assert!(!app.session.unread, "no unread mark after a reset");
+}
+
+/// A halted `/spec impl` run keeps its driver so `/resume` can continue it, which
+/// is the one case where a reset is allowed to reach a session that still holds
+/// a run. The run must go with the transcript: left in place it would draw its
+/// progress card into the transcript the reset has just emptied, and the next
+/// ordinary turn's end would advance a run nobody is driving.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_session_reset_stops_the_spec_run_whose_card_it_emptied() {
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let (specs_root, runner) = sample_spec(temp.path()).await;
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.session.spec_impl_state = Some(SpecImplState {
+        spec_id: "sample".to_string(),
+        specs_root,
+        task_ids: vec!["T-001".to_string(), "T-002".to_string()],
+        current_rank: 2,
+        total: 2,
+        runner,
+    });
+    app.session.spec_anchor = Some("m-0".to_string());
+    // Stop halted the turn, and a halted turn is not busy - which is why this
+    // reset is not refused.
+    app.session.agent_halted = true;
+
+    app.execute_slash_command(&format!("/session reset {b}"))
+        .await;
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(app.session.messages.is_empty(), "the view is emptied");
+    assert!(
+        app.session.spec_impl_state.is_none(),
+        "the run goes with the transcript that drew its card"
+    );
+    assert!(app.session.spec_anchor.is_none(), "and so does its anchor");
+
+    // A later ordinary turn must not advance the run nobody drives.
+    app.handle_event(Event::MessageEnd {
+        session_id: b.clone(),
+        message_id: "m-after-reset".to_string(),
+        reason: FinishReason::Stop,
+    })
+    .await;
+    assert!(
+        !app.status.contains("spec: implementing"),
+        "an abandoned run is not advanced by a later turn: {}",
+        app.status
+    );
 }
 
 /// Reset is refused while any work that writes history is in flight, not only

@@ -4162,6 +4162,20 @@ fold row each, so the card's height does not grow with the plan's length. A
 task's state is carried by its row's swatch colour and its trailing word, never
 by a bracket token in the text.
 
+A run the reader stopped with `Stop` is drawn by the same card as **paused**. The
+session stays halted with the run - and the driver `/resume` continues it from -
+in place, so the card is still drawn, but nothing is executing: the badge loses
+its progress tone, the task the run stopped at reads `paused` in a resting
+swatch rather than `running` in a progress one, and a `paused - /resume to
+continue` line under the bar names the way back. The halted flag rides on the
+block (`halted`, set from `SessionView::agent_halted`) rather than on
+`SpecImplState`, because it describes the session rather than the run.
+
+A session reset clears the run with the transcript whose card it drew. A halted
+turn is not busy, so a reset can reach a session that still holds a run; left in
+place, the run would draw its card into the transcript the reset just emptied and
+the next ordinary turn's end would advance it.
+
 The per-task advance, the finish and a blocked stop are written to the log
 instead of the transcript. A run that ends leaves one settled record
 (`SessionView::spec_settled`, one slot per session) in the card's place: how many

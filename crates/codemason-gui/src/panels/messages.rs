@@ -435,18 +435,20 @@ impl Entry {
     ///
     /// * `state` - the run's live state.
     /// * `rows` - the row heights to estimate the entry's height from.
+    /// * `halted` - whether the session is halted, which the card reports as a
+    ///   paused run and which adds its note to the card's height.
     ///
     /// # Returns
     ///
     /// A spec entry with a constant id, so the card keeps its measured height
     /// from frame to frame as its bar and rows move. One run at a time drives a
     /// session, so one id is enough.
-    fn spec(state: &SpecImplState, rows: RowHeights) -> Self {
+    fn spec(state: &SpecImplState, rows: RowHeights, halted: bool) -> Self {
         let mut entry = Self {
             id: spec_entry_id().to_string(),
             edit_seq: 0,
             kind: EntryKind::Spec,
-            blocks: vec![TranscriptBlock::spec(state)],
+            blocks: vec![TranscriptBlock::spec(state, halted)],
             answerable: false,
             source: String::new(),
             height: 0.0,
@@ -513,12 +515,14 @@ impl Entry {
                         tasks,
                         current_rank,
                         total,
+                        halted,
                     } => spec_widget::card_height(
                         &spec_widget::SpecBlock {
                             spec_id,
                             tasks,
                             current_rank: *current_rank,
                             total: *total,
+                            halted: *halted,
                         },
                         rows.label,
                     ),
@@ -806,6 +810,13 @@ pub struct MessageSource<'a> {
     ///
     /// One slot rather than a list, because a session drives one run at a time.
     pub spec_settled: Option<&'a SettledSpec>,
+    /// Whether the session is halted (`agent_halted`), so its `/spec impl` run
+    /// is paused rather than executing.
+    ///
+    /// Stop keeps the run's driver so `/resume` can continue it, which leaves
+    /// [`Self::spec`] set while nothing runs: without this flag the card would
+    /// label the task it stopped at `running` indefinitely.
+    pub halted: bool,
     /// One flag per entry of `questions`, in the same order: whether that
     /// question's answer delay has passed, so its widget may answer it
     /// (spec `userquestion` FR-018).
@@ -965,6 +976,7 @@ impl MessagesView {
             spec: app.session.spec_impl_state.as_ref(),
             spec_anchor: app.session.spec_anchor.as_deref(),
             spec_settled: app.session.spec_settled.as_ref(),
+            halted: app.session.agent_halted,
             answerable,
         };
         // The transcript's node is made before its contents, so egui can
@@ -1671,7 +1683,7 @@ impl MessagesView {
             placed.push((record.anchor.clone(), entry));
         }
         if let Some(state) = source.spec {
-            let mut entry = Entry::spec(state, rows);
+            let mut entry = Entry::spec(state, rows, source.halted);
             if let Some(height) = previous.get(&entry.id) {
                 entry.height = *height;
             }
@@ -2151,6 +2163,7 @@ fn draw_blocks(
                 tasks,
                 current_rank,
                 total,
+                halted,
             } => {
                 spec_widget::running_ui(
                     ui,
@@ -2160,6 +2173,7 @@ fn draw_blocks(
                         tasks,
                         current_rank: *current_rank,
                         total: *total,
+                        halted: *halted,
                     },
                 );
             }

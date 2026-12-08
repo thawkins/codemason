@@ -139,7 +139,16 @@
   At most five task rows are drawn, in a window that keeps the running task two
   rows from its top, and the tasks either side of the window are counted in one
   `+ 2 earlier tasks` / `+ 2 more tasks` fold row each, so a forty-task run is
-  as tall as a five-task one. A run that has ended is drawn as one filled card
+  as tall as a five-task one. A run the reader stopped is drawn as that same
+  card **paused**: the badge loses its progress tone, the task the run stopped at
+  reads `paused` in a resting swatch rather than `running` in a progress one, and
+  a `paused - /resume to continue` line under the bar names the way back, since
+  Stop keeps the run and the driver `/resume` continues it from while nothing is
+  executing. Resetting a session stops the run along with the transcript whose
+  card it drew - a halted turn is not busy, so a reset can reach a session that
+  still holds one - so an abandoned run can neither draw into the emptied
+  transcript nor be advanced by a later ordinary turn. A run that has ended is
+  drawn as one filled card
   in the card's place - kicker, an outcome badge (`implemented` / `completed` /
   `stopped`), the spec's id, how many tasks completed, and, for a run that
   stopped or whose status was left alone, a note naming what happened and the

@@ -2044,12 +2044,12 @@ impl App {
 
     /// Returns the focused session's view to its pre-first-prompt transcript:
     /// no messages, nothing queued behind the removed turn, no undo history,
-    /// no settled question or plan card, no plan still awaiting review and no
-    /// attention mark. The agent, model, directory, backend and cumulative
-    /// token totals are left as they are - they describe how and where the
-    /// session works, not what it has said. `last_input_tokens` is cleared
-    /// because it is not a total: it is the size of the last request, which
-    /// described the transcript that has just been deleted.
+    /// no settled question, plan or spec card, no plan still awaiting review,
+    /// no `/spec impl` run and no attention mark. The agent, model, directory,
+    /// backend and cumulative token totals are left as they are - they describe
+    /// how and where the session works, not what it has said. `last_input_tokens`
+    /// is cleared because it is not a total: it is the size of the last request,
+    /// which described the transcript that has just been deleted.
     fn reset_view_transcript(&mut self) {
         self.session.messages.clear();
         self.session.scroll_offset = 0;
@@ -2060,6 +2060,12 @@ impl App {
         self.session.settled_plans.clear();
         self.session.spec_settled = None;
         self.session.spec_anchor = None;
+        // A halted run keeps its driver so `/resume` can continue it, which is
+        // why a reset is allowed to reach here at all - the turn is not
+        // executing. Left in place it would draw its card into the transcript
+        // this reset has just emptied, and the next ordinary turn's end would
+        // advance an abandoned run.
+        self.session.spec_impl_state = None;
         // A plan whose review finished during an idle turn sits in this slot,
         // not in `settled_plans`: left here it would still be drawn and would
         // restore its text into the empty transcript on approval.

@@ -22,6 +22,12 @@
 //! They replace a window modal, so the plan is read where it belongs - in the
 //! transcript of the session that produced it.
 //!
+//! [`TranscriptBlock::Spec`] and [`TranscriptBlock::SpecSettled`] are a third
+//! such pair: a `/spec impl` run's progress card and the record that replaces
+//! it. A run used to publish a message per task, which restated the same
+//! progress once per task; the card says it once, and carries whether the run
+//! is still executing or was halted where it could be resumed.
+//!
 //! Every text a block carries is passed through `sanitize_terminal` first
 //! (SEC-080), as the line renderer does.
 //!
@@ -205,6 +211,13 @@ pub enum TranscriptBlock {
         current_rank: usize,
         /// How many tasks the run executes.
         total: usize,
+        /// Whether the session is halted rather than executing.
+        ///
+        /// A turn stopped with `Stop` leaves the run - and the driver that
+        /// resumes it - in place, but nothing is executing, so the task the
+        /// run stopped at is not `running` and the card must not draw it as if
+        /// it were.
+        halted: bool,
     },
     /// A `/spec impl` run that has ended, drawn as a one-line record where its
     /// progress card stood.
@@ -246,7 +259,30 @@ impl SpecTaskState {
             Self::Pending => "pending",
         }
     }
+
+    /// The state's name as a halted run reports it: the task the run stopped
+    /// at is `"paused"`, because nothing is executing while the session is
+    /// halted. Every other state reads as [`Self::label`] does.
+    ///
+    /// # Returns
+    ///
+    /// `"done"`, `"paused"` or `"pending"`.
+    #[must_use]
+    pub const fn paused_label(self) -> &'static str {
+        match self {
+            Self::Current => "paused",
+            Self::Done | Self::Pending => self.label(),
+        }
+    }
 }
+
+/// What a halted run's card says about itself: the run is not going to
+/// continue on its own, and how to make it.
+///
+/// A halted run keeps its driver so `/resume` can continue it, which is why
+/// the card still lists its tasks; naming the command is what turns a stalled
+/// card into a next action.
+pub const SPEC_HALTED_NOTE: &str = "paused - /resume to continue";
 
 /// One task row of a spec run's progress card.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,6 +355,7 @@ impl TranscriptBlock {
                 tasks,
                 current_rank,
                 total,
+                halted,
             } => {
                 let mut text = format!("Spec progress: {spec_id} ({current_rank}/{total})");
                 for task in tasks {
@@ -327,8 +364,16 @@ impl TranscriptBlock {
                         "{} {} ({})",
                         task.id,
                         task.title,
-                        task.state.label()
+                        if *halted {
+                            task.state.paused_label()
+                        } else {
+                            task.state.label()
+                        }
                     ));
+                }
+                if *halted {
+                    text.push('\n');
+                    text.push_str(SPEC_HALTED_NOTE);
                 }
                 text
             }
@@ -438,13 +483,15 @@ impl TranscriptBlock {
     ///
     /// * `state` - the run's live state: what it implements, which tasks it
     ///   executes and how far it has come.
+    /// * `halted` - whether the session is halted, which the card reports as a
+    ///   paused run rather than one that is executing.
     ///
     /// # Returns
     ///
     /// A [`TranscriptBlock::Spec`] snapshot of it, sanitised like every other
     /// block's text (SEC-080).
     #[must_use]
-    pub fn spec(state: &crate::app::SpecImplState) -> Self {
+    pub fn spec(state: &crate::app::SpecImplState, halted: bool) -> Self {
         let tasks = state
             .task_rows()
             .into_iter()
@@ -459,6 +506,7 @@ impl TranscriptBlock {
             tasks,
             current_rank: state.current_rank,
             total: state.total,
+            halted,
         }
     }
 
