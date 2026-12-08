@@ -2663,7 +2663,12 @@ whose provider is no longer configured or no longer lists it
 (`App::cycle_recent_model`). Both lists are JSON in the storage settings
 (`favorite_models`, an array of `provider/id`; `recent_models`, an array of
 `RecentModel`), beside `selected_model`. The GUI model picker's filter is a
-fuzzy match on the name or id (`fuzzy::fuzzy_score`), best match first.
+fuzzy match on the name or id (`fuzzy::fuzzy_score`), best match first. The GUI
+draws each row as a Material three-line list item - the model's name and id, a
+supporting line with its context window and cost tier, and its capabilities
+(`Text`, every model, then `Vision`, `Tools`, `Reasoning` where it has them) as
+Material badges - from the same `ModelPickerEntry` fields, so every selector
+that lists models (`SelectModel` and `SelectRouterModel`) shows the same facts.
 
 **`@` file browser.** Typing `@` opens the file browser on that keystroke
 (`App::file_menu`, refreshed by `App::update_file_menu`): the mention span is
