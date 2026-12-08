@@ -11,6 +11,7 @@
 use codemason_app_core::app::research_menu::{
     CREATE_OPTIONS, GROUPS, Integer, Kind, ResearchCreate, option, valid_research_name,
 };
+use codemason_research::ResearchRunRequest;
 use codemason_research::cli::ResearchCliCommand;
 
 /// A `ResearchCreate` with the two positionals filled and no option set.
@@ -366,9 +367,128 @@ fn test_the_invocation_line_replays_the_values_it_names() {
          --from-url https://example.com/a --from-url https://example.com/b --use-local --no-oa"
     );
     // The line is what `/research update` replays, so reading it back has to
-    // name the same run: the parser is the judge of that.
-    let reparsed = ResearchCliCommand::parse(line.trim_start_matches("/research "));
-    assert_eq!(reparsed, create_command(&create));
+    // name the same run: the replay parser is the judge of that, and it is the
+    // one `/research update` itself uses.
+    let replayed = ResearchRunRequest::from_invocation(&line).expect("the line must replay");
+    assert_eq!(replayed.name, "rust-async");
+    assert_eq!(replayed.topic, "Rust async patterns");
+    assert_eq!(replayed.depth.as_deref(), Some("deep"));
+    assert_eq!(replayed.iterations, Some(7));
+    assert_eq!(
+        replayed.from_urls,
+        vec!["https://example.com/a", "https://example.com/b"]
+    );
+    assert!(replayed.use_local);
+    assert_eq!(replayed.open_access_recovery, Some(false));
+}
+
+#[test]
+fn test_the_invocation_line_replays_a_topic_that_holds_quotes() {
+    // A quote is a character the tokenizer gives meaning to, so recording it
+    // bare would replay `Why Rust now`: the value is quoted and its own quotes
+    // escaped, which is the form recorded parsing reads back unchanged.
+    let mut create = bare();
+    create.topic = "Why \"Rust\" now".to_string();
+    let line = create.invocation();
+    assert_eq!(line, "/research create rust-async \"Why \\\"Rust\\\" now\"");
+    let replayed = ResearchRunRequest::from_invocation(&line).expect("the line must replay");
+    assert_eq!(replayed.topic, "Why \"Rust\" now");
+}
+
+#[test]
+fn test_the_invocation_line_replays_a_flag_like_topic() {
+    // A topic that names a switch would otherwise be read as that switch, and
+    // the run would replay with no topic at all. Recorded parsing reads a
+    // quoted token as a literal, so quoting the topic is what keeps it a topic.
+    for topic in ["--use-local", "--no-oa", "-x"] {
+        let mut create = bare();
+        create.topic = topic.to_string();
+        let line = create.invocation();
+        assert_eq!(line, format!("/research create rust-async \"{topic}\""));
+        let replayed = ResearchRunRequest::from_invocation(&line).expect("the line must replay");
+        assert_eq!(replayed.topic, topic, "{line} must keep its topic");
+        assert!(!replayed.use_local, "{line} must not set a switch");
+        assert_eq!(replayed.open_access_recovery, None);
+    }
+}
+
+#[test]
+fn test_the_invocation_line_replays_a_backslash_and_a_flag_like_value() {
+    // Both characters the tokenizer reserves survive, in a value as well as in
+    // the topic: a recorded line is read by the parser that understands the
+    // escapes, and nothing else is.
+    let mut create = bare();
+    create.name = "windows-paths".to_string();
+    create.topic = r"C:\notes\a b".to_string();
+    set(&mut create, "--brief", "--use-local and a \"quote\"");
+    set(&mut create, "--from-file", r"C:\notes\a.md");
+    let line = create.invocation();
+    let replayed = ResearchRunRequest::from_invocation(&line).expect("the line must replay");
+    assert_eq!(replayed.name, "windows-paths");
+    assert_eq!(replayed.topic, r"C:\notes\a b");
+    assert_eq!(
+        replayed.brief.as_deref(),
+        Some("--use-local and a \"quote\""),
+        "{line}"
+    );
+    assert_eq!(replayed.from_files, vec![r"C:\notes\a.md"], "{line}");
+}
+
+#[test]
+fn test_a_comma_inside_a_repeatable_value_is_written_backslash_comma() {
+    // A source URL and a file name may both hold a comma, which is otherwise
+    // the separator between two values of the same repeatable option.
+    let mut create = bare();
+    set(
+        &mut create,
+        "--from-url",
+        r"https://example.com/search?q=rust\,async, https://example.com/plain",
+    );
+    set(
+        &mut create,
+        "--from-file",
+        r"notes\,2026.md, docs\a.md, C:\notes\b c.md",
+    );
+    let ResearchCliCommand::Create {
+        from_urls,
+        from_files,
+        ..
+    } = create_command(&create)
+    else {
+        panic!("expected a create command");
+    };
+    assert_eq!(
+        from_urls,
+        vec![
+            "https://example.com/search?q=rust,async",
+            "https://example.com/plain"
+        ]
+    );
+    // `\,` is a comma that belongs to the value; a backslash before anything
+    // else is itself, so a Windows path is not mangled.
+    assert_eq!(
+        from_files,
+        vec!["notes,2026.md", r"docs\a.md", r"C:\notes\b c.md"]
+    );
+}
+
+#[test]
+fn test_a_doubled_backslash_names_one_backslash() {
+    let mut create = bare();
+    set(&mut create, "--from-file", r"one\\two, three");
+    set(&mut create, "--from-url", "one\\two");
+    // `\\` is an escape only in `Kind::Lines` fields, where the escape scheme
+    // applies; every other text field is taken verbatim.
+    let ResearchCliCommand::Create {
+        from_files,
+        from_urls,
+        ..
+    } = create_command(&create)
+    else {
+        panic!("expected a create command");
+    };
+    assert_eq!(from_files, vec![r"one\two", "three"]);
+    assert_eq!(from_urls, vec![r"one\two"]);
 }
 
 #[test]

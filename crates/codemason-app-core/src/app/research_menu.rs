@@ -39,7 +39,10 @@ pub enum Kind {
     /// Free text, used verbatim.
     Text,
     /// Several values, each of which becomes its own flag occurrence: one per
-    /// line, or separated by commas in one field.
+    /// line, or several in one field separated by commas. A comma that belongs
+    /// to a value is written `\,` and a literal backslash `\\`, so a URL such
+    /// as `https://example.com/search?q=rust,async` or a file named
+    /// `notes,2026.md` stays one value.
     Lines,
     /// A non-negative integer of the width the flag's field takes.
     Integer(Integer),
@@ -268,14 +271,14 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
     OptionSpec {
         flag: "--from-url",
         label: "From URLs",
-        hint: "Seed the run from these pages; separate several with commas",
+        hint: "Seed the run from these pages; separate several with commas, and write \\, for a comma inside one",
         group: GROUP_SOURCES,
         kind: Kind::Lines,
     },
     OptionSpec {
         flag: "--from-file",
         label: "From files",
-        hint: "Seed the run from these documents; separate several with commas",
+        hint: "Seed the run from these documents; separate several with commas, and write \\, for a comma inside one",
         group: GROUP_SOURCES,
         kind: Kind::Lines,
     },
@@ -685,9 +688,9 @@ impl ResearchCreate {
     /// The `/research create` command line these values name.
     ///
     /// The run records this line in its frontmatter, and `/research update`
-    /// replays it, so it carries every option that was given and no other: a
-    /// value with a space in it is quoted, which is the form the parser reads
-    /// back as one token.
+    /// replays it, so it carries every option that was given and no other, and
+    /// it reads back as exactly the values that were written: see [`quote`] for
+    /// how a value is written so the replay parser returns it unchanged.
     ///
     /// # Returns
     ///
@@ -730,23 +733,52 @@ impl ResearchCreate {
         out
     }
 
-    /// The values of a [`Kind::Lines`] option: one per line, or several on one
-    /// line separated by commas, trimmed, blank ones dropped.
+    /// The values of a [`Kind::Lines`] option: one per line, or several in one
+    /// field separated by commas, trimmed, blank ones dropped.
     ///
     /// A dialog shows one field per flag, so the repeatable flags take their
     /// second value beside the first; the parser itself repeats the flag, and
     /// [`Self::invocation`] writes it that way.
     ///
+    /// `\,` is a comma that belongs to the value and `\\` a literal backslash,
+    /// so a source URL such as `https://example.com/search?q=rust,async` or a
+    /// path named `notes,2026.md` stays one value instead of becoming two.
+    /// Any other backslash is itself, which keeps a Windows path such as
+    /// `C:\notes\a.md` as it was typed.
+    ///
     /// # Arguments
     ///
     /// * `flag` - the option's flag.
     fn lines(&self, flag: &str) -> Vec<String> {
-        self.text(flag)
-            .split(['\n', ','])
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .collect()
+        let mut values = Vec::new();
+        let mut current = String::new();
+        let mut chars = self.text(flag).chars();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\\' => match chars.next() {
+                    Some(',') => current.push(','),
+                    Some('\\') => current.push('\\'),
+                    Some(other) => {
+                        current.push('\\');
+                        current.push(other);
+                    }
+                    None => current.push('\\'),
+                },
+                '\n' | ',' => {
+                    let value = current.trim();
+                    if !value.is_empty() {
+                        values.push(value.to_string());
+                    }
+                    current.clear();
+                }
+                other => current.push(other),
+            }
+        }
+        let value = current.trim();
+        if !value.is_empty() {
+            values.push(value.to_string());
+        }
+        values
     }
 
     /// A [`Kind::Integer`] value, or `None` when it was left blank.
@@ -817,15 +849,38 @@ fn push_value(out: &mut String, value: &str) {
     out.push_str(value);
 }
 
-/// `value` quoted when it holds a space, so it reads back as one token.
+/// `value` as the replay parser reads it back, unchanged.
 ///
-/// The parser has no escape for a quoted token's own `"`, neither for a typed
-/// command nor for this one, so a value that holds one is recorded as it was
-/// typed.
+/// A recorded line is re-read by `ResearchCliCommand::parse_recorded`, whose
+/// tokenizer groups a quoted run of characters into one token, drops the quotes
+/// themselves, and understands `\"` and `\\` for the two characters a quoted
+/// value may also hold. A value is therefore quoted, and those two characters
+/// escaped, as soon as it holds whitespace, a quote, a backslash, or a leading
+/// `-`, the character that would otherwise make it a flag. Recorded parsing
+/// reads a quoted token as a literal, so a topic of `--use-local` comes back as
+/// that topic instead of setting the switch, and a topic of `Why "Rust" now`
+/// keeps its quotes.
+///
+/// # Arguments
+///
+/// * `value` - the value to write.
 fn quote(value: &str) -> String {
-    if value.chars().any(char::is_whitespace) {
-        format!("\"{value}\"")
-    } else {
-        value.to_string()
+    let plain = !value.is_empty()
+        && !value.starts_with('-')
+        && !value
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch == '"' || ch == '\\');
+    if plain {
+        return value.to_string();
     }
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        if ch == '"' || ch == '\\' {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('"');
+    out
 }

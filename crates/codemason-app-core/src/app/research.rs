@@ -1220,10 +1220,12 @@ impl App {
     /// List the research items under the focused session's `research/` root
     /// in the message window, as `/research list` does (with no filters).
     pub fn research_list_from_menu(&mut self) {
-        // A list reads no turn state, so it is safe mid-turn - but a second
-        // activation must not append its table to the previous one's report,
-        // which is what `force_new_message` is for here.
-        self.session.force_new_message = true;
+        // A list reads no turn state, so it is safe mid-turn. The table is
+        // published as one `Event::ReportBlock` when it is ready, which is
+        // where the message break on either side of it is applied - see
+        // `spawn_research_query`. Setting one here instead would be consumed
+        // by any text that arrived first (a running turn's next delta), and
+        // would leave a second rapid activation's table to run onto this one.
         self.handle_research_command("list");
     }
 
@@ -1254,6 +1256,11 @@ impl App {
              again once the turn has finished, or type `{action}`, which queues \
              for the next turn boundary."
         ));
+        // `append_assistant_text` clears the break it was given, so the running
+        // turn's next delta would otherwise be appended into this refusal.
+        // Restore it, as the notice path does, so the refusal stays a bubble of
+        // its own.
+        self.session.force_new_message = true;
         self.status = format!("research: {action} deferred");
         true
     }
@@ -1286,6 +1293,11 @@ impl App {
     /// `From: /research <verb>` block: the returned body on success (nothing
     /// for `Ok(None)`), or an `**Error:**` line on failure.
     ///
+    /// The block is delivered as [`Event::ReportBlock`], so it is drawn as a
+    /// message of its own with a break on either side - the result is complete
+    /// when it is published, and the answer must not be merged into text that
+    /// happened to be streaming while the query ran.
+    ///
     /// Every short `/research` query (list, show, search, open, delete,
     /// archive) reports through this, so they all present results and errors
     /// the same way.
@@ -1301,7 +1313,13 @@ impl App {
                 Ok(None) => return,
                 Err(e) => format!("From: /research {verb}\n\n**Error:** {e}"),
             };
-            event_bus.publish(Event::TextDelta { session_id, text });
+            // One `Event::ReportBlock` per finished query, never a plain
+            // `TextDelta`: the result is complete by the time it is published,
+            // so it must open and close its own message. A delta would join
+            // whichever message is current - a turn's streamed text, or the
+            // previous query's table when two were activated in quick
+            // succession - and the table would be merged into it.
+            event_bus.publish(Event::ReportBlock { session_id, text });
         });
     }
 

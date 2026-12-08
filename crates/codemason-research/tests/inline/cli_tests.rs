@@ -258,10 +258,11 @@ fn parse_unknown_verb() {
 
 #[test]
 fn split_args_respects_quotes() {
-    assert_eq!(
-        split_args("create a \"two words\" --flag value"),
-        vec!["create", "a", "two words", "--flag", "value"]
-    );
+    let (tokens, quoted) = split_args("create a \"two words\" --flag value");
+    assert_eq!(tokens, vec!["create", "a", "two words", "--flag", "value"]);
+    // The flags say which token the line quoted, which is what recorded
+    // parsing reads as a literal rather than a flag.
+    assert_eq!(quoted, vec![false, false, true, false, false]);
 }
 
 #[test]

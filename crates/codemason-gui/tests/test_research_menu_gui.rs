@@ -137,8 +137,13 @@ fn transcript_text(app: &codemason_app_core::app::App) -> String {
         .join("\n")
 }
 
-/// Wait for the next text a background `/research` command publishes, which is
+/// Wait for the next report a background `/research` query publishes, which is
 /// what the window's event bridge puts in the transcript.
+///
+/// The result must arrive as an [`Event::ReportBlock`] and not as a plain text
+/// delta: a delta would be appended to whichever message is current, so the
+/// table would merge into a running turn's streamed text - or into the previous
+/// table when two activations are close together.
 ///
 /// # Arguments
 ///
@@ -147,7 +152,10 @@ fn wait_for_text(bus: &mut tokio::sync::broadcast::Receiver<Event>) -> String {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
         match bus.try_recv() {
-            Ok(Event::TextDelta { text, .. }) => return text,
+            Ok(Event::ReportBlock { text, .. }) => return text,
+            Ok(Event::TextDelta { .. }) => {
+                panic!("a query result must be published as a report block, not a text delta");
+            }
             Ok(_) => continue,
             Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
                 std::thread::sleep(std::time::Duration::from_millis(10));
@@ -155,7 +163,7 @@ fn wait_for_text(bus: &mut tokio::sync::broadcast::Receiver<Event>) -> String {
             Err(error) => panic!("the event bus closed: {error}"),
         }
     }
-    panic!("no text was published within 30s");
+    panic!("no report was published within 30s");
 }
 
 #[test]

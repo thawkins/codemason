@@ -29,10 +29,22 @@
   option left out, never a default filled in by the dialog, so the run's
   configured values still apply. The dialog's field area is bounded and scrolls,
   so `Start research` and `Cancel` stay on screen; `Cancel`, `Esc` or a click
-  outside runs nothing, and the dialog is part of `dialogs::overlay_open`.
+  outside runs nothing, and the dialog is part of `dialogs::overlay_open`. The
+  repeatable fields (`--from-url`, `--from-file`) split on newlines or commas
+  and take `\,` for a comma that belongs to the value, so a source URL such as
+  `https://example.com/search?q=rust,async` or a file named `notes,2026.md` is
+  one value rather than two. The line the run records for `/research update` is
+  written so the replay parser reads it back unchanged - a value holding
+  whitespace, a quote, a backslash or a leading `-` is quoted, with `\"` and `\\`
+  for its own two reserved characters, and recorded parsing reads a quoted token
+  as a literal - so a topic of `Why "Rust" now` keeps its quotes and a topic of
+  `--use-local` stays a topic instead of setting the switch.
   **List** runs `/research list`'s backend (`App::research_list_from_menu`), so
   the project's research items appear in the message window exactly as the typed
-  command reports them.
+  command reports them. Every short `/research` query publishes its result as
+  one `Event::ReportBlock`, which the window draws as a message of its own with
+  a break on either side, so a table can neither merge into a running turn's
+  streamed text nor run onto a second table activated before the first arrived.
 - Added: the ribbon's Agent > Run **Wrap it** entry asks before it acts. A click
   opens a Material confirmation dialog
   (`codemason_gui::dialogs::wrap_it`) whose body names what the command is about

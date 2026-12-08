@@ -322,14 +322,18 @@ impl ResearchCliCommand {
         if strict && input.chars().filter(|c| *c == '"').count() % 2 == 1 {
             return Self::Invalid("unterminated `\"` in arguments".to_string());
         }
-        let tokens = split_args(input);
+        let (tokens, quoted) = if strict {
+            split_args(input)
+        } else {
+            split_recorded(input)
+        };
         let args: Vec<&str> = tokens.iter().map(String::as_str).collect();
         if args.is_empty() {
             // A bare `/research` asks what the command can do.
             return Self::Help;
         }
         let command = match args[0] {
-            "create" => Self::parse_create(&args[1..], strict),
+            "create" => Self::parse_create(&args[1..], &quoted[1..], strict),
             "list" => Self::parse_list(&args[1..]),
             "show" => Self::parse_show(&args[1..]),
             "search" => Self::parse_search(&args[1..]),
@@ -398,7 +402,7 @@ impl ResearchCliCommand {
         }
     }
 
-    fn parse_create(rest: &[&str], strict: bool) -> Self {
+    fn parse_create(rest: &[&str], quoted: &[bool], strict: bool) -> Self {
         let mut i = 0;
         let mut name: Option<String> = None;
         let mut topic_words: Vec<&str> = Vec::new();
@@ -452,6 +456,20 @@ impl ResearchCliCommand {
 
         while i < rest.len() {
             let arg = rest[i];
+            if !strict && quoted.get(i).copied().unwrap_or(false) {
+                // A recorded line quotes a value the tokenizer would otherwise
+                // read as a flag, so a quoted token is a literal: a topic of
+                // `--use-local` is a topic, not the switch. Typed input keeps
+                // its own reading, where quoting groups words but a flag is
+                // still a flag.
+                if name.is_none() {
+                    name = Some(arg.to_string());
+                } else {
+                    topic_words.push(arg);
+                }
+                i += 1;
+                continue;
+            }
             match arg {
                 "--from-url"
                 | "--from-urls"
@@ -1190,25 +1208,61 @@ pub fn deck_element_names() -> String {
 }
 
 /// Split a command line into tokens, respecting double-quoted strings.
-fn split_args(input: &str) -> Vec<String> {
+///
+/// Returns the tokens and, for each one, whether the line quoted it - recorded
+/// parsing reads a quoted token as a literal rather than as a flag.
+fn split_args(input: &str) -> (Vec<String>, Vec<bool>) {
+    split_tokens(input, false)
+}
+
+/// Split a *recorded* invocation for replay (`research update`).
+///
+/// A recorded line is written from values rather than typed, so it also
+/// understands `\"` and `\\` inside a quoted token: the two characters a value
+/// may itself hold, which the typed form has no way to express.
+fn split_recorded(input: &str) -> (Vec<String>, Vec<bool>) {
+    split_tokens(input, true)
+}
+
+/// Split `input` into tokens and quoted flags.
+///
+/// # Arguments
+///
+/// * `input` - the command line, without any leading `/research`.
+/// * `escapes` - whether `\"` and `\\` stand for a literal quote and backslash.
+fn split_tokens(input: &str, escapes: bool) -> (Vec<String>, Vec<bool>) {
     let mut tokens = Vec::new();
+    let mut quoted = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
-    for ch in input.chars() {
+    let mut was_quoted = false;
+    let mut chars = input.chars();
+    while let Some(ch) = chars.next() {
         match ch {
-            '"' => in_quotes = !in_quotes,
+            '\\' if escapes && matches!(chars.clone().next(), Some('"' | '\\')) => {
+                if let Some(escaped) = chars.next() {
+                    current.push(escaped);
+                }
+            }
+            '"' => {
+                in_quotes = !in_quotes;
+                was_quoted = true;
+            }
             ' ' | '\t' if !in_quotes => {
                 if !current.is_empty() {
                     tokens.push(std::mem::take(&mut current));
+                    quoted.push(was_quoted);
                 }
+                was_quoted = false;
             }
             _ => current.push(ch),
         }
     }
     if !current.is_empty() {
         tokens.push(current);
+        quoted.push(was_quoted);
     }
-    tokens
+    (tokens, quoted)
 }
 
 /// Render a list of research items as a fixed-width human-readable table.

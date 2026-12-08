@@ -1191,3 +1191,124 @@ async fn provider_loading_finished_for_another_provider_keeps_the_spinner() {
         "its own result clears it"
     );
 }
+
+// ===========================================================================
+// Report blocks: finished query results own their message
+// ===========================================================================
+
+/// The texts of the session's messages, in order.
+fn message_texts(app: &App) -> Vec<String> {
+    app.session
+        .messages
+        .iter()
+        .map(|m| m.text_content())
+        .collect()
+}
+
+#[tokio::test]
+async fn report_block_opens_and_closes_its_own_message() {
+    // A query's result is complete when it is published, so it must not be
+    // appended to the text that happened to be streaming while it was built,
+    // and the text that follows it must not be appended to it either.
+    let mut app = app_with_session("s1");
+    app.handle_event(Event::TextDelta {
+        session_id: "s1".to_string(),
+        text: "streamed text".to_string(),
+    })
+    .await;
+    app.handle_event(Event::ReportBlock {
+        session_id: "s1".to_string(),
+        text: "From: /research list\n\nNAME  TITLE".to_string(),
+    })
+    .await;
+    assert!(
+        app.session.force_new_message,
+        "the report leaves a break behind it"
+    );
+    app.handle_event(Event::TextDelta {
+        session_id: "s1".to_string(),
+        text: "more streaming".to_string(),
+    })
+    .await;
+
+    let texts = message_texts(&app);
+    assert_eq!(
+        texts,
+        vec![
+            "streamed text".to_string(),
+            "From: /research list\n\nNAME  TITLE".to_string(),
+            "more streaming".to_string(),
+        ],
+        "the report owns its message"
+    );
+}
+
+#[tokio::test]
+async fn two_report_blocks_do_not_run_on() {
+    // Both were requested before either arrived, so neither may append to the
+    // other: each activation's table is a message of its own.
+    let mut app = app_with_session("s1");
+    for verb in ["list", "show"] {
+        app.handle_event(Event::ReportBlock {
+            session_id: "s1".to_string(),
+            text: format!("From: /research {verb}\n\nbody"),
+        })
+        .await;
+    }
+
+    let texts = message_texts(&app);
+    assert_eq!(
+        texts,
+        vec![
+            "From: /research list\n\nbody".to_string(),
+            "From: /research show\n\nbody".to_string(),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_report_for_another_session_is_not_drawn() {
+    // The report carries the session it belongs to, so a background session's
+    // table never lands in the focused session's transcript.
+    let mut app = app_with_session("s1");
+    app.handle_event(Event::ReportBlock {
+        session_id: "s2".to_string(),
+        text: "From: /research list\n\nbody".to_string(),
+    })
+    .await;
+    assert_eq!(message_texts(&app), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_busy_refusal_keeps_the_break_a_running_turn_needs() {
+    // The refusal is appended while the turn is still running, and
+    // `append_assistant_text` clears the break it was given. Unless the break is
+    // restored, the turn's next delta is appended into the refusal.
+    let mut app = app_with_session("s1");
+    app.session.is_processing = true;
+    let mut create = codemason_app_core::app::research_menu::ResearchCreate::default();
+    create.name = "rust-async".to_string();
+    create.topic = "Rust async patterns".to_string();
+
+    app.research_create_from_menu(&create);
+
+    let refusal = message_texts(&app).pop().expect("a refusal message");
+    assert!(refusal.starts_with("From: /research create"), "{refusal}");
+    assert!(refusal.contains("still executing"), "{refusal}");
+    assert!(
+        app.session.force_new_message,
+        "the refusal must not be continued by the running turn"
+    );
+
+    let before = app.session.messages.len();
+    app.handle_event(Event::TextDelta {
+        session_id: "s1".to_string(),
+        text: "the turn carries on".to_string(),
+    })
+    .await;
+    assert_eq!(
+        app.session.messages.len(),
+        before + 1,
+        "the turn's text opens its own message"
+    );
+}

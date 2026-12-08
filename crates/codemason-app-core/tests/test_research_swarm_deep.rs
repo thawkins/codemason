@@ -1030,13 +1030,16 @@ async fn research_open_existing_item_publishes_view() {
     );
 }
 
-/// Receive the next `TextDelta` for a short window, skipping unrelated events.
+/// Receive the next report a `/research` query publishes, skipping unrelated
+/// events.
 async fn recv_text_delta(
     rx: &mut tokio::sync::broadcast::Receiver<codemason_agent::event::Event>,
 ) -> Option<String> {
     for _ in 0..50 {
         match tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
-            Ok(Ok(codemason_agent::event::Event::TextDelta { text, .. })) => return Some(text),
+            // A finished `/research` query reports as a `ReportBlock`, which the
+            // window draws as a message of its own.
+            Ok(Ok(codemason_agent::event::Event::ReportBlock { text, .. })) => return Some(text),
             Ok(Ok(_)) | Ok(Err(_)) => {}
             Err(_) => return None,
         }
