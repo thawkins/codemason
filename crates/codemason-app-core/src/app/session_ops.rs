@@ -1738,6 +1738,10 @@ impl App {
             // every keystroke and only closes on `Enter`/`Esc`, so no character
             // may reach the input buffer while it is open.
             || self.notice_open
+            // The `Merge the request?` confirmation is likewise a modal overlay:
+            // it takes every key while it asks, so no character may reach the
+            // input buffer behind it.
+            || self.merge_it_confirm_open()
             // The quit confirmation is a modal overlay as well: it takes every
             // key while it asks, so no character may reach the input buffer
             // behind it.

@@ -154,6 +154,8 @@ pub enum ActiveDialog {
     /// The `Clear the input queue?` confirmation
     /// (`App::queue_clear_confirm_open`).
     QueueClear,
+    /// The **Merge it** confirmation (`App::merge_it_confirm`).
+    MergeItConfirm,
     /// The full-memory view (`App::memory_view`).
     MemoryView,
 }
@@ -262,6 +264,11 @@ pub fn active(app: &App) -> Option<ActiveDialog> {
     }
     if app.compact_prune_confirm_open {
         return Some(ActiveDialog::CompactPrune);
+    }
+    // app-core serves this confirmation after the other two-option dialogs, and
+    // it is drawn in the same place in that order.
+    if app.merge_it_confirm_open() {
+        return Some(ActiveDialog::MergeItConfirm);
     }
     if app.session.pending_forcecleanup.is_some() {
         return Some(ActiveDialog::ForceCleanup);
@@ -425,6 +432,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::MemoryDelete) => confirm::show_memory_delete(ctx, app),
         Some(ActiveDialog::MemoryClear) => confirm::show_memory_clear(ctx, app),
         Some(ActiveDialog::QueueClear) => confirm::show_queue_clear(ctx, app),
+        Some(ActiveDialog::MergeItConfirm) => confirm::show_merge_it_confirm(ctx, app),
         Some(ActiveDialog::MemoryView) => confirm::show_memory_view(ctx, app),
         None => false,
     }
@@ -497,6 +505,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::MemoryDelete
             | ActiveDialog::MemoryClear
             | ActiveDialog::QueueClear
+            | ActiveDialog::MergeItConfirm
             | ActiveDialog::MemoryView,
         )
         | None => {}
@@ -732,6 +741,7 @@ fn take_caret_presses(ctx: &egui::Context, app: &mut App) {
                 | ActiveDialog::MemoryDelete
                 | ActiveDialog::MemoryClear
                 | ActiveDialog::QueueClear
+                | ActiveDialog::MergeItConfirm
                 | ActiveDialog::MemoryView,
             )
             | None => {}

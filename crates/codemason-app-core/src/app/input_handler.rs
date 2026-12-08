@@ -441,12 +441,26 @@ impl App {
             let is_plain_char = matches!(key.key, Key::Char(_))
                 && !key.mods.contains(Modifiers::CTRL)
                 && !key.mods.contains(Modifiers::ALT);
-            // Every key while the destructive row-action confirmation is
-            // open falls through to normal processing instead of being
-            // consumed by the banner - a confirmation dialog must never appear
-            // dead mid-run, or its `Enter`/`Esc` answer swallowed by the
-            // banner's dismissal.
-            let is_confirm = self.row_action_confirm_open();
+            // Every key while a two-option confirmation is open falls through
+            // to normal processing instead of being consumed by the banner: a
+            // confirmation dialog must never appear dead mid-run, and its
+            // answer must never be swallowed by the banner's dismissal.
+            //
+            // Each of these dialogs answers by moving the choice to the clicked
+            // button first and then pressing `Enter`: with the confirming option
+            // selected, its `Cancel`/`No` button sends `Right` then `Enter`. A
+            // banner that used up that `Right` left the confirming option
+            // selected, so the `Enter` behind it answered the opposite of the
+            // button that was clicked - a click on `No` that cleared the
+            // project's memory. Naming the dialogs here once, rather than adding
+            // one to the list whenever a new dialog is written, is what keeps
+            // the next one from being exposed.
+            let is_choice_confirm = self.row_action_confirm_open()
+                || self.merge_it_confirm_open()
+                || self.db_prune_confirm_open
+                || self.compact_prune_confirm_open
+                || self.memory_clear_confirm_open
+                || self.queue_clear_confirm_open;
             // The `Rename session` dialog is the same case: it owns the
             // keyboard and answers `Enter` (save) and `Esc` (cancel), and a
             // run finishing while it is open must not turn its first answer
@@ -460,7 +474,7 @@ impl App {
             // quitting works identically while the cost banner is showing
             // (LOW-6).
             if !is_plain_char
-                && !is_confirm
+                && !is_choice_confirm
                 && !is_rename
                 && !is_quit
                 && !input::is_global_quit_key(key)
@@ -806,6 +820,19 @@ impl App {
                 if self.notice_open {
                     self.dismiss_notice();
                 }
+            }
+            // `Merge the request?` confirmation (opened by the Agent ribbon's
+            // **Merge it** entry). Nothing is sent to the forge until this arm
+            // runs, and it merges the request the dialog named.
+            InputAction::ConfirmMergeIt => {
+                if self.merge_it_confirm_open() {
+                    self.merge_it_confirm_accept();
+                }
+            }
+            InputAction::CancelMergeIt => {
+                // Dismissing with `Cancel`/`Esc` merges nothing; only the dialog
+                // state is reset.
+                self.merge_it_confirm_cancel();
             }
             // `Clear this project's memory?` confirmation dialog (opened by
             // `/memory clear`). Memory is removed only here, on an explicit

@@ -109,6 +109,12 @@ pub enum InputAction {
     /// Dismiss the single-button notice dialog (`Enter` or `Esc`). It only
     /// reports a message, so there is nothing to confirm.
     DismissNotice,
+    /// Confirm the `Merge the request?` dialog's `Merge` option: the Agent
+    /// ribbon's **Merge it** press then reads and merges the request it named.
+    ConfirmMergeIt,
+    /// Dismiss the `Merge the request?` dialog (`Cancel` or `Esc`). Nothing is
+    /// sent to the forge.
+    CancelMergeIt,
     /// Confirm the `Clear this project's memory?` dialog's `Yes` option
     /// (opened by `/memory clear`).
     ConfirmMemoryClear,
@@ -840,6 +846,28 @@ fn choice_confirm_key(app: &mut App, key: KeyInput) -> KeyResult {
                 InputAction::CancelCompactPrune
             }),
             Key::Esc => Some(InputAction::CancelCompactPrune),
+            _ => None,
+        });
+    }
+
+    // If the `Merge the request?` confirmation (opened by the Agent ribbon's
+    // **Merge it** entry) is active, intercept keys before any other dialog.
+    // Same two-option shape as the dialogs above: `Left`/`Right` (and
+    // `Tab`/`BackTab`) move between `Merge` and `Cancel`, `Enter` selects, `Esc`
+    // dismisses, and every other key is swallowed so it cannot reach the input
+    // buffer behind a question about a merge.
+    if app.merge_it_confirm_open() {
+        return KeyResult::Done(match key.key {
+            Key::Left | Key::Right | Key::Tab | Key::BackTab => {
+                app.merge_it_confirm_toggle();
+                None
+            }
+            Key::Enter => Some(if app.merge_it_confirm_is_yes() {
+                InputAction::ConfirmMergeIt
+            } else {
+                InputAction::CancelMergeIt
+            }),
+            Key::Esc => Some(InputAction::CancelMergeIt),
             _ => None,
         });
     }
