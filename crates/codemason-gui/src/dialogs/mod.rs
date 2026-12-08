@@ -59,6 +59,8 @@ pub mod properties;
 pub mod provider;
 pub mod rename;
 pub mod research_create;
+pub mod research_list;
+pub mod research_view;
 pub mod router;
 pub mod session_menu;
 pub mod shortcuts;
@@ -138,6 +140,9 @@ pub enum ActiveDialog {
     Rollback,
     /// The tool-output overlay (`App::output_view`).
     OutputView,
+    /// The research markdown viewer (`App::research_view`), which
+    /// `/research open` and the List dialog's **View** open.
+    ResearchView,
     /// The project properties dialog (`sidebar.properties`).
     Properties,
     /// The sidebar's session menu (`sidebar.menu`).
@@ -278,11 +283,12 @@ pub fn active(app: &App) -> Option<ActiveDialog> {
     if app.session.pending_rollback.is_some() {
         return Some(ActiveDialog::Rollback);
     }
-    // The prompt draws the slash and file completion menus; the research
-    // view is not ported yet.
-    let later = app.slash_menu.is_some() || app.file_menu.is_some() || app.research_view.is_some();
-    if later {
+    // The prompt draws the slash and file completion menus.
+    if app.slash_menu.is_some() || app.file_menu.is_some() {
         return None;
+    }
+    if app.research_view.is_some() {
+        return Some(ActiveDialog::ResearchView);
     }
     if app.memory_view.is_some() {
         return Some(ActiveDialog::MemoryView);
@@ -336,8 +342,8 @@ pub fn locks_prompt(app: &App) -> bool {
 
 /// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
 /// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
-/// dialogs, the Research Create dialog, the diff overlay, the image view, the
-/// Template dialog or the Wrap it confirmation.
+/// dialogs, the Research Create and Research List dialogs, the diff overlay,
+/// the image view, the Template dialog or the Wrap it confirmation.
 ///
 /// Both the key router and the native-menu gate read this one list, so a
 /// new overlay cannot be added to one and missed by the other (the Template
@@ -360,6 +366,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || spec_create::is_open(ctx)
         || spec_implement::is_open(ctx)
         || research_create::is_open(ctx)
+        || research_list::is_open(ctx)
         || diff_view::is_open(ctx)
         || image_view::shown(ctx).is_some()
         || template::is_open(ctx)
@@ -386,6 +393,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     }
     if dialog != Some(ActiveDialog::OutputView) {
         output_view::reset(ctx);
+    }
+    if dialog != Some(ActiveDialog::ResearchView) {
+        research_view::reset(ctx);
     }
     let was_open = ctx.data(|d| d.get_temp::<bool>(open_id())).unwrap_or(false);
     let unfocused = ctx.memory(|m| {
@@ -430,6 +440,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::ForceCleanup) => confirm::show_force_cleanup(ctx, app),
         Some(ActiveDialog::Rollback) => confirm::show_rollback(ctx, app),
         Some(ActiveDialog::OutputView) => output_view::show(ctx, app),
+        Some(ActiveDialog::ResearchView) => research_view::show(ctx, app),
         Some(ActiveDialog::Properties) => properties::show(ctx, app),
         Some(ActiveDialog::SessionMenu) => session_menu::show(ctx, app),
         Some(ActiveDialog::NewSession) => new_session::show(ctx, app),
@@ -498,6 +509,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::McpDiscover
             | ActiveDialog::PluginsList
             | ActiveDialog::OutputView
+            | ActiveDialog::ResearchView
             | ActiveDialog::Shortcuts
             | ActiveDialog::Permission
             | ActiveDialog::Notice
@@ -732,6 +744,7 @@ fn take_caret_presses(ctx: &egui::Context, app: &mut App) {
                 | ActiveDialog::McpDiscover
                 | ActiveDialog::PluginsList
                 | ActiveDialog::OutputView
+                | ActiveDialog::ResearchView
                 | ActiveDialog::Shortcuts
                 | ActiveDialog::Permission
                 | ActiveDialog::Notice

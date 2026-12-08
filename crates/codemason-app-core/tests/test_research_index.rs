@@ -1,0 +1,261 @@
+//! Tests for the Research menu's List backend: the rows
+//! [`research_index`](codemason_app_core::app::research_menu::research_index)
+//! reads for the dialog, and the App scan that reads them off the UI thread
+//! (`App::open_research_list` and `App::poll_research_list`).
+//!
+//! The items are written into a scratch tree under `target/temp`, never the
+//! repository, so each test owns everything it asserts on.
+
+#[path = "support/mod.rs"]
+mod support;
+
+use codemason_app_core::app::App;
+use codemason_app_core::app::research_menu::{ResearchRow, research_index};
+
+/// A scratch project directory holding the research items a test writes,
+/// removed on drop.
+struct Scratch {
+    /// The project directory, whose `research/` root the tests fill.
+    root: std::path::PathBuf,
+}
+
+impl Scratch {
+    /// An empty project directory.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - a unique suffix, so two tests never share a directory.
+    fn new(name: &str) -> Self {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/temp")
+            .join(format!("research-index-{name}-{}", std::process::id()));
+        // A leftover from an interrupted run would otherwise leak into it.
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("research")).expect("research root");
+        Self { root }
+    }
+
+    /// The project's `research/` root.
+    fn research(&self) -> std::path::PathBuf {
+        self.root.join("research")
+    }
+
+    /// Write `research/<name>/<file>` holding an item's report frontmatter.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name (its directory name).
+    /// * `file` - the report file name, dated or the legacy undated one.
+    /// * `title` - the item's title.
+    /// * `status` - the `status:` frontmatter value.
+    /// * `modified` - the `modified:` frontmatter instant, which orders the
+    ///   list.
+    fn item(&self, name: &str, file: &str, title: &str, status: &str, modified: &str) -> &Self {
+        let dir = self.research().join(name);
+        std::fs::create_dir_all(&dir).expect("research item dir");
+        std::fs::write(
+            dir.join(file),
+            format!(
+                "---\nname: {name}\ntitle: {title}\ntopic: {title}\nstatus: {status}\n\
+                 created: 2025-01-01T00:00:00Z\nmodified: {modified}\n---\n\n\
+                 # {title}\n\n## Executive Summary\n\nA fixture report.\n"
+            ),
+        )
+        .expect("report file");
+        self
+    }
+
+    /// Create an empty directory under the research root, as a folder that is
+    /// not an item (`_templates`, or an item whose report was never written).
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the directory name.
+    fn dir(&self, name: &str) -> &Self {
+        std::fs::create_dir_all(self.research().join(name)).expect("research dir");
+        self
+    }
+
+    /// The rows the dialog shows for this project.
+    fn rows(&self) -> Vec<ResearchRow> {
+        research_index(&self.research())
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn test_research_index_lists_items_newest_first() {
+    let scratch = Scratch::new("order");
+    scratch
+        .item(
+            "older-run",
+            "RESEARCH-2025-01-05.md",
+            "Older run",
+            "complete",
+            "2025-01-05T09:00:00Z",
+        )
+        .item(
+            "newer-run",
+            "RESEARCH-2025-02-14.md",
+            "Newer run",
+            "in-progress",
+            "2025-02-14T09:00:00Z",
+        );
+    let rows = scratch.rows();
+    let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["newer-run", "older-run"],
+        "the newest item is first, as /research list sorts"
+    );
+    assert_eq!(rows[0].title, "Newer run");
+    assert_eq!(rows[0].status, "in-progress");
+    assert_eq!(rows[0].topic, "Newer run");
+    assert_eq!(
+        rows[0].updated(),
+        "2025-02-14",
+        "the Updated column is the day it was last written"
+    );
+}
+
+#[test]
+fn test_research_index_leaves_out_archived_reports_items_with_no_report_and_folders() {
+    let scratch = Scratch::new("skips");
+    scratch
+        .item(
+            "kept",
+            "RESEARCH-2025-02-14.md",
+            "Kept",
+            "complete",
+            "2025-02-14T09:00:00Z",
+        )
+        .item(
+            "archived-run",
+            "RESEARCH-2025-02-13.md",
+            "Archived run",
+            "archived",
+            "2025-02-13T09:00:00Z",
+        )
+        .dir("no-report-yet")
+        .dir("_templates");
+    let rows = scratch.rows();
+    let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["kept"],
+        "archived items are left out without --all, and a folder with no report is not an item"
+    );
+}
+
+#[test]
+fn test_research_index_reads_the_legacy_undated_report() {
+    let scratch = Scratch::new("legacy");
+    scratch.item(
+        "old-style",
+        "RESEARCH.md",
+        "Old style",
+        "complete",
+        "2025-01-01T00:00:00Z",
+    );
+    let rows = scratch.rows();
+    assert_eq!(rows.len(), 1, "an undated RESEARCH.md is still an item");
+    assert_eq!(rows[0].title, "Old style");
+}
+
+#[test]
+fn test_research_index_of_a_project_with_no_research_root_is_empty() {
+    let scratch = Scratch::new("empty");
+    std::fs::remove_dir_all(scratch.research()).expect("remove research root");
+    assert!(
+        scratch.rows().is_empty(),
+        "a project that never ran research lists nothing rather than failing"
+    );
+}
+
+/// Wait for the scan [`App::open_research_list`] spawned to land and be applied
+/// by [`App::poll_research_list`], which the window's housekeeping pass runs.
+///
+/// A scan that lands for another project is replaced rather than applied, so
+/// the wait is for rows, not for the first pass that had something to take.
+async fn settle(app: &mut App) {
+    for _ in 0..600 {
+        app.poll_research_list();
+        if app.research_list_rows().is_some() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("the research list scan did not land within 3s");
+}
+
+/// The rows a settled scan left, which every caller of [`settle`] reads.
+fn rows_of(app: &App) -> &[ResearchRow] {
+    app.research_list_rows()
+        .expect("the applied scan sets the rows")
+}
+
+#[tokio::test]
+async fn test_research_list_rows_reads_the_focused_sessions_research_root() {
+    let scratch = Scratch::new("app");
+    scratch.item(
+        "from-session",
+        "RESEARCH-2025-02-14.md",
+        "From the session",
+        "complete",
+        "2025-02-14T09:00:00Z",
+    );
+    let mut app: App = support::make_app();
+    app.cwd_path = scratch.root.clone();
+    // The scan is not waited for: opening the dialog must not open every report
+    // on the thread that draws the window, so a fresh open has no rows yet.
+    app.open_research_list();
+    assert!(
+        app.research_list_rows().is_none(),
+        "the dialog has nothing to draw until the scan lands"
+    );
+    settle(&mut app).await;
+    let rows = rows_of(&app);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "from-session");
+    assert_eq!(rows[0].title, "From the session");
+}
+
+#[tokio::test]
+async fn test_research_list_scan_of_another_project_is_not_shown() {
+    let first = Scratch::new("first");
+    first.item(
+        "from-first",
+        "RESEARCH-2025-02-14.md",
+        "From the first project",
+        "complete",
+        "2025-02-14T09:00:00Z",
+    );
+    let second = Scratch::new("second");
+    second.item(
+        "from-second",
+        "RESEARCH-2025-02-14.md",
+        "From the second project",
+        "complete",
+        "2025-02-15T09:00:00Z",
+    );
+    let mut app: App = support::make_app();
+    app.cwd_path = first.root.clone();
+    app.open_research_list();
+    // The reader moves to another session while the scan is still running, so
+    // what it read is not the list in front of them: the pass re-reads this
+    // project rather than showing the other one's items.
+    app.cwd_path = second.root.clone();
+    settle(&mut app).await;
+    let rows = rows_of(&app);
+    let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["from-second"],
+        "the rows are the project in front of the reader, not the one scanned"
+    );
+}

@@ -20,6 +20,12 @@ use codemason_gui::dialogs::research_create::{
     CANCEL_CREATE, NAME_LABEL, OK_CREATE, RESEARCH_CREATE_TITLE, TOPIC_LABEL,
     is_open as create_open,
 };
+use codemason_gui::dialogs::research_list as list_dialog;
+use codemason_gui::dialogs::research_list::{
+    CLOSE_LIST, NOTHING_TO_SHOW, READING, RESEARCH_LIST_TITLE, UPDATE_LABEL, VIEW_LABEL,
+    is_open as list_open,
+};
+use codemason_gui::dialogs::research_view::RESEARCH_VIEW_TITLE;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::platform::menu::MenuAction;
 use codemason_gui::ribbon::{RibbonAction, TABS};
@@ -109,6 +115,35 @@ fn open_entry(harness: &mut Harness<'static, Shell>, entry: &str) {
     harness.run();
 }
 
+/// Open the Research tab's List dialog and wait for the rows it reads.
+///
+/// The click is stepped rather than run to rest: the reading state animates its
+/// progress bar, so the window keeps asking for frames until the rows land.
+fn open_list(harness: &mut Harness<'static, Shell>) {
+    harness.get_by_label("Research").click();
+    harness.run();
+    harness.get_by_label("List").click();
+    harness.run_steps(1);
+    wait_for_rows(harness);
+}
+
+/// Wait for the scan the List dialog started to land and be applied.
+///
+/// The rows are read on the blocking pool, so the dialog opens before they
+/// arrive and the window's housekeeping pass fills them in: a test that asserts
+/// on a row waits here rather than on a frame count.
+fn wait_for_rows(harness: &mut Harness<'static, Shell>) {
+    for _ in 0..600 {
+        harness.run_steps(1);
+        if harness.state().app().research_list_rows().is_some() {
+            harness.run();
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("the research list scan did not land within 3s");
+}
+
 /// Show the dialog's option-group tab labelled `group`.
 fn open_tab(harness: &mut Harness<'static, Shell>, group: &str) {
     harness.get_by_label(group).click();
@@ -148,14 +183,14 @@ fn transcript_text(app: &codemason_app_core::app::App) -> String {
 /// # Arguments
 ///
 /// * `bus` - the App's event bus subscription, taken before the click.
-fn wait_for_text(bus: &mut tokio::sync::broadcast::Receiver<Event>) -> String {
+fn wait_for(
+    bus: &mut tokio::sync::broadcast::Receiver<Event>,
+    want: impl Fn(&Event) -> bool,
+) -> Event {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
         match bus.try_recv() {
-            Ok(Event::ReportBlock { text, .. }) => return text,
-            Ok(Event::TextDelta { .. }) => {
-                panic!("a query result must be published as a report block, not a text delta");
-            }
+            Ok(event) if want(&event) => return event,
             Ok(_) => continue,
             Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
                 std::thread::sleep(std::time::Duration::from_millis(10));
@@ -163,7 +198,92 @@ fn wait_for_text(bus: &mut tokio::sync::broadcast::Receiver<Event>) -> String {
             Err(error) => panic!("the event bus closed: {error}"),
         }
     }
-    panic!("no report was published within 30s");
+    panic!("no matching event was published within 30s");
+}
+
+/// Wait for the next text the App publishes - a finished query's report block,
+/// or a run's own delta - and return it.
+fn wait_for_text(bus: &mut tokio::sync::broadcast::Receiver<Event>) -> String {
+    let event = wait_for(bus, |event| {
+        matches!(event, Event::ReportBlock { .. } | Event::TextDelta { .. })
+    });
+    match event {
+        Event::ReportBlock { text, .. } | Event::TextDelta { text, .. } => text,
+        other => unreachable!("the waiter matched a text event, not {other:?}"),
+    }
+}
+
+/// How long a closing dialog is watched for a report, in milliseconds.
+///
+/// A research command is dispatched onto the runtime
+/// (`App::spawn_research_query`), so a report the dialog should not have started
+/// arrives a moment after the click that did not start one.
+const COMMAND_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The events a research command publishes when it runs: the report a finished
+/// query opens ([`Event::ReportBlock`]), a run's own streamed delta, the viewer
+/// a row's **View** opens, and the question a run asks.
+///
+/// # Arguments
+///
+/// * `event` - the event read off the App's bus.
+fn is_research_command_event(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::ReportBlock { .. }
+            | Event::TextDelta { .. }
+            | Event::OpenResearchView { .. }
+            | Event::QuestionRequested { .. }
+    )
+}
+
+/// Assert that a dialog closed by `closed_by` ran no `/research` command.
+///
+/// What Close and Esc promise is that they run nothing, so this looks for what a
+/// research command publishes - a report block or a streamed delta (the verbs
+/// `update`, `list`, `search`, `show` all produce one), the viewer **View**
+/// opens, a question a run asks - and for a report written into the transcript.
+/// The dispatch is asynchronous, so the bus is watched for [`COMMAND_SETTLE`]
+/// rather than read once.
+///
+/// The App's bus is shared with every other subsystem, so asserting it *silent*
+/// tests those subsystems instead: a housekeeping pass refreshes the sidebar's
+/// project remotes off the UI thread, and that read publishes
+/// [`Event::ProjectUpdated`] wherever it lands - inside this window on a loaded
+/// machine, which is how the whole-bus assertion this replaces failed on CI.
+///
+/// # Arguments
+///
+/// * `bus` - the App's event bus subscription, taken before the dialog opened.
+/// * `app` - the App, for the transcript a run would write its report into.
+/// * `closed_by` - what closed the dialog (`Close`, `Esc`), for the message.
+fn assert_no_research_command_ran(
+    bus: &mut tokio::sync::broadcast::Receiver<Event>,
+    app: &codemason_app_core::app::App,
+    closed_by: &str,
+) {
+    let deadline = std::time::Instant::now() + COMMAND_SETTLE;
+    while std::time::Instant::now() < deadline {
+        match bus.try_recv() {
+            Ok(event) if is_research_command_event(&event) => {
+                panic!("{closed_by} runs nothing, yet a research command published {event:?}")
+            }
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            // A lag can drop events, so the report could have gone with them:
+            // the transcript check below is the other half of this one.
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                panic!("the event bus closed while {closed_by} was checked")
+            }
+        }
+    }
+    assert!(
+        transcript_text(app).is_empty(),
+        "{closed_by} runs nothing, so nothing is reported"
+    );
 }
 
 #[test]
@@ -389,20 +509,101 @@ fn test_research_create_esc_closes_running_nothing() {
 }
 
 #[test]
-fn test_research_list_reports_the_projects_research_items() {
+fn test_research_list_opens_a_table_of_the_projects_items() {
     let scratch = Scratch::new("list");
     scratch.item("topic-a", "Topic A");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
-    let mut bus = harness.state().app().event_bus.subscribe();
-    open_entry(&mut harness, "List");
-    // The list is read in the background and reports into the message window,
-    // so the published block is what the window shows.
-    let text = wait_for_text(&mut bus);
-    assert!(text.starts_with("From: /research list"), "{text}");
-    assert!(text.contains("topic-a"), "{text}");
+    open_list(&mut harness);
+    assert!(list_open(&harness.ctx), "the List entry opens the table");
+    // The dialog is titled, and the row carries the item's name, title and
+    // status.
     assert!(
-        text.contains("Topic A"),
-        "the item's title is listed: {text}"
+        harness
+            .query_all_by_label(RESEARCH_LIST_TITLE)
+            .next()
+            .is_some(),
+        "the dialog is the research list"
+    );
+    assert!(harness.query_all_by_label("topic-a").next().is_some());
+    assert!(
+        harness.query_all_by_label("Topic A").next().is_some(),
+        "the item's title is a column"
+    );
+    assert!(
+        harness.query_all_by_label("complete").next().is_some(),
+        "the item's status is a column"
+    );
+    // Each row carries its two actions, named for the item they act on so a
+    // screen reader hears which row a button belongs to.
+    assert!(
+        harness
+            .query_all_by_label(&format!("{UPDATE_LABEL} topic-a"))
+            .next()
+            .is_some(),
+        "the row can be updated"
+    );
+    assert!(
+        harness
+            .query_all_by_label(&format!("{VIEW_LABEL} topic-a"))
+            .next()
+            .is_some(),
+        "the row can be viewed"
+    );
+    // The list is the dialog: nothing is reported into the transcript.
+    assert!(
+        transcript_text(harness.state().app()).is_empty(),
+        "the list is not typed into the message window"
+    );
+}
+
+#[test]
+fn test_research_list_columns_line_up_and_actions_sit_beside_them() {
+    let scratch = Scratch::new("list-columns");
+    scratch.item(
+        "topic-a",
+        "A title long enough to need the whole title column",
+    );
+    scratch.item("topic-b", "Topic B");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    let dialog = harness
+        .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_LIST_TITLE)
+        .rect();
+    let update_a = harness.get_by_label("Update topic-a").rect();
+    let view_a = harness.get_by_label("View topic-a").rect();
+    let update_b = harness.get_by_label("Update topic-b").rect();
+    // The two rows' columns line up: the same button in each row starts at the
+    // same x.
+    assert!(
+        (update_a.left() - update_b.left()).abs() < 0.5,
+        "the rows' action columns line up: {} vs {}",
+        update_a.left(),
+        update_b.left()
+    );
+    // Update sits left of View, both at the row's right edge and inside the
+    // dialog, so neither is pushed out by a long title.
+    assert!(
+        update_a.right() < view_a.left(),
+        "Update sits left of View: {} vs {}",
+        update_a.right(),
+        view_a.left()
+    );
+    assert!(
+        view_a.right() <= dialog.right(),
+        "the actions stay inside the dialog: {} vs {}",
+        view_a.right(),
+        dialog.right()
+    );
+    // The title column ends before the actions begin: a title that is too long
+    // is cut at the column's edge rather than running under the buttons.
+    let title = harness
+        .get_by_label("A title long enough to need the whole title column")
+        .rect();
+    assert!(
+        title.right() <= update_a.left() + 0.5,
+        "the title column ends where the actions begin: {} vs {}",
+        title.right(),
+        update_a.left()
     );
 }
 
@@ -410,8 +611,295 @@ fn test_research_list_reports_the_projects_research_items() {
 fn test_research_list_with_no_items_says_so() {
     let scratch = Scratch::new("list-empty");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    assert!(list_open(&harness.ctx));
+    assert!(
+        harness.query_all_by_label(NOTHING_TO_SHOW).next().is_some(),
+        "an empty project is told there is nothing to list"
+    );
+}
+
+#[test]
+fn test_research_list_close_leaves_the_work_alone() {
+    let scratch = Scratch::new("list-close");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
     let mut bus = harness.state().app().event_bus.subscribe();
-    open_entry(&mut harness, "List");
+    open_list(&mut harness);
+    harness.get_by_label(CLOSE_LIST).click();
+    harness.run();
+    assert!(!list_open(&harness.ctx), "Close closes the dialog");
+    assert_no_research_command_ran(&mut bus, harness.state().app(), "Close");
+}
+
+#[test]
+fn test_research_list_esc_closes_running_nothing() {
+    let scratch = Scratch::new("list-esc");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    let mut bus = harness.state().app().event_bus.subscribe();
+    open_list(&mut harness);
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!list_open(&harness.ctx), "Esc closes the table");
+    assert_no_research_command_ran(&mut bus, harness.state().app(), "Esc");
+}
+
+#[test]
+fn test_research_list_update_runs_the_update_command() {
+    let scratch = Scratch::new("list-update");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    let mut bus = harness.state().app().event_bus.subscribe();
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{UPDATE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    assert!(
+        !list_open(&harness.ctx),
+        "the dialog closes so the run's report is not behind a table"
+    );
+    // The row ran `/research update <name>`: the fixture records no invocation
+    // to replay, so the command refuses it by name - which is exactly the
+    // report a typed `/research update topic-a` gives.
     let text = wait_for_text(&mut bus);
-    assert!(text.contains("(no research items)"), "{text}");
+    assert!(text.starts_with("From: /research update"), "{text}");
+    assert!(text.contains("topic-a"), "{text}");
+    assert!(text.contains("no invocation recorded"), "{text}");
+}
+
+#[test]
+fn test_research_list_view_opens_the_items_report_in_the_viewer() {
+    let scratch = Scratch::new("list-view");
+    scratch.item("topic-a", "Topic A");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    let mut bus = harness.state().app().event_bus.subscribe();
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{VIEW_LABEL} topic-a"))
+        .click();
+    harness.run();
+    assert!(!list_open(&harness.ctx), "the dialog closes on View");
+    // The row ran `/research open <name>`, which reads the item's report and
+    // publishes it for the viewer.
+    let event = wait_for(&mut bus, |event| {
+        matches!(event, Event::OpenResearchView { .. })
+    });
+    let Event::OpenResearchView { name, markdown, .. } = event else {
+        unreachable!("the waiter matched an open-research-view event");
+    };
+    assert_eq!(name, "topic-a");
+    assert!(
+        markdown.contains("Executive Summary"),
+        "the report body is what it opened: {markdown}"
+    );
+    // Handing it to the App as the shell's event drain does draws the viewer
+    // over that report.
+    runtime.block_on(
+        harness
+            .state_mut()
+            .app_mut()
+            .handle_event(Event::OpenResearchView {
+                name: name.clone(),
+                path: std::path::PathBuf::from("RESEARCH-2025-02-14.md"),
+                markdown: markdown.clone(),
+            }),
+    );
+    harness.run();
+    assert!(
+        harness
+            .query_all_by_label(&format!("{RESEARCH_VIEW_TITLE}: {name}"))
+            .next()
+            .is_some(),
+        "the report is shown in the markdown viewer"
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("Executive Summary")
+            .next()
+            .is_some(),
+        "the viewer renders the report's markdown"
+    );
+}
+
+#[test]
+fn test_research_list_says_it_is_waiting_while_the_rows_are_read() {
+    /// The dialog on its own: the App, and whether it has been opened yet.
+    struct Probe {
+        /// The App whose research items are read.
+        app: codemason_app_core::app::App,
+        /// Whether the dialog has been opened, so it is opened once.
+        opened: bool,
+    }
+    // Nothing applies the scan in this harness - that is the window's
+    // housekeeping pass - so the dialog stays in the state it opens in: what it
+    // says while the rows are being read. Opening a large collection must not
+    // hold a frame up, which is why it says that rather than drawing an empty
+    // table.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let _enter = runtime.enter();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(900.0, 700.0))
+        .build_ui_state(
+            |ui, probe: &mut Probe| {
+                if !probe.opened {
+                    probe.opened = true;
+                    list_dialog::open(ui.ctx(), &mut probe.app);
+                }
+                if list_dialog::show(ui.ctx(), &probe.app).is_some() {
+                    unreachable!("no row is drawn while the list is unread");
+                }
+            },
+            Probe {
+                app: support::make_app(),
+                opened: false,
+            },
+        );
+    // A dialog's first frame lays it out with no size yet; it is drawn from the
+    // second frame on.
+    harness.run_steps(2);
+    assert!(
+        harness.state().app.research_list_rows().is_none(),
+        "the rows are read off the UI thread, so they are not there yet"
+    );
+    assert!(
+        harness.query_all_by_label(READING).next().is_some(),
+        "the dialog says it is reading"
+    );
+    assert!(
+        harness.query_all_by_label(NOTHING_TO_SHOW).next().is_none(),
+        "an unread list is not an empty one"
+    );
+}
+
+#[test]
+fn test_research_list_scrolls_sideways_to_its_actions_in_a_narrow_window() {
+    let scratch = Scratch::new("list-narrow");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    // The smallest window the shell runs in.
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    open_list(&mut harness);
+    let dialog = harness
+        .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_LIST_TITLE)
+        .rect();
+    let view = format!("{VIEW_LABEL} topic-a");
+    let before = harness.get_by_label(&view).rect();
+    assert!(
+        before.right() > dialog.right(),
+        "the columns are wider than a narrow dialog: {} vs {}",
+        before.right(),
+        dialog.right()
+    );
+    // The table scrolls sideways - the heading row and the item rows together -
+    // so the actions can be brought into view instead of being cut off past the
+    // dialog's edge.
+    harness.hover_at(dialog.center());
+    harness.run_steps(3);
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Page,
+        delta: egui::vec2(-1.0, 0.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(30);
+    let after = harness.get_by_label(&view).rect();
+    assert!(
+        after.left() < before.left() - 1.0,
+        "the table scrolled sideways: {} vs {}",
+        after.left(),
+        before.left()
+    );
+    assert!(
+        after.right() <= dialog.right() + 0.5,
+        "the actions come inside the dialog: {} vs {}",
+        after.right(),
+        dialog.right()
+    );
+}
+
+#[test]
+fn test_research_view_keys_page_the_report_and_keep_one_position() {
+    let scratch = Scratch::new("view-keys");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    // A report far taller than the viewer, so it has somewhere to scroll: the
+    // document itself is the fixture, since a viewer only needs its markdown.
+    let markdown: String = (1..=200)
+        .map(|n| format!("Paragraph {n} of the report.\n\n"))
+        .collect();
+    runtime.block_on(
+        harness
+            .state_mut()
+            .app_mut()
+            .handle_event(Event::OpenResearchView {
+                name: "topic-a".to_string(),
+                path: scratch.dir.dir().join("RESEARCH.md"),
+                markdown,
+            }),
+    );
+    harness.run();
+    let room = {
+        let view = harness
+            .state()
+            .app()
+            .research_view
+            .as_ref()
+            .expect("the report is open");
+        assert!(
+            view.max_scroll > 10,
+            "the body's room is what app-core's keys page inside: {}",
+            view.max_scroll
+        );
+        assert_eq!(
+            view.scroll_offset, view.max_scroll,
+            "it opens on the report's first line"
+        );
+        view.max_scroll
+    };
+    // The first paragraph, whose place is where the body is drawn: the key has
+    // to move the drawing, not only the number app-core keeps.
+    let first = "Paragraph 1 of the report";
+    let before = harness
+        .query_all_by_label_contains(first)
+        .next()
+        .expect("the report's first paragraph is drawn")
+        .rect();
+    // PgDn moves toward the end of the report: app-core's offset counts from the
+    // bottom, and the drawn body follows it, so the key and the body are one
+    // position rather than two.
+    harness.key_press(egui::Key::PageDown);
+    harness.run();
+    let after = harness
+        .query_all_by_label_contains(first)
+        .next()
+        .expect("the first paragraph is still drawn")
+        .rect();
+    assert!(
+        after.top() < before.top() - 1.0,
+        "the body followed the key: {} vs {}",
+        after.top(),
+        before.top()
+    );
+    let paged = harness
+        .state()
+        .app()
+        .research_view
+        .as_ref()
+        .expect("still open")
+        .scroll_offset;
+    assert!(paged < room, "PgDn moved on: {paged} of {room}");
+    // And PgUp comes back, from wherever the page left it.
+    harness.key_press(egui::Key::PageUp);
+    harness.run();
+    let back = harness
+        .state()
+        .app()
+        .research_view
+        .as_ref()
+        .expect("still open")
+        .scroll_offset;
+    assert!(back > paged, "PgUp came back: {back} vs {paged}");
 }

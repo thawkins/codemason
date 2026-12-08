@@ -480,7 +480,7 @@ impl Shell {
                 }
                 Some(MenuAction::ResearchCreate) => dialogs::research_create::open(ctx),
                 Some(MenuAction::ResearchList) => {
-                    self.app.research_list_from_menu();
+                    dialogs::research_list::open(ctx, &mut self.app);
                 }
                 None => tracing::debug!(?command, "menu command without an action"),
             }
@@ -632,6 +632,20 @@ impl Shell {
             }
             if let Some(create) = dialogs::research_create::show(ui.ctx(), &palette) {
                 self.app.research_create_from_menu(&create);
+            }
+            if let Some(action) = dialogs::research_list::show(ui.ctx(), &self.app) {
+                // The row's action is app-core's own backend, so it runs the
+                // same `/research update` or `/research open` a typed command
+                // runs - with the item's name as a value, never as command
+                // text.
+                match action.kind {
+                    dialogs::research_list::ResearchActionKind::Update => {
+                        self.app.research_update_from_menu(&action.name);
+                    }
+                    dialogs::research_list::ResearchActionKind::View => {
+                        self.app.research_open_from_menu(&action.name);
+                    }
+                }
             }
             if let Some(pick) = dialogs::template::show(ui.ctx(), &palette) {
                 self.app
@@ -883,7 +897,7 @@ impl Shell {
                 };
                 runtime.block_on(self.app.spec_list_from_menu());
             }
-            MenuAction::ResearchList => self.app.research_list_from_menu(),
+            MenuAction::ResearchList => dialogs::research_list::open(ctx, &mut self.app),
         }
         ctx.request_repaint();
     }

@@ -91,6 +91,11 @@ impl App {
             // the UI thread: inject the instruction, or report the refusal.
             self.poll_wrap_it_result();
 
+            // Rows the Research tab's **List** entry read off the UI thread, so
+            // the dialog fills without the frame that opened it waiting on the
+            // whole collection.
+            self.poll_research_list();
+
             // The same for **Merge it**: merge the checked request, or raise the
             // alert box that says why it cannot be merged.
             self.poll_merge_it_result();

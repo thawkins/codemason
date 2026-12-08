@@ -1217,16 +1217,144 @@ impl App {
         }
     }
 
-    /// List the research items under the focused session's `research/` root
-    /// in the message window, as `/research list` does (with no filters).
-    pub fn research_list_from_menu(&mut self) {
-        // A list reads no turn state, so it is safe mid-turn. The table is
-        // published as one `Event::ReportBlock` when it is ready, which is
-        // where the message break on either side of it is applied - see
-        // `spawn_research_query`. Setting one here instead would be consumed
-        // by any text that arrived first (a running turn's next delta), and
-        // would leave a second rapid activation's table to run onto this one.
-        self.handle_research_command("list");
+    /// The research items the Research menu's List dialog shows, under the
+    /// focused session's `research/` root.
+    ///
+    /// `None` while [`Self::open_research_list`]'s scan is running, so the
+    /// dialog draws its loading state rather than the rows of the project the
+    /// reader left. A scan reads one row per item from the report frontmatter
+    /// (the same source `/research list` reads), so the dialog never shows an
+    /// item that has since been removed and never misses one that has since
+    /// been written.
+    ///
+    /// # Returns
+    ///
+    /// The rows, newest first; `Some(&[])` when the project has no items; `None`
+    /// while the scan is still running.
+    #[must_use]
+    pub fn research_list_rows(&self) -> Option<&[crate::app::research_menu::ResearchRow]> {
+        self.research_list_rows.as_deref()
+    }
+
+    /// Open the Research menu's List dialog: read the project's research items
+    /// in the background, so the frame that opens the dialog does not wait for
+    /// them.
+    ///
+    /// Reading the index opens every item's report, and a collection can be
+    /// large on slow storage: on the UI thread that would block the window's
+    /// input and drawing for as long as the scan takes. The scan therefore runs
+    /// on the blocking pool and deposits its rows, which
+    /// [`Self::poll_research_list`] applies in the housekeeping pass; the
+    /// dialog draws at once with [`Self::research_list_rows`] `None`.
+    ///
+    /// The rows are read on every call, so a dialog opened after an item was
+    /// created, updated or removed shows what is on disk.
+    pub fn open_research_list(&mut self) {
+        // Cleared first: the dialog shows its loading state until the scan
+        // lands, never the previous project's rows.
+        self.research_list_rows = None;
+        let root = self.cwd_path.join("research");
+        let scanned = root.clone();
+        let slot = Arc::clone(&self.research_list_scan);
+        tokio::spawn(async move {
+            let rows = tokio::task::spawn_blocking(move || {
+                crate::app::research_menu::research_index(&scanned)
+            })
+            .await
+            // A scan that panicked or was cancelled reads as "no items": the
+            // dialog says so rather than waiting for a result that never comes.
+            .unwrap_or_default();
+            let mut guard =
+                crate::app::session_ops::recover_poisoned(slot.lock(), "research_list_scan");
+            *guard = Some(crate::app::research_menu::ResearchListScan { root, rows });
+        });
+    }
+
+    /// Apply a finished research-list scan that [`Self::open_research_list`]
+    /// left on the blocking pool.
+    ///
+    /// A scan describes the project it read: if the reader moved to another
+    /// session before it landed, its rows are not this project's list, so a
+    /// scan of the current root is started instead of showing them.
+    ///
+    /// # Returns
+    ///
+    /// `true` when a finished scan was taken off the slot, so a caller can tell
+    /// "applied (or replaced)" from "still running".
+    pub fn poll_research_list(&mut self) -> bool {
+        let scan = {
+            let mut guard = crate::app::session_ops::recover_poisoned(
+                self.research_list_scan.lock(),
+                "research_list_scan",
+            );
+            guard.take()
+        };
+        let Some(scan) = scan else {
+            return false;
+        };
+        if scan.root != self.cwd_path.join("research") {
+            tracing::debug!(
+                root = %scan.root.display(),
+                "research list: the scan landed after the session changed; reading this project"
+            );
+            self.open_research_list();
+            return true;
+        }
+        self.research_list_rows = Some(scan.rows);
+        true
+    }
+
+    /// Whether a research-list scan is still running, so the window keeps
+    /// waking for the pass that applies it.
+    ///
+    /// The worker holds a clone of the slot from the moment
+    /// [`Self::open_research_list`] spawns it until it has deposited, so
+    /// `Arc::strong_count > 1` is exactly "rows will still arrive here".
+    #[must_use]
+    pub(crate) fn research_list_scan_outstanding(&self) -> bool {
+        Arc::strong_count(&self.research_list_scan) > 1
+            || crate::app::session_ops::recover_poisoned(
+                self.research_list_scan.lock(),
+                "research_list_scan",
+            )
+            .is_some()
+    }
+
+    /// Re-run the research item `name`, as `/research update <name>` does:
+    /// replay the invocation its frontmatter recorded and overwrite
+    /// `RESEARCH.md` with a fresh run.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name, as the List dialog's row carries it.
+    pub fn research_update_from_menu(&mut self, name: &str) {
+        // Each menu action is a command of its own, so it opens its own report
+        // block, exactly as `research_create_from_menu` does.
+        self.session.force_new_message = true;
+        if self.research_menu_refuse_while_busy("/research update") {
+            return;
+        }
+        self.dispatch_research_command(
+            codemason_research::cli::ResearchCliCommand::Update {
+                name: name.to_string(),
+            },
+            format!("/research update {name}"),
+        );
+    }
+
+    /// Open the research item `name` in the markdown viewer, as
+    /// `/research open <name>` does.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name, as the List dialog's row carries it.
+    pub fn research_open_from_menu(&mut self, name: &str) {
+        self.dispatch_research_command(
+            codemason_research::cli::ResearchCliCommand::Open {
+                name: name.to_string(),
+            },
+            format!("/research open {name}"),
+        );
     }
 
     /// Refuse a Research menu action that would start work while a turn is

@@ -378,8 +378,21 @@ per-project state lives in `.codemason/`. Start with
   would refuse is marked where it was typed and Start research waits for a
   valid research name and every field on every tab to be usable; a blank field
   is the option left out, so the run's configured default applies exactly as
-  it does to a typed command) and **List** (this project's research items in
-  the message window, as `/research list`). A **Help** tab's **About** opens a
+  it does to a typed command) and **List** (this project's research items as a
+  large Material dialog: a scrollable table of every item's name, title,
+  status and the day it was last written, with an **Update** and a **View**
+  button against each row - Update runs `/research update <name>`, replaying
+  the invocation the item recorded and rewriting its report, and View runs
+  `/research open <name>`, showing that item's `RESEARCH.md` in a markdown
+  viewer with the transcript's own renderer, which pages with
+  PageUp/PageDown, moves a line at a time with the arrows and jumps to either
+  end with Ctrl+PageUp/PageDown, its position shared with the wheel and the
+  scroll bar; each button is named for the item it acts on, `Close`/`Esc`
+  leaves both alone, and the table is re-read whenever the dialog opens - off
+  the UI thread, so the dialog opens at once in a reading state and fills when
+  the scan lands rather than freezing the window on a large collection, and
+  its columns scroll sideways so the two buttons stay reachable in a window
+  too narrow to hold them). A **Help** tab's **About** opens a
   Material dialog with the CodeMason lockup (dark or light to match the theme),
   the version and the repository link; Close, `Esc` or a click outside dismisses
   it, it fits the smallest window, and app shortcuts do not act behind it.

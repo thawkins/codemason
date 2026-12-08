@@ -53,6 +53,7 @@ use codemason_gui::dialogs::permission::PERMISSION_TITLE;
 use codemason_gui::dialogs::pickers::{CONFIG_SAVES_TITLE, HISTORY_TITLE, THEME_TITLE};
 use codemason_gui::dialogs::properties::properties_title;
 use codemason_gui::dialogs::provider::SELECT_PROVIDER_TITLE;
+use codemason_gui::dialogs::research_view::RESEARCH_VIEW_TITLE;
 use codemason_gui::dialogs::router::ROUTER_TITLE;
 use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::dialogs::shortcuts::SHORTCUTS_TITLE;
@@ -131,6 +132,7 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::ForceCleanup => row(Surface::Dialog, open_force_cleanup),
         ActiveDialog::Rollback => row(Surface::Dialog, open_rollback),
         ActiveDialog::OutputView => row(Surface::Dialog, open_output_view),
+        ActiveDialog::ResearchView => row(Surface::Dialog, open_research_view),
         ActiveDialog::Properties => row(Surface::Dialog, open_properties),
         ActiveDialog::SessionMenu => row(Surface::Menu, open_session_menu),
         ActiveDialog::NewSession => row(Surface::Dialog, open_new_session),
@@ -175,6 +177,7 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::ForceCleanup,
     ActiveDialog::Rollback,
     ActiveDialog::OutputView,
+    ActiveDialog::ResearchView,
     ActiveDialog::Properties,
     ActiveDialog::SessionMenu,
     ActiveDialog::NewSession,
@@ -525,6 +528,16 @@ fn open_output_view(app: &mut App) -> String {
         line_cache: OutputViewLineCache::default(),
     });
     "Output: build [tm-001]".to_string()
+}
+
+/// The research markdown viewer, opened the way `/research open` opens it.
+fn open_research_view(app: &mut App) -> String {
+    app.open_research_view(
+        "rust-async".to_string(),
+        std::path::PathBuf::from("/research/rust-async/RESEARCH-2026-01-01.md"),
+        "# Rust async\n\nA fixture report.\n".to_string(),
+    );
+    format!("{RESEARCH_VIEW_TITLE}: rust-async")
 }
 
 /// The project properties dialog.
