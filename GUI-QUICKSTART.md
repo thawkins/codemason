@@ -434,10 +434,10 @@ The ribbon's **File** tab has **Open project** (register a project folder, as
 `/session new <path>`). A folder you pick is handed to codemason as a path,
 never as command text, so a name with spaces, quotes or a leading `--` works.
 The **Help** tab's **About** opens a dialog with the
-CodeMason logo, the version and a link to the repository; Close, `Esc` or a
-click outside dismisses it, it fits the smallest window, and the app's
-shortcuts do not act behind it. On macOS the menu bar also carries About and
-Quit (`Cmd+Q`).
+CodeMason logo, the version and a link to the repository; the `X` in its
+headline, `Esc` or a click outside dismisses it, it fits the smallest window,
+and the app's shortcuts do not act behind it. On macOS the menu bar also
+carries About and Quit (`Cmd+Q`).
 
 The ribbon's **View** tab holds **Theme**. The side panels are their own tabs in
 the left column (Sessions, Context, Auto-fix, Log, Profile, Tasks, Memory), so
