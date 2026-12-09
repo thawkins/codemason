@@ -4700,6 +4700,96 @@ pub struct SpecImplState {
     pub runner: codemason_specs::SpecImplRunner,
 }
 
+impl SpecImplState {
+    /// The run's tasks, in execution order, with where each one stands.
+    ///
+    /// The runner holds every task's title; the rank says which have run, so
+    /// the rows are derived rather than stored and can never disagree with the
+    /// driver's own progress.
+    ///
+    /// # Returns
+    ///
+    /// One [`SpecTaskRow`](crate::message_blocks::SpecTaskRow) per task of
+    /// `task_ids`, in the same order.
+    #[must_use]
+    pub fn task_rows(&self) -> Vec<crate::message_blocks::SpecTaskRow> {
+        use crate::message_blocks::SpecTaskState;
+        self.task_ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let title = self
+                    .runner
+                    .tasks()
+                    .iter()
+                    .find(|task| &task.id == id)
+                    .map(|task| task.title.clone())
+                    .unwrap_or_default();
+                let rank = index + 1;
+                let state = match rank.cmp(&self.current_rank) {
+                    std::cmp::Ordering::Less => SpecTaskState::Done,
+                    std::cmp::Ordering::Equal => SpecTaskState::Current,
+                    std::cmp::Ordering::Greater => SpecTaskState::Pending,
+                };
+                crate::message_blocks::SpecTaskRow {
+                    id: id.clone(),
+                    title,
+                    state,
+                }
+            })
+            .collect()
+    }
+}
+
+/// How a `/spec impl` run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpecOutcome {
+    /// Every task completed and the spec moved to `implemented`.
+    Implemented,
+    /// Every task completed, but the spec's own status was left alone: only an
+    /// `in_progress` spec moves to `implemented`, and the note says what it was.
+    LeftAs(String),
+    /// The run stopped before its last task; the note says what stopped it.
+    Stopped(String),
+}
+
+impl SpecOutcome {
+    /// A one-line description of the outcome, for the settled card and for
+    /// assistive technology.
+    ///
+    /// # Returns
+    ///
+    /// `"every task completed"` for [`Self::Implemented`], otherwise the
+    /// note the outcome carries.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Implemented => "every task completed",
+            Self::LeftAs(note) | Self::Stopped(note) => note,
+        }
+    }
+}
+
+/// The record a `/spec impl` run leaves behind, drawn where its progress card
+/// stood.
+///
+/// The run's live state is cleared when it ends, so the outcome is copied here:
+/// one slot per session, because a session drives one run at a time and a new
+/// run replaces the record of the last one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettledSpec {
+    /// The spec the run implemented.
+    pub spec_id: String,
+    /// How many tasks completed.
+    pub done: usize,
+    /// How many tasks the run meant to execute.
+    pub total: usize,
+    /// How the run ended.
+    pub outcome: SpecOutcome,
+    /// The transcript message the progress card was drawn after.
+    pub anchor: Option<String>,
+}
+
 /// Specialised agent behaviour modes (M2 Task 2.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoleMode {

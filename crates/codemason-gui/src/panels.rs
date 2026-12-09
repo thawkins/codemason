@@ -18,6 +18,8 @@
 //!   drawn as inside the transcript (spec `userquestion`).
 //! - [`plan_widget`] is the inline plan-review widget a plan awaiting the
 //!   reader's decision is drawn as inside the transcript.
+//! - [`spec_widget`] is the inline spec-progress card a `/spec impl` run is
+//!   drawn as inside the transcript.
 //! - [`rows`] is the line list the side panels draw with.
 //! - [`item_card`] is the Material card the Tasks and Memory panes list rows
 //!   in.
@@ -41,5 +43,6 @@ pub mod queue;
 pub mod research_widget;
 pub mod rows;
 pub mod sessions;
+pub mod spec_widget;
 pub mod status_bar;
 pub mod tasks;

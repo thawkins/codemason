@@ -128,6 +128,37 @@
   open the shell routes no keys to the App and gates the native menu as modal, so
   a shortcut cannot act on the session behind it.
 
+- Added: a `/spec impl` run is drawn as one **spec progress card** in the
+  transcript of the session running it, instead of a line of chatter per task.
+  The card (`codemason_gui::panels::spec_widget`) is anchored to the message the
+  run was asked for and shows the run's kicker with a `3 of 5` badge in the new
+  `BadgeTone::Progress`, the spec's id, a progress bar of the share of finished
+  tasks, and one row per task - the task's id and title, a swatch in its state's
+  colour (success for a finished task, progress for the running one, the muted
+  outline for one the run has not reached) and the state as its trailing word.
+  At most five task rows are drawn, in a window that keeps the running task two
+  rows from its top, and the tasks either side of the window are counted in one
+  `+ 2 earlier tasks` / `+ 2 more tasks` fold row each, so a forty-task run is
+  as tall as a five-task one. A run the reader stopped is drawn as that same
+  card **paused**: the badge loses its progress tone, the task the run stopped at
+  reads `paused` in a resting swatch rather than `running` in a progress one, and
+  a `paused - /resume to continue` line under the bar names the way back, since
+  Stop keeps the run and the driver `/resume` continues it from while nothing is
+  executing. Resetting a session stops the run along with the transcript whose
+  card it drew - a halted turn is not busy, so a reset can reach a session that
+  still holds one - so an abandoned run can neither draw into the emptied
+  transcript nor be advanced by a later ordinary turn. A run that has ended is
+  drawn as one filled card
+  in the card's place - kicker, an outcome badge (`implemented` / `completed` /
+  `stopped`), the spec's id, how many tasks completed, and, for a run that
+  stopped or whose status was left alone, a note naming what happened and the
+  `/spec impl` command that resumes it. The per-task advance, the finish and the
+  blocked stop are now log lines rather than transcript messages, so a five-task
+  run leaves two cards and no restatement messages; `/spec list` writes a
+  well-formed Markdown table (no hand-padded columns, no title cut at 30
+  characters, and `mdtable` escapes any pipe in a title) instead of one whose
+  delimiter row was drawn with literal `-` runs.
+
 ### Changed
 
 - Changed: a `/research` run's progress is drawn as a **Material card in the

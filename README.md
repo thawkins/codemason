@@ -227,9 +227,22 @@ per-project state lives in `.codemason/`. Start with
   the decision once it is taken, so the plan is read where it was written
   without a modal covering the transcript, a background session's plan never
   blocks the window, and `Tab`/`Enter` reach the card's own buttons without
-  also cycling agents or sending the prompt's draft, a running `/research`
-  run drawn as a Material card in the transcript of the session that started
-  it - a spinner, the run's name and topic, a rail of the phases it has
+  also cycling agents or sending the prompt's draft, a `/spec impl` run drawn as
+  one progress card where the run was asked for - its kicker with a `3 of 5`
+  badge, the spec's id, a bar of the share of finished tasks, and at most five
+  task rows (the running task two rows from the top, the tasks either side of
+  the  window counted in a `+ 2 more tasks` fold row) whose swatch carries each
+  task's state - green finished, orange running, muted not yet reached, and a
+  resting mark for the task a stopped run left paused - a run the reader stopped
+  being drawn as that same card with its badge out of the progress tone, the
+  task it stopped at reading `paused` rather than `running`, and a
+  `paused - /resume to continue` line under the bar, because the run keeps the
+  driver `/resume` continues it from while nothing is executing - and,
+  once the run ends, one filled record in the card's place naming the outcome
+  (`implemented`, `completed` or `stopped`) and how to resume a stopped run, so a
+  nine-task run no longer leaves nine messages restating its progress, a running
+  `/research` run drawn as a Material card in the transcript of the session that
+  started it - a spinner, the run's name and topic, a rail of the phases it has
   reported with the one under way marked, one line saying what it is doing
   now, its fetched/failed/excluded counts with the zeros left out, the web
   phase's window as a bar, and a `28 steps` row that opens the full log - so

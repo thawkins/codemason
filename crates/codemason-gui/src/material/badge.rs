@@ -35,6 +35,9 @@ const PADDING: f32 = 8.0;
 pub enum BadgeTone {
     /// A positive state such as "Installed".
     Success,
+    /// A state that is underway rather than settled, such as a spec run's
+    /// `3 of 5`.
+    Progress,
     /// The primary accent.
     Primary,
     /// The secondary accent.
@@ -69,17 +72,21 @@ pub enum BadgeTone {
 #[must_use]
 pub fn badge_colours(palette: &Palette, tone: BadgeTone) -> (Color32, Color32) {
     let m3 = &palette.m3;
-    let (fill, text) = match tone {
+    match tone {
         BadgeTone::Success | BadgeTone::Tertiary => {
-            (m3.tertiary_container, m3.on_tertiary_container)
+            (rgb(m3.tertiary_container), rgb(m3.on_tertiary_container))
         }
-        BadgeTone::TertiarySolid => (m3.tertiary, m3.on_tertiary),
-        BadgeTone::Primary => (m3.primary_container, m3.on_primary_container),
-        BadgeTone::Secondary => (m3.secondary_container, m3.on_secondary_container),
-        BadgeTone::Error => (m3.error_container, m3.on_error_container),
-        BadgeTone::Neutral => (m3.surface_container_high, m3.on_surface),
-    };
-    (rgb(fill), rgb(text))
+        // The Material roles have no progress container either, so the state
+        // colour's own container carries it, inked with `on_surface`: a
+        // progress container is the state colour mixed 20% into the
+        // background, which `on_surface` reads against in every theme.
+        BadgeTone::Progress => (palette.progress_container, rgb(m3.on_surface)),
+        BadgeTone::TertiarySolid => (rgb(m3.tertiary), rgb(m3.on_tertiary)),
+        BadgeTone::Primary => (rgb(m3.primary_container), rgb(m3.on_primary_container)),
+        BadgeTone::Secondary => (rgb(m3.secondary_container), rgb(m3.on_secondary_container)),
+        BadgeTone::Error => (rgb(m3.error_container), rgb(m3.on_error_container)),
+        BadgeTone::Neutral => (rgb(m3.surface_container_high), rgb(m3.on_surface)),
+    }
 }
 
 /// The font a badge's label is drawn in: the window's bold UI family, or

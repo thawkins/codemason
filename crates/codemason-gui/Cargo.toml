@@ -61,6 +61,9 @@ tracing = { workspace = true }
 [dev-dependencies]
 ctor = { workspace = true }
 codemason-llm = { path = "../codemason-llm" }
+# The spec-progress card's tests drive a real `SpecImplRunner`, because the
+# card is built from the run's own state.
+codemason-specs = { workspace = true }
 egui_kittest = { workspace = true }
 parking_lot = { workspace = true }
 tempfile = "3.5"

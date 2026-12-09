@@ -92,7 +92,8 @@ use codemason_agent::message::{Message, Role as MessageRole};
 use codemason_app_core::activity::{ActivityGroup, group_activity};
 use codemason_app_core::app::App;
 use codemason_app_core::app::{
-    PendingQuestion, PlanDecision, QuestionRequest, SettledPlan, SettledQuestion,
+    PendingQuestion, PlanDecision, QuestionRequest, SettledPlan, SettledQuestion, SettledSpec,
+    SpecImplState,
 };
 use codemason_app_core::markdown::{
     MarkdownPiece, autolink_bare_urls, has_table, split_standalone_images,
@@ -118,6 +119,7 @@ use crate::panels::mermaid::{is_mermaid, mermaid_ui};
 use crate::panels::plan_widget;
 use crate::panels::question_widget::{self, QuestionAction, QuestionBlock, QuestionChoice};
 use crate::panels::research_widget;
+use crate::panels::spec_widget;
 use crate::styled_text::{Bold, FONT_SIZE, styled_to_layout_job};
 
 /// How many times wider than egui's noninteractive stroke the border of a
@@ -218,6 +220,23 @@ fn settled_plan_entry_id(index: usize) -> String {
     format!("plan-settled::{index}")
 }
 
+/// The cached `Entry` id of a spec run's progress card.
+///
+/// One run at a time drives a session, so a constant id is enough: the card
+/// keeps its measured height from frame to frame, and the settled record below
+/// takes a different id so the two are never confused.
+fn spec_entry_id() -> &'static str {
+    "spec-running"
+}
+
+/// The cached `Entry` id of a settled spec run's record.
+///
+/// Distinct from the running card's, so a record never reuses the card's
+/// measured height, and constant because one slot holds it.
+fn settled_spec_entry_id() -> &'static str {
+    "spec-settled"
+}
+
 /// Accessible label of the transcript.
 pub const MESSAGES_LABEL: &str = "Messages";
 
@@ -246,6 +265,12 @@ enum EntryKind {
     /// and it is not part of the model's context: it is a snapshot of what the
     /// agent proposed, drawn where it was proposed.
     Plan,
+    /// A `/spec impl` run in progress, or the settled record that replaced one.
+    ///
+    /// Like a question entry it is drawn as its own card with no turn framing,
+    /// and it is not part of the model's context: it reports the run that the
+    /// session's own messages already carry.
+    Spec,
 }
 
 /// One message's (or one pending question's) cached rendering.
@@ -405,6 +430,60 @@ impl Entry {
         entry
     }
 
+    /// The entry for a `/spec impl` run in progress, from the core's block for
+    /// it.
+    ///
+    /// # Arguments
+    ///
+    /// * `state` - the run's live state.
+    /// * `rows` - the row heights to estimate the entry's height from.
+    /// * `halted` - whether the session is halted, which the card reports as a
+    ///   paused run and which adds its note to the card's height.
+    ///
+    /// # Returns
+    ///
+    /// A spec entry with a constant id, so the card keeps its measured height
+    /// from frame to frame as its bar and rows move. One run at a time drives a
+    /// session, so one id is enough.
+    fn spec(state: &SpecImplState, rows: RowHeights, halted: bool) -> Self {
+        let mut entry = Self {
+            id: spec_entry_id().to_string(),
+            edit_seq: 0,
+            kind: EntryKind::Spec,
+            blocks: vec![TranscriptBlock::spec(state, halted)],
+            answerable: false,
+            source: String::new(),
+            height: 0.0,
+        };
+        entry.height = entry.estimate(rows);
+        entry
+    }
+
+    /// The entry for the settled record of a `/spec impl` run.
+    ///
+    /// # Arguments
+    ///
+    /// * `record` - the record its session kept.
+    /// * `rows` - the row heights to estimate the entry's height from.
+    ///
+    /// # Returns
+    ///
+    /// A record entry whose id is distinct from the running card's, so the
+    /// record never reuses the card's measured height.
+    fn settled_spec(record: &SettledSpec, rows: RowHeights) -> Self {
+        let mut entry = Self {
+            id: settled_spec_entry_id().to_string(),
+            edit_seq: 0,
+            kind: EntryKind::Spec,
+            blocks: vec![TranscriptBlock::spec_settled(record)],
+            answerable: false,
+            source: String::new(),
+            height: 0.0,
+        };
+        entry.height = entry.estimate(rows);
+        entry
+    }
+
     /// The height this entry is drawn at before it is measured: each block's
     /// text rows, the gaps between blocks, a card's chip and margins, and the
     /// gap after the message. Exact for plain one-paragraph blocks, so a
@@ -433,6 +512,25 @@ impl Entry {
                     } => question_card_height(question, options, expire_at_ms.is_some(), rows),
                     TranscriptBlock::Plan { text } => plan_card_height(text, rows),
                     TranscriptBlock::PlanSettled { .. } => settled_plan_card_height(rows),
+                    TranscriptBlock::Spec {
+                        spec_id,
+                        tasks,
+                        current_rank,
+                        total,
+                        halted,
+                    } => spec_widget::card_height(
+                        &spec_widget::SpecBlock {
+                            spec_id,
+                            tasks,
+                            current_rank: *current_rank,
+                            total: *total,
+                            halted: *halted,
+                        },
+                        rows.label,
+                    ),
+                    TranscriptBlock::SpecSettled { outcome, .. } => {
+                        spec_widget::settled_height(outcome, rows.label)
+                    }
                     TranscriptBlock::ResearchRun { .. } => research_card_height(rows),
                     TranscriptBlock::Code { .. } => lines.mul_add(
                         rows.code,
@@ -456,9 +554,9 @@ impl Entry {
                 rows.chip + space::XS + CARD_PADDING + CARD_STROKE
             }
             EntryKind::Message(MessageRole::Assistant) => 0.0,
-            // A question or a plan is drawn as its own card, whose padding its
-            // estimate already carries.
-            EntryKind::Question | EntryKind::Plan => 0.0,
+            // A question, a plan or a spec card is drawn as its own card,
+            // whose padding its estimate already carries.
+            EntryKind::Question | EntryKind::Plan | EntryKind::Spec => 0.0,
         };
         text.max(rows.label) + gaps + card + space::MD
     }
@@ -731,6 +829,26 @@ pub struct MessageSource<'a> {
     /// The settled plan records to draw after the messages and before the
     /// pending widget, oldest first.
     pub plans_settled: &'a [SettledPlan],
+    /// The `/spec impl` run in progress, drawn as a progress card after the
+    /// message the run was asked for; `None` when this session has no run.
+    ///
+    /// Like `plan`, the caller decides which transcript draws it: the Messages
+    /// pane passes the focused session's run, a read-only overlay none.
+    pub spec: Option<&'a SpecImplState>,
+    /// The run's transcript anchor: the message the card is drawn after.
+    pub spec_anchor: Option<&'a str>,
+    /// The settled record of the last run this session finished or stopped,
+    /// drawn where its progress card stood.
+    ///
+    /// One slot rather than a list, because a session drives one run at a time.
+    pub spec_settled: Option<&'a SettledSpec>,
+    /// Whether the session is halted (`agent_halted`), so its `/spec impl` run
+    /// is paused rather than executing.
+    ///
+    /// Stop keeps the run's driver so `/resume` can continue it, which leaves
+    /// [`Self::spec`] set while nothing runs: without this flag the card would
+    /// label the task it stopped at `running` indefinitely.
+    pub halted: bool,
     /// One flag per entry of `questions`, in the same order: whether that
     /// question's answer delay has passed, so its widget may answer it
     /// (spec `userquestion` FR-018).
@@ -884,6 +1002,13 @@ impl MessagesView {
                 .as_ref()
                 .and_then(|state| state.anchor.as_deref()),
             plans_settled: &app.session.settled_plans,
+            // The focused session's spec run, drawn where it was asked for. A
+            // run carries no per-frame gate, so the state is read here rather
+            // than passed in.
+            spec: app.session.spec_impl_state.as_ref(),
+            spec_anchor: app.session.spec_anchor.as_deref(),
+            spec_settled: app.session.spec_settled.as_ref(),
+            halted: app.session.agent_halted,
             answerable,
         };
         // The transcript's node is made before its contents, so egui can
@@ -1226,6 +1351,41 @@ impl MessagesView {
             .count()
     }
 
+    /// The entries drawn for the focused session's spec run, in transcript
+    /// order: the settled record and the running card.
+    fn spec_entries(&self) -> impl Iterator<Item = &Entry> {
+        self.entries
+            .iter()
+            .filter(|entry| matches!(entry.kind, EntryKind::Spec))
+    }
+
+    /// How many spec progress cards the last frame drew: `1` while a run is
+    /// going, `0` otherwise.
+    ///
+    /// Counts only the running cards, so a test can assert the card gives way
+    /// to its record without reading the accessibility tree.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn spec_count(&self) -> usize {
+        self.spec_entries()
+            .filter(|entry| matches!(entry.blocks.first(), Some(TranscriptBlock::Spec { .. })))
+            .count()
+    }
+
+    /// How many settled spec records the last frame drew.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn settled_spec_count(&self) -> usize {
+        self.spec_entries()
+            .filter(|entry| {
+                matches!(
+                    entry.blocks.first(),
+                    Some(TranscriptBlock::SpecSettled { .. })
+                )
+            })
+            .count()
+    }
+
     /// The cached height of each pending question's widget, in transcript
     /// order.
     #[doc(hidden)]
@@ -1352,6 +1512,9 @@ impl MessagesView {
         // then the pending widget, all anchored to the message the plan was
         // proposed in.
         self.sync_plans(source, rows, &anchored_heights);
+        // The spec run's card and its settled record are placed the same way,
+        // anchored to the message that was last when the run was asked for.
+        self.sync_spec(source, rows, &anchored_heights);
         if rendered_edit {
             self.last_stream_render = Some(now);
         }
@@ -1394,7 +1557,10 @@ impl MessagesView {
         }
         let entries = std::mem::take(&mut self.entries);
         for entry in entries {
-            if matches!(entry.kind, EntryKind::Question | EntryKind::Plan) {
+            if matches!(
+                entry.kind,
+                EntryKind::Question | EntryKind::Plan | EntryKind::Spec
+            ) {
                 heights.insert(entry.id, entry.height);
             } else {
                 self.entries.push(entry);
@@ -1514,6 +1680,48 @@ impl MessagesView {
                 (source.plan_anchor.map(str::to_string), entry)
             }))
             .collect();
+        self.place_anchored(placed);
+    }
+
+    /// Place the spec run's entries among the message entries: its settled
+    /// record after the message the run was started at, then - while a run is
+    /// going - its progress card.
+    ///
+    /// Both are recomputed from the session every frame, for the same reason
+    /// the questions and plans are: the card is a snapshot of a run whose rank
+    /// and task states move, and remaking it keeps the bar in step with
+    /// app-core.
+    ///
+    /// # Arguments
+    ///
+    /// * `source` - the messages and spec state to draw.
+    /// * `rows` - the row heights to estimate each entry's height from.
+    /// * `previous` - each spec entry's last measured height, by entry id, from
+    ///   [`Self::take_anchored_entries`].
+    fn sync_spec(
+        &mut self,
+        source: MessageSource<'_>,
+        rows: RowHeights,
+        previous: &HashMap<String, f32>,
+    ) {
+        if source.spec.is_none() && source.spec_settled.is_none() {
+            return;
+        }
+        let mut placed: Vec<(Option<String>, Entry)> = Vec::new();
+        if let Some(record) = source.spec_settled {
+            let mut entry = Entry::settled_spec(record, rows);
+            if let Some(height) = previous.get(&entry.id) {
+                entry.height = *height;
+            }
+            placed.push((record.anchor.clone(), entry));
+        }
+        if let Some(state) = source.spec {
+            let mut entry = Entry::spec(state, rows, source.halted);
+            if let Some(height) = previous.get(&entry.id) {
+                entry.height = *height;
+            }
+            placed.push((source.spec_anchor.map(str::to_string), entry));
+        }
         self.place_anchored(placed);
     }
 
@@ -1813,9 +2021,10 @@ fn draw_message(
     let palette = style.palette;
     let role = match &entry.kind {
         EntryKind::Message(role) => role,
-        // A question or a plan is drawn as its own card, with no turn framing:
-        // neither is a message (spec `userquestion` FR-001).
-        EntryKind::Question | EntryKind::Plan => {
+        // A question, a plan or a spec run's card is drawn as its own card,
+        // with no turn framing: none of them is a message (spec `userquestion`
+        // FR-001).
+        EntryKind::Question | EntryKind::Plan | EntryKind::Spec => {
             ui.set_width(ui.available_width());
             draw_blocks(ui, entry, style, markdown, actions);
             return;
@@ -1986,6 +2195,47 @@ fn draw_blocks(
             TranscriptBlock::PlanSettled { decision } => {
                 plan_widget::settled_ui(ui, palette, *decision);
             }
+            // A spec run in progress is drawn as its own card, whose bar and
+            // rows carry its progress. It holds no control: the card reports
+            // the run, it does not drive it.
+            TranscriptBlock::Spec {
+                spec_id,
+                tasks,
+                current_rank,
+                total,
+                halted,
+            } => {
+                spec_widget::running_ui(
+                    ui,
+                    palette,
+                    &spec_widget::SpecBlock {
+                        spec_id,
+                        tasks,
+                        current_rank: *current_rank,
+                        total: *total,
+                        halted: *halted,
+                    },
+                );
+            }
+            // A run that has ended is drawn as its settled record, never as the
+            // card it replaced.
+            TranscriptBlock::SpecSettled {
+                spec_id,
+                done,
+                total,
+                outcome,
+            } => {
+                spec_widget::settled_ui(
+                    ui,
+                    palette,
+                    &spec_widget::SettledSpecBlock {
+                        spec_id,
+                        done: *done,
+                        total: *total,
+                        outcome,
+                    },
+                );
+            }
             // A research run is drawn as its card from the live tracker, so the
             // rail, the counts and the clock are the ones app-core holds. The
             // message's own log is the fallback: a tracker replaced by a new run
@@ -2042,6 +2292,8 @@ fn hides_as_thinking(block: &TranscriptBlock) -> bool {
         | TranscriptBlock::QuestionSettled { .. }
         | TranscriptBlock::Plan { .. }
         | TranscriptBlock::PlanSettled { .. }
+        | TranscriptBlock::Spec { .. }
+        | TranscriptBlock::SpecSettled { .. }
         // A run's card is its own surface: it is never thinking, never folded
         // into an activity run, and holds no diff.
         | TranscriptBlock::ResearchRun { .. } => false,
@@ -2767,9 +3019,11 @@ fn activity_ui(
                     | TranscriptBlock::QuestionSettled { .. }
                     | TranscriptBlock::Plan { .. }
                     | TranscriptBlock::PlanSettled { .. }
+                    | TranscriptBlock::Spec { .. }
+                    | TranscriptBlock::SpecSettled { .. }
                     | TranscriptBlock::ResearchRun { .. } => {}
-                    TranscriptBlock::Diff(diff) => {
-                        diff_ui(ui, id.with(index), entry, diff, palette, actions);
+                TranscriptBlock::Diff(diff) => {
+                    diff_ui(ui, id.with(index), entry, diff, palette, actions);
                     }
                 }
             }
@@ -2798,6 +3052,8 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
                     | TranscriptBlock::QuestionSettled { .. }
                     | TranscriptBlock::Plan { .. }
                     | TranscriptBlock::PlanSettled { .. }
+                    | TranscriptBlock::Spec { .. }
+                    | TranscriptBlock::SpecSettled { .. }
                     | TranscriptBlock::ResearchRun { .. } => None,
                 }));
             }
@@ -2813,6 +3069,8 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
             | TranscriptBlock::QuestionSettled { .. }
             | TranscriptBlock::Plan { .. }
             | TranscriptBlock::PlanSettled { .. }
+            | TranscriptBlock::Spec { .. }
+            | TranscriptBlock::SpecSettled { .. }
             | TranscriptBlock::ResearchRun { .. } => {}
         }
     }
@@ -2869,6 +3127,8 @@ fn thinking_only(group: &ActivityGroup) -> Option<Vec<&[StyledLine]>> {
             | TranscriptBlock::QuestionSettled { .. }
             | TranscriptBlock::Plan { .. }
             | TranscriptBlock::PlanSettled { .. }
+            | TranscriptBlock::Spec { .. }
+            | TranscriptBlock::SpecSettled { .. }
             | TranscriptBlock::ResearchRun { .. } => None,
         })
         .collect()
