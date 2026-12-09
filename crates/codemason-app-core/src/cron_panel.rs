@@ -413,11 +413,54 @@ const NAIVE_START_FORMATS: [&str; 4] = [
 
 /// A duration in seconds as up to two units, e.g. `45s`, `5h30m`, `3d4h`.
 ///
-/// It is `/cron list`'s formatter (`app::slash::compact_duration`), so the
-/// dialog and the command describe the same wait the same way rather than in
-/// two vocabularies.
-fn compact_duration(secs: i64) -> String {
-    crate::app::slash::compact_duration(secs)
+/// The dialog and `/cron list` both describe a wait through it, so the two
+/// surfaces say the same wait the same way rather than in two vocabularies.
+///
+/// # Arguments
+///
+/// * `secs` - the duration in seconds.
+///
+/// # Returns
+///
+/// The compact form: `12m`, `5h30m`, `3d4h`, `45s` or `1w2d` (`0s` for zero).
+#[must_use]
+pub fn compact_duration(secs: i64) -> String {
+    const SECS_PER_MIN: i64 = 60;
+    const SECS_PER_HOUR: i64 = 3_600;
+    const SECS_PER_DAY: i64 = 86_400;
+    const SECS_PER_WEEK: i64 = 604_800;
+
+    let weeks = secs / SECS_PER_WEEK;
+    let rem = secs % SECS_PER_WEEK;
+    let days = rem / SECS_PER_DAY;
+    let rem = rem % SECS_PER_DAY;
+    let hours = rem / SECS_PER_HOUR;
+    let rem = rem % SECS_PER_HOUR;
+    let mins = rem / SECS_PER_MIN;
+    let seconds = rem % SECS_PER_MIN;
+
+    // Build up to two significant units.
+    let parts: [(&str, i64); 5] = [
+        ("w", weeks),
+        ("d", days),
+        ("h", hours),
+        ("m", mins),
+        ("s", seconds),
+    ];
+    let mut result: Vec<String> = Vec::new();
+    for (label, val) in &parts {
+        if *val > 0 {
+            result.push(format!("{val}{label}"));
+        }
+        if result.len() == 2 {
+            break;
+        }
+    }
+    if result.is_empty() {
+        "0s".to_string()
+    } else {
+        result.join("")
+    }
 }
 
 /// The line [`ScheduleDraft::problem`] returns while a repeating draft has no

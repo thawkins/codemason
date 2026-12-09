@@ -12352,49 +12352,10 @@ fn format_next_due(next_due: &str, enabled: bool) -> String {
 
     let abs_secs = total_secs.unsigned_abs() as i64;
     let label = if total_secs >= 0 { "in" } else { "overdue" };
-    format!("{next_due} ({label} {})", compact_duration(abs_secs))
-}
-
-/// Format a duration in seconds as a compact string with up to two units.
-///
-/// Examples: `12m`, `5h30m`, `3d4h`, `45s`, `1w2d`.
-pub fn compact_duration(secs: i64) -> String {
-    const SECS_PER_MIN: i64 = 60;
-    const SECS_PER_HOUR: i64 = 3_600;
-    const SECS_PER_DAY: i64 = 86_400;
-    const SECS_PER_WEEK: i64 = 604_800;
-
-    let weeks = secs / SECS_PER_WEEK;
-    let rem = secs % SECS_PER_WEEK;
-    let days = rem / SECS_PER_DAY;
-    let rem = rem % SECS_PER_DAY;
-    let hours = rem / SECS_PER_HOUR;
-    let rem = rem % SECS_PER_HOUR;
-    let mins = rem / SECS_PER_MIN;
-    let seconds = rem % SECS_PER_MIN;
-
-    // Build up to two significant units.
-    let parts: [(&str, i64); 5] = [
-        ("w", weeks),
-        ("d", days),
-        ("h", hours),
-        ("m", mins),
-        ("s", seconds),
-    ];
-    let mut result: Vec<String> = Vec::new();
-    for (label, val) in &parts {
-        if *val > 0 {
-            result.push(format!("{val}{label}"));
-        }
-        if result.len() == 2 {
-            break;
-        }
-    }
-    if result.is_empty() {
-        "0s".to_string()
-    } else {
-        result.join("")
-    }
+    format!(
+        "{next_due} ({label} {})",
+        crate::cron_panel::compact_duration(abs_secs)
+    )
 }
 
 /// Build a human-readable schedule description from a [`CronEventRow`].
