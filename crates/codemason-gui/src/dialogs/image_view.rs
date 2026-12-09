@@ -5,9 +5,10 @@
 //! Material dialog, fitted to the window, or at its own size (scrolling)
 //! after Actual size, and never larger than the room the dialog has left for
 //! it, so its headline, buttons and hint stay reachable in a short window.
-//! The Close button, Esc or a click outside closes it. While it is open the
-//! shell sends no key to the App ([`crate::dialogs::overlay_open`]), so Esc
-//! cannot both close the view and act on the session behind it.
+//! The headline's close ("X") button, Esc or a click outside closes it. While
+//! it is open the shell sends no key to the App
+//! ([`crate::dialogs::overlay_open`]), so Esc cannot both close the view and
+//! act on the session behind it.
 //!
 //! The view is GUI state (egui memory), not App state: no other frontend
 //! shows images.
@@ -17,14 +18,14 @@
 use egui::Id;
 
 use crate::material::button::{ButtonKind, button};
-use crate::material::dialog::{dialog_actions, dialog_frame, dialog_headline};
+use crate::material::dialog::{dialog_actions, dialog_frame, dialog_headline_close};
 use crate::metrics::space;
 use crate::palette::Palette;
 
 /// Title of the view.
 pub const IMAGE_VIEW_TITLE: &str = "Image";
 
-/// The button that closes the view.
+/// The accessible name (and hover text) of the view's close button.
 pub const CLOSE_IMAGE: &str = "Close";
 
 /// The button that shows the image at its own size (scrolling).
@@ -155,7 +156,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
                     }
                 });
                 ui.set_width(shown.x.max(MIN_DIALOG_WIDTH).min(room_x));
-                dialog_headline(ui, palette, &name);
+                close = dialog_headline_close(ui, palette, &name, CLOSE_IMAGE);
                 let image = egui::Image::new(uri.as_str()).alt_text(format!("Image: {name}"));
                 match natural {
                     Some(size) if actual => {
@@ -170,7 +171,6 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
                 }
                 ui.add_space(space::LG);
                 dialog_actions(ui, |ui| {
-                    close = button(ui, palette, ButtonKind::Text, None, CLOSE_IMAGE).clicked();
                     let toggle = if actual { FIT_TO_WINDOW } else { ACTUAL_SIZE };
                     let toggled = ui
                         .add_enabled_ui(natural.is_some(), |ui| {
@@ -189,7 +189,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
                 egui::WidgetInfo::labeled(egui::Role::Dialog, true, IMAGE_VIEW_TITLE)
             });
         });
-    // The Close button, Esc, or a click on the backdrop, as every other
+    // The close button, Esc, or a click on the backdrop, as every other
     // dialog closes.
     if close || modal.should_close() {
         ctx.data_mut(|d| {

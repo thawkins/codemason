@@ -2430,6 +2430,11 @@ a preview of its prompt, and a **Restart the session before each run** box:
 - **New run** asks for a name, agent, schedule, prompt and the same session
   option - the `/cron add` arguments - and stays disabled until they are usable.
 
+The dialog closes from the **X** at the right of its headline, or with `Esc`, or
+with a click outside it - all three are the same action, so `Esc` from a
+confirmation or from the form goes back to the cards and leaves what you typed
+alone; only the cards themselves close the dialog.
+
 Times in the dialog are your own clock: a start time typed with no zone
 (`2026-01-02 09:00`, `09:00`, `5pm tomorrow`) means your local time and the run
 fires then, while a time that names its offset (`2026-01-02T09:00:00Z`) is used

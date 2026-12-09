@@ -6,7 +6,7 @@ mod support_material;
 
 use codemason_gui::material::button::{ButtonKind, HEIGHT, button};
 use codemason_gui::material::dialog::{
-    dialog_actions, dialog_body, dialog_error, dialog_frame, dialog_headline,
+    dialog_actions, dialog_body, dialog_error, dialog_frame, dialog_headline, dialog_headline_close,
 };
 use codemason_gui::metrics::radius;
 use codemason_gui::palette::rgb;
@@ -86,5 +86,55 @@ fn test_material_dialog_errors_use_the_shared_component() {
     assert!(
         offenders.is_empty(),
         "hand-styled error text: {offenders:?}"
+    );
+}
+
+/// A dismissable headline puts one close ("X") button at the row's right edge
+/// and keeps the title to one line, so a long title is cut there instead of
+/// pushing the button out of the dialog.
+#[test]
+fn test_material_dialog_closable_headline_keeps_one_close_at_the_right() {
+    let palette = support_material::palette();
+    let title = "Research report: a-research-item-name-long-enough-to-run-past-the-dialog";
+    // The row the headline drew, filled in by the closure and read after it.
+    let row = std::rc::Rc::new(std::cell::Cell::new(None::<egui::Rect>));
+    let drawn = std::rc::Rc::clone(&row);
+    let harness = support_material::builder()
+        .with_size(egui::vec2(480.0, 400.0))
+        .build_ui(move |ui| {
+            ui.set_width(320.0);
+            let room = ui.available_rect_before_wrap();
+            let closed = dialog_headline_close(ui, &palette, title, "Close");
+            assert!(!closed, "nothing clicked the button");
+            let row = ui.min_rect();
+            // The long title is cut at the room it was given: it never widens
+            // the row past the dialog.
+            assert!(
+                row.width() <= room.width() + 0.5,
+                "the headline stays inside the dialog: {row:?} in {room:?}"
+            );
+            drawn.set(Some(row));
+        });
+    let row = row.get().expect("the headline row");
+    let close = harness.get_by_label("Close").rect();
+    assert!(
+        (close.width() - codemason_gui::material::icon_button::SIZE).abs() < 0.5,
+        "the close button is the icon button's square: {close:?}"
+    );
+    // The button opens the row: it is one line high, not a block of wrapped
+    // title above it.
+    assert!(
+        (row.top() - close.top()).abs() < 0.5,
+        "the close is the headline's first line: {close:?} in {row:?}"
+    );
+    // It is the row's last item, against its right edge, with the title to its
+    // left.
+    assert!(
+        (row.right() - close.right()).abs() < 0.5,
+        "the close sits at the row's right edge: {close:?} in {row:?}"
+    );
+    assert!(
+        close.left() > row.left(),
+        "the title has the room to its left: {close:?} in {row:?}"
     );
 }

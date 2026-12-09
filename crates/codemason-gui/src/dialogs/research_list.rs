@@ -28,9 +28,9 @@
 //! one modal at a time, and the report an update writes belongs in the
 //! transcript rather than behind a table.
 //!
-//! Close, Esc or a click outside closes it and runs nothing. While it is open
-//! the shell sends no keys or menu commands to the App ([`is_open`]), so typing
-//! goes nowhere else.
+//! The headline's close ("X") button, Esc or a click outside closes it and
+//! runs nothing. While it is open the shell sends no keys or menu commands to
+//! the App ([`is_open`]), so typing goes nowhere else.
 //!
 //! Only whether the dialog is open is GUI state (egui memory): no other
 //! frontend draws this dialog. The rows themselves are the App's, so they can
@@ -44,10 +44,9 @@ use codemason_app_core::app::App;
 use codemason_app_core::app::research_menu::ResearchRow;
 use egui::Id;
 
-use crate::dialogs::{material_hint, material_modal_response};
+use crate::dialogs::{material_hint, material_modal_closable};
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
-use crate::material::dialog::dialog_actions;
 use crate::material::feedback::linear_progress;
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, palette_for, rgb};
@@ -62,7 +61,7 @@ pub const UPDATE_LABEL: &str = "Update";
 /// `/research open` does.
 pub const VIEW_LABEL: &str = "View";
 
-/// The button that closes the dialog without doing anything.
+/// The accessible name (and hover text) of the dialog's close button.
 pub const CLOSE_LIST: &str = "Close";
 
 /// What the dialog says when the project has no research items.
@@ -83,9 +82,9 @@ const WIDTH: f32 = 980.0;
 const TABLE_SHARE: f32 = 0.68;
 
 /// The points the dialog needs around the table: the headline, the heading
-/// row, the action row and their gaps, plus the margin a Material dialog keeps
+/// row and their gaps, plus the margin a Material dialog keeps
 /// from the window's edge. The table takes what the window has left, so the
-/// dialog's own Close button never scrolls out of reach.
+/// dialog's own close button never scrolls out of reach.
 const CHROME_HEIGHT: f32 = 250.0;
 
 /// Tallest the table grows, in points.
@@ -200,13 +199,13 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
     }
     let palette = palette_for(app, ctx);
     let mut chosen: Option<ResearchAction> = None;
-    let mut close = false;
-    let modal = material_modal_response(
+    let (modal, close) = material_modal_closable(
         ctx,
         &palette,
         "codemason_research_list_modal",
         RESEARCH_LIST_TITLE,
         WIDTH,
+        CLOSE_LIST,
         |ui| {
             match app.research_list_rows() {
                 // The scan app-core started when the dialog opened has not
@@ -216,10 +215,6 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                 Some([]) => material_hint(ui, &palette, NOTHING_TO_SHOW),
                 Some(rows) => chosen = table(ctx, ui, &palette, rows),
             }
-            ui.add_space(space::LG);
-            dialog_actions(ui, |ui| {
-                close = button(ui, &palette, ButtonKind::Text, None, CLOSE_LIST).clicked();
-            });
         },
     );
     // Esc or a click outside closes too.

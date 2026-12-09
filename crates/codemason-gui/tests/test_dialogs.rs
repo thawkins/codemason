@@ -679,7 +679,7 @@ fn test_shortcuts_panel_rows_are_material_list_items_with_the_key_trailing() {
         harness.get_by_role_and_label(Role::ListItem, description);
     }
 
-    // Its one action is a filled Material button, and it sends Esc.
+    // Its one button is the close ("X") in the headline, and it sends Esc.
     harness
         .get_by_role_and_label(Role::Button, SHORTCUTS_CLOSE)
         .click();

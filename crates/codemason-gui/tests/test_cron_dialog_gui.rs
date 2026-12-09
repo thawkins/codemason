@@ -15,9 +15,10 @@ use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::cron::{
-    AGENT_LABEL, CANCEL, CREATE, DELETE, DELETE_QUESTION, EMPTY_TEXT, INTERVAL_LABEL, NAME_LABEL,
-    NEW_RUN, PAUSE, PROMPT_LABEL, RESUME, RUN_NOW, RUN_QUESTION, SCHEDULE_HEADING, SCHEDULE_LABEL,
-    SESSION_KEEP_HINT, SESSION_LABEL, SESSION_RESET_HINT, START_LABEL, UNIT_LABEL, is_open, open,
+    AGENT_LABEL, CANCEL, CLOSE, CREATE, DELETE, DELETE_QUESTION, EMPTY_TEXT, INTERVAL_LABEL,
+    NAME_LABEL, NEW_RUN, PAUSE, PROMPT_LABEL, RESUME, RUN_NOW, RUN_QUESTION, SCHEDULE_HEADING,
+    SCHEDULE_LABEL, SESSION_KEEP_HINT, SESSION_LABEL, SESSION_RESET_HINT, START_LABEL, UNIT_LABEL,
+    is_open, open,
 };
 use codemason_gui::keys::default_keymap;
 use craft_keymap::Platform;
@@ -752,5 +753,55 @@ fn test_cron_dialog_card_session_option_writes_the_stored_flag() {
         node.description().as_deref(),
         Some(SESSION_KEEP_HINT),
         "and says what the run's next start will be handed"
+    );
+}
+
+#[test]
+fn test_cron_dialog_close_button_dismisses_the_cards() {
+    let (_runtime, mut harness) = rig_with_run();
+    let ctx = harness.ctx.clone();
+    open(&ctx, harness.state().app());
+    harness.run();
+    assert!(
+        harness.query_all_by_label(NEW_RUN).count() >= 1,
+        "the cards are up"
+    );
+
+    harness.get_by_label(CLOSE).click();
+    harness.run();
+
+    assert!(!is_open(&harness.ctx), "the headline's X closes the dialog");
+    assert!(
+        harness.query_all_by_label(NEW_RUN).next().is_none(),
+        "and the cards go with it"
+    );
+}
+
+#[test]
+fn test_cron_dialog_close_button_leaves_the_form_for_the_cards() {
+    let (_runtime, mut harness) = rig_with_run();
+    let ctx = harness.ctx.clone();
+    open(&ctx, harness.state().app());
+    harness.run();
+    harness.get_by_label(NEW_RUN).click();
+    harness.run();
+    assert!(
+        harness.query_by_label(NAME_LABEL).is_some(),
+        "New run opens the form"
+    );
+
+    harness.get_by_label(CLOSE).click();
+    harness.run();
+
+    // The X is the same action as Esc, which goes back one step: a half-typed
+    // run is not dropped by the dialog's own close control.
+    assert!(is_open(&harness.ctx), "the dialog stays open");
+    assert!(
+        harness.query_by_label(NAME_LABEL).is_none(),
+        "the form is gone and the cards are back"
+    );
+    assert!(
+        harness.query_all_by_label(NEW_RUN).count() >= 1,
+        "the cards are what is left"
     );
 }

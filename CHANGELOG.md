@@ -40,9 +40,12 @@
   form. Every action writes the `cron_events` row, so the entries and
   their state - enabled, next due, last fired - are persistent with nothing new
   to save; the dialog is part of `dialogs::overlay_open`, so app shortcuts do
-  not fire behind it. The Cleanup dialog's test that pinned Cleanup as the
-  Agent tab's last item now pins **Cron** there and Cleanup as the last item of
-  its own group.
+  not fire behind it, and its headline carries the window's close (X) button -
+  the X, `Esc` and a click outside are one action, so a confirmation and the
+  form go back to the cards and only the cards close the dialog, because a
+  stray click must not drop a half-typed form. The Cleanup dialog's test that
+  pinned Cleanup as the Agent tab's last item now pins **Cron** there and
+  Cleanup as the last item of its own group.
 - Added: the Cron dialog reads and writes times in the reader's own zone while
   the stored columns stay UTC. A start time typed with no zone
   (`2026-01-02 09:00`, `2026-01-02T09:00:00`) is now read as local time -
@@ -349,6 +352,25 @@
   on), because a scheduled run has no Stop control of its own and refusing left
   a row nothing in the window could clear. Runs whose session is gone simply
   fail to persist, so no work is written into a deleted transcript.
+
+- Fixed: a dismissable dialog now has one **X** at the right edge of its
+  headline instead of a `Close` button under its body. Closing a dialog meant
+  hunting for a control below content of variable length: a long dialog scrolled
+  its own action row off the bottom, which left the button unreachable, and a
+  short one looked like it had no close control at all because it sat under the
+  body. `material::dialog::dialog_headline_close` draws the title and the X as
+  one row, the title truncating rather than wrapping - a long title in a
+  wrapping right-aligned nested layout collapsed the label's available width and
+  grew the image viewer to 2686 pt tall - and
+  `dialogs::material_modal_closable` reports the X click so each dialog keeps
+  the close path its old button and `Esc` already used rather than gaining a
+  second one. Converted: About, Code Index, the image viewer, MCP discover,
+  `/plugins list`, `/backend`, the output overlay, the history / theme /
+  config-saves pickers, research **List** and viewer, and the memory viewer.
+  Dialogs that commit or discard a draft (project **Properties**, **Rename**,
+  **New session**, the `/loop` setup fields, provider, router, theme editor,
+  spec and research **Create**, swarm, template, **Wrap it**, cleanup) keep
+  `Save`/`Cancel`/`OK`, because an X beside a draft reads as "discard".
 
 ## [1.0.189] - 2026-12-07
 

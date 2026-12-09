@@ -65,6 +65,11 @@
 //! [`reload`], which re-reads the rows and records what happened, so the cards
 //! never disagree with the stored table.
 //!
+//! The headline's close ("X") button, `Esc` and a click outside are one action:
+//! leave the view that is showing, exactly as the project's dialog contract
+//! requires. A confirmation and the form return to the cards, and only the cards
+//! themselves close the dialog, so a stray click cannot drop a half-typed form.
+//!
 //! While it is open the dialog also keeps itself current on its own: it wakes
 //! the window once a second ([`COUNTER_TICK`]) and re-reads the rows on the same
 //! beat ([`State::refresh_if_due`]), so the wait under each card counts down and
@@ -84,7 +89,7 @@ use codemason_app_core::cron_panel::{
 use codemason_storage::CronEventRow;
 use egui::{Align, Id, Response, RichText};
 
-use crate::dialogs::material_modal_response;
+use crate::dialogs::material_modal_closable;
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
 use crate::material::card::{CardKind, card_frame};
@@ -108,7 +113,7 @@ pub const EMPTY_HINT: &str = "A scheduled run asks an agent to run a prompt on a
 /// The button that opens the form for a new run.
 pub const NEW_RUN: &str = "New run";
 
-/// The button that closes the dialog.
+/// The accessible name (and hover text) of the dialog's close ("X") button.
 pub const CLOSE: &str = "Close";
 
 /// The button that pauses a live run.
@@ -581,19 +586,19 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> Option<CronReq
     ctx.request_repaint_after(COUNTER_TICK);
     state.refresh_if_due(app);
     let mut request: Option<CronRequest> = None;
-    let mut close = false;
     let view = state.view.clone();
-    let modal = material_modal_response(
+    let (modal, close) = material_modal_closable(
         ctx,
         palette,
         "codemason_cron_modal",
         CRON_TITLE,
         WIDTH,
+        CLOSE,
         |ui| {
             message_lines(ui, palette, &state);
             match view {
                 View::List => {
-                    list_ui(ui, palette, &mut state, &mut request, &mut close);
+                    list_ui(ui, palette, &mut state, &mut request);
                 }
                 View::Create => {
                     create_ui(ui, palette, &mut state, &mut request);
@@ -627,14 +632,11 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> Option<CronReq
             }
         },
     );
-    if close {
-        ctx.data_mut(|data| data.remove::<State>(state_id()));
-        return None;
-    }
-    if request.is_none() && modal.should_close() {
-        // Esc or a click outside goes back one step: a confirmation returns to
-        // the cards, and only the list itself closes the dialog, so a stray
-        // click cannot drop a half-typed form.
+    // The headline's X, Esc and a click outside are one action: leave the view
+    // that is showing. A confirmation and the form return to the cards, and only
+    // the cards themselves close the dialog, so a stray click cannot drop a
+    // half-typed form.
+    if request.is_none() && (close || modal.should_close()) {
         if state.view == View::List {
             ctx.data_mut(|data| data.remove::<State>(state_id()));
             return None;
@@ -657,12 +659,14 @@ fn message_lines(ui: &mut egui::Ui, palette: &Palette, state: &State) {
 }
 
 /// The list view: one card per run, the empty state, and the action row.
+///
+/// The headline's X is the dialog's only close affordance, so the action row
+/// holds just the form's opener.
 fn list_ui(
     ui: &mut egui::Ui,
     palette: &Palette,
     state: &mut State,
     request: &mut Option<CronRequest>,
-    close: &mut bool,
 ) {
     if state.rows.is_empty() {
         dialog_body(ui, palette, EMPTY_TEXT);
@@ -697,7 +701,6 @@ fn list_ui(
     }
     ui.add_space(space::SM);
     dialog_actions(ui, |ui| {
-        *close = button(ui, palette, ButtonKind::Text, None, CLOSE).clicked();
         if button(ui, palette, ButtonKind::Filled, None, NEW_RUN).clicked() {
             state.view = View::Create;
             // The first field takes the keyboard, so a name can be typed
