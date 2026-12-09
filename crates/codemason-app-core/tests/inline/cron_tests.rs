@@ -16,7 +16,7 @@ use codemason_types::{CronEvent, CronSchedule};
 async fn test_cron_tick_no_events() {
     let storage = Storage::open_in_memory().expect("storage");
     let working_dir = unique_temp_dir();
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
     // SessionProcessor is not available in unit tests, but cron_tick
     // should handle the no-events case without needing it.
     // We test the no-events path by calling cron_tick with a mock
@@ -43,7 +43,7 @@ async fn test_cron_tick_with_due_event() {
     );
     storage.insert_cron_event(&event).expect("insert");
     let processor = create_test_processor();
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
     cron_tick(&storage, &processor, &working_dir, &running_events).await;
     // The one-shot event should be disabled after firing (FR-005),
     // even though the spawn failed (no AgentManager set).
@@ -74,7 +74,7 @@ async fn test_cron_tick_repeating_event_advances_next_due() {
     );
     storage.insert_cron_event(&event).expect("insert");
     let processor = create_test_processor();
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
     cron_tick(&storage, &processor, &working_dir, &running_events).await;
     // The repeating event should still be enabled with an advanced next_due.
     let row = storage
@@ -113,7 +113,7 @@ async fn test_cron_tick_disabled_event_skipped() {
         .expect("disable");
 
     let processor = create_test_processor();
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
     cron_tick(&storage, &processor, &working_dir, &running_events).await;
 
     // The disabled event should NOT be fired - it remains disabled.
@@ -158,7 +158,7 @@ async fn test_cron_tick_unknown_agent_type_error() {
     );
     storage.insert_cron_event(&event).expect("insert");
     let processor = create_test_processor();
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
     cron_tick(&storage, &processor, &working_dir, &running_events).await;
 
     // The one-shot event should be disabled after the error (not retried).
@@ -191,10 +191,11 @@ async fn test_cron_tick_unknown_agent_type_error() {
 /// Verify that a repeating event whose previous execution is still
 /// running is skipped and logged as `"skipped"` (FR-012).
 ///
-/// We simulate a running event by manually inserting its ID into the
-/// `running_events` set before calling `cron_tick`. The scheduler should
-/// skip the cycle, log `"skipped"`, and advance `next_due` - without
-/// attempting to spawn an agent run.
+/// We simulate a running event by recording a task for it in the
+/// `running_events` map before calling `cron_tick`, with no task registry to
+/// contradict it (the guard then keeps the safe answer: still running). The
+/// scheduler should skip the cycle, log `"skipped"`, and advance `next_due` -
+/// without attempting to spawn an agent run.
 #[tokio::test]
 async fn test_cron_tick_repeating_event_double_fire_guard() {
     let storage = Storage::open_in_memory().expect("storage");
@@ -213,10 +214,10 @@ async fn test_cron_tick_repeating_event_double_fire_guard() {
 
     // Simulate a still-running previous execution by pre-inserting the
     // event ID into the running_events set.
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
     {
         let mut set = running_events.lock().expect("lock");
-        set.insert("test-double-fire".to_string());
+        set.insert("test-double-fire".to_string(), "task-1".to_string());
     }
 
     let processor = create_test_processor();
@@ -260,7 +261,7 @@ async fn test_cron_tick_repeating_event_double_fire_guard() {
     {
         let set = running_events.lock().expect("lock");
         assert!(
-            set.contains("test-double-fire"),
+            set.contains_key("test-double-fire"),
             "event ID should remain in running_events set after double-fire skip"
         );
     }
@@ -291,7 +292,7 @@ async fn test_integration_repeating_event_fires_logs_advances() {
     storage.insert_cron_event(&event).expect("insert");
 
     let processor = create_test_processor();
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
     cron_tick(&storage, &processor, &working_dir, &running_events).await;
 
     // FR-004: repeating event should still be enabled after firing.
@@ -371,7 +372,7 @@ async fn test_integration_one_shot_event_fires_logs_disabled() {
     storage.insert_cron_event(&event).expect("insert");
 
     let processor = create_test_processor();
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
     cron_tick(&storage, &processor, &working_dir, &running_events).await;
 
     // FR-005: one-shot event should be disabled after firing.
@@ -431,7 +432,7 @@ async fn test_integration_log_entry_contains_all_fr006_fields() {
     );
     storage.insert_cron_event(&event).expect("insert");
     let processor = create_test_processor();
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
     cron_tick(&storage, &processor, &working_dir, &running_events).await;
 
     let logs = codemason_tools_core::cron_log::read_cron_log(&working_dir, Some("fr006-repeat"));
@@ -486,7 +487,7 @@ async fn test_integration_log_entry_contains_all_fr006_fields() {
     );
     storage2.insert_cron_event(&event2).expect("insert");
     let processor2 = create_test_processor();
-    let running_events2: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events2: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
     cron_tick(&storage2, &processor2, &working_dir2, &running_events2).await;
 
     let logs2 = codemason_tools_core::cron_log::read_cron_log(&working_dir2, Some("fr006-oneshot"));
@@ -544,7 +545,7 @@ async fn test_integration_disabled_one_shot_skipped_not_refired() {
         .expect("disable");
 
     let processor = create_test_processor();
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
 
     // First tick: should skip the disabled event.
     cron_tick(&storage, &processor, &working_dir, &running_events).await;
@@ -627,7 +628,7 @@ async fn test_integration_disabled_unknown_agent_skipped_not_errored() {
         .expect("disable");
 
     let processor = create_test_processor();
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
     cron_tick(&storage, &processor, &working_dir, &running_events).await;
 
     let logs =
@@ -664,7 +665,7 @@ async fn test_integration_unknown_agent_repeating_advances_not_disabled() {
     storage.insert_cron_event(&event).expect("insert");
 
     let processor = create_test_processor();
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
     cron_tick(&storage, &processor, &working_dir, &running_events).await;
 
     // FR-016: repeating event should remain enabled (not disabled).
@@ -708,11 +709,11 @@ async fn test_integration_unknown_agent_repeating_advances_not_disabled() {
 
 /// Integration test: the double-fire skip (FR-012) produces a log entry
 /// with all FR-006 fields, the event remains enabled, `next_due` is
-/// advanced, and the event ID stays in the `running_events` set.
+/// advanced, and the event's run stays recorded in `running_events`.
 ///
-/// After the running set is manually cleared (simulating completion
-/// monitor removal), a second tick fires the event normally (producing
-/// an `"error"` log since spawn still fails without a AgentManager).
+/// After the record is manually cleared (simulating completion monitor
+/// removal), a second tick fires the event normally (producing an `"error"`
+/// log since spawn still fails without a AgentManager).
 #[tokio::test]
 async fn test_integration_double_fire_skip_then_fire_after_clear() {
     let storage = Storage::open_in_memory().expect("storage");
@@ -729,12 +730,12 @@ async fn test_integration_double_fire_skip_then_fire_after_clear() {
     );
     storage.insert_cron_event(&event).expect("insert");
 
-    let running_events: RunningEvents = Arc::new(Mutex::new(HashSet::new()));
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
 
     // Simulate a still-running previous execution.
     {
         let mut set = running_events.lock().expect("lock");
-        set.insert("int-double-fire".to_string());
+        set.insert("int-double-fire".to_string(), "task-1".to_string());
     }
 
     let processor = create_test_processor();
@@ -783,7 +784,7 @@ async fn test_integration_double_fire_skip_then_fire_after_clear() {
     {
         let set = running_events.lock().expect("lock");
         assert!(
-            set.contains("int-double-fire"),
+            set.contains_key("int-double-fire"),
             "event ID should remain in running_events after double-fire skip"
         );
     }

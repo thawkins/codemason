@@ -271,6 +271,16 @@ pub const TABS: &[RibbonTab] = &[
                     action: RibbonAction::Menu(MenuAction::Cleanup),
                 }],
             },
+            // Last on the tab: the scheduled agent runs are managed on their
+            // own, after the tools that build and tidy the session.
+            RibbonGroup {
+                label: "Schedule",
+                items: &[RibbonItem {
+                    label: "Cron",
+                    icon: Icon::Loop,
+                    action: RibbonAction::Menu(MenuAction::Cron),
+                }],
+            },
         ],
     },
     RibbonTab {

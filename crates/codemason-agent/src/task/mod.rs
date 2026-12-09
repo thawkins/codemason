@@ -596,6 +596,61 @@ impl Drop for AgentManager {
     }
 }
 
+/// A session reserved for a run that is about to be launched in it.
+///
+/// [`AgentManager::spawn_in_session`] launches a run into a session that already
+/// exists, so nothing about the launch itself keeps a second run out: the
+/// session is not created, and `spawn_background_mode` only records the run's
+/// suspension flag once the task is registered. A caller that has to decide
+/// whether the session is free, do something to it (a cron fire resets its
+/// history) and *then* launch cannot do that with a check followed by a spawn -
+/// the gap spans an await, and another fire, a resume or a send can pass the
+/// same check and start a concurrent turn in the one session, interleaving its
+/// transcript writes and overwriting its suspension flag.
+///
+/// The reservation closes that gap: it is an entry in the same map every other
+/// session-exclusivity check reads, so it is taken before the check
+/// ([`AgentManager::reserve_session`] fails when a run is already there) and held
+/// across it, across whatever the caller does to the session, and across the
+/// launch. [`Self::disarm`] hands it to the run once the task is registered
+/// (which replaces the reservation with the run's own flag); dropping it without
+/// disarming releases it, which is what a failed launch does.
+pub struct SessionReservation {
+    /// The manager's suspension-flag map - the same object `spawn_background_mode`
+    /// and the exclusion checks read, so releasing the reservation is visible to
+    /// them immediately.
+    suspend_flags: Arc<DashMap<String, Arc<AtomicBool>>>,
+    /// The session this reservation holds.
+    session_id: String,
+    /// Whether the reservation is still ours to release.
+    held: bool,
+}
+
+impl SessionReservation {
+    /// The session this reservation holds.
+    #[must_use]
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    /// Hand the session to the run that is now registered in it.
+    ///
+    /// Called by [`AgentManager::spawn_in_session`] once the task exists: at
+    /// that point the session's flag is the run's, and releasing the map entry
+    /// would let a second run in.
+    pub fn disarm(&mut self) {
+        self.held = false;
+    }
+}
+
+impl Drop for SessionReservation {
+    fn drop(&mut self) {
+        if self.held {
+            self.suspend_flags.remove(&self.session_id);
+        }
+    }
+}
+
 impl AgentManager {
     /// Creates a new task manager.
     pub fn new(
@@ -936,11 +991,92 @@ impl AgentManager {
         .await
     }
 
+    /// Runs one background turn in a session that already exists and has no
+    /// parent, so a run started by the cron scheduler is a session of its own
+    /// (one the user can open) instead of an invisible child of a session that
+    /// does not exist.
+    ///
+    /// No session is created: the reservation's session is the caller's own,
+    /// created with [`codemason_storage::SessionKind::Cron`], and the caller
+    /// holds the reservation for as long as it needs the session to itself - see
+    /// [`SessionReservation`]. The task is registered and reported under
+    /// `parent_session_id`, the population `list_agents` and `wait_agents` read,
+    /// so a scheduled run is not reported as a sub-agent of the session it runs
+    /// in. The background concurrency cap does not apply, because the cap bounds
+    /// how many sub-agents a model may start and a schedule is the user's own
+    /// instruction.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the session cannot be read, or when the task cannot be
+    /// launched. The reservation is then still held by the caller, which
+    /// releases it by dropping it.
+    pub async fn spawn_in_session(
+        &self,
+        reservation: &mut SessionReservation,
+        parent_session_id: &str,
+        agent_name: &str,
+        task_prompt: &str,
+        model_override: Option<&str>,
+        working_dir: &std::path::Path,
+    ) -> anyhow::Result<TaskEntry> {
+        let session_id = reservation.session_id().to_string();
+        let launched = self
+            .spawn_background_mode(
+                parent_session_id,
+                agent_name,
+                task_prompt,
+                model_override,
+                working_dir,
+                false,
+                None,
+                Some(session_id),
+                |_| std::future::ready(Ok(())),
+            )
+            .await;
+        if launched.is_ok() {
+            // `spawn_background_mode` recorded the run's own suspension flag in
+            // the slot, so the reservation must no longer release it.
+            reservation.disarm();
+        }
+        launched
+    }
+
+    /// Reserve `session_id` for a run about to be launched in it, or refuse when
+    /// a run is already going there.
+    ///
+    /// The reservation is taken *before* the caller decides anything about the
+    /// session (whether its history is still being written, whether to reset it)
+    /// and held across the launch, so two fires - a scheduled one and a manual
+    /// `Run now`, say - cannot both pass that decision and start concurrent turns
+    /// in the one session. It uses the same map as [`Self::resume_detached`] and
+    /// the agent loop's suspension checks, so a reservation is visible to them as
+    /// "a task is running in this session".
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when a task (or another reservation) already holds the
+    /// session.
+    pub fn reserve_session(&self, session_id: &str) -> anyhow::Result<SessionReservation> {
+        match self.suspend_flags.entry(session_id.to_string()) {
+            dashmap::mapref::entry::Entry::Occupied(_) => anyhow::bail!(
+                "a run is already going in that session; wait for it to finish, or stop it"
+            ),
+            dashmap::mapref::entry::Entry::Vacant(slot) => {
+                slot.insert(Arc::new(AtomicBool::new(false)));
+            }
+        }
+        Ok(SessionReservation {
+            suspend_flags: Arc::clone(&self.suspend_flags),
+            session_id: session_id.to_string(),
+            held: true,
+        })
+    }
+
     /// Run one more turn in an existing, finished child session as a detached
     /// background task.
     ///
     /// Used to keep talking to a team leader after its run ended: the turn
-    /// runs under `agent_name` in `child_session_id` (no new session), and
     /// follows the detached contract - the result is never injected into the
     /// parent session and the task is excluded from `list_agents` /
     /// `wait_agents`. The parent is the one recorded on the child session. The
@@ -1726,6 +1862,22 @@ impl AgentManager {
     /// sub-agent lifecycle, so re-reading it repairs any divergence between
     /// the UI's tracked list and the actual running agents.
     pub async fn tasks_snapshot(&self) -> Vec<TaskEntry> {
+        self.tasks_now()
+    }
+
+    /// [`Self::tasks_snapshot`] for a caller that cannot await.
+    ///
+    /// The task map is a `DashMap`, so reading it needs no runtime. The
+    /// session-delete guard is such a caller: it has to know what is still
+    /// executing in a session *before* it deletes the row, and it runs on the UI
+    /// thread, where it cannot `await` the registry. It must read the live
+    /// registry rather than only the app's event-driven `active_tasks` mirror,
+    /// because that mirror only learns about runs whose start event named a
+    /// session it tracks - a cron run is addressed to the scheduler, so a cron
+    /// session deleted before the periodic reconciliation would otherwise have
+    /// its run left executing against a session that no longer exists.
+    #[must_use]
+    pub fn tasks_now(&self) -> Vec<TaskEntry> {
         self.tasks.iter().map(|r| r.value().clone()).collect()
     }
 

@@ -588,3 +588,42 @@ async fn test_sessions_sidebar_running_grandchild_outlives_its_finished_parent()
         "the grandchild is not listed under the root session: {rows:?}"
     );
 }
+
+/// A session a cron schedule started carries the flag its row draws the clock
+/// from, so a scheduled run is told apart from a session the user made; a
+/// session the user made carries it clear.
+#[tokio::test]
+async fn test_sessions_sidebar_flags_a_scheduled_runs_session() {
+    use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows};
+    let (mut app, a, _b) = app_with_sidebar().await;
+    let run = "cron-run-0001";
+    app.storage
+        .create_session_with(
+            run,
+            "/nonexistent/sidebar",
+            None,
+            codemason_storage::SessionKind::Cron,
+        )
+        .expect("cron session");
+    codemason_app_core::sessions_sidebar_state::refresh_if_dirty(&mut app);
+
+    let rows = build_rows(&app);
+    let flag = |id: &str| {
+        rows.iter().find_map(|row| match row {
+            SidebarRow::Session {
+                id: row_id, cron, ..
+            } if row_id == id => Some(*cron),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        flag(run),
+        Some(true),
+        "a scheduled run's session is marked for its clock"
+    );
+    assert_eq!(
+        flag(&a),
+        Some(false),
+        "a session the user made is not marked"
+    );
+}

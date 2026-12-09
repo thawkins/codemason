@@ -11081,7 +11081,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
              ## /cron - Scheduled agent runs\n\n\
              | Sub-command | Usage | Description |\n\
              |---|---|---|\n\
-             | `add` | `/cron add <cronname> <agent> <schedule> \"<prompt>\"` | Create a new event |\n\
+             | `add` | `/cron add [--keep-session] <cronname> <agent> <schedule> \"<prompt>\"` | Create a new event |\n\
              | `remove` | `/cron remove <event_id>` | Delete an event |\n\
              | `enable` | `/cron enable <event_id>` | Enable an event |\n\
              | `disable` | `/cron disable <event_id>` | Disable an event |\n\
@@ -11096,6 +11096,12 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
              | 2 | `agent` | Agent type to run |\n\
              | 3 | `schedule` | Schedule expression (see forms below) |\n\
              | 4 | `prompt` | Prompt the agent executes (must be double-quoted) |\n\n\
+             **Session option:** a scheduled run keeps one session, and each run \
+             restarts it with an empty history so it pays for no earlier transcript. \
+             `--keep-session` (anywhere before the prompt) keeps that history \
+             instead, so each run continues the conversation the one before it left. \
+             The Cron dialog's **Restart the session before each run** checkbox sets \
+             the same option, and changes it on a stored run.\n\n\
              **Schedule forms:**\n\n\
              | Form | Example |\n\
              |---|---|\n\
@@ -11118,19 +11124,23 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         self.status = "cron: help".to_string();
     }
 
-    /// Handle `/cron add <cronname> <agent> <schedule> "<prompt>"`.
+    /// Handle `/cron add [--keep-session] <cronname> <agent> <schedule> "<prompt>"`.
     ///
     /// Positional parameters set the event ID (`cronname`), the agent type, the
     /// schedule expression, and the prompt. The prompt must be double-quoted.
+    /// `--keep-session` anywhere before the prompt keeps the run's session
+    /// history instead of restarting it each time (`KEEP_SESSION_FLAG`).
     fn handle_cron_add(&mut self, rest: &str) {
-        // Parse: <cronname> <agent_type> <schedule_expr> "<prompt>"
+        // Parse: [--keep-session] <cronname> <agent_type> <schedule_expr> "<prompt>"
         // The prompt is the last double-quoted string.
         let rest = rest.trim();
         if rest.is_empty() {
             self.append_assistant_text(
                 "From: /cron add\n\n\
                  Usage: `/cron add <cronname> <agent> <schedule> \"<prompt>\"`\n\n\
-                 Example: `/cron add nightly general every 30m \"Run tests\"`",
+                 Example: `/cron add nightly general every 30m \"Run tests\"`\n\n\
+                 Add `--keep-session` before the prompt to keep the run's session \
+                 history instead of restarting it each run.",
             );
             self.status = "cron: add usage".to_string();
             return;
@@ -11148,6 +11158,21 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 return;
             }
         };
+
+        // The session option is a flag among the positional words, so it is
+        // taken out wherever it sits before the prompt rather than being a
+        // position of its own. Without it the run restarts its session each
+        // time, which is what every schedule did before the option existed.
+        let mut keep_session = false;
+        let before_prompt = before_prompt
+            .split_whitespace()
+            .filter(|word| {
+                let flag = *word == KEEP_SESSION_FLAG;
+                keep_session |= flag;
+                !flag
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
 
         // Split the remaining text into cronname, agent, and schedule.
         // <cronname> <agent> <schedule...>
@@ -11199,7 +11224,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         };
 
         // Use the supplied cronname as the event id.
-        let event = codemason_types::CronEvent::new(
+        let mut event = codemason_types::CronEvent::new(
             cronname.to_string(),
             agent_type.to_string(),
             prompt,
@@ -11207,6 +11232,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             schedule_expr.to_string(),
             parsed.next_due,
         );
+        event.reset_session = !keep_session;
 
         // Insert into storage.
         if let Err(e) = self.storage.insert_cron_event(&event) {
@@ -11224,12 +11250,14 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
              | ID | `{}` |\n\
              | Agent | `{}` |\n\
              | Schedule | `{}` ({}) |\n\
+             | Session | {} |\n\
              | Next due | {} |\n\
              | Prompt | \"{}\" |",
             event.id,
             agent_type,
             schedule_expr,
             desc,
+            crate::cron_panel::session_behaviour(event.reset_session),
             event.next_due.to_rfc3339(),
             event.prompt,
         ));
@@ -11339,8 +11367,8 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             Ok(rows) => {
                 let mut output = String::from(
                     "From: /cron list\n\n## Scheduled Events\n\n\
-                     | ID | Agent | Schedule | Enabled | Next Due | Prompt |\n\
-                     |---|---|---|---|---|---|\n",
+                     | ID | Agent | Schedule | Enabled | Session | Next Due | Prompt |\n\
+                     |---|---|---|---|---|---|---|\n",
                 );
                 for row in &rows {
                     // Reconstruct a human-readable schedule description from the row.
@@ -11349,12 +11377,13 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     let enabled_str = if row.enabled { "[ok]" } else { "[x]" };
                     let next_due_display = format_next_due(&row.next_due, row.enabled);
                     output.push_str(&format!(
-                        "| `{}` | `{}` | {} ({}) | {} | {} | \"{}\" |\n",
+                        "| `{}` | `{}` | {} ({}) | {} | {} | {} | \"{}\" |\n",
                         row.id,
                         row.agent_type,
                         row.schedule_raw,
                         desc,
                         enabled_str,
+                        crate::cron_panel::session_summary(row),
                         next_due_display,
                         prompt_preview,
                     ));
@@ -11410,6 +11439,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                      | Start at | {start_at} |\n\
                      | Duration | {duration} |\n\
                      | Enabled | {enabled} |\n\
+                     | Session | {session} |\n\
                      | Next due | {next_due} |\n\
                      | Created at | {created_at} |\n\
                      | Last fired | {last_fired} |\n\n\
@@ -11425,6 +11455,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     start_at = start_at_display,
                     duration = duration_display,
                     enabled = enabled_str,
+                    session = crate::cron_panel::session_summary(&row),
                     next_due = next_due_display,
                     created_at = row.created_at,
                     last_fired = last_fired_display,
@@ -12288,6 +12319,13 @@ fn extract_quoted_prompt(s: &str) -> Option<(&str, String)> {
 /// not a real scheduled time, so the relative suffix is suppressed.
 const FAR_FUTURE_SENTINEL_SECS: i64 = 315_576_000;
 
+/// The `/cron add` flag that keeps a run's session history.
+///
+/// Without it a run restarts its own session before it starts, which is what
+/// every schedule did before the option existed; the flag names the other
+/// choice, so the common case stays unspelled.
+const KEEP_SESSION_FLAG: &str = "--keep-session";
+
 /// Format the next-due timestamp with a compact relative time suffix.
 ///
 /// Returns the raw timestamp followed by a parenthesised relative
@@ -12314,49 +12352,10 @@ fn format_next_due(next_due: &str, enabled: bool) -> String {
 
     let abs_secs = total_secs.unsigned_abs() as i64;
     let label = if total_secs >= 0 { "in" } else { "overdue" };
-    format!("{next_due} ({label} {})", compact_duration(abs_secs))
-}
-
-/// Format a duration in seconds as a compact string with up to two units.
-///
-/// Examples: `12m`, `5h30m`, `3d4h`, `45s`, `1w2d`.
-fn compact_duration(secs: i64) -> String {
-    const SECS_PER_MIN: i64 = 60;
-    const SECS_PER_HOUR: i64 = 3_600;
-    const SECS_PER_DAY: i64 = 86_400;
-    const SECS_PER_WEEK: i64 = 604_800;
-
-    let weeks = secs / SECS_PER_WEEK;
-    let rem = secs % SECS_PER_WEEK;
-    let days = rem / SECS_PER_DAY;
-    let rem = rem % SECS_PER_DAY;
-    let hours = rem / SECS_PER_HOUR;
-    let rem = rem % SECS_PER_HOUR;
-    let mins = rem / SECS_PER_MIN;
-    let seconds = rem % SECS_PER_MIN;
-
-    // Build up to two significant units.
-    let parts: [(&str, i64); 5] = [
-        ("w", weeks),
-        ("d", days),
-        ("h", hours),
-        ("m", mins),
-        ("s", seconds),
-    ];
-    let mut result: Vec<String> = Vec::new();
-    for (label, val) in &parts {
-        if *val > 0 {
-            result.push(format!("{val}{label}"));
-        }
-        if result.len() == 2 {
-            break;
-        }
-    }
-    if result.is_empty() {
-        "0s".to_string()
-    } else {
-        result.join("")
-    }
+    format!(
+        "{next_due} ({label} {})",
+        crate::cron_panel::compact_duration(abs_secs)
+    )
 }
 
 /// Build a human-readable schedule description from a [`CronEventRow`].

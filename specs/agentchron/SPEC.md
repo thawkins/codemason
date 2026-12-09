@@ -110,13 +110,44 @@ every event execution as a single JSON line appended to a file under the project
 
 **FR-004** (event-driven)
 **When** a repeating event's next-due time is reached, the system **shall** spawn
-a background agent run of the configured agent type with the configured prompt,
-and **shall** advance the event's `next_due` by one duration interval.
+a background agent run of the configured agent type with the configured prompt in
+the event's own session (see the note below), and **shall** advance the event's
+`next_due` by one duration interval.
 
 **FR-005** (event-driven)
 **When** a one-shot event's scheduled timestamp is reached, the system **shall**
 spawn a background agent run of the configured agent type with the configured
-prompt, and **shall** mark the event as fired so it does not execute again.
+prompt in the event's own session, and **shall** mark the event as fired so it
+does not execute again.
+
+*The event's own session* is one session per event: kind `cron`, titled with the
+event id, with no parent so the Sessions pane lists it. A session is opened only
+when the event has never fired; afterwards the event's session is reused, and
+whether the previous run's history survives into the next run is the event's own
+stored option (`reset_session`, default `true`). With `reset_session` set, a fire
+**shall** restart that session: its history is deleted before the run is spawned
+(every message, the processor's cached conversation and the cached remote
+conversation). A session per fire left a row per run in the Sessions pane and
+carried the previous run's transcript, and its cost, into every later request,
+which is why the default is a fresh history. An event created with
+`reset_session` clear (`/cron add --keep-session`, the Cron dialog's **Restart the
+session before each run** box unticked, or `cron_add`'s `reset_session: false`)
+**shall** keep its history, so each run continues the conversation its predecessor
+left - what a job that builds on its own earlier findings wants, at the cost of a
+session that grows with every run. A session in which a run is still executing is
+not restarted, because that transcript is being written: the fire fails with that
+reason, which the no-double-fire guard (FR-012) keeps from being the ordinary
+case.
+
+Which session an event uses **shall** be its own record (`cron_events.session_id`)
+and not a match on the session's title: the title is display only, and adopting by
+title let a session renamed after another run be taken by that run's event. A fire
+**shall** hold that session's reservation from the free/busy decision through the
+launch, so a scheduled fire and a manual **Run now** cannot start two concurrent
+turns in the one session - a keep-session event resets nothing, so it had no such
+check at all. A fire that restarts the session **shall** publish
+`Event::SessionHistoryReset` before the run's own events, so a view of the session
+that is open is emptied ahead of the turn that draws into it.
 
 **FR-006** (event-driven)
 **When** a scheduled agent run completes (success or failure), the system
@@ -156,6 +187,15 @@ if its due time has passed.
 **While** a repeating event's previous execution is still running, the scheduler
 **shall** skip the current due cycle and log `"skipped"` rather than fire a
 second concurrent run.
+
+*Still running* means the execution is executing its turn (`running`, or
+`terminating` while a kill is in flight). An execution that has finished,
+failed, been cancelled, timed out, or been **suspended** (parked: nothing ends
+or resumes it on its own) is not running, so it **shall not** hold the cycle -
+a schedule that waits for a parked run never fires again while its `next_due`
+keeps advancing. The scheduler reads the execution's own live status at each
+tick for this, so a recorded run whose completion was never observed cannot
+wedge the schedule either.
 
 ### Optional
 

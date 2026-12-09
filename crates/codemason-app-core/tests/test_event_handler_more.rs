@@ -1312,3 +1312,61 @@ async fn a_busy_refusal_keeps_the_break_a_running_turn_needs() {
         "the turn's text opens its own message"
     );
 }
+
+/// A history-reset event empties the open view of the session it names, and only
+/// that session's.
+///
+/// A scheduled run restarts its session on the scheduler's thread, off the UI, so
+/// the app cannot be handed the reset directly: the reset travels as an event and
+/// is published before the new turn's events, so the turn draws into the emptied
+/// transcript rather than onto the one that was deleted underneath it.
+#[tokio::test]
+async fn session_history_reset_empties_the_named_open_view() {
+    let mut app = app_with_session("s1");
+    app.handle_event(Event::TextDelta {
+        session_id: "s1".to_string(),
+        text: "the run before this one".to_string(),
+    })
+    .await;
+    assert!(
+        !app.session.messages.is_empty(),
+        "the view holds the history that is about to be cleared"
+    );
+    app.session.unread = true;
+
+    // A reset of another session leaves this view alone.
+    app.handle_event(Event::SessionHistoryReset {
+        session_id: "elsewhere".to_string(),
+    })
+    .await;
+    assert!(
+        !app.session.messages.is_empty(),
+        "another session's reset must not empty this transcript"
+    );
+
+    app.handle_event(Event::SessionHistoryReset {
+        session_id: "s1".to_string(),
+    })
+    .await;
+    assert!(
+        app.session.messages.is_empty(),
+        "the view drops the history the reset deleted"
+    );
+    assert!(!app.session.unread, "the reset clears the attention mark");
+    assert!(
+        !app.session.force_new_message,
+        "the next turn starts a message of its own"
+    );
+
+    // And the turn that follows draws into the empty transcript.
+    app.handle_event(Event::TextDelta {
+        session_id: "s1".to_string(),
+        text: "this run".to_string(),
+    })
+    .await;
+    assert_eq!(
+        joined_text(&app),
+        "this run",
+        "the new turn's text is the whole transcript"
+    );
+}

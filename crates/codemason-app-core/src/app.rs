@@ -76,7 +76,7 @@ pub use self::sessions::title_from_prompt;
 pub mod merge_it;
 pub mod research_menu;
 pub mod skillgen;
-mod slash;
+pub(crate) mod slash;
 pub mod spec_menu;
 mod team_event_routing;
 mod ui_command;

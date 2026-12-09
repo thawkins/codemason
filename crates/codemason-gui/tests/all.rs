@@ -110,6 +110,8 @@ mod test_clipboard;
 mod test_code_index_dialog_gui;
 #[path = "test_command_palette.rs"]
 mod test_command_palette;
+#[path = "test_cron_dialog_gui.rs"]
+mod test_cron_dialog_gui;
 #[path = "test_dialog_bounds_gui.rs"]
 mod test_dialog_bounds_gui;
 #[path = "test_dialogs.rs"]
@@ -170,8 +172,12 @@ mod test_material_icon_button;
 mod test_material_list;
 #[path = "test_material_menu.rs"]
 mod test_material_menu;
+#[path = "test_material_radio.rs"]
+mod test_material_radio;
 #[path = "test_material_segmented.rs"]
 mod test_material_segmented;
+#[path = "test_material_select.rs"]
+mod test_material_select;
 #[path = "test_material_sheet.rs"]
 mod test_material_sheet;
 #[path = "test_material_stepper.rs"]

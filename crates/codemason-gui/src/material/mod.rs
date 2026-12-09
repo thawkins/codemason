@@ -10,6 +10,8 @@
 //! - [`button`]: filled, tonal, outlined and text buttons;
 //! - [`icon_button`]: standard, filled and toggle icon buttons;
 //! - [`segmented`]: segmented buttons;
+//! - [`radio`]: radio buttons and the group that selects one of them;
+//! - [`select`]: the exposed dropdown menu, one value out of a fixed list;
 //! - [`tabs`]: primary tabs;
 //! - [`list`]: dense one- and two-line list items;
 //! - [`menu`]: the menu surface and its items;
@@ -41,7 +43,9 @@ pub mod feedback;
 pub mod icon_button;
 pub mod list;
 pub mod menu;
+pub mod radio;
 pub mod segmented;
+pub mod select;
 pub mod sheet;
 pub mod stepper;
 pub mod strip;

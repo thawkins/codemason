@@ -81,7 +81,8 @@ fn test_ribbon_commands_are_ones_the_window_has() {
                 | MenuAction::SpecList
                 | MenuAction::SpecImplement
                 | MenuAction::ResearchCreate
-                | MenuAction::ResearchList,
+                | MenuAction::ResearchList
+                | MenuAction::Cron,
             )
             | RibbonAction::Files(_) => {}
         }

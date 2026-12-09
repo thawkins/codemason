@@ -62,6 +62,12 @@ fn assert_all_fields(event: &CronEvent, row: &codemason_storage::CronEventRow) {
     // enabled
     assert_eq!(row.enabled, event.enabled, "enabled mismatch");
 
+    // reset_session
+    assert_eq!(
+        row.reset_session, event.reset_session,
+        "reset_session mismatch"
+    );
+
     // next_due
     let db_next = DateTime::parse_from_rfc3339(&row.next_due)
         .unwrap()
@@ -561,4 +567,177 @@ fn test_round_trip_month_duration() {
         .expect("row");
     assert_all_fields(&event, &row);
     assert_eq!(row.duration_secs, Some(2_592_000));
+}
+
+// -- session option round-trip -----------------------------------------
+
+/// The session option is a stored column: a run created to keep its history
+/// reads back that way, and the setter changes it on a run already stored.
+///
+/// The flag decides whether each fire deletes the run's session history, so a
+/// value that did not survive the round trip would silently restart (or
+/// silently keep) a transcript the user did not choose.
+#[test]
+fn test_round_trip_reset_session_choice() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let mut event = CronEvent::new(
+        "evt-keep".to_string(),
+        "general".to_string(),
+        "Continue the survey".to_string(),
+        CronSchedule::repeat_now(3_600),
+        "every 1h".to_string(),
+        Utc::now() + chrono::Duration::hours(1),
+    );
+    // `new` is the default every event had before the option existed.
+    assert!(event.reset_session, "a new event restarts its session");
+    event.reset_session = false;
+
+    storage.insert_cron_event(&event).expect("insert");
+    let row = storage
+        .get_cron_event("evt-keep")
+        .expect("get")
+        .expect("row exists");
+    assert!(!row.reset_session, "the choice persisted");
+    assert_all_fields(&event, &row);
+
+    // A listed row carries it too: the list is what `/cron list` and the cron
+    // dialog draw.
+    let listed = storage.list_cron_events().expect("list");
+    assert_eq!(listed.len(), 1);
+    assert!(!listed[0].reset_session, "the list carries the choice");
+
+    // And it can be changed on a stored run without touching anything else.
+    assert!(
+        storage
+            .set_cron_event_reset_session("evt-keep", true)
+            .expect("update"),
+        "the row is there to update"
+    );
+    let updated = storage
+        .get_cron_event("evt-keep")
+        .expect("get")
+        .expect("row exists");
+    assert!(updated.reset_session, "the setter wrote the new choice");
+    assert_eq!(
+        updated.prompt, event.prompt,
+        "changing the session option leaves the run's prompt alone"
+    );
+    assert!(
+        !storage
+            .set_cron_event_reset_session("no-such-run", true)
+            .expect("update"),
+        "no row means nothing was updated"
+    );
+}
+
+// -- event-to-session association --------------------------------------
+
+/// The session a schedule's runs live in is recorded on the event, so renaming
+/// a session cannot hand another schedule its transcript.
+///
+/// The lookup used to match on the session's title, which is a display field the
+/// user edits: renaming a `nightly` session to `digest` made the `digest` event
+/// select it, and its next fire then deleted (or, for a keep-session event,
+/// continued) another schedule's conversation.
+#[test]
+fn test_a_renamed_cron_session_stays_with_the_event_that_owns_it() {
+    use codemason_storage::storage::SessionKind;
+
+    let storage = Storage::open_in_memory().expect("storage");
+    for id in ["nightly", "digest"] {
+        storage
+            .insert_cron_event(&CronEvent::new(
+                id.to_string(),
+                "general".to_string(),
+                format!("Run the {id} job"),
+                CronSchedule::repeat_now(3600),
+                "every 1h".to_string(),
+                ts("2025-07-15T09:00:00Z"),
+            ))
+            .expect("insert");
+    }
+    storage
+        .create_session_with("nightly-run", "/tmp/project", None, SessionKind::Cron)
+        .expect("session");
+    storage
+        .update_session("nightly-run", "nightly")
+        .expect("title");
+
+    // `nightly` adopts the session its earlier build titled with its id, and the
+    // adoption is recorded.
+    assert_eq!(
+        storage.cron_session_of_event("nightly").expect("lookup"),
+        Some("nightly-run".to_string()),
+        "a schedule without a binding adopts the session titled with its id"
+    );
+    assert_eq!(
+        storage.cron_session_of_event("digest").expect("lookup"),
+        None,
+        "a schedule with no session of its own has none"
+    );
+
+    // The user renames the nightly session after the other job.
+    storage
+        .update_session("nightly-run", "digest")
+        .expect("rename");
+
+    assert_eq!(
+        storage.cron_session_of_event("nightly").expect("lookup"),
+        Some("nightly-run".to_string()),
+        "the owning event keeps its session across a rename"
+    );
+    assert_eq!(
+        storage.cron_session_of_event("digest").expect("lookup"),
+        None,
+        "the renamed session is not adopted by the event it is now named after"
+    );
+
+    // And the binding can be moved explicitly, which is all that reassigns it.
+    storage
+        .set_cron_event_session("digest", "nightly-run")
+        .expect("bind");
+    assert_eq!(
+        storage.cron_session_of_event("digest").expect("lookup"),
+        Some("nightly-run".to_string()),
+        "an explicit binding is what reassigns a session"
+    );
+}
+
+/// A schedule whose recorded session has been deleted has no session: the next
+/// fire opens a fresh one instead of re-adopting a stale id.
+#[test]
+fn test_a_cron_event_whose_session_was_deleted_has_none() {
+    use codemason_storage::storage::SessionKind;
+
+    let storage = Storage::open_in_memory().expect("storage");
+    storage
+        .insert_cron_event(&CronEvent::new(
+            "nightly".to_string(),
+            "general".to_string(),
+            "Run the nightly job".to_string(),
+            CronSchedule::repeat_now(3600),
+            "every 1h".to_string(),
+            ts("2025-07-15T09:00:00Z"),
+        ))
+        .expect("insert");
+    storage
+        .create_session_with("nightly-run", "/tmp/project", None, SessionKind::Cron)
+        .expect("session");
+    storage
+        .set_cron_event_session("nightly", "nightly-run")
+        .expect("bind");
+    assert_eq!(
+        storage.cron_session_of_event("nightly").expect("lookup"),
+        Some("nightly-run".to_string())
+    );
+
+    storage
+        .delete_session("nightly-run")
+        .expect("delete the session");
+
+    assert_eq!(
+        storage.cron_session_of_event("nightly").expect("lookup"),
+        None,
+        "a deleted session is not a session the schedule still has"
+    );
 }

@@ -470,6 +470,7 @@ impl Shell {
                 Some(MenuAction::CodeIndex) => dialogs::code_index::open(ctx),
                 Some(MenuAction::Swarm) => dialogs::swarm::open(ctx),
                 Some(MenuAction::Cleanup) => dialogs::cleanup::open(ctx, &self.app),
+                Some(MenuAction::Cron) => dialogs::cron::open(ctx, &self.app),
                 Some(MenuAction::SpecCreate) => dialogs::spec_create::open(ctx),
                 Some(MenuAction::SpecList) => {
                     sources.runtime.block_on(self.app.spec_list_from_menu());
@@ -612,6 +613,9 @@ impl Shell {
             }
             if let Some(choice) = dialogs::cleanup::show(ui.ctx(), &palette) {
                 self.run_cleanup(ui.ctx(), choice);
+            }
+            if let Some(request) = dialogs::cron::show(ui.ctx(), &self.app, &palette) {
+                self.run_cron_request(ui.ctx(), request);
             }
             if let Some(spec) = dialogs::spec_create::show(ui.ctx(), &palette)
                 && let Some(sources) = self.sources.as_ref()
@@ -857,6 +861,7 @@ impl Shell {
             MenuAction::CodeIndex => dialogs::code_index::open(ctx),
             MenuAction::Swarm => dialogs::swarm::open(ctx),
             MenuAction::Cleanup => dialogs::cleanup::open(ctx, &self.app),
+            MenuAction::Cron => dialogs::cron::open(ctx, &self.app),
             MenuAction::SpecCreate => dialogs::spec_create::open(ctx),
             MenuAction::SpecImplement => {
                 let specs_root = self.app.cwd_path.join("specs");
@@ -905,6 +910,53 @@ impl Shell {
     /// Run the status-bar service chip's toggle as the ribbon runs its commands.
     fn run_service_command(&mut self, ctx: &egui::Context, command: UiCommand) {
         self.run_ribbon_action(ctx, RibbonAction::Menu(MenuAction::Command(command)));
+    }
+
+    /// Answer the Cron dialog's request, and tell the dialog what happened.
+    ///
+    /// Each request is app-core's own backend (`App::cron_add`,
+    /// `App::cron_set_enabled`, `App::cron_run_now`, `App::cron_delete`), so a
+    /// click in the dialog changes the same `cron_events` rows `/cron add`,
+    /// `/cron remove`, `/cron enable` and `/cron disable` change, and the
+    /// entries and their state are the persisted ones rather than a copy the
+    /// window keeps. The dialog is then re-read
+    /// ([`dialogs::cron::reload`]), so its cards are the stored rows and the
+    /// outcome is on screen beside them.
+    ///
+    /// **Run now** spawns an agent run, which needs the runtime the window's
+    /// sources carry. Without them it reports that rather than appearing to
+    /// have started a run.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the frame's context.
+    /// * `request` - what the dialog asked for.
+    fn run_cron_request(&mut self, ctx: &egui::Context, request: dialogs::cron::CronRequest) {
+        use dialogs::cron::CronRequest;
+        let outcome = match request {
+            CronRequest::Add {
+                id,
+                agent,
+                schedule,
+                prompt,
+                reset_session,
+            } => self
+                .app
+                .cron_add(&id, &agent, &schedule, &prompt, reset_session),
+            CronRequest::SetEnabled { id, enabled } => self.app.cron_set_enabled(&id, enabled),
+            CronRequest::SetResetSession { id, reset_session } => {
+                self.app.cron_set_reset_session(&id, reset_session)
+            }
+            CronRequest::Delete(id) => self.app.cron_delete(&id),
+            CronRequest::Run(id) => match self.runtime() {
+                Some(runtime) => runtime.block_on(self.app.cron_run_now(&id)),
+                None => {
+                    Err("The window's runtime is not attached, so no run was started.".to_string())
+                }
+            },
+        };
+        dialogs::cron::reload(ctx, &self.app, outcome);
+        ctx.request_repaint();
     }
 
     /// Run the **Wrap it** command, now that its confirmation was answered.

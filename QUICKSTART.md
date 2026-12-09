@@ -2401,6 +2401,7 @@ Timestamps are ISO-8601 (e.g. `2025-01-15T09:00:00Z` or
 | Command | Description |
 |---------|--------------|
 | `/cron add <cronname> <agent> <schedule> "<prompt>"` | Schedule a new event (`cronname` becomes the event ID) |
+| `/cron add --keep-session <cronname> <agent> <schedule> "<prompt>"` | The same, but each run continues the session its last run left instead of restarting it |
 | `/cron remove <event_id>` | Remove a scheduled event |
 | `/cron enable <event_id>` | Enable a previously disabled event |
 | `/cron disable <event_id>` | Disable an event |
@@ -2409,13 +2410,98 @@ Timestamps are ISO-8601 (e.g. `2025-01-15T09:00:00Z` or
 | `/cron log [event_id]` | Show execution log (optionally filtered by event id) |
 | `/cron help` | Show usage |
 
+### Cron Dialog
+
+The ribbon's Agent tab ends with a **Schedule** group carrying **Cron**, which
+opens a dialog over the same events `/cron list` shows. Each event is a card
+with its state (`Live` or `Paused`), its schedule, agent, next and last run,
+a preview of its prompt, and a **Restart the session before each run** box:
+
+- **Pause** / **Resume** turns the event on or off immediately (it is the same
+  flag `/cron disable` and `/cron enable` write);
+- **Restart the session before each run** says what each run starts from - an
+  empty transcript (ticked, the default) or the history its last run left
+  (clear). It is the same option `/cron add --keep-session` sets, and it can be
+  changed on a stored run without deleting and recreating it; it takes effect
+  at the next run, so ticking it never deletes a transcript you are reading;
+- **Run now** asks first, then starts the run once without moving its
+  schedule;
+- **Delete** asks first, then removes the event;
+- **New run** asks for a name, agent, schedule, prompt and the same session
+  option - the `/cron add` arguments - and stays disabled until they are usable.
+
+The dialog closes from the **X** at the right of its headline, or with `Esc`, or
+with a click outside it - all three are the same action, so `Esc` from a
+confirmation or from the form goes back to the cards and leaves what you typed
+alone; only the cards themselves close the dialog.
+
+Times in the dialog are your own clock: a start time typed with no zone
+(`2026-01-02 09:00`, `09:00`, `5pm tomorrow`) means your local time and the run
+fires then, while a time that names its offset (`2026-01-02T09:00:00Z`) is used
+as given. A wall clock your zone skips - `2027-03-14 02:30` where the clocks go
+forward over that hour - is refused instead of moved to a neighbouring instant,
+so the field is marked and the dialog says the time does not exist; give another
+time, or one with an explicit offset such as `2027-03-14T02:30:00+01:00`. The
+cards write their schedule and their next and last run in local time too.
+Everything is stored as UTC, so the schedule is the same instant wherever
+codemason is restarted.
+
+While the dialog is open it wakes once a second and re-reads the stored events,
+so the wait under each card counts down on its own (`in 5m30s`, then `overdue
+12s`) and a run the scheduler fires behind the dialog is on the card - a new
+`last run` line, and the run's own session in the Sessions pane - without the
+pointer being moved to force a redraw.
+
+Everything the dialog changes is stored in the cron table, so events and their
+state survive a restart.
+
 ### How It Works
 
 A background scheduler runs while the GUI session is active, ticking every
 30 seconds. When an event's `next_due` time has passed, the scheduler
 spawns a background agent run of the configured agent type with the
-configured prompt. For repeating events, `next_due` is advanced by one
-duration interval. For one-shot events, the event is marked as fired.
+configured prompt, in the event's own session (`kind = 'cron'`, titled with the
+event id, with no parent), so a scheduled run is listed in the Sessions pane
+like any other, with a clock before its title so it is told apart from a session
+you made.
+
+An event has **one** session, and whether each run restarts it is the event's
+own option. By default it does: the previous run's history is deleted (every
+message, plus the cached conversation the next request would otherwise carry)
+before the new run is spawned, so the hour's job comes round in the row it has
+always been in rather than opening a row per run and paying for last hour's
+transcript in its requests. An event created to keep the history instead
+(`/cron add --keep-session`, or the dialog's **Restart the session before each
+run** box unticked) hands each run the transcript its predecessor left, which is
+what a job that builds on its own earlier findings wants - at the cost of a
+session that grows with every run. A session in which a run is
+still executing is left alone - that transcript is being written - and the fire
+reports why instead of overwriting it. That holds for a keep-session event too:
+its session belongs to the run while the run is going, so **Run now** while it
+runs is refused rather than opening a second turn in the same transcript. The
+same session is the one the row's history reset is published for, so a session
+you have open is emptied **before** the new run's output arrives in it rather
+than left showing the transcript that was just deleted. For repeating events,
+`next_due` is advanced by one duration interval. For one-shot events, the event
+is marked as fired.
+
+Which session an event owns is its own record, not its title: renaming the
+session in the Sessions pane is safe and does not hand the schedule to another
+run (nor another run's session to it).
+
+A repeating event does not start a second concurrent run while its previous one
+is still executing: that cycle is skipped (and logged as `skipped`). "Still
+executing" means the run is actually going - a finished, failed, cancelled,
+timed-out or paused run frees the event at the next tick, so a schedule cannot
+be wedged by a run that has ended or been parked.
+
+The scheduler started the run, not the session it runs in, so a scheduled run is
+the session's own work rather than a sub-agent of it. That is why its session can
+be deleted while the run executes: the delete stops the run (the cancel is
+cooperative, so the delete does not wait for it) instead of refusing - and it does
+that whether the session is closed or open in front of you, closing the view as it
+goes. A session with a running *sub-agent* or teammate is still refused, because
+that work has its own row and its own stop.
 
 Every execution is logged as a JSONL line to
 `<working_dir>/log/cron-<timestamp>.jsonl`, recording the event id,

@@ -140,6 +140,8 @@ egui keeps.
 | Menu | `menu.rs` | `surface_container`, elevation 2, 48 pt rows |
 | Card (elevated/filled/outlined) | `card.rs` | Elevation via layered soft shadows; `paint_card` and `paint_card_filled` paint that surface for a card the caller lays out itself, the filled variant for a card whose state changes its fill (the selected row of a list) |
 | Text field (outlined) | `text_field.rs` | Wraps `TextEdit`; label, supporting text, error state |
+| Select (exposed dropdown) | `select.rs` | The text field's frame and floating label over a chosen value, with a trailing chevron: press it (or `Enter`/`Space` while it has the keyboard) to open a `menu_frame` of options with the current one marked. A combo box carries the chosen option as its accessible value, not as a selected state. `select_sized` puts it beside another field |
+| Radio button and group | `radio.rs` | 20 pt circle, filled `primary` dot when on, the whole row as the click target; `radio_group` stacks one per option and carries the options' shared label as the group's name, so a reader is told which choice the buttons belong to |
 | Dialog | `dialog.rs` | 28 pt radius, `surface_container_high`, actions bottom-right |
 | Navigation drawer / side sheet frame | `sheet.rs` | Frames for left and right panes |
 | Chip (assist/filter) | `chip.rs` | Replaces ad-hoc chips in panels |

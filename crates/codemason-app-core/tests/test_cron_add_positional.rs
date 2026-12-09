@@ -498,3 +498,82 @@ async fn test_cron_help_lists_enable_disable() {
         "help should show disable usage: {out}"
     );
 }
+
+/// A run created without the flag restarts its session before each run.
+///
+/// This is what every schedule did before the option existed, so it is the
+/// default a typed command and a stored row must both keep.
+#[tokio::test]
+async fn test_cron_add_restarts_its_session_by_default() {
+    let mut app = make_app();
+    app.session.session_id = Some("test-session".to_string());
+    app.execute_slash_command("/cron add nightly general every 30m \"Run tests\"")
+        .await;
+    assert_eq!(app.status, "cron: added");
+    let row = app
+        .storage
+        .get_cron_event("nightly")
+        .expect("query")
+        .expect("event should exist");
+    assert!(
+        row.reset_session,
+        "a run created without --keep-session restarts its session each run"
+    );
+    let out = last_text(&app);
+    assert!(
+        out.contains("restarts its session each run"),
+        "the created run says what its runs start from: {out}"
+    );
+}
+
+/// `--keep-session` stores the other choice: each run continues the history its
+/// last run left.
+#[tokio::test]
+async fn test_cron_add_keep_session_flag_keeps_the_history() {
+    let mut app = make_app();
+    app.session.session_id = Some("test-session".to_string());
+    app.execute_slash_command("/cron add --keep-session digest general every 1h \"Summarise\"")
+        .await;
+    assert_eq!(app.status, "cron: added");
+    let row = app
+        .storage
+        .get_cron_event("digest")
+        .expect("query")
+        .expect("event should exist");
+    assert!(
+        !row.reset_session,
+        "--keep-session stores reset_session = false"
+    );
+    // The flag is an option, not a position: the name, the agent and the
+    // schedule are still read from the words around it, and it is not the name.
+    assert_eq!(row.agent_type, "general");
+    assert_eq!(row.schedule_raw, "every 1h");
+    assert_eq!(row.prompt, "Summarise");
+    let out = last_text(&app);
+    assert!(
+        out.contains("continues its session each run"),
+        "the created run says its runs continue the history: {out}"
+    );
+}
+
+/// The flag may sit anywhere among the words before the prompt.
+#[tokio::test]
+async fn test_cron_add_keep_session_flag_is_read_between_the_positions() {
+    let mut app = make_app();
+    app.session.session_id = Some("test-session".to_string());
+    app.execute_slash_command("/cron add digest general --keep-session every 1h \"Summarise\"")
+        .await;
+    assert_eq!(
+        app.status,
+        "cron: added",
+        "the flag between the agent and the schedule is still a flag: {}",
+        last_text(&app)
+    );
+    let row = app
+        .storage
+        .get_cron_event("digest")
+        .expect("query")
+        .expect("event should exist");
+    assert!(!row.reset_session, "the flag was read wherever it sat");
+    assert_eq!(row.schedule_raw, "every 1h");
+}

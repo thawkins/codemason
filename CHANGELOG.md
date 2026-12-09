@@ -4,6 +4,132 @@
 
 ### Added
 
+- Added: a **Cron** entry at the end of the ribbon's **Agent** tab (in a new
+  **Schedule** group) that opens a Material dialog
+  (`codemason_gui::dialogs::cron`) over the scheduled agent runs - the same
+  rows `/cron list` reports. One card per run names its state as a badge
+  (`Live` / `Paused`), the schedule and agent it runs on, when it next runs (a
+  paused run says when it *would* run), when it last ran and a one-line preview
+  of its prompt. **Pause** / **Resume** writes the enabled flag at once
+  (`App::cron_set_enabled`, the backend `/cron disable` and `/cron enable`
+  reach) because it is reversible; **Run now** and **Delete** ask first, in the
+  same modal rather than a second one, and answer to `Enter` and `Esc` as their
+  hint says. A run started by hand goes through
+  `App::cron_run_now`/`spawn_background` - an ordinary background agent run,
+  with a stateful event's cross-run loop state injected - and deliberately does
+  not move the schedule: `next_due` is unchanged, a one-shot run is not
+  disabled, and the scheduler's no-double-fire set is untouched. **New run**
+  opens the four `/cron add` options as Material controls rather than typed
+  command text: the name, the **agent as an exposed dropdown** over the
+  session's agent roster (the new `material::select`, an M3 exposed dropdown
+  field with a chevron and a menu that marks the current option), the
+  **schedule as a radio group** over the grammar's three forms (the new
+  `material::radio`) with only the parts the chosen form needs - an interval
+  field beside a **unit select** over the grammar's units, or a start time, or
+  both - and the prompt. The parts are composed into the exact expression
+  `/cron add` takes and shown back as `Schedule: from ... every 2h`, so a
+  schedule cannot be spelled in a way the grammar refuses. Its `Create run`
+  waits until the name is unused and well formed, the schedule has every part
+  its form needs and parses, and the agent and prompt are filled;
+  `App::cron_add` re-applies those rules, so the dialog and the command refuse
+  the same invocations. The view text and rules live in
+  `codemason_app_core::cron_panel`
+  (`ScheduleDraft`, `ScheduleKind`, `DurationUnit`, `valid_cron_id`,
+  `schedule_problem`, `schedule_summary`, `due_summary`, `last_run_summary`,
+  `prompt_summary`), so a second frontend can render the same facts and the same
+  form. Every action writes the `cron_events` row, so the entries and
+  their state - enabled, next due, last fired - are persistent with nothing new
+  to save; the dialog is part of `dialogs::overlay_open`, so app shortcuts do
+  not fire behind it, and its headline carries the window's close (X) button -
+  the X, `Esc` and a click outside are one action, so a confirmation and the
+  form go back to the cards and only the cards close the dialog, because a
+  stray click must not drop a half-typed form. The Cleanup dialog's test that
+  pinned Cleanup as the Agent tab's last item now pins **Cron** there and
+  Cleanup as the last item of its own group.
+- Added: the Cron dialog reads and writes times in the reader's own zone while
+  the stored columns stay UTC. A start time typed with no zone
+  (`2026-01-02 09:00`, `2026-01-02T09:00:00`) is now read as local time -
+  `codemason_app_core::cron_panel::local_start` writes it into the schedule it
+  composes with the local offset spelled out (`from 2026-01-02T09:00:00+01:00
+  every 2h`), instead of the schedule grammar taking a zone-less timestamp as
+  UTC and firing an hour or more off the time that was meant. A time that names
+  its own offset is used as given, the natural-language forms (`09:00`,
+  `5pm tomorrow`) keep resolving locally as before, and `/cron add` is unchanged.
+  The cards now write their schedule, next due and last firing at the local zone
+  too (`card_zone`, taken at the run's next due instant so a run across a
+  daylight-saving change reads at the wall clock it will fire at), so a run set
+  for nine in the morning reads as nine in the morning instead of as a UTC
+  stamp, and the line `App::cron_add` answers with (`... created; first due
+  ...`) names the first run on the local clock as well. `CronSchedule::human_readable_at`
+  is the zone-aware renderer behind it, and `human_readable()` is that in UTC,
+  unchanged.
+- Changed: the Cron dialog keeps itself current while it is open. It asks the
+  window for a frame once a second (`dialogs::cron::COUNTER_TICK`) and re-reads
+  the stored runs on the same beat (`State::refresh_if_due`), so the wait under
+  each card (`next 2026-01-02 10:00 +01:00 (in 5m30s)`, `overdue 12s`) counts
+  down on its own and the card follows a fire that happened behind it. Until
+  now the dialog was read once when it opened and redrawn only on input, so the
+  counters stood still until the pointer moved over the window and a schedule
+  that was firing on time read as permanently **overdue**, with `last run`
+  frozen at the instant the dialog was opened. A failed re-read is logged
+  (`tracing::warn`) and the cards keep the rows they have rather than blanking.
+- Fixed: a schedule no longer stalls on a run that is not executing (FR-012).
+  The no-double-fire guard asked `TaskStatus::is_terminal`, so a **suspended**
+  (parked) run counted as "still going" for ever - nothing ends or resumes a
+  parked run on its own - and the scheduler skipped every later cycle while
+  `next_due` went on advancing: a schedule that silently never fired again,
+  with the only way to start a run being **Run now**. The guard now asks
+  `cron::still_executing` (`running` or `terminating`), so a finished, failed,
+  cancelled, timed-out or suspended run frees the event at the next tick. The
+  completion monitor also clears `running_events` by compare-and-remove (only
+  while the slot still names its own task id), so a poll that lands after the
+  schedule has already recorded a newer run cannot erase that run's record and
+  let the next cycle overlap it.
+- Fixed: a schedule's session can no longer host two turns at once. The
+  free/busy check sat inside the optional history reset, so a
+  `--keep-session` event - whose fire resets nothing - had no check at all, and
+  two fires (a scheduled one and a **Run now**) could each decide the session
+  was free and then start a turn in it, interleaving transcript writes and
+  overwriting its suspension flag. A fire now takes the session's reservation
+  first (`AgentManager::reserve_session`/`SessionReservation`, the same map the
+  resume path and the agent loop's suspension checks read), holds it across the
+  reset and the launch, and hands it to the run once the task is registered
+  (`spawn_in_session`), so the second fire is refused wherever the first one is.
+- Fixed: a schedule's session is bound to its event instead of being found by
+  its title. Renaming a `nightly` session to `digest` made the `digest` event
+  select it, and its next fire then deleted - or, for a keep-session event,
+  continued - another schedule's transcript. `cron_events.session_id` (schema
+  21) records the association and the title is display only; an event stored
+  before the column existed adopts the session titled with its id once, and only
+  one no event has claimed.
+- Fixed: an open session is told when a scheduled run clears its history. The
+  reset runs on the scheduler's thread, so a cron session left open across a
+  fire kept drawing the transcript that had just been deleted and appended the
+  new run's output to it. `Event::SessionHistoryReset` is published before the
+  run's own events, so the app empties the session's view - focused or
+  background - ahead of the turn that draws into it.
+- Fixed: a running cron session can be deleted whether or not it is open. The
+  delete guard read the app's event-driven task mirror, which never hears a
+  cron run's start (it is addressed to the scheduler), and opening the session
+  bound the run's turn to the view so it reported `is_processing` - which made
+  the row undeletable while it was open. Cancellation targets are now read from
+  the live registry by `child_session_id` (`AgentManager::tasks_now`) as well as
+  the mirror, a session that is running only externally started work is not a
+  refusal, and its view is closed as part of the delete.
+- Fixed: the Cron dialog refuses a start time the local zone skips. A wall clock
+  a daylight-saving change jumps over (`2027-03-14 02:30` where the clocks go
+  forward) used to be moved to a neighbouring instant using today's offset, so
+  the same typed time fired at a different instant depending on when the form
+  was filled in. `cron_panel::local_start` now returns that refusal
+  (`nonexistent_start_message`, naming the typed text) and
+  `ScheduleDraft::problem` reports it, so the field is marked and Start stays
+  refused.
+- Fixed: a session archive keeps a schedule's `--keep-session` choice. Export
+  omitted `reset_session` and import rebuilt every event with `CronEvent::new`,
+  which defaults it to restart-per-run, so a round trip silently turned a
+  history-keeping schedule into a restarting one. Both archive representations
+  carry the option now, and an older archive without the key defaults to
+  `true` - what those runs did.
 - Added: a **Research** tab in the ribbon and a **Research** menu in the native
   menu bar, straight after **Spec** and last before **Help**, with a **Research**
   group carrying **Create** and **List**. **Create** opens a Material dialog
@@ -158,8 +284,43 @@
   well-formed Markdown table (no hand-padded columns, no title cut at 30
   characters, and `mdtable` escapes any pipe in a title) instead of one whose
   delimiter row was drawn with literal `-` runs.
+- Added: a scheduled run's session is marked in the Sessions pane with a
+  **clock** before its title, so a run a cron schedule started is told apart
+  from a session the user made (`panels::sessions::session_clock`, drawn from
+  the row's `cron` flag, which comes from the session's stored kind). The
+  bundled icon font is a subset with no clock glyph, so the mark is painted
+  (`PaintedIcon::Schedule`: a ring and two hands, like the pane's other painted
+  controls) rather than drawn as a character.
 
 ### Changed
+
+- Changed: a scheduled run **restarts the session its schedule already has**
+  instead of opening a new session on every fire. An event keeps one `cron`
+  session (titled with the event id), and each fire deletes that session's
+  history before spawning the run - every message, the processor's cached
+  conversation and its token figures, and the cached remote conversation - so
+  the run that comes round every hour starts from an empty transcript in the row
+  it has always been in. A session per fire left a row per run in the Sessions
+  pane and carried the previous run's transcript, and its cost, into every later
+  request; the lookup is `Storage::cron_session_of_event` (the newest `cron`
+  session titled with the event id), and a session the user renamed is not
+  matched, so that event opens a fresh one and keeps its own row. A session in
+  which a run is still executing is left alone - its transcript is being
+  written - and the fire reports the reason instead of overwriting it, which
+  FR-012 keeps from being the ordinary case. **Run now** takes the same path:
+  the run restarts the event's session too, and the transcript the window is
+  drawing for it is emptied with it (`App::reset_open_view_history`, the view
+  half of `/session reset`, which now shares its code). The restart is the
+  run's own stored option rather than a fixed rule: an event created to keep
+  its history - `/cron add --keep-session`, the `cron_add` tool's
+  `reset_session: false`, or the dialog's **Restart the session before each
+  run** box cleared - hands each run the transcript its predecessor left, which
+  is what a job that builds on its own earlier findings wants. The flag is a
+  column (`cron_events.reset_session`, default on, so every event that already
+  exists keeps the behaviour it was created with; `App::cron_set_reset_session`
+  writes it), it is shown on the dialog's cards and in `/cron list`, and the
+  card's box changes it on a stored run at once - at its next run, not by
+  deleting a transcript that is being read.
 
 - Changed: a `/research` run's progress is drawn as a **Material card in the
   transcript of the session that started it**, in place of the run's own
@@ -204,6 +365,38 @@
   rows before it scrolls (`LIST_HEIGHT` now follows `AVATAR_ITEM_HEIGHT`).
 
 ### Fixed
+
+- Fixed: an upgraded database could not read its scheduled runs at all -
+  every cron query failed with `no such column: reset_session`, which took the
+  Cron dialog and the scheduler down together (`get_cron_event` is what the
+  dialog draws its rows from and what a fire reads before spawning). The column
+  `cron_events.reset_session` had joined the additive column probes while
+  `SCHEMA_VERSION` still said 19, and a database written by that release
+  already reports 19: `Storage::migrate` takes its fast path, runs neither the
+  DDL batch nor the probes, and keeps a `cron_events` table without the column.
+  A fresh database has it (`CREATE` plus the probe on first open), so CI was
+  green while every existing install broke. `SCHEMA_VERSION` is 20 now, which
+  is what makes the probe run on the next launch, and
+  `tests/test_cron_reset_session_migration.rs` starts from a version-19 database
+  and holds the repair to it - the column comes back, an event stored before the
+  option existed still restarts its session (the behaviour it was created with),
+  and a choice made afterwards round-trips through both the single read and the
+  list.
+
+- Fixed: a scheduled run's session could not be deleted while its run executed -
+  the delete was refused with `a sub-agent or teammate of that session is still
+  running; stop it first`, which named something that does not exist. A task
+  names the session it runs *in* (`child_session_id`) and the session that
+  started it (`parent_session_id`); the delete guard treated both as children of
+  the session, but a cron schedule starts its run in a session of its own and
+  names the scheduler, not that session, as the run's parent. Only the parent
+  makes a run a sub-agent or teammate now, so a genuinely busy child is still
+  refused while the session's own scheduled run no longer blocks the row: the
+  delete stops it instead (`App::runs_started_elsewhere` +
+  `App::dispatch_task_cancel`, a cooperative cancel the delete does not wait
+  on), because a scheduled run has no Stop control of its own and refusing left
+  a row nothing in the window could clear. Runs whose session is gone simply
+  fail to persist, so no work is written into a deleted transcript.
 
 - Fixed: a dismissable dialog now has one **X** at the right edge of its
   headline instead of a `Close` button under its body. Closing a dialog meant

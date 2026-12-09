@@ -331,3 +331,91 @@ fn test_cron_tools_registered() {
         );
     }
 }
+
+// -- the session option ---------------------------------------------------
+
+/// `reset_session` is optional and defaults to restarting the run's session.
+///
+/// The cron dialog and `/cron add` set the same flag, so the tool has to write
+/// it too: an agent that schedules a job meant to build on its own earlier
+/// findings would otherwise get a session wiped before every run.
+#[tokio::test]
+async fn test_cron_add_reset_session_defaults_on_and_can_be_turned_off() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
+
+    // Omitted: the behaviour every event had before the option existed.
+    CronAddTool
+        .execute(
+            json!({
+                "id": "plain",
+                "agent": "general",
+                "schedule": "every 30m",
+                "prompt": "Run tests"
+            }),
+            &ctx,
+        )
+        .await
+        .expect("add should succeed");
+    let plain = storage
+        .get_cron_event("plain")
+        .expect("query")
+        .expect("event should exist");
+    assert!(
+        plain.reset_session,
+        "an omitted reset_session restarts the session each run"
+    );
+
+    // Named explicitly: each run continues the session its last run left.
+    let out = CronAddTool
+        .execute(
+            json!({
+                "id": "digest",
+                "agent": "general",
+                "schedule": "every 1h",
+                "prompt": "Add to the digest",
+                "reset_session": false
+            }),
+            &ctx,
+        )
+        .await
+        .expect("add should succeed");
+    let digest = storage
+        .get_cron_event("digest")
+        .expect("query")
+        .expect("event should exist");
+    assert!(
+        !digest.reset_session,
+        "reset_session: false is stored as given"
+    );
+    assert!(
+        out.content.contains("continues its session each run"),
+        "the created event says what its runs start from: {}",
+        out.content
+    );
+
+    // The list reports it, so a run's setting is not only visible at creation.
+    let listed = CronListTool.execute(json!({}), &ctx).await.expect("list");
+    assert!(
+        listed.content.contains("restarts its session each run")
+            && listed.content.contains("continues its session each run"),
+        "the list names each run's session option: {}",
+        listed.content
+    );
+
+    // And the schema advertises it, or a model cannot know to set it.
+    let schema = CronAddTool.parameters_schema();
+    assert_eq!(
+        schema["properties"]["reset_session"]["type"].as_str(),
+        Some("boolean"),
+        "reset_session is declared as a boolean"
+    );
+    assert!(
+        !schema["required"]
+            .as_array()
+            .expect("required array")
+            .iter()
+            .any(|v| v.as_str() == Some("reset_session")),
+        "reset_session is optional"
+    );
+}
