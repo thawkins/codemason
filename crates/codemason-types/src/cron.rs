@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, Offset, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Seconds per minute.
@@ -81,6 +81,14 @@ fn supported_units_str() -> String {
              Supported aliases: {}",
         canonical.join(", ")
     )
+}
+
+/// UTC as a `FixedOffset`, for the renderers that take the zone to show.
+///
+/// [`Offset::fix`] cannot fail, which is why it is used rather than a
+/// hand-built offset: this is a display path and must not be able to panic.
+fn utc_zone() -> FixedOffset {
+    Utc.fix()
 }
 
 /// Convert a duration in seconds to a compact human-readable string (FR-015).
@@ -361,20 +369,41 @@ impl CronSchedule {
     /// invariant violations.
     #[must_use]
     pub fn human_readable(&self) -> String {
+        self.human_readable_at(utc_zone())
+    }
+
+    /// Describe the schedule with its timestamps rendered at `zone`.
+    ///
+    /// The schedule is stored and computed in UTC; this only decides how its
+    /// start time is *written*, so a reader is shown the wall clock they will
+    /// see on their own machines. [`Self::human_readable`] is this in UTC.
+    ///
+    /// # Arguments
+    ///
+    /// * `zone` - the offset the start time is rendered at.
+    ///
+    /// # Returns
+    ///
+    /// The same description [`Self::human_readable`] returns, with its
+    /// timestamp (if any) written as an RFC 3339 time at `zone`, e.g.
+    /// `every 2h from 2026-01-02T09:00:00+01:00`.
+    #[must_use]
+    pub fn human_readable_at(&self, zone: FixedOffset) -> String {
         // SEC-codemason-types-003 (SECTASKS T-035): `CronSchedule` derives
         // `Deserialize` and is rebuilt from persisted rows and from archive
         // import, so a `form`/`start_at`/`duration_secs` combination that
         // violates the structural invariant is reachable input. Render it
         // instead of panicking the caller that is displaying it.
+        let at = |ts: DateTime<Utc>| ts.with_timezone(&zone).to_rfc3339();
         match self.form {
             CronForm::OneShot => match self.start_at {
-                Some(ts) => format!("at {}", ts.to_rfc3339()),
+                Some(ts) => format!("at {}", at(ts)),
                 None => "at <unspecified time> (invalid schedule)".to_string(),
             },
             CronForm::RepeatFrom => {
                 let start = self
                     .start_at
-                    .map(|ts| ts.to_rfc3339())
+                    .map(at)
                     .unwrap_or_else(|| "<unspecified time>".to_string());
                 let dur = match self.positive_duration_secs() {
                     Some(d) => duration_to_string(d),
@@ -520,6 +549,8 @@ impl CronSchedule {
 /// - `next_due` - the computed timestamp of the next execution.
 /// - `created_at` - when the event was created.
 /// - `last_fired` - when the event last fired, or `None` if never.
+/// - `reset_session` - whether each run restarts the event's session from an
+///   empty history (`true`, the default) or continues the one its last run left.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CronEvent {
     /// Unique event identifier.
@@ -547,6 +578,26 @@ pub struct CronEvent {
     /// sub-agent's response.
     #[serde(default)]
     pub stateful: bool,
+    /// Whether each run restarts the event's session from an empty history.
+    ///
+    /// A schedule's runs share one session (titled with the event id), so the
+    /// choice is what that session's history means. `true` (the default) is a
+    /// fresh start on every run: the previous transcript is deleted before the
+    /// run is spawned, so it is neither context the run pays for nor a
+    /// transcript the reader has to read past. `false` keeps the history: each
+    /// run continues the conversation its predecessor left, which is what a job
+    /// that builds on its own earlier findings wants, at the cost of a session
+    /// that grows with every run.
+    #[serde(default = "reset_session_default")]
+    pub reset_session: bool,
+}
+
+/// The default for [`CronEvent::reset_session`]: restart the session each run.
+///
+/// Spelled as a function so an event stored before the option existed keeps the
+/// behaviour it was created with - a fresh history per run.
+const fn reset_session_default() -> bool {
+    true
 }
 
 impl CronEvent {
@@ -581,6 +632,7 @@ impl CronEvent {
             created_at: Utc::now(),
             last_fired: None,
             stateful: false,
+            reset_session: reset_session_default(),
         }
     }
 }

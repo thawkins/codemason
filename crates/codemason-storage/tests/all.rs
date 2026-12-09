@@ -72,6 +72,8 @@ mod test_credential_key_file;
 mod test_cron_automation_lifecycle;
 #[path = "test_cron_events_table.rs"]
 mod test_cron_events_table;
+#[path = "test_cron_reset_session_migration.rs"]
+mod test_cron_reset_session_migration;
 #[path = "test_cron_storage_round_trip.rs"]
 mod test_cron_storage_round_trip;
 #[path = "test_dead_tables_dropped.rs"]

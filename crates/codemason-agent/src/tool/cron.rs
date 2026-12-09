@@ -24,6 +24,29 @@ use std::sync::Arc;
 
 use super::{Tool, ToolContext, ToolOutput};
 
+/// What a scheduled run's runs do with the session they share, in words.
+///
+/// A schedule keeps one session (titled with the event id), so this option is
+/// what that session's history means from one run to the next. The same two
+/// sentences are the ones `codemason_app_core::cron_panel` writes on the Cron
+/// dialog's cards and in `/cron list`; this crate is below that one, so the
+/// words are spelled here rather than reached for.
+///
+/// # Arguments
+///
+/// * `reset_session` - the event's stored option.
+///
+/// # Returns
+///
+/// The line the `cron_add` and `cron_list` tables show.
+fn session_behaviour(reset_session: bool) -> &'static str {
+    if reset_session {
+        "restarts its session each run"
+    } else {
+        "continues its session each run"
+    }
+}
+
 // -- cron_add -------------------------------------------------------------
 
 /// Create a new scheduled cron event.
@@ -67,6 +90,10 @@ impl Tool for CronAddTool {
                 "prompt": {
                     "type": "string",
                     "description": "The prompt the agent executes when the event fires."
+                },
+                "reset_session": {
+                    "type": "boolean",
+                    "description": "Whether each run restarts the event's session with an empty history (default true). false keeps the session's history, so each run continues the conversation the previous one left: what a job that builds on its own earlier findings wants, at the cost of a session that grows with every run."
                 }
             },
             "required": ["id", "agent", "schedule", "prompt"],
@@ -95,6 +122,9 @@ impl Tool for CronAddTool {
             .as_str()
             .context("Missing required 'prompt' parameter")?
             .to_string();
+        // Omitted means the session restarts each run, which is the behaviour
+        // every event had before the option existed.
+        let reset_session = input["reset_session"].as_bool().unwrap_or(true);
 
         let storage = ctx
             .storage
@@ -114,6 +144,8 @@ impl Tool for CronAddTool {
             schedule_expr,
             parsed.next_due,
         );
+        let mut event = event;
+        event.reset_session = reset_session;
 
         let id_clone = event.id.clone();
         let agent_clone = event.agent_type.clone();
@@ -134,14 +166,17 @@ impl Tool for CronAddTool {
              | ID | `{id_clone}` |\n\
              | Agent | `{agent_clone}` |\n\
              | Schedule | `{schedule_raw}` |\n\
+             | Session | {} |\n\
              | Next due | {next_due} |\n\
-             | Prompt | \"{prompt_preview}\" |"
+             | Prompt | \"{prompt_preview}\" |",
+            session_behaviour(reset_session),
         );
 
         let metadata = json!({
             "id": id_clone,
             "agent": agent_clone,
             "schedule": schedule_raw,
+            "reset_session": reset_session,
             "next_due": next_due,
         });
 
@@ -270,8 +305,8 @@ impl Tool for CronListTool {
         let count = rows.len();
         let mut lines = vec![
             format!("Found {count} scheduled event(s):\n"),
-            "| ID | Agent | Schedule | Enabled | Next Due | Prompt |".to_string(),
-            "|---|---|---|---|---|---|".to_string(),
+            "| ID | Agent | Schedule | Enabled | Session | Next Due | Prompt |".to_string(),
+            "|---|---|---|---|---|---|---|".to_string(),
         ];
 
         for row in &rows {
@@ -279,8 +314,14 @@ impl Tool for CronListTool {
             let prompt_preview = codemason_types::strutil::truncate_bytes(&row.prompt, 40);
             let enabled_str = if row.enabled { "[ok]" } else { "[x]" };
             lines.push(format!(
-                "| `{}` | `{}` | `{}` | {} | {} | \"{}\" |",
-                row.id, row.agent_type, row.schedule_raw, enabled_str, row.next_due, prompt_preview,
+                "| `{}` | `{}` | `{}` | {} | {} | {} | \"{}\" |",
+                row.id,
+                row.agent_type,
+                row.schedule_raw,
+                enabled_str,
+                session_behaviour(row.reset_session),
+                row.next_due,
+                prompt_preview,
             ));
         }
 

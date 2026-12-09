@@ -95,6 +95,9 @@ pub enum MenuAction {
     /// List the research items in the message window, as `/research list`
     /// does.
     ResearchList,
+    /// Open the Cron dialog ([`crate::dialogs::cron`]): the scheduled agent
+    /// runs, with adding, pausing, running and deleting one.
+    Cron,
 }
 
 /// The app's menus, before the platform layout: the app menu, holding About.

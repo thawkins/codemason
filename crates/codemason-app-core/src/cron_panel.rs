@@ -1,0 +1,582 @@
+//! What the Agent tab's **Cron** dialog lists, and the rules it applies.
+//!
+//! The dialog (`codemason_gui::dialogs::cron`) is a frontend view of the
+//! `cron_events` table: it lists the stored runs, adds one, pauses or resumes
+//! one, runs one now and deletes one. Every one of those is a backend method on
+//! [`App`](crate::app::App) (`App::cron_events`, `App::cron_add`,
+//! `App::cron_set_enabled`, `App::cron_set_reset_session`, `App::cron_run_now`,
+//! `App::cron_delete`), so the dialog parses no command text and the entries and
+//! their state are the ones `/cron list` reports.
+//!
+//! What lives here is the text the cards show and the rules that decide whether
+//! a new run may be created, kept out of the frontend so a second frontend can
+//! render the same facts and refuse the same names:
+//!
+//! - [`valid_cron_id`] - the name rule (`/cron add`'s `<cronname>`);
+//! - [`schedule_problem`] - why a typed schedule cannot be scheduled, which is
+//!   the schedule grammar's own error (`codemason_types::parse_schedule`), so
+//!   the dialog and the command refuse the same expressions;
+//! - [`schedule_summary`], [`due_summary`], [`last_run_summary`] - a row's
+//!   schedule, its next or overdue instant and when it last ran, built from the
+//!   flattened row columns rather than from command text;
+//! - [`session_summary`] - what a run's runs do with the session they share:
+//!   restart it from an empty history, or continue the one the last run left;
+//! - [`prompt_summary`] - the prompt as a card line, whitespace collapsed.
+//!
+//! # Local times in, UTC stored
+//!
+//! A person schedules a run against their own clock, so the dialog accepts and
+//! shows local wall-clock times while every instant it stores and compares is
+//! UTC (the `start_at`, `next_due` and `last_fired` columns are RFC 3339 at UTC,
+//! and the scheduler orders runs by them):
+//!
+//! - [`local_start`] turns a typed start time that names no zone into the same
+//!   wall-clock time with its local offset spelled out, so the grammar never
+//!   has to guess a zone;
+//! - [`local_zone`] and [`card_zone`] say which zone a card is drawn in, and the
+//!   summary functions write their instants at the zone they are given.
+//!
+//! Dependencies: `chrono` (instants and the machine's own zone),
+//! `codemason-storage` (the stored row) and `codemason-types` (the schedule
+//! grammar and its description).
+
+use chrono::{DateTime, FixedOffset, Local, LocalResult, NaiveDateTime, TimeZone, Utc};
+use codemason_storage::CronEventRow;
+use codemason_types::{CronForm, CronSchedule};
+
+/// Longest scheduled-run name [`valid_cron_id`] accepts, in characters.
+pub const MAX_ID_LEN: usize = 64;
+
+/// Longest prompt [`prompt_summary`] returns, in characters, before it is cut
+/// and ended with `...`.
+pub const PROMPT_PREVIEW_CHARS: usize = 120;
+
+/// The line [`last_run_summary`] returns for a run that has never fired.
+pub const NEVER_RUN: &str = "never run";
+
+/// The line [`session_summary`] returns for a run that deletes its session's
+/// history before each run.
+pub const RESET_SESSION: &str = "restarts its session each run";
+
+/// The line [`session_summary`] returns for a run that continues the session
+/// its last run left.
+pub const KEEP_SESSION: &str = "continues its session each run";
+
+/// The line [`schedule_problem`] returns for a blank schedule.
+pub const SCHEDULE_REQUIRED: &str = "A schedule is required.";
+
+/// Whether `id` is usable as the name of a scheduled run.
+///
+/// The name is the event id `/cron add` takes and `/cron remove` names, so it
+/// is kept to what a person can read back and retype: letters, digits, `-`,
+/// `_` and `.`, at most [`MAX_ID_LEN`] characters. Surrounding whitespace is
+/// not part of the name, so a name padded with spaces is accepted and stored
+/// trimmed.
+///
+/// # Arguments
+///
+/// * `id` - the name as typed.
+///
+/// # Returns
+///
+/// `true` when the name can be stored.
+#[must_use]
+pub fn valid_cron_id(id: &str) -> bool {
+    let id = id.trim();
+    !id.is_empty()
+        && id.chars().count() <= MAX_ID_LEN
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Why `expr` cannot be scheduled, or `None` when it parses.
+///
+/// The expression is handed to [`codemason_types::parse_schedule`] - the same
+/// parser `/cron add` uses - so the dialog's answer and the command's refusal
+/// are one rule. `now` is the instant a repeat-without-a-start schedule starts
+/// from, passed in so a caller (and a test) owns the clock.
+///
+/// # Arguments
+///
+/// * `expr` - the typed schedule, e.g. `every 30m`.
+/// * `now` - the instant `expr` is parsed against.
+///
+/// # Returns
+///
+/// The parser's message when the expression is not a schedule, or `None` when
+/// it is.
+#[must_use]
+pub fn schedule_problem(expr: &str, now: DateTime<Utc>) -> Option<String> {
+    let expr = expr.trim();
+    if expr.is_empty() {
+        return Some(SCHEDULE_REQUIRED.to_string());
+    }
+    codemason_types::parse_schedule(expr, now)
+        .err()
+        .map(|error| error.to_string())
+}
+
+/// The schedule a stored row describes, in words.
+///
+/// The row keeps the schedule flattened into `schedule_form`, `start_at` and
+/// `duration_secs`; this rebuilds the [`CronSchedule`] those columns encode and
+/// asks it for its own description ([`CronSchedule::human_readable_at`]), so the
+/// dialog and `/cron list` name a schedule the same way. An unreadable
+/// `start_at` is dropped rather than guessed at, and an unknown form is read as
+/// `repeat_now`, which is what a row without a start timestamp means.
+///
+/// # Arguments
+///
+/// * `row` - the stored event.
+/// * `zone` - the offset the start time is written at ([`card_zone`] is the
+///   zone a card shows its own instants in).
+///
+/// # Returns
+///
+/// The description, e.g. `every 30m` or `at 2026-01-02T09:00:00+01:00`.
+#[must_use]
+pub fn schedule_summary(row: &CronEventRow, zone: FixedOffset) -> String {
+    let form = match row.schedule_form.as_str() {
+        "one_shot" => CronForm::OneShot,
+        "repeat_from" => CronForm::RepeatFrom,
+        _ => CronForm::RepeatNow,
+    };
+    CronSchedule {
+        form,
+        start_at: row.start_at.as_deref().and_then(parse_instant),
+        duration_secs: row.duration_secs,
+    }
+    .human_readable_at(zone)
+}
+
+/// When the row runs next, in words.
+///
+/// A paused run says it is paused and when it *would* run: the scheduler skips
+/// it, so "next" would claim a run that does not happen. A live run names the
+/// instant and how far away it is, counting an instant already in the past as
+/// overdue rather than as a negative wait. The instant is written at `zone`; the
+/// wait is the same in every zone.
+///
+/// # Arguments
+///
+/// * `row` - the stored event.
+/// * `now` - the instant the wait is measured from.
+/// * `zone` - the offset the instant is written at.
+///
+/// # Returns
+///
+/// The line, e.g. `next 2026-01-02 10:00 +01:00 (in 5h30m)` or
+/// `paused - would run 2026-01-02 10:00 +01:00`.
+#[must_use]
+pub fn due_summary(row: &CronEventRow, now: DateTime<Utc>, zone: FixedOffset) -> String {
+    let stamp = display_instant(&row.next_due, zone);
+    if !row.enabled {
+        return format!("paused - would run {stamp}");
+    }
+    match parse_instant(&row.next_due) {
+        Some(at) if at > now => format!(
+            "next {stamp} (in {})",
+            compact_duration((at - now).num_seconds())
+        ),
+        Some(at) => format!(
+            "next {stamp} (overdue {})",
+            compact_duration((now - at).num_seconds())
+        ),
+        None => format!("next {stamp}"),
+    }
+}
+
+/// When the row last ran, in words.
+///
+/// # Arguments
+///
+/// * `row` - the stored event.
+/// * `zone` - the offset the instant is written at.
+///
+/// # Returns
+///
+/// `last run <instant>`, or [`NEVER_RUN`] for an event that has not fired.
+#[must_use]
+pub fn last_run_summary(row: &CronEventRow, zone: FixedOffset) -> String {
+    match row
+        .last_fired
+        .as_deref()
+        .map(|raw| display_instant(raw, zone))
+    {
+        Some(stamp) => format!("last run {stamp}"),
+        None => NEVER_RUN.to_string(),
+    }
+}
+
+/// The zone a card's instants are written in: the machine's own, as it applies
+/// at the run's next due time.
+///
+/// Taken per card rather than once for the window so a run across a
+/// daylight-saving change reads at the wall clock it will actually fire at, and
+/// taken from the next-due instant rather than from "now" so a card's schedule,
+/// its next run and its last run are written in one zone. An unreadable
+/// `next_due` falls back to the last run and then to `now`, so a damaged row is
+/// still drawn somewhere sensible.
+///
+/// # Arguments
+///
+/// * `row` - the stored event.
+/// * `now` - the instant to fall back to.
+///
+/// # Returns
+///
+/// The offset the card is drawn at.
+#[must_use]
+pub fn card_zone(row: &CronEventRow, now: DateTime<Utc>) -> FixedOffset {
+    let at = parse_instant(&row.next_due)
+        .or_else(|| row.last_fired.as_deref().and_then(parse_instant))
+        .unwrap_or(now);
+    local_zone(at)
+}
+
+/// The machine's own offset at `at`.
+///
+/// # Arguments
+///
+/// * `at` - the instant whose offset is wanted.
+///
+/// # Returns
+///
+/// The offset the reader's clock is at then, e.g. `+01:00`.
+#[must_use]
+pub fn local_zone(at: DateTime<Utc>) -> FixedOffset {
+    *at.with_timezone(&Local).offset()
+}
+
+/// What a run's runs do with the session they share, in words.
+///
+/// A schedule keeps one session (titled with the event id), so the option is
+/// what that session's history means from one run to the next. It is written on
+/// the run's own card and named in `/cron list`, because it changes what a run
+/// is handed: a fresh history, or the transcript of the run before it.
+///
+/// # Arguments
+///
+/// * `reset_session` - the event's stored option.
+///
+/// # Returns
+///
+/// [`RESET_SESSION`] when each run restarts the session, [`KEEP_SESSION`] when
+/// it continues the one its last run left.
+#[must_use]
+pub fn session_behaviour(reset_session: bool) -> &'static str {
+    if reset_session {
+        RESET_SESSION
+    } else {
+        KEEP_SESSION
+    }
+}
+
+/// [`session_behaviour`] for a stored event.
+///
+/// # Arguments
+///
+/// * `row` - the stored event.
+///
+/// # Returns
+///
+/// [`RESET_SESSION`] or [`KEEP_SESSION`].
+#[must_use]
+pub fn session_summary(row: &CronEventRow) -> &'static str {
+    session_behaviour(row.reset_session)
+}
+
+/// The prompt as one card line: whitespace runs collapsed, and cut at
+/// [`PROMPT_PREVIEW_CHARS`] with `...` when it is longer.
+///
+/// A scheduled prompt is often several lines and always the longest field of
+/// the card, so it is drawn as a preview: the card says what will be sent
+/// without the pane growing to the prompt's own height.
+///
+/// # Arguments
+///
+/// * `prompt` - the stored prompt.
+///
+/// # Returns
+///
+/// The single-line preview.
+#[must_use]
+pub fn prompt_summary(prompt: &str) -> String {
+    let collapsed = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= PROMPT_PREVIEW_CHARS {
+        return collapsed;
+    }
+    let cut: String = collapsed.chars().take(PROMPT_PREVIEW_CHARS).collect();
+    format!("{}...", cut.trim_end())
+}
+
+/// Parse a stored instant, e.g. `2026-01-02T09:00:00+00:00`.
+fn parse_instant(raw: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
+}
+
+/// A stored instant as it reads at `zone`, e.g. `2026-01-02 10:00 +01:00`, or
+/// the raw text when it cannot be read.
+fn display_instant(raw: &str, zone: FixedOffset) -> String {
+    match parse_instant(raw) {
+        Some(at) => at
+            .with_timezone(&zone)
+            .format("%Y-%m-%d %H:%M %:z")
+            .to_string(),
+        None => raw.to_string(),
+    }
+}
+
+/// The start time `text` names, written so the zone it means is explicit.
+///
+/// A start time that names no zone is the reader's own clock: `2026-01-02
+/// 09:00` and `2026-01-02T09:00:00` both mean nine in the morning where they
+/// are, and are written back as that wall-clock time with the local offset
+/// attached (`2026-01-02T09:00:00+01:00`) so the grammar reads the instant the
+/// person meant instead of assuming UTC. Anything else is returned as typed:
+///
+/// - a time that names its own offset (`...Z`, `...+05:00`) is already explicit;
+/// - a natural-language time (`09:00`, `5pm tomorrow`) is the grammar's own and
+///   it resolves those against the local zone itself;
+/// - text that is not a time at all is left for [`schedule_problem`] to refuse,
+///   in the grammar's words.
+///
+/// # Arguments
+///
+/// * `text` - the start time as typed.
+///
+/// # Returns
+///
+/// The start time as the schedule expression should carry it.
+#[must_use]
+pub fn local_start(text: &str) -> String {
+    let text = text.trim();
+    if text.is_empty() || DateTime::parse_from_rfc3339(text).is_ok() {
+        return text.to_string();
+    }
+    for format in NAIVE_START_FORMATS {
+        if let Ok(naive) = NaiveDateTime::parse_from_str(text, format) {
+            // The same wall-clock time in the machine's own zone, with its
+            // offset made explicit. A time the zone skips (the hour a
+            // daylight-saving change removes) cannot be honoured as typed, so
+            // the offset in force today names the nearest real instant of it
+            // rather than falling back to UTC.
+            let at = match Local.from_local_datetime(&naive) {
+                LocalResult::Single(at) | LocalResult::Ambiguous(at, _) => Some(at.fixed_offset()),
+                LocalResult::None => Local::now().offset().from_local_datetime(&naive).earliest(),
+            };
+            if let Some(at) = at {
+                return at.to_rfc3339();
+            }
+        }
+    }
+    text.to_string()
+}
+
+/// The wall-clock spellings [`local_start`] reads as local time.
+///
+/// The date and time may be separated by `T` or a space, and the seconds may be
+/// left off - the two shapes a person types and the shape the grammar's own
+/// naive timestamp takes.
+const NAIVE_START_FORMATS: [&str; 4] = [
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%dT%H:%M",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d %H:%M",
+];
+
+/// A duration in seconds as up to two units, e.g. `45s`, `5h30m`, `3d4h`.
+///
+/// It is `/cron list`'s formatter (`app::slash::compact_duration`), so the
+/// dialog and the command describe the same wait the same way rather than in
+/// two vocabularies.
+fn compact_duration(secs: i64) -> String {
+    crate::app::slash::compact_duration(secs)
+}
+
+/// The line [`ScheduleDraft::problem`] returns while a repeating draft has no
+/// interval.
+pub const INTERVAL_REQUIRED: &str = "An interval is required.";
+
+/// The line [`ScheduleDraft::problem`] returns while a draft that starts at a
+/// time has none.
+pub const START_REQUIRED: &str = "A start time is required.";
+
+/// Which of the schedule grammar's three forms a [`ScheduleDraft`] writes.
+///
+/// The three are `codemason_types::CronForm`'s forms as a person sees them: a
+/// form's reader picks the shape first and fills in the parts it has, instead of
+/// learning the keyword grammar's spelling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ScheduleKind {
+    /// `every <duration>` - repeats from now (`CronForm::RepeatNow`).
+    #[default]
+    Every,
+    /// `at <timestamp>` - runs once (`CronForm::OneShot`).
+    At,
+    /// `from <timestamp> every <duration>` - repeats from a start time
+    /// (`CronForm::RepeatFrom`).
+    From,
+}
+
+impl ScheduleKind {
+    /// Every kind, in the order the form offers them.
+    pub const ALL: [Self; 3] = [Self::Every, Self::At, Self::From];
+
+    /// The kind's label in the form.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Every => "Repeat every",
+            Self::At => "Once, at a time",
+            Self::From => "Repeat from a start",
+        }
+    }
+
+    /// The grammar keyword the kind's expression opens with.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Every => "every",
+            Self::At => "at",
+            Self::From => "from",
+        }
+    }
+
+    /// Whether the kind takes an interval.
+    #[must_use]
+    pub const fn repeats(self) -> bool {
+        matches!(self, Self::Every | Self::From)
+    }
+
+    /// Whether the kind takes a start time.
+    #[must_use]
+    pub const fn needs_start(self) -> bool {
+        matches!(self, Self::At | Self::From)
+    }
+}
+
+/// A repeat interval's unit: the duration units the grammar accepts.
+///
+/// One entry per unit, carrying the grammar's canonical spelling
+/// ([`DurationUnit::token`]) and the label the form offers
+/// ([`DurationUnit::label`]), so the two cannot drift apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DurationUnit {
+    /// Minutes, `m`.
+    #[default]
+    Minutes,
+    /// Hours, `h`.
+    Hours,
+    /// Days, `d`.
+    Days,
+    /// Weeks, `w`.
+    Weeks,
+    /// Months, `mo` (the parser's 30-day approximation).
+    Months,
+}
+
+impl DurationUnit {
+    /// Every unit, in the order the form offers them.
+    pub const ALL: [Self; 5] = [
+        Self::Minutes,
+        Self::Hours,
+        Self::Days,
+        Self::Weeks,
+        Self::Months,
+    ];
+
+    /// The unit's grammar token, e.g. `m`.
+    #[must_use]
+    pub const fn token(self) -> &'static str {
+        match self {
+            Self::Minutes => "m",
+            Self::Hours => "h",
+            Self::Days => "d",
+            Self::Weeks => "w",
+            Self::Months => "mo",
+        }
+    }
+
+    /// The unit's label in the form, e.g. `Minutes`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Minutes => "Minutes",
+            Self::Hours => "Hours",
+            Self::Days => "Days",
+            Self::Weeks => "Weeks",
+            Self::Months => "Months",
+        }
+    }
+}
+
+/// A schedule being built from the form's parts rather than typed as an
+/// expression.
+///
+/// It is the same schedule a typed expression describes: [`Self::expression`]
+/// writes the exact text the grammar accepts, so the form hands `/cron add` (and
+/// the `schedule_raw` column) the command's own spelling, and
+/// [`Self::problem`] judges it with [`schedule_problem`] - one parser, so the
+/// form cannot accept a schedule the command refuses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScheduleDraft {
+    /// Which of the three forms is being filled in.
+    pub kind: ScheduleKind,
+    /// The interval's number, as typed.
+    pub amount: String,
+    /// The interval's unit.
+    pub unit: DurationUnit,
+    /// The start or single-run time, as typed.
+    pub start: String,
+}
+
+impl ScheduleDraft {
+    /// The schedule expression the draft describes, e.g. `every 30m`.
+    ///
+    /// The parts that do not apply to the draft's kind are left out, so a draft
+    /// that has not been filled in still writes a well-formed expression and
+    /// [`Self::problem`] (not the parser) is what reports the missing part.
+    ///
+    /// A start time that names no zone goes through [`local_start`], so the
+    /// expression names the local instant it means and the stored row is that
+    /// instant in UTC.
+    #[must_use]
+    pub fn expression(&self) -> String {
+        let amount = self.amount.trim();
+        let interval = format!("{amount}{}", self.unit.token());
+        let start = local_start(&self.start);
+        match self.kind {
+            ScheduleKind::Every => format!("every {interval}"),
+            ScheduleKind::At => format!("at {start}"),
+            ScheduleKind::From => format!("from {start} every {interval}"),
+        }
+    }
+
+    /// Why the draft cannot be scheduled, or `None` when it can.
+    ///
+    /// A part the kind needs but does not have is reported in the form's own
+    /// words ([`INTERVAL_REQUIRED`], [`START_REQUIRED`]); anything else is the
+    /// grammar's own message for [`Self::expression`].
+    ///
+    /// # Arguments
+    ///
+    /// * `now` - the instant the expression is parsed against.
+    ///
+    /// # Returns
+    ///
+    /// The reason, or `None` when the draft makes a schedule.
+    #[must_use]
+    pub fn problem(&self, now: DateTime<Utc>) -> Option<String> {
+        if self.kind.repeats() && self.amount.trim().is_empty() {
+            return Some(INTERVAL_REQUIRED.to_string());
+        }
+        if self.kind.needs_start() && self.start.trim().is_empty() {
+            return Some(START_REQUIRED.to_string());
+        }
+        schedule_problem(&self.expression(), now)
+    }
+}

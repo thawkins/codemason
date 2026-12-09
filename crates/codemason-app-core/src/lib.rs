@@ -17,6 +17,7 @@ pub mod branch_names;
 pub mod clipboard;
 pub mod context_items;
 pub mod context_panel;
+pub mod cron_panel;
 pub mod deck_progress;
 pub mod diff_view;
 pub mod external_editor;

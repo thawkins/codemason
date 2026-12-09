@@ -62,6 +62,12 @@ fn assert_all_fields(event: &CronEvent, row: &codemason_storage::CronEventRow) {
     // enabled
     assert_eq!(row.enabled, event.enabled, "enabled mismatch");
 
+    // reset_session
+    assert_eq!(
+        row.reset_session, event.reset_session,
+        "reset_session mismatch"
+    );
+
     // next_due
     let db_next = DateTime::parse_from_rfc3339(&row.next_due)
         .unwrap()
@@ -561,4 +567,65 @@ fn test_round_trip_month_duration() {
         .expect("row");
     assert_all_fields(&event, &row);
     assert_eq!(row.duration_secs, Some(2_592_000));
+}
+
+// -- session option round-trip -----------------------------------------
+
+/// The session option is a stored column: a run created to keep its history
+/// reads back that way, and the setter changes it on a run already stored.
+///
+/// The flag decides whether each fire deletes the run's session history, so a
+/// value that did not survive the round trip would silently restart (or
+/// silently keep) a transcript the user did not choose.
+#[test]
+fn test_round_trip_reset_session_choice() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let mut event = CronEvent::new(
+        "evt-keep".to_string(),
+        "general".to_string(),
+        "Continue the survey".to_string(),
+        CronSchedule::repeat_now(3_600),
+        "every 1h".to_string(),
+        Utc::now() + chrono::Duration::hours(1),
+    );
+    // `new` is the default every event had before the option existed.
+    assert!(event.reset_session, "a new event restarts its session");
+    event.reset_session = false;
+
+    storage.insert_cron_event(&event).expect("insert");
+    let row = storage
+        .get_cron_event("evt-keep")
+        .expect("get")
+        .expect("row exists");
+    assert!(!row.reset_session, "the choice persisted");
+    assert_all_fields(&event, &row);
+
+    // A listed row carries it too: the list is what `/cron list` and the cron
+    // dialog draw.
+    let listed = storage.list_cron_events().expect("list");
+    assert_eq!(listed.len(), 1);
+    assert!(!listed[0].reset_session, "the list carries the choice");
+
+    // And it can be changed on a stored run without touching anything else.
+    assert!(
+        storage
+            .set_cron_event_reset_session("evt-keep", true)
+            .expect("update"),
+        "the row is there to update"
+    );
+    let updated = storage
+        .get_cron_event("evt-keep")
+        .expect("get")
+        .expect("row exists");
+    assert!(updated.reset_session, "the setter wrote the new choice");
+    assert_eq!(
+        updated.prompt, event.prompt,
+        "changing the session option leaves the run's prompt alone"
+    );
+    assert!(
+        !storage
+            .set_cron_event_reset_session("no-such-run", true)
+            .expect("update"),
+        "no row means nothing was updated"
+    );
 }

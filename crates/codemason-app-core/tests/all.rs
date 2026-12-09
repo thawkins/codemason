@@ -225,6 +225,10 @@ mod test_context_panel_t013;
 mod test_context_panel_t015;
 #[path = "test_cron_add_positional.rs"]
 mod test_cron_add_positional;
+#[path = "test_cron_panel.rs"]
+mod test_cron_panel;
+#[path = "test_cron_scheduler_run.rs"]
+mod test_cron_scheduler_run;
 #[path = "test_db_command.rs"]
 mod test_db_command;
 #[path = "test_diff_view.rs"]

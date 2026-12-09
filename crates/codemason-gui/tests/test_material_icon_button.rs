@@ -105,6 +105,31 @@ fn test_material_painted_icons_stay_inside_their_square() {
     );
 }
 
+/// The clock a scheduled run's session row draws: a ring and two hands, all
+/// inside the row's square, and nothing for a session the user started.
+#[test]
+fn test_material_schedule_icon_is_a_clock_face() {
+    let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(16.0, 16.0));
+    let shapes = painted_icon_shapes(rect, PaintedIcon::Schedule, egui::Color32::WHITE);
+    assert_eq!(shapes.len(), 3, "the ring and the two hands");
+    for shape in &shapes {
+        assert!(
+            rect.expand(1.0).contains_rect(shape.visual_bounding_rect()),
+            "the clock stays in its square"
+        );
+    }
+    assert_eq!(
+        codemason_gui::panels::sessions::session_clock(true),
+        Some(PaintedIcon::Schedule),
+        "a session a schedule started is marked with the clock"
+    );
+    assert_eq!(
+        codemason_gui::panels::sessions::session_clock(false),
+        None,
+        "a session the user started carries no mark"
+    );
+}
+
 #[test]
 fn test_material_painted_icon_button_clicks_only_when_enabled() {
     let palette = support_material::palette();

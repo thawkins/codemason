@@ -202,12 +202,26 @@ pub enum PaintedIcon {
     Play,
     /// A circular arrow (refresh style): an agent row's activity indicator.
     Refresh,
+    /// A clock face: a session a schedule started.
+    Schedule,
 }
 
 impl PaintedIcon {
     /// Every painted icon.
-    pub const ALL: [Self; 4] = [Self::Trash, Self::Pause, Self::Play, Self::Refresh];
+    pub const ALL: [Self; 5] = [
+        Self::Trash,
+        Self::Pause,
+        Self::Play,
+        Self::Refresh,
+        Self::Schedule,
+    ];
 }
+
+/// The radius of [`PaintedIcon::Schedule`]'s ring, as a fraction of its square.
+const SCHEDULE_RADIUS: f32 = 0.34;
+
+/// The number of segments [`PaintedIcon::Schedule`]'s ring is drawn with.
+const SCHEDULE_SEGMENTS: u8 = 24;
 
 /// The shapes of `icon` in the square `rect`, in `colour`. Points are
 /// fractions of the square, so the icon scales with it.
@@ -259,6 +273,25 @@ pub fn painted_icon_shapes(
             egui::Stroke::NONE,
         )],
         PaintedIcon::Refresh => refresh_icon_shapes(rect, colour, 0.0),
+        // A clock face: the ring, then the hour hand up and the minute hand
+        // right, as a clock at three o'clock draws them.
+        PaintedIcon::Schedule => {
+            let ring: Vec<egui::Pos2> = (0..=SCHEDULE_SEGMENTS)
+                .map(|i| {
+                    let turn = std::f32::consts::TAU * f32::from(i) / f32::from(SCHEDULE_SEGMENTS);
+                    let (sin, cos) = turn.sin_cos();
+                    at(
+                        SCHEDULE_RADIUS.mul_add(cos, 0.5),
+                        SCHEDULE_RADIUS.mul_add(sin, 0.5),
+                    )
+                })
+                .collect();
+            vec![
+                egui::Shape::line(ring, stroke),
+                egui::Shape::line_segment([at(0.5, 0.5), at(0.5, 0.26)], stroke),
+                egui::Shape::line_segment([at(0.5, 0.5), at(0.74, 0.5)], stroke),
+            ]
+        }
     }
 }
 

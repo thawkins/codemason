@@ -113,7 +113,7 @@ fn team_entry(name: &str) -> CleanupEntry {
 }
 
 #[test]
-fn test_cleanup_is_the_last_item_of_the_agent_tab() {
+fn test_cron_is_the_last_item_of_the_agent_tab() {
     let agent = TABS
         .iter()
         .find(|tab| tab.label == "Agent")
@@ -123,11 +123,19 @@ fn test_cleanup_is_the_last_item_of_the_agent_tab() {
         .last()
         .and_then(|group| group.items.last())
         .expect("an item");
-    assert_eq!(last.label, "Cleanup");
-    assert!(matches!(
-        last.action,
-        RibbonAction::Menu(MenuAction::Cleanup)
-    ));
+    assert_eq!(last.label, "Cron");
+    assert!(matches!(last.action, RibbonAction::Menu(MenuAction::Cron)));
+    // Cleanup still ends the group it belongs to: Cron was added after it,
+    // not in front of it.
+    let maintenance = agent
+        .groups
+        .iter()
+        .find(|group| group.label == "Maintenance")
+        .expect("the Maintenance group");
+    assert_eq!(
+        maintenance.items.last().map(|item| item.label),
+        Some("Cleanup")
+    );
 }
 
 #[test]

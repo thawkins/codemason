@@ -5736,6 +5736,7 @@ the user's local timezone:
 | Command | Description |
 |---------|-------------|
 | `/cron add <cronname> <agent> <schedule> "<prompt>"` | Schedule a new event (`cronname` becomes the event ID) |
+| `/cron add --keep-session <cronname> <agent> <schedule> "<prompt>"` | The same, but each run continues the session its last run left instead of restarting it |
 | `/cron remove <event_id>` | Remove a scheduled event |
 | `/cron enable <event_id>` | Enable a previously disabled event |
 | `/cron disable <event_id>` | Disable an event (skipped by the scheduler) |
@@ -5747,6 +5748,74 @@ the user's local timezone:
 The model can also manage cron events directly via the LLM-callable tools
 `cron_add`, `cron_remove`, `cron_list`, `cron_enable`, and `cron_disable`.
 
+### 16A.2a Cron Dialog
+
+The ribbon's **Agent** tab ends with a **Schedule** group carrying **Cron**,
+which opens a Material modal (`codemason_gui::dialogs::cron`) over the same
+`cron_events` rows `/cron list` reports, read through `App::cron_events`:
+
+- one card per event, naming its state as a badge (`Live` or `Paused`), its
+  schedule and agent, when it next runs (or, for a paused event, when it
+  *would* run), when it last ran, and its prompt as a one-line preview;
+- **Pause** / **Resume** writes the enabled flag immediately through
+  `App::cron_set_enabled`, the same backend `/cron disable` and `/cron enable`
+  reach - it is reversible, so it does not ask;
+- **Restart the session before each run** (`material::checkbox`'s two-line
+  row) is the event's stored session option, and acts at once like Pause
+  (`App::cron_set_reset_session`): ticked, each run of the event starts from an
+  empty transcript; clear, each run continues the history its last run left.
+  The change takes effect at the next run, so ticking it never deletes a
+  transcript that is being read;
+- **Run now** asks first, then starts one background agent run through
+  `App::cron_run_now`. A manual run does not move the schedule: `next_due` is
+  unchanged, a one-shot event is not disabled, and the scheduler's
+  no-double-fire set is untouched. A stateful event carries its cross-run loop
+  state, as a scheduled fire does;
+- **Delete** asks first (Enter confirms, Esc returns), then removes the row
+  through `App::cron_delete`, the backend `/cron remove` reaches;
+- **New run** opens the same modal on a form of the four `/cron add` options,
+  built from Material controls rather than typed command text: the name, the
+  agent as an exposed dropdown over the session's agent roster
+  (`material::select`), the schedule as a radio group over the grammar's three
+  forms (`material::radio`) showing only the parts the chosen form needs - an
+  interval field beside a select over the grammar's units, or a start time, or
+  both - the prompt, and the same session option as a tick box (on by default),
+  with a supporting line naming what the run will be handed. The parts are
+  composed into the exact expression
+  `/cron add` takes and read back under the controls (`Schedule: from ...
+  every 2h`), so a schedule cannot be spelled in a way the grammar refuses.
+  Create stays disabled until the name passes the name rule and is not taken,
+  the schedule has every part its form needs and parses, and the agent and
+  prompt are filled; `App::cron_add` applies the same rules again, so the
+  dialog and the command refuse the same invocations.
+
+Every action writes the stored row, so the entries and their state (enabled,
+next due, last fired) are persistent with nothing extra to save: they are the
+columns the scheduler keeps current. The dialog's own state (the rows it
+shows, the form, which view is up) is window state, and the dialog is part of
+`dialogs::overlay_open`, so app shortcuts do not fire behind it.
+
+**Times are local to read and write, UTC to store.** The stored columns
+(`start_at`, `next_due`, `last_fired`) are RFC 3339 instants at UTC and the
+scheduler orders runs by them, but everything the dialog accepts and shows is
+the reader's own clock (`codemason_app_core::cron_panel`):
+
+- a start time that names no zone - `2026-01-02 09:00`, `2026-01-02T09:00:00` -
+  is read as local time and written into the schedule with the local offset
+  spelled out (`local_start`), so the run is created for the wall-clock instant
+  that was meant and the grammar never assumes UTC on the reader's behalf. A
+  time that names its own offset (`...Z`, `...+05:00`) is used as given, and the
+  natural-language forms (`09:00`, `5pm tomorrow`) are the grammar's own, which
+  it resolves locally;
+- a card writes each instant at the local zone (`card_zone`), taken at the
+  run's next due time so a run across a daylight-saving change reads at the wall
+  clock it will actually fire at. The confirmation a create answers with
+  (`Scheduled run ... created; first due ...`) names the first run on that clock
+  too.
+
+`/cron add` itself is unchanged: a timestamp typed there with no zone is still
+UTC, as its grammar documents.
+
 ### 16A.3 Scheduler
 
 A background scheduler task runs while the GUI session is active, ticking every
@@ -5754,6 +5823,29 @@ A background scheduler task runs while the GUI session is active, ticking every
 passed and spawns a background agent run for each. For repeating events,
 `next_due` is advanced by one duration interval. For one-shot events, the event
 is marked as fired.
+
+**A scheduled run keeps one session of its own** - kind `cron`, titled with the
+event id, with no parent so the Sessions pane lists it - and a fire reuses it
+rather than opening a row per run. Whether the history of the previous run
+survives into the next one is the event's stored option
+(`cron_events.reset_session`, default on, settable at creation by
+`/cron add --keep-session`, `cron_add`'s `reset_session: false` and the Cron
+dialog's tick box, and changeable afterwards through
+`App::cron_set_reset_session`):
+
+- **on** (the default): the fire deletes the session's history before spawning
+  the run - every message, the processor's cached conversation and its token
+  figures, and the cached remote conversation - so the hour's job starts from an
+  empty transcript and pays for none of the earlier ones;
+- **off**: the run continues the history its predecessor left, which is what a
+  job that builds on its own earlier findings wants, at the cost of a session
+  that grows with every run.
+
+A session in which a run is still executing is not restarted: that transcript is
+being written, so the fire reports the reason instead of overwriting it, which
+the double-fire guard keeps from being the ordinary case. `App::cron_run_now`
+takes the same path, and empties the window's open view of the session when the
+run restarted it (`App::reset_open_view_history`).
 
 ### 16A.4 Execution Logging
 

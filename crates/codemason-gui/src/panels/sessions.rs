@@ -126,7 +126,7 @@ use crate::material::feedback::{
     CardInk, card_divider, card_surface, card_tooltip, rested_for_tooltip,
 };
 use crate::material::icon_button::{
-    Activity, PaintedIcon, activity_indicator, painted_icon_button,
+    Activity, PaintedIcon, activity_indicator, painted_icon_button, painted_icon_shapes,
 };
 use crate::material::{elided_galley, icon_galley, paint_focus_ring, state_opacity};
 use crate::metrics::{radius, text_size};
@@ -783,6 +783,32 @@ fn disclosure_id() -> IdSalt {
     IdSalt::new("sessions_disclosure")
 }
 
+/// The id of a scheduled run's session row's clock slot.
+fn schedule_id() -> IdSalt {
+    IdSalt::new("sessions_schedule")
+}
+
+/// The mark a session row draws before its title when a schedule started the
+/// session: a clock, so a scheduled run is told apart from a session the user
+/// made. `None` for a session the user started.
+///
+/// The bundled icon font has no clock glyph
+/// ([`crate::icons::Icon::ALL`] is the subset it carries), so the mark is
+/// painted ([`PaintedIcon::Schedule`]) rather than drawn as a character.
+///
+/// # Arguments
+///
+/// * `cron` - whether a schedule started the session
+///   ([`SidebarRow::Session`]'s flag, from the storage's session kind).
+///
+/// # Returns
+///
+/// The icon to paint, or `None`.
+#[must_use]
+pub fn session_clock(cron: bool) -> Option<PaintedIcon> {
+    cron.then_some(PaintedIcon::Schedule)
+}
+
 /// The colour of the section header keyed `key`: the Pinned section stands
 /// out, project sections are muted.
 fn header_colour(key: &str, palette: &Palette) -> Color32 {
@@ -911,9 +937,9 @@ fn row_text(
             )
                 .into_atoms()
         }
-        SidebarRow::Session { id, title, .. } => {
-            session_atoms(ui, app, id, &shown(title), palette, count_width)
-        }
+        SidebarRow::Session {
+            id, title, cron, ..
+        } => session_atoms(ui, app, id, &shown(title), *cron, palette, count_width),
         SidebarRow::SubAgent {
             agent,
             task,
@@ -1451,8 +1477,9 @@ fn count_column(ui: &egui::Ui, app: &App, rows: &[SidebarRow], palette: &Palette
         .x
 }
 
-/// A session row: its title (and attention dot), then the fixed-width
-/// pull-request and backend columns, painted by [`paint_session_badges`].
+/// A session row: its leading clock when a schedule started it, its indent,
+/// its title (and attention dot), then the fixed-width pull-request and
+/// backend columns, painted by [`paint_session_badges`].
 ///
 /// # Arguments
 ///
@@ -1460,6 +1487,8 @@ fn count_column(ui: &egui::Ui, app: &App, rows: &[SidebarRow], palette: &Palette
 /// * `app` - the App the row describes.
 /// * `id` - the session's id.
 /// * `title` - its title, already made drawable.
+/// * `cron` - whether a schedule started the session, so its row draws the
+///   clock ([`session_clock`]).
 /// * `palette` - the colours.
 /// * `count_width` - how wide the request-count column is
 ///   ([`count_column`]).
@@ -1468,6 +1497,7 @@ fn session_atoms(
     app: &App,
     id: &str,
     title: &str,
+    cron: bool,
     palette: &Palette,
     count_width: f32,
 ) -> Atoms<'static> {
@@ -1479,6 +1509,13 @@ fn session_atoms(
         text = text.strong();
     }
     let mut atoms = text.into_atoms();
+    // A `push_left` goes to the very start of the row, so the clock is pushed
+    // first and the indent second: the clock sits between them, at the same
+    // place on every session row, and the painted slot is only reserved for a
+    // session a schedule started.
+    if session_clock(cron).is_some() {
+        atoms.push_left(Atom::custom(schedule_id(), egui::Vec2::splat(size)));
+    }
     atoms.push_left(Atom::custom(row_indent_id(), vec2(SESSION_INDENT, size)));
     if attention_colour(attention, palette).is_some() {
         atoms.push_right(Atom::custom(attention_id(), vec2(size * 0.7, size)));
@@ -2750,6 +2787,16 @@ fn paint_session_row(
     ) {
         ui.painter()
             .circle_filled(slot.center(), slot.height() * 0.16, colour);
+    }
+    // A scheduled run's session is marked with a clock before its title. Only
+    // such a row reserves the slot ([`session_atoms`]), so an absent one is a
+    // session the user started.
+    if let Some(slot) = response.rect(schedule_id()) {
+        ui.painter().extend(painted_icon_shapes(
+            icon_square(slot, 0.85),
+            PaintedIcon::Schedule,
+            palette.muted,
+        ));
     }
     if let (Some(pr_slot), Some(backend_slot)) =
         (response.rect(pr_id()), response.rect(backend_id()))

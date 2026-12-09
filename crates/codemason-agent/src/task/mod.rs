@@ -936,11 +936,50 @@ impl AgentManager {
         .await
     }
 
+    /// Runs one background turn in a session that already exists and has no
+    /// parent, so a run started by the cron scheduler is a session of its own
+    /// (one the user can open) instead of an invisible child of a session that
+    /// does not exist.
+    ///
+    /// No session is created: `session_id` is the caller's own, created with
+    /// [`codemason_storage::SessionKind::Cron`]. The task is registered and
+    /// reported under `parent_session_id`, the population `list_agents` and
+    /// `wait_agents` read, so a scheduled run is not reported as a sub-agent of
+    /// the session it runs in. The background concurrency cap does not apply,
+    /// because the cap bounds how many sub-agents a model may start and a
+    /// schedule is the user's own instruction.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `session_id` is not a stored session, or when the task cannot
+    /// be launched.
+    pub async fn spawn_in_session(
+        &self,
+        session_id: &str,
+        parent_session_id: &str,
+        agent_name: &str,
+        task_prompt: &str,
+        model_override: Option<&str>,
+        working_dir: &std::path::Path,
+    ) -> anyhow::Result<TaskEntry> {
+        self.spawn_background_mode(
+            parent_session_id,
+            agent_name,
+            task_prompt,
+            model_override,
+            working_dir,
+            false,
+            None,
+            Some(session_id.to_string()),
+            |_| std::future::ready(Ok(())),
+        )
+        .await
+    }
+
     /// Run one more turn in an existing, finished child session as a detached
     /// background task.
     ///
     /// Used to keep talking to a team leader after its run ended: the turn
-    /// runs under `agent_name` in `child_session_id` (no new session), and
     /// follows the detached contract - the result is never injected into the
     /// parent session and the task is excluded from `list_agents` /
     /// `wait_agents`. The parent is the one recorded on the child session. The

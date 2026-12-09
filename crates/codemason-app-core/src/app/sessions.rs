@@ -2023,6 +2023,27 @@ impl App {
         // The remote conversation is the other copy: the local session keeps
         // its id, so a surviving mapping would keep continuing it remotely.
         codemason_agent::backend::forget_remote_sessions_for_local(id);
+        self.reset_open_view_history(id);
+        self.status = format!("session reset: {removed} message(s) removed");
+        Ok(())
+    }
+
+    /// Gives session `id`'s open view, if it has one, the state a cleared
+    /// history leaves: no messages, nothing queued behind the removed turn, no
+    /// undo history, no settled question, plan or spec card, and no attention
+    /// mark.
+    ///
+    /// This is the view half of [`App::reset_session_by_id`], for a history its
+    /// owner has already deleted from storage - a scheduled run restarts the
+    /// session it runs in, and that happens on the scheduler's own thread, so
+    /// the view would otherwise keep drawing the transcript the run no longer
+    /// has. A session with no open view needs nothing: opening it reads the
+    /// history as it now stands.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the session whose history was cleared.
+    pub(crate) fn reset_open_view_history(&mut self, id: &str) {
         let focused = self.session.session_id.as_deref() == Some(id);
         if focused {
             self.reset_view_transcript();
@@ -2038,8 +2059,6 @@ impl App {
         }
         self.forget_session_step_state(id);
         self.sidebar.dirty = true;
-        self.status = format!("session reset: {removed} message(s) removed");
-        Ok(())
     }
 
     /// Returns the focused session's view to its pre-first-prompt transcript:
@@ -2201,21 +2220,36 @@ impl App {
     /// Refuses deleting session `id` while it, or any session in its `tree`
     /// (sub-agent, teammate, skill sessions), is running: deleting removes
     /// the whole tree, and a running child would keep writing into it.
+    ///
+    /// A run that was started *in* a session rather than *by* one is not a
+    /// child of it. A cron schedule starts its run in a session of its own and
+    /// names the scheduler, not the session, as the run's parent, so while that
+    /// run executes the session is neither processing a turn nor holding a
+    /// sub-agent - and the session is the only thing the run writes to, which
+    /// is why [`App::delete_session_by_id_with`] stops it and deletes rather
+    /// than refusing. Refusing here instead would strand the row: a scheduled
+    /// run has no Stop control of its own, and its session is not the focused
+    /// view whose Stop button cancels it.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the session being deleted.
+    /// * `tree` - its id and the ids of the sessions a delete removes with it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the tree is busy.
     fn check_tree_idle(&self, id: &str, tree: &[String]) -> Result<(), String> {
         if self.session_is_running(id) {
             return Err("that session is running; stop it first".to_string());
         }
-        let running_task = |sid: &str| {
-            self.active_tasks.iter().any(|task| {
-                !task.status.is_terminal()
-                    && (task.child_session_id == sid || task.parent_session_id == sid)
-            })
-        };
-        let busy = running_task(id)
-            || tree
-                .iter()
-                .skip(1)
-                .any(|child| self.session_is_running(child) || running_task(child));
+        let busy = tree
+            .iter()
+            .skip(1)
+            .any(|child| self.session_is_running(child))
+            || self.active_tasks.iter().any(|task| {
+                !task.status.is_terminal() && tree.iter().any(|sid| &task.parent_session_id == sid)
+            });
         if busy {
             return Err(
                 "a sub-agent or teammate of that session is still running; stop it first"
@@ -2225,9 +2259,77 @@ impl App {
         Ok(())
     }
 
+    /// The tasks still executing in a session of `tree` that no session in that
+    /// tree started, as `(task, the session it runs in)`.
+    ///
+    /// These are the runs a delete stops rather than refuses: a cron schedule's
+    /// run executes in the session it was given and names the scheduler as its
+    /// parent, so nothing in the tree owns it and the tree's own row is the
+    /// only place it can be ended from.
+    ///
+    /// # Arguments
+    ///
+    /// * `tree` - the sessions a delete removes.
+    ///
+    /// # Returns
+    ///
+    /// The tasks to cancel, in `active_tasks` order.
+    fn runs_started_elsewhere(&self, tree: &[String]) -> Vec<(String, String)> {
+        self.active_tasks
+            .iter()
+            .filter(|task| !task.status.is_terminal())
+            .filter(|task| tree.iter().any(|sid| &task.child_session_id == sid))
+            .filter(|task| !tree.iter().any(|sid| &task.parent_session_id == sid))
+            .map(|task| (task.id.clone(), task.child_session_id.clone()))
+            .collect()
+    }
+
+    /// Ask the task registry to cancel `task_id` on the async runtime, logging
+    /// a failure against `session` (NFR-008).
+    ///
+    /// The request is cooperative: the agent loop observes the flag at its next
+    /// step boundary, so nothing here waits for the run to stop. A missing
+    /// registry or runtime is not an error - the task is not running in this
+    /// process, or there is no runtime to dispatch on.
+    ///
+    /// # Arguments
+    ///
+    /// * `task_id` - the task to cancel.
+    /// * `session` - the session it runs in, for the failure's log line.
+    fn dispatch_task_cancel(&self, task_id: &str, session: &str) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let registry = self.session_processor.agent_manager.get().cloned();
+        let id = task_id.to_string();
+        let session = session.to_string();
+        handle.spawn(async move {
+            match registry {
+                Some(registry) => {
+                    if let Err(e) = registry.cancel_agent(&id).await {
+                        tracing::warn!(
+                            "failed to cancel the run in session {session} (task {id}): {e}"
+                        );
+                    }
+                }
+                None => tracing::warn!(
+                    "cancel requested for the run in session {session} (task {id}) but no task \
+                     registry is live"
+                ),
+            }
+        });
+    }
+
     /// Permanently deletes session `id` and its sub-agent sessions
-    /// (SESSIONMENU FR-13). An open session is closed first; a running one
-    /// is refused. Callers ask the user before calling this.
+    /// (SESSIONMENU FR-13). An open session is closed first; a running one, or
+    /// one holding a running sub-agent, is refused. Callers ask the user before
+    /// calling this.
+    ///
+    /// A run another component started *in* the session, which is how a cron
+    /// schedule's run is started, is stopped as part of the delete (see
+    /// [`Self::check_tree_idle`]), because deleting the session is the end of
+    /// the work it was doing. Cancelling is cooperative, so the delete does not
+    /// wait for it.
     ///
     /// # Errors
     ///
@@ -2287,6 +2389,12 @@ impl App {
             .session_tree_ids(id)
             .map_err(|e| e.to_string())?;
         self.check_tree_idle(id, &tree)?;
+        // A run started in the tree on someone else's behalf is stopped first:
+        // its session is about to go, and its own row is the only place from
+        // which it can be ended.
+        for (task_id, session) in self.runs_started_elsewhere(&tree) {
+            self.dispatch_task_cancel(&task_id, &session);
+        }
         if self.session.session_id.as_deref() == Some(id) {
             self.close_focused_session()?;
         } else if let Some(index) = self.background.position(id) {

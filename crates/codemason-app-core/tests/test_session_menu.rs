@@ -437,3 +437,65 @@ async fn test_session_menu_delete_refuses_while_a_sub_agent_runs() {
     assert!(app.status.contains("still running"), "{}", app.status);
     assert!(app.storage.get_session(&a).expect("get").is_some());
 }
+
+/// A scheduled run's session can be deleted while its run executes: the run
+/// names the session as the one it runs *in* and the scheduler as its parent,
+/// so it is the session's own work rather than a sub-agent of it, and deleting
+/// the session stops it. Refusing would strand the row - a scheduled run has no
+/// Stop control of its own, and its session is not the focused view whose Stop
+/// button cancels it.
+#[tokio::test]
+async fn test_session_menu_delete_stops_a_cron_run_and_removes_its_session() {
+    let (mut app, _a, _b) = app_with_sidebar().await;
+    let run = "test2-run-0001";
+    app.storage
+        .create_session_with(
+            run,
+            "/nonexistent/menu",
+            None,
+            codemason_storage::SessionKind::Cron,
+        )
+        .expect("cron session");
+    app.active_tasks.push(codemason_agent::task::TaskEntry {
+        id: "t2".to_string(),
+        // The scheduler started it; `run` is only where it runs.
+        parent_session_id: "cron-scheduler".to_string(),
+        child_session_id: run.to_string(),
+        agent_name: "general".to_string(),
+        task_prompt: "x".to_string(),
+        background: true,
+        detached: false,
+        status: codemason_agent::task::TaskStatus::Running,
+        result: None,
+        error: None,
+        created_at: chrono::Utc::now(),
+        completed_at: None,
+        reported: false,
+        waiter_count: 0,
+        output_file: None,
+        report_status: codemason_agent::task::ReportStatus::default(),
+        time_bound_secs: None,
+    });
+
+    app.execute_slash_command(&format!("/session delete {run}"))
+        .await;
+
+    assert!(
+        app.row_action_confirm_open(),
+        "a scheduled run's session is deletable: {}",
+        app.status
+    );
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(
+        app.storage.get_session(run).expect("get").is_none(),
+        "the session is gone"
+    );
+    assert!(
+        app.active_tasks
+            .iter()
+            .any(|t| t.id == "t2" && t.status == codemason_agent::task::TaskStatus::Running),
+        "the run is cancelled, not forgotten here: the registry reports when it stops"
+    );
+}

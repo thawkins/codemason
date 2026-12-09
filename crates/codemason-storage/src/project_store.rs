@@ -789,8 +789,9 @@ impl Storage {
         let mut stmt = conn.prepare_cached(&format!(
             "SELECT id, title, project_id, directory, parent_id, version, format_version, \
              created_at, updated_at, archived_at, summary FROM sessions \
-             WHERE project_id = ?1 AND {filter} AND parent_id IS NULL AND kind = 'interactive' \
-             ORDER BY updated_at DESC"
+             WHERE project_id = ?1 AND {filter} AND parent_id IS NULL AND {} \
+             ORDER BY updated_at DESC",
+            crate::storage::LISTED_SESSION_KINDS
         ))?;
         let rows = stmt
             .query_map(params![project_id], session_row_v5)?

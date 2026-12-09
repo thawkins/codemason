@@ -326,6 +326,24 @@ pub fn store_fetch_landed(app: &App) -> bool {
 /// The `AgentManager` (the one already set, if the processor had one).
 #[allow(dead_code)]
 pub fn attach_leader_runtime(app: &mut App) -> Arc<codemason_agent::task::AgentManager> {
+    attach_runtime(app, 60)
+}
+
+/// [`attach_leader_runtime`] with an explicit background time bound.
+///
+/// A launch that would otherwise hang on the unregistered model is cut off after
+/// `background_timeout_secs` and recorded as a failed (terminal) run, so a test
+/// that has to wait for a run to *finish* can bound how long that takes.
+///
+/// # Arguments
+///
+/// * `app` - the App to wire.
+/// * `background_timeout_secs` - the manager's bound on one background run.
+#[allow(dead_code)]
+pub fn attach_runtime(
+    app: &mut App,
+    background_timeout_secs: u64,
+) -> Arc<codemason_agent::task::AgentManager> {
     let session = app
         .session_processor
         .session_manager
@@ -337,7 +355,7 @@ pub fn attach_leader_runtime(app: &mut App) -> Arc<codemason_agent::task::AgentM
         Arc::clone(&app.event_bus),
         Arc::clone(&app.session_processor),
         8,
-        60,
+        background_timeout_secs,
     ));
     let _ = app
         .session_processor
