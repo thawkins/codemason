@@ -921,8 +921,63 @@ pub(crate) fn material_modal_response<R>(
     width: f32,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::ModalResponse<R> {
-    use crate::material::dialog::{dialog_frame, dialog_headline};
-    egui::Modal::new(Id::unique(id))
+    modal_response(ctx, palette, id, title, width, None, add_contents).0
+}
+
+/// [`material_modal`] for a dialog a reader can dismiss: the headline carries
+/// a close ("X") icon button at its right (see
+/// [`crate::material::dialog::dialog_headline_close`]), which is the dialog's
+/// only close affordance - it draws no `Close` in its action row.
+///
+/// # Arguments
+///
+/// As [`material_modal_response`], and:
+///
+/// * `close_label` - the close button's accessible name and hover text.
+///
+/// # Returns
+///
+/// egui's modal response and whether the close button was clicked this frame.
+pub(crate) fn material_modal_closable<R>(
+    ctx: &egui::Context,
+    palette: &crate::palette::Palette,
+    id: &str,
+    title: &str,
+    width: f32,
+    close_label: &str,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> (egui::ModalResponse<R>, bool) {
+    modal_response(
+        ctx,
+        palette,
+        id,
+        title,
+        width,
+        Some(close_label),
+        add_contents,
+    )
+}
+
+/// The Material dialog both [`material_modal_response`] and
+/// [`material_modal_closable`] draw: `close_label` adds the headline's close
+/// button (`None` draws the plain headline).
+///
+/// # Returns
+///
+/// egui's modal response, and whether the close button was clicked (always
+/// `false` when there is none).
+fn modal_response<R>(
+    ctx: &egui::Context,
+    palette: &crate::palette::Palette,
+    id: &str,
+    title: &str,
+    width: f32,
+    close_label: Option<&str>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> (egui::ModalResponse<R>, bool) {
+    use crate::material::dialog::{dialog_frame, dialog_headline, dialog_headline_close};
+    let mut closed = false;
+    let modal = egui::Modal::new(Id::unique(id))
         .frame(dialog_frame(palette))
         .show(ctx, |ui| {
             // In a small window (or at a large zoom) the dialog keeps inside
@@ -943,7 +998,12 @@ pub(crate) fn material_modal_response<R>(
                     .id_salt("material_dialog_body")
                     .max_height(max_height)
                     .show(ui, |ui| {
-                        dialog_headline(ui, palette, title);
+                        match close_label {
+                            Some(label) => {
+                                closed = dialog_headline_close(ui, palette, title, label);
+                            }
+                            None => dialog_headline(ui, palette, title),
+                        }
                         add_contents(ui)
                     })
                     .inner
@@ -952,7 +1012,8 @@ pub(crate) fn material_modal_response<R>(
                 .response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Dialog, true, title));
             shown.inner
-        })
+        });
+    (modal, closed)
 }
 
 /// Draw a Material dialog of a fixed `size` that draws its own header: the

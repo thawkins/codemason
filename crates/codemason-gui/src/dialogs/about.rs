@@ -3,8 +3,8 @@
 //!
 //! The Help tab's About ([`crate::ribbon`]) and the macOS app menu's About
 //! ([`crate::platform::menu`]) open it ([`open`]); [`show`] draws it in a
-//! Material dialog until the Close button, Esc or a click outside closes
-//! it. While it is open the shell sends no keys or menu commands to the App
+//! Material dialog until its close ("X") button, Esc or a click outside
+//! closes it. While it is open the shell sends no keys or menu commands to the App
 //! ([`is_open`]), so nothing acts on the session behind it.
 //! The logo is the primary lockup drawn for the theme's background: the
 //! light-on-dark one on a dark theme, the dark-on-light one on a light theme.
@@ -17,16 +17,14 @@
 
 use egui::Id;
 
-use crate::dialogs::{material_hint, material_modal_response};
-use crate::material::button::{ButtonKind, button};
-use crate::material::dialog::dialog_actions;
+use crate::dialogs::{material_hint, material_modal_closable};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
 /// Title of the dialog, also its accessible name.
 pub const ABOUT_TITLE: &str = "About CodeMason";
 
-/// The button that closes the dialog.
+/// The accessible name (and hover text) of the dialog's close button.
 pub const CLOSE_ABOUT: &str = "Close";
 
 /// The dialog's keyboard hint: the key it answers.
@@ -110,15 +108,15 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
     }
     let uri = logo_uri(palette.dark);
     let bytes = if palette.dark { LOGO_DARK } else { LOGO_LIGHT };
-    let mut close = false;
     // The Material dialog keeps inside a small window: narrower than the
     // logo's width if need be, its content scrolling past the window's height.
-    let modal = material_modal_response(
+    let (modal, closed) = material_modal_closable(
         ctx,
         palette,
         "codemason_about_modal",
         ABOUT_TITLE,
         LOGO_WIDTH,
+        CLOSE_ABOUT,
         |ui| {
             // The logo shrinks with the dialog, keeping its shape.
             let width = ui.available_width().min(LOGO_WIDTH);
@@ -139,15 +137,11 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
                 ui.hyperlink_to(REPOSITORY_URL, REPOSITORY_URL);
             });
             ui.add_space(space::LG);
-            dialog_actions(ui, |ui| {
-                close = button(ui, palette, ButtonKind::Text, None, CLOSE_ABOUT).clicked();
-            });
-            ui.add_space(space::MD);
             material_hint(ui, palette, HINT);
         },
     );
     // Esc or a click outside closes it too.
-    if close || modal.should_close() {
+    if closed || modal.should_close() {
         ctx.data_mut(|d| d.remove::<bool>(open_id()));
     }
     true

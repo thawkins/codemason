@@ -12,9 +12,9 @@
 //! resolved against the item's own folder.
 //!
 //! Esc closes it, as in the TUI: app-core owns the key (`input::handle_key`
-//! clears `research_view`) and the dialog's Close button sends that same Esc
-//! through the router ([`crate::dialogs::send_key`]), so a click and a key take
-//! one path.
+//! clears `research_view`) and the headline's close ("X") button sends that
+//! same Esc through the router ([`crate::dialogs::send_key`]), so a click and
+//! a key take one path.
 //!
 //! A report is long, so the keys the TUI pages it with work here too:
 //! PageUp/PageDown scroll, Up/Down by a line, and Ctrl+PageUp/PageDown jump to
@@ -38,9 +38,8 @@ use egui::Id;
 use egui_commonmark::CommonMarkCache;
 
 use crate::dialogs::output_view::lines;
-use crate::dialogs::{material_actions, material_hint, material_modal_sized, plain};
-use crate::material::button::HEIGHT as BUTTON_HEIGHT;
-use crate::material::dialog::dialog_headline;
+use crate::dialogs::{material_hint, material_modal_sized, plain, send_key};
+use crate::material::dialog::dialog_headline_close;
 use crate::metrics::{space, text_size};
 use crate::palette::palette_for;
 
@@ -52,7 +51,7 @@ pub const RESEARCH_VIEW_TITLE: &str = "Research report";
 pub const NO_REPORT_BODY: &str =
     "This item has no report body yet. Run Research > List > Update to write one.";
 
-/// The button that closes the viewer (Esc).
+/// The accessible name (and hover text) of the viewer's close button (Esc).
 pub const CLOSE_VIEW: &str = "Close";
 
 /// The viewer's key legend.
@@ -61,9 +60,9 @@ pub const FOOTER_HINT: &str = "PgUp/PgDn scroll  Ctrl+PgUp/PgDn jump  Esc close"
 /// Share of the window the viewer takes, each way.
 const SIZE_SHARE: egui::Vec2 = egui::vec2(0.86, 0.86);
 
-/// The viewer's footer: the Close button, its gaps and the hint line, which
-/// the report leaves free.
-const FOOTER_HEIGHT: f32 = BUTTON_HEIGHT + space::LG + space::MD + text_size::SMALL + space::XS;
+/// The viewer's footer: the gap and the hint line, which the report leaves
+/// free.
+const FOOTER_HEIGHT: f32 = space::LG + space::MD + text_size::SMALL + space::XS;
 
 /// The body's scroll area, whose id its position is read from.
 const BODY: &str = "codemason_research_view_body";
@@ -136,6 +135,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     let pushed = state.pushed.take();
     let key_scrolled = pushed.is_some_and(|(at, _)| at != offset_lines);
     let mut settled = None;
+    let mut close = false;
     let window = ctx.content_rect().size();
     let size = egui::vec2(
         (window.x * SIZE_SHARE.x).max(0.0),
@@ -148,7 +148,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         &title,
         size,
         |ui| {
-            dialog_headline(ui, &palette, &title);
+            close = dialog_headline_close(ui, &palette, &title, CLOSE_VIEW);
             let width = ui.available_width();
             let body = (ui.available_height() - FOOTER_HEIGHT).max(0.0);
             ui.allocate_ui(egui::vec2(width, body), |ui| {
@@ -186,11 +186,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 settled = Some((output, row));
             });
             ui.add_space(space::LG);
-            material_actions(ui, &palette, &[(CLOSE_VIEW, plain(Key::Esc))], true);
-            ui.add_space(space::MD);
             material_hint(ui, &palette, FOOTER_HINT);
         },
     );
+    // The close button is Esc's click, so both reach app-core the same way.
+    if close {
+        send_key(ctx, plain(Key::Esc));
+    }
     // Wherever the body settled is the report's position now - the wheel's, the
     // bar's or a key's - and the room it has is how far it can go, which is the
     // bound the next key pages inside.
