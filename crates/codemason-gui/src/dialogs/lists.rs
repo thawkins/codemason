@@ -12,8 +12,9 @@
 //! draw the rows as Material list items ([`super::pickers::entry_list_with`],
 //! shared with the pickers); a click moves the highlight (the state the
 //! arrows move), and the action row sends the key that does the same thing:
-//! Toggle sends Space, Switch sends Enter, Close sends Esc. The `/backend`
-//! rows carry a `badge` on the active backend.
+//! Toggle sends Space, Switch sends Enter, and the headline's close ("X")
+//! button sends Esc. The `/backend` rows carry a `badge` on the active
+//! backend.
 //!
 //! Dependencies: `codemason-app-core`, `codemason-agent`, `egui` and this
 //! crate's Material list, badge and palette.
@@ -23,7 +24,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::input_event::Key;
 
 use super::pickers::entry_list_with;
-use super::{action_row, material_hint, material_modal, plain};
+use super::{action_row, material_hint, material_modal_closable, plain, send_key};
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::ButtonKind;
 use crate::metrics::space;
@@ -53,7 +54,7 @@ pub const TOGGLE: &str = "Toggle";
 /// The button that switches to the highlighted backend (Enter).
 pub const SWITCH: &str = "Switch";
 
-/// The button that closes a list dialog (Esc).
+/// The accessible name (and hover text) of each dialog's close button (Esc).
 pub const CLOSE: &str = "Close";
 
 /// Width of a list dialog's content, in points.
@@ -112,12 +113,13 @@ pub fn show_mcp_discover(ctx: &egui::Context, app: &mut App) -> bool {
     let feedback = state.feedback.clone();
     let palette = palette_for(app, ctx);
     let mut clicked = None;
-    material_modal(
+    let (_, close) = material_modal_closable(
         ctx,
         &palette,
         "codemason_mcp_discover",
         MCP_DISCOVER_TITLE,
         WIDTH,
+        CLOSE,
         |ui| {
             if rows.is_empty() {
                 material_hint(ui, &palette, "No MCP servers detected.");
@@ -149,15 +151,12 @@ pub fn show_mcp_discover(ctx: &egui::Context, app: &mut App) -> bool {
             action_row(
                 ui,
                 &palette,
-                &[
-                    (
-                        TOGGLE,
-                        ButtonKind::Filled,
-                        &[plain(Key::Char(' '))],
-                        !rows.is_empty(),
-                    ),
-                    (CLOSE, ButtonKind::Text, &[plain(Key::Esc)], true),
-                ],
+                &[(
+                    TOGGLE,
+                    ButtonKind::Filled,
+                    &[plain(Key::Char(' '))],
+                    !rows.is_empty(),
+                )],
             );
             ui.add_space(space::MD);
             material_hint(
@@ -167,6 +166,10 @@ pub fn show_mcp_discover(ctx: &egui::Context, app: &mut App) -> bool {
             );
         },
     );
+    // The headline's close button is Esc's click.
+    if close {
+        send_key(ctx, plain(Key::Esc));
+    }
     if let Some((i, _)) = clicked
         && let Some(state) = app.mcp_discover.as_mut()
     {
@@ -198,12 +201,13 @@ pub fn show_plugins_list(ctx: &egui::Context, app: &mut App) -> bool {
     let feedback = state.feedback.clone();
     let palette = palette_for(app, ctx);
     let mut clicked = None;
-    material_modal(
+    let (_, close) = material_modal_closable(
         ctx,
         &palette,
         "codemason_plugins_list",
         PLUGINS_LIST_TITLE,
         WIDTH,
+        CLOSE,
         |ui| {
             if let Some(heading) = &heading {
                 material_hint(ui, &palette, heading);
@@ -233,15 +237,12 @@ pub fn show_plugins_list(ctx: &egui::Context, app: &mut App) -> bool {
             action_row(
                 ui,
                 &palette,
-                &[
-                    (
-                        TOGGLE,
-                        ButtonKind::Filled,
-                        &[plain(Key::Char(' '))],
-                        !rows.is_empty(),
-                    ),
-                    (CLOSE, ButtonKind::Text, &[plain(Key::Esc)], true),
-                ],
+                &[(
+                    TOGGLE,
+                    ButtonKind::Filled,
+                    &[plain(Key::Char(' '))],
+                    !rows.is_empty(),
+                )],
             );
             ui.add_space(space::MD);
             material_hint(
@@ -251,6 +252,10 @@ pub fn show_plugins_list(ctx: &egui::Context, app: &mut App) -> bool {
             );
         },
     );
+    // The headline's close button is Esc's click.
+    if close {
+        send_key(ctx, plain(Key::Esc));
+    }
     if let Some((i, _)) = clicked
         && let Some(state) = app.plugins_list.as_mut()
     {
@@ -303,12 +308,13 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
     let title = backend_title(active_kind);
     let palette = palette_for(app, ctx);
     let mut clicked = None;
-    material_modal(
+    let (_, close) = material_modal_closable(
         ctx,
         &palette,
         "codemason_backend_panel",
         &title,
         WIDTH,
+        CLOSE,
         |ui| {
             clicked = entry_list_with(
                 ui,
@@ -328,15 +334,16 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
             action_row(
                 ui,
                 &palette,
-                &[
-                    (SWITCH, ButtonKind::Filled, &[plain(Key::Enter)], selectable),
-                    (CLOSE, ButtonKind::Text, &[plain(Key::Esc)], true),
-                ],
+                &[(SWITCH, ButtonKind::Filled, &[plain(Key::Enter)], selectable)],
             );
             ui.add_space(space::MD);
             material_hint(ui, &palette, "Up/Down move  Enter switch  Esc close");
         },
     );
+    // The headline's close button is Esc's click.
+    if close {
+        send_key(ctx, plain(Key::Esc));
+    }
     if let Some((i, _)) = clicked
         && let Some(state) = app.backend_panel.as_mut()
     {

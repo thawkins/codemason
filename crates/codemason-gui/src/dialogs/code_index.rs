@@ -2,8 +2,8 @@
 //! and where it lives on disk.
 //!
 //! The Home tab's **Resources > CodeIndex** ([`crate::ribbon`]) opens it
-//! ([`open`]); [`show`] draws it in a Material dialog until the Close button,
-//! Esc or a click outside dismisses it. While it is open the shell sends no
+//! ([`open`]); [`show`] draws it in a Material dialog until its close ("X")
+//! button, Esc or a click outside dismisses it. While it is open the shell sends no
 //! keys or menu commands to the App ([`is_open`] and
 //! [`crate::dialogs::overlay_open`]), so nothing acts on the session behind it.
 //!
@@ -49,9 +49,7 @@ use codemason_codeindex::types::IndexStats;
 use codemason_types::strutil::format_size;
 use egui::Id;
 
-use crate::dialogs::{material_hint, material_modal_response};
-use crate::material::button::{ButtonKind, button};
-use crate::material::dialog::dialog_actions;
+use crate::dialogs::{material_hint, material_modal_closable};
 use crate::material::list::{ListColors, list_item_inked};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, readable_text, rgb};
@@ -59,7 +57,7 @@ use crate::palette::{Palette, readable_text, rgb};
 /// Title of the dialog, also its accessible name.
 pub const CODE_INDEX_TITLE: &str = "Code Index";
 
-/// The button that closes the dialog.
+/// The accessible name (and hover text) of the dialog's close button.
 pub const CLOSE_CODE_INDEX: &str = "Close";
 
 /// The caption over the index's location.
@@ -612,13 +610,13 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> bool {
         return false;
     }
     let report = report(app);
-    let mut close = false;
-    let modal = material_modal_response(
+    let (modal, close) = material_modal_closable(
         ctx,
         palette,
         "codemason_code_index_modal",
         CODE_INDEX_TITLE,
         WIDTH,
+        CLOSE_CODE_INDEX,
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             // The value is the supporting line, which is elided and shows whole
@@ -654,11 +652,7 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> bool {
                     .color(rgb(palette.m3.on_surface)),
             );
             ui.add_space(space::LG);
-            dialog_actions(ui, |ui| {
-                close = button(ui, palette, ButtonKind::Text, None, CLOSE_CODE_INDEX).clicked();
-            });
             if let Some(hint) = &report.hint {
-                ui.add_space(space::MD);
                 material_hint(ui, palette, hint);
             }
         },

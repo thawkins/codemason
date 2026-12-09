@@ -407,15 +407,17 @@ per-project state lives in `.codemason/`. Start with
   viewer with the transcript's own renderer, which pages with
   PageUp/PageDown, moves a line at a time with the arrows and jumps to either
   end with Ctrl+PageUp/PageDown, its position shared with the wheel and the
-  scroll bar; each button is named for the item it acts on, `Close`/`Esc`
-  leaves both alone, and the table is re-read whenever the dialog opens - off
+  scroll bar; each button is named for the item it acts on, the `X` in the
+  dialog's headline or `Esc` leaves both alone, and the table is re-read
+  whenever the dialog opens - off
   the UI thread, so the dialog opens at once in a reading state and fills when
   the scan lands rather than freezing the window on a large collection, and
   its columns scroll sideways so the two buttons stay reachable in a window
   too narrow to hold them). A **Help** tab's **About** opens a
   Material dialog with the CodeMason lockup (dark or light to match the theme),
-  the version and the repository link; Close, `Esc` or a click outside dismisses
-  it, it fits the smallest window, and app shortcuts do not act behind it.
+  the version and the repository link; the `X` in its headline, `Esc` or a click
+  outside dismisses it, it fits the smallest window, and app shortcuts do not
+  act behind it.
   Without a display
   (an SSH session) `cdmn` exits with a pointer to `cdmn run`
 - **Telemetry export health** — every OTLP metric export outcome is classified

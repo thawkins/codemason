@@ -515,7 +515,7 @@ fn test_output_view_renders_scrolls_with_keys_and_esc_closes() {
 }
 
 #[test]
-fn test_output_view_is_a_material_dialog_with_one_filled_close() {
+fn test_output_view_is_a_material_dialog_with_one_close_in_the_headline() {
     let (_rt, _events, mut harness) = rig(|app| {
         app.session.messages = vec![Message::user_text(SESSION, "one line of output")];
         app.output_view = Some(OutputViewState {
@@ -533,8 +533,8 @@ fn test_output_view_is_a_material_dialog_with_one_filled_close() {
     harness.run();
 
     // The overlay is a Material dialog (`Role::Dialog` carrying its title)
-    // holding the transcript, with one action: the filled Close, which sends
-    // Esc through app-core.
+    // holding the transcript, with one close button in its headline, which
+    // sends Esc through app-core.
     harness.get_by_role_and_label(Role::Dialog, "Output: build [tm-001]");
     harness
         .get_by_role_and_label(Role::Button, VIEW_CLOSE)
@@ -542,7 +542,7 @@ fn test_output_view_is_a_material_dialog_with_one_filled_close() {
     harness.run();
     assert!(
         harness.state().app().output_view.is_none(),
-        "the Material Close closes the overlay"
+        "the headline's close closes the overlay"
     );
 }
 
@@ -568,7 +568,7 @@ fn test_output_view_footer_names_the_keys() {
 }
 
 #[test]
-fn test_output_view_keeps_its_close_at_the_foot_when_empty() {
+fn test_output_view_keeps_its_close_in_the_headline_when_empty() {
     let (_rt, _events, mut harness) = rig(|app| {
         app.output_view = Some(OutputViewState {
             target: OutputViewTarget::TeamMember {
@@ -583,8 +583,8 @@ fn test_output_view_keeps_its_close_at_the_foot_when_empty() {
         });
     });
     harness.run();
-    // An empty target's one-line note must not pull the actions up into the
-    // middle of the dialog: they stay at its foot, over the key legend.
+    // An empty target's one-line note must not move the close button: it stays
+    // in the headline, at the dialog's top right, whatever the body holds.
     let dialog = harness
         .get_by_role_and_label(Role::Dialog, "Output: build [tm-001]")
         .rect();
@@ -592,8 +592,12 @@ fn test_output_view_keeps_its_close_at_the_foot_when_empty() {
         .get_by_role_and_label(Role::Button, VIEW_CLOSE)
         .rect();
     assert!(
-        dialog.bottom() - close.bottom() < 80.0,
-        "Close sits at the foot: {close:?} in {dialog:?}"
+        close.top() - dialog.top() < 80.0,
+        "the close sits in the headline: {close:?} in {dialog:?}"
+    );
+    assert!(
+        dialog.right() - close.right() < 80.0,
+        "the close sits at the right edge: {close:?} in {dialog:?}"
     );
 }
 

@@ -40,7 +40,9 @@
 use codemason_app_core::app::App;
 use codemason_app_core::input_event::{Key, KeyInput};
 
-use super::{action_row, material_actions, material_hint, material_modal, plain};
+use super::{
+    action_row, material_actions, material_hint, material_modal, material_modal_closable, plain,
+};
 use crate::material::button::ButtonKind;
 use crate::material::dialog::dialog_body;
 use crate::metrics::space;
@@ -858,7 +860,8 @@ pub fn memory_view_title(id: i64, category: &str) -> String {
 
 /// Draw the full-memory view (`App::memory_view`) the Memory panel opens
 /// with Enter: the memory's id, category, confidence, source and update
-/// time, then its content. Esc (or Close) closes it through app-core.
+/// time, then its content. Esc (or the headline's close button) closes it
+/// through app-core.
 ///
 /// # Arguments
 ///
@@ -875,12 +878,13 @@ pub fn show_memory_view(ctx: &egui::Context, app: &mut App) -> bool {
     let row = &view.row;
     let title = memory_view_title(row.id, &row.category);
     let palette = crate::palette::palette_for(app, ctx);
-    material_modal(
+    let (_, close) = material_modal_closable(
         ctx,
         &palette,
         "codemason_memory_view_dialog",
         &title,
         WIDTH,
+        super::output_view::CLOSE,
         |ui| {
             material_hint(ui, &palette, &format!("ID: {}", row.id));
             material_hint(ui, &palette, &format!("Category: {}", row.category));
@@ -897,15 +901,12 @@ pub fn show_memory_view(ctx: &egui::Context, app: &mut App) -> bool {
                     ui.label(row.content.as_str());
                 });
             ui.add_space(space::LG);
-            // A read-only view has one action, and it is the emphasised one.
-            action_row(
-                ui,
-                &palette,
-                &[(super::output_view::CLOSE, ButtonKind::Filled, &[ESC], true)],
-            );
-            ui.add_space(space::LG);
             material_hint(ui, &palette, "Esc close");
         },
     );
+    // The headline's close button is Esc's click.
+    if close {
+        super::send_key(ctx, ESC);
+    }
     true
 }

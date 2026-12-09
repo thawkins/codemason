@@ -4,11 +4,12 @@
 //! `?` panel shows, while `App::show_shortcuts` is set. `?` on an empty
 //! prompt opens it (the key router forwards that `?`, see
 //! [`crate::keys::is_prompt_app_key`]); Esc or `?` closes it, as in the TUI,
-//! and the Close button sends Esc.
+//! and the headline's close ("X") button sends Esc.
 //!
 //! The table is drawn as Material two-line list items: the description is the
 //! row's headline and the key chord its trailing text, so a long chord never
-//! squeezes the description. One filled `Close` is the panel's only action.
+//! squeezes the description. The headline's close ("X") is the panel's only
+//! button.
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
 
@@ -16,7 +17,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::input_event::Key;
 use codemason_app_core::shortcuts::KEYBINDINGS;
 
-use super::{body_height, material_actions, material_hint, material_modal, plain};
+use super::{body_height, material_hint, material_modal_closable, plain, send_key};
 use crate::material::list::list_item;
 use crate::metrics::space;
 use crate::palette::palette_for;
@@ -24,7 +25,7 @@ use crate::palette::palette_for;
 /// Title and accessible label of the panel.
 pub const SHORTCUTS_TITLE: &str = "Keyboard shortcuts";
 
-/// The button that closes the panel (Esc).
+/// The accessible name (and hover text) of the panel's close button.
 pub const CLOSE: &str = "Close";
 
 /// Width of the panel's content, in points.
@@ -48,12 +49,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         return false;
     }
     let palette = palette_for(app, ctx);
-    material_modal(
+    let (_, closed) = material_modal_closable(
         ctx,
         &palette,
         "codemason_shortcuts_panel",
         SHORTCUTS_TITLE,
         WIDTH,
+        CLOSE,
         |ui| {
             let height = body_height(ctx, LIST_SHARE, super::DIALOG_CHROME);
             egui::ScrollArea::vertical()
@@ -69,10 +71,12 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     });
                 });
             ui.add_space(space::LG);
-            material_actions(ui, &palette, &[(CLOSE, plain(Key::Esc))], true);
-            ui.add_space(space::MD);
             material_hint(ui, &palette, "Press Esc or ? to close");
         },
     );
+    // The close button is Esc's click: one key handling for both.
+    if closed {
+        send_key(ctx, plain(Key::Esc));
+    }
     true
 }

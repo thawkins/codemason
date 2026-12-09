@@ -21,7 +21,7 @@
 //! This dialog lists the entries as Material list items with the highlight
 //! (`selected`). Clicking an entry moves the highlight (the state the arrows
 //! move); a double click or the Select / Restore button sends Enter, Copy
-//! sends `c` and Close sends Esc.
+//! sends `c` and the headline's close ("X") button sends Esc.
 //!
 //! Dependencies: `codemason-app-core`, `egui`, this crate's Material list
 //! and the palette.
@@ -29,7 +29,7 @@
 use codemason_app_core::app::App;
 use codemason_app_core::input_event::Key;
 
-use super::{DIALOG_CHROME, action_row, material_hint, material_modal, plain, send_key};
+use super::{DIALOG_CHROME, action_row, material_hint, material_modal_closable, plain, send_key};
 use crate::material::button::ButtonKind;
 use crate::material::list::list_item_with;
 use crate::metrics::space;
@@ -47,7 +47,7 @@ pub const THEME_TITLE: &str = "Theme";
 /// The theme picker's button that keeps the previewed theme (Enter).
 pub const APPLY_THEME: &str = "Apply";
 
-/// The theme picker's button that restores the previous theme (Esc).
+/// The theme picker's close button: it restores the previous theme (Esc).
 pub const CANCEL_THEME: &str = "Cancel";
 
 /// The accessible label (and hover text) of the edit button on the theme
@@ -171,12 +171,13 @@ pub fn show_history(ctx: &egui::Context, app: &mut App) -> bool {
     let hints = no_hints(rows.len());
     let palette = palette_for(app, ctx);
     let mut clicked = None;
-    material_modal(
+    let (_, close) = material_modal_closable(
         ctx,
         &palette,
         "codemason_history_picker",
         HISTORY_TITLE,
         WIDTH,
+        CLOSE,
         |ui| {
             material_hint(ui, &palette, &entries_line(rows.len(), ""));
             ui.add_space(space::SM);
@@ -207,7 +208,6 @@ pub fn show_history(ctx: &egui::Context, app: &mut App) -> bool {
                         &[plain(Key::Char('c'))],
                         !rows.is_empty(),
                     ),
-                    (CLOSE, ButtonKind::Text, &[plain(Key::Esc)], true),
                 ],
             );
             ui.add_space(space::MD);
@@ -218,6 +218,10 @@ pub fn show_history(ctx: &egui::Context, app: &mut App) -> bool {
             );
         },
     );
+    // The headline's close button is Esc's click.
+    if close {
+        send_key(ctx, plain(Key::Esc));
+    }
     if let Some((i, choose)) = clicked
         && let Some(picker) = app.history_picker.as_mut()
     {
@@ -255,12 +259,13 @@ pub fn show_theme(ctx: &egui::Context, app: &mut App) -> bool {
     let palette = palette_for(app, ctx);
     let mut clicked = None;
     let mut edit = None;
-    material_modal(
+    let (_, close) = material_modal_closable(
         ctx,
         &palette,
         "codemason_theme_picker",
         THEME_TITLE,
         WIDTH,
+        CANCEL_THEME,
         |ui| {
             material_hint(ui, &palette, "The window previews the highlighted theme.");
             ui.add_space(space::SM);
@@ -282,15 +287,12 @@ pub fn show_theme(ctx: &egui::Context, app: &mut App) -> bool {
             action_row(
                 ui,
                 &palette,
-                &[
-                    (
-                        APPLY_THEME,
-                        ButtonKind::Filled,
-                        &[plain(Key::Enter)],
-                        !rows.is_empty(),
-                    ),
-                    (CANCEL_THEME, ButtonKind::Text, &[plain(Key::Esc)], true),
-                ],
+                &[(
+                    APPLY_THEME,
+                    ButtonKind::Filled,
+                    &[plain(Key::Enter)],
+                    !rows.is_empty(),
+                )],
             );
             ui.add_space(space::MD);
             material_hint(
@@ -300,6 +302,10 @@ pub fn show_theme(ctx: &egui::Context, app: &mut App) -> bool {
             );
         },
     );
+    // The headline's close button is Esc's click.
+    if close {
+        send_key(ctx, plain(Key::Esc));
+    }
     if let Some(i) = edit
         && let Some(name) = rows.get(i)
     {
@@ -373,12 +379,13 @@ pub fn show_config_saves(ctx: &egui::Context, app: &mut App) -> bool {
     let dir = picker.config_dir.display().to_string();
     let palette = palette_for(app, ctx);
     let mut clicked = None;
-    material_modal(
+    let (_, close) = material_modal_closable(
         ctx,
         &palette,
         "codemason_config_save_picker",
         CONFIG_SAVES_TITLE,
         WIDTH,
+        CLOSE,
         |ui| {
             material_hint(
                 ui,
@@ -400,20 +407,21 @@ pub fn show_config_saves(ctx: &egui::Context, app: &mut App) -> bool {
             action_row(
                 ui,
                 &palette,
-                &[
-                    (
-                        RESTORE,
-                        ButtonKind::Filled,
-                        &[plain(Key::Enter)],
-                        !rows.is_empty(),
-                    ),
-                    (CLOSE, ButtonKind::Text, &[plain(Key::Esc)], true),
-                ],
+                &[(
+                    RESTORE,
+                    ButtonKind::Filled,
+                    &[plain(Key::Enter)],
+                    !rows.is_empty(),
+                )],
             );
             ui.add_space(space::MD);
             material_hint(ui, &palette, "Up/Down navigate  Enter restore  Esc close");
         },
     );
+    // The headline's close button is Esc's click.
+    if close {
+        send_key(ctx, plain(Key::Esc));
+    }
     if let Some((i, choose)) = clicked
         && let Some(picker) = app.config_save_picker.as_mut()
     {

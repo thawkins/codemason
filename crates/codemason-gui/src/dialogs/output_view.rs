@@ -25,31 +25,31 @@
 //! `egui`.
 //!
 //! The overlay is a Material dialog of a fixed size (the TUI's 90 x 70
-//! share of the window) that draws its own headline, the virtualised
-//! transcript in its body and one filled `Close` above the key legend.
+//! share of the window) that draws its own headline with the close ("X")
+//! button at its right, the virtualised transcript in its body and the key
+//! legend under it.
 
 use codemason_app_core::app::App;
 use codemason_app_core::input_event::Key;
 
-use super::{material_actions, material_hint, material_modal_sized, plain};
-use crate::material::button::HEIGHT as BUTTON_HEIGHT;
-use crate::metrics::space;
+use super::{material_hint, material_modal_sized, plain, send_key};
+use crate::material::dialog::dialog_headline_close;
+use crate::metrics::{space, text_size};
 use crate::palette::palette_for;
 use crate::panels::messages::{MessageSource, MessagesView, ScrollTo};
 
 /// Accessible label of the output transcript.
 pub const OUTPUT_LABEL: &str = "Output";
 
-/// The button that closes the overlay (Esc).
+/// The accessible name (and hover text) of the overlay's close button (Esc).
 pub const CLOSE: &str = "Close";
 
 /// Share of the window the overlay takes, as the TUI's 90 x 70 frame.
 const SIZE_SHARE: egui::Vec2 = egui::vec2(0.8, 0.7);
 
-/// The overlay's footer: the Close button, its gap and the hint line, which
-/// the transcript leaves free.
-const FOOTER_HEIGHT: f32 =
-    BUTTON_HEIGHT + space::LG + space::MD + crate::metrics::text_size::SMALL + space::XS;
+/// The overlay's footer: the gap and the hint line, which the transcript
+/// leaves free.
+const FOOTER_HEIGHT: f32 = space::LG + space::MD + text_size::SMALL + space::XS;
 
 /// What the overlay shows while its target has produced no output.
 pub const NO_OUTPUT: &str = "No output yet for this target";
@@ -129,6 +129,7 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
     let follow_app = key_scrolled || std::mem::take(&mut state.force_scroll);
     let palette = palette_for(app, ctx);
     let mut scroll = None;
+    let mut close = false;
     let window = ctx.content_rect().size();
     let size = egui::vec2(
         (window.x * SIZE_SHARE.x).max(0.0),
@@ -141,7 +142,7 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
         &content.title,
         size,
         |ui| {
-            crate::material::dialog::dialog_headline(ui, &palette, &content.title);
+            close = dialog_headline_close(ui, &palette, &content.title, CLOSE);
             let width = ui.available_width();
             let body = (ui.available_height() - FOOTER_HEIGHT).max(0.0);
             if content.messages.is_empty() {
@@ -202,11 +203,13 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
                 });
             }
             ui.add_space(space::LG);
-            material_actions(ui, &palette, &[(CLOSE, plain(Key::Esc))], true);
-            ui.add_space(space::MD);
             material_hint(ui, &palette, FOOTER_HINT);
         },
     );
+    // The close button is Esc's click, so both reach app-core the same way.
+    if close {
+        send_key(ctx, plain(Key::Esc));
+    }
     if let (Some(geometry), Some(view)) = (scroll, app.output_view.as_mut()) {
         let row = geometry.row_height.max(1.0);
         let max_lines = lines(geometry.max_offset / row);

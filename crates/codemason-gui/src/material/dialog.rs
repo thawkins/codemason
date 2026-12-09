@@ -7,12 +7,17 @@
 //! which right-aligns its
 //! buttons. [`dialog_actions_wrapped`] is the same row for a surface narrower
 //! than its buttons: it wraps where `dialog_actions` would overflow.
+//! [`dialog_headline_close`] is the headline of a dialog that can be
+//! dismissed: the title with one close ("X") icon button at its right, the
+//! place a side sheet ([`super::sheet::sheet_header`]) puts its close too.
 //!
-//! Dependencies: `egui`, and this crate's palette and metrics.
+//! Dependencies: `egui`, and this crate's palette, icons and metrics.
 
 use egui::{CornerRadius, Frame, InnerResponse, Layout, Margin};
 
 use super::elevation_shadow;
+use super::icon_button::{IconButtonKind, icon_button};
+use crate::icons::Icon;
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 
@@ -45,6 +50,67 @@ pub fn dialog_headline(ui: &mut egui::Ui, palette: &Palette, text: &str) {
             .color(rgb(palette.m3.on_surface)),
     );
     ui.add_space(space::LG);
+}
+
+/// Draw a dismissable dialog's headline: its title, and a close ("X") icon
+/// button at the right of the same row, followed by the gap before the body.
+///
+/// This is the one close affordance a dialog draws: the X sits where the rest
+/// of the window puts a close - a side sheet's header
+/// ([`super::sheet::sheet_header`]) and the diff pane - so a dialog is never
+/// closed from its foot while a sheet is closed from its head. The button is
+/// [`Icon::Cross`] with `close_label` as its accessible name and hover text,
+/// so a caller's key handling (`Esc` and a click on the backdrop) and this
+/// click are the same action.
+///
+/// # Arguments
+///
+/// * `ui` - the dialog's ui.
+/// * `palette` - the colours.
+/// * `text` - the headline: the dialog's title.
+/// * `close_label` - the close button's accessible name and hover text.
+///
+/// # Returns
+///
+/// `true` when the close button was clicked.
+pub fn dialog_headline_close(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    text: &str,
+    close_label: &str,
+) -> bool {
+    let closed = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::SM;
+            // The button reserves its square at the row's right edge and the
+            // title takes the room it leaves, cut there (with its whole text on
+            // hover) rather than wrapped: a headline is one line, and a long
+            // one - a research item's name - must never push the close button
+            // out of the dialog.
+            let title_width =
+                (ui.available_width() - super::icon_button::SIZE - space::SM).max(0.0);
+            ui.add_sized(
+                egui::vec2(title_width, super::icon_button::SIZE),
+                egui::Label::new(
+                    egui::RichText::new(text)
+                        .size(HEADLINE_SIZE)
+                        .color(rgb(palette.m3.on_surface)),
+                )
+                .truncate(),
+            );
+            icon_button(
+                ui,
+                palette,
+                IconButtonKind::Standard,
+                Icon::Cross,
+                close_label,
+                None,
+            )
+            .clicked()
+        })
+        .inner;
+    ui.add_space(space::LG);
+    closed
 }
 
 /// Draw a dialog's body text, wrapped, followed by the gap before its
