@@ -962,6 +962,9 @@ pub(crate) fn material_modal_closable<R>(
 /// [`material_modal_closable`] draw: `close_label` adds the headline's close
 /// button (`None` draws the plain headline).
 ///
+/// The headline stays put: only the body below it scrolls, so a tall dialog's
+/// close button is reachable from any scroll position.
+///
 /// # Returns
 ///
 /// egui's modal response, and whether the close button was clicked (always
@@ -994,18 +997,24 @@ fn modal_response<R>(
             // its (possibly taller) content. A scope's response is made
             // before its content, so it stays beneath the dialog's buttons.
             let shown = ui.scope(|ui| {
+                // The headline is drawn above the body's scroller rather than
+                // inside it, and the body gets the room it leaves. Scrolling a
+                // tall dialog - Code Index, the memory viewer - to read its
+                // lower rows used to carry the only close button (the X this
+                // headline carries) out of view with it, so closing meant
+                // scrolling back to the top first.
+                let top = ui.cursor().min.y;
+                match close_label {
+                    Some(label) => {
+                        closed = dialog_headline_close(ui, palette, title, label);
+                    }
+                    None => dialog_headline(ui, palette, title),
+                }
+                let body_height = (max_height - (ui.cursor().min.y - top)).max(0.0);
                 egui::ScrollArea::vertical()
                     .id_salt("material_dialog_body")
-                    .max_height(max_height)
-                    .show(ui, |ui| {
-                        match close_label {
-                            Some(label) => {
-                                closed = dialog_headline_close(ui, palette, title, label);
-                            }
-                            None => dialog_headline(ui, palette, title),
-                        }
-                        add_contents(ui)
-                    })
+                    .max_height(body_height)
+                    .show(ui, add_contents)
                     .inner
             });
             shown

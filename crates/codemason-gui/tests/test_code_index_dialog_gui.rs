@@ -463,3 +463,87 @@ fn test_code_index_row_colour_lifts_a_role_too_dim_for_text() {
         ListColors::normal(&palette).variant
     );
 }
+
+#[test]
+fn test_code_index_headline_stays_put_while_its_body_scrolls() {
+    // Only the body of this dialog scrolls. The headline used to be drawn inside
+    // the body's scroller, so reading the bottom of a tall report in a short
+    // window carried the dialog's only close button out of view with it, and
+    // closing meant scrolling back to the top first.
+    let root = project("codeindex-dialog-scroll");
+    std::fs::write(
+        root.join("thing.rs"),
+        "pub fn thing() -> u32 { 42 }\nstruct Thing;\n",
+    )
+    .expect("scratch source");
+    let mut app = support::make_app();
+    app.cwd_path = root.clone();
+    app.code_index = Some(indexed(&root, "thing.rs"));
+    app.code_index_enabled = true;
+    let first_row = report(&app).rows[0].label.clone();
+
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    app.themes = ThemeCatalog::builtin();
+    app.theme = ThemeSelection::Named("document-light".to_string());
+    let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let (_logs_tx, logs) = tui_log_channel(64);
+    let shell = Shell::new(app)
+        .with_keymap(default_keymap(Platform::Linux))
+        .with_sources(events, logs, runtime.handle().clone());
+    // Short enough that the report cannot fit, so its body has to scroll.
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1400.0, 460.0))
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
+    harness.run();
+    harness.get_by_label("CodeIndex").click();
+    harness.run();
+
+    let dialog = harness
+        .query_all_by_label(CODE_INDEX_TITLE)
+        .find(|node| node.accesskit_node().role() == egui::Role::Dialog)
+        .expect("the dialog")
+        .rect();
+    let close_before = harness.get_by_label(CLOSE_CODE_INDEX).rect();
+    let first_before = harness
+        .query_all_by_label(&first_row)
+        .find(|node| node.accesskit_node().role() == egui::Role::ListItem)
+        .expect("the report's first row")
+        .rect();
+
+    // Scroll the body a few pages down.
+    harness.hover_at(dialog.center());
+    harness.run_steps(3);
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Page,
+        delta: egui::vec2(0.0, -3.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    // The scroll area animates towards its new offset, so run the frames it
+    // asks for rather than waiting for a still one.
+    harness.run_steps(30);
+
+    let first_after = harness
+        .query_all_by_label(&first_row)
+        .find(|node| node.accesskit_node().role() == egui::Role::ListItem)
+        .map(|node| node.rect());
+    assert_ne!(
+        first_after,
+        Some(first_before),
+        "the body did not scroll, so this test would prove nothing"
+    );
+
+    // The close button did not move, and is still in the dialog's top.
+    let close_after = harness.get_by_label(CLOSE_CODE_INDEX).rect();
+    assert!(
+        (close_after.top() - close_before.top()).abs() < 0.5,
+        "the X scrolled with the body: {close_before:?} -> {close_after:?}"
+    );
+    assert!(close_after.top() >= dialog.top());
+    assert!(
+        close_after.bottom() <= dialog.center().y,
+        "the X belongs in the dialog's headline: {close_after:?} in {dialog:?}"
+    );
+}
