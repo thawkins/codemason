@@ -241,6 +241,106 @@ async fn export_and_import_round_trip_all_sidecars() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Cron session behaviour survives the round trip.
+// ---------------------------------------------------------------------------
+
+/// A schedule created with `--keep-session` (`reset_session = false`) must come
+/// back out of an archive still keeping its session history, rather than
+/// silently reverting to a restart-each-run event.
+#[tokio::test]
+#[serial_test::serial]
+async fn export_and_import_preserves_a_keep_session_cron_job() {
+    let (storage, session_id) = seeded_storage();
+    let mut cron = CronEvent::new(
+        "cron-keep".to_string(),
+        "general".to_string(),
+        "continue the work".to_string(),
+        CronSchedule::repeat_now(300),
+        "every 5m".to_string(),
+        chrono::Utc::now(),
+    );
+    cron.reset_session = false;
+    storage.insert_cron_event(&cron).expect("insert cron event");
+
+    let dir = crate::test_temp_dir().expect("archive dir");
+    let archive_path = dir.path().join("keep-session.tar.gz");
+    let export_config = ArchiveConfig {
+        include_cron: true,
+        ..Default::default()
+    };
+    export_session_archive(&storage, None, &session_id, &archive_path, &export_config)
+        .expect("export");
+
+    let target = Arc::new(Storage::open_in_memory().expect("target storage"));
+    let import_config = ImportConfig {
+        activate_cron: true,
+        verify_checksums: true,
+        ..Default::default()
+    };
+    let result = import_session_archive(&target, None, &archive_path, &import_config)
+        .await
+        .expect("import");
+    assert_eq!(result.cron_jobs_imported, 1, "the cron job is imported");
+
+    let imported = target.list_cron_events().expect("list cron");
+    assert_eq!(imported.len(), 1);
+    assert!(
+        !imported[0].reset_session,
+        "a keep-session schedule must stay keep-session after a round trip"
+    );
+}
+
+/// An archive written before the `reset_session` key existed carries no such
+/// field; importing it must keep the old restart-each-run behaviour.
+#[tokio::test]
+async fn import_defaults_a_cron_job_without_a_reset_session_key_to_restart() {
+    let dir = crate::test_temp_dir().expect("dir");
+    let archive_path = dir.path().join("legacy-cron.tar.gz");
+    let cron_jobs = serde_json::to_vec(&json!([{
+        "id": "cron-legacy",
+        "agent_type": "general",
+        "prompt": "old archive entry",
+        "schedule_form": "repeat_now",
+        "start_at": null,
+        "duration_secs": 300,
+        "schedule_raw": "every 5m",
+        "enabled": true,
+        "next_due": "2024-01-01T00:00:00Z",
+        "created_at": "2024-01-01T00:00:00Z",
+        "last_fired": null,
+        "stateful": false,
+    }]))
+    .expect("cron json");
+
+    write_crafted_archive(
+        &archive_path,
+        &[
+            ("manifest.json", &manifest_json("/tmp", json!({}))),
+            ("transcript.json", b"[]"),
+            ("cron_jobs.json", &cron_jobs[..]),
+        ],
+    );
+
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let config = ImportConfig {
+        activate_cron: true,
+        verify_checksums: false,
+        ..Default::default()
+    };
+    let result = import_session_archive(&storage, None, &archive_path, &config)
+        .await
+        .expect("import");
+    assert_eq!(result.cron_jobs_imported, 1, "the cron job is imported");
+
+    let imported = storage.list_cron_events().expect("list cron");
+    assert_eq!(imported.len(), 1);
+    assert!(
+        imported[0].reset_session,
+        "an archive with no reset_session key must keep the restart behaviour"
+    );
+}
+
 #[tokio::test]
 #[serial_test::serial]
 async fn export_triggers_without_an_engine_yields_no_rules() {

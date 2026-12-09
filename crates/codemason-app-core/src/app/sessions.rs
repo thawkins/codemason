@@ -1298,7 +1298,30 @@ impl App {
     /// Returns a message while the focused session is running a turn, or
     /// when a replacement session cannot be created.
     pub fn close_focused_session(&mut self) -> Result<(), String> {
-        if self.session.is_processing {
+        self.close_focused_session_allowing(false)
+    }
+
+    /// [`Self::close_focused_session`], also closing a view that is processing a
+    /// turn while `allow_processing` is set.
+    ///
+    /// The delete path sets it for a session whose turn was started on someone
+    /// else's behalf - a cron run, which the view reports exactly as it reports a
+    /// turn the person typed. That run is being cancelled as part of the delete,
+    /// so it is not a reason to keep the view: refusing here made a session
+    /// undeletable for as long as it was open and its scheduled run was going,
+    /// and the row has no other way to reach that run.
+    ///
+    /// # Arguments
+    ///
+    /// * `allow_processing` - close the view even while it is running a turn.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message while the focused session is running a turn (and
+    /// `allow_processing` is not set), or when a replacement session cannot be
+    /// created.
+    fn close_focused_session_allowing(&mut self, allow_processing: bool) -> Result<(), String> {
+        if self.session.is_processing && !allow_processing {
             return Err("this session is running; press Esc to stop it first".to_string());
         }
         let closing = self.session.session_id.clone();
@@ -2218,18 +2241,25 @@ impl App {
     }
 
     /// Refuses deleting session `id` while it, or any session in its `tree`
-    /// (sub-agent, teammate, skill sessions), is running: deleting removes
-    /// the whole tree, and a running child would keep writing into it.
+    /// (sub-agent, teammate, skill sessions), is running work the tree started:
+    /// deleting removes the whole tree, and a running child would keep writing
+    /// into it.
     ///
-    /// A run that was started *in* a session rather than *by* one is not a
-    /// child of it. A cron schedule starts its run in a session of its own and
-    /// names the scheduler, not the session, as the run's parent, so while that
-    /// run executes the session is neither processing a turn nor holding a
-    /// sub-agent - and the session is the only thing the run writes to, which
-    /// is why [`App::delete_session_by_id_with`] stops it and deletes rather
-    /// than refusing. Refusing here instead would strand the row: a scheduled
-    /// run has no Stop control of its own, and its session is not the focused
-    /// view whose Stop button cancels it.
+    /// A run that was started *in* a session rather than *by* one is not a child
+    /// of it. A cron schedule starts its run in a session of its own and names the
+    /// scheduler, not the session, as the run's parent, so that run is the tree's
+    /// only work in it and [`App::delete_session_by_id_with`] stops it and
+    /// deletes rather than refusing - see [`Self::runs_started_elsewhere`].
+    /// Refusing instead would strand the row: a scheduled run has no Stop control
+    /// of its own, and its session is not the focused view whose Stop button
+    /// cancels it.
+    ///
+    /// Opening such a session changes how its run looks without changing what it
+    /// is: the view binds the scheduled run's turn and reports `is_processing`,
+    /// which is exactly what a turn the person typed reports. The running check
+    /// therefore exempts a session whose only run was started elsewhere - the
+    /// delete cancels it just the same - and [`App::close_focused_session`] is
+    /// told to close that view by the delete path.
     ///
     /// # Arguments
     ///
@@ -2240,7 +2270,29 @@ impl App {
     ///
     /// Returns the reason the tree is busy.
     fn check_tree_idle(&self, id: &str, tree: &[String]) -> Result<(), String> {
-        if self.session_is_running(id) {
+        self.check_tree_idle_with(id, tree, &self.runs_started_elsewhere(tree))
+    }
+
+    /// [`Self::check_tree_idle`] against a run list the caller already read, so a
+    /// delete judges and cancels the same set of runs.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the session being deleted.
+    /// * `tree` - its id and the ids of the sessions a delete removes with it.
+    /// * `started_elsewhere` - the runs in the tree that no session in it
+    ///   started, as [`Self::runs_started_elsewhere`] reports them.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the tree is busy.
+    fn check_tree_idle_with(
+        &self,
+        id: &str,
+        tree: &[String],
+        started_elsewhere: &[(String, String)],
+    ) -> Result<(), String> {
+        if self.session_is_running(id) && started_elsewhere.is_empty() {
             return Err("that session is running; stop it first".to_string());
         }
         let busy = tree
@@ -2267,21 +2319,42 @@ impl App {
     /// parent, so nothing in the tree owns it and the tree's own row is the
     /// only place it can be ended from.
     ///
+    /// Two populations are read, because neither is complete on its own.
+    /// `active_tasks` is this window's event-driven mirror, and a cron run's start
+    /// event is addressed to the scheduler, not to the session it runs in, so this
+    /// window's session-lineage filter drops it - the mirror can be missing the
+    /// task until the periodic reconciliation, which is after the delete. The
+    /// registry is the live record and knows the task from the moment it is
+    /// registered, which is before the run's first event, so the union is what
+    /// makes "delete while it runs" reach a run this window never heard about.
+    ///
     /// # Arguments
     ///
     /// * `tree` - the sessions a delete removes.
     ///
     /// # Returns
     ///
-    /// The tasks to cancel, in `active_tasks` order.
+    /// The tasks to cancel, mirror order first and registry-only runs after.
     fn runs_started_elsewhere(&self, tree: &[String]) -> Vec<(String, String)> {
-        self.active_tasks
+        let started_elsewhere = |task: &codemason_agent::task::TaskEntry| {
+            !task.status.is_terminal()
+                && tree.iter().any(|sid| &task.child_session_id == sid)
+                && !tree.iter().any(|sid| &task.parent_session_id == sid)
+        };
+        let mut runs: Vec<(String, String)> = self
+            .active_tasks
             .iter()
-            .filter(|task| !task.status.is_terminal())
-            .filter(|task| tree.iter().any(|sid| &task.child_session_id == sid))
-            .filter(|task| !tree.iter().any(|sid| &task.parent_session_id == sid))
+            .filter(|task| started_elsewhere(task))
             .map(|task| (task.id.clone(), task.child_session_id.clone()))
-            .collect()
+            .collect();
+        if let Some(registry) = self.session_processor.agent_manager.get() {
+            for task in registry.tasks_now() {
+                if started_elsewhere(&task) && !runs.iter().any(|(id, _)| *id == task.id) {
+                    runs.push((task.id.clone(), task.child_session_id.clone()));
+                }
+            }
+        }
+        runs
     }
 
     /// Ask the task registry to cancel `task_id` on the async runtime, logging
@@ -2388,15 +2461,22 @@ impl App {
             .storage
             .session_tree_ids(id)
             .map_err(|e| e.to_string())?;
-        self.check_tree_idle(id, &tree)?;
+        // Read once: the runs this delete judges it may proceed despite and the
+        // runs it cancels are the same set, not two samples of a moving registry.
+        let started_elsewhere = self.runs_started_elsewhere(&tree);
+        self.check_tree_idle_with(id, &tree, &started_elsewhere)?;
         // A run started in the tree on someone else's behalf is stopped first:
         // its session is about to go, and its own row is the only place from
-        // which it can be ended.
-        for (task_id, session) in self.runs_started_elsewhere(&tree) {
-            self.dispatch_task_cancel(&task_id, &session);
+        // which it can be ended. Requested before the row is deleted, so the run
+        // is told to stop while there is still something for it to stop against.
+        let cancelled = !started_elsewhere.is_empty();
+        for (task_id, session) in &started_elsewhere {
+            self.dispatch_task_cancel(task_id, session);
         }
         if self.session.session_id.as_deref() == Some(id) {
-            self.close_focused_session()?;
+            // The view may be processing because of the run just cancelled; that
+            // run is ending, so the view is closeable.
+            self.close_focused_session_allowing(cancelled)?;
         } else if let Some(index) = self.background.position(id) {
             self.background.remove(index);
         }

@@ -32,7 +32,10 @@
 //!
 //! - [`local_start`] turns a typed start time that names no zone into the same
 //!   wall-clock time with its local offset spelled out, so the grammar never
-//!   has to guess a zone;
+//!   has to guess a zone - and refuses, in
+//!   [`nonexistent_start_message`]'s words, a wall clock the machine's zone
+//!   skips over a daylight-saving change, rather than scheduling another
+//!   instant;
 //! - [`local_zone`] and [`card_zone`] say which zone a card is drawn in, and the
 //!   summary functions write their instants at the zone they are given.
 //!
@@ -344,36 +347,56 @@ fn display_instant(raw: &str, zone: FixedOffset) -> String {
 /// - text that is not a time at all is left for [`schedule_problem`] to refuse,
 ///   in the grammar's words.
 ///
+/// A wall clock the machine's zone has no instance of - the hour a
+/// daylight-saving change skips, e.g. `2027-03-14 02:30` in a zone that moves
+/// its clock forward then - is *refused* rather than moved to the nearest
+/// instant that does exist: a run the person did not ask for is worse than being
+/// told the time is not there. The refusal is
+/// [`nonexistent_start_message`]'s line, naming the text they typed.
+///
 /// # Arguments
 ///
 /// * `text` - the start time as typed.
 ///
 /// # Returns
 ///
-/// The start time as the schedule expression should carry it.
+/// The start time as the schedule expression should carry it, or the refusal to
+/// show the person who typed it.
+///
+/// # Errors
+///
+/// [`nonexistent_start_message`] for a wall-clock time this machine's zone skips
+/// over a daylight-saving change.
+///
+/// # Examples
+///
+/// ```
+/// # use codemason_app_core::cron_panel::local_start;
+/// // An explicit offset is carried through untouched.
+/// assert_eq!(local_start("2026-01-02T09:00:00Z"), Ok("2026-01-02T09:00:00Z".to_string()));
+/// // Text that is not a time is left for the grammar to refuse.
+/// assert_eq!(local_start(""), Ok(String::new()));
+/// ```
 #[must_use]
-pub fn local_start(text: &str) -> String {
+pub fn local_start(text: &str) -> Result<String, String> {
     let text = text.trim();
     if text.is_empty() || DateTime::parse_from_rfc3339(text).is_ok() {
-        return text.to_string();
+        return Ok(text.to_string());
     }
     for format in NAIVE_START_FORMATS {
         if let Ok(naive) = NaiveDateTime::parse_from_str(text, format) {
             // The same wall-clock time in the machine's own zone, with its
             // offset made explicit. A time the zone skips (the hour a
-            // daylight-saving change removes) cannot be honoured as typed, so
-            // the offset in force today names the nearest real instant of it
-            // rather than falling back to UTC.
-            let at = match Local.from_local_datetime(&naive) {
-                LocalResult::Single(at) | LocalResult::Ambiguous(at, _) => Some(at.fixed_offset()),
-                LocalResult::None => Local::now().offset().from_local_datetime(&naive).earliest(),
+            // daylight-saving change removes) has no instant to be written as,
+            // so it is refused in words rather than moved to a neighbouring
+            // instant the person never asked for.
+            return match Local.from_local_datetime(&naive) {
+                LocalResult::Single(at) | LocalResult::Ambiguous(at, _) => Ok(at.to_rfc3339()),
+                LocalResult::None => Err(nonexistent_start_message(text)),
             };
-            if let Some(at) = at {
-                return at.to_rfc3339();
-            }
         }
     }
-    text.to_string()
+    Ok(text.to_string())
 }
 
 /// The wall-clock spellings [`local_start`] reads as local time.
@@ -404,6 +427,31 @@ pub const INTERVAL_REQUIRED: &str = "An interval is required.";
 /// The line [`ScheduleDraft::problem`] returns while a draft that starts at a
 /// time has none.
 pub const START_REQUIRED: &str = "A start time is required.";
+
+/// The refusal [`local_start`] returns for a wall clock this machine's zone
+/// never shows.
+///
+/// A daylight-saving change moves the clock forward, and the hour it moves over
+/// does not exist that day: `2027-03-14 02:30` in a zone that moves at 02:00 has
+/// no instant to schedule. The message names the text as typed, so it is the one
+/// place the wording lives - the Cron dialog and the tests both read it from
+/// here.
+///
+/// # Arguments
+///
+/// * `text` - the wall-clock time as the person typed it.
+///
+/// # Returns
+///
+/// The line to show them, naming their text and the two ways forward.
+#[must_use]
+pub fn nonexistent_start_message(text: &str) -> String {
+    format!(
+        "{text} does not exist in this machine's time zone: a daylight-saving change skips that \
+         wall clock. Give another time, or one with an explicit offset such as \
+         2027-03-14T02:30:00+01:00."
+    )
+}
 
 /// Which of the schedule grammar's three forms a [`ScheduleDraft`] writes.
 ///
@@ -543,12 +591,17 @@ impl ScheduleDraft {
     ///
     /// A start time that names no zone goes through [`local_start`], so the
     /// expression names the local instant it means and the stored row is that
-    /// instant in UTC.
+    /// instant in UTC. A wall clock this machine's zone skips is written as it
+    /// was typed, so the expression stays well formed and [`Self::problem`] is
+    /// what refuses it ([`nonexistent_start_message`]'s line).
     #[must_use]
     pub fn expression(&self) -> String {
         let amount = self.amount.trim();
         let interval = format!("{amount}{}", self.unit.token());
-        let start = local_start(&self.start);
+        let start = match local_start(&self.start) {
+            Ok(start) => start,
+            Err(_refusal) => self.start.trim().to_string(),
+        };
         match self.kind {
             ScheduleKind::Every => format!("every {interval}"),
             ScheduleKind::At => format!("at {start}"),
@@ -559,7 +612,10 @@ impl ScheduleDraft {
     /// Why the draft cannot be scheduled, or `None` when it can.
     ///
     /// A part the kind needs but does not have is reported in the form's own
-    /// words ([`INTERVAL_REQUIRED`], [`START_REQUIRED`]); anything else is the
+    /// words ([`INTERVAL_REQUIRED`], [`START_REQUIRED`]); a start time the local
+    /// zone skips is refused in [`nonexistent_start_message`]'s words, ahead of
+    /// the grammar, so the field is marked and Start stays refused instead of the
+    /// run being scheduled for an instant nobody asked for; anything else is the
     /// grammar's own message for [`Self::expression`].
     ///
     /// # Arguments
@@ -576,6 +632,11 @@ impl ScheduleDraft {
         }
         if self.kind.needs_start() && self.start.trim().is_empty() {
             return Some(START_REQUIRED.to_string());
+        }
+        if self.kind.needs_start()
+            && let Err(refusal) = local_start(&self.start)
+        {
+            return Some(refusal);
         }
         schedule_problem(&self.expression(), now)
     }

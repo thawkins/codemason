@@ -139,6 +139,16 @@ not restarted, because that transcript is being written: the fire fails with tha
 reason, which the no-double-fire guard (FR-012) keeps from being the ordinary
 case.
 
+Which session an event uses **shall** be its own record (`cron_events.session_id`)
+and not a match on the session's title: the title is display only, and adopting by
+title let a session renamed after another run be taken by that run's event. A fire
+**shall** hold that session's reservation from the free/busy decision through the
+launch, so a scheduled fire and a manual **Run now** cannot start two concurrent
+turns in the one session - a keep-session event resets nothing, so it had no such
+check at all. A fire that restarts the session **shall** publish
+`Event::SessionHistoryReset` before the run's own events, so a view of the session
+that is open is emptied ahead of the turn that draws into it.
+
 **FR-006** (event-driven)
 **When** a scheduled agent run completes (success or failure), the system
 **shall** append a JSONL log entry containing the event id, agent type, prompt,

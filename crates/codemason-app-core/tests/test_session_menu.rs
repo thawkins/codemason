@@ -499,3 +499,145 @@ async fn test_session_menu_delete_stops_a_cron_run_and_removes_its_session() {
         "the run is cancelled, not forgotten here: the registry reports when it stops"
     );
 }
+
+/// A cron session deleted before this window's task mirror has heard of its run
+/// is still deleted *and* its run is stopped.
+///
+/// The mirror is event-driven, and a cron run's start event is addressed to the
+/// scheduler (`cron-scheduler`), which this window does not track as a session -
+/// so the mirror can be missing the task entirely until the periodic
+/// reconciliation, which runs after the delete. The delete reads the live
+/// registry as well, which knows the run from the moment it is registered.
+#[tokio::test]
+async fn test_session_menu_delete_cancels_a_cron_run_the_mirror_never_saw() {
+    let (mut app, _a, _b) = app_with_sidebar().await;
+    let manager = support::attach_runtime(&mut app, 30);
+    let run = "test2-run-0002";
+    app.storage
+        .create_session_with(
+            run,
+            "/nonexistent/menu",
+            None,
+            codemason_storage::SessionKind::Cron,
+        )
+        .expect("cron session");
+    app.active_tasks.clear();
+    assert!(
+        app.active_tasks.is_empty(),
+        "the mirror has not been told about the run"
+    );
+    let cancel_flag = manager.insert_task_for_test(codemason_agent::task::TaskEntry {
+        id: "t3".to_string(),
+        parent_session_id: "cron-scheduler".to_string(),
+        child_session_id: run.to_string(),
+        agent_name: "general".to_string(),
+        task_prompt: "x".to_string(),
+        background: true,
+        detached: false,
+        status: codemason_agent::task::TaskStatus::Running,
+        result: None,
+        error: None,
+        created_at: chrono::Utc::now(),
+        completed_at: None,
+        reported: false,
+        waiter_count: 0,
+        output_file: None,
+        report_status: codemason_agent::task::ReportStatus::default(),
+        time_bound_secs: None,
+    });
+
+    app.execute_slash_command(&format!("/session delete {run}"))
+        .await;
+    assert!(
+        app.row_action_confirm_open(),
+        "a running cron session is deletable: {}",
+        app.status
+    );
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(
+        app.storage.get_session(run).expect("get").is_none(),
+        "the session is gone"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !cancel_flag.load(std::sync::atomic::Ordering::Relaxed)
+        && std::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(
+        cancel_flag.load(std::sync::atomic::Ordering::Relaxed),
+        "the run left executing against a deleted session was told to stop"
+    );
+}
+
+/// A cron session that is *open* and processing its scheduled run's turn is
+/// still deletable: the run is cancelled and the view closed.
+///
+/// Opening the session binds the run's turn to the view, so the session reports
+/// `is_processing` exactly as it would for a turn the person typed - and both
+/// the delete guard and `close_focused_session` used to refuse on that, which
+/// made the row undeletable for as long as it was open and its run was going.
+#[tokio::test]
+async fn test_session_menu_delete_closes_an_opened_cron_session_that_is_running() {
+    let (mut app, _a, _b) = app_with_sidebar().await;
+    let run = "test2-run-0003";
+    app.storage
+        .create_session_with(
+            run,
+            "/nonexistent/menu",
+            None,
+            codemason_storage::SessionKind::Cron,
+        )
+        .expect("cron session");
+    app.execute_slash_command(&format!("/session switch {run}"))
+        .await;
+    assert_eq!(
+        app.session.session_id.as_deref(),
+        Some(run),
+        "the cron session is the open view: {}",
+        app.status
+    );
+    // What the view reports while its scheduled run's turn is executing.
+    app.session.is_processing = true;
+    app.active_tasks.push(codemason_agent::task::TaskEntry {
+        id: "t4".to_string(),
+        parent_session_id: "cron-scheduler".to_string(),
+        child_session_id: run.to_string(),
+        agent_name: "general".to_string(),
+        task_prompt: "x".to_string(),
+        background: true,
+        detached: false,
+        status: codemason_agent::task::TaskStatus::Running,
+        result: None,
+        error: None,
+        created_at: chrono::Utc::now(),
+        completed_at: None,
+        reported: false,
+        waiter_count: 0,
+        output_file: None,
+        report_status: codemason_agent::task::ReportStatus::default(),
+        time_bound_secs: None,
+    });
+
+    app.execute_slash_command(&format!("/session delete {run}"))
+        .await;
+    assert!(
+        app.row_action_confirm_open(),
+        "an open cron session whose run is going is deletable: {}",
+        app.status
+    );
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(
+        app.storage.get_session(run).expect("get").is_none(),
+        "the session is gone"
+    );
+    assert_ne!(
+        app.session.session_id.as_deref(),
+        Some(run),
+        "the deleted session's view was closed"
+    );
+}

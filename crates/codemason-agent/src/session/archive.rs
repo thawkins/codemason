@@ -234,6 +234,7 @@ pub fn export_session_archive(
             created_at: String,
             last_fired: Option<String>,
             stateful: bool,
+            reset_session: bool,
         }
 
         let cron_exports: Vec<CronJobExport> = cron_jobs
@@ -251,6 +252,7 @@ pub fn export_session_archive(
                 created_at: c.created_at.clone(),
                 last_fired: c.last_fired.clone(),
                 stateful: c.stateful,
+                reset_session: c.reset_session,
             })
             .collect();
 
@@ -592,7 +594,7 @@ pub async fn import_session_archive(
 
             for cron_export in cron_exports {
                 let schedule = CronSchedule::repeat_now(cron_export.duration_secs.unwrap_or(300));
-                let cron_event = CronEvent::new(
+                let mut cron_event = CronEvent::new(
                     uuid::Uuid::new_v4().to_string(),
                     cron_export.agent_type,
                     cron_export.prompt,
@@ -600,6 +602,7 @@ pub async fn import_session_archive(
                     cron_export.schedule_raw,
                     chrono::Utc::now(),
                 );
+                cron_event.reset_session = cron_export.reset_session;
                 storage.insert_cron_event(&cron_event)?;
                 cron_jobs_imported += 1;
             }
@@ -801,6 +804,18 @@ struct CronEventExport {
     // reason: stateful flag is read to preserve semantics but not used in archive.
     #[allow(dead_code)]
     stateful: bool,
+    /// Whether each run restarts the event's session from an empty history.
+    ///
+    /// Consumed on import so a `--keep-session` schedule keeps its history
+    /// across the round trip. An archive written before the option existed has
+    /// no such key and defaults to `true`, which is what those runs did.
+    #[serde(default = "reset_session_default")]
+    reset_session: bool,
+}
+
+/// Default for [`CronEventExport::reset_session`] when the key is absent.
+const fn reset_session_default() -> bool {
+    true
 }
 
 /// Compute SHA-256 hash of a file.

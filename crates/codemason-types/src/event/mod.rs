@@ -150,6 +150,19 @@ pub enum Event {
         /// Unique identifier of the session.
         session_id: String,
     },
+    /// A session's stored history was cleared, and an open view of it must show
+    /// that.
+    ///
+    /// It is published by whoever clears a history it does not own a view of: a
+    /// scheduled run restarts the session it runs in, on the scheduler's thread,
+    /// so the app cannot be handed the reset directly. The event is published
+    /// **before** the new turn's events, so a consumer that empties the view on
+    /// it draws the turn into the empty transcript rather than onto the history
+    /// that was deleted underneath it.
+    SessionHistoryReset {
+        /// Unique identifier of the session whose history was cleared.
+        session_id: String,
+    },
     /// A project record was created or changed (name, base model, remote,
     /// or the request counts of its sessions' branches).
     ProjectUpdated {
@@ -1376,6 +1389,7 @@ impl Event {
         match self {
             Self::SessionCreated { .. } => "SessionCreated",
             Self::SessionUpdated { .. } => "SessionUpdated",
+            Self::SessionHistoryReset { .. } => "SessionHistoryReset",
             Self::ProjectUpdated { .. } => "ProjectUpdated",
             Self::MessageStart { .. } => "MessageStart",
             Self::TextDelta { .. } => "TextDelta",
@@ -1471,6 +1485,7 @@ impl Event {
         match self {
             Self::SessionCreated { session_id, .. }
             | Self::SessionUpdated { session_id, .. }
+            | Self::SessionHistoryReset { session_id, .. }
             | Self::MessageStart { session_id, .. }
             | Self::TextDelta { session_id, .. }
             | Self::ReportBlock { session_id, .. }

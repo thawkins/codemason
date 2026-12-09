@@ -181,6 +181,15 @@ impl App {
             Event::SessionCreated { ref session_id } if self.session.session_id.is_none() => {
                 self.on_session_created(session_id);
             }
+            // Deliberately unguarded: the reset is applied to whichever view holds
+            // the session (focused or background) and is a no-op when none does,
+            // and the session need not be this window's - a cron session's history
+            // is cleared on the scheduler's thread, which is why it arrives as an
+            // event at all. It is published before the run's own events, so the
+            // turn draws into the emptied transcript.
+            Event::SessionHistoryReset { ref session_id } => {
+                self.reset_open_view_history(session_id);
+            }
             Event::TextDelta {
                 ref session_id,
                 ref text,

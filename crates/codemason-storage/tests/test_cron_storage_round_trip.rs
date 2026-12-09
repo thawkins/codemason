@@ -629,3 +629,115 @@ fn test_round_trip_reset_session_choice() {
         "no row means nothing was updated"
     );
 }
+
+// -- event-to-session association --------------------------------------
+
+/// The session a schedule's runs live in is recorded on the event, so renaming
+/// a session cannot hand another schedule its transcript.
+///
+/// The lookup used to match on the session's title, which is a display field the
+/// user edits: renaming a `nightly` session to `digest` made the `digest` event
+/// select it, and its next fire then deleted (or, for a keep-session event,
+/// continued) another schedule's conversation.
+#[test]
+fn test_a_renamed_cron_session_stays_with_the_event_that_owns_it() {
+    use codemason_storage::storage::SessionKind;
+
+    let storage = Storage::open_in_memory().expect("storage");
+    for id in ["nightly", "digest"] {
+        storage
+            .insert_cron_event(&CronEvent::new(
+                id.to_string(),
+                "general".to_string(),
+                format!("Run the {id} job"),
+                CronSchedule::repeat_now(3600),
+                "every 1h".to_string(),
+                ts("2025-07-15T09:00:00Z"),
+            ))
+            .expect("insert");
+    }
+    storage
+        .create_session_with("nightly-run", "/tmp/project", None, SessionKind::Cron)
+        .expect("session");
+    storage
+        .update_session("nightly-run", "nightly")
+        .expect("title");
+
+    // `nightly` adopts the session its earlier build titled with its id, and the
+    // adoption is recorded.
+    assert_eq!(
+        storage.cron_session_of_event("nightly").expect("lookup"),
+        Some("nightly-run".to_string()),
+        "a schedule without a binding adopts the session titled with its id"
+    );
+    assert_eq!(
+        storage.cron_session_of_event("digest").expect("lookup"),
+        None,
+        "a schedule with no session of its own has none"
+    );
+
+    // The user renames the nightly session after the other job.
+    storage
+        .update_session("nightly-run", "digest")
+        .expect("rename");
+
+    assert_eq!(
+        storage.cron_session_of_event("nightly").expect("lookup"),
+        Some("nightly-run".to_string()),
+        "the owning event keeps its session across a rename"
+    );
+    assert_eq!(
+        storage.cron_session_of_event("digest").expect("lookup"),
+        None,
+        "the renamed session is not adopted by the event it is now named after"
+    );
+
+    // And the binding can be moved explicitly, which is all that reassigns it.
+    storage
+        .set_cron_event_session("digest", "nightly-run")
+        .expect("bind");
+    assert_eq!(
+        storage.cron_session_of_event("digest").expect("lookup"),
+        Some("nightly-run".to_string()),
+        "an explicit binding is what reassigns a session"
+    );
+}
+
+/// A schedule whose recorded session has been deleted has no session: the next
+/// fire opens a fresh one instead of re-adopting a stale id.
+#[test]
+fn test_a_cron_event_whose_session_was_deleted_has_none() {
+    use codemason_storage::storage::SessionKind;
+
+    let storage = Storage::open_in_memory().expect("storage");
+    storage
+        .insert_cron_event(&CronEvent::new(
+            "nightly".to_string(),
+            "general".to_string(),
+            "Run the nightly job".to_string(),
+            CronSchedule::repeat_now(3600),
+            "every 1h".to_string(),
+            ts("2025-07-15T09:00:00Z"),
+        ))
+        .expect("insert");
+    storage
+        .create_session_with("nightly-run", "/tmp/project", None, SessionKind::Cron)
+        .expect("session");
+    storage
+        .set_cron_event_session("nightly", "nightly-run")
+        .expect("bind");
+    assert_eq!(
+        storage.cron_session_of_event("nightly").expect("lookup"),
+        Some("nightly-run".to_string())
+    );
+
+    storage
+        .delete_session("nightly-run")
+        .expect("delete the session");
+
+    assert_eq!(
+        storage.cron_session_of_event("nightly").expect("lookup"),
+        None,
+        "a deleted session is not a session the schedule still has"
+    );
+}

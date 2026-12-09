@@ -476,3 +476,76 @@ fn test_still_executing_names_the_runs_that_hold_the_cycle() {
         );
     }
 }
+
+/// **Run now** on a schedule whose session is already running a turn is
+/// refused, even when the schedule keeps its session.
+///
+/// The free/busy check used to sit inside the optional reset, so a
+/// `--keep-session` event had none at all and two fires could each decide the
+/// session was free and then start a turn in it, interleaving transcript writes
+/// and overwriting its suspension flag. The reservation is taken before the
+/// decision and held across the launch, so the second fire is refused wherever
+/// the first one is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_cron_run_now_is_refused_while_the_schedule_is_running() {
+    let (_guard, _env, temp) = slash_support::enter_project(r#"{ "defaultAgent": "general" }"#);
+    let mut app = slash_support::app_with_session();
+    let manager = support::attach_runtime(&mut app, 5);
+
+    let storage = Arc::clone(&app.storage);
+    let mut event = CronEvent::new(
+        "hourly".to_string(),
+        "general".to_string(),
+        "count the hour".to_string(),
+        CronSchedule::repeat_now(3600),
+        "every 1h".to_string(),
+        Utc::now(),
+    );
+    // Keep-session: the fire resets nothing, so the session's reservation is the
+    // only thing that can refuse a second turn in it.
+    event.reset_session = false;
+    storage.insert_cron_event(&event).expect("insert the event");
+    storage
+        .create_session_with(
+            "hourly-run",
+            "/nonexistent/cron",
+            None,
+            codemason_storage::SessionKind::Cron,
+        )
+        .expect("the schedule's session");
+    storage
+        .set_cron_event_session("hourly", "hourly-run")
+        .expect("bind the session to the event");
+
+    // A run is going in it: the reservation is exactly what `spawn_in_session`
+    // holds for the length of a fire.
+    let running = manager
+        .reserve_session("hourly-run")
+        .expect("the session is free");
+
+    match app.cron_run_now("hourly").await {
+        Ok(line) => panic!("a second turn started in a running session: {line}"),
+        Err(message) => assert!(
+            message.contains("already going"),
+            "the refusal names the run: {message}"
+        ),
+    }
+    assert!(
+        storage
+            .get_session("hourly-run")
+            .expect("read the session")
+            .is_some(),
+        "the schedule keeps the session it could not start a run in"
+    );
+
+    // Only the reservation refused it: once the run is over, the same call
+    // starts one.
+    drop(running);
+    let started = app.cron_run_now("hourly").await;
+    assert!(
+        started.is_ok(),
+        "the schedule runs again once the session is free: {:?}",
+        started.err()
+    );
+    drop(temp);
+}

@@ -85,6 +85,51 @@
   while the slot still names its own task id), so a poll that lands after the
   schedule has already recorded a newer run cannot erase that run's record and
   let the next cycle overlap it.
+- Fixed: a schedule's session can no longer host two turns at once. The
+  free/busy check sat inside the optional history reset, so a
+  `--keep-session` event - whose fire resets nothing - had no check at all, and
+  two fires (a scheduled one and a **Run now**) could each decide the session
+  was free and then start a turn in it, interleaving transcript writes and
+  overwriting its suspension flag. A fire now takes the session's reservation
+  first (`AgentManager::reserve_session`/`SessionReservation`, the same map the
+  resume path and the agent loop's suspension checks read), holds it across the
+  reset and the launch, and hands it to the run once the task is registered
+  (`spawn_in_session`), so the second fire is refused wherever the first one is.
+- Fixed: a schedule's session is bound to its event instead of being found by
+  its title. Renaming a `nightly` session to `digest` made the `digest` event
+  select it, and its next fire then deleted - or, for a keep-session event,
+  continued - another schedule's transcript. `cron_events.session_id` (schema
+  21) records the association and the title is display only; an event stored
+  before the column existed adopts the session titled with its id once, and only
+  one no event has claimed.
+- Fixed: an open session is told when a scheduled run clears its history. The
+  reset runs on the scheduler's thread, so a cron session left open across a
+  fire kept drawing the transcript that had just been deleted and appended the
+  new run's output to it. `Event::SessionHistoryReset` is published before the
+  run's own events, so the app empties the session's view - focused or
+  background - ahead of the turn that draws into it.
+- Fixed: a running cron session can be deleted whether or not it is open. The
+  delete guard read the app's event-driven task mirror, which never hears a
+  cron run's start (it is addressed to the scheduler), and opening the session
+  bound the run's turn to the view so it reported `is_processing` - which made
+  the row undeletable while it was open. Cancellation targets are now read from
+  the live registry by `child_session_id` (`AgentManager::tasks_now`) as well as
+  the mirror, a session that is running only externally started work is not a
+  refusal, and its view is closed as part of the delete.
+- Fixed: the Cron dialog refuses a start time the local zone skips. A wall clock
+  a daylight-saving change jumps over (`2027-03-14 02:30` where the clocks go
+  forward) used to be moved to a neighbouring instant using today's offset, so
+  the same typed time fired at a different instant depending on when the form
+  was filled in. `cron_panel::local_start` now returns that refusal
+  (`nonexistent_start_message`, naming the typed text) and
+  `ScheduleDraft::problem` reports it, so the field is marked and Start stays
+  refused.
+- Fixed: a session archive keeps a schedule's `--keep-session` choice. Export
+  omitted `reset_session` and import rebuilt every event with `CronEvent::new`,
+  which defaults it to restart-per-run, so a round trip silently turned a
+  history-keeping schedule into a restarting one. Both archive representations
+  carry the option now, and an older archive without the key defaults to
+  `true` - what those runs did.
 - Added: a **Research** tab in the ribbon and a **Research** menu in the native
   menu bar, straight after **Spec** and last before **Help**, with a **Research**
   group carrying **Create** and **List**. **Create** opens a Material dialog

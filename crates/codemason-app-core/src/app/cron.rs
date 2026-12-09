@@ -16,6 +16,10 @@
 //! new one when the event has never fired - so a schedule keeps one row the user
 //! can open and read in the Sessions pane, and each run starts from an empty
 //! history rather than carrying the previous run's transcript into its requests.
+//! Which session that is is recorded on the event (`cron_events.session_id`), so
+//! the session's title stays display only. A fire holds the session's reservation
+//! from the free/busy decision to the launch ([`codemason_agent::task::SessionReservation`]),
+//! so a scheduled fire and a **Run now** can never start two turns in it.
 //! For repeating events, `next_due` is advanced by one duration interval. For
 //! one-shot events, the event is disabled so it does not fire again. Each
 //! execution is logged to `<working_dir>/log/cron-<timestamp>.jsonl` (FR-003,
@@ -581,29 +585,39 @@ async fn spawn_agent_run(
         .ok_or_else(|| anyhow::anyhow!("AgentManager not initialized"))?
         .clone();
 
-    let reused = session_processor
-        .session_manager
-        .storage()
-        .cron_session_of_event(&event.id)?;
-    let (session_id, created) = match reused {
-        Some(id) => {
-            // Only a schedule that restarts its session loses the history: one
-            // created with `reset_session` off is meant to carry it, so the run
-            // continues the conversation its predecessor left.
-            if event.reset_session {
-                reset_cron_session(session_processor, &agent_manager, &id).await?;
-            }
-            (id, false)
-        }
-        None => (
-            create_cron_session(session_processor, event, working_dir)?,
-            true,
-        ),
+    let storage = session_processor.session_manager.storage();
+    let reused = storage.cron_session_of_event(&event.id)?;
+    let created = reused.is_none();
+    let session_id = match reused {
+        Some(id) => id,
+        None => create_cron_session(session_processor, event, working_dir)?,
     };
+    // The session is this fire's from here until the task is registered
+    // (`spawn_in_session` hands the reservation over). The free/busy check, the
+    // optional reset and the launch are therefore one step: a scheduled fire and
+    // a **Run now** cannot both decide the session is free and then start a turn
+    // in it, interleaving their transcript writes and overwriting its suspension
+    // flag. A `--keep-session` event has no reset at all, which is exactly when
+    // that gap used to be widest.
+    let mut reserved = match agent_manager.reserve_session(&session_id) {
+        Ok(reserved) => reserved,
+        Err(e) => {
+            if created {
+                delete_refused_cron_session(session_processor, event, &session_id);
+            }
+            return Err(e);
+        }
+    };
+    // Only a schedule that restarts its session loses the history: one created
+    // with `reset_session` off is meant to carry it, so the run continues the
+    // conversation its predecessor left.
+    if !created && event.reset_session {
+        reset_cron_session(session_processor, &agent_manager, &session_id).await?;
+    }
 
     let run = agent_manager
         .spawn_in_session(
-            &session_id,
+            &mut reserved,
             CRON_PARENT_SESSION_ID,
             &event.agent_type,
             prompt,
@@ -611,6 +625,10 @@ async fn spawn_agent_run(
             working_dir,
         )
         .await;
+    // Released here rather than at the end of the function: a launch that failed
+    // leaves the reservation ours to drop, and the session about to be deleted
+    // must not keep a flag that says a run is going in it.
+    drop(reserved);
     if created
         && run.is_err()
         && let Err(e) = session_processor
@@ -627,12 +645,38 @@ async fn spawn_agent_run(
     run
 }
 
+/// Delete the session a fire opened for itself when no run could be launched in
+/// it, so a refused fire leaves no row behind.
+///
+/// # Arguments
+///
+/// * `session_processor` - the processor whose session manager owns the session.
+/// * `event` - the event being fired, for the log line.
+/// * `session_id` - the session the fire created and never used.
+fn delete_refused_cron_session(
+    session_processor: &codemason_agent::session::processor::SessionProcessor,
+    event: &codemason_storage::CronEventRow,
+    session_id: &str,
+) {
+    if let Err(e) = session_processor.session_manager.delete_session(session_id) {
+        tracing::warn!(
+            event_id = %event.id,
+            session = %session_id,
+            error = %e,
+            "Failed to delete the session of a cron run that could not start",
+        );
+    }
+}
+
 /// Open the session a schedule's runs live in, titled with the event id, and
 /// return its id.
 ///
 /// The event id is what the schedule is called, so it is what its session is
-/// called: the row's clock says where the session came from, and the title is
-/// what the next fire looks the session up by.
+/// called: the row's clock says where the session came from. The title is
+/// display only, though - the fire finds the session by the association recorded
+/// on the event ([`codemason_storage::Storage::set_cron_event_session`]), which
+/// is written here so the binding exists from the first fire and a later rename
+/// cannot hand the schedule another session.
 ///
 /// # Arguments
 ///
@@ -656,11 +700,16 @@ fn create_cron_session(
         working_dir.to_path_buf(),
         codemason_storage::SessionKind::Cron,
     )?;
-    if let Err(e) = session_processor
-        .session_manager
-        .storage()
-        .update_session(&session.id, &event.id)
-    {
+    let storage = session_processor.session_manager.storage();
+    if let Err(e) = storage.set_cron_event_session(&event.id, &session.id) {
+        tracing::warn!(
+            event_id = %event.id,
+            session = %session.id,
+            error = %e,
+            "Cron session created without being bound to its event",
+        );
+    }
+    if let Err(e) = storage.update_session(&session.id, &event.id) {
         tracing::warn!(
             event_id = %event.id,
             session = %session.id,
@@ -726,6 +775,17 @@ async fn reset_cron_session(
     )
     .clear();
     codemason_agent::backend::forget_remote_sessions_for_local(session_id);
+    // The session's open view is the last copy of the history just deleted, and
+    // this path runs on the scheduler's thread, off the UI, so it cannot reset
+    // that view itself. Publishing the reset here - before the run is spawned, so
+    // before any of the new turn's events - gives the app the ordered
+    // notification it needs: the view is emptied, then the run's own events
+    // draw into the empty transcript instead of onto the deleted one.
+    session_processor
+        .event_bus
+        .publish(codemason_agent::event::Event::SessionHistoryReset {
+            session_id: session_id.to_string(),
+        });
     tracing::info!(
         session = %session_id,
         removed,

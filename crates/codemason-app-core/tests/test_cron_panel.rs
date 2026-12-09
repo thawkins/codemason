@@ -9,8 +9,8 @@ use chrono::{DateTime, FixedOffset, TimeZone, Utc};
 use codemason_app_core::cron_panel::{
     DurationUnit, KEEP_SESSION, MAX_ID_LEN, NEVER_RUN, PROMPT_PREVIEW_CHARS, RESET_SESSION,
     SCHEDULE_REQUIRED, ScheduleDraft, ScheduleKind, card_zone, due_summary, last_run_summary,
-    local_start, local_zone, prompt_summary, schedule_problem, schedule_summary, session_behaviour,
-    session_summary, valid_cron_id,
+    local_start, local_zone, nonexistent_start_message, prompt_summary, schedule_problem,
+    schedule_summary, session_behaviour, session_summary, valid_cron_id,
 };
 use codemason_storage::CronEventRow;
 
@@ -56,6 +56,36 @@ fn wall_clock(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> chrono
     chrono::NaiveDate::from_ymd_opt(year, month, day)
         .and_then(|date| date.and_hms_opt(hour, minute, 0))
         .expect("a valid wall clock")
+}
+
+/// A wall clock the machine's own zone skips, as the form would type it, or
+/// `None` when the zone has no daylight-saving gap in the next two years.
+///
+/// It is found rather than hardcoded, because the gap belongs to whatever zone
+/// the machine is set to and a test may not assume which one that is (no `TZ`
+/// mutation, and chrono-tz is not a dependency): a zone with no gap - a UTC CI
+/// runner, for one - returns `None`, and every caller says what it does then.
+fn skipped_wall_clock() -> Option<String> {
+    let first_day = Utc::now().date_naive();
+    // Two years of half hours covers every gap a zone puts in a year, at any
+    // hour, including the half-hour shifts some zones make.
+    for day in 0..(2_u64 * 366) {
+        let date = first_day.checked_add_days(chrono::Days::new(day))?;
+        for hour in 0..24 {
+            for minute in [0, 30] {
+                let naive = date
+                    .and_hms_opt(hour, minute, 0)
+                    .expect("a valid wall clock");
+                if matches!(
+                    chrono::Local.from_local_datetime(&naive),
+                    chrono::LocalResult::None
+                ) {
+                    return Some(naive.format("%Y-%m-%d %H:%M").to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 #[test]
@@ -212,7 +242,7 @@ fn test_card_zone_follows_the_next_due_instant() {
 #[test]
 fn test_local_start_pins_a_time_with_no_zone_to_the_local_clock() {
     for typed in ["2026-01-02T09:00:00", "2026-01-02 09:00"] {
-        let written = local_start(typed);
+        let written = local_start(typed).expect("nine in the morning exists everywhere");
         // The zone is spelled out, so the grammar never has to assume one...
         let at = DateTime::parse_from_rfc3339(&written)
             .unwrap_or_else(|e| panic!("{typed:?} wrote {written:?}: {e}"));
@@ -235,17 +265,17 @@ fn test_local_start_pins_a_time_with_no_zone_to_the_local_clock() {
 fn test_local_start_leaves_explicit_and_natural_times_alone() {
     // A time that names its own offset is already unambiguous.
     for typed in ["2026-01-02T09:00:00Z", "2026-01-02T09:00:00+05:00"] {
-        assert_eq!(local_start(typed), typed);
+        assert_eq!(local_start(typed), Ok(typed.to_string()));
     }
     // The natural-language forms are the grammar's own, and it resolves them
     // against the local zone itself; text that is not a time is left for
     // `schedule_problem` to refuse in the grammar's words.
     for typed in ["5pm tomorrow", "09:00", "not a time", ""] {
-        assert_eq!(local_start(typed), typed);
+        assert_eq!(local_start(typed), Ok(typed.to_string()));
     }
     assert_eq!(
         local_start("  5pm  "),
-        "5pm",
+        Ok("5pm".to_string()),
         "surrounding space is not part of it"
     );
 }
@@ -270,6 +300,47 @@ fn test_schedule_draft_writes_the_local_start_it_reads() {
     // A start that names its own offset is carried through as typed.
     draft.start = "2030-01-02T09:00:00Z".to_string();
     assert_eq!(draft.expression(), "from 2030-01-02T09:00:00Z every 2h");
+}
+
+#[test]
+fn test_local_start_refuses_a_wall_clock_the_local_zone_skips() {
+    let Some(typed) = skipped_wall_clock() else {
+        // This machine's zone has no daylight-saving change in the next two
+        // years (a UTC CI runner is one), so no wall clock can be skipped and
+        // there is nothing to refuse: the scan found none, and the assertions
+        // below only have teeth on a machine whose zone does have a gap.
+        return;
+    };
+    // A wall clock the zone skips has no instant to be written as, so the time
+    // is refused in words naming it, instead of being moved to the instant an
+    // hour either side of it that the person never asked for.
+    let message = local_start(&typed).expect_err("a skipped wall clock has no instant");
+    assert!(message.contains(&typed), "{message}");
+    assert!(message.contains("daylight-saving"), "{message}");
+}
+
+#[test]
+fn test_schedule_draft_refuses_a_start_the_local_zone_skips() {
+    let Some(typed) = skipped_wall_clock() else {
+        // As above: a zone with no gap in the next two years has no skipped
+        // wall clock to build a draft around, so this case is vacuous there.
+        return;
+    };
+    let draft = ScheduleDraft {
+        kind: ScheduleKind::From,
+        amount: "2".to_string(),
+        unit: DurationUnit::Hours,
+        start: typed.clone(),
+    };
+    // The dialog marks the start field with the refusal, so Start stays refused
+    // rather than a run being created for a neighbouring instant.
+    assert_eq!(
+        draft.problem(now()),
+        Some(nonexistent_start_message(&typed))
+    );
+    // The expression is still well formed - the start is written as typed, so a
+    // caller can show or copy it - and it carries no invented offset.
+    assert_eq!(draft.expression(), format!("from {typed} every 2h"));
 }
 
 #[test]

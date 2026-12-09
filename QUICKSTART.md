@@ -2438,9 +2438,13 @@ alone; only the cards themselves close the dialog.
 Times in the dialog are your own clock: a start time typed with no zone
 (`2026-01-02 09:00`, `09:00`, `5pm tomorrow`) means your local time and the run
 fires then, while a time that names its offset (`2026-01-02T09:00:00Z`) is used
-as given. The cards write their schedule and their next and last run in local
-time too. Everything is stored as UTC, so the schedule is the same instant
-wherever codemason is restarted.
+as given. A wall clock your zone skips - `2027-03-14 02:30` where the clocks go
+forward over that hour - is refused instead of moved to a neighbouring instant,
+so the field is marked and the dialog says the time does not exist; give another
+time, or one with an explicit offset such as `2027-03-14T02:30:00+01:00`. The
+cards write their schedule and their next and last run in local time too.
+Everything is stored as UTC, so the schedule is the same instant wherever
+codemason is restarted.
 
 While the dialog is open it wakes once a second and re-reads the stored events,
 so the wait under each card counts down on its own (`in 5m30s`, then `overdue
@@ -2472,9 +2476,18 @@ run** box unticked) hands each run the transcript its predecessor left, which is
 what a job that builds on its own earlier findings wants - at the cost of a
 session that grows with every run. A session in which a run is
 still executing is left alone - that transcript is being written - and the fire
-reports why instead of overwriting it. For repeating events, `next_due` is
-advanced by one duration interval. For one-shot events, the event is marked as
-fired.
+reports why instead of overwriting it. That holds for a keep-session event too:
+its session belongs to the run while the run is going, so **Run now** while it
+runs is refused rather than opening a second turn in the same transcript. The
+same session is the one the row's history reset is published for, so a session
+you have open is emptied **before** the new run's output arrives in it rather
+than left showing the transcript that was just deleted. For repeating events,
+`next_due` is advanced by one duration interval. For one-shot events, the event
+is marked as fired.
+
+Which session an event owns is its own record, not its title: renaming the
+session in the Sessions pane is safe and does not hand the schedule to another
+run (nor another run's session to it).
 
 A repeating event does not start a second concurrent run while its previous one
 is still executing: that cycle is skipped (and logged as `skipped`). "Still
@@ -2485,9 +2498,10 @@ be wedged by a run that has ended or been parked.
 The scheduler started the run, not the session it runs in, so a scheduled run is
 the session's own work rather than a sub-agent of it. That is why its session can
 be deleted while the run executes: the delete stops the run (the cancel is
-cooperative, so the delete does not wait for it) instead of refusing. A session
-with a running *sub-agent* or teammate is still refused, because that work has
-its own row and its own stop.
+cooperative, so the delete does not wait for it) instead of refusing - and it does
+that whether the session is closed or open in front of you, closing the view as it
+goes. A session with a running *sub-agent* or teammate is still refused, because
+that work has its own row and its own stop.
 
 Every execution is logged as a JSONL line to
 `<working_dir>/log/cron-<timestamp>.jsonl`, recording the event id,

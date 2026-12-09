@@ -5841,11 +5841,32 @@ dialog's tick box, and changeable afterwards through
   job that builds on its own earlier findings wants, at the cost of a session
   that grows with every run.
 
-A session in which a run is still executing is not restarted: that transcript is
-being written, so the fire reports the reason instead of overwriting it, which
-the double-fire guard keeps from being the ordinary case. `App::cron_run_now`
-takes the same path, and empties the window's open view of the session when the
-run restarted it (`App::reset_open_view_history`).
+Which session an event uses is **recorded on the event**
+(`cron_events.session_id`, schema 21) and is not looked up by the session's title:
+the title is display only (the row and the Sessions pane read it), and matching on
+it let a session renamed after another run - `nightly` renamed to `digest` - be
+adopted by that run's event, whose next fire then deleted, or for a keep-session
+event continued, another schedule's transcript. An event stored before the column
+existed adopts the session an earlier build titled with its id once, and only one
+no event has claimed; the binding is written from then on and the title never
+decides again.
+
+A fire holds the session's reservation from the free/busy decision through the
+launch (`codemason_agent::task::SessionReservation`, an entry in the same map the
+resume path and the agent loop's suspension checks read), so a scheduled fire and
+a manual **Run now** cannot both decide the session is free and then start a turn
+in it. A session in which a run is still executing is not restarted: that
+transcript is being written, so the fire reports the reason instead of overwriting
+it, which the double-fire guard keeps from being the ordinary case. A
+keep-session event resets nothing, so before the reservation existed that event
+had no check at all and two fires could interleave turns in one transcript.
+`App::cron_run_now` takes the same path.
+
+A run the fire restarts, or continues, is drawn into a view the reader may be
+looking at, so the reset is published as `Event::SessionHistoryReset` **before**
+the run's own events: the app empties that session's open view, focused or
+background (`App::reset_open_view_history`), ahead of the turn that draws into it
+instead of leaving the deleted transcript on screen.
 
 ### 16A.4 Execution Logging
 

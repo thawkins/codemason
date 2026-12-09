@@ -90,7 +90,16 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// version moves. `tests/test_cron_reset_session_migration.rs` holds a
 /// version-19 database to the repair, and to the default that keeps an event
 /// stored before the option existed restarting its session.
-pub const SCHEMA_VERSION: u32 = 20;
+///
+/// Version 21 adds `cron_events.session_id`, the session a schedule's runs live
+/// in. The association used to be found by title - the session is *named* after
+/// the event - which is a display field the user can edit: renaming a `nightly`
+/// session to `digest` made the `digest` event adopt it, and its next fire then
+/// deleted (or, for a keep-session event, continued) another schedule's
+/// transcript. The binding is written once per event and never re-derived from
+/// the title; `tests/test_cron_storage_round_trip.rs` holds a renamed session to
+/// it.
+pub const SCHEMA_VERSION: u32 = 21;
 
 // PERF-071: static SQL bodies hoisted to `const &str` so the session read
 // paths build no `String` and the prepared-statement cache sees a stable
@@ -1018,6 +1027,7 @@ fn add_task_columns(
         ("sessions", "format_version"),
         ("cron_events", "stateful"),
         ("cron_events", "reset_session"),
+        ("cron_events", "session_id"),
     ] {
         let has_col: bool = tx
             .prepare_cached(&format!(
@@ -2532,11 +2542,22 @@ impl Storage {
     /// The session the runs of cron event `event_id` live in, if it has one.
     ///
     /// A schedule keeps one session for its runs (they are restarted in it, with
-    /// its history reset, rather than each fire opening another row), and that
-    /// session carries the event id as its title - which is how a fire finds the
-    /// session to restart. The newest match wins, so a schedule that predates the
-    /// reset-and-restart behaviour (and so accumulated one session per fire)
-    /// settles onto the one most recently opened.
+    /// its history reset, rather than each fire opening another row). Which
+    /// session that is is recorded on the event itself
+    /// (`cron_events.session_id`), so the association is the event's own state
+    /// and not the session's title: the title is display only, and renaming a
+    /// session cannot make an event adopt it - a `nightly` session renamed to
+    /// `digest` used to be picked up by the `digest` event, whose next fire then
+    /// deleted (or, for a keep-session event, continued) another schedule's
+    /// transcript.
+    ///
+    /// An event that has no association yet - one created before the column
+    /// existed - adopts the session an earlier build titled with its id, and the
+    /// binding is recorded there and then, so the title decides this once for
+    /// that event and never again. The newest title match wins, so a schedule
+    /// that accumulated one session per fire settles onto the one most recently
+    /// opened. An event whose recorded session has since been deleted has no
+    /// session: the next fire opens one and records it.
     ///
     /// # Errors
     ///
@@ -2546,12 +2567,30 @@ impl Storage {
     ///
     /// ```
     /// use codemason_storage::storage::{SessionKind, Storage};
+    /// use codemason_types::{CronEvent, CronSchedule};
     ///
     /// let storage = Storage::open_in_memory().unwrap();
     /// storage
     ///     .create_session_with("run", "/tmp/project", None, SessionKind::Cron)
     ///     .unwrap();
     /// storage.update_session("run", "nightly-report").unwrap();
+    /// // A schedule whose session predates the binding adopts it by title...
+    /// storage
+    ///     .insert_cron_event(&CronEvent::new(
+    ///         "nightly-report".to_string(),
+    ///         "general".to_string(),
+    ///         "Summarise yesterday".to_string(),
+    ///         CronSchedule::repeat_now(3600),
+    ///         "every 1h".to_string(),
+    ///         chrono::Utc::now(),
+    ///     ))
+    ///     .unwrap();
+    /// assert_eq!(
+    ///     storage.cron_session_of_event("nightly-report").unwrap(),
+    ///     Some("run".to_string())
+    /// );
+    /// // ...and keeps it once bound, whatever the session is called later.
+    /// storage.update_session("run", "renamed").unwrap();
     /// assert_eq!(
     ///     storage.cron_session_of_event("nightly-report").unwrap(),
     ///     Some("run".to_string())
@@ -2559,17 +2598,83 @@ impl Storage {
     /// assert_eq!(storage.cron_session_of_event("other").unwrap(), None);
     /// ```
     pub fn cron_session_of_event(&self, event_id: &str) -> Result<Option<String>> {
-        let conn = lock_conn_read!(self)?;
+        // One connection, because the adopt case below writes: an event without
+        // a binding takes the session a title match names, and recording it is
+        // what stops the title from ever selecting a session for it again.
+        let conn = lock_conn!(self)?;
+        let bound: Option<Option<String>> = {
+            let mut stmt =
+                conn.prepare_cached("SELECT session_id FROM cron_events WHERE id = ?1")?;
+            let mut rows = stmt.query([event_id])?;
+            match rows.next()? {
+                Some(row) => Some(row.get(0)?),
+                None => None,
+            }
+        };
+        let Some(bound) = bound else {
+            // No event row (an event being created, or a test asserting on an
+            // id that has none): the title is all there is to go on.
+            return Self::cron_session_titled(&conn, event_id);
+        };
+        if let Some(session_id) = bound {
+            let live: bool = conn
+                .prepare_cached("SELECT 1 FROM sessions WHERE id = ?1 AND archived_at IS NULL")?
+                .query_row([&session_id], |_| Ok(()))
+                .is_ok();
+            return Ok(live.then_some(session_id));
+        }
+        let Some(adopted) = Self::cron_session_titled(&conn, event_id)? else {
+            return Ok(None);
+        };
+        conn.prepare_cached("UPDATE cron_events SET session_id = ?1 WHERE id = ?2")?
+            .execute(params![adopted, event_id])?;
+        tracing::info!(
+            event_id,
+            session = %adopted,
+            "Bound a cron event to the session titled with its id",
+        );
+        Ok(Some(adopted))
+    }
+
+    /// The newest live cron session whose title is `event_id` and which no event
+    /// has claimed.
+    ///
+    /// The legacy lookup [`Self::cron_session_of_event`] uses once, to adopt the
+    /// session an earlier build created for an event. A cron session that is
+    /// already bound to some event is another schedule's and is never adopted -
+    /// that exclusion is what closes the rename hole: renaming a `nightly`
+    /// session to `digest` used to make the `digest` event select it, even when
+    /// `digest` had a session of its own.
+    fn cron_session_titled(conn: &rusqlite::Connection, event_id: &str) -> Result<Option<String>> {
         let mut stmt = conn.prepare_cached(
-            "SELECT id FROM sessions \
-             WHERE kind = 'cron' AND parent_id IS NULL AND archived_at IS NULL AND title = ?1 \
-             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            "SELECT id FROM sessions s \
+             WHERE s.kind = 'cron' AND s.parent_id IS NULL AND s.archived_at IS NULL \
+               AND s.title = ?1 \
+               AND NOT EXISTS (SELECT 1 FROM cron_events e WHERE e.session_id = s.id) \
+             ORDER BY s.created_at DESC, s.rowid DESC LIMIT 1",
         )?;
         let mut rows = stmt.query([event_id])?;
         match rows.next()? {
             Some(row) => Ok(Some(row.get(0)?)),
             None => Ok(None),
         }
+    }
+
+    /// Record that the runs of cron event `event_id` live in `session_id`,
+    /// replacing any earlier binding.
+    ///
+    /// This is the association [`Self::cron_session_of_event`] reads, so it is
+    /// what makes a schedule's session its own for good: the session's title can
+    /// then be renamed without handing the schedule another one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn set_cron_event_session(&self, event_id: &str, session_id: &str) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.prepare_cached("UPDATE cron_events SET session_id = ?1 WHERE id = ?2")?
+            .execute(params![session_id, event_id])?;
+        Ok(())
     }
 
     /// Ids of a session and all its descendants (sub-agent, teammate, skill
