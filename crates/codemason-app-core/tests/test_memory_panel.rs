@@ -255,3 +255,100 @@ async fn test_log_scroll_up_on_memory_increments_offset() {
 // =============================================================================
 // FR-016: interactive cursor, open, and delete in the Alt+M panel
 // =============================================================================
+
+// =============================================================================
+// The Memory pane's editor: `App::save_memory_content`
+// =============================================================================
+
+/// Store one `fact` memory for the app's project and return its id.
+fn seed_memory(app: &App, content: &str) -> i64 {
+    let project = app.cwd_path.to_string_lossy().to_string();
+    let project_id = app.storage.memory_scope(&app.cwd_path).project_id;
+    app.storage
+        .create_memory(content, "fact", "test", 0.9, &project, &project_id, "", &[])
+        .expect("seed memory")
+}
+
+#[tokio::test]
+async fn test_save_memory_content_rewrites_the_memory_and_refreshes_the_panel() {
+    // The editor's write is the storage layer's, so what the agent recalls
+    // next is the edited text; the panel re-reads its rows rather than showing
+    // the memory it had cached.
+    let mut app = make_app();
+    let id = seed_memory(&app, "uses nextest for tests");
+    app.refresh_memory_cache();
+    assert_eq!(app.memory_row_count, 1);
+
+    app.save_memory_content(id, "uses nextest for every crate\nand never `cargo test`")
+        .expect("the edit is stored");
+
+    let stored = app
+        .storage
+        .get_memory(id)
+        .expect("read the memory")
+        .expect("the memory is still there");
+    assert_eq!(
+        stored.content, "uses nextest for every crate\nand never `cargo test`",
+        "the edit is stored as typed, its line break included"
+    );
+    assert!(app.memory_cache_dirty, "the panel re-reads its rows");
+    app.refresh_memory_cache();
+    assert_eq!(
+        app.memory_cache_entries[0].content, "uses nextest for every crate\nand never `cargo test`",
+        "the panel shows the edited memory"
+    );
+    assert!(
+        app.status.contains("updated"),
+        "the status line names the write: {}",
+        app.status
+    );
+}
+
+#[tokio::test]
+async fn test_save_memory_content_refuses_a_blank_memory() {
+    // The content is what the agent recalls, so an empty one is refused here
+    // rather than stored: the caller shows the reason and keeps the memory.
+    let mut app = make_app();
+    let id = seed_memory(&app, "uses nextest for tests");
+    app.memory_cache_dirty = false;
+
+    let error = app
+        .save_memory_content(id, "  \n\t ")
+        .expect_err("a blank memory is refused");
+
+    assert!(
+        error.contains("content"),
+        "the refusal says what is wrong: {error}"
+    );
+    let stored = app
+        .storage
+        .get_memory(id)
+        .expect("read the memory")
+        .expect("the memory is still there");
+    assert_eq!(
+        stored.content, "uses nextest for tests",
+        "a refused write leaves the memory alone"
+    );
+    assert!(
+        !app.memory_cache_dirty,
+        "a refused write does not make the panel re-read"
+    );
+}
+
+#[tokio::test]
+async fn test_save_memory_content_reports_a_memory_that_is_gone() {
+    // A memory forgotten elsewhere (a tool call, another turn) while the
+    // editor is open: the save reports it rather than claiming the write.
+    let mut app = make_app();
+    let id = seed_memory(&app, "uses nextest for tests");
+    app.storage.delete_memory(id).expect("forget the memory");
+
+    let error = app
+        .save_memory_content(id, "uses nextest for every crate")
+        .expect_err("a missing memory cannot be written");
+
+    assert!(
+        error.contains(&format!("#{id}")),
+        "the refusal names the memory: {error}"
+    );
+}

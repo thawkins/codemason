@@ -114,4 +114,51 @@ impl App {
         self.select_memory_row(index);
         self.prompt_memory_delete_from_cursor();
     }
+
+    /// Replace the content of the memory `id` with `content` - the Memory
+    /// pane's editor.
+    ///
+    /// The content is what the agent will recall, so a blank one is refused
+    /// here rather than stored: the caller shows the message it returns and
+    /// keeps the memory's old text. The write is the storage layer's own
+    /// ([`Storage::update_memory_content`](codemason_storage::Storage::update_memory_content)),
+    /// which records the memory as updated now; a successful write marks the
+    /// panel cache dirty, so the card redraws with the new text.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the memory's id.
+    /// * `content` - the text to store, exactly as given: its line breaks and
+    ///   its indentation are the memory's own.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` when the memory was written. `Err` carries what to show the
+    /// reader: a blank content, a memory that no longer exists, or the storage
+    /// failure.
+    ///
+    /// # Errors
+    ///
+    /// As above: the refusal is the caller's to display, not to log.
+    pub fn save_memory_content(&mut self, id: i64, content: &str) -> Result<(), String> {
+        if content.trim().is_empty() {
+            return Err("A memory needs some content".to_string());
+        }
+        match self.storage.update_memory_content(id, content) {
+            Ok(true) => {
+                self.memory_cache_dirty = true;
+                self.status = format!("memory #{id} updated");
+                self.push_log_no_agent(
+                    crate::app::state::LogLevel::Info,
+                    format!("memory #{id} edited from panel"),
+                );
+                Ok(())
+            }
+            Ok(false) => Err(format!("Memory #{id} no longer exists")),
+            Err(e) => {
+                tracing::warn!("memory #{id} edit failed: {e}");
+                Err(format!("Could not save the memory: {e}"))
+            }
+        }
+    }
 }

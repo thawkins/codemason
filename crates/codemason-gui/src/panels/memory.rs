@@ -30,12 +30,13 @@
 //! `/memory clear` asks before clearing every memory. A click on a memory's
 //! card moves the cursor there (`App::select_memory_row`).
 //!
-//! A right-click on a card opens that card's own menu, whose `Delete` asks the
-//! same confirmation before it deletes the memory the card draws
-//! (`App::prompt_memory_delete_row`), so the pointer deletes a memory it can see
-//! rather than whichever one the cursor happens to be on. Each card and its menu
-//! are drawn in an id scope keyed by the memory's own id, so a refresh that drops
-//! or reorders rows cannot hand an open menu to another memory.
+//! A right-click on a card opens that card's own menu: `Edit` opens the memory
+//! in the window's editor ([`crate::dialogs::memory_edit`]), and `Delete` asks
+//! the same confirmation before it deletes the memory the card draws
+//! (`App::prompt_memory_delete_row`), so the pointer acts on a memory it can
+//! see rather than on whichever one the cursor happens to be on. Each card and
+//! its menu are drawn in an id scope keyed by the memory's own id, so a refresh
+//! that drops or reorders rows cannot hand an open menu to another memory.
 //!
 //! The list follows app-core's `memory_scroll_offset` (Ctrl+PageUp/PageDown,
 //! lines from the top) and keeps the cursor's card in view when the keys move
@@ -70,7 +71,11 @@ pub const EMPTY_HINT: &str = "The agent saves what it learns here.";
 /// The key hint under the list, worded as the Agents window's legend.
 pub const KEY_HINT: &str = "Up/Down select  Enter open  Del delete";
 
-/// The card menu's one item: delete the memory the card draws, after asking.
+/// The card menu's item that edits the memory the card draws, in this window's
+/// editor ([`crate::dialogs::memory_edit`]).
+pub const EDIT: &str = "Edit";
+
+/// The card menu's item that deletes the memory the card draws, after asking.
 pub const DELETE: &str = "Delete";
 
 /// The scroll area's id salt.
@@ -156,21 +161,32 @@ fn listed(listed: usize, total: u64, bytes: usize) -> String {
     }
 }
 
-/// The card's one-entry menu, opened by a right-click on the card.
+/// The item a memory card's menu chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Choice {
+    /// Edit the memory in the window's editor
+    /// ([`crate::dialogs::memory_edit`]).
+    Edit,
+    /// Ask to delete the memory.
+    Delete,
+}
+
+/// The card's menu, opened by a right-click on the card.
 ///
-/// Its item is [`DELETE`], and choosing it asks before it acts: app-core arms
-/// the same confirmation `Delete` on the cursor row arms
-/// (`App::pending_memory_delete`, drawn by `crate::dialogs::confirm`), so
-/// nothing leaves the store until the reader confirms.
+/// Its items are [`EDIT`], which opens the memory in the window's editor, and
+/// [`DELETE`], which asks before it acts: app-core arms the same confirmation
+/// `Delete` on the cursor row arms (`App::pending_memory_delete`, drawn by
+/// `crate::dialogs::confirm`), so nothing leaves the store until the reader
+/// confirms.
 ///
 /// The menu is keyed by `memory`, the memory's own id, rather than by the id
 /// egui derives from the card's response. The card's response id is
 /// position-based, and the list is re-read whenever the cache is dirty, so a
 /// memory forgotten elsewhere while this menu is open (a tool call, another
 /// turn) moves every card below it up one place and the card that inherits the
-/// vacated position would inherit the open menu with it - its `Delete` would
-/// then ask about, and delete, a memory the pointer was never on. Keyed by the
-/// id, the menu follows its memory to its new place instead.
+/// vacated position would inherit the open menu with it - its items would then
+/// act on a memory the pointer was never on. Keyed by the id, the menu follows
+/// its memory to its new place instead.
 ///
 /// # Arguments
 ///
@@ -180,8 +196,8 @@ fn listed(listed: usize, total: u64, bytes: usize) -> String {
 ///
 /// # Returns
 ///
-/// `true` when the menu's item was chosen this frame.
-fn card_menu(response: &Response, memory: i64, palette: &Palette) -> bool {
+/// The item chosen this frame, if any.
+fn card_menu(response: &Response, memory: i64, palette: &Palette) -> Option<Choice> {
     // A right-click opens the menu and a primary click closes it, as the
     // Auto-fix pane's cards do. The contents are drawn only while the menu is
     // open, so a closed menu costs one secondary-click check per card.
@@ -198,13 +214,40 @@ fn card_menu(response: &Response, memory: i64, palette: &Palette) -> bool {
         .open_memory(open)
         .frame(menu_frame(palette))
         .show(|ui| {
-            let item = menu_item(ui, palette, None, DELETE, None);
-            // While the item holds the keyboard, `Enter` presses it rather than
+            let edit = menu_item(ui, palette, None, EDIT, None);
+            // While an item holds the keyboard, `Enter` presses it rather than
             // opening the memory the cursor is on.
-            super::keyboard_owner::register(ui.ctx(), item.id);
-            item.clicked()
+            super::keyboard_owner::register(ui.ctx(), edit.id);
+            let delete = menu_item(ui, palette, None, DELETE, None);
+            super::keyboard_owner::register(ui.ctx(), delete.id);
+            if edit.clicked() {
+                Some(Choice::Edit)
+            } else if delete.clicked() {
+                Some(Choice::Delete)
+            } else {
+                None
+            }
         })
-        .is_some_and(|done| done.inner)
+        .and_then(|done| done.inner)
+}
+
+/// The line that names one memory in the editor's dialog: its category and its
+/// id, e.g. `Fact memory #12`.
+///
+/// It is composed here rather than in the editor because how a category reads
+/// is this pane's (`heading`), and the editor would otherwise carry a second
+/// copy of that.
+///
+/// # Arguments
+///
+/// * `category` - the stored category.
+/// * `memory` - the memory's id.
+///
+/// # Returns
+///
+/// The dialog's summary line.
+fn summary(category: &str, memory: i64) -> String {
+    format!("{} memory #{memory}", heading(category))
 }
 
 /// Draw the Memory panel into `ui`, refreshing app-core's memory cache first
@@ -239,6 +282,7 @@ pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     }
     let follow = Follow::FromTop(app.memory_scroll_offset);
     let mut clicked = None;
+    let mut edited = None;
     let mut deleted = None;
     let rect = sheet_frame(palette)
         .show(ui, |ui| {
@@ -307,8 +351,8 @@ pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                             // another turn) while the menu is open makes every card
                             // below it inherit the place of the one before: with
                             // position-based ids that card would draw the open menu
-                            // and its `Delete` would ask about, and delete, the
-                            // memory the pointer was never on.
+                            // and its items would act on the memory the pointer was
+                            // never on.
                             let (response, chosen) = ui
                                 .push_id(row.id, |ui| {
                                     let response = item_card::card(
@@ -339,8 +383,10 @@ pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                             if response.clicked() {
                                 clicked = Some(*index);
                             }
-                            if chosen {
-                                deleted = Some(*index);
+                            match chosen {
+                                Some(Choice::Edit) => edited = Some(*index),
+                                Some(Choice::Delete) => deleted = Some(*index),
+                                None => {}
                             }
                         }
                     }
@@ -359,6 +405,20 @@ pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     label_panel(ui, rect, "memory_list", Role::List, MEMORY_LABEL);
     if let Some(index) = clicked {
         app.select_memory_row(index);
+        ui.ctx().request_repaint();
+    }
+    if let Some(index) = edited {
+        // The dialog edits the memory this card draws, by its id: a refresh
+        // that reordered the list between the click and this frame cannot
+        // open another one.
+        if let Some(row) = app.memory_cache_entries.get(index) {
+            crate::dialogs::memory_edit::open(
+                ui.ctx(),
+                row.id,
+                &summary(&row.category, row.id),
+                &row.content,
+            );
+        }
         ui.ctx().request_repaint();
     }
     if let Some(index) = deleted {

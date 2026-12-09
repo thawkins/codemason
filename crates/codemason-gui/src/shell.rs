@@ -655,6 +655,11 @@ impl Shell {
                 self.app
                     .apply_template(&pick.name, &pick.text, &pick.placeholders);
             }
+            // The Memory pane's editor saves through the App, so it is drawn
+            // here, where the App can be borrowed mutably: the pane that opens
+            // it was drawn earlier in this frame, so the click that opened it
+            // shows the dialog at once.
+            dialogs::memory_edit::show(ui.ctx(), &mut self.app);
         }
         dialogs::show(ui.ctx(), &mut self.app);
         // The Cleanup pass is stepped and drawn after every other dialog, so its

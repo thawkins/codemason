@@ -4,6 +4,28 @@
 
 ### Added
 
+- Added: the **Memory** pane can edit a memory instead of only deleting it. Its
+  card menu holds **Edit** beside **Delete**, and **Edit** opens a Material
+  dialog (`codemason_gui::dialogs::memory_edit`) with one multi-line field over
+  the memory's stored text: before this a memory written with a typo could only
+  be found again by searching the transcript for what it said and writing it a
+  second time, which left the wrong one behind. **Save** is offered only while
+  the draft differs from what was stored, and writes through
+  `App::save_memory_content` (the backend `Storage::update_memory_content`
+  reaches), which refuses a body that is only whitespace rather than storing a
+  memory that reads as empty and re-marks the pane's cache so the cards show the
+  new text at once; a refusal or a memory that has since been deleted
+  (`Memory #N no longer exists`) is shown in the dialog and the dialog stays
+  open, so the draft is never lost to a failed write. Closing with unsaved
+  changes - the headline `X`, `Esc` or a click outside - asks first
+  (`Discard` / `Keep editing`) instead of dropping the edit; the dialog is part
+  of `dialogs::overlay_open`, so app shortcuts such as `Alt+M` do not act behind
+  it, and each memory gets its own editor id so undo history and the caret do
+  not carry from the memory edited before it. The field itself is the new
+  `material::text_field::outlined_text_area` - a filled, focused-looking M3
+  outlined text area that scrolls and wraps, its label always floated because a
+  resting label would sit on the first line of a long body.
+
 - Added: a **Cron** entry at the end of the ribbon's **Agent** tab (in a new
   **Schedule** group) that opens a Material dialog
   (`codemason_gui::dialogs::cron`) over the scheduled agent runs - the same
