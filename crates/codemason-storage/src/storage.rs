@@ -7624,6 +7624,11 @@ impl Storage {
 
     /// Updates the content of a memory.
     ///
+    /// This writes whichever row holds `id` now. A caller that read the row
+    /// earlier and must not write a different one uses
+    /// [`Storage::update_memory_content_if_unchanged`] with the
+    /// [`MemoryIdentity`] it read.
+    ///
     /// # Errors
     ///
     /// Returns an error if the update fails.
@@ -7636,6 +7641,52 @@ impl Storage {
         )?;
         Ok(affected > 0)
     }
+
+    /// Updates the content of a memory, but only while the row is still the one
+    /// `identity` names.
+    ///
+    /// `memories.id` is a plain `INTEGER PRIMARY KEY`, so SQLite hands a deleted
+    /// row's id to the next insert. A reader that held only the id would then
+    /// write the replacement - which may belong to another project - instead of
+    /// reporting that the memory it read is gone. Matching the creation stamp
+    /// and the project scope in the same statement that writes makes that
+    /// impossible to race: either the row is unchanged since it was read and the
+    /// write lands, or nothing is written at all.
+    ///
+    /// # Arguments
+    ///
+    /// * `identity` - the row as the caller read it.
+    /// * `content` - the text to store.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the row was written; `false` when no row matches the
+    /// identity, so the memory was deleted or its id now names a replacement.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn update_memory_content_if_unchanged(
+        &self,
+        identity: &MemoryIdentity,
+        content: &str,
+    ) -> Result<bool> {
+        let conn = lock_conn!(self)?;
+        let now = Utc::now().to_rfc3339();
+        let affected = conn.execute(
+            "UPDATE memories SET content = ?1, updated_at = ?2
+             WHERE id = ?3 AND created_at = ?4 AND project_id = ?5",
+            params![
+                content,
+                now,
+                identity.id,
+                identity.created_at,
+                identity.project_id
+            ],
+        )?;
+        Ok(affected > 0)
+    }
+
     /// Sets the tags for a memory, replacing any existing tags.
     ///
     /// # Errors
@@ -9788,6 +9839,44 @@ pub struct MemoryRow {
     pub access_count: i64,
     /// ISO-8601 timestamp of last access.
     pub last_accessed: Option<String>,
+}
+
+/// One memory row as a reader found it: what an edit must still name before it
+/// may write.
+///
+/// The id alone does not identify a memory for long. `memories.id` is a plain
+/// `INTEGER PRIMARY KEY` (no `AUTOINCREMENT`), so deleting the highest-id memory
+/// and inserting another gives the new memory the deleted one's id - and that
+/// insert may be in another project. An editor that saved by id would then
+/// overwrite a memory it never read; carrying the creation stamp and the project
+/// scope as well lets
+/// [`Storage::update_memory_content_if_unchanged`] refuse that instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryIdentity {
+    /// The row id the reader saw.
+    pub id: i64,
+    /// When that row was created, as stored (`created_at`), which a replacement
+    /// row does not share.
+    pub created_at: String,
+    /// The project scope the row was created in (`project_id`); empty for a row
+    /// written before memories carried one.
+    pub project_id: String,
+}
+
+impl MemoryIdentity {
+    /// The identity of `row`.
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - the memory as it was read.
+    #[must_use]
+    pub fn of(row: &MemoryRow) -> Self {
+        Self {
+            id: row.id,
+            created_at: row.created_at.clone(),
+            project_id: row.project_id.clone(),
+        }
+    }
 }
 
 /// Row representation of a knowledge-graph entity.

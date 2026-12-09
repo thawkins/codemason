@@ -11,17 +11,31 @@
   be found again by searching the transcript for what it said and writing it a
   second time, which left the wrong one behind. **Save** is offered only while
   the draft differs from what was stored, and writes through
-  `App::save_memory_content` (the backend `Storage::update_memory_content`
-  reaches), which refuses a body that is only whitespace rather than storing a
-  memory that reads as empty and re-marks the pane's cache so the cards show the
-  new text at once; a refusal or a memory that has since been deleted
-  (`Memory #N no longer exists`) is shown in the dialog and the dialog stays
-  open, so the draft is never lost to a failed write. Closing with unsaved
+  `App::save_memory_content` (the backend
+  `Storage::update_memory_content_if_unchanged` reaches), which refuses a body
+  that is only whitespace rather than storing a memory that reads as empty and
+  re-marks the pane's cache so the cards show the new text at once. The write is
+  guarded by the row the pane read, not by its id alone: `memories.id` is a plain
+  `INTEGER PRIMARY KEY`, so deleting the highest-id memory hands its id to the
+  next one - possibly another project's - and an editor holding only the number
+  would overwrite a memory nobody had opened. The editor therefore carries a
+  `MemoryIdentity` (id, `created_at`, `project_id`) and the `UPDATE` matches all
+  three in the same statement that writes, so a memory deleted or replaced while
+  the dialog is open is reported (`Memory #N was deleted or replaced while you
+  were editing it`) instead of overwritten; a refusal, like a whitespace-only
+  body, is shown in the dialog and the dialog stays open, so the draft is never
+  lost to a failed write. Closing with unsaved
   changes - the headline `X`, `Esc` or a click outside - asks first
   (`Discard` / `Keep editing`) instead of dropping the edit; the dialog is part
   of `dialogs::overlay_open`, so app shortcuts such as `Alt+M` do not act behind
   it, and each memory gets its own editor id so undo history and the caret do
-  not carry from the memory edited before it. The field itself is the new
+  not carry from the memory edited before it. An app-core modal drawn over it (a
+  permission request can arrive mid-edit) takes the keyboard instead: the editor
+  stops drawing for as long, so its area cannot take the `y`/`a`/`n` the modal
+  advertises, and its draft waits for the modal to close; a pasted image is no
+  longer staged as the chat's next attachment behind any overlay, because
+  `attach_pasted_images` now asks `dialogs::overlay_open` as well as
+  `locks_prompt` before it consumes the paste. The field itself is the new
   `material::text_field::outlined_text_area` - a filled, focused-looking M3
   outlined text area that scrolls and wraps, its label always floated because a
   resting label would sit on the first line of a long body.

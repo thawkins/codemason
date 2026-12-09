@@ -18,6 +18,7 @@ use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::term_events::handle_key;
 use codemason_app_core::{app::App, input::InputAction};
+use codemason_storage::storage::MemoryIdentity;
 
 /// Build an [`App`] backed by an in-memory database.
 /// A test [`App`] built on the shared fixture, with the log panel open.
@@ -269,6 +270,16 @@ fn seed_memory(app: &App, content: &str) -> i64 {
         .expect("seed memory")
 }
 
+/// The memory `id` as the Memory pane reads it when it opens the editor.
+fn identity(app: &App, id: i64) -> MemoryIdentity {
+    let row = app
+        .storage
+        .get_memory(id)
+        .expect("read the memory")
+        .expect("the memory is still there");
+    MemoryIdentity::of(&row)
+}
+
 #[tokio::test]
 async fn test_save_memory_content_rewrites_the_memory_and_refreshes_the_panel() {
     // The editor's write is the storage layer's, so what the agent recalls
@@ -278,9 +289,13 @@ async fn test_save_memory_content_rewrites_the_memory_and_refreshes_the_panel() 
     let id = seed_memory(&app, "uses nextest for tests");
     app.refresh_memory_cache();
     assert_eq!(app.memory_row_count, 1);
+    let opened = identity(&app, id);
 
-    app.save_memory_content(id, "uses nextest for every crate\nand never `cargo test`")
-        .expect("the edit is stored");
+    app.save_memory_content(
+        &opened,
+        "uses nextest for every crate\nand never `cargo test`",
+    )
+    .expect("the edit is stored");
 
     let stored = app
         .storage
@@ -310,10 +325,11 @@ async fn test_save_memory_content_refuses_a_blank_memory() {
     // rather than stored: the caller shows the reason and keeps the memory.
     let mut app = make_app();
     let id = seed_memory(&app, "uses nextest for tests");
+    let opened = identity(&app, id);
     app.memory_cache_dirty = false;
 
     let error = app
-        .save_memory_content(id, "  \n\t ")
+        .save_memory_content(&opened, "  \n\t ")
         .expect_err("a blank memory is refused");
 
     assert!(
@@ -341,14 +357,67 @@ async fn test_save_memory_content_reports_a_memory_that_is_gone() {
     // editor is open: the save reports it rather than claiming the write.
     let mut app = make_app();
     let id = seed_memory(&app, "uses nextest for tests");
+    let opened = identity(&app, id);
     app.storage.delete_memory(id).expect("forget the memory");
 
     let error = app
-        .save_memory_content(id, "uses nextest for every crate")
+        .save_memory_content(&opened, "uses nextest for every crate")
         .expect_err("a missing memory cannot be written");
 
     assert!(
         error.contains(&format!("#{id}")),
         "the refusal names the memory: {error}"
+    );
+}
+
+#[tokio::test]
+async fn test_save_memory_content_does_not_write_a_reused_id() {
+    // `memories.id` is a plain INTEGER PRIMARY KEY, so a memory created after the
+    // highest-id one is deleted takes that id - here in a different project. The
+    // editor holds the row it opened, not only the number, so the edit must
+    // report that its memory is gone rather than write the replacement.
+    let mut app = make_app();
+    let id = seed_memory(&app, "uses nextest for tests");
+    let opened = identity(&app, id);
+    app.storage.delete_memory(id).expect("forget the memory");
+    let replacement = app
+        .storage
+        .create_memory(
+            "another project's memory",
+            "fact",
+            "test",
+            0.9,
+            "/elsewhere",
+            "another-project",
+            "",
+            &[],
+        )
+        .expect("seed the replacement");
+    assert_eq!(
+        replacement, id,
+        "SQLite hands the deleted row's id to the next insert"
+    );
+    app.memory_cache_dirty = false;
+
+    let error = app
+        .save_memory_content(&opened, "uses nextest for every crate")
+        .expect_err("a reused id is not the memory the editor read");
+
+    assert!(
+        error.contains(&format!("#{id}")),
+        "the refusal names the memory: {error}"
+    );
+    assert_eq!(
+        app.storage
+            .get_memory(replacement)
+            .expect("read the replacement")
+            .expect("the replacement is still there")
+            .content,
+        "another project's memory",
+        "the edit did not reach the memory that inherited the id"
+    );
+    assert!(
+        !app.memory_cache_dirty,
+        "a refused write does not make the panel re-read"
     );
 }

@@ -12,6 +12,8 @@
 //! Dependencies: `codemason-storage` (the task and memory tables) and
 //! `tracing` for refresh failures.
 
+use codemason_storage::storage::MemoryIdentity;
+
 use super::App;
 
 /// Most memories the Memory panel lists.
@@ -115,36 +117,48 @@ impl App {
         self.prompt_memory_delete_from_cursor();
     }
 
-    /// Replace the content of the memory `id` with `content` - the Memory
-    /// pane's editor.
+    /// Replace the content of the memory `identity` names with `content` - the
+    /// Memory pane's editor.
     ///
     /// The content is what the agent will recall, so a blank one is refused
     /// here rather than stored: the caller shows the message it returns and
     /// keeps the memory's old text. The write is the storage layer's own
-    /// ([`Storage::update_memory_content`](codemason_storage::Storage::update_memory_content)),
-    /// which records the memory as updated now; a successful write marks the
-    /// panel cache dirty, so the card redraws with the new text.
+    /// ([`Storage::update_memory_content_if_unchanged`](codemason_storage::Storage::update_memory_content_if_unchanged)),
+    /// which records the memory as updated now and writes only while the row is
+    /// still the one `identity` was read from - a memory deleted (and its id
+    /// handed to another, possibly another project's) since the editor opened is
+    /// reported rather than overwritten. A successful write marks the panel
+    /// cache dirty, so the card redraws with the new text.
     ///
     /// # Arguments
     ///
-    /// * `id` - the memory's id.
+    /// * `identity` - the memory as the pane read it: its id, creation stamp and
+    ///   project scope, all of which the write must still match.
     /// * `content` - the text to store, exactly as given: its line breaks and
     ///   its indentation are the memory's own.
     ///
     /// # Returns
     ///
     /// `Ok(())` when the memory was written. `Err` carries what to show the
-    /// reader: a blank content, a memory that no longer exists, or the storage
-    /// failure.
+    /// reader: a blank content, a memory that is gone or has been replaced, or
+    /// the storage failure.
     ///
     /// # Errors
     ///
     /// As above: the refusal is the caller's to display, not to log.
-    pub fn save_memory_content(&mut self, id: i64, content: &str) -> Result<(), String> {
+    pub fn save_memory_content(
+        &mut self,
+        identity: &MemoryIdentity,
+        content: &str,
+    ) -> Result<(), String> {
+        let id = identity.id;
         if content.trim().is_empty() {
             return Err("A memory needs some content".to_string());
         }
-        match self.storage.update_memory_content(id, content) {
+        match self
+            .storage
+            .update_memory_content_if_unchanged(identity, content)
+        {
             Ok(true) => {
                 self.memory_cache_dirty = true;
                 self.status = format!("memory #{id} updated");
@@ -154,7 +168,9 @@ impl App {
                 );
                 Ok(())
             }
-            Ok(false) => Err(format!("Memory #{id} no longer exists")),
+            Ok(false) => Err(format!(
+                "Memory #{id} was deleted or replaced while you were editing it"
+            )),
             Err(e) => {
                 tracing::warn!("memory #{id} edit failed: {e}");
                 Err(format!("Could not save the memory: {e}"))

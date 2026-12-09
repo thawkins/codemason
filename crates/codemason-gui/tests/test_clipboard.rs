@@ -18,7 +18,9 @@ use codemason_app_core::app::{App, HistoryPickerState};
 use codemason_app_core::clipboard::set_paste_dir_override;
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_gui::Shell;
+use codemason_gui::dialogs::memory_edit;
 use codemason_gui::keys::default_keymap;
+use codemason_storage::storage::MemoryIdentity;
 use craft_keymap::Platform;
 use egui::{Color32, ColorImage, OutputCommand};
 use egui_kittest::Harness;
@@ -133,6 +135,67 @@ fn test_pasted_image_while_a_dialog_owns_the_window_is_left_alone() {
         std::fs::read_dir(&paste_dir.0).expect("paste dir").count(),
         0,
         "nothing was saved"
+    );
+}
+
+#[test]
+fn test_pasted_image_while_the_memory_editor_is_open_is_left_alone() {
+    // The Memory editor is one of the window's overlays rather than one of
+    // app-core's dialogs, so `locks_prompt` does not see it. `Ctrl+V` there
+    // belongs to the memory being edited: the picture must not be staged as the
+    // chat's next attachment behind the dialog.
+    let paste_dir = PasteDir::new("memory-editor");
+    let (_runtime, mut harness) = rig(|app| app.show_memory = true);
+    harness.run();
+
+    let opened = {
+        let app = harness.state_mut().app_mut();
+        let project = app.cwd_path.to_string_lossy().to_string();
+        let project_id = app.storage.memory_scope(&app.cwd_path).project_id;
+        let id = app
+            .storage
+            .create_memory(
+                "uses nextest for tests",
+                "fact",
+                "test",
+                0.9,
+                &project,
+                &project_id,
+                "",
+                &[],
+            )
+            .expect("store memory");
+        let row = app
+            .storage
+            .get_memory(id)
+            .expect("read the memory")
+            .expect("the memory is still there");
+        MemoryIdentity::of(&row)
+    };
+    memory_edit::open(
+        &harness.ctx,
+        opened,
+        "Fact memory",
+        "uses nextest for tests",
+    );
+    harness.run();
+    assert!(memory_edit::is_open(&harness.ctx), "the editor is up");
+
+    harness.input_mut().events.push(pasted_image());
+    harness.run();
+
+    assert_eq!(
+        harness.state().app().session.pending_attachments,
+        [] as [PathBuf; 0]
+    );
+    assert_eq!(
+        std::fs::read_dir(&paste_dir.0).expect("paste dir").count(),
+        0,
+        "nothing was saved"
+    );
+    assert!(
+        memory_edit::is_open(&harness.ctx),
+        "the paste did not close the editor"
     );
 }
 

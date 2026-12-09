@@ -14,12 +14,14 @@ mod support;
 mod support_material;
 
 use codemason_app_core::app::App;
+use codemason_config::permission::PermissionRequest;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::memory_edit::{
     self, CANCEL, CLOSE, CONTENT_LABEL, DISCARD, DISCARD_QUESTION, KEEP_EDITING, SAVE, TITLE,
 };
 use codemason_gui::dialogs::overlay_open;
 use codemason_gui::panels::memory::{EDIT, memory_ui};
+use codemason_storage::storage::MemoryIdentity;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -56,9 +58,21 @@ fn summary(id: i64) -> String {
     format!("Fact memory #{id}")
 }
 
+/// The memory `id` as the Memory pane reads it when it opens the editor: its id,
+/// creation stamp and project scope, which the save must still match.
+fn identity(app: &App, id: i64) -> MemoryIdentity {
+    let row = app
+        .storage
+        .get_memory(id)
+        .expect("read the memory")
+        .expect("the memory is still there");
+    MemoryIdentity::of(&row)
+}
+
 /// A harness drawing the editor over `app`, with `memory` open in it.
 fn editor(app: App, memory: i64, content: &str) -> Harness<'static, App> {
     let line = summary(memory);
+    let opened = identity(&app, memory);
     let content = content.to_string();
     let mut harness = support_material::builder()
         .with_size(egui::vec2(820.0, 760.0))
@@ -68,20 +82,24 @@ fn editor(app: App, memory: i64, content: &str) -> Harness<'static, App> {
             },
             app,
         );
-    memory_edit::open(&harness.ctx, memory, &line, &content);
+    memory_edit::open(&harness.ctx, opened, &line, &content);
     harness.run();
     harness
 }
 
 /// Type `text` into the content area, after a click that puts the caret in it.
-fn type_into_area(harness: &mut Harness<'static, App>, text: &str) {
+///
+/// Generic over the harness's state, so both the dialog-only harness (whose
+/// state is the App) and the window's (whose state is the [`Shell`]) can drive
+/// the same area.
+fn type_into_area<S>(harness: &mut Harness<'_, S>, text: &str) {
     harness.get_by_label(CONTENT_LABEL).click();
     harness.get_by_label(CONTENT_LABEL).type_text(text);
     harness.run();
 }
 
 /// The editor's draft, as the area shows it.
-fn draft(harness: &Harness<'static, App>) -> String {
+fn draft<S>(harness: &Harness<'_, S>) -> String {
     harness
         .get_by_label(CONTENT_LABEL)
         .value()
@@ -286,7 +304,7 @@ fn test_memory_editor_reports_a_memory_that_is_gone() {
         memory_edit::is_open(&harness.ctx),
         "a refused save keeps the draft"
     );
-    let message = format!("Memory #{id} no longer exists");
+    let message = format!("Memory #{id} was deleted or replaced while you were editing it");
     assert!(
         harness.query_all_by_label(&message).next().is_some(),
         "the dialog says why it did not save"
@@ -364,7 +382,7 @@ fn press(harness: &mut Harness<'static, Shell>, key: egui::Key, modifiers: egui:
     for pressed in [true, false] {
         harness.event(egui::Event::Key {
             key,
-            physical_key: None,
+            physical_key: Some(key),
             pressed,
             repeat: false,
             modifiers,
@@ -386,6 +404,7 @@ fn test_memory_editor_holds_the_windows_keys() {
     };
     app.show_memory = true;
     let id = remember(&app, "uses nextest for tests", "fact");
+    let opened = identity(&app, id);
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(16);
     let shell = Shell::new(app).with_sources(events, logs, runtime.handle().clone());
@@ -394,7 +413,7 @@ fn test_memory_editor_holds_the_windows_keys() {
         .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
     harness.run();
 
-    memory_edit::open(&harness.ctx, id, &summary(id), "uses nextest for tests");
+    memory_edit::open(&harness.ctx, opened, &summary(id), "uses nextest for tests");
     harness.run();
     assert!(
         harness.query_all_by_label(TITLE).next().is_some(),
@@ -414,5 +433,94 @@ fn test_memory_editor_holds_the_windows_keys() {
     assert!(
         memory_edit::is_open(&harness.ctx),
         "the editor is still open after a key that was not its own"
+    );
+}
+
+#[test]
+fn test_memory_editor_yields_to_a_permission_request() {
+    // A permission request can arrive while a memory is being edited. It is one
+    // of app-core's modals, drawn over the editor, and it advertises `y`/`a`/`n`:
+    // those keys must reach it rather than being held by the overlay underneath,
+    // and the editor must stop drawing so its area cannot take them either. The
+    // draft waits in the dialog until the modal closes.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    app.show_memory = true;
+    let id = remember(&app, "uses nextest for tests", "fact");
+    let opened = identity(&app, id);
+    let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(16);
+    let shell = Shell::new(app)
+        .with_keymap(codemason_gui::keys::default_keymap(
+            craft_keymap::Platform::Linux,
+        ))
+        .with_sources(events, logs, runtime.handle().clone());
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
+    harness.run();
+
+    memory_edit::open(&harness.ctx, opened, &summary(id), "uses nextest for tests");
+    harness.run();
+    type_into_area(&mut harness, " (edited)");
+    let edited = draft(&harness);
+    assert!(
+        edited.ends_with(" (edited)"),
+        "the draft was typed: {edited}"
+    );
+
+    harness
+        .state_mut()
+        .app_mut()
+        .session
+        .permission_queue
+        .push_back(PermissionRequest {
+            id: "perm-memory-edit".to_string(),
+            session_id: "session-memory-edit".to_string(),
+            permission: "bash".to_string(),
+            patterns: vec!["rm -rf target/temp/x".to_string()],
+            metadata: serde_json::Value::Null,
+            tool_call_id: None,
+        });
+    harness.run();
+
+    assert!(
+        harness.query_all_by_label(TITLE).next().is_none(),
+        "the editor stops drawing while the request is on top of it"
+    );
+    assert!(
+        memory_edit::is_open(&harness.ctx),
+        "it is suspended, not closed"
+    );
+
+    // The request answers nothing until it has been shown for its delay (`PERMISSION_ANSWER_DELAY`),
+    // so a stray Enter cannot answer it; the frozen test clock moves past that
+    // rather than sleeping.
+    harness
+        .state_mut()
+        .app_mut()
+        .advance_permission_clock_for_tests(codemason_app_core::app::PERMISSION_ANSWER_DELAY);
+    harness.run();
+
+    press(&mut harness, egui::Key::Y, egui::Modifiers::NONE);
+
+    assert!(
+        harness.state().app().session.permission_queue.is_empty(),
+        "`y` answered the request: the key reached the App, not the overlay"
+    );
+
+    // The modal is gone, so the editor is drawn again with the draft it held.
+    harness.run();
+    assert!(
+        harness.query_all_by_label(TITLE).next().is_some(),
+        "the editor comes back when nothing is over it"
+    );
+    assert_eq!(
+        draft(&harness),
+        edited,
+        "the draft survived the modal that took the keyboard"
     );
 }

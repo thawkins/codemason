@@ -1385,7 +1385,15 @@ impl Shell {
         // a dialog that is not on screen and the answer could not be given at
         // all. The confirmation still takes every key: it is app-core's modal,
         // served first.
-        let overlay_holds_keys = !self.app.quit_confirm_open && dialogs::overlay_open(ui.ctx());
+        //
+        // An app-core modal can also appear over an overlay that is already
+        // open (a permission request arrives mid-edit), and it is drawn on top:
+        // it takes the keys, not the overlay underneath, or the `y`/`a`/`n` it
+        // advertises would never be read. The overlay suspends its own drawing
+        // for as long (`memory_edit::show`), so it is not left taking nothing.
+        let overlay_holds_keys = !self.app.quit_confirm_open
+            && !dialogs::locks_prompt(&self.app)
+            && dialogs::overlay_open(ui.ctx());
         if !overlay_holds_keys {
             self.route_keys(ui.ctx(), focus);
         }

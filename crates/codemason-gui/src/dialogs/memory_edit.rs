@@ -2,9 +2,10 @@
 //! dialog.
 //!
 //! The Memory pane's card menu offers `Edit` beside `Delete`, and
-//! [`open`] takes the memory the card draws - its id, a summary line naming its
-//! category and id, and its content as stored. The dialog shows that content in
-//! a multi-line outlined area
+//! [`open`] takes the memory the card draws - its [`MemoryIdentity`] (id,
+//! creation stamp and project scope), a summary line naming its category and id,
+//! and its content as stored. The dialog shows that content in a multi-line
+//! outlined area
 //! ([`crate::material::text_field::outlined_text_area`]) which wraps and
 //! scrolls inside a fixed box, so a long memory stays in a dialog whose buttons
 //! remain on screen, and whose text is egui's own editor: a click places the
@@ -13,10 +14,12 @@
 //!
 //! Save writes the draft through
 //! [`App::save_memory_content`](codemason_app_core::app::App::save_memory_content),
-//! the same storage path the panel's delete uses, and a refusal (a blank
-//! memory, a memory that has since been forgotten, a storage failure) stays in
-//! the dialog with its reason rather than closing it. Cancel closes without
-//! writing.
+//! the same storage path the panel's delete uses, which writes only while the
+//! row is still the one the pane read: a memory deleted (its id handed to
+//! another, possibly another project's) since the dialog opened is reported
+//! rather than overwritten. A refusal (a blank memory, a memory that has been
+//! replaced, a storage failure) stays in the dialog with its reason rather than
+//! closing it. Cancel closes without writing.
 //!
 //! An edit is not thrown away by a stray click: while the draft differs from
 //! what the memory holds, the headline's close ("X"), Esc and a click on the
@@ -29,15 +32,21 @@
 //! locally rather than sending app-core keys, which is why it is one of the
 //! overlays [`crate::dialogs::overlay_open`] reports: while it is up the shell
 //! sends no keys to the App, so Esc belongs to the dialog and not to the turn
-//! behind it.
+//! behind it. An app-core modal drawn over it (a permission request can arrive
+//! mid-edit) owns the keyboard instead: the editor is not drawn while one is up
+//! ([`crate::dialogs::locks_prompt`]), so its area cannot hold focus or take the
+//! keys that modal advertises, and the draft waits in the context until the
+//! modal closes.
 //!
-//! Dependencies: `codemason-app-core` (the App and its memory write), `egui`,
-//! and this crate's Material components and palette.
+//! Dependencies: `codemason-app-core` (the App and its memory write),
+//! `codemason-storage` (the memory's [`MemoryIdentity`]), `egui`, and this
+//! crate's Material components and palette.
 
 use codemason_app_core::app::App;
+use codemason_storage::storage::MemoryIdentity;
 use egui::Id;
 
-use crate::dialogs::{body_height, material_hint, material_modal_closable};
+use crate::dialogs::{body_height, locks_prompt, material_hint, material_modal_closable};
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::{dialog_actions, dialog_error};
 use crate::material::text_field::outlined_text_area;
@@ -88,8 +97,10 @@ const MAX_AREA: f32 = 420.0;
 /// What the dialog holds while it is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct State {
-    /// The memory being edited.
-    id: i64,
+    /// The memory being edited, as the pane read it: the save writes only while
+    /// that row is still there, so an id that has since been reused cannot
+    /// redirect the edit onto another memory.
+    identity: MemoryIdentity,
     /// The line under the headline naming the memory, e.g. `Fact memory #12`.
     summary: String,
     /// The content the memory holds, which is what [`State::draft`] is
@@ -143,18 +154,18 @@ fn content_id(memory: i64) -> Id {
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
-/// * `memory` - the memory's id, which is also what [`content_id`] keys the
-///   editor by.
+/// * `identity` - the memory as the pane read it, which the write must still
+///   match; its id is also what [`content_id`] keys the editor by.
 /// * `summary` - the line under the headline naming the memory, which the
 ///   Memory pane composes from the memory's category and id.
 /// * `content` - the memory's content as stored: the draft starts as a copy of
 ///   it, and it is what an edit is compared against.
-pub fn open(ctx: &egui::Context, memory: i64, summary: &str, content: &str) {
+pub fn open(ctx: &egui::Context, identity: MemoryIdentity, summary: &str, content: &str) {
     ctx.data_mut(|d| {
         d.insert_temp(
             state_id(),
             State {
-                id: memory,
+                identity,
                 summary: summary.to_string(),
                 original: content.to_string(),
                 draft: content.to_string(),
@@ -193,6 +204,15 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     let Some(mut state) = ctx.data(|d| d.get_temp::<State>(state_id())) else {
         return false;
     };
+    // A modal of the App's own drawn over this one (a permission request can
+    // arrive mid-edit) owns the keyboard: it is on top, so it is drawn - and
+    // suspends this dialog rather than sharing the frame with it. Nothing of the
+    // editor is drawn, so its area holds no focus and cannot take the keys that
+    // modal advertises, and the draft stays in the context until the modal
+    // closes.
+    if locks_prompt(app) {
+        return true;
+    }
     let palette = palette_for(app, ctx);
     let mut save = false;
     let mut cancel = false;
@@ -226,7 +246,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             state.asking = false;
         }
     } else if save {
-        match app.save_memory_content(state.id, &state.draft) {
+        match app.save_memory_content(&state.identity, &state.draft) {
             Ok(()) => closed = true,
             Err(message) => state.error = Some(message),
         }
@@ -275,7 +295,7 @@ fn edit(
     let area = outlined_text_area(
         ui,
         palette,
-        content_id(state.id),
+        content_id(state.identity.id),
         CONTENT_LABEL,
         &mut state.draft,
         height,

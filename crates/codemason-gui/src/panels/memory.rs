@@ -48,6 +48,7 @@
 //! `egui`.
 
 use codemason_app_core::app::App;
+use codemason_storage::storage::MemoryIdentity;
 use egui::{Response, Role};
 
 use super::item_card::{self, Card, CardLine, LineTone, Metrics};
@@ -408,13 +409,14 @@ pub fn memory_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         ui.ctx().request_repaint();
     }
     if let Some(index) = edited {
-        // The dialog edits the memory this card draws, by its id: a refresh
-        // that reordered the list between the click and this frame cannot
-        // open another one.
+        // The dialog edits the memory this card draws, by its id and creation
+        // stamp: a refresh that reordered the list between the click and this
+        // frame cannot open another one, and a memory deleted while the dialog
+        // is open cannot hand its id to a replacement the edit then overwrites.
         if let Some(row) = app.memory_cache_entries.get(index) {
             crate::dialogs::memory_edit::open(
                 ui.ctx(),
-                row.id,
+                MemoryIdentity::of(row),
                 &summary(&row.category, row.id),
                 &row.content,
             );
