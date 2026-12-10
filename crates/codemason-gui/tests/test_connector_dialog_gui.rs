@@ -12,9 +12,12 @@ use std::collections::BTreeMap;
 use codemason_app_core::app::App;
 use codemason_connectors::{
     CatalogueBrowser, ConnectorAuthShape, ConnectorDescriptor, ConnectorId, ConnectorServer,
+    ServerUrlPrompt,
 };
 use codemason_gui::dialogs::stores::connector::{auth_badge, auth_sentence, server_count_label};
-use codemason_gui::dialogs::stores::{CONNECTORS_TITLE, DETAILS_LABEL, show_connector_store};
+use codemason_gui::dialogs::stores::{
+    CONNECTORS_TITLE, DETAILS_LABEL, SERVER_ADDRESS, show_connector_store,
+};
 use codemason_gui::material::badge::BadgeTone;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -108,6 +111,9 @@ fn app_with(entries: Vec<ConnectorDescriptor>) -> App {
 fn rig(app: App) -> Harness<'static, App> {
     let mut harness = support_material::builder().with_size(WIDE).build_ui_state(
         |ui, app: &mut App| {
+            // The dialog's input comes first, as the shell runs it: the presses
+            // this frame are resolved against the fields drawn last frame.
+            codemason_gui::dialogs::prepare(ui.ctx(), app);
             show_connector_store(ui.ctx(), app);
         },
         app,
@@ -361,5 +367,88 @@ fn test_connector_dialog_server_url_prompt_takes_paste_and_installs_on_click() {
         harness.state().1.iter().any(|k| k.key == Key::Enter),
         "Install sends Enter to the prompt: {:?}",
         harness.state().1
+    );
+}
+
+/// Click at `pos`: a press frame, then a release frame, as a real pointer sends.
+fn click_at(harness: &mut Harness<'static, App>, pos: egui::Pos2) {
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run();
+}
+
+/// A point a few points into `rect`'s text: past the field's own left padding,
+/// so the press lands on a character rather than before the first one.
+fn over_text(rect: egui::Rect, into_text: f32) -> egui::Pos2 {
+    egui::pos2(
+        rect.left() + 16.0 + into_text,
+        rect.top() + rect.height() / 2.0,
+    )
+}
+
+/// A press on the catalogue's search field moves the query's caret to the
+/// character it landed on: the field is edited by app-core, so it reports the
+/// press rather than moving a caret of its own.
+#[test]
+fn test_connector_dialog_search_field_click_puts_the_caret_on_the_clicked_character() {
+    let mut app = app_with(vec![oauth_two_servers()]);
+    let browser = app.connector_store.as_mut().expect("catalogue open");
+    browser.set_query("githubbing".to_string());
+    let mut harness = rig(app);
+
+    let field = harness
+        .get_by_label(codemason_gui::dialogs::stores::connector::LOOK.search_placeholder)
+        .rect();
+    click_at(&mut harness, over_text(field, 30.0));
+
+    let caret = harness
+        .state()
+        .connector_store
+        .as_ref()
+        .expect("catalogue open")
+        .query_caret()
+        .index();
+    assert!(
+        caret > 0 && caret < 10,
+        "the caret moved into the query instead of staying at its end: {caret}"
+    );
+}
+
+/// A press on the tenant-hosted connector's server-address prompt moves that
+/// field's caret, and the prompt keeps the keyboard while it is open.
+#[test]
+fn test_connector_dialog_server_address_click_puts_the_caret_on_the_clicked_character() {
+    let mut app = app_with(vec![oauth_two_servers()]);
+    let browser = app.connector_store.as_mut().expect("catalogue open");
+    browser.server_url_prompt = Some(ServerUrlPrompt {
+        id: "glean".to_string(),
+        name: "Glean".to_string(),
+        pattern: "https://*.example.com".to_string(),
+        value: "https://a.example.com".to_string(),
+        value_caret: codemason_types::caret::TextCaret::at_end("https://a.example.com"),
+        error: None,
+    });
+    let mut harness = rig(app);
+
+    let field = harness.get_by_label(SERVER_ADDRESS).rect();
+    click_at(&mut harness, over_text(field, 40.0));
+
+    let prompt = harness
+        .state()
+        .connector_store
+        .as_ref()
+        .and_then(|browser| browser.server_url_prompt.as_ref())
+        .expect("prompt open");
+    assert!(
+        prompt.value_caret.index() > 0 && prompt.value_caret.index() < prompt.value.chars().count(),
+        "the caret moved into the address instead of staying at its end: {}",
+        prompt.value_caret.index()
     );
 }

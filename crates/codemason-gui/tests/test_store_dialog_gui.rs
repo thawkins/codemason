@@ -95,9 +95,35 @@ fn three() -> Vec<StoreEntry> {
 }
 
 /// A harness of `size` drawing the plugin store over `app`.
+///
+/// The frames run in the shell's order: `dialogs::prepare` resolves the presses
+/// that arrived before this frame's keys against the fields drawn last frame, the
+/// router delivers the typing, `dialogs::apply_deferred_caret_presses` resolves
+/// the presses that arrived after it, and only then does the dialog draw. So a
+/// click puts the caret on the character it hit before the keys that follow it
+/// are routed, while typing that precedes a click in the same frame keeps the
+/// caret it was typed at.
 fn rig(size: egui::Vec2, app: App) -> Harness<'static, Rig> {
     let mut harness = support_material::builder().with_size(size).build_ui_state(
         |ui, rig: &mut Rig| {
+            codemason_gui::dialogs::prepare(ui.ctx(), &mut rig.app);
+            // The router's stand-in for this dialog's search field: the frame's
+            // typing reaches the App's query exactly as `App::handle_key` delivers
+            // it (`Key::Char` calls the same `plugin_store_push_char`).
+            let typed: String = ui.ctx().input(|input| {
+                input
+                    .events
+                    .iter()
+                    .filter_map(|event| match event {
+                        egui::Event::Text(text) => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            for c in typed.chars() {
+                rig.app.plugin_store_push_char(c);
+            }
+            codemason_gui::dialogs::apply_deferred_caret_presses(ui.ctx(), &mut rig.app);
             show_plugin_store(ui.ctx(), &mut rig.app);
             rig.keys.extend(take_keys(ui.ctx()));
         },
@@ -614,6 +640,199 @@ fn test_store_dialog_failed_refresh_keeps_entries_and_reports_once() {
     assert_eq!(
         posted, 1,
         "the failure is posted to the message window once"
+    );
+    finish(rt, harness);
+}
+
+/// Click at `pos`: a press frame, then a release frame, as a real pointer sends.
+fn click_at(harness: &mut Harness<'static, Rig>, pos: egui::Pos2) {
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run();
+}
+
+/// A point a few points into `rect`'s text: past the field's own left padding,
+/// so the press lands on a character rather than before the first one.
+fn over_text(rect: egui::Rect, into_text: f32) -> egui::Pos2 {
+    egui::pos2(
+        rect.left() + 16.0 + into_text,
+        rect.top() + rect.height() / 2.0,
+    )
+}
+
+/// A primary press at `pos`, for a frame that also carries typing: a real click
+/// sends its release in the next frame ([`click_at`]).
+fn press_at(pos: egui::Pos2) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// The plugin store's search field, by its accessible name (its placeholder).
+fn search_label() -> &'static str {
+    codemason_gui::dialogs::stores::plugin::LOOK.search_placeholder
+}
+
+/// A press on the search field puts the query's caret on the character it
+/// landed on.
+///
+/// The field is not an `egui::TextEdit` - app-core holds the query and edits it
+/// from the key router, so the same keys work headless - which is why it has to
+/// report the character a press hit and have the App move its caret there. Before
+/// that, a press did nothing and the caret stayed after the last character.
+#[test]
+fn test_store_dialog_search_field_click_puts_the_caret_on_the_clicked_character() {
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let mut app = app_with(&rt, three());
+    app.plugin_store
+        .as_mut()
+        .expect("panel open")
+        .set_query("alp".to_string());
+    let mut harness = rig(WIDE, app);
+
+    let field = harness.get_by_label(search_label()).rect();
+    click_at(&mut harness, over_text(field, 8.0));
+
+    let caret = harness
+        .state()
+        .app
+        .plugin_store
+        .as_ref()
+        .expect("panel open")
+        .query_caret()
+        .index();
+    assert!(
+        caret > 0 && caret < 3,
+        "the caret moved into the query instead of staying at its end: {caret}"
+    );
+
+    // A press past the last character parks the caret at the end of the query.
+    click_at(&mut harness, over_text(field, 200.0));
+    let caret = harness
+        .state()
+        .app
+        .plugin_store
+        .as_ref()
+        .expect("panel open")
+        .query_caret()
+        .index();
+    assert_eq!(caret, 3, "a press past the text puts the caret at its end");
+    finish(rt, harness);
+}
+
+/// Typing that precedes a press in the same frame keeps the place it was typed
+/// at; the press moves the caret afterwards.
+///
+/// The shell routes a frame's keys in one batch, before the dialog draws, so a
+/// press applied up front put the caret where the pointer landed *before* the
+/// character typed ahead of it was inserted. `ab` with the caret at its end, a
+/// typed `X` and a click before the `a` therefore came out as `Xab`; the typing
+/// belongs at the end, and only the caret goes to the click.
+#[test]
+fn test_store_dialog_search_typing_before_a_click_keeps_the_character_where_it_was_typed() {
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let mut app = app_with(&rt, three());
+    app.plugin_store
+        .as_mut()
+        .expect("panel open")
+        .set_query("ab".to_string());
+    let mut harness = rig(WIDE, app);
+    let field = harness.get_by_label(search_label()).rect();
+
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text("X".to_string()));
+    harness
+        .input_mut()
+        .events
+        .push(press_at(over_text(field, 0.0)));
+    harness.step();
+
+    let browser = harness
+        .state()
+        .app
+        .plugin_store
+        .as_ref()
+        .expect("panel open");
+    assert_eq!(
+        browser.query, "abX",
+        "the character typed before the click stays where it was typed"
+    );
+    let caret = browser.query_caret().index();
+    assert!(
+        caret < 3,
+        "the click still moves the caret into the query: {caret}"
+    );
+    finish(rt, harness);
+}
+
+/// A press followed by typing in the same frame sends the character to the caret
+/// the press placed.
+///
+/// This is the other half of the same rule: a press that arrives *before* the
+/// frame's keys must move the caret first, or the typing lands where the caret
+/// was before the click.
+#[test]
+fn test_store_dialog_search_click_before_typing_inserts_the_character_at_the_click() {
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let mut app = app_with(&rt, three());
+    app.plugin_store
+        .as_mut()
+        .expect("panel open")
+        .set_query("ab".to_string());
+    let mut harness = rig(WIDE, app);
+    let field = harness.get_by_label(search_label()).rect();
+
+    harness
+        .input_mut()
+        .events
+        .push(press_at(over_text(field, 8.0)));
+    harness.step();
+    let caret = harness
+        .state()
+        .app
+        .plugin_store
+        .as_ref()
+        .expect("panel open")
+        .query_caret()
+        .index();
+    assert!(
+        (1..3).contains(&caret),
+        "the press placed the caret: {caret}"
+    );
+
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text("X".to_string()));
+    harness.step();
+
+    let browser = harness
+        .state()
+        .app
+        .plugin_store
+        .as_ref()
+        .expect("panel open");
+    // `ab` with the character inserted where the click put the caret.
+    let expected = format!("{}X{}", &"ab"[..caret], &"ab"[caret..]);
+    assert_eq!(
+        browser.query, expected,
+        "the character lands at the caret the click placed"
+    );
+    assert_ne!(
+        browser.query, "abX",
+        "not where the caret was before the click"
     );
     finish(rt, harness);
 }

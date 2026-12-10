@@ -44,6 +44,9 @@ mod test_autofix_text;
 #[path = "test_automation_run.rs"]
 mod test_automation_run;
 
+#[path = "test_caret.rs"]
+mod test_caret;
+
 #[path = "test_canonical_tool_parts.rs"]
 mod test_canonical_tool_parts;
 

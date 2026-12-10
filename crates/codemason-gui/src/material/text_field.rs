@@ -767,6 +767,15 @@ pub struct ValuePress {
     /// value: `0` before the first character and the value's character count
     /// past the last.
     pub index: usize,
+    /// Whether a key press or an edit precedes this press in the frame.
+    ///
+    /// The keys of a frame are routed in one batch, so a press in the middle of
+    /// them cannot be applied in its own place. `true` means the typing before
+    /// it must land where the caret already was, so the caller applies this
+    /// press *after* the router has run; `false` means it arrived first and must
+    /// be applied before, so the typing that follows lands where the press put
+    /// the caret.
+    pub after_key: bool,
 }
 
 /// What one editable value looked like where it was last drawn.
@@ -821,8 +830,8 @@ fn record_geometry(ui: &egui::Ui, label: &str, rect: Rect, caret_xs: Vec<f32>) {
     });
 }
 
-/// The character each primary press this frame landed on, in the order the
-/// presses arrived.
+/// The presses that landed on an editable value this frame, in the order they
+/// arrived, each saying whether a key press or an edit precedes it.
 ///
 /// A press on no editable value reports nothing, so a click on a dialog's
 /// buttons, padding or a choice field moves no caret. The returned label names
@@ -832,6 +841,11 @@ fn record_geometry(ui: &egui::Ui, label: &str, rect: Rect, caret_xs: Vec<f32>) {
 /// point of it: a click and the typing or paste that follows it in one frame
 /// arrive together, and only the pointer's own place among the frame's events
 /// makes the text land in the field the pointer chose, at the caret it chose.
+/// A press that arrives *after* typing must not move the caret first, or the
+/// typing would be edited at the caret the pointer chose instead of the one it
+/// was typed at; [`ValuePress::after_key`] says which of the two it is, so the
+/// caller can apply that press once the router has run
+/// ([`crate::dialogs::apply_deferred_caret_presses`]).
 ///
 /// # Arguments
 ///
@@ -842,7 +856,8 @@ fn record_geometry(ui: &egui::Ui, label: &str, rect: Rect, caret_xs: Vec<f32>) {
 /// One [`ValuePress`] per press that landed on an editable value.
 #[must_use]
 pub fn value_presses(ctx: &egui::Context) -> Vec<ValuePress> {
-    let positions: Vec<egui::Pos2> = ctx.input(|input| {
+    let presses: Vec<(egui::Pos2, bool)> = ctx.input(|input| {
+        let mut key_before = false;
         input
             .events
             .iter()
@@ -852,20 +867,25 @@ pub fn value_presses(ctx: &egui::Context) -> Vec<ValuePress> {
                     button: egui::PointerButton::Primary,
                     pressed: true,
                     ..
-                } => Some(*pos),
-                _ => None,
+                } => Some((*pos, key_before)),
+                // Anything the router turns into a key press or an edit of the
+                // field is what the press has to wait behind.
+                other => {
+                    key_before = key_before || routes_to_the_app(other);
+                    None
+                }
             })
             .collect()
     });
-    if positions.is_empty() {
+    if presses.is_empty() {
         return Vec::new();
     }
     let drawn = ctx
         .data(|d| d.get_temp::<Vec<ValueGeometry>>(geometry_id()))
         .unwrap_or_default();
-    positions
+    presses
         .into_iter()
-        .filter_map(|pos| {
+        .filter_map(|(pos, after_key)| {
             let field = drawn.iter().rev().find(|f| f.rect.contains(pos))?;
             // The caret stop nearest the press is the character it hit, the way
             // a single-line editor reads a click.
@@ -878,9 +898,33 @@ pub fn value_presses(ctx: &egui::Context) -> Vec<ValuePress> {
             Some(ValuePress {
                 label: field.label.clone(),
                 index,
+                after_key,
             })
         })
         .collect()
+}
+
+/// Whether `event` is one the key router turns into a key press or an edit of a
+/// text field.
+///
+/// These are the events a mouse press has to keep its place behind: a `Text`, a
+/// paste or an IME commit the field applies, and any key egui reports as a press
+/// (which is also how `Left`/`Backspace` and the clipboard chords reach the App).
+///
+/// # Arguments
+///
+/// * `event` - one of the frame's input events.
+#[must_use]
+fn routes_to_the_app(event: &egui::Event) -> bool {
+    crate::keys::to_key_input(event).is_some()
+        || matches!(
+            event,
+            egui::Event::Text(_)
+                | egui::Event::Paste(_)
+                | egui::Event::Copy
+                | egui::Event::Cut
+                | egui::Event::Ime(_)
+        )
 }
 
 /// Draw a read-only outlined field showing `value`: the look of
