@@ -242,12 +242,17 @@ per-project state lives in `.codemason/`. Start with
   (`implemented`, `completed` or `stopped`) and how to resume a stopped run, so a
   nine-task run no longer leaves nine messages restating its progress, a running
   `/research` run drawn as a Material card in the transcript of the session that
-  started it - a spinner, the run's name and topic, a rail of the phases it has
-  reported with the one under way marked, one line saying what it is doing
-  now, its fetched/failed/excluded counts with the zeros left out, the web
-  phase's window as a bar, and a `28 steps` row that opens the full log - so
-  the progress reads as one picture instead of a list of a line per event,
-  and a `/research deck` run draws the same card over its stage list, native
+  started it - a headline naming the run (`Codemason Research Tool: rust-async`)
+  with a marker that turns while it works, its topic, the web phase's window as a
+  bar, and a `28 steps` row that opens the full log - and, once it stops, a rail
+  of the phases it reported with the one it stopped in, one line saying what it
+  last did, and its fetched/failed/excluded counts with the zeros left out, so
+  the progress reads as one picture instead of a list of a line per event, and
+  no research run writes the window's status line (the ribbon's top right,
+  beside the tabs) - the card is where a run reports, so `/research create`,
+  `update`, `continue`, `cluster` and `deck` leave `Ready` there while they run,
+  and only a command that refuses leaves a line there - and a `/research deck`
+  run draws the same card over its stage list, native
   file dialogs for attaching images and opening projects (an image staged for
   the next message shows as a removable thumbnail above the editor, its close
   mark drops just that image and leaves the file on disk, and double-clicking

@@ -238,7 +238,9 @@ fn test_research_create_status_is_async_in_progress() {
     let mut app = make_app();
     app.session.session_id = Some("s1".to_string());
 
-    // Simulate the status the `/research create` handler sets.
+    // Simulate an async-in-progress status, as `/bench run` and `/new` set
+    // while their background work runs (a `/research` run writes none: its
+    // card reports it).
     app.status = "[wait] research: my-topic…".to_string();
     // execute_slash_command calls arm_status_expiry after the inner handler
     // returns; replicate that here.

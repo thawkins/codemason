@@ -473,8 +473,8 @@ fn test_research_create_starts_the_run_with_the_typed_values() {
         "an untouched option is left out: {text}"
     );
     assert!(
-        text.contains("Gathering sources for"),
-        "the run was started: {text}"
+        text.contains("[research] Research Progress - `rust-async`"),
+        "the run was started, and its card is in the transcript: {text}"
     );
     // Nothing was typed into the prompt: the click is not a command line.
     assert!(app.session.input.is_empty(), "{:?}", app.session.input);

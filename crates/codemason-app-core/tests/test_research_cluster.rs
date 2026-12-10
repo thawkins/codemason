@@ -59,10 +59,13 @@ async fn test_research_cluster_valid_sources() {
     app.session.session_id = Some("s1".to_string());
     app.execute_slash_command("/research cluster foo").await;
 
-    assert!(app.status.starts_with("[wait]"), "status: {}", app.status);
     assert!(
-        app.status.contains("reading sources"),
-        "status: {}",
+        app.research_progress.iter().any(|p| p.name == "foo"),
+        "the cluster run seeds its progress card"
+    );
+    assert!(
+        !app.status.contains("research"),
+        "the run reports on its card, not the status line: {}",
         app.status
     );
     let text = app.session.messages.last().unwrap().text_content();
@@ -81,10 +84,13 @@ async fn test_research_cluster_valid_sources_force() {
     app.execute_slash_command("/research cluster bar --force")
         .await;
 
-    assert!(app.status.starts_with("[wait]"), "status: {}", app.status);
     assert!(
-        app.status.contains("reading sources"),
-        "status: {}",
+        app.research_progress.iter().any(|p| p.name == "bar"),
+        "the cluster run seeds its progress card"
+    );
+    assert!(
+        !app.status.contains("research"),
+        "the run reports on its card, not the status line: {}",
         app.status
     );
     let text = app.session.messages.last().unwrap().text_content();
@@ -179,10 +185,13 @@ async fn test_research_cluster_force_overwrites_existing_concepts() {
     app.execute_slash_command("/research cluster forced --force")
         .await;
 
-    assert!(app.status.starts_with("[wait]"), "status: {}", app.status);
     assert!(
-        app.status.contains("reading sources"),
-        "status: {}",
+        app.research_progress.iter().any(|p| p.name == "forced"),
+        "the cluster run seeds its progress card"
+    );
+    assert!(
+        !app.status.contains("research"),
+        "the run reports on its card, not the status line: {}",
         app.status
     );
     let text = app.session.messages.last().unwrap().text_content();

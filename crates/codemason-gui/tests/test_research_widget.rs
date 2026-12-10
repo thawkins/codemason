@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
 use codemason_gui::material::stepper::StepState;
 use codemason_gui::panels::research_widget::{
-    COMPLETE_WORD, Outcome, PHASES_LABEL, PhaseRow, RUN_LABEL, activity, counters,
+    COMPLETE_WORD, Outcome, PHASES_LABEL, PhaseRow, TOOL_LABEL, activity, counters,
     deadline_fraction, outcome, phase_rows, phase_title, run_ui,
 };
 use egui::accesskit::Role;
@@ -26,6 +26,14 @@ fn searching() -> ResearchProgress {
         StepStatus::Started,
         "searching 12 queries",
     );
+    progress
+}
+
+/// A run that has stopped: it captured its sources and finished.
+fn finished() -> ResearchProgress {
+    let mut progress = searching();
+    progress.apply(SessionPhase::Web, StepStatus::Done, "3 sources captured");
+    progress.finish(4, 0, 0, 0);
     progress
 }
 
@@ -263,24 +271,27 @@ fn test_research_widget_phase_titles_are_readable() {
 }
 
 #[test]
-fn test_research_widget_draws_one_group_with_its_rail() {
+fn test_research_widget_draws_one_group_and_no_rail_while_running() {
     let palette = support_material::palette();
     let progress = searching();
     let harness = support_material::builder()
         .with_size(egui::vec2(600.0, 320.0))
         .build_ui(move |ui| run_ui(ui, &palette, &progress));
-    harness.get_by_role_and_label(Role::Group, &format!("{RUN_LABEL} - rust-async"));
-    // The rail replaces the step rows, and names the phase the run is in.
-    harness.get_by_role_and_label(
-        Role::ProgressIndicator,
-        "Research phases: step 2 of 2 - Web",
+    harness.get_by_role_and_label(Role::Group, &format!("{TOOL_LABEL} rust-async"));
+    // A running card is its headline, its topic, the web phase's window and the
+    // log it stands in for: the rail summarises what the run did, so it appears
+    // once the run has stopped (see
+    // [`test_research_widget_draws_a_completed_run_as_complete`]).
+    assert!(
+        harness.query_by_label_contains(PHASES_LABEL).is_none(),
+        "a running card carries no rail"
     );
 }
 
 #[test]
 fn test_research_widget_draws_no_log_until_it_is_opened() {
     let palette = support_material::palette();
-    let progress = searching();
+    let progress = finished();
     let harness = support_material::builder()
         .with_size(egui::vec2(600.0, 320.0))
         .build_ui(move |ui| run_ui(ui, &palette, &progress));
@@ -289,7 +300,7 @@ fn test_research_widget_draws_no_log_until_it_is_opened() {
     assert!(harness.query_by_label_contains("workspace ready").is_none());
     assert!(
         harness
-            .query_by_label_contains("searching 12 queries")
+            .query_by_label_contains("3 sources captured")
             .is_some()
     );
 }
@@ -297,9 +308,7 @@ fn test_research_widget_draws_no_log_until_it_is_opened() {
 #[test]
 fn test_research_widget_draws_a_completed_run_as_complete() {
     let palette = support_material::palette();
-    let mut progress = searching();
-    progress.apply(SessionPhase::Web, StepStatus::Done, "3 sources captured");
-    progress.finish(4, 0, 0, 0);
+    let progress = finished();
     let harness = support_material::builder()
         .with_size(egui::vec2(600.0, 320.0))
         .build_ui(move |ui| run_ui(ui, &palette, &progress));

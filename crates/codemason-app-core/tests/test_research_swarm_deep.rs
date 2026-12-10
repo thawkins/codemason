@@ -897,61 +897,70 @@ async fn research_create_succeeds_over_a_scratch_dir_a_previous_run_left_behind(
 }
 
 #[tokio::test]
-async fn research_create_seeds_progress_and_status() {
+async fn research_create_seeds_a_progress_card_and_no_status_line() {
     let mut app = app_with_session("s1");
+    let status_before = app.status.clone();
     app.execute_slash_command("/research create myrun a topic about rust")
         .await;
-    assert!(
-        app.status.starts_with("[wait] research: myrun"),
-        "got: {}",
-        app.status
-    );
     assert!(app.research_progress.iter().any(|p| p.name == "myrun"));
+    assert_eq!(
+        app.status, status_before,
+        "the run reports on its card, never the status line"
+    );
     let text = joined_text(&app);
     assert!(
-        text.contains("Gathering sources for `myrun`"),
-        "got: {text}"
+        text.contains("[research] Research Progress - `myrun`"),
+        "the run's card is rendered: {text}"
     );
     assert!(text.contains("Topic: a topic about rust"), "got: {text}");
-}
-
-#[tokio::test]
-async fn research_create_from_urls_uses_urls_subject() {
-    let mut app = app_with_session("s1");
-    app.execute_slash_command("/research create urlrun --from-url https://example.com/page")
-        .await;
-    let text = joined_text(&app);
     assert!(
-        text.contains("URL(s): https://example.com/page"),
-        "got: {text}"
+        !text.contains("Gathering sources for"),
+        "the status line's copy of the run is gone: {text}"
     );
 }
 
 #[tokio::test]
-async fn research_create_from_files_uses_file_subject() {
+async fn research_create_from_a_url_seeds_a_progress_card() {
     let mut app = app_with_session("s1");
-    app.execute_slash_command("/research create filerun --from-file docs/guide.md")
+    let status_before = app.status.clone();
+    app.execute_slash_command("/research create urlrun --from-url https://example.com/page")
         .await;
+    assert!(app.research_progress.iter().any(|p| p.name == "urlrun"));
+    assert_eq!(
+        app.status, status_before,
+        "the run reports on its card, never the status line"
+    );
     let text = joined_text(&app);
-    assert!(text.contains("File(s): docs/guide.md"), "got: {text}");
+    assert!(
+        text.contains("[research] Research Progress - `urlrun`"),
+        "the run's card is rendered: {text}"
+    );
 }
 
 #[tokio::test]
-async fn research_create_no_topic_no_sources_says_none_given() {
+async fn research_create_defers_its_finished_log_entry() {
     let mut app = app_with_session("s1");
-    app.execute_slash_command("/research create bare").await;
-    let text = joined_text(&app);
-    assert!(text.contains("Topic: (none given)"), "got: {text}");
-    assert!(!text.contains("URL:"), "no empty URL placeholder: {text}");
-}
-
-#[tokio::test]
-async fn research_create_explicit_format_is_reflected() {
-    let mut app = app_with_session("s1");
-    app.execute_slash_command("/research create fmt topic --format imrad")
+    app.execute_slash_command("/research create logrun a topic about rust")
         .await;
-    let text = joined_text(&app);
-    assert!(text.contains("Format: `imrad`"), "got: {text}");
+    // The run reports on its card and writes no status line, so the `[wait]`
+    // status no longer says the command handed its completion to a background
+    // task: the log must still defer the "Finished" entry, because the run has
+    // not finished.
+    assert!(
+        app.log_entries
+            .iter()
+            .any(|entry| entry.message.contains("Executing /research"))
+    );
+    assert!(
+        !app.log_entries
+            .iter()
+            .any(|entry| entry.message.contains("Finished /research")),
+        "the Finished entry is deferred to the run: {:?}",
+        app.log_entries
+            .iter()
+            .map(|entry| entry.message.as_str())
+            .collect::<Vec<_>>()
+    );
 }
 
 #[tokio::test]

@@ -152,24 +152,24 @@ async fn research_cluster_missing_folder_is_refused() {
 }
 
 // ---------------------------------------------------------------------------
-// update - synchronous status + progress tracking
+// update - progress tracking, no status line
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn research_update_seeds_progress_and_wait_status() {
+async fn research_update_seeds_progress_without_touching_the_status_line() {
     let dir = temp_dir("update");
     let mut app = app_with_session("s1");
     app.cwd_path = dir;
+    let status_before = app.status.clone();
     app.execute_slash_command("/research update topic-x").await;
 
     assert!(
-        app.status.starts_with("[wait] research: update topic-x"),
-        "got: {}",
-        app.status
-    );
-    assert!(
         app.research_progress.iter().any(|p| p.name == "topic-x"),
         "the update seeds a progress tracker"
+    );
+    assert_eq!(
+        app.status, status_before,
+        "the run's card reports it, never the status line"
     );
 }
 

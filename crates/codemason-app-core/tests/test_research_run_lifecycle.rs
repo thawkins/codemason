@@ -68,10 +68,10 @@ fn test_second_run_with_same_name_gets_its_own_tracker_and_message() {
 }
 
 #[tokio::test]
-async fn test_failed_run_clears_wait_status_and_ends_tracker() {
+async fn test_failed_run_ends_tracker_and_leaves_the_status_line_alone() {
     let mut app = app_with_session();
     app.begin_research_progress(ResearchProgress::new("item", "topic"));
-    app.status = "[wait] research: item - web (>) - running".to_string();
+    let status_before = app.status.clone();
 
     app.handle_event(Event::AgentNotice {
         session_id: "s1".to_string(),
@@ -85,15 +85,9 @@ async fn test_failed_run_clears_wait_status_and_ends_tracker() {
     })
     .await;
 
-    assert!(
-        !app.status.starts_with("[wait]"),
-        "status must leave [wait]; got {}",
-        app.status
-    );
-    assert!(
-        app.status.contains("clarification cancelled"),
-        "{}",
-        app.status
+    assert_eq!(
+        app.status, status_before,
+        "a run reports on its card, never the status line"
     );
     let tracker = app
         .research_progress
@@ -102,6 +96,11 @@ async fn test_failed_run_clears_wait_status_and_ends_tracker() {
         .expect("tracker");
     assert!(tracker.done, "a failed run is no longer running");
     assert!(tracker.web_phase_deadline.is_none());
+    let card = assistant_texts(&app).join("\n");
+    assert!(
+        card.contains("clarification cancelled"),
+        "the card carries the failure: {card}"
+    );
 }
 
 #[test]
@@ -123,7 +122,15 @@ async fn test_continue_runs_and_reports_a_missing_item() {
 
     app.execute_slash_command("/research continue ghost dig deeper")
         .await;
-    assert!(app.status.starts_with("[wait]"), "{}", app.status);
+    assert!(
+        app.research_progress.iter().any(|p| p.name == "ghost"),
+        "the continue seeds the run's card"
+    );
+    assert!(
+        !app.status.starts_with("[wait]"),
+        "the run reports on its card, not the status line: {}",
+        app.status
+    );
 
     let mut error_text = None;
     let mut failure_report = false;
@@ -262,6 +269,7 @@ fn item_tracker(app: &App) -> &ResearchProgress {
 async fn test_cluster_run_is_done_after_its_finalize_step() {
     let mut app = app_with_session();
     app.begin_research_progress(ResearchProgress::new("item", "item").completing_at_finalize());
+    let status_before = app.status.clone();
 
     cluster_report(
         &mut app,
@@ -290,7 +298,10 @@ async fn test_cluster_run_is_done_after_its_finalize_step() {
     let tracker = item_tracker(&app);
     assert!(tracker.done, "a cluster run ends at its finalize step");
     assert!(!tracker.is_running());
-    assert_eq!(app.status, "research: item extraction complete");
+    assert_eq!(
+        app.status, status_before,
+        "the run's card reports it, never the status line"
+    );
 }
 
 #[tokio::test]

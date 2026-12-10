@@ -1781,24 +1781,10 @@ impl App {
                         crate::app::helpers::sanitize_for_display(&decoded.detail)
                     ),
                 );
-            } // Keep the status bar in sync with the running phase.
-            // The `[wait]` prefix marks this as async-in-progress so
-            // [`App::arm_status_expiry`] will not auto-clear it to
-            // "ready" while the background research is still running.
-            // Errors outside the web phase surface as a warning
-            // status instead.
-            if decoded.status == crate::research_progress::StepStatus::Error
-                && decoded.phase != crate::research_progress::SessionPhase::Web
-            {
-                self.status = format!("[warn] research: {}", decoded.detail);
-            } else if decoded.total_sources.is_none() {
-                self.status = format!(
-                    "[wait] research: {} - {} ({}) - running",
-                    decoded.name,
-                    decoded.phase.as_str(),
-                    decoded.status.icon(),
-                );
             }
+            // The run's own progress card reports every phase, so nothing
+            // here touches the status line: a second, coarser copy of the same
+            // run in the window's corner said nothing the card did not.
             let progress = if let Some(existing) = self
                 .research_progress
                 .iter_mut()
@@ -1824,13 +1810,6 @@ impl App {
                 last
             };
             progress.apply(decoded.phase, decoded.status, decoded.detail.clone());
-            // A run that ends at its finalize step (`/research
-            // cluster`, which carries no source count) has just
-            // completed.
-            let completed_at_finalize = progress.completes_at_finalize
-                && progress.done
-                && decoded.phase == crate::research_progress::SessionPhase::Finalize
-                && decoded.status == crate::research_progress::StepStatus::Done;
             // A finalize-phase error is the terminal failure report a
             // `/research` spawn publishes when its run fails, so end
             // the run rather than leaving it "running".
@@ -1849,34 +1828,6 @@ impl App {
                     decoded.youtube_count,
                     decoded.excluded_count,
                 ); // The final progress event marks the run complete.
-                // Drop the `[wait]` in-progress status for a terminal
-                // message and arm the auto-expiry timer so it
-                // transitions to "ready" after the grace period.
-                let mut status = format!("research: {} complete - {total} sources", decoded.name);
-                if decoded.pdf_count > 0 {
-                    status.push_str(&format!(
-                        ", {} PDF{}",
-                        decoded.pdf_count,
-                        if decoded.pdf_count == 1 { "" } else { "s" }
-                    ));
-                }
-                if decoded.youtube_count > 0 {
-                    status.push_str(&format!(
-                        ", {} YouTube video{}",
-                        decoded.youtube_count,
-                        if decoded.youtube_count == 1 { "" } else { "s" }
-                    ));
-                }
-                if decoded.excluded_count > 0 {
-                    status.push_str(&format!(", {} excluded", decoded.excluded_count));
-                }
-                self.status = status;
-                self.arm_status_expiry();
-            } else if completed_at_finalize {
-                // `/research cluster` does not carry a source count;
-                // its final progress event is a finalize/done step.
-                self.status = format!("research: {} extraction complete", decoded.name);
-                self.arm_status_expiry();
             }
             let name_for_refresh = decoded.name.clone();
             self.refresh_research_progress_message(&name_for_refresh);
@@ -3847,10 +3798,10 @@ impl App {
     ///
     /// The tracker is found (or created) by research item name, so a report that
     /// arrives before the handler seeded the tracker - a run started from another
-    /// surface in the same session - still lands on the right message. The status
-    /// bar mirrors the current stage as a `[wait]` line for as long as the run is
-    /// live, which is what stops [`App::arm_status_expiry`] from clearing it to
-    /// "ready" while stages are still arriving.
+    /// surface in the same session - still lands on the right message. The run's
+    /// card names the stage in flight and its unit count, so a slow enrichment or
+    /// export is visible there, and the status line is left alone as it is for
+    /// every research run.
     pub fn apply_deck_progress(&mut self, decoded: crate::deck_progress::DecodedDeckProgress) {
         use codemason_research::deck_progress::DeckStepStatus;
 
@@ -3868,29 +3819,6 @@ impl App {
         }
 
         let name = decoded.name.clone();
-        // The status bar names the stage in flight and its unit count, so a slow
-        // enrichment or export is visible without opening the message pane.
-        if let Some(current) = tracker.current() {
-            match current.total {
-                Some(total) if total > 0 => {
-                    self.status = format!(
-                        "[wait] research: deck '{name}' - {} {}/{}",
-                        current.stage.label(),
-                        current.completed.min(total),
-                        total
-                    );
-                }
-                _ => {
-                    self.status = format!(
-                        "[wait] research: deck '{name}' - {}...",
-                        current.stage.label()
-                    );
-                }
-            }
-        } else if tracker.finished {
-            self.status = format!("research: deck '{name}' complete");
-            self.arm_status_expiry();
-        }
         self.push_log_no_agent(
             LogLevel::Info,
             format!(

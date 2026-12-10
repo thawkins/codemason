@@ -16,10 +16,12 @@ use codemason_app_core::deck_progress::{
     DECK_PROGRESS_SENTINEL, DeckTracker, decode_deck_progress_event,
 };
 use codemason_app_core::research_progress::{
-    ResearchProgress, SessionPhase, encode_cluster_progress_event,
+    ResearchProgress, SessionPhase, StepStatus, encode_cluster_progress_event,
 };
 use codemason_gui::Shell;
-use codemason_gui::panels::research_widget::{COMPLETE_WORD, FAILED_WORD, RUN_LABEL};
+use codemason_gui::panels::research_widget::{
+    COMPLETE_WORD, FAILED_WORD, PHASES_LABEL, TOOL_LABEL,
+};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -91,6 +93,28 @@ fn node_text(harness: &Harness<'_, Shell>, text: &str) -> String {
     node.value().or_else(|| node.label()).unwrap_or_default()
 }
 
+/// Mark run `name` stopped, as a run's last report does, then draw again.
+///
+/// The card's rail, activity line and counts summarise what the run did, so a
+/// running card does not carry them: they appear once the run has stopped.
+fn stop_run(harness: &mut Harness<'static, Shell>, name: &str) {
+    let progress = harness
+        .state_mut()
+        .app_mut()
+        .research_progress
+        .iter_mut()
+        .find(|p| p.name == name)
+        .expect("the run's tracker");
+    // A run's last report completes the phase it was in, then the run stops.
+    if let Some(step) = progress.steps.last_mut()
+        && step.status == StepStatus::Started
+    {
+        step.status = StepStatus::Done;
+    }
+    progress.done = true;
+    harness.run();
+}
+
 #[test]
 fn test_research_run_draws_its_card_in_the_transcript() {
     let (rt, mut harness) = harness(|_app| {});
@@ -113,19 +137,30 @@ fn test_research_run_draws_its_card_in_the_transcript() {
     // The card names the run, and its topic sits under it.
     assert!(
         harness
-            .query_by_role_and_label(Role::Group, "Research progress - rust-async")
+            .query_by_role_and_label(Role::Group, &format!("{TOOL_LABEL} rust-async"))
             .is_some()
     );
     // The card names the run, and its topic sits under it. The notice helper
-    // passes the run's name as its topic, so the two lines read the same.
-    assert_eq!(harness.query_all_by_label("rust-async").count(), 2);
-    // The rail says which phase the run is in, of the phases it has reported.
+    // passes the run's name as its topic, so the topic line repeats the name.
+    assert_eq!(harness.query_all_by_label("rust-async").count(), 1);
+    // While the run is under way the card is its headline, its topic and the
+    // log it stands in for: the bands below are what the run did, so they
+    // appear once it has stopped.
+    assert!(
+        harness.query_by_label_contains(PHASES_LABEL).is_none(),
+        "a running card carries no rail"
+    );
     assert!(
         harness
-            .query_by_role_and_label(
-                Role::ProgressIndicator,
-                "Research phases: step 2 of 2 - Web"
-            )
+            .query_by_label_contains("searching 12 queries")
+            .is_none()
+    );
+
+    stop_run(&mut harness, "rust-async");
+    // The rail says which phase the run finished in, of the phases it reported.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::ProgressIndicator, "Research phases: 2 of 2 done")
             .is_some()
     );
     // The activity line is the last step's detail, and nothing else: the phase
@@ -166,6 +201,7 @@ fn test_research_card_states_counts_and_leaves_zeros_out() {
         "error",
         "fetch failed for https://c",
     );
+    stop_run(&mut harness, "rust-async");
     assert!(harness.query_by_label("2 fetched").is_some());
     assert!(harness.query_by_label("1 failed").is_some());
     // Nothing was excluded, so the card does not say so.
@@ -189,12 +225,10 @@ fn test_research_card_groups_steps_into_one_row_per_phase() {
         notice(&rt, &mut harness, "rust-async", phase, status, detail);
     }
     // Six reports over four phases: the rail is four nodes long, not six.
+    stop_run(&mut harness, "rust-async");
     assert!(
         harness
-            .query_by_role_and_label(
-                Role::ProgressIndicator,
-                "Research phases: step 4 of 4 - Synthesis"
-            )
+            .query_by_role_and_label(Role::ProgressIndicator, "Research phases: 4 of 4 done")
             .is_some()
     );
     // Every report is still there, one click away, and the summary does not
@@ -243,7 +277,7 @@ fn test_research_card_is_not_drawn_over_another_sessions_run_of_the_same_name() 
     );
     assert!(
         harness
-            .query_by_role_and_label(Role::Group, "Research progress - rust-async")
+            .query_by_role_and_label(Role::Group, &format!("{TOOL_LABEL} rust-async"))
             .is_some()
     );
     // Another session starts a run under the same name. app-core keeps one
@@ -257,7 +291,7 @@ fn test_research_card_is_not_drawn_over_another_sessions_run_of_the_same_name() 
     harness.run();
     assert!(
         harness
-            .query_by_role_and_label(Role::Group, "Research progress - rust-async")
+            .query_by_role_and_label(Role::Group, &format!("{TOOL_LABEL} rust-async"))
             .is_none()
     );
     // The message itself is still there, drawn as the log it holds.
@@ -386,24 +420,22 @@ fn test_two_runs_draw_two_cards() {
     );
     assert!(
         harness
-            .query_by_role_and_label(Role::Group, &format!("{RUN_LABEL} - first"))
+            .query_by_role_and_label(Role::Group, &format!("{TOOL_LABEL} first"))
             .is_some()
     );
     assert!(
         harness
-            .query_by_role_and_label(Role::Group, &format!("{RUN_LABEL} - second"))
+            .query_by_role_and_label(Role::Group, &format!("{TOOL_LABEL} second"))
             .is_some()
     );
-    assert!(harness.query_by_label_contains("searching first").is_some());
-    assert!(
-        harness
-            .query_by_label_contains("searching second")
-            .is_some()
-    );
-    // Both rails are drawn, each naming the phase its own run is in.
+    // Both runs are under way, so neither card carries its summary bands yet.
+    assert_eq!(harness.query_all_by_label_contains(PHASES_LABEL).count(), 0);
+    // Once both have stopped, each card carries its own rail.
+    stop_run(&mut harness, "first");
+    stop_run(&mut harness, "second");
     assert_eq!(
         harness
-            .query_all_by_label("Research phases: step 1 of 1 - Web")
+            .query_all_by_label("Research phases: 1 of 1 done")
             .count(),
         2
     );

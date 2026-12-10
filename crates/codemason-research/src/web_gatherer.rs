@@ -1994,7 +1994,11 @@ impl WebGatherer {
         // search loop - are wrapped in `tokio::time::timeout(remaining(), ..)`
         // via `next_bounded!` or an explicit call. Once the deadline elapses,
         // `truncated` is set and the search loop breaks before polling any
-        // further search, so no new search is initiated after the deadline.
+        // further search, so no new search is initiated after the deadline,
+        // and the search stream is then dropped, so the searches still in
+        // flight are shut down rather than left holding their connections
+        // until the pass returns. Their hits are already collected, so the
+        // shutdown costs no gathered output.
         // The fetch stage below is deliberately NOT bounded this way: no
         // fetch start is gated on the deadline and in-flight fetches are
         // never cancelled.
@@ -2151,8 +2155,9 @@ impl WebGatherer {
             // Deadline reached while waiting for the next sub-query search:
             // stop issuing further searches and move on with what we have.
             // No further search is polled, and none is newly started
-            // (FR-008). The `PhaseTimedOut` event is emitted once at the
-            // terminal site.
+            // (FR-008), and the stream is dropped below the loop so the
+            // searches still in flight are shut down rather than left frozen.
+            // The `PhaseTimedOut` event is emitted once at the terminal site.
             if truncated {
                 break;
             }
@@ -2221,6 +2226,19 @@ impl WebGatherer {
                     }
                 }
             }
+        }
+
+        // The window has run out: shut the searches down instead of leaving
+        // them frozen. Dropping the stream cancels every in-flight sub-query
+        // search (up to `SEARCH_FANOUT_CONCURRENCY` of them) at once, rather
+        // than holding them unpolled until this whole gather pass returns, and
+        // it starts no new one. Nothing already gathered is lost: every hit a
+        // search returned before the deadline is in `hits_by_url`, which the
+        // drop does not touch, so the fetch stage below still captures each of
+        // them. Queued searches were only ever constructed, never polled, so
+        // they never reach a backend at all.
+        if truncated {
+            drop(results);
         }
 
         // FUNC-030: surface a partial search-failure even when some hits were
