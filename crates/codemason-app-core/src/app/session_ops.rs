@@ -1303,6 +1303,48 @@ impl App {
         });
     }
 
+    /// Dispatch a turn whose text the app fixed rather than the reader typing it,
+    /// queueing it behind a running turn instead of overlapping it.
+    ///
+    /// A dispatched turn sets `cancel_flag` at once but `is_processing` only on
+    /// `MessageStart`, so both are read: a second fixed turn must queue rather
+    /// than replace the running turn's cancellation handle.
+    ///
+    /// # Arguments
+    ///
+    /// * `prompt` - the fixed text to send.
+    /// * `origin` - the command that dispatched it; never
+    ///   [`MessageOrigin::User`], so the text is neither history nor a command.
+    /// * `label` - how the status line names that command, e.g. `check it`.
+    pub(crate) fn dispatch_fixed_turn(
+        &mut self,
+        prompt: String,
+        origin: MessageOrigin,
+        label: &str,
+    ) {
+        let busy = self.session.is_processing
+            || self.session.cancel_flag.is_some()
+            || self.session.compact_in_progress
+            || self.session.auto_compact_in_progress
+            || self.session.pending_send_after_compact.is_some();
+        if busy {
+            if self.session.input_queue.len() >= self.input_queue_capacity {
+                self.status = format!(
+                    "[warn] {label}: the queue is full - wait for the current turn to finish"
+                );
+                return;
+            }
+            self.session.input_queue.push_back(QueuedInput {
+                text: prompt,
+                image_paths: Vec::new(),
+                origin,
+            });
+            self.status = format!("{label}: queued behind the running turn");
+            return;
+        }
+        self.dispatch_message(prompt, Vec::new(), origin);
+    }
+
     /// Set the status line to a working/in-progress message and record it in history.
     pub(crate) fn set_status_working(&mut self, message: impl Into<String>) {
         let msg = message.into();

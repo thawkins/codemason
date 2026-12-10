@@ -4,6 +4,22 @@
 
 ### Added
 
+- Added: the Agent tab's **Run** group carries **Check it** directly after
+  **Merge it**, which asks the focused session to check the pull request (or
+  merge request) it is bound to. The check is the session's own work - the diff,
+  the CI, the review threads, the target branch - so the entry injects one fixed
+  instruction (`check the pr`) rather than reading the forge itself, and the
+  answer lands in the transcript beside the change it is about. There has to be
+  an open request before anything is injected: no session, no binding, an
+  unreadable binding and a request that is already merged or closed each raise
+  the `Can't check` alert box naming what is missing, and no turn is started, so
+  the check can never be a model guessing at a request that is not open. An
+  accepted press raises a second alert (`Checking the PR`) naming the request and
+  its URL, so the click reports what it started instead of only closing the
+  ribbon. Both entries now dispatch through one shared
+  `App::dispatch_fixed_turn`, which queues the fixed turn behind a running one
+  instead of replacing its cancellation handle.
+
 - Added: the **Memory** pane can edit a memory instead of only deleting it. Its
   card menu holds **Edit** beside **Delete**, and **Edit** opens a Material
   dialog (`codemason_gui::dialogs::memory_edit`) with one multi-line field over

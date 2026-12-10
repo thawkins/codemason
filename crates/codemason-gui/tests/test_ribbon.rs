@@ -274,12 +274,14 @@ fn test_ribbon_agent_tab_has_provider_and_resume() {
     let provider = setup.iter().position(|l| *l == "Provider");
     let model = setup.iter().position(|l| *l == "Model");
     assert!(provider.is_some() && provider < model, "{setup:?}");
-    // Wrap it then Merge it come after Resume: the three are the tail of the Run
-    // group, and the merge sits directly beside the wrap that opens the request.
+    // Wrap it, Merge it then Check it come after Resume: the four are the tail of
+    // the Run group, and each sits directly beside the one it acts on - the merge
+    // beside the wrap that opens the request, the check beside the merge it
+    // inspects.
     let run = labels("Run");
     assert_eq!(
-        run[run.len() - 3..],
-        ["Resume", "Wrap it", "Merge it"],
+        run[run.len() - 4..],
+        ["Resume", "Wrap it", "Merge it", "Check it"],
         "{run:?}"
     );
     let last = QUICK_ACCESS.last().expect("quick access");

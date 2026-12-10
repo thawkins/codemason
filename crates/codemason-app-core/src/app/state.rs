@@ -2505,6 +2505,11 @@ pub enum MessageOrigin {
     /// rather than typed, so it is not the user's history and cannot be a slash
     /// command.
     MergeIt,
+    /// A turn this app dispatched from the Agent ribbon's **Check it** entry:
+    /// check the request the session is bound to. Its text is fixed by the app
+    /// rather than typed, so it is not the user's history and cannot be a slash
+    /// command.
+    CheckIt,
 }
 
 /// One queued user message: the text plus any image attachments staged when the

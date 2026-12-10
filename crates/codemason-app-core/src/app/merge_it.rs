@@ -71,9 +71,7 @@ use codemason_storage::SessionRequest;
 use super::App;
 use super::autofix::label_of;
 use super::session_ops::recover_poisoned;
-use super::{
-    MERGE_IT_CONFIRM_NO, MERGE_IT_CONFIRM_YES, MessageOrigin, PendingMergeIt, QueuedInput,
-};
+use super::{MERGE_IT_CONFIRM_NO, MERGE_IT_CONFIRM_YES, MessageOrigin, PendingMergeIt};
 
 /// The headline of the confirmation an Agent-ribbon **Merge it** press raises
 /// before it merges anything.
@@ -575,29 +573,6 @@ impl App {
     ///
     /// * `prompt` - the turn [`merge_report`] built for the merge.
     fn start_merge_turn(&mut self, prompt: String) {
-        // The same gate an Auto-fix wake-up uses: a dispatched turn sets
-        // `cancel_flag` at once but `is_processing` only on `MessageStart`, so
-        // both are read and a second command queues instead of overlapping.
-        let busy = self.session.is_processing
-            || self.session.cancel_flag.is_some()
-            || self.session.compact_in_progress
-            || self.session.auto_compact_in_progress
-            || self.session.pending_send_after_compact.is_some();
-        if busy {
-            if self.session.input_queue.len() >= self.input_queue_capacity {
-                self.status =
-                    "[warn] merge it: the queue is full - wait for the current turn to finish"
-                        .to_string();
-                return;
-            }
-            self.session.input_queue.push_back(QueuedInput {
-                text: prompt,
-                image_paths: Vec::new(),
-                origin: MessageOrigin::MergeIt,
-            });
-            self.status = "merge it: queued behind the running turn".to_string();
-            return;
-        }
-        self.dispatch_message(prompt, Vec::new(), MessageOrigin::MergeIt);
+        self.dispatch_fixed_turn(prompt, MessageOrigin::MergeIt, "merge it");
     }
 }
