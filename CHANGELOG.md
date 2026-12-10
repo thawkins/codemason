@@ -426,6 +426,26 @@
 
 ### Fixed
 
+- Fixed: the dock tab (`Context (31%)`) and the status bar (`Context: 31%`)
+  reported one context-usage percentage while the Context panel's own header
+  reported another (`28% used`) for the same window. Both are honest but
+  measured different things: the tab and the status bar divided the
+  provider-reported input token count of the last request by the advertised
+  window, and the panel divided its own estimate - the summed byte/4 tokens of
+  the partitions it can see - by the same window, so the estimator's error read
+  as a contradiction between two views of one number. They also rounded
+  differently (the tab truncated the integer division, the header rounded), so
+  even the same count could differ by a point. There is now one figure:
+  `ContextPartitionSnapshot::used_tokens` is the reported count once the
+  provider has reported one and the partition estimate only before that, and
+  every surface - the panel header, `usage_text`, the status bar and the dock
+  tab - derives its percentage from it through
+  `context_panel::whole_percent`, which owns the rounding. The partitions stay
+  the attribution the panel exists to show, and where the provider counted more
+  than they add up to, the difference appears as an `Unattributed` row (wire
+  envelopes, tokenizer differences) so the rows and the usage bar still sum to
+  the reported total; the free-space row is measured from that same total.
+
 - Fixed: a sub-agent's row in the Sessions pane could spin for the rest of the
   session after the sub-agent had finished - its transcript ended with a
   successful `agent_complete`, the status line read `Ready`, and the row still

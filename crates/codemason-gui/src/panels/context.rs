@@ -7,7 +7,11 @@
 //! so a frame never does disk or database work) and draws the view
 //! `codemason_app_core::context_panel::context_view` builds:
 //!
-//! - a header with the share of the window used and `used / window`;
+//! - a header with the share of the window used and `used / window`; the
+//!   share is the provider-reported one (FR-019), so it is the figure the dock
+//!   tab and the status bar show, and the rows under it carry the partitions
+//!   the provider's count can be attributed to, with any surplus in an
+//!   `Unattributed` row;
 //! - one stacked bar with a coloured segment per partition;
 //! - the tokens sent on the last turn;
 //! - one row per partition, with its colour swatch, tokens and share of the
@@ -26,6 +30,7 @@
 use codemason_app_core::app::App;
 use codemason_app_core::context_panel::{
     ContextCategory, ContextRow, ContextView, context_view, format_percent, format_tokens,
+    whole_percent,
 };
 use egui::{Color32, Id, RichText, Role};
 
@@ -73,6 +78,9 @@ pub fn tab_title(app: &App) -> String {
 /// own estimate of the partitions, and it reads only cached values, so it is
 /// cheap enough for a tab title drawn every frame.
 ///
+/// It goes through [`whole_percent`] like the panel header does, so the tab,
+/// the status bar and the panel cannot disagree by a rounding point either.
+///
 /// # Arguments
 ///
 /// * `app` - the App whose context usage is read.
@@ -82,9 +90,11 @@ pub fn tab_title(app: &App) -> String {
 /// The percentage, capped at 100, or `None` when there is nothing to report.
 #[must_use]
 pub fn context_used_percent(app: &App) -> Option<u64> {
-    let window = app.active_context_window_tokens()? as u64;
-    let used = app.session.last_input_tokens;
-    (window > 0 && used > 0).then(|| (used.saturating_mul(100) / window).min(100))
+    whole_percent(
+        app.session.last_input_tokens,
+        app.active_context_window_tokens()
+            .map(|window| window as u64),
+    )
 }
 
 /// The swatch and bar colour of `category`.
@@ -108,6 +118,7 @@ pub fn category_colour(category: ContextCategory, palette: &Palette) -> Color32 
         ContextCategory::BuiltInTools => palette.warning,
         ContextCategory::McpTools => palette.syntax.keyword,
         ContextCategory::ToolMetadata => palette.muted,
+        ContextCategory::Unattributed => rgb(palette.m3.outline),
     }
 }
 
@@ -125,10 +136,8 @@ fn header(ui: &mut egui::Ui, view: &ContextView, palette: &Palette) {
             .color(variant),
     );
     ui.horizontal(|ui| {
-        let used = view.used_percent.map_or_else(
-            || format_tokens(view.used_tokens),
-            |pct| format!("{pct:.0}%"),
-        );
+        let used = whole_percent(view.used_tokens, view.window_tokens)
+            .map_or_else(|| format_tokens(view.used_tokens), |pct| format!("{pct}%"));
         ui.label(
             RichText::new(format!("{used} used"))
                 .size(text_size::BODY)

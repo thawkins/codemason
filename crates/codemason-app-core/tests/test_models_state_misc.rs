@@ -201,7 +201,10 @@ fn state_context_partition_snapshot_maths() {
     let _cwd_guard = crate::global_env_lock();
     let snap = snapshot();
     assert_eq!(snap.total_tokens(), 750); // 100 + 200 + 50 + 400
-    assert_eq!(snap.remaining_tokens(), Some(250));
+    // The provider reported 42, so 42 is what is in use: the headroom is
+    // measured from that, not from the 750-token estimate (FR-019).
+    assert_eq!(snap.used_tokens(), 42);
+    assert_eq!(snap.remaining_tokens(), Some(1000 - 42));
     assert_eq!(snap.percent_of_window(500), Some(50.0));
     // Clamped at 100%.
     assert_eq!(snap.percent_of_window(10_000), Some(100.0));

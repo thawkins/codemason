@@ -105,6 +105,18 @@ The panel shall be visually distinguishable from the chat and log areas by a
 clear title bar reading "Context" and a border consistent with the active TUI
 theme.
 
+### FR-019 (Ubiquitous)
+The percentage of the context window the panel reports shall be the one figure
+every surface that shows context usage reports: the provider-reported input
+token count of the last request over the advertised window once the provider
+has reported one, and the sum of the partitions only before that. The panel
+header, the status bar's `Context: N%` and the dock tab's `Context (N%)` shall be
+computed from that same count and rounded by the same rule, so they can never
+show different percentages for the same window. Where the reported count
+exceeds the partitions the panel can attribute, the difference shall be shown
+as a separate `Unattributed` row, so the rows and the usage bar still add up to
+the reported total.
+
 ## Out of Scope
 
 - Editing values directly from the panel.

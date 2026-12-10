@@ -44,6 +44,33 @@ pub fn format_tokens(tokens: u64) -> String {
     }
 }
 
+/// The whole percent of `window` that `tokens` fills, rounded half away from
+/// zero and capped at 100.
+///
+/// Every surface that shows context usage as a whole percentage goes through
+/// this: the status bar's `Context: N%`, the dock tab's `Context (N%)` and the
+/// panel header. Two surfaces that agree on the token counts would still show
+/// different numbers if one truncated and the other rounded, so the rounding
+/// lives here instead of in each of them.
+///
+/// # Arguments
+///
+/// * `tokens` - the tokens in use.
+/// * `window` - the model's context window, or `None` when it is unknown.
+///
+/// # Returns
+///
+/// The percentage, or `None` when the window is unknown or empty or nothing
+/// has been sent yet.
+#[must_use]
+pub fn whole_percent(tokens: u64, window: Option<u64>) -> Option<u64> {
+    let window = window?;
+    if window == 0 || tokens == 0 {
+        return None;
+    }
+    Some(((tokens as f64 / window as f64) * 100.0).round().min(100.0) as u64)
+}
+
 /// Format a share of the window as `12.3%`, or `unknown` without a window.
 ///
 /// # Arguments
@@ -77,10 +104,19 @@ pub enum ContextCategory {
     ToolMetadata,
     /// The conversation history.
     History,
+    /// What the provider counted beyond the partitions the panel can
+    /// attribute: wire envelopes, tokenizer differences, and anything else the
+    /// estimate does not model. Derived from the reported count, so it is not
+    /// a partition and is absent from [`Self::ALL`].
+    Unattributed,
 }
 
 impl ContextCategory {
-    /// Every category, in the order the panel lists the rows.
+    /// Every partition, in the order the panel lists the rows.
+    ///
+    /// [`Self::Unattributed`] is not here: it is a remainder rather than a
+    /// partition, and [`context_view`] appends it after these rows only when
+    /// the provider counted more than they sum to.
     pub const ALL: [Self; 8] = [
         Self::History,
         Self::SystemPrompt,
@@ -108,6 +144,7 @@ impl ContextCategory {
             Self::McpTools => "MCP tools",
             Self::ToolMetadata => "Tool metadata",
             Self::History => "History",
+            Self::Unattributed => "Unattributed",
         }
     }
 }
@@ -129,11 +166,15 @@ pub struct ContextRow {
 /// What the Context panel shows, built by [`context_view`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContextView {
-    /// Tokens of every partition together.
+    /// Tokens the last request used: the provider-reported count once there is
+    /// one, else the sum of the rows' partitions (see
+    /// [`ContextPartitionSnapshot::used_tokens`]).
     pub used_tokens: u64,
     /// The model's context window, or `None` when unknown.
     pub window_tokens: Option<u64>,
-    /// Share of the window used, or `None` when the window is unknown.
+    /// Share of the window used, or `None` when the window is unknown. It is
+    /// the share of [`Self::used_tokens`](Self::used_tokens), so it is the
+    /// provider-reported share once there is one (FR-019).
     pub used_percent: Option<f64>,
     /// Tokens left in the window, or `None` when the window is unknown.
     pub free_tokens: Option<u64>,
@@ -143,7 +184,12 @@ pub struct ContextView {
     pub sent_tokens: u64,
     /// Messages in the conversation history.
     pub message_count: usize,
-    /// The partitions, in [`ContextCategory::ALL`] order.
+    /// The partitions in [`ContextCategory::ALL`] order, then
+    /// [`ContextCategory::Unattributed`] when the provider counted more than
+    /// they sum to, so the rows add up to
+    /// [`Self::used_tokens`](Self::used_tokens) whenever that surplus exists.
+    /// The partitions are an estimate, so with no surplus their sum can sit a
+    /// little either side of the reported total.
     pub rows: Vec<ContextRow>,
     /// Bytes streamed to the model this session.
     pub stream_out_bytes: u64,
@@ -200,9 +246,12 @@ impl ContextView {
     /// The header's text.
     #[must_use]
     pub fn usage_text(&self) -> String {
-        match (self.used_percent, self.window_tokens) {
+        match (
+            whole_percent(self.used_tokens, self.window_tokens),
+            self.window_tokens,
+        ) {
             (Some(pct), Some(window)) => format!(
-                "{pct:.0}% used  {} / {}",
+                "{pct}% used  {} / {}",
                 format_tokens(self.used_tokens),
                 format_tokens(window)
             ),
@@ -247,7 +296,9 @@ impl ContextView {
 ///
 /// # Returns
 ///
-/// The view; its rows sum to `snapshot.total_tokens()`.
+/// The view; its rows sum to `snapshot.used_tokens()`, and a provider-report
+/// surplus over the partitions appears as the
+/// [`ContextCategory::Unattributed`] row.
 #[must_use]
 pub fn context_view(
     snapshot: &ContextPartitionSnapshot,
@@ -257,7 +308,7 @@ pub fn context_view(
     let items = &snapshot.items;
     let mcp_tokens: u64 = items.mcp_tools.iter().map(|item| item.tokens).sum();
     let prompt_parts = snapshot.skills_tokens + snapshot.memory_tokens + snapshot.agents_md_tokens;
-    let rows = ContextCategory::ALL
+    let mut rows: Vec<ContextRow> = ContextCategory::ALL
         .into_iter()
         .map(|category| {
             let (tokens, items) = match category {
@@ -277,6 +328,8 @@ pub fn context_view(
                 ContextCategory::McpTools => (mcp_tokens, items.mcp_tools.clone()),
                 ContextCategory::ToolMetadata => (snapshot.tool_metadata_tokens, Vec::new()),
                 ContextCategory::History => (snapshot.history_tokens, items.history.clone()),
+                // Not a partition; appended below from the reported surplus.
+                ContextCategory::Unattributed => (0, Vec::new()),
             };
             ContextRow {
                 category,
@@ -286,11 +339,24 @@ pub fn context_view(
             }
         })
         .collect();
+    let used_tokens = snapshot.used_tokens();
+    // The provider counted more than the partitions account for: the surplus
+    // is context the estimate does not model, and it gets its own row so the
+    // rows and the usage bar still add up to the reported total.
+    let unattributed = used_tokens.saturating_sub(snapshot.total_tokens());
+    if unattributed > 0 {
+        rows.push(ContextRow {
+            category: ContextCategory::Unattributed,
+            tokens: unattributed,
+            percent: snapshot.percent_of_window(unattributed),
+            items: Vec::new(),
+        });
+    }
     let free_tokens = snapshot.remaining_tokens();
     ContextView {
-        used_tokens: snapshot.total_tokens(),
+        used_tokens,
         window_tokens: snapshot.context_window_tokens.map(|w| w as u64),
-        used_percent: snapshot.total_percent(),
+        used_percent: snapshot.percent_of_window(used_tokens),
         free_tokens,
         free_percent: free_tokens.and_then(|free| snapshot.percent_of_window(free)),
         sent_tokens: snapshot.last_input_tokens,

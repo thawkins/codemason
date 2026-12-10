@@ -78,6 +78,57 @@ fn test_view_reports_usage_and_free_space_of_a_known_window() {
 }
 
 #[test]
+fn test_view_estimates_the_partitions_until_the_provider_reports() {
+    let view = context_view(&snapshot(Some(100_000)), 0, 0);
+    assert_eq!(view.used_tokens, 20_000, "no report yet, so the estimate");
+    assert!(
+        !view
+            .rows
+            .iter()
+            .any(|row| row.category == ContextCategory::Unattributed),
+        "nothing reported, so nothing is unattributed"
+    );
+}
+
+#[test]
+fn test_reported_count_wins_and_leaves_an_unattributed_row() {
+    // The partitions estimate 20.0k; the provider counted 22.0k on the wire.
+    // The header (and the tab and status bar that share its figure) must show
+    // the reported 22%, and the 2.0k the estimate cannot attribute gets a row
+    // of its own, so the rows still add up to the reported total.
+    let mut reported = snapshot(Some(100_000));
+    reported.last_input_tokens = 22_000;
+    let view = context_view(&reported, 0, 0);
+    assert_eq!(view.used_tokens, 22_000);
+    assert_eq!(view.usage_text(), "22% used  22.0k / 100.0k");
+    assert_eq!(view.free_tokens, Some(78_000));
+    let sum: u64 = view.rows.iter().map(|row| row.tokens).sum();
+    assert_eq!(sum, 22_000, "the rows add up to the reported total");
+    let last = view.rows.last().expect("rows");
+    assert_eq!(last.category, ContextCategory::Unattributed);
+    assert_eq!(last.tokens, 2_000);
+    assert!(
+        view.text_lines()
+            .iter()
+            .any(|line| line.starts_with("Unattributed  2.0k")),
+        "{:?}",
+        view.text_lines()
+    );
+}
+
+#[test]
+fn test_usage_text_rounds_the_whole_percent() {
+    // 30.7% reads 31%, not the 30% a truncating division gives: the dock tab
+    // and the status bar go through the same rounding.
+    let mut reported = snapshot(Some(100_000));
+    reported.last_input_tokens = 30_700;
+    assert_eq!(
+        context_view(&reported, 0, 0).usage_text(),
+        "31% used  30.7k / 100.0k"
+    );
+}
+
+#[test]
 fn test_text_lists_every_partition_with_percentages() {
     let all = text(&snapshot(Some(128_000)), 0, 0);
     for expected in [

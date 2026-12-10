@@ -13,7 +13,8 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use codemason_app_core::app::App;
+use codemason_app_core::app::{App, ContextItems, ContextPartitionSnapshot};
+use codemason_app_core::context_panel::context_view;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::AUTOFIX_LABEL;
@@ -125,6 +126,56 @@ fn test_context_tab_title_is_bare_without_a_known_window() {
         CONTEXT_LABEL,
         "no advertised window means no percentage to show"
     );
+}
+
+#[test]
+fn test_context_tab_title_matches_the_panel_header() {
+    // One figure, three surfaces: the dock tab, the status bar and the panel
+    // header all show the provider-reported count when there is one. The
+    // partitions estimate 28.0k of 100.0k and so alone would read 28%, which is
+    // what the header used to say while the tab said 31%.
+    let mut app = support::make_app();
+    app.session.selected_model = None;
+    app.session.agent_info.model = None;
+    app.session.selected_model_ctx_window = Some(100_000);
+    app.session.last_input_tokens = 30_700;
+
+    let snapshot = ContextPartitionSnapshot {
+        system_prompt_tokens: 10_000,
+        tool_catalog_tokens: 5_000,
+        tool_metadata_tokens: 500,
+        history_tokens: 12_500,
+        history_message_count: 0,
+        memory_message_count: 0,
+        skills_tokens: 0,
+        memory_tokens: 0,
+        agents_md_tokens: 0,
+        context_window_tokens: Some(100_000),
+        last_input_tokens: 30_700,
+        items: ContextItems::default(),
+    };
+    let view = context_view(&snapshot, 0, 0);
+    let estimate = snapshot.total_percent().expect("window advertised");
+    assert!(
+        (estimate - 28.0).abs() < 1e-9,
+        "the estimate alone: {estimate}"
+    );
+    assert_eq!(
+        view.usage_text(),
+        "31% used  30.7k / 100.0k",
+        "the panel header reads the reported count, rounded"
+    );
+    assert_eq!(
+        codemason_gui::panels::context::context_used_percent(&app),
+        Some(31),
+        "the status bar and the tab read the same figure"
+    );
+    assert_eq!(
+        codemason_gui::panels::context::tab_title(&app),
+        format!("{CONTEXT_LABEL} (31%)")
+    );
+    let sum: u64 = view.rows.iter().map(|row| row.tokens).sum();
+    assert_eq!(sum, 30_700, "the rows add up to the reported total");
 }
 
 #[test]
