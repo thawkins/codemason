@@ -384,6 +384,8 @@ mod test_template_dialog_gui;
 mod test_title_bar;
 #[path = "test_websearch_dialog_gui.rs"]
 mod test_websearch_dialog_gui;
+#[path = "test_websearch_test_dialog_gui.rs"]
+mod test_websearch_test_dialog_gui;
 #[path = "test_wrap_it_confirmation_gui.rs"]
 mod test_wrap_it_confirmation_gui;
 

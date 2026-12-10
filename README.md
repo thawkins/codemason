@@ -352,7 +352,13 @@ per-project state lives in `.codemason/`. Start with
   file rather than the merged config, so what the dialog shows is what a save
   replaces, and refused (rather than defaulted) when the file cannot be read,
   because the defaults would switch every engine on and overwrite the keys the
-  file still holds. The same eye sits
+  file still holds. The same tab's **Test** group carries **Websearch test**, a
+  read-only dialog reporting what `/websearch test` reports: one card per engine
+  with its `Enabled`/`Off` badge, whether it was probed and how many results its
+  probe returned, and the error it answered with where there is one - an engine
+  that never ran says whether that is because it is switched off or because it has
+  no key - so the reader can see which engines answer without editing anything.
+  The same eye sits
   on the API key field of the provider setup dialog, where the form's own keys
   own Tab, Enter and Space, so `Ctrl+R` opens or masks the active secret.
   `Ctrl+P` opens a command palette over

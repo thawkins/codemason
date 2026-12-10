@@ -498,13 +498,46 @@ impl App {
     }
 }
 
+/// The configuration the `/websearch` diagnostics resolve engines from.
+///
+/// `codemason --config <file>` runs the process under that one file and never
+/// reads the layered config (the file is registered with
+/// `codemason_config::Config::set_config_write_target`), so taking the layered
+/// load here would report an engine the file switched off - and probe one it
+/// disabled. The registered file is also the one `Config > Setup > Websearch`
+/// reads and writes, so this keeps the diagnostic and the dialog that edits the
+/// switches in agreement.
+///
+/// # Errors
+///
+/// Returns a message naming the file and the reason when it cannot be read. The
+/// compiled defaults must not stand in for it: they turn every engine on, which
+/// is the opposite of what an unreadable configuration says, and would send
+/// requests the reader's own file had silenced.
+fn websearch_diag_config() -> Result<codemason_config::Config, String> {
+    match codemason_config::Config::config_write_target() {
+        Some(path) => codemason_config::Config::load_file(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display())),
+        None => codemason_config::Config::load()
+            .map_err(|e| format!("cannot load the configuration: {e:#}")),
+    }
+}
+
 /// Build a detached `ToolContext` for the `/websearch` diagnostic arms.
 ///
 /// The `test` and `show` arms previously constructed the same nine-field
-/// literal in two places (~60 lines apart); this is the single source.
-fn websearch_diag_ctx() -> codemason_tools_extended::ToolContext {
-    let config = codemason_config::Config::load().unwrap_or_default();
-    codemason_tools_extended::ToolContext {
+/// literal in two places (~60 lines apart); this is the single source, and
+/// [`super::websearch_probe`] builds the same context so the `Websearch test`
+/// dialog probes the engines with the configuration the command uses.
+///
+/// # Errors
+///
+/// Returns [`websearch_diag_config`]'s message when the configuration cannot be
+/// resolved, so a caller reports that instead of probing engines with switches
+/// that disagree with the reader's file.
+pub(super) fn websearch_diag_ctx() -> Result<codemason_tools_extended::ToolContext, String> {
+    let config = websearch_diag_config()?;
+    Ok(codemason_tools_extended::ToolContext {
         session_id: String::new(),
         working_dir: crate::app::helpers::current_working_dir(),
         event_bus: Arc::new(codemason_agent::event::EventBus::new(16)),
@@ -514,7 +547,7 @@ fn websearch_diag_ctx() -> codemason_tools_extended::ToolContext {
         read_timestamps: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
         canonical_cache: None,
         allowed_roots: Vec::new(),
-    }
+    })
 }
 
 /// Run the live engine diagnostic and render the `/websearch test` table.
@@ -523,7 +556,12 @@ fn websearch_diag_ctx() -> codemason_tools_extended::ToolContext {
 /// readable; a panic inside the probe is converted into an error table by
 /// the caller.
 async fn websearch_diag_and_render() -> String {
-    let ctx = websearch_diag_ctx();
+    let ctx = match websearch_diag_ctx() {
+        Ok(ctx) => ctx,
+        // No engine is queried: the report says what stopped it rather than
+        // listing counts taken from switches the reader never set.
+        Err(reason) => return format!("From: /websearch test\n\n[err] {reason}"),
+    };
     use codemason_tools_extended::masterfetch::tools::search_tool::MfSearchTool;
     let results = MfSearchTool::engine_test(&ctx).await;
     let mut output = String::from(
@@ -591,7 +629,10 @@ fn spawn_websearch_render<F>(
 /// Run the user-supplied `query` through the MasterFetch search stack and
 /// render the `/websearch search` report.
 async fn websearch_search_query(query: &str) -> String {
-    let ctx = websearch_diag_ctx();
+    let ctx = match websearch_diag_ctx() {
+        Ok(ctx) => ctx,
+        Err(reason) => return format!("From: /websearch search \"{query}\"\n\n[err] {reason}"),
+    };
     use codemason_tools_extended::masterfetch::search::SearchOptions;
     use codemason_tools_extended::masterfetch::tools::search_tool::MfSearchTool;
     let orchestrator = MfSearchTool::build_orchestrator(&ctx);
@@ -9158,7 +9199,16 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 );
             }
             "show" | "" => {
-                let ctx = websearch_diag_ctx();
+                let ctx = match websearch_diag_ctx() {
+                    Ok(ctx) => ctx,
+                    Err(reason) => {
+                        self.append_assistant_text(&format!(
+                            "From: /websearch show\n\n[err] {reason}"
+                        ));
+                        self.status = "websearch: configuration unavailable".to_string();
+                        return std::ops::ControlFlow::Break(());
+                    }
+                };
                 use codemason_tools_extended::masterfetch::tools::search_tool::MfSearchTool;
                 let engines = MfSearchTool::engine_status(&ctx);
                 let mut output = String::from(

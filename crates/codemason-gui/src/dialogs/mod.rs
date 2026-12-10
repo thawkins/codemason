@@ -73,6 +73,7 @@ pub mod swarm;
 pub mod template;
 pub mod theme_editor;
 pub mod websearch;
+pub mod websearch_test;
 pub mod which_key;
 pub mod wrap_it;
 
@@ -378,6 +379,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || memory_edit::is_open(ctx)
         || wrap_it::is_open(ctx)
         || websearch::is_open(ctx)
+        || websearch_test::is_open(ctx)
 }
 
 /// Draw the active dialog ([`active`]), if any.
