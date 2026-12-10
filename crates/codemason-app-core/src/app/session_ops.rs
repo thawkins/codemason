@@ -950,11 +950,25 @@ impl App {
     /// Snapshot for the Context panel render: the cached background result
     /// when available, else the synchronous computation as a first-frame
     /// fallback (the async refresh then replaces it with identical values).
+    ///
+    /// The cached partitions can be older than the last token report: a
+    /// `TokenUsage` event during an in-flight refresh is skipped (scheduling is
+    /// coalesced) and the next deposit is accepted while its history-count
+    /// check still passes, so the cache lags the live session by a turn. The
+    /// dock tab and the status bar read the live count, so the usage fields -
+    /// the reported input count and the advertised window - are overlaid here
+    /// rather than taken from the cache, and the panel cannot show a different
+    /// percentage for the same window (FR-019). The partitions themselves stay
+    /// the cached ones: they are the expensive disk- and database-bound part.
     pub fn context_effective_snapshot(&self) -> ContextPartitionSnapshot {
-        if let Some(snapshot) = &self.session.context_snapshot_cache {
-            return snapshot.clone();
+        let Some(mut snapshot) = self.session.context_snapshot_cache.clone() else {
+            return self.context_partition_snapshot();
+        };
+        snapshot.last_input_tokens = self.session.last_input_tokens;
+        if let Some(window) = self.active_context_window_tokens() {
+            snapshot.context_window_tokens = Some(window);
         }
-        self.context_partition_snapshot()
+        snapshot
     }
 
     /// Whether the prompt about to be sent should be deferred behind an

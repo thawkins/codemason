@@ -478,13 +478,35 @@ impl ContextPartitionSnapshot {
             + self.history_tokens
     }
 
+    /// Tokens the last request used: the provider-reported input count once
+    /// the provider has reported one, and the sum of the partitions before
+    /// that (FR-012).
+    ///
+    /// The two measure the same thing differently - [`Self::total_tokens`]
+    /// counts what codemason assembled, `last_input_tokens` is what the
+    /// provider counted on the wire - and the reported count wins whenever
+    /// there is one, because it is what the model actually received. Every
+    /// surface that shows context usage (the status bar, the dock tab and the
+    /// Context panel's header) reads this, so none of them can report a
+    /// different figure for the same window.
+    #[must_use]
+    pub fn used_tokens(&self) -> u64 {
+        if self.last_input_tokens > 0 {
+            self.last_input_tokens
+        } else {
+            self.total_tokens()
+        }
+    }
+
     /// Remaining context-window headroom in tokens (FR-012), or `None` when
-    /// the model's capacity is unknown (FR-011). Saturates at zero when the
-    /// estimate already exceeds the advertised window.
+    /// the model's capacity is unknown (FR-011). It is measured from
+    /// [`Self::used_tokens`], so it is the reported headroom once the provider
+    /// has reported a count, and saturates at zero when the estimate exceeds
+    /// the advertised window.
     #[must_use]
     pub fn remaining_tokens(&self) -> Option<u64> {
         self.context_window_tokens
-            .map(|window| (window as u64).saturating_sub(self.total_tokens()))
+            .map(|window| (window as u64).saturating_sub(self.used_tokens()))
     }
 
     /// Percentage of the context window consumed by a partition value
