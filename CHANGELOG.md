@@ -4,6 +4,42 @@
 
 ### Added
 
+- Added: the **Memory** pane can edit a memory instead of only deleting it. Its
+  card menu holds **Edit** beside **Delete**, and **Edit** opens a Material
+  dialog (`codemason_gui::dialogs::memory_edit`) with one multi-line field over
+  the memory's stored text: before this a memory written with a typo could only
+  be found again by searching the transcript for what it said and writing it a
+  second time, which left the wrong one behind. **Save** is offered only while
+  the draft differs from what was stored, and writes through
+  `App::save_memory_content` (the backend
+  `Storage::update_memory_content_if_unchanged` reaches), which refuses a body
+  that is only whitespace rather than storing a memory that reads as empty and
+  re-marks the pane's cache so the cards show the new text at once. The write is
+  guarded by the row the pane read, not by its id alone: `memories.id` is a plain
+  `INTEGER PRIMARY KEY`, so deleting the highest-id memory hands its id to the
+  next one - possibly another project's - and an editor holding only the number
+  would overwrite a memory nobody had opened. The editor therefore carries a
+  `MemoryIdentity` (id, `created_at`, `project_id`) and the `UPDATE` matches all
+  three in the same statement that writes, so a memory deleted or replaced while
+  the dialog is open is reported (`Memory #N was deleted or replaced while you
+  were editing it`) instead of overwritten; a refusal, like a whitespace-only
+  body, is shown in the dialog and the dialog stays open, so the draft is never
+  lost to a failed write. Closing with unsaved
+  changes - the headline `X`, `Esc` or a click outside - asks first
+  (`Discard` / `Keep editing`) instead of dropping the edit; the dialog is part
+  of `dialogs::overlay_open`, so app shortcuts such as `Alt+M` do not act behind
+  it, and each memory gets its own editor id so undo history and the caret do
+  not carry from the memory edited before it. An app-core modal drawn over it (a
+  permission request can arrive mid-edit) takes the keyboard instead: the editor
+  stops drawing for as long, so its area cannot take the `y`/`a`/`n` the modal
+  advertises, and its draft waits for the modal to close; a pasted image is no
+  longer staged as the chat's next attachment behind any overlay, because
+  `attach_pasted_images` now asks `dialogs::overlay_open` as well as
+  `locks_prompt` before it consumes the paste. The field itself is the new
+  `material::text_field::outlined_text_area` - a filled, focused-looking M3
+  outlined text area that scrolls and wraps, its label always floated because a
+  resting label would sit on the first line of a long body.
+
 - Added: a **Cron** entry at the end of the ribbon's **Agent** tab (in a new
   **Schedule** group) that opens a Material dialog
   (`codemason_gui::dialogs::cron`) over the scheduled agent runs - the same
@@ -392,6 +428,37 @@
   change ("the finished run's row must be retired"), as does a burst larger
   than the retention budget with count-only eviction (36 of 100 rows left
   spinning).
+
+- Fixed: the Plugin Store's search field could only be typed into at its end -
+  `Left`/`Right`/`Home`/`End` moved nothing, `Delete` did nothing, a mouse press
+  could not place the caret and `Backspace` only ever removed the last
+  character - and the same four search surfaces shared the defect: the connector
+  catalogue's search field, the connector server-address prompt and the
+  sessions sidebar filter. Each kept its text as a plain `String` that was pushed
+  to and popped from, with no caret at all. They now edit through one shared
+  caret (`codemason_types::caret::{TextCaret, CaretEdit}`, with the edit keys
+  named once in `input::caret_edit_of`), so every one of them takes
+  `Left`/`Right` (and `Ctrl`+arrow by word), `Home`/`End`, `Delete`,
+  `Ctrl+Backspace`, `Ctrl+U` and `Ctrl+K`, types where the caret is, and re-filters
+  on each change. The three fields drawn as Material value fields (both store
+  searches and the server-address prompt) also take a mouse press: they are
+  drawn with `outlined_editable_value`, so a click reports the character it
+  landed on and the App moves that field's caret there
+  (`dialogs::take_caret_presses`), the same path the rename, properties and
+  provider dialogs already used. `Backspace` now removes the character *before
+  the caret* rather than the last one, so it edits in the middle of a query the
+  way it always did at the end: at the start of a non-empty query it removes
+  nothing and no longer closes the panel, and `Ctrl+Backspace` deletes the word
+  before the caret instead of behaving as a plain one. `Esc` is the dismiss key
+  rather than an editing one, so it still drains the query from its *end*
+  (`plugin_store_esc_or_close`, `connector_catalogue_esc_or_close`): with the
+  caret parked at the start, repeated presses close the panel exactly as they did
+  before the caret existed. A mouse press is also applied in the frame's own
+  event order - the presses that arrived before this frame's keys move the caret
+  before the router runs, and one that arrived after typing moves it afterwards
+  (`dialogs::apply_deferred_caret_presses`) - so `X` typed and then a click
+  before the `a` of `ab` leaves `abX` with the caret at the click, instead of
+  inserting at the click and giving `Xab`.
 
 - Fixed: an upgraded database could not read its scheduled runs at all -
   every cron query failed with `no such column: reset_session`, which took the

@@ -655,6 +655,11 @@ impl Shell {
                 self.app
                     .apply_template(&pick.name, &pick.text, &pick.placeholders);
             }
+            // The Memory pane's editor saves through the App, so it is drawn
+            // here, where the App can be borrowed mutably: the pane that opens
+            // it was drawn earlier in this frame, so the click that opened it
+            // shows the dialog at once.
+            dialogs::memory_edit::show(ui.ctx(), &mut self.app);
         }
         dialogs::show(ui.ctx(), &mut self.app);
         // The Cleanup pass is stepped and drawn after every other dialog, so its
@@ -1380,10 +1385,23 @@ impl Shell {
         // a dialog that is not on screen and the answer could not be given at
         // all. The confirmation still takes every key: it is app-core's modal,
         // served first.
-        let overlay_holds_keys = !self.app.quit_confirm_open && dialogs::overlay_open(ui.ctx());
+        //
+        // An app-core modal can also appear over an overlay that is already
+        // open (a permission request arrives mid-edit), and it is drawn on top:
+        // it takes the keys, not the overlay underneath, or the `y`/`a`/`n` it
+        // advertises would never be read. The overlay suspends its own drawing
+        // for as long (`memory_edit::show`), so it is not left taking nothing.
+        let overlay_holds_keys = !self.app.quit_confirm_open
+            && !dialogs::locks_prompt(&self.app)
+            && dialogs::overlay_open(ui.ctx());
         if !overlay_holds_keys {
             self.route_keys(ui.ctx(), focus);
         }
+        // A press that arrived after this frame's typing moves the caret it
+        // edits only now, so the text ahead of it was edited where it was typed
+        // rather than at the caret the pointer chose afterwards. The frame's own
+        // presses (before the typing) were taken by `dialogs::prepare`.
+        dialogs::apply_deferred_caret_presses(ui.ctx(), &mut self.app);
         // `/quit` (or any other path that stops the app) closes the window,
         // which ends `run_gui` the same way closing the window does.
         if !self.app.is_running {

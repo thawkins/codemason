@@ -49,6 +49,7 @@ pub mod diff_view;
 pub mod image_view;
 pub mod lists;
 pub mod loop_setup;
+pub mod memory_edit;
 pub mod model_picker;
 pub mod new_session;
 pub mod output_view;
@@ -344,8 +345,8 @@ pub fn locks_prompt(app: &App) -> bool {
 /// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
 /// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
 /// dialogs, the Research Create and Research List dialogs, the Cron dialog, the
-/// diff overlay, the image view, the Template dialog or the Wrap it
-/// confirmation.
+/// diff overlay, the image view, the Template dialog, the Memory editor or the
+/// Wrap it confirmation.
 ///
 /// Both the key router and the native-menu gate read this one list, so a
 /// new overlay cannot be added to one and missed by the other (the Template
@@ -373,6 +374,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || diff_view::is_open(ctx)
         || image_view::shown(ctx).is_some()
         || template::is_open(ctx)
+        || memory_edit::is_open(ctx)
         || wrap_it::is_open(ctx)
 }
 
@@ -675,11 +677,17 @@ fn is_dialog_act_key(key: KeyInput) -> bool {
 /// frame's keys are routed *before* the dialog is drawn. A bound editor only
 /// takes the keyboard when it is drawn, which is too late: the character would
 /// go to the field the App had active before the click. So the character a
-/// press landed on is resolved here, before the router, against the box the
-/// field recorded when it was drawn last frame ([`text_field::value_presses`]),
-/// and the App's own caret and active field move first. The typing then reaches
-/// the field the pointer chose, at the caret it chose, and the bound editor
-/// seeds its own caret from the App when it draws.
+/// press landed on is resolved here, against the box the field recorded when it
+/// was drawn last frame ([`text_field::value_presses`]), and the App's own caret
+/// and active field move first. The typing then reaches the field the pointer
+/// chose, at the caret it chose, and the bound editor seeds its own caret from
+/// the App when it draws.
+///
+/// Only the presses that arrived *before* any of this frame's keys move here
+/// ([`ValuePress::after_key`]): a press that follows typing in the same frame is
+/// applied by [`apply_deferred_caret_presses`] once the router has run, so the
+/// typing ahead of it is edited where it was typed rather than at the caret the
+/// pointer chose afterwards.
 ///
 /// The provider dialog draws read-only value fields over the App's state rather
 /// than bound editors, and follows the same path.
@@ -693,81 +701,131 @@ fn is_dialog_act_key(key: KeyInput) -> bool {
 /// * `app` - the App whose dialog state is read and whose carets move.
 fn take_caret_presses(ctx: &egui::Context, app: &mut App) {
     for press in text_field::value_presses(ctx) {
-        let (label, index) = (press.label.as_str(), press.index);
-        match active(app) {
-            Some(ActiveDialog::NewSession) => {
-                let field = match label {
-                    new_session::NAME_LABEL => Some(new_session_dialog::Field::Name),
-                    new_session::BRANCH_LABEL => Some(new_session_dialog::Field::Branch),
-                    _ => None,
-                };
-                if let Some(field) = field
-                    && let Some(dialog) = app.sidebar.new_session.as_mut()
-                {
-                    dialog.focus_at(field, index);
-                }
-            }
-            Some(ActiveDialog::Rename) => {
-                if label == rename::NAME_LABEL
-                    && let Some(dialog) = app.sidebar.rename.as_mut()
-                {
-                    dialog.set_caret(index);
-                }
-            }
-            Some(ActiveDialog::Properties) => {
-                if label == properties::DESCRIPTION_LABEL
-                    && let Some(dialog) = app.sidebar.properties.as_mut()
-                {
-                    dialog.set_caret(index);
-                }
-            }
-            Some(ActiveDialog::LoopSetup) => {
-                if let Some(field) = loop_setup::field_for_label(label)
-                    && let Some(state) = app.loop_setup.as_mut()
-                {
-                    state.focus_at(field, index);
-                }
-            }
-            Some(ActiveDialog::Provider) => {
-                if let Some(field) = provider::caret_field_for_label(app, label) {
-                    app.provider_setup_set_caret(field, index);
-                }
-            }
-            Some(
-                ActiveDialog::ModelPicker
-                | ActiveDialog::ConfigSavePicker
-                | ActiveDialog::ThemeEditor
-                | ActiveDialog::ThemePicker
-                | ActiveDialog::HistoryPicker
-                | ActiveDialog::RouterSave
-                | ActiveDialog::Router
-                | ActiveDialog::PluginStore
-                | ActiveDialog::ConnectorStore
-                | ActiveDialog::BackendPanel
-                | ActiveDialog::McpDiscover
-                | ActiveDialog::PluginsList
-                | ActiveDialog::OutputView
-                | ActiveDialog::ResearchView
-                | ActiveDialog::Shortcuts
-                | ActiveDialog::Permission
-                | ActiveDialog::Notice
-                | ActiveDialog::QuitConfirm
-                | ActiveDialog::DbPrune
-                | ActiveDialog::CompactPrune
-                | ActiveDialog::ForceCleanup
-                | ActiveDialog::Rollback
-                | ActiveDialog::SessionMenu
-                | ActiveDialog::RowAction
-                | ActiveDialog::ContextMenu
-                | ActiveDialog::Palette
-                | ActiveDialog::MemoryDelete
-                | ActiveDialog::MemoryClear
-                | ActiveDialog::QueueClear
-                | ActiveDialog::MergeItConfirm
-                | ActiveDialog::MemoryView,
-            )
-            | None => {}
+        // Presses that follow this frame's keys are the router's to precede.
+        if press.after_key {
+            continue;
         }
+        apply_caret_press(app, &press);
+    }
+}
+
+/// Move the caret of the value each press that arrived *after* this frame's keys
+/// landed on.
+///
+/// [`take_caret_presses`] applies the presses that came first, before the router
+/// so the typing that follows them lands at the caret they placed. A press that
+/// came after the typing has to wait for it: the frame's keys are routed in one
+/// batch, so moving the caret first would edit the text that was typed *before*
+/// the click at the caret the click chose afterwards. The shell runs this
+/// straight after the router and before the frame draws, so the pressed field is
+/// drawn with its new caret in the same frame.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, after the router has read input.
+/// * `app` - the App whose carets move.
+pub fn apply_deferred_caret_presses(ctx: &egui::Context, app: &mut App) {
+    for press in text_field::value_presses(ctx) {
+        if !press.after_key {
+            continue;
+        }
+        apply_caret_press(app, &press);
+    }
+}
+
+/// Move the App caret of the value one press landed on.
+///
+/// # Arguments
+///
+/// * `app` - the App whose dialog state is read and whose carets move.
+/// * `press` - the field the press hit and the character it landed on.
+fn apply_caret_press(app: &mut App, press: &text_field::ValuePress) {
+    let (label, index) = (press.label.as_str(), press.index);
+    match active(app) {
+        Some(ActiveDialog::NewSession) => {
+            let field = match label {
+                new_session::NAME_LABEL => Some(new_session_dialog::Field::Name),
+                new_session::BRANCH_LABEL => Some(new_session_dialog::Field::Branch),
+                _ => None,
+            };
+            if let Some(field) = field
+                && let Some(dialog) = app.sidebar.new_session.as_mut()
+            {
+                dialog.focus_at(field, index);
+            }
+        }
+        Some(ActiveDialog::Rename) => {
+            if label == rename::NAME_LABEL
+                && let Some(dialog) = app.sidebar.rename.as_mut()
+            {
+                dialog.set_caret(index);
+            }
+        }
+        Some(ActiveDialog::Properties) => {
+            if label == properties::DESCRIPTION_LABEL
+                && let Some(dialog) = app.sidebar.properties.as_mut()
+            {
+                dialog.set_caret(index);
+            }
+        }
+        Some(ActiveDialog::LoopSetup) => {
+            if let Some(field) = loop_setup::field_for_label(label)
+                && let Some(state) = app.loop_setup.as_mut()
+            {
+                state.focus_at(field, index);
+            }
+        }
+        Some(ActiveDialog::Provider) => {
+            if let Some(field) = provider::caret_field_for_label(app, label) {
+                app.provider_setup_set_caret(field, index);
+            }
+        }
+        Some(ActiveDialog::PluginStore) => {
+            if label == stores::plugin::LOOK.search_placeholder {
+                app.plugin_store_set_query_caret(index);
+            }
+        }
+        Some(ActiveDialog::ConnectorStore) => {
+            // The catalogue's search field, or the server-address prompt
+            // drawn over it for a tenant-hosted connector.
+            if label == stores::SERVER_ADDRESS {
+                app.connector_url_prompt_set_caret(index);
+            } else if label == stores::connector::LOOK.search_placeholder {
+                app.connector_catalogue_set_query_caret(index);
+            }
+        }
+        Some(
+            ActiveDialog::ModelPicker
+            | ActiveDialog::ConfigSavePicker
+            | ActiveDialog::ThemeEditor
+            | ActiveDialog::ThemePicker
+            | ActiveDialog::HistoryPicker
+            | ActiveDialog::RouterSave
+            | ActiveDialog::Router
+            | ActiveDialog::BackendPanel
+            | ActiveDialog::McpDiscover
+            | ActiveDialog::PluginsList
+            | ActiveDialog::OutputView
+            | ActiveDialog::ResearchView
+            | ActiveDialog::Shortcuts
+            | ActiveDialog::Permission
+            | ActiveDialog::Notice
+            | ActiveDialog::QuitConfirm
+            | ActiveDialog::DbPrune
+            | ActiveDialog::CompactPrune
+            | ActiveDialog::ForceCleanup
+            | ActiveDialog::Rollback
+            | ActiveDialog::SessionMenu
+            | ActiveDialog::RowAction
+            | ActiveDialog::ContextMenu
+            | ActiveDialog::Palette
+            | ActiveDialog::MemoryDelete
+            | ActiveDialog::MemoryClear
+            | ActiveDialog::QueueClear
+            | ActiveDialog::MergeItConfirm
+            | ActiveDialog::MemoryView,
+        )
+        | None => {}
     }
 }
 

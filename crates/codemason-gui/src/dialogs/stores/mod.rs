@@ -293,7 +293,7 @@ fn server_url_prompt(
 ) {
     use crate::material::button::{ButtonKind, button};
     use crate::material::dialog::{dialog_actions, dialog_body};
-    use crate::material::text_field::outlined_value;
+    use crate::material::text_field::{ValueCursor, outlined_editable_value};
     let title = format!("Connect {}", prompt.name);
     super::material_modal(
         ctx,
@@ -312,7 +312,10 @@ fn server_url_prompt(
                 ),
             );
             ui.add_space(crate::metrics::space::MD);
-            outlined_value(
+            // An editable value like the search field: the typed keys reach the
+            // prompt's own address in app-core, so the field draws that
+            // address's caret and reports where a press landed.
+            outlined_editable_value(
                 ui,
                 palette,
                 SERVER_ADDRESS,
@@ -320,7 +323,10 @@ fn server_url_prompt(
                 true,
                 prompt.error.as_deref(),
                 prompt.error.is_some(),
-                None,
+                Some(ValueCursor {
+                    cursor: prompt.value_caret.index(),
+                    selection: None,
+                }),
             );
             ui.add_space(crate::metrics::space::MD);
             dialog_actions(ui, |ui| {

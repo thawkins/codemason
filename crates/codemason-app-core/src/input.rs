@@ -5,6 +5,7 @@
 
 use crate::input_event::{Key, KeyInput, Modifiers};
 use codemason_types::ThinkingLevel;
+use codemason_types::caret::CaretEdit;
 
 use crate::app::{
     App, ConfiguredProvider, ContextAction, ModelPickerEntry, PROVIDER_LIST, ProviderSetupStep,
@@ -446,6 +447,61 @@ fn browse_panel_key(app: &mut App, key: KeyInput) -> KeyResult {
     KeyResult::Pass
 }
 
+/// The edit a key makes on a one-line text field the App edits, if it makes
+/// one.
+///
+/// The search fields that live in app-core (the store panels' queries, the
+/// connector server-address prompt, the sessions sidebar filter) are edited by
+/// this router rather than by an `egui::TextEdit`, so the caret keys have to be
+/// named here once for all of them: `Left`/`Right` move a character,
+/// `Ctrl+Left`/`Ctrl+Right` a word, `Home`/`End` to an end, `Delete` removes the
+/// character under the caret and `Ctrl+Backspace` the word before it. A
+/// printable character, `Backspace` and `Ctrl+U`/`Ctrl+K` are edits too.
+///
+/// # Arguments
+///
+/// * `key` - the key pressed.
+/// * `mods` - the modifiers held during the press.
+///
+/// # Returns
+///
+/// The edit to apply, or `None` when the key is not a text-field edit (it
+/// belongs to the caller: `Enter`, `Esc`, `Tab`, the arrows that move a list).
+pub(crate) fn caret_edit_of(key: Key, mods: Modifiers) -> Option<CaretEdit> {
+    let ctrl = mods.contains(Modifiers::CTRL);
+    let alt = mods.contains(Modifiers::ALT);
+    // Alt and Cmd chords are window commands, never text: Alt+letter toggles a
+    // panel and Cmd+letter is a menu shortcut.
+    if alt || mods.contains(Modifiers::CMD) {
+        return None;
+    }
+    match key {
+        Key::Char(c) if !ctrl => Some(CaretEdit::Insert(c)),
+        Key::Char('u') if ctrl => Some(CaretEdit::Clear),
+        Key::Char('k') if ctrl => Some(CaretEdit::DeleteToEnd),
+        Key::Char(_) => None,
+        Key::Left if ctrl => Some(CaretEdit::WordLeft),
+        Key::Right if ctrl => Some(CaretEdit::WordRight),
+        Key::Left => Some(CaretEdit::Left),
+        Key::Right => Some(CaretEdit::Right),
+        Key::Home => Some(CaretEdit::Home),
+        Key::End => Some(CaretEdit::End),
+        Key::Backspace if ctrl => Some(CaretEdit::DeleteWordLeft),
+        Key::Backspace => Some(CaretEdit::Backspace),
+        Key::Delete => Some(CaretEdit::Delete),
+        Key::Up
+        | Key::Down
+        | Key::Enter
+        | Key::Esc
+        | Key::Tab
+        | Key::BackTab
+        | Key::PageUp
+        | Key::PageDown
+        | Key::F(_)
+        | Key::Other => None,
+    }
+}
+
 /// Apply a key to the open plugin-store browse panel.
 ///
 /// # Arguments
@@ -489,13 +545,28 @@ fn plugin_store_key(app: &mut App, key: KeyInput) {
                 app.plugin_store_clear_category();
             }
         }
-        Key::Backspace | Key::Esc => {
+        // `Backspace` is an editing key and stays caret-relative; `Esc` is the
+        // dismiss key, which drains the query from its end so repeated presses
+        // close the panel however the caret was left
+        // (`plugin_store_esc_or_close`). Only a plain press edits-or-closes:
+        // `Ctrl+Backspace` deletes the word before the caret instead.
+        Key::Backspace if !key.mods.contains(Modifiers::CTRL) => {
             app.plugin_store_edit_or_close();
+        }
+        Key::Esc => {
+            app.plugin_store_esc_or_close();
         }
         Key::Char(c) if !key.mods.contains(Modifiers::CTRL) => {
             app.plugin_store_push_char(c);
         }
-        _ => {}
+        // The caret keys the search field edits with: they are swallowed like
+        // every other key here, so a `Left` moves the query's caret instead of
+        // the prompt's.
+        other => {
+            if let Some(edit) = caret_edit_of(other, key.mods) {
+                app.plugin_store_edit_query(edit);
+            }
+        }
     }
 }
 
@@ -508,11 +579,16 @@ fn connector_url_prompt_key(app: &mut App, key: KeyInput) {
     match key.key {
         Key::Enter => app.connector_url_prompt_submit(),
         Key::Esc => app.connector_url_prompt_cancel(),
-        Key::Backspace => app.connector_url_prompt_backspace(),
         Key::Char(c) if !key.mods.contains(Modifiers::CTRL) => {
             app.connector_url_prompt_insert(&c.to_string());
         }
-        _ => {}
+        // The address is a text field: the caret keys and the editing chords
+        // belong to it, and are swallowed like every other key here.
+        other => {
+            if let Some(edit) = caret_edit_of(other, key.mods) {
+                app.connector_url_prompt_edit(edit);
+            }
+        }
     }
 }
 
@@ -559,13 +635,29 @@ fn connector_store_key(app: &mut App, key: KeyInput) {
                 app.connector_catalogue_clear_category();
             }
         }
-        Key::Backspace | Key::Esc => {
+        // `Backspace` is an editing key and stays caret-relative; `Esc` is the
+        // dismiss key, which drains the query from its end so repeated presses
+        // close the panel however the caret was left
+        // (`connector_catalogue_esc_or_close`). Only a plain press
+        // edits-or-closes: `Ctrl+Backspace` deletes the word before the caret
+        // instead.
+        Key::Backspace if !key.mods.contains(Modifiers::CTRL) => {
             app.connector_catalogue_edit_or_close();
+        }
+        Key::Esc => {
+            app.connector_catalogue_esc_or_close();
         }
         Key::Char(c) if !key.mods.contains(Modifiers::CTRL) => {
             app.connector_catalogue_push_char(c);
         }
-        _ => {}
+        // The caret keys the search field edits with: they are swallowed like
+        // every other key here, so a `Left` moves the query's caret instead of
+        // the prompt's.
+        other => {
+            if let Some(edit) = caret_edit_of(other, key.mods) {
+                app.connector_catalogue_edit_query(edit);
+            }
+        }
     }
 }
 

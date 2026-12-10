@@ -18,6 +18,9 @@ pub mod activity;
 /// The one wording table for Auto-fix trigger kinds.
 pub mod autofix_text;
 pub mod automation;
+/// The caret of a one-line text value the App edits, and the edits it makes, so
+/// every key-routed search box shares one editing implementation.
+pub mod caret;
 /// Broken-pipe-safe stdout/stderr output for CLI presentation surfaces.
 pub mod cli_out;
 pub mod cron;

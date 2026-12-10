@@ -539,6 +539,8 @@ mod test_row_action_confirm;
 mod test_run_cost_banner;
 #[path = "test_scrolling.rs"]
 mod test_scrolling;
+#[path = "test_search_field_caret.rs"]
+mod test_search_field_caret;
 #[path = "test_security_command.rs"]
 mod test_security_command;
 #[path = "test_session_events_deep.rs"]
