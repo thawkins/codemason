@@ -49,6 +49,7 @@ pub mod diff_view;
 pub mod image_view;
 pub mod lists;
 pub mod loop_setup;
+pub mod memory_edit;
 pub mod model_picker;
 pub mod new_session;
 pub mod output_view;
@@ -344,8 +345,8 @@ pub fn locks_prompt(app: &App) -> bool {
 /// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
 /// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
 /// dialogs, the Research Create and Research List dialogs, the Cron dialog, the
-/// diff overlay, the image view, the Template dialog or the Wrap it
-/// confirmation.
+/// diff overlay, the image view, the Template dialog, the Memory editor or the
+/// Wrap it confirmation.
 ///
 /// Both the key router and the native-menu gate read this one list, so a
 /// new overlay cannot be added to one and missed by the other (the Template
@@ -373,6 +374,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || diff_view::is_open(ctx)
         || image_view::shown(ctx).is_some()
         || template::is_open(ctx)
+        || memory_edit::is_open(ctx)
         || wrap_it::is_open(ctx)
 }
 

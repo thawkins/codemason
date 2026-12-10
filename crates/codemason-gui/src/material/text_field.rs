@@ -15,7 +15,9 @@
 //! that field's caret. [`outlined_dense_field`] is the compact variant for a
 //! short value in a dense row (a hex colour beside its swatch): one line of
 //! monospace text in a [`DENSE_HEIGHT`] outline, its label carried only as the
-//! accessible name.
+//! accessible name. [`outlined_text_area`] is the multi-line field: a box of a
+//! caller-chosen height whose text wraps and scrolls inside it, its label
+//! always floating.
 //!
 //! Dependencies: `egui`, `codemason-app-core` (the bound field's buffer), and
 //! this crate's palette and metrics.
@@ -208,6 +210,100 @@ pub fn outlined_secret_field_with_id(
     error: bool,
 ) -> Response {
     field(ui, palette, id, label, text, true, supporting, error)
+}
+
+/// Draw an outlined multi-line text area (`height` points tall) with a label
+/// that always floats in a gap in its top border, as a multi-line Material
+/// field's does.
+///
+/// The text wraps to the area's width and scrolls inside it once it is longer
+/// than the box, so a long value stays in a dialog of a bounded height. The
+/// editor is egui's own, so a click places the caret, drag and double-click
+/// select, and `Ctrl+A` / `Ctrl+C` / `Ctrl+X` / `Ctrl+V` and the arrow keys
+/// work as in any other text field. A click on the area's padding edits it
+/// too.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the area fills its available width. As with
+///   [`outlined_text_field`], the floating label's border gap is filled with
+///   `ui`'s `panel_fill`, so a field on another surface sets that to the
+///   surface's colour.
+/// * `palette` - the colours.
+/// * `id` - the editor's id, unique among the fields drawn at once.
+/// * `label` - the area's label, also its accessible name.
+/// * `text` - the text being edited.
+/// * `height` - the area's height in points, its border included.
+/// * `supporting` - optional supporting (or error) text under the area.
+/// * `error` - whether the area is in the error state.
+///
+/// # Returns
+///
+/// The response of the text edit inside the area (`id`): `changed()` when the
+/// text changed, `has_focus()` while it is being edited.
+pub fn outlined_text_area(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    height: f32,
+    supporting: Option<&str>,
+    error: bool,
+) -> Response {
+    let m3 = &palette.m3;
+    let width = ui.available_width();
+    // The whole area takes clicks, as the single-line field's box does, so a
+    // click on its padding edits it too rather than doing nothing.
+    let (rect, area) = ui.allocate_exact_size(Vec2::new(width, height), Sense::CLICK);
+    // The border is drawn once the edit's focus is known; reserve its place
+    // under the edit now.
+    let border_slot = ui.painter().add(Shape::Noop);
+    let input = area_rect(rect);
+    let on_surface = content_colour(ui, palette, rgb(m3.on_surface));
+    let response = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(input), |ui| {
+            // The area is a fixed box: past its height the text scrolls
+            // rather than growing the dialog, so the buttons stay in view.
+            egui::ScrollArea::vertical()
+                .id_salt(id.with("scroll"))
+                .max_height(input.height())
+                .show(ui, |ui| {
+                    ui.add(
+                        TextEdit::multiline(text)
+                            .id(id)
+                            .frame(Frame::NONE)
+                            .font(egui::FontId::proportional(INPUT_SIZE))
+                            .text_color(on_surface)
+                            .desired_width(ui.available_width())
+                            .desired_rows(2),
+                    )
+                })
+                .inner
+        })
+        .inner;
+    if area.clicked() {
+        ui.memory_mut(|m| m.request_focus(response.id));
+    }
+    area.on_hover_cursor(egui::CursorIcon::Text);
+    // The scope laid its editor out inside `rect` and, as every scope does,
+    // moved the cursor to that editor's own bottom - which is inside the
+    // border, so whatever is drawn next would be laid over the area. Claiming
+    // the area's own box puts the cursor under it again.
+    ui.allocate_rect(rect, Sense::hover());
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_label(label));
+    // A multi-line field's label always floats: the text starts below it, so
+    // the resting position would sit on top of the first line.
+    let look = Look {
+        label,
+        empty: false,
+        focused: response.has_focus(),
+        error,
+        supporting,
+    };
+    decorate(ui, palette, rect, border_slot, &look);
+    response
 }
 
 /// Draw an outlined field bound to an app-core [`InputField`], so egui's own
@@ -1034,6 +1130,15 @@ fn input_rect(rect: Rect) -> Rect {
             PADDING.mul_add(-2.0, rect.width()).max(0.0),
             INPUT_SIZE + 8.0,
         ),
+    )
+}
+
+/// The inner editing rect of a text area: the field inset by [`PADDING`] on
+/// its sides and its bottom, with a floating label's room at the top.
+fn area_rect(rect: Rect) -> Rect {
+    Rect::from_min_max(
+        egui::pos2(rect.left() + PADDING, rect.top() + PADDING + SMALL_SIZE),
+        egui::pos2(rect.right() - PADDING, rect.bottom() - PADDING),
     )
 }
 
