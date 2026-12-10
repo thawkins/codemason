@@ -520,6 +520,14 @@
 
 ### Fixed
 
+- Fixed: the code-index watcher's
+  `test_watcher_watches_a_directory_created_after_start` failed on Windows only,
+  because it matched the event path as text (`contains("src/newmod/mod.rs")`) while
+  `notify`'s Windows backend builds an event path by joining the native
+  `FILE_NOTIFY_INFORMATION` name onto the watched directory, giving
+  `src\newmod\mod.rs`. The path is now matched by component (`Path::ends_with`), so
+  the test proves the same behaviour on every platform instead of failing on one.
+
 - Fixed: a stdio MCP server's stderr was inherited, so every server's startup
   banner (`chrome-devtools-mcp exposes content of the browser instance...`,
   `gridcraft-cli: MCP server on stdio`), a usage error, and the Node stack dump a

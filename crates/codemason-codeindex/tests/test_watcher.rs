@@ -204,12 +204,17 @@ fn test_watcher_watches_a_directory_created_after_start() {
     // Retry so a write that lands before the new watch is registered does not
     // fail the test.
     let file = module.join("mod.rs");
+    // The event path is relative to `root` and joined with the platform's
+    // separator, so it is matched by component: a text match against
+    // "src/newmod/mod.rs" never succeeds on Windows, where the same path is
+    // `src\newmod\mod.rs`.
+    let module_file = Path::new("src").join("newmod").join("mod.rs");
     let mut got_event = false;
     for _ in 0..40 {
         fs::write(&file, "// new module").unwrap();
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(WatchEvent::Created(p) | WatchEvent::Changed(p)) => {
-                if p.to_string_lossy().contains("src/newmod/mod.rs") {
+                if p.ends_with(&module_file) {
                     got_event = true;
                     break;
                 }
