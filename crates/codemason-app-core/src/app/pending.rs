@@ -134,6 +134,9 @@ impl App {
             // A **Merge it** press and the request it is reading
             // from its forge.
             || self.merge_it_check_outstanding()
+            // A **Check it** press and the request it is reading
+            // from its forge.
+            || self.check_it_check_outstanding()
             // The Research menu's List dialog is waiting for the scan that fills
             // its table.
             || self.research_list_scan_outstanding()

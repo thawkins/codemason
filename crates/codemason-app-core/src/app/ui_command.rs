@@ -68,6 +68,10 @@ pub enum UiCommand {
     /// [`App::merge_it_confirm_accept`] once the forge says the request is green
     /// and mergeable.
     MergeIt,
+    /// Ask the focused session to check the request it is bound to
+    /// ([`App::check_it`]): refused with an alert box when there is no open
+    /// request to check.
+    CheckIt,
     /// Open the Claude plugin catalogue.
     Plugins,
     /// Open the connector catalogue.
@@ -171,6 +175,7 @@ impl App {
             }
             UiCommand::WrapIt => self.wrap_it(),
             UiCommand::MergeIt => self.merge_it(),
+            UiCommand::CheckIt => self.check_it(),
             UiCommand::Plugins => {
                 self.open_plugin_store_category(StoreKind::Claude, "", false, CategoryFilter::all())
             }

@@ -2505,6 +2505,11 @@ pub enum MessageOrigin {
     /// rather than typed, so it is not the user's history and cannot be a slash
     /// command.
     MergeIt,
+    /// A turn this app dispatched from the Agent ribbon's **Check it** entry:
+    /// check the request the session is bound to. Its text is fixed by the app
+    /// rather than typed, so it is not the user's history and cannot be a slash
+    /// command.
+    CheckIt,
 }
 
 /// One queued user message: the text plus any image attachments staged when the
@@ -2517,6 +2522,22 @@ pub struct QueuedInput {
     pub image_paths: Vec<std::path::PathBuf>,
     /// Who wrote it; see [`MessageOrigin`].
     pub origin: MessageOrigin,
+}
+
+/// What [`App::dispatch_fixed_turn`] did with an instruction the app wrote
+/// rather than the reader.
+///
+/// A caller whose own report claims a turn is under way reads this instead of
+/// assuming one started: a full queue starts nothing and queues nothing, so an
+/// unconditional "on it" would describe work that never began.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixedTurnOutcome {
+    /// A turn was started and owns the boundary.
+    Dispatched,
+    /// It was queued behind the running turn, and runs when that turn ends.
+    Queued,
+    /// The queue was full: nothing was started and nothing was queued.
+    QueueFull,
 }
 
 /// The outcome of one off-loop `ENTER` install from the plugin-store browser
@@ -3813,6 +3834,11 @@ pub struct App {
     /// Reading the request is a round trip to its forge, so it runs on the
     /// runtime and lands here rather than blocking the press.
     pub merge_it_check: Arc<std::sync::Mutex<Option<crate::app::merge_it::MergeCheck>>>,
+    /// The finished forge check of the last **Check it** press, waiting for
+    /// [`App::poll_check_it_result`] to apply it (see [`crate::app::check_it`]).
+    /// Reading the request is a round trip to its forge, so it runs on the
+    /// runtime and lands here rather than blocking the press.
+    pub check_it_check: Arc<std::sync::Mutex<Option<crate::app::check_it::CheckItCheck>>>,
     /// The request an Agent-ribbon **Merge it** press is asking about, while the
     /// `Merge`/`Cancel` confirmation is on screen. `None` when nothing is asked;
     /// nothing is sent to the forge until the question is answered `Merge`.

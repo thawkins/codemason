@@ -4,6 +4,30 @@
 
 ### Added
 
+- Added: the Agent tab's **Run** group carries **Check it** directly after
+  **Merge it**, which asks the focused session to check the pull request (or
+  merge request) it is bound to. The check is the session's own work - the diff,
+  the CI, the review threads, the target branch - so the entry injects one fixed
+  instruction (`check the pr`) rather than reading the forge itself, and the
+  answer lands in the transcript beside the change it is about. There has to be
+  an open request before anything is injected: no session, no binding, an
+  unreadable binding, a request the binding already records as merged or closed,
+  and a request its forge cannot be asked about each raise the `Can't check`
+  alert box naming what is missing, and no turn is started, so the check can
+  never be a model guessing at a request that is not open. The binding is a
+  snapshot the Auto-fix poll refreshes rather than the forge itself, so a press
+  that gets past those reads the request's current state from its forge off the
+  UI thread before it dispatches, and a request merged or closed since that
+  snapshot is refused there by the same alert box. An accepted press raises a
+  second alert (`Checking the PR`) naming the request and its URL, so the click
+  reports what it started instead of only closing the ribbon - but only once the
+  dispatch has been taken, because a full input queue starts nothing and refuses
+  rather than claiming a check. Both entries now dispatch through one shared
+  `App::dispatch_fixed_turn`, which reports what it did and queues the fixed turn
+  behind a running one instead of replacing its cancellation handle, and a queued
+  **Check it** instruction is checked again as it drains, so one that waited for
+  its request to close is dropped instead of run.
+
 - Added: the **Memory** pane can edit a memory instead of only deleting it. Its
   card menu holds **Edit** beside **Delete**, and **Edit** opens a Material
   dialog (`codemason_gui::dialogs::memory_edit`) with one multi-line field over

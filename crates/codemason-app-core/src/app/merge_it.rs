@@ -71,9 +71,7 @@ use codemason_storage::SessionRequest;
 use super::App;
 use super::autofix::label_of;
 use super::session_ops::recover_poisoned;
-use super::{
-    MERGE_IT_CONFIRM_NO, MERGE_IT_CONFIRM_YES, MessageOrigin, PendingMergeIt, QueuedInput,
-};
+use super::{MERGE_IT_CONFIRM_NO, MERGE_IT_CONFIRM_YES, MessageOrigin, PendingMergeIt};
 
 /// The headline of the confirmation an Agent-ribbon **Merge it** press raises
 /// before it merges anything.
@@ -365,7 +363,7 @@ impl App {
                 return;
             }
         };
-        if let Err(message) = self.merge_source_for(&request) {
+        if let Err(message) = self.request_source_for(&request) {
             self.open_notice(MERGE_IT_REFUSED_TITLE, message, None);
             return;
         }
@@ -444,7 +442,7 @@ impl App {
             request,
             ..
         } = pending;
-        let (remote, source) = match self.merge_source_for(&request) {
+        let (remote, source) = match self.request_source_for(&request) {
             Ok(pair) => pair,
             Err(message) => {
                 self.open_notice(MERGE_IT_REFUSED_TITLE, message, None);
@@ -531,16 +529,16 @@ impl App {
     /// binding rather than from the focused project.
     ///
     /// The binding names the host, repository and forge it was made against, and
-    /// that is the request this press was asked to merge: a project record that
-    /// has since been re-pointed at another remote must not redirect it, and
-    /// this is also what reaches a GitHub Enterprise host through its configured
-    /// API URL.
+    /// that is the request the press asked about: a project record that has
+    /// since been re-pointed at another remote must not redirect it, and this is
+    /// also what reaches a GitHub Enterprise host through its configured API
+    /// URL. Both entries that act on a bound request read it through here.
     ///
     /// # Errors
     ///
     /// Returns why no client could be built: an unknown forge spelling, or no
     /// credentials for the host.
-    fn merge_source_for(
+    pub(crate) fn request_source_for(
         &self,
         request: &SessionRequest,
     ) -> Result<(ProjectRemote, RequestSource), String> {
@@ -575,29 +573,6 @@ impl App {
     ///
     /// * `prompt` - the turn [`merge_report`] built for the merge.
     fn start_merge_turn(&mut self, prompt: String) {
-        // The same gate an Auto-fix wake-up uses: a dispatched turn sets
-        // `cancel_flag` at once but `is_processing` only on `MessageStart`, so
-        // both are read and a second command queues instead of overlapping.
-        let busy = self.session.is_processing
-            || self.session.cancel_flag.is_some()
-            || self.session.compact_in_progress
-            || self.session.auto_compact_in_progress
-            || self.session.pending_send_after_compact.is_some();
-        if busy {
-            if self.session.input_queue.len() >= self.input_queue_capacity {
-                self.status =
-                    "[warn] merge it: the queue is full - wait for the current turn to finish"
-                        .to_string();
-                return;
-            }
-            self.session.input_queue.push_back(QueuedInput {
-                text: prompt,
-                image_paths: Vec::new(),
-                origin: MessageOrigin::MergeIt,
-            });
-            self.status = "merge it: queued behind the running turn".to_string();
-            return;
-        }
-        self.dispatch_message(prompt, Vec::new(), MessageOrigin::MergeIt);
+        self.dispatch_fixed_turn(prompt, MessageOrigin::MergeIt, "merge it");
     }
 }

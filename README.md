@@ -319,7 +319,15 @@ per-project state lives in `.codemason/`. Start with
   that was checked, and performed on the binding's own repository and host so a
   checkout in another repository cannot redirect it - raising a `Can't merge`
   box that names what holds the request instead of appearing to do nothing when
-  it cannot. The ribbon's **Home > Resources** group carries **CodeIndex**, a
+  it cannot, and **Check it**, after **Merge it**, asks the session to check
+  that request and say what it finds - refused with a `Can't check` box when
+  the session is bound to nothing, when its forge no longer reports the request
+  open (the press reads the request itself rather than trusting the binding),
+  or when the input queue is too full to start the check, and answered with a
+  `Checking the PR` box naming the request only once the check is actually on its
+  way - a queued check whose request closes while it waits is dropped rather
+  than run. The
+  ribbon's **Home > Resources** group carries **CodeIndex**, a
   dialog reporting what the code index is doing (active, reindexing a file
   count, building the code graph, or held by a background run), how big its
   index is - indexed files, symbols, references, full-text documents, the
