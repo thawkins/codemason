@@ -190,14 +190,24 @@ pub const TABS: &[RibbonTab] = &[
     },
     RibbonTab {
         label: "Config",
-        groups: &[RibbonGroup {
-            label: "Setup",
-            items: &[RibbonItem {
-                label: "Websearch",
-                icon: Icon::Search,
-                action: RibbonAction::Menu(MenuAction::Websearch),
-            }],
-        }],
+        groups: &[
+            RibbonGroup {
+                label: "Setup",
+                items: &[RibbonItem {
+                    label: "Websearch",
+                    icon: Icon::Search,
+                    action: RibbonAction::Menu(MenuAction::Websearch),
+                }],
+            },
+            RibbonGroup {
+                label: "Test",
+                items: &[RibbonItem {
+                    label: "Websearch test",
+                    icon: Icon::Check,
+                    action: RibbonAction::Menu(MenuAction::WebsearchTest),
+                }],
+            },
+        ],
     },
     RibbonTab {
         label: "Home",

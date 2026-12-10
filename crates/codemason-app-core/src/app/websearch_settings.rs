@@ -327,7 +327,7 @@ fn set_or_remove(root: &mut Map<String, Value>, key: &str, value: &str) {
 ///
 /// The heading, which is also the card's accessible name.
 #[must_use]
-fn engine_name(id: &str) -> &'static str {
+pub(crate) fn engine_name(id: &str) -> &'static str {
     match id {
         "openalex" => "OpenAlex",
         "wikipedia" => "Wikipedia",
@@ -350,7 +350,7 @@ fn engine_name(id: &str) -> &'static str {
 ///
 /// What the engine searches, and what it needs to do it.
 #[must_use]
-fn engine_blurb(id: &str) -> &'static str {
+pub(crate) fn engine_blurb(id: &str) -> &'static str {
     match id {
         "openalex" => "Scholarly works. No key: an address joins the OpenAlex polite pool.",
         "wikipedia" => "Encyclopedia summaries from the English Wikipedia REST API. No key.",

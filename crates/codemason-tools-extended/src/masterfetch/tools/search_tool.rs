@@ -82,15 +82,23 @@ pub struct EngineTestResult {
 /// Availability status of a single web-search backend.
 ///
 /// Returned by [`MfSearchTool::engine_status`] for UI diagnostics (e.g. the
-/// TUI `/websearch show` command). `enabled` means the engine can be used with
-/// the current configuration; `in_use` means it is currently wired into the
-/// search orchestrator; `failed` means it is switched on but unavailable
-/// because configuration is missing. An engine the `websearch` config section
-/// switched off is neither usable nor failed: it is off on purpose.
+/// TUI `/websearch show` command). `switched_on` is the `websearch` config
+/// switch alone: the reader has not turned the engine off. `enabled` means the
+/// engine can be used with the current configuration; `in_use` means it is
+/// currently wired into the search orchestrator; `failed` means it is switched
+/// on but unavailable because configuration is missing. An engine the
+/// `websearch` config section switched off is neither usable nor failed: it is
+/// off on purpose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineStatus {
     /// Human-readable engine name.
     pub name: &'static str,
+    /// Whether the `websearch` config switch leaves the engine on.
+    ///
+    /// This is the reader's choice on its own, so it is `true` for a keyed
+    /// engine that has no key yet: `failed` is what says that engine cannot
+    /// run.
+    pub switched_on: bool,
     /// Whether the engine is configured and available.
     pub enabled: bool,
     /// Whether the engine is currently active in the orchestrator.
@@ -274,6 +282,7 @@ impl MfSearchTool {
             let on = in_use.contains(id);
             EngineStatus {
                 name,
+                switched_on,
                 enabled: on,
                 in_use: on,
                 failed: switched_on && !on,

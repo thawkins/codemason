@@ -4,6 +4,28 @@
 
 ### Added
 
+- Added: a **Test** group on the ribbon's **Config** tab, carrying **Websearch
+  test** - a read-only Material dialog that reports what `/websearch test` reports,
+  as one card per search engine `mf_search` can query: the engine's name, whether
+  the reader's `websearch` switch leaves it on (`Enabled` / `Off`), whether it was
+  actually probed and how many results its probe returned, and the error the
+  engine answered with where there is one. An engine that never ran still gets a
+  card saying which of the two reasons applies - switched off, or on but with no
+  API key stored - because a shorter list leaves the reader guessing whether an
+  engine was absent or merely quiet. The probe is the same call the command makes
+  (`MfSearchTool::engine_test` over the same detached `ToolContext`, mapped by the
+  new `codemason_app_core::app::websearch_probe`) and runs on the window's runtime
+  off the UI thread, so the dialog draws a spinner while it works and the UI never
+  waits on the network; a window with no runtime says why it has nothing to show
+  rather than hanging on a probe that was never started, and a probe that fails
+  unexpectedly says that instead of leaving the spinner up. The dialog writes
+  nothing: it draws no field and offers only Close, because changing an engine is
+  the `Config > Setup > Websearch` dialog's job, and it names that dialog. An
+  `EngineStatus` now also reports `switched_on`, so the card's badge is the
+  reader's switch rather than an inference from whether the engine was wired in,
+  and both buttons are named apart (`Close` / `Close dialog`) so a screen reader
+  tells them apart.
+
 - Added: a **Config** tab in the ribbon, directly after **File**, whose **Setup**
   group carries **Websearch** - a Material dialog listing every search engine
   `mf_search` can query with its settings shown and editable in one place: an
