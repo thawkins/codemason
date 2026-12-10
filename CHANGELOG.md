@@ -520,6 +520,22 @@
 
 ### Fixed
 
+- Fixed: the code-index watcher registered one recursive inotify watch on the
+  whole project root, so every directory under `target/` and `.git/` was watched
+  and then had to be unwatched - and a directory removed while a build ran logged
+  one `unable to remove watch descriptor from inotify` record each time. On this
+  workspace 14,530 of the 41,396 watched directories were under `target/`, so a
+  single build produced thousands of records. The ignored list was only consulted
+  for events that arrived, which pruned the events but never the watches.
+  `CodeWatcher` now walks the tree once and registers one non-recursive watch per
+  directory the index actually reads, skipping the ignored names as it goes
+  (41,396 -> 26,585 directories here); `watch_dirs` and `should_ignore` share one
+  `ignored_by_name` rule so the two cannot drift. A non-recursive watch does not
+  add a directory's children, so a directory created after the watcher started is
+  registered by the watcher thread when it appears, and the `notify` watcher now
+  lives on its own thread - dropping it from inside a callback would otherwise
+  join the thread that is running the callback.
+
 - Fixed: the dock tab (`Context (31%)`) and the status bar (`Context: 31%`)
   reported one context-usage percentage while the Context panel's own header
   reported another (`28% used`) for the same window. Both are honest but
