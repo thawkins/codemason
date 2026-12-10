@@ -409,6 +409,23 @@
 
 ### Changed
 
+- Changed: a `/research` run reports **only on its own progress card**, never on
+  the window's status line. `create`, `update`, `continue`, `cluster`, `deck` and
+  both progress handlers mirrored the run into `app.status` as
+  `[wait] research: <name> - <phase> (<icon>) - running`, a second and coarser
+  copy of what the card already shows - the run's name, its phase, its window and
+  its counts - and because that line is shared by everything the window is doing,
+  a run taking minutes owned it for minutes. A command that never started a run -
+  `list`, `help`, a refusal for an invalid or already-running name - keeps its
+  status line, because a refusal has no card to land on. Deferring the "Finished"
+  log entry no longer keys off the `[wait]` prefix a run used to leave behind:
+  `App::research_runs_launched` counts successful claims and is compared before
+  and after the command, so a run that begins and ends inside one command still
+  reads as a launch, a run that merely finishes in the meantime is not one, and a
+  refused claim is not one either. `execute_slash_command` hands the status
+  timer's snapshot back when it defers that entry, so a line the run left
+  untouched still expires instead of staying on screen for good.
+
 - Changed: a scheduled run **restarts the session its schedule already has**
   instead of opening a new session on every fire. An event keeps one `cron`
   session (titled with the event id), and each fire deletes that session's

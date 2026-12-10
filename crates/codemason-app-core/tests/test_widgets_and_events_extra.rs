@@ -1511,7 +1511,7 @@ async fn event_agent_notice_plain_and_progress_paths() {
 }
 
 #[tokio::test]
-async fn event_progress_notice_with_total_sources_marks_complete() {
+async fn event_finalize_notice_completes_the_run_without_writing_status() {
     let mut app = app_with_session("sess-1");
     // The finalize+done branch below is `/research cluster`'s completion, so
     // the run is seeded as the cluster handler seeds it: a run that ends at
@@ -1527,11 +1527,9 @@ async fn event_progress_notice_with_total_sources_marks_complete() {
     })
     .await;
 
-    // A finishing event carrying a total source count: craft one via the
-    // decoded payload round trip by encoding a final phase then patching is
-    // not possible, so drive the finalize+done branch through the cluster
-    // encoder which sets total_sources to None plus the explicit finalize
-    // branch.
+    // The cluster encoder leaves `total_sources` empty, so completion comes
+    // from the finalize+done branch rather than the source-count one.
+    let status_before = app.status.clone();
     let finalize = encode_cluster_progress_event(
         "run-1",
         "topic",
@@ -1544,10 +1542,21 @@ async fn event_progress_notice_with_total_sources_marks_complete() {
         message: finalize,
     })
     .await;
+
+    let run = app
+        .research_progress
+        .iter()
+        .find(|p| p.name == "run-1")
+        .expect("the run's progress card went missing");
     assert!(
-        app.status.contains("extraction complete"),
-        "got: {}",
-        app.status
+        !run.is_running(),
+        "the finalize step did not complete the run"
+    );
+    // The run reports on its own card, so the shared status line keeps
+    // whatever it held before the step arrived.
+    assert_eq!(
+        app.status, status_before,
+        "a research finalize step wrote the window's status line"
     );
 }
 
