@@ -186,6 +186,9 @@ mod test_config_load_for;
 #[path = "test_retention_config.rs"]
 mod test_retention_config;
 
+#[path = "test_websearch_config.rs"]
+mod test_websearch_config;
+
 /// Redirects the user-profile variables before any test runs.
 #[path = "../../../tests/common/profile_isolation.rs"]
 mod profile_isolation;

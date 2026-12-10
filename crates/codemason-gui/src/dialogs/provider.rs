@@ -11,7 +11,9 @@
 //!   entry moves the step's highlight (what Up and Down move), a double click
 //!   or Continue sends Enter, and a newly highlighted entry scrolls into view;
 //! - a step with text fields shows them as the App holds them (secrets
-//!   masked by `codemason_app_core::text_utils::mask_secret`), with the
+//!   masked by `codemason_app_core::text_utils::mask_secret` until the eye at
+//!   the field's trailing edge opens them, which shows the key being typed or
+//!   pasted), with the
 //!   active field marked; a click on one moves the keyboard and the caret to
 //!   the character it landed on, typing
 //!   reaches them as key presses through the router, as in the TUI, and a
@@ -36,7 +38,9 @@ use egui::Id;
 
 use super::{material_actions, material_hint, material_modal, plain, send_key};
 use crate::material::list::list_item;
-use crate::material::text_field::{ValueCursor, outlined_editable_value};
+use crate::material::text_field::{
+    ValueCursor, outlined_editable_value, outlined_revealable_editable_value,
+};
 use crate::metrics::{space, text_size};
 use crate::palette::{palette_for, rgb};
 
@@ -50,6 +54,119 @@ const LIST_HEIGHT: f32 = 320.0;
 /// view.
 fn last_highlight_id() -> Id {
     Id::unique("codemason_provider_last_highlight")
+}
+
+/// Which of the current step's secret fields the reader opened with the eye.
+///
+/// The mask is not app-core's business - it is a reading preference, not a
+/// setting - so it lives in egui memory, keyed by the step's title and the
+/// field's label. A step whose title differs from the recorded one starts
+/// masked again, so opening one provider's key never shows the next provider's.
+#[derive(Debug, Clone, Default)]
+struct Reveal {
+    /// The title of the step these choices belong to.
+    owner: String,
+    /// The labels of the fields drawn in clear text.
+    shown: Vec<&'static str>,
+}
+
+/// The egui memory slot of [`Reveal`].
+fn reveal_id() -> Id {
+    Id::unique("codemason_provider_reveal")
+}
+
+impl Reveal {
+    /// The choices recorded for the step titled `owner`, empty when the step
+    /// changed since they were recorded.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the frame's context, where the choices are kept.
+    /// * `owner` - the title of the step being drawn.
+    fn load(ctx: &egui::Context, owner: &str) -> Self {
+        ctx.data(|d| d.get_temp::<Self>(reveal_id()))
+            .filter(|reveal| reveal.owner == owner)
+            .unwrap_or_else(|| Self {
+                owner: owner.to_string(),
+                shown: Vec::new(),
+            })
+    }
+
+    /// Whether the secret field labelled `label` is drawn in clear text.
+    ///
+    /// # Arguments
+    ///
+    /// * `label` - the field's label, which is also its accessible name.
+    fn is_shown(&self, label: &str) -> bool {
+        self.shown.contains(&label)
+    }
+
+    /// Record whether the secret field labelled `label` is drawn in clear text.
+    ///
+    /// # Arguments
+    ///
+    /// * `label` - the field's label.
+    /// * `shown` - the state the field drew this frame.
+    fn set(&mut self, label: &'static str, shown: bool) {
+        let known = self.is_shown(label);
+        if shown && !known {
+            self.shown.push(label);
+        } else if !shown && known {
+            self.shown.retain(|other| *other != label);
+        }
+    }
+
+    /// Keep these choices for the next frame.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the frame's context.
+    fn store(self, ctx: &egui::Context) {
+        ctx.data_mut(|d| d.insert_temp(reveal_id(), self));
+    }
+}
+
+/// Forget which secret fields the reader opened.
+///
+/// The reveal is a per-invocation reading choice, not a setting, so it must not
+/// outlive the dialog: [`super::show`] calls this whenever the provider dialog is
+/// not the active one. `provider::show` is not called while the flow is closed,
+/// so without it a token typed into a second `/gitlab setup` would be drawn in
+/// clear text because the first one left the same field's flag set.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub fn reset_reveal(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<Reveal>(reveal_id()));
+}
+
+/// Whether this frame's input holds the chord that opens or masks the active
+/// secret field.
+///
+/// The router leaves Ctrl+R in egui's input for this dialog (see
+/// `keys::is_modal_reveal_chord`), because the eye drawn here cannot take the
+/// keys that would focus and press it: Tab moves the form's active field, Enter
+/// confirms the step and Space types into it, all in app-core. Reading the event
+/// itself keeps this independent of the modifier state left at draw time.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+fn reveal_chord_pressed(ctx: &egui::Context) -> bool {
+    ctx.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::R,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.ctrl && !modifiers.alt && !modifiers.command
+            )
+        })
+    })
 }
 
 /// Draw a step's list as Material list items, labelled with the list's
@@ -124,7 +241,12 @@ struct Choice {
 /// One read-only text field of a step.
 struct Field {
     label: &'static str,
+    /// The value as the App holds it. A secret is masked at the draw site
+    /// instead of here, so the eye toggle can draw it in clear text.
     value: String,
+    /// Whether the value is a credential, drawn masked until the reader opens
+    /// it with the field's eye.
+    secret: bool,
     active: bool,
     /// Where the step's caret and selection sit in this field, for a field the
     /// step edits; `None` for one it does not (the telemetry transport toggle).
@@ -297,7 +419,8 @@ fn view(step: &ProviderSetupStep) -> StepView {
             );
             view.fields.push(Field {
                 label: "API key",
-                value: mask_secret(key_field.text()),
+                value: key_field.text().to_string(),
+                secret: true,
                 active: *active_field == 0,
                 cursor: Some(ValueCursor::of(key_field)),
             });
@@ -305,6 +428,7 @@ fn view(step: &ProviderSetupStep) -> StepView {
                 view.fields.push(Field {
                     label: "Endpoint URL (optional)",
                     value: endpoint_field.text().to_string(),
+                    secret: false,
                     active: *active_field == 1,
                     cursor: Some(ValueCursor::of(endpoint_field)),
                 });
@@ -364,6 +488,7 @@ fn view(step: &ProviderSetupStep) -> StepView {
             view.fields.push(Field {
                 label: "Instance URL",
                 value: url.text().to_string(),
+                secret: false,
                 active: *active_field == 0,
                 cursor: Some(ValueCursor {
                     cursor: url.cursor(),
@@ -372,7 +497,8 @@ fn view(step: &ProviderSetupStep) -> StepView {
             });
             view.fields.push(Field {
                 label: "Personal access token",
-                value: mask_secret(token.text()),
+                value: token.text().to_string(),
+                secret: true,
                 active: *active_field == 1,
                 cursor: Some(ValueCursor {
                     cursor: token.cursor(),
@@ -441,6 +567,7 @@ fn view(step: &ProviderSetupStep) -> StepView {
                 .map(|((label, value, field), i)| Field {
                     label,
                     value,
+                    secret: false,
                     active: *active_field == i,
                     cursor: field.map(ValueCursor::of),
                 })
@@ -586,6 +713,14 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             // The step's error is the active field's supporting text, as a
             // Material field shows it; without fields it stands alone.
             let error_field = view.fields.iter().position(|f| f.active).unwrap_or(0);
+            // A secret's mask is the reader's choice, not the App's: the eye on
+            // each such field opens the value it holds, and the choice lives per
+            // field and per step, so stepping to another provider's key starts
+            // masked again.
+            let mut reveal = Reveal::load(ui.ctx(), &view.title);
+            // The keyboard path to the eye on the active secret field, for a
+            // reader who never touches the pointer.
+            let reveal_chord = reveal_chord_pressed(ui.ctx());
             for (i, field) in view.fields.iter().enumerate() {
                 let error = view.error.as_deref().filter(|_| i == error_field);
                 // The caret is the step's, not the field's: `field.cursor` is
@@ -596,17 +731,58 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 // fields moves that caret before this frame's keys are routed
                 // (`dialogs::prepare`), which is what makes typing and a paste
                 // in the click's own frame land where the pointer chose.
-                outlined_editable_value(
-                    ui,
-                    &palette,
-                    field.label,
-                    &field.value,
-                    field.active,
-                    error,
-                    error.is_some(),
-                    field.cursor,
-                );
+                if field.secret {
+                    // `mask_secret` keeps the character count, so the caret the
+                    // step reports is the same position in the masked text and
+                    // in the clear one.
+                    //
+                    // The chord is applied before the text is chosen, not only to
+                    // the eye's icon: pressing it shows the value on its own
+                    // frame rather than one frame later. It acts on the step's
+                    // active field only, so a step with two fields (a URL and a
+                    // token) reveals the one being edited rather than every secret
+                    // at once.
+                    let mut shown_reveal = reveal.is_shown(field.label);
+                    if reveal_chord && field.active {
+                        shown_reveal = !shown_reveal;
+                    }
+                    let shown = if shown_reveal {
+                        field.value.clone()
+                    } else {
+                        mask_secret(&field.value)
+                    };
+                    outlined_revealable_editable_value(
+                        ui,
+                        &palette,
+                        field.label,
+                        &shown,
+                        field.active,
+                        error,
+                        error.is_some(),
+                        field.cursor,
+                        &mut shown_reveal,
+                    );
+                    reveal.set(field.label, shown_reveal);
+                } else {
+                    outlined_editable_value(
+                        ui,
+                        &palette,
+                        field.label,
+                        &field.value,
+                        field.active,
+                        error,
+                        error.is_some(),
+                        field.cursor,
+                    );
+                }
                 ui.add_space(space::LG);
+            }
+            reveal.store(ui.ctx());
+            // The eye is a pointer affordance only in this dialog - its focus
+            // keys belong to the form - so the keyboard path is named here,
+            // beside the fields it acts on.
+            if view.fields.iter().any(|field| field.secret) {
+                material_hint(ui, &palette, "Ctrl+R shows or hides the active secret.");
             }
             if view.fields.is_empty()
                 && let Some(error) = view.error.as_ref()

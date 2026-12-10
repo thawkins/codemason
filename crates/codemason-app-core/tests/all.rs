@@ -681,6 +681,7 @@ mod test_telemetry_slash;
 mod test_text_selection;
 #[path = "test_theme_command.rs"]
 mod test_theme_command;
+
 #[path = "test_theme_editor.rs"]
 mod test_theme_editor;
 #[path = "test_theme_save.rs"]
@@ -705,6 +706,8 @@ mod test_transcript_prefs;
 mod test_undo_redo;
 #[path = "test_user_commands.rs"]
 mod test_user_commands;
+#[path = "test_websearch_settings.rs"]
+mod test_websearch_settings;
 #[path = "test_widgets_and_events_extra.rs"]
 mod test_widgets_and_events_extra;
 

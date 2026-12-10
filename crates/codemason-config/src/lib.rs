@@ -33,6 +33,7 @@ pub mod telemetry;
 pub mod tools;
 pub mod trigger;
 pub mod user_dirs;
+pub mod websearch;
 pub mod yolo;
 
 // Re-export commonly used types
@@ -67,6 +68,7 @@ pub use security_analyzer::{AnalyzerModelRef, SecurityAnalyzerConfig};
 pub use telemetry::{OtelConfig, OtelLogsConfig, OtelProtocol, TelemetryConfig};
 pub use tools::{AliasesConfig, RetiredAliasSpelling, TOOLS_ALIASES_KEY, ToolsConfig};
 pub use trigger::{McpNotificationMode, TriggerConfig};
+pub use websearch::{SEARCH_ENGINES, WebsearchConfig};
 
 /// Re-synchronise every process-wide runtime flag (`yolo`, `edit_log`,
 /// `activity_log`, `gcf`) from an already-loaded [`Config`].

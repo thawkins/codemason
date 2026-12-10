@@ -417,6 +417,22 @@ fn is_widget_key(input: KeyInput) -> bool {
         )
 }
 
+/// Whether `input` is Ctrl+R, the chord a modal's own reveal control acts on.
+///
+/// The provider dialog draws an eye that opens a stored key, but it cannot let
+/// egui take the keys that would focus and press it: Tab moves that form's
+/// active field, Enter confirms the step and Space types into it, all in
+/// app-core. So a keyboard reader opens the mask with this chord instead, and
+/// the router leaves it in egui's input for the dialog to read. No App field,
+/// prompt key or flow key claims Ctrl+R, so nothing else loses it.
+fn is_modal_reveal_chord(input: KeyInput) -> bool {
+    input.mods.ctrl
+        && !input.mods.alt
+        && !input.mods.shift
+        && !input.mods.cmd
+        && matches!(input.key, Key::Char('r'))
+}
+
 /// Whether `input` is a key the App handles for the focused prompt: it
 /// reads or edits the App's input buffer, so it is forwarded and the prompt
 /// TextEdit never sees it.
@@ -950,6 +966,11 @@ impl KeyRouter {
                     if typed_text {
                         drop[i + 1] = true;
                     }
+                    continue;
+                }
+                // A modal's reveal chord stays in egui's input, for the dialog
+                // that draws the control (see `is_modal_reveal_chord`).
+                if is_modal_reveal_chord(key) {
                     continue;
                 }
                 drop[i] = true;

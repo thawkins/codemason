@@ -23,6 +23,9 @@
 //! at its trailing edge, so the reader can look at what they pasted and mask it
 //! again; [`outlined_secret_field`] is the plain masked field, which a spec that
 //! forbids showing a credential in clear text keeps.
+//! [`outlined_revealable_editable_value`] is the same eye on a value the App
+//! owns and the key router edits (a provider API key), where the caller masks
+//! the text it passes in.
 //!
 //! Dependencies: `egui`, `codemason-app-core` (the bound field's buffer), and
 //! this crate's palette, metrics and icons.
@@ -1119,7 +1122,7 @@ pub fn outlined_value(
     cursor: Option<ValueCursor>,
 ) -> Response {
     field_value(
-        ui, palette, label, value, active, supporting, error, cursor, false,
+        ui, palette, label, value, active, supporting, error, cursor, false, None,
     )
 }
 
@@ -1162,7 +1165,54 @@ pub fn outlined_editable_value(
     cursor: Option<ValueCursor>,
 ) -> Response {
     field_value(
-        ui, palette, label, value, active, supporting, error, cursor, true,
+        ui, palette, label, value, active, supporting, error, cursor, true, None,
+    )
+    .on_hover_cursor(egui::CursorIcon::Text)
+}
+
+/// [`outlined_editable_value`] with an eye at the field's trailing edge that
+/// unmasks the value it shows, and masks it again on a second press.
+///
+/// This is the read-only field for a value the App owns - a provider API key the
+/// key router edits - so the mask is the caller's too: it draws `value` with
+/// `revealed` set, and draws it masked (see
+/// `codemason_app_core::text_utils::mask_secret`, which keeps the character
+/// count so a press still names a position in the real value) when it is not.
+/// The toggle's press is the toggle's: the eye's strip is cut out of the box
+/// [`value_presses`] reports, so opening the value never moves its caret.
+///
+/// # Arguments
+///
+/// As [`outlined_editable_value`], and:
+///
+/// * `revealed` - whether the value is drawn in clear text; a press on the eye
+///   flips it, and the caller keeps it (egui memory, not app state).
+///
+/// # Returns
+///
+/// The field's response, labelled `label` with `value` as its value.
+pub fn outlined_revealable_editable_value(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    value: &str,
+    active: bool,
+    supporting: Option<&str>,
+    error: bool,
+    cursor: Option<ValueCursor>,
+    revealed: &mut bool,
+) -> Response {
+    field_value(
+        ui,
+        palette,
+        label,
+        value,
+        active,
+        supporting,
+        error,
+        cursor,
+        true,
+        Some(revealed),
     )
     .on_hover_cursor(egui::CursorIcon::Text)
 }
@@ -1171,7 +1221,10 @@ pub fn outlined_editable_value(
 ///
 /// `editable` says the caller edits this value, so the field records where it
 /// sits for [`value_presses`] (and says "the caret goes here"). A field nothing
-/// edits records nothing: a press on it moves no caret.
+/// edits records nothing: a press on it moves no caret. `reveal` draws the eye
+/// toggle at the field's trailing edge ([`reveal_toggle`]) and reserves its width
+/// out of the text area.
+#[allow(clippy::too_many_arguments)]
 fn field_value(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -1182,6 +1235,7 @@ fn field_value(
     error: bool,
     cursor: Option<ValueCursor>,
     editable: bool,
+    reveal: Option<&mut bool>,
 ) -> Response {
     let width = ui.available_width();
     // A click anywhere on the field reaches the value's owner; it does not take
@@ -1196,23 +1250,33 @@ fn field_value(
     });
     let border_slot = ui.painter().add(Shape::Noop);
     let input = input_rect(rect);
+    // A revealed value is a value in clear text: the eye's strip is still cut out
+    // of the text area, so the toggle keeps its place whether the value is shown
+    // or not.
+    let revealed = reveal.as_deref().copied().unwrap_or(false);
+    let edit_area = if reveal.is_some() {
+        let right = (input.right() - DENSE_SIZE).max(input.left());
+        Rect::from_min_max(input.min, egui::pos2(right, input.max.y))
+    } else {
+        input
+    };
     // The value laid out once and where it is drawn: the selection, the caret
     // and a click all read the same galley.
     let laid_out = (!value.is_empty()).then(|| {
         let colour = content_colour(ui, palette, rgb(palette.m3.on_surface));
         let text = text_galley(ui, value, egui::FontId::proportional(INPUT_SIZE), colour);
-        let pos = egui::pos2(input.left(), rect.center().y - text.size().y / 2.0);
+        let pos = egui::pos2(edit_area.left(), rect.center().y - text.size().y / 2.0);
         (text, pos, colour)
     });
     let chars = value.chars().count();
     let caret_chars = cursor.map_or(chars, |c| c.cursor).min(chars);
     let mut caret_x = 0.0;
     if let Some((text, pos, colour)) = &laid_out {
-        let clip = input.expand2(Vec2::new(0.0, 4.0));
+        let clip = edit_area.expand2(Vec2::new(0.0, 4.0));
         // The selection sits under the glyphs, so it never hides them.
         if let Some((start, end)) = cursor.and_then(|c| c.selection) {
             let fill = content_colour(ui, palette, rgb(palette.m3.secondary_container));
-            let selection = caret_span(text, *pos, input, start, end);
+            let selection = caret_span(text, *pos, edit_area, start, end);
             ui.painter()
                 .with_clip_rect(clip)
                 .rect_filled(selection, 1.0, fill);
@@ -1230,7 +1294,7 @@ fn field_value(
         // Typing reaches this field through the key router, so it has no
         // egui text cursor of its own: draw one where the caller says the
         // caret is, so an active field reads as the place typing goes.
-        let caret = value_caret(input, caret_x);
+        let caret = value_caret(edit_area, caret_x);
         let colour = content_colour(ui, palette, rgb(palette.m3.primary));
         ui.painter().rect_filled(caret, 0.0, colour);
     }
@@ -1257,7 +1321,28 @@ fn field_value(
                 text.pos_from_cursor(egui::text::CCursor::new(at)).left() + pos.x
             }));
         }
-        record_geometry(ui, label, rect, caret_xs);
+        // The eye is not part of the value: the box a press resolves against
+        // stops before it, so opening the value leaves the caret where it was.
+        let box_right = if reveal.is_some() {
+            edit_area.right()
+        } else {
+            rect.right()
+        };
+        let hit = Rect::from_min_max(rect.min, egui::pos2(box_right, rect.max.y));
+        record_geometry(ui, label, hit, caret_xs);
+    }
+    if let Some(flag) = reveal
+        && reveal_toggle(
+            ui,
+            palette,
+            rect,
+            field_id(label).with("reveal"),
+            label,
+            revealed,
+        )
+        .clicked()
+    {
+        *flag = !*flag;
     }
     response
 }

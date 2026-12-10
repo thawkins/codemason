@@ -13,6 +13,7 @@ use crate::openai::OpenAiConfig;
 use crate::retention::StorageConfig;
 use crate::security_analyzer::SecurityAnalyzerConfig;
 use crate::tools::ToolsConfig;
+use crate::websearch::WebsearchConfig;
 use anyhow::bail;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
@@ -192,6 +193,13 @@ pub struct Config {
     /// in diagnostics and never logged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serper_api_key: Option<String>,
+    /// Web-search engine switches: which `mf_search` backends run.
+    ///
+    /// The engines' API keys are the flat fields above; this section carries
+    /// only the on/off switch, so an engine a config never mentions runs as
+    /// before. Default: nothing switched off.
+    #[serde(default, skip_serializing_if = "WebsearchConfig::is_default")]
+    pub websearch: WebsearchConfig,
     /// Code index configuration (codebase indexing & search).
     #[serde(default)]
     pub code_index: CodeIndexConfig,
@@ -458,6 +466,7 @@ impl Default for Config {
             openalex_email: None,
             exa_api_key: None,
             serper_api_key: None,
+            websearch: WebsearchConfig::default(),
             code_index: CodeIndexConfig::default(),
             stream: StreamConfig::default(),
             agents: AgentsConfig::default(),
@@ -2193,7 +2202,31 @@ impl Config {
         )
     }
 
-    pub(crate) fn load_file(path: &Path) -> anyhow::Result<Self> {
+    /// Loads exactly one config file, as the whole configuration.
+    ///
+    /// No layering is applied: the file is not merged over the compiled defaults
+    /// and the user-global `codemason.json`, the project overlay is not folded in
+    /// and neither `CODEMASON_CONFIG` nor `CODEMASON_CONFIG_CONTENT` is read. That
+    /// makes this the reader for a caller that also *writes* one specific file -
+    /// the `Config > Setup > Websearch` dialog reads the file
+    /// [`config_write_target`](Self::config_write_target) names (or the
+    /// user-global one) because that is the file its save rewrites. Reading the
+    /// layered config there instead would show a value another layer supplied and
+    /// then write that value into this file, or remove the key when the layered
+    /// value was empty.
+    ///
+    /// A caller that only wants to *layer* this file must merge it with
+    /// [`merge`](Self::merge) as an overlay, which is what the loader does.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - the file to read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the file when it cannot be read, and the position
+    /// of the problem when it is not valid config JSON.
+    pub fn load_file(path: &Path) -> anyhow::Result<Self> {
         let content = std::fs::read_to_string(path).map_err(|e| {
             anyhow::anyhow!("Failed to read config file '{}': {}", path.display(), e)
         })?;
@@ -3360,6 +3393,15 @@ impl Config {
         if search_keys {
             rejected.push("search API keys");
         }
+        // A project file must not decide which search engines the user's
+        // queries reach either: switching an engine on is a widening decision
+        // (the user's configured key is then spent on that engine's behalf),
+        // and switching one off for the user's whole session is the project
+        // reaching outside itself. The switches stay user-global.
+        if !self.websearch.is_default() {
+            self.websearch = WebsearchConfig::default();
+            rejected.push("websearch");
+        }
         if !self.r#loop.is_default() {
             self.r#loop = LoopConfig::default();
             rejected.push("loop");
@@ -3436,6 +3478,7 @@ impl Config {
             openalex_email,
             exa_api_key,
             serper_api_key,
+            websearch,
             code_index,
             stream,
             agents,
@@ -3506,6 +3549,15 @@ impl Config {
         override_some(&mut base.openalex_email, openalex_email);
         override_some(&mut base.exa_api_key, exa_api_key);
         override_some(&mut base.serper_api_key, serper_api_key);
+
+        // Web-search engine switches: a section that switches anything off
+        // replaces the base one. The guard is what keeps a file that never
+        // mentions `websearch` - which deserialises to the default, empty
+        // section - from clearing the switches a lower-precedence file made,
+        // the way an unconditional assignment would.
+        if !websearch.is_default() {
+            base.websearch = websearch;
+        }
 
         Self::merge_code_index(&mut base, code_index);
 

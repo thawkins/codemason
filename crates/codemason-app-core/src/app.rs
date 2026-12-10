@@ -82,6 +82,8 @@ pub mod spec_menu;
 mod team_event_routing;
 mod ui_command;
 pub use self::ui_command::UiCommand;
+pub mod websearch_settings;
+pub use self::websearch_settings::{WebsearchEngineSettings, WebsearchSettings};
 pub mod wrap_it;
 
 /// Test hook: record `text` in the input history as a submitted prompt does

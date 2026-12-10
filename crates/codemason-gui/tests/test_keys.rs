@@ -865,6 +865,51 @@ fn test_route_modal_widget_keys_stay_for_egui_and_esc_still_forwards() {
 }
 
 #[test]
+fn test_route_modal_keeps_the_reveal_chord_for_egui() {
+    // The provider dialog's eye cannot take the focus keys the form needs (Tab
+    // moves the active field, Enter confirms, Space types), so it opens the
+    // active secret on Ctrl+R and the router must leave that chord in egui's
+    // input.
+    let (keys, left) = route_events(
+        Focus::Modal {
+            field_focused: false,
+            field_selection: false,
+            widget_keys: false,
+        },
+        vec![
+            press(egui::Key::R, egui::Modifiers::CTRL),
+            press(egui::Key::R, egui::Modifiers::SHIFT),
+            press(egui::Key::R, egui::Modifiers::NONE),
+        ],
+    );
+
+    assert_eq!(
+        keys,
+        vec![
+            // Shift+R types a capital R, as the prompt receives it.
+            KeyInput {
+                key: Key::Char('R'),
+                mods: Modifiers::SHIFT,
+            },
+            plain(Key::Char('r')),
+        ],
+        "only the reveal chord is withheld from the App; Shift+R and a plain r still reach it"
+    );
+    let kept: Vec<egui::Modifiers> = left
+        .iter()
+        .filter_map(|event| match event {
+            egui::Event::Key { modifiers, .. } => Some(*modifiers),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        vec![egui::Modifiers::CTRL],
+        "egui keeps Ctrl+R, which the provider dialog's eye acts on: {left:?}"
+    );
+}
+
+#[test]
 fn test_route_modal_text_field_keeps_typing_and_editing_keys() {
     let (keys, left) = route_events(
         Focus::Modal {

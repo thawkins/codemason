@@ -343,6 +343,18 @@ per-project state lives in `.codemason/`. Start with
   right?" before a figure is read, each state colour lifted to a readable
   contrast on the dialog's own surface, and a bare count, size or timestamp
   keeps the ordinary supporting role.
+  The ribbon's **Config** tab, directly after **File**, carries **Setup >
+  Websearch**: one card per search engine `mf_search` can query, with an
+  **Enabled** box that stops an engine being searched without deleting the key
+  kept for it, the stored API key (its eye opens the key for reading and masks
+  it again) and OpenAlex's polite-pool address, all saved to the user-global
+  `codemason.json` so nothing else in the file is disturbed - read from that same
+  file rather than the merged config, so what the dialog shows is what a save
+  replaces, and refused (rather than defaulted) when the file cannot be read,
+  because the defaults would switch every engine on and overwrite the keys the
+  file still holds. The same eye sits
+  on the API key field of the provider setup dialog, where the form's own keys
+  own Tab, Enter and Space, so `Ctrl+R` opens or masks the active secret.
   `Ctrl+P` opens a command palette over
   actions, slash commands, themes, agents and sessions; every shortcut can be
   rebound in
