@@ -840,8 +840,8 @@ fn field(
 /// # Returns
 ///
 /// The toggle's response: `clicked()` when the reader asked for the other
-/// state, and its hover text; `Tab` reaches it, so the eye is usable without a
-/// mouse.
+/// state, and its hover text; `Tab` reaches it and `Enter` or `Space` presses
+/// it, so the eye is usable without a mouse.
 fn reveal_toggle(
     ui: &egui::Ui,
     palette: &Palette,
