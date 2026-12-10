@@ -111,11 +111,19 @@ every surface that shows context usage reports: the provider-reported input
 token count of the last request over the advertised window once the provider
 has reported one, and the sum of the partitions only before that. The panel
 header, the status bar's `Context: N%` and the dock tab's `Context (N%)` shall be
-computed from that same count and rounded by the same rule, so they can never
-show different percentages for the same window. Where the reported count
-exceeds the partitions the panel can attribute, the difference shall be shown
-as a separate `Unattributed` row, so the rows and the usage bar still add up to
-the reported total.
+computed from that same count and rounded by the same half-away-from-zero rule,
+so they can never show different percentages for the same window. The count the
+panel header uses shall be the live session's, not a value carried over from
+an older background refresh of the partitions.
+
+Where the reported count exceeds the partitions the panel can attribute, the
+difference shall be shown as a separate `Unattributed` row; where it falls below
+them, the rows shall be apportioned down to the reported total in proportion to
+their estimates. Either way the rows and the usage bar shall add up to the
+reported total, so the bar never ends beyond the header's figure.
+
+A known window with nothing spent from it shall read `0% used  0 / <window>`
+rather than being described as a window of unknown size.
 
 ## Out of Scope
 

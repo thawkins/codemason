@@ -3,7 +3,7 @@
 
 use codemason_app_core::app::{ContextItem, ContextItems, ContextPartitionSnapshot};
 use codemason_app_core::context_panel::{
-    ContextCategory, context_view, format_percent, format_tokens,
+    ContextCategory, context_view, format_percent, format_tokens, whole_percent,
 };
 
 /// A snapshot with the given partitions and window.
@@ -126,6 +126,92 @@ fn test_usage_text_rounds_the_whole_percent() {
         context_view(&reported, 0, 0).usage_text(),
         "31% used  30.7k / 100.0k"
     );
+}
+
+#[test]
+fn test_whole_percent_rounds_half_away_from_zero() {
+    // 28,500 of 100,000 is exactly 28.5%, which rounds to 29. In `f64` the
+    // quotient evaluates to 28.499999999999996 and rounds down, so the integer
+    // form is what makes the rule in the doc comment true at the boundary.
+    assert_eq!(whole_percent(28_500, Some(100_000)), Some(29));
+    assert_eq!(whole_percent(28_499, Some(100_000)), Some(28));
+    assert_eq!(whole_percent(1, Some(2)), Some(50));
+    assert_eq!(whole_percent(1, Some(3)), Some(33));
+    assert_eq!(
+        whole_percent(200_000, Some(100_000)),
+        Some(100),
+        "capped at the whole window"
+    );
+    assert_eq!(
+        whole_percent(0, Some(100_000)),
+        None,
+        "nothing sent yet, so there is no figure to show"
+    );
+    assert_eq!(whole_percent(1_000, None), None, "no window");
+}
+
+#[test]
+fn test_usage_text_states_zero_over_a_known_window() {
+    // A known window is a capacity even when nothing has been spent from it:
+    // the header says how much of it is used rather than calling the window
+    // unknown, which would be a different claim.
+    let empty = ContextPartitionSnapshot {
+        context_window_tokens: Some(100_000),
+        ..ContextPartitionSnapshot::default()
+    };
+    let view = context_view(&empty, 0, 0);
+    assert_eq!(view.used_whole_percent(), Some(0));
+    assert_eq!(view.usage_text(), "0% used  0 / 100.0k");
+
+    // With no window advertised there is no capacity to state.
+    let unknown = context_view(&ContextPartitionSnapshot::default(), 0, 0);
+    assert_eq!(unknown.used_whole_percent(), None);
+    assert_eq!(unknown.usage_text(), "0 used  window unknown");
+}
+
+#[test]
+fn test_shortfall_is_apportioned_so_the_bar_matches_the_header() {
+    // The partitions estimate 20.0k; the provider counted 18.0k on the wire.
+    // The rows are scaled to the reported total, so the bar cannot plot 20%
+    // under a header that reads 18%, and no row keeps a share the window does
+    // not have.
+    let mut reported = snapshot(Some(100_000));
+    reported.last_input_tokens = 18_000;
+    let view = context_view(&reported, 0, 0);
+    assert_eq!(view.usage_text(), "18% used  18.0k / 100.0k");
+    assert_eq!(view.free_tokens, Some(82_000));
+    let sum: u64 = view.rows.iter().map(|row| row.tokens).sum();
+    assert_eq!(sum, 18_000, "the rows add up to the reported total");
+    assert!(
+        !view
+            .rows
+            .iter()
+            .any(|row| row.category == ContextCategory::Unattributed),
+        "a shortfall is a reduction, not an unattributed remainder"
+    );
+    let tokens = |category| {
+        view.rows
+            .iter()
+            .find(|row| row.category == category)
+            .map(|row| row.tokens)
+    };
+    assert_eq!(
+        tokens(ContextCategory::SystemPrompt),
+        Some(10_665),
+        "scaled to the reported total, not the 11.85k estimate"
+    );
+    assert_eq!(tokens(ContextCategory::History), Some(2_160));
+    // Each row's printed percentage is its scaled share of the window, so the
+    // segment widths and the percentages beside them agree.
+    for row in &view.rows {
+        let percent = row.percent.expect("window advertised");
+        let expected = row.tokens as f64 / 1_000.0;
+        assert!(
+            (percent - expected).abs() < 1e-9,
+            "{:?}: {percent} against {expected}",
+            row.category
+        );
+    }
 }
 
 #[test]

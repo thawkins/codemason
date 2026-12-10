@@ -11,8 +11,10 @@
 //! The rows do not overlap, so they stack into one usage bar: the system
 //! prompt row is the prompt without its skills, memory and instruction-file
 //! parts, which have rows of their own, and the tool catalog is split into
-//! built-in and MCP tools. The rows sum to
-//! [`ContextPartitionSnapshot::total_tokens`].
+//! built-in and MCP tools. Where the provider has reported a count the rows are
+//! apportioned to it, so they sum to
+//! [`ContextPartitionSnapshot::used_tokens`] - which is the reported count, not
+//! the estimate - and the bar ends exactly where the header says usage ends.
 //!
 //! [`ContextView::text_lines`] is the panel's plain text, the copy source of
 //! its text selection.
@@ -68,7 +70,15 @@ pub fn whole_percent(tokens: u64, window: Option<u64>) -> Option<u64> {
     if window == 0 || tokens == 0 {
         return None;
     }
-    Some(((tokens as f64 / window as f64) * 100.0).round().min(100.0) as u64)
+    // Half away from zero in integers: `round(tokens * 100 / window)` is
+    // `(tokens * 200 + window) / (2 * window)` for non-negative values. The
+    // `f64` form was wrong at the boundary - 28,500 of 100,000 came out as
+    // 28.499999999999996 and rounded down to 28 - and lost precision once the
+    // product left the mantissa. `u128` holds the product exactly and cannot
+    // overflow, so the result is the exact quotient.
+    let numerator = u128::from(tokens) * 200 + u128::from(window);
+    let whole = numerator / (u128::from(window) * 2);
+    Some(u64::try_from(whole.min(100)).unwrap_or(100))
 }
 
 /// Format a share of the window as `12.3%`, or `unknown` without a window.
@@ -186,10 +196,10 @@ pub struct ContextView {
     pub message_count: usize,
     /// The partitions in [`ContextCategory::ALL`] order, then
     /// [`ContextCategory::Unattributed`] when the provider counted more than
-    /// they sum to, so the rows add up to
-    /// [`Self::used_tokens`](Self::used_tokens) whenever that surplus exists.
-    /// The partitions are an estimate, so with no surplus their sum can sit a
-    /// little either side of the reported total.
+    /// they sum to. The rows are apportioned to
+    /// [`Self::used_tokens`](Self::used_tokens), so whichever way the estimate
+    /// errs against the reported count the rows add up to it and the usage bar
+    /// cannot claim more of the window than the header does.
     pub rows: Vec<ContextRow>,
     /// Bytes streamed to the model this session.
     pub stream_out_bytes: u64,
@@ -238,6 +248,23 @@ impl ContextView {
         lines
     }
 
+    /// The share of a known window the last request used, in whole percent.
+    ///
+    /// [`whole_percent`] answers `None` before the first request, which is what
+    /// the dock tab wants (it shows the bare pane name rather than `(0%)`).
+    /// The panel's header states a capacity instead, so a known window that
+    /// nothing has been spent from is `0`, not `None`: it reads
+    /// `0% used  0 / 100.0k` rather than claiming the window is unknown.
+    ///
+    /// # Returns
+    ///
+    /// The whole percentage, or `None` when the model's window is unknown.
+    #[must_use]
+    pub fn used_whole_percent(&self) -> Option<u64> {
+        self.window_tokens
+            .map(|window| whole_percent(self.used_tokens, Some(window)).unwrap_or(0))
+    }
+
     /// The usage summary, e.g. `31% used  311.5k / 1.0M`, or
     /// `311.5k used  window unknown`.
     ///
@@ -246,16 +273,14 @@ impl ContextView {
     /// The header's text.
     #[must_use]
     pub fn usage_text(&self) -> String {
-        match (
-            whole_percent(self.used_tokens, self.window_tokens),
-            self.window_tokens,
-        ) {
-            (Some(pct), Some(window)) => format!(
-                "{pct}% used  {} / {}",
+        match self.window_tokens {
+            Some(window) => format!(
+                "{}% used  {} / {}",
+                self.used_whole_percent().unwrap_or(0),
                 format_tokens(self.used_tokens),
                 format_tokens(window)
             ),
-            _ => format!("{} used  window unknown", format_tokens(self.used_tokens)),
+            None => format!("{} used  window unknown", format_tokens(self.used_tokens)),
         }
     }
 
@@ -285,6 +310,46 @@ impl ContextView {
     }
 }
 
+/// Apportion `used` across `rows` in proportion to their estimates, which sum
+/// to `estimate >= used`.
+///
+/// Each row keeps its share of the estimate. Integer division rounds every row
+/// down, so the largest row takes the few tokens the rounding leaves over and
+/// the result sums to `used` exactly, which is what keeps the stacked bar
+/// ending where the header says the usage ends.
+///
+/// # Arguments
+///
+/// * `rows` - the partition rows, whose `tokens` sum to `estimate`.
+/// * `estimate` - the total the rows were estimated at.
+/// * `used` - the reported total to apportion.
+///
+/// # Returns
+///
+/// One token count per row, summing to `used`; the rows unchanged when
+/// `estimate` is zero or `used` is not smaller than it.
+fn apportion(rows: &[ContextRow], estimate: u64, used: u64) -> Vec<u64> {
+    let parts: Vec<u64> = rows.iter().map(|row| row.tokens).collect();
+    if estimate == 0 || used == 0 || used >= estimate {
+        return parts;
+    }
+    let mut scaled: Vec<u64> = parts
+        .iter()
+        .map(|&part| {
+            let share = u128::from(part) * u128::from(used) / u128::from(estimate);
+            u64::try_from(share).unwrap_or(part)
+        })
+        .collect();
+    let assigned: u64 = scaled.iter().sum();
+    let remainder = used.saturating_sub(assigned);
+    if remainder > 0
+        && let Some((largest, _)) = scaled.iter().enumerate().max_by_key(|(_, tokens)| **tokens)
+    {
+        scaled[largest] = scaled[largest].saturating_add(remainder);
+    }
+    scaled
+}
+
 /// Build the Context panel's view model from `snapshot`.
 ///
 /// # Arguments
@@ -296,9 +361,10 @@ impl ContextView {
 ///
 /// # Returns
 ///
-/// The view; its rows sum to `snapshot.used_tokens()`, and a provider-report
-/// surplus over the partitions appears as the
-/// [`ContextCategory::Unattributed`] row.
+/// The view; its rows sum to `snapshot.used_tokens()`. A provider-report
+/// surplus over the partitions appears as the [`ContextCategory::Unattributed`]
+/// row, and a shortfall is apportioned across the partitions, so the rows match
+/// the header's figure in both directions.
 #[must_use]
 pub fn context_view(
     snapshot: &ContextPartitionSnapshot,
@@ -340,10 +406,22 @@ pub fn context_view(
         })
         .collect();
     let used_tokens = snapshot.used_tokens();
+    let estimate = snapshot.total_tokens();
+    // The provider counted less than the partitions estimate: the byte-based
+    // estimate over-counts by a few percent. Scale the rows to the reported
+    // total, so a row's printed share and its segment in the bar agree with the
+    // header instead of drawing more of the window than the provider counted.
+    if used_tokens < estimate {
+        let apportioned = apportion(&rows, estimate, used_tokens);
+        for (row, tokens) in rows.iter_mut().zip(apportioned) {
+            row.tokens = tokens;
+            row.percent = snapshot.percent_of_window(tokens);
+        }
+    }
     // The provider counted more than the partitions account for: the surplus
     // is context the estimate does not model, and it gets its own row so the
     // rows and the usage bar still add up to the reported total.
-    let unattributed = used_tokens.saturating_sub(snapshot.total_tokens());
+    let unattributed = used_tokens.saturating_sub(estimate);
     if unattributed > 0 {
         rows.push(ContextRow {
             category: ContextCategory::Unattributed,

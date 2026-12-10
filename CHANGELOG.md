@@ -440,11 +440,22 @@
   provider has reported one and the partition estimate only before that, and
   every surface - the panel header, `usage_text`, the status bar and the dock
   tab - derives its percentage from it through
-  `context_panel::whole_percent`, which owns the rounding. The partitions stay
-  the attribution the panel exists to show, and where the provider counted more
-  than they add up to, the difference appears as an `Unattributed` row (wire
-  envelopes, tokenizer differences) so the rows and the usage bar still sum to
-  the reported total; the free-space row is measured from that same total.
+  `context_panel::whole_percent`, which owns the rounding. That rounding is
+  done in integers: in `f64` 28,500 of 100,000 evaluated to 28.499999999999996
+  and rounded *down* to 28, so the rule was not true at its own boundary. The
+  partitions stay the attribution the panel exists to show, and where the
+  provider counted more than they add up to, the difference appears as an
+  `Unattributed` row (wire envelopes, tokenizer differences); where it counted
+  *less*, the rows are apportioned down to the reported total instead, so the
+  usage bar can never end beyond the header's figure whichever way the estimate
+  errs. The rows therefore sum to the reported total in both directions, and
+  the free-space row is measured from that same total. A known window with
+  nothing spent from it reads `0% used  0 / window` rather than claiming the
+  window is unknown, and the header takes its usage from the live session
+  rather than the cached partitions: a `TokenUsage` event that arrives during an
+  in-flight refresh is skipped, so the cache can lag the live count the tab and
+  status bar already read by a turn, and the panel would have shown the stale
+  figure.
 
 - Fixed: a sub-agent's row in the Sessions pane could spin for the rest of the
   session after the sub-agent had finished - its transcript ended with a

@@ -136,7 +136,11 @@ fn header(ui: &mut egui::Ui, view: &ContextView, palette: &Palette) {
             .color(variant),
     );
     ui.horizontal(|ui| {
-        let used = whole_percent(view.used_tokens, view.window_tokens)
+        // A known window that nothing has been spent from is `0%`, not
+        // `window unknown`: `used_whole_percent` owns that distinction, so the
+        // header states the capacity the tab has no figure for yet.
+        let used = view
+            .used_whole_percent()
             .map_or_else(|| format_tokens(view.used_tokens), |pct| format!("{pct}%"));
         ui.label(
             RichText::new(format!("{used} used"))

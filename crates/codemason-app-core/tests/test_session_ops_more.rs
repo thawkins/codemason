@@ -434,6 +434,43 @@ fn context_effective_snapshot_prefers_cache_then_falls_back() {
     assert_eq!(cached.history_message_count, 7);
 }
 
+#[test]
+fn context_effective_snapshot_overlays_the_live_usage_onto_the_cache() {
+    // A `TokenUsage` event that arrives during an in-flight refresh is skipped
+    // (scheduling is coalesced) and the deposit is accepted while the
+    // history-count check still passes, so the cached partitions lag the live
+    // session by a turn. The dock tab and the status bar read the live count,
+    // so the panel must not report the cached one.
+    let mut app = app_with_session("s1");
+    app.session.selected_model = None;
+    app.session.agent_info.model = None;
+    let mut stale = snapshot(0);
+    stale.last_input_tokens = 50_000;
+    stale.context_window_tokens = Some(200_000);
+    app.session.context_snapshot_cache = Some(stale);
+    app.session.last_input_tokens = 84_000;
+    app.session.selected_model_ctx_window = Some(200_000);
+
+    let effective = app.context_effective_snapshot();
+    assert_eq!(
+        effective.history_message_count, 0,
+        "the partitions are still the cached ones"
+    );
+    assert_eq!(
+        effective.last_input_tokens, 84_000,
+        "the live report replaces the cached one"
+    );
+    assert_eq!(effective.used_tokens(), 84_000);
+    assert_eq!(
+        codemason_app_core::context_panel::whole_percent(
+            effective.used_tokens(),
+            effective.context_window_tokens.map(|window| window as u64),
+        ),
+        Some(42),
+        "the figure the tab and the status bar show"
+    );
+}
+
 // ===========================================================================
 // Input editing: paste, cursor byte mapping
 // ===========================================================================

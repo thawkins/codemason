@@ -179,6 +179,40 @@ fn test_context_tab_title_matches_the_panel_header() {
 }
 
 #[test]
+fn test_context_tab_title_matches_the_panel_header_from_the_cached_snapshot() {
+    // The panel draws the cached snapshot, which can be a turn behind the live
+    // count the tab reads. The effective snapshot overlays the live usage, so
+    // both surfaces still report the same figure.
+    let mut app = support::make_app();
+    known_context_usage(&mut app);
+    app.session.context_snapshot_cache = Some(ContextPartitionSnapshot {
+        system_prompt_tokens: 10_000,
+        tool_catalog_tokens: 5_000,
+        tool_metadata_tokens: 500,
+        history_tokens: 12_500,
+        history_message_count: 0,
+        memory_message_count: 0,
+        skills_tokens: 0,
+        memory_tokens: 0,
+        agents_md_tokens: 0,
+        context_window_tokens: Some(200_000),
+        last_input_tokens: 56_000,
+        items: ContextItems::default(),
+    });
+
+    let view = context_view(&app.context_effective_snapshot(), 0, 0);
+    assert_eq!(
+        view.usage_text(),
+        "42% used  84.0k / 200.0k",
+        "the cached 56.0k is overlaid with the live 84.0k"
+    );
+    assert_eq!(
+        codemason_gui::panels::context::tab_title(&app),
+        format!("{CONTEXT_LABEL} (42%)")
+    );
+}
+
+#[test]
 fn test_context_tab_title_is_bare_before_the_first_request() {
     let mut app = support::make_app();
     known_context_usage(&mut app);
