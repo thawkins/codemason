@@ -71,14 +71,15 @@ pub struct WebsearchEngineProbe {
 ///
 /// One row per engine, in
 /// [`SEARCH_ENGINES`](codemason_config::SEARCH_ENGINES) order, or the reason the
-/// probe could not be trusted to finish.
+/// probe could not be trusted to finish - including a configuration that cannot
+/// be read, which is reported without querying anything.
 pub async fn probe_websearch_engines() -> Result<Vec<WebsearchEngineProbe>, String> {
     let probe = AssertUnwindSafe(probe_engines()).catch_unwind();
     match probe.await {
-        Ok(rows) => Ok(rows),
+        Ok(outcome) => outcome,
         Err(_) => Err(
             "The engine probe failed unexpectedly. Try `/websearch test` \
-                       in the message window to see what it reports."
+                        in the message window to see what it reports."
                 .to_string(),
         ),
     }
@@ -88,11 +89,17 @@ pub async fn probe_websearch_engines() -> Result<Vec<WebsearchEngineProbe>, Stri
 ///
 /// Split from [`probe_websearch_engines`] so its panic guard wraps exactly the
 /// work that can panic, and so the row mapping ([`rows`]) stays a pure function.
-async fn probe_engines() -> Vec<WebsearchEngineProbe> {
-    let ctx = super::slash::websearch_diag_ctx();
+///
+/// # Errors
+///
+/// Returns the configuration's own error, which is checked *before* any engine
+/// is queried: probing the compiled defaults would send requests to engines the
+/// reader's unreadable file had switched off.
+async fn probe_engines() -> Result<Vec<WebsearchEngineProbe>, String> {
+    let ctx = super::slash::websearch_diag_ctx()?;
     let statuses = MfSearchTool::engine_status(&ctx);
     let tested = MfSearchTool::engine_test(&ctx).await;
-    rows(&statuses, &tested)
+    Ok(rows(&statuses, &tested))
 }
 
 /// Build the dialog's rows from what the tool reports about each engine.

@@ -1,13 +1,17 @@
 //! The rows the `Config > Test > Websearch test` dialog is built from.
 //!
-//! The live probe is a network test, so it is not run here: the test drives
-//! [`rows`], which is the whole mapping from what the tool reports to what the
-//! dialog draws - which engine is on, which one was actually queried, what it
-//! returned and what it refused with. The probe itself is the same call
-//! `/websearch test` makes, so a row that agrees with these reports agrees with
-//! the command.
+//! The live probe is a network test, so the mapping tests drive [`rows`], which
+//! is the whole mapping from what the tool reports to what the dialog draws -
+//! which engine is on, which one was actually queried, what it returned and what
+//! it refused with. The probe itself is the same call `/websearch test` makes,
+//! so a row that agrees with these reports agrees with the command.
+//!
+//! One test does call the probe: an unreadable configuration has to be reported
+//! instead of being replaced with the compiled defaults, and that path is the
+//! one where a correct probe sends no request at all.
 
 use codemason_app_core::app::WebsearchEngineProbe;
+use codemason_app_core::app::probe_websearch_engines;
 use codemason_app_core::app::websearch_probe::rows;
 use codemason_tools_extended::masterfetch::tools::search_tool::{EngineStatus, EngineTestResult};
 
@@ -153,5 +157,56 @@ fn test_a_result_naming_an_engine_with_no_row_is_ignored() {
     assert!(
         built.iter().all(|row| row.result_count == 0),
         "no row takes another engine's count: {built:?}"
+    );
+}
+
+/// An unreadable `--config` file is reported, not replaced with the defaults.
+///
+/// The defaults turn every engine on, so a fallback would both misreport the
+/// switches the reader set and send requests their own file had silenced. The
+/// error must arrive before an engine is queried, which is why this returns
+/// promptly rather than after the probe's network round-trips.
+#[tokio::test]
+async fn test_an_unreadable_config_is_reported_before_any_engine_is_queried() {
+    let config = crate::scratch_config_target();
+    std::fs::write(config.path(), "{ not json").expect("seed an unreadable config");
+
+    let error = probe_websearch_engines()
+        .await
+        .expect_err("an unreadable config must be reported, not replaced with the defaults");
+
+    assert!(
+        error.contains("cannot read") && error.contains("codemason.json"),
+        "the error must name the file it could not read; got {error}"
+    );
+}
+
+/// The probe resolves engines from the registered `--config` file.
+///
+/// `--config <file>` runs the process under that file alone, so the layered
+/// config is not the one the reader's switches live in; a file that leaves an
+/// engine out of `disabled_engines` while the layered config would have
+/// disabled it must still be probed, and vice versa. The file seeded here
+/// switches every engine off, so a correct probe queries nothing and the report
+/// says so for every engine.
+#[tokio::test]
+async fn test_the_registered_config_file_decides_which_engines_are_probed() {
+    let config = crate::scratch_config_target();
+    let all_off = serde_json::json!({
+        "websearch": { "disabled_engines": codemason_config::SEARCH_ENGINES }
+    });
+    std::fs::write(
+        config.path(),
+        serde_json::to_vec(&all_off).expect("serialise the switch file"),
+    )
+    .expect("seed the registered config file");
+
+    let built = probe_websearch_engines()
+        .await
+        .expect("a readable config must probe normally");
+
+    assert!(
+        built.iter().all(|row| !row.switched_on && !row.available),
+        "every engine the registered file switched off must read off and unqueried: {built:?}"
     );
 }
