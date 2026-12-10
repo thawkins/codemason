@@ -526,12 +526,18 @@
   launcher prints when its teardown writes to a client that has already gone were
   printed into the middle of codemason's own console output. `mcp::connect_inner`
   now spawns the child with a *piped* stderr and drains it to the log at `debug`
-  (`MCP server stderr: ...`, tagged with the server id), so the same lines remain
-  available under `--log-level debug` for a server that will not start. The pipe
-  is drained rather than merely piped, because a server that writes more than the
-  64 KiB pipe buffer before it answers `initialize` would otherwise block in that
-  write and hang its own handshake, and the drain reads bounded chunks so a
-  server that writes megabytes without a newline cannot grow an unbounded buffer.
+  (`MCP server stderr [<server>]: ...`), so the same lines remain available under
+  `--log-level debug` for a server that will not start. The pipe is drained rather
+  than merely piped, because a server that writes more than the 64 KiB pipe buffer
+  before it answers `initialize` would otherwise block in that write and hang its
+  own handshake; whole lines are logged so a credential is redacted as one string
+  rather than as two halves that each match nothing; each line is passed through
+  `redact_secrets` first, because a startup or authentication failure routinely
+  prints a token or a credential-bearing URL; and the buffer is capped, carrying a
+  tail across a forced flush so a credential straddling it is still whole when it
+  is redacted, so a server that writes megabytes without a newline cannot grow an
+  unbounded buffer. The server's name is in the rendered message as well as in a
+  field, because the GUI log panel's visitor keeps only the message.
 
 - Fixed: the code-index watcher registered one recursive inotify watch on the
   whole project root, so every directory under `target/` and `.git/` was watched
