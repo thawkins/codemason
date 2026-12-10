@@ -48,6 +48,10 @@ ctor = { workspace = true }
 tempfile = "3.5"
 tokio = { workspace = true, features = ["full", "test-util"] }
 criterion = { workspace = true }
+# The watcher's log assertions observe `notify`'s own `log` records (the
+# "unable to remove watch descriptor" line), so the test target must be able to
+# install a logger. Already in the build graph via `notify`; not a new crate.
+log = "0.4"
 
 [[bench]]
 name = "bench_indexing"

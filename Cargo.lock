@@ -1500,6 +1500,7 @@ dependencies = [
  "ctor",
  "globset",
  "ignore",
+ "log",
  "lru",
  "notify",
  "rayon",
