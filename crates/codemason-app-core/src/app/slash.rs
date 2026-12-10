@@ -504,7 +504,7 @@ impl App {
 /// literal in two places (~60 lines apart); this is the single source, and
 /// [`super::websearch_probe`] builds the same context so the `Websearch test`
 /// dialog probes the engines with the configuration the command uses.
-pub fn websearch_diag_ctx() -> codemason_tools_extended::ToolContext {
+pub(crate) fn websearch_diag_ctx() -> codemason_tools_extended::ToolContext {
     let config = codemason_config::Config::load().unwrap_or_default();
     codemason_tools_extended::ToolContext {
         session_id: String::new(),
