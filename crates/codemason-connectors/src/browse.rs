@@ -31,6 +31,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use codemason_types::caret::{CaretEdit, TextCaret};
+
 use crate::descriptor::ConnectorDescriptor;
 
 /// The `ALL` category sentinel: "no filter" (FR-040).
@@ -457,8 +459,45 @@ pub struct ServerUrlPrompt {
     pub pattern: String,
     /// The address typed so far.
     pub value: String,
+    /// Where the address field's caret sits in [`Self::value`], in characters
+    /// from the start.
+    ///
+    /// The field is edited by the key router rather than by an `egui::TextEdit`,
+    /// so it has no caret of its own: this is the caret `Left`/`Right`/`Home`/
+    /// `End` move, `Delete` removes under and a mouse press places.
+    pub value_caret: TextCaret,
     /// Why the last submitted address was refused, if it was.
     pub error: Option<String>,
+}
+
+impl ServerUrlPrompt {
+    /// Apply one editing key to the address and clear the last refusal, because
+    /// an edited address is a new attempt.
+    ///
+    /// # Arguments
+    ///
+    /// * `edit` - what the key press asks for.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the address changed.
+    pub fn edit_value(&mut self, edit: CaretEdit) -> bool {
+        if self.value_caret.apply(&mut self.value, edit) {
+            self.error = None;
+            return true;
+        }
+        false
+    }
+
+    /// Place the address caret at `index` characters from the start, clamped to
+    /// the address's length: where a mouse press on the field landed.
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - the character the press landed on.
+    pub fn set_value_caret(&mut self, index: usize) {
+        self.value_caret.set(index, &self.value);
+    }
 }
 
 /// The catalogue-browser state for the connector catalogue (spec `connectors`).
@@ -488,6 +527,15 @@ pub struct CatalogueBrowser {
     pub installed: BTreeSet<String>,
     /// The current search query.
     pub query: String,
+    /// Where the search field's caret sits in [`Self::query`], in characters
+    /// from the start.
+    ///
+    /// The query is edited by the key router rather than by an `egui::TextEdit`
+    /// (so the same keys reach it in the GUI, in `cdmn run` and in a test), so
+    /// the field has no caret of its own: this is the caret `Left`/`Right`/
+    /// `Home`/`End` move, `Delete` removes under and a mouse press places (see
+    /// [`Self::edit_query`] and [`Self::set_query_caret`]).
+    pub query_caret: TextCaret,
     /// The category filter and its derived category set.
     pub categories: CategoryFilterState,
     /// Indices into [`Self::all`] that match [`Self::query`] and the active
@@ -595,6 +643,7 @@ impl CatalogueBrowser {
             all: Vec::new(),
             installed: BTreeSet::new(),
             query: String::new(),
+            query_caret: TextCaret::default(),
             categories: CategoryFilterState::new(),
             filtered: Vec::new(),
             cursor: 0,
@@ -623,28 +672,67 @@ impl CatalogueBrowser {
     }
 
     /// Replace the query and re-apply the filter.
+    ///
+    /// The caret goes to the end of the new text, as it does after a field is
+    /// set programmatically: a launch's `--query <text>` prefill is typed into a
+    /// field that then waits for the user to keep typing.
     pub fn set_query(&mut self, query: String) {
         self.query = query;
+        self.query_caret = TextCaret::at_end(&self.query);
         self.apply_filter();
+    }
+
+    /// Apply one editing key to the query and re-apply the filter when the text
+    /// changed.
+    ///
+    /// This is the one entry point for the search field's editing keys, so a
+    /// caret move (`Left`, `Home`, ...) leaves the filter alone and a `Delete`
+    /// in the middle of the query removes the character under the caret rather
+    /// than the last one.
+    ///
+    /// # Arguments
+    ///
+    /// * `edit` - what the key press asks for.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the text changed (so the filter was re-applied), `false` when
+    /// the edit only moved the caret.
+    pub fn edit_query(&mut self, edit: CaretEdit) -> bool {
+        if self.query_caret.apply(&mut self.query, edit) {
+            self.apply_filter();
+            return true;
+        }
+        false
+    }
+
+    /// Place the query caret at `index` characters from the start, clamped to
+    /// the query's length: where a mouse press on the search field landed.
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - the character the press landed on.
+    pub fn set_query_caret(&mut self, index: usize) {
+        self.query_caret.set(index, &self.query);
+    }
+
+    /// The query caret's position, in characters from the start.
+    #[must_use]
+    pub fn query_caret(&self) -> TextCaret {
+        self.query_caret
     }
 
     /// Append one character to the query and re-apply the filter.
     pub fn push_char(&mut self, c: char) {
-        self.query.push(c);
-        self.apply_filter();
+        self.edit_query(CaretEdit::Insert(c));
     }
 
-    /// Remove the last query character and re-apply the filter.
+    /// Remove the query character before the caret and re-apply the filter.
     ///
-    /// Returns `true` when a character was removed and `false` when the query
-    /// was already empty, so the caller can dismiss the panel on an empty `Esc`.
+    /// Returns `true` when a character was removed and `false` when the caret
+    /// was already at the start.
     pub fn backspace(&mut self) -> bool {
-        if self.query.pop().is_some() {
-            self.apply_filter();
-            true
-        } else {
-            false
-        }
+        self.edit_query(CaretEdit::Backspace)
     }
 
     /// Move the block cursor up one result within the filtered set.

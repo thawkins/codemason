@@ -35,7 +35,7 @@ use crate::material::icon_button::{IconButtonKind, icon_button, icon_button_dens
 use crate::material::list::{AvatarItem, avatar_list_item};
 use crate::material::segmented::{SegmentMark, segmented_buttons_with};
 use crate::material::sheet::drawer_item_with_count;
-use crate::material::text_field::outlined_value;
+use crate::material::text_field::{ValueCursor, outlined_editable_value};
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 use codemason_plugins::StoreKind;
@@ -239,7 +239,11 @@ fn header(
                 .clamp(0.0, SEARCH_WIDTH);
             let search = ui
                 .allocate_ui(Vec2::new(search_width, HEADER_HEIGHT), |ui| {
-                    outlined_value(
+                    // An editable value: typing reaches the App's own query
+                    // (app-core edits it, so the same keys work headless), so the
+                    // field reports the character a press landed on and draws the
+                    // caret where that query's caret sits.
+                    outlined_editable_value(
                         ui,
                         palette,
                         look.search_placeholder,
@@ -247,7 +251,10 @@ fn header(
                         true,
                         None,
                         false,
-                        None,
+                        Some(ValueCursor {
+                            cursor: snap.query_caret,
+                            selection: None,
+                        }),
                     )
                 })
                 .inner;

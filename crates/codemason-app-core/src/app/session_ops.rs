@@ -21,6 +21,7 @@ use codemason_plugins::{
     render_stores_report_with_probes, store_and_config,
 };
 use codemason_tools_core::{Tool, ToolContext};
+use codemason_types::caret::CaretEdit;
 
 // Prompt optimization templates
 
@@ -2863,21 +2864,51 @@ impl App {
         self.plugin_store_view = None;
     }
 
-    /// Handle the shared `Backspace` / `Esc` query-editing key while the panel
-    /// is open (spec `pluginstores` FR-009).
+    /// Handle the shared `Esc` (and `Backspace` on an empty query) while the
+    /// panel is open (spec `pluginstores` FR-009).
     ///
-    /// Removes the last query character and returns `true` when the query is
-    /// non-empty; when it is already empty, dismisses the panel (FR-012) and
-    /// returns `false`.
+    /// Removes the character before the search field's caret and returns `true`
+    /// while the query is non-empty; when it is already empty, dismisses the
+    /// panel (FR-012) and returns `false`. A query whose caret sits at its start
+    /// is left alone: `Backspace` there has nothing to remove, and the query is
+    /// not empty, so the panel stays open.
     pub fn plugin_store_edit_or_close(&mut self) -> bool {
         let Some(browser) = self.plugin_store.as_mut() else {
             return false;
         };
-        if browser.backspace() {
+        if !browser.query.is_empty() {
+            browser.backspace();
             true
         } else {
             self.close_plugin_store();
             false
+        }
+    }
+
+    /// Apply one caret-editing key to the panel's search query (FR-008,
+    /// FR-009).
+    ///
+    /// `Left`/`Right`/`Home`/`End` move the caret, `Delete` removes the
+    /// character under it, and typing inserts where it sits, so the field edits
+    /// like any other text field instead of only at its end.
+    ///
+    /// # Arguments
+    ///
+    /// * `edit` - what the key press asks for.
+    pub fn plugin_store_edit_query(&mut self, edit: CaretEdit) {
+        if let Some(browser) = self.plugin_store.as_mut() {
+            browser.edit_query(edit);
+        }
+    }
+
+    /// Place the panel's search caret where a mouse press landed (FR-008).
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - the character the press landed on, from the query's start.
+    pub fn plugin_store_set_query_caret(&mut self, index: usize) {
+        if let Some(browser) = self.plugin_store.as_mut() {
+            browser.set_query_caret(index);
         }
     }
 
@@ -3252,6 +3283,7 @@ impl App {
                 name: entry.name.clone(),
                 pattern: pattern.to_string(),
                 value: String::new(),
+                value_caret: codemason_types::caret::TextCaret::default(),
                 error: None,
             });
             return;
@@ -3268,31 +3300,53 @@ impl App {
             .is_some_and(|browser| browser.server_url_prompt.is_some())
     }
 
-    /// Append `text` (typed or pasted; line breaks dropped) to the open
-    /// server-address prompt and clear its last refusal.
+    /// Insert `text` (typed or pasted; line breaks dropped) into the open
+    /// server-address prompt at its caret and clear its last refusal.
     pub fn connector_url_prompt_insert(&mut self, text: &str) {
         if let Some(prompt) = self
             .connector_store
             .as_mut()
             .and_then(|browser| browser.server_url_prompt.as_mut())
         {
-            prompt
-                .value
-                .extend(text.chars().filter(|c| !c.is_control()));
-            prompt.error = None;
+            prompt.edit_value(CaretEdit::InsertText(text.to_string()));
         }
     }
 
-    /// Remove the last character of the open server-address prompt.
-    pub fn connector_url_prompt_backspace(&mut self) {
+    /// Apply one caret-editing key to the open server-address prompt: the
+    /// caret moves, the character under it deletes, and typing inserts where it
+    /// sits, so the field edits like any other text field.
+    ///
+    /// # Arguments
+    ///
+    /// * `edit` - what the key press asks for.
+    pub fn connector_url_prompt_edit(&mut self, edit: CaretEdit) {
         if let Some(prompt) = self
             .connector_store
             .as_mut()
             .and_then(|browser| browser.server_url_prompt.as_mut())
         {
-            prompt.value.pop();
-            prompt.error = None;
+            prompt.edit_value(edit);
         }
+    }
+
+    /// Place the open server-address prompt's caret where a mouse press landed.
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - the character the press landed on, from the address's start.
+    pub fn connector_url_prompt_set_caret(&mut self, index: usize) {
+        if let Some(prompt) = self
+            .connector_store
+            .as_mut()
+            .and_then(|browser| browser.server_url_prompt.as_mut())
+        {
+            prompt.set_value_caret(index);
+        }
+    }
+
+    /// Remove the character before the open server-address prompt's caret.
+    pub fn connector_url_prompt_backspace(&mut self) {
+        self.connector_url_prompt_edit(CaretEdit::Backspace);
     }
 
     /// Close the server-address prompt without installing.
@@ -3419,21 +3473,46 @@ impl App {
         self.append_assistant_text(&result.report);
     }
 
-    /// Handle the shared `Backspace` / `Esc` query-editing key while the
+    /// Handle the shared `Esc` (and `Backspace` on an empty query) while the
     /// connector-catalogue panel is open.
     ///
-    /// Removes the last query character and returns `true` when the query is
-    /// non-empty; when it is already empty, dismisses the panel and returns
-    /// `false`.
+    /// Removes the character before the search field's caret and returns `true`
+    /// while the query is non-empty; when it is already empty, dismisses the
+    /// panel and returns `false`. A query whose caret sits at its start is left
+    /// alone, so `Backspace` there never closes the panel out from under a
+    /// non-empty search.
     pub fn connector_catalogue_edit_or_close(&mut self) -> bool {
         let Some(browser) = self.connector_store.as_mut() else {
             return false;
         };
-        if browser.backspace() {
+        if !browser.query.is_empty() {
+            browser.backspace();
             true
         } else {
             self.close_connector_catalogue();
             false
+        }
+    }
+
+    /// Apply one caret-editing key to the catalogue panel's search query.
+    ///
+    /// # Arguments
+    ///
+    /// * `edit` - what the key press asks for.
+    pub fn connector_catalogue_edit_query(&mut self, edit: CaretEdit) {
+        if let Some(browser) = self.connector_store.as_mut() {
+            browser.edit_query(edit);
+        }
+    }
+
+    /// Place the catalogue panel's search caret where a mouse press landed.
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - the character the press landed on, from the query's start.
+    pub fn connector_catalogue_set_query_caret(&mut self, index: usize) {
+        if let Some(browser) = self.connector_store.as_mut() {
+            browser.set_query_caret(index);
         }
     }
 

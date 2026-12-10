@@ -45,6 +45,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use crate::geometry::Area;
+use crate::input::caret_edit_of;
 use crate::input_event::{Key, KeyInput, Modifiers};
 use codemason_agent::team::{MemberStatus, Task, TaskStore, TeamConfig, TeamStatus, TeamStore};
 use codemason_config::ExecutionBackendKind;
@@ -52,6 +53,7 @@ use codemason_storage::{
     DiffStats, ProjectSessions, RequestKey, RequestProblem, SessionCheckout, SessionRequest,
     SidebarSection, Storage, project_root,
 };
+use codemason_types::caret::TextCaret;
 use serde::{Deserialize, Serialize};
 
 use crate::app::{App, Attention};
@@ -84,6 +86,14 @@ pub struct SidebarState {
     pub scroll: usize,
     /// Filter text; empty means no filter (FR-09).
     pub filter: String,
+    /// Where the filter field's caret sits in [`Self::filter`], in characters
+    /// from the start.
+    ///
+    /// The `/ Search` row is typed into by the key router, not by an
+    /// `egui::TextEdit`, so it has no caret of its own: this is the caret
+    /// `Left`/`Right`/`Home`/`End` move and `Delete` removes under, so the filter
+    /// edits from anywhere in the text rather than only from its end.
+    pub filter_caret: TextCaret,
     /// Whether keys are currently typed into the filter.
     pub filter_editing: bool,
     /// Section keys (project ids, or the pinned key) that are collapsed.
@@ -282,6 +292,7 @@ impl Default for SidebarState {
             cursor: 0,
             scroll: 0,
             filter: String::new(),
+            filter_caret: TextCaret::default(),
             filter_editing: false,
             collapsed: BTreeSet::new(),
             dirty: true,
@@ -1832,6 +1843,7 @@ pub fn selectable(rows: &[SidebarRow], index: usize, forward: bool) -> usize {
 fn start_filter(app: &mut App) {
     app.sidebar.filter_editing = true;
     app.sidebar.filter.clear();
+    app.sidebar.filter_caret = TextCaret::default();
 }
 
 /// The project whose heading is under the cursor, if the cursor is on a
@@ -2151,12 +2163,17 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
     }
     if app.sidebar.filter_editing {
         match key.key {
-            Key::Char(c) if !ctrl && !alt => app.sidebar.filter.push(c),
-            Key::Backspace => {
-                app.sidebar.filter.pop();
-            }
             Key::Enter | Key::Esc => app.sidebar.filter_editing = false,
-            _ => {}
+            // Everything else edits the filter at its caret, so `Left`/`Right`/
+            // `Home`/`End` move the caret and a `Delete` removes the character
+            // under it instead of only the last one.
+            other => {
+                if let Some(edit) = caret_edit_of(other, key.mods) {
+                    app.sidebar
+                        .filter_caret
+                        .apply(&mut app.sidebar.filter, edit);
+                }
+            }
         }
         app.sidebar.cursor = 0;
         return true;

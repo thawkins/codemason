@@ -733,6 +733,20 @@ fn take_caret_presses(ctx: &egui::Context, app: &mut App) {
                     app.provider_setup_set_caret(field, index);
                 }
             }
+            Some(ActiveDialog::PluginStore) => {
+                if label == stores::plugin::LOOK.search_placeholder {
+                    app.plugin_store_set_query_caret(index);
+                }
+            }
+            Some(ActiveDialog::ConnectorStore) => {
+                // The catalogue's search field, or the server-address prompt
+                // drawn over it for a tenant-hosted connector.
+                if label == stores::SERVER_ADDRESS {
+                    app.connector_url_prompt_set_caret(index);
+                } else if label == stores::connector::LOOK.search_placeholder {
+                    app.connector_catalogue_set_query_caret(index);
+                }
+            }
             Some(
                 ActiveDialog::ModelPicker
                 | ActiveDialog::ConfigSavePicker
@@ -741,8 +755,6 @@ fn take_caret_presses(ctx: &egui::Context, app: &mut App) {
                 | ActiveDialog::HistoryPicker
                 | ActiveDialog::RouterSave
                 | ActiveDialog::Router
-                | ActiveDialog::PluginStore
-                | ActiveDialog::ConnectorStore
                 | ActiveDialog::BackendPanel
                 | ActiveDialog::McpDiscover
                 | ActiveDialog::PluginsList

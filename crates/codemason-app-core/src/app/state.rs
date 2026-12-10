@@ -19,6 +19,7 @@ use codemason_agent::storage::Storage;
 use codemason_agent::trigger::TriggerRuntime;
 use codemason_config::OtelProtocol;
 use codemason_connectors::{ALL_CATEGORY, CatalogueBrowser, CategoryFilter, CategoryFilterState};
+use codemason_types::caret::{CaretEdit, TextCaret};
 use codemason_types::question::{clamp_option_index, resolve_default_option_index};
 use codemason_types::strutil::short_suffix;
 
@@ -2705,6 +2706,15 @@ pub struct PluginStoreBrowser {
     pub installed: BTreeSet<String>,
     /// The current search query (FR-008, FR-009).
     pub query: String,
+    /// Where the search field's caret sits in [`Self::query`], in characters
+    /// from the start.
+    ///
+    /// The query is edited by the key router rather than by an `egui::TextEdit`
+    /// (so the same keys reach it in the GUI, in `cdmn run` and in a test), so
+    /// the field has no caret of its own: this is the caret `Left`/`Right`/
+    /// `Home`/`End` move, `Delete` removes under and a mouse press places (see
+    /// [`Self::edit_query`] and [`Self::set_query_caret`]).
+    pub query_caret: TextCaret,
     /// Every entry fetched from the store index, sorted alphabetically by id
     /// (FR-003, FR-050).
     ///
@@ -2821,6 +2831,7 @@ impl PluginStoreBrowser {
             kind,
             installed: BTreeSet::new(),
             query: String::new(),
+            query_caret: TextCaret::default(),
             all: Vec::new(),
             filtered: Vec::new(),
             cursor: 0,
@@ -2913,28 +2924,68 @@ impl PluginStoreBrowser {
     }
 
     /// Replace the query and re-apply the filter (FR-008).
+    ///
+    /// The caret goes to the end of the new text, as it does after a field is
+    /// set programmatically: a launch's `--query <text>` prefill is typed into a
+    /// field that then waits for the user to keep typing.
     pub fn set_query(&mut self, query: String) {
         self.query = query;
+        self.query_caret = TextCaret::at_end(&self.query);
         self.apply_filter();
+    }
+
+    /// Apply one editing key to the query and re-apply the filter when the text
+    /// changed (FR-008, FR-009).
+    ///
+    /// This is the one entry point for the search field's editing keys, so a
+    /// caret move (`Left`, `Home`, ...) leaves the filter alone and a `Delete`
+    /// in the middle of the query removes the character under the caret rather
+    /// than the last one.
+    ///
+    /// # Arguments
+    ///
+    /// * `edit` - what the key press asks for.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the text changed (so the filter was re-applied), `false` when
+    /// the edit only moved the caret.
+    pub fn edit_query(&mut self, edit: CaretEdit) -> bool {
+        if self.query_caret.apply(&mut self.query, edit) {
+            self.apply_filter();
+            return true;
+        }
+        false
+    }
+
+    /// Place the query caret at `index` characters from the start, clamped to
+    /// the query's length: where a mouse press on the search field landed.
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - the character the press landed on.
+    pub fn set_query_caret(&mut self, index: usize) {
+        self.query_caret.set(index, &self.query);
+    }
+
+    /// The query caret's position, in characters from the start.
+    #[must_use]
+    pub fn query_caret(&self) -> TextCaret {
+        self.query_caret
     }
 
     /// Append one character to the query and re-apply the filter (FR-008).
     pub fn push_char(&mut self, c: char) {
-        self.query.push(c);
-        self.apply_filter();
+        self.edit_query(CaretEdit::Insert(c));
     }
 
-    /// Remove the last query character and re-apply the filter (FR-009).
+    /// Remove the query character before the caret and re-apply the filter
+    /// (FR-009).
     ///
-    /// Returns `true` when a character was removed, `false` when the query was
-    /// already empty (so the caller can dismiss the panel on an empty `Esc`).
+    /// Returns `true` when a character was removed, `false` when the caret was
+    /// already at the start.
     pub fn backspace(&mut self) -> bool {
-        if self.query.pop().is_some() {
-            self.apply_filter();
-            true
-        } else {
-            false
-        }
+        self.edit_query(CaretEdit::Backspace)
     }
 
     /// Re-derive [`Self::filtered`] from [`Self::all`] and reset the cursor to

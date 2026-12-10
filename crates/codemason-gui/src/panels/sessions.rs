@@ -890,8 +890,19 @@ fn row_text(
         SidebarRow::Search => {
             let state = &app.sidebar;
             if state.filter_editing || !state.filter.is_empty() {
-                let caret = if state.filter_editing { "_" } else { "" };
-                let filter = format!("{}{caret}", shown(&state.filter));
+                // The caret marker sits where typing lands, not always at the
+                // end: the filter's own caret is moved by `Left`/`Right`/`Home`/
+                // `End` and `Delete` edits under it.
+                let shown_filter = if state.filter_editing {
+                    let at = state.filter_caret.index().min(state.filter.chars().count());
+                    let mut marked: String = state.filter.chars().take(at).collect();
+                    marked.push('_');
+                    marked.extend(state.filter.chars().skip(at));
+                    marked
+                } else {
+                    state.filter.clone()
+                };
+                let filter = shown(&shown_filter);
                 action_row(ui, Icon::Search, filter, "", palette.text, palette)
             } else {
                 action_row(

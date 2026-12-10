@@ -366,6 +366,27 @@
 
 ### Fixed
 
+- Fixed: the Plugin Store's search field could only be typed into at its end -
+  `Left`/`Right`/`Home`/`End` moved nothing, `Delete` did nothing, a mouse press
+  could not place the caret and `Backspace` only ever removed the last
+  character - and the same four search surfaces shared the defect: the connector
+  catalogue's search field, the connector server-address prompt and the
+  sessions sidebar filter. Each kept its text as a plain `String` that was pushed
+  to and popped from, with no caret at all. They now edit through one shared
+  caret (`codemason_types::caret::{TextCaret, CaretEdit}`, with the edit keys
+  named once in `input::caret_edit_of`), so every one of them takes
+  `Left`/`Right` (and `Ctrl`+arrow by word), `Home`/`End`, `Delete`,
+  `Ctrl+Backspace`, `Ctrl+U` and `Ctrl+K`, types where the caret is, and re-filters
+  on each change. The three fields drawn as Material value fields (both store
+  searches and the server-address prompt) also take a mouse press: they are
+  drawn with `outlined_editable_value`, so a click reports the character it
+  landed on and the App moves that field's caret there
+  (`dialogs::take_caret_presses`), the same path the rename, properties and
+  provider dialogs already used. `Backspace` now removes the character *before
+  the caret* rather than the last one, so it edits in the middle of a query the
+  way it always did at the end: at the start of a non-empty query it removes
+  nothing and no longer closes the panel, and `Ctrl+Backspace` deletes the word
+  before the caret instead of behaving as a plain one.
 - Fixed: an upgraded database could not read its scheduled runs at all -
   every cron query failed with `no such column: reset_session`, which took the
   Cron dialog and the scheduler down together (`get_cron_event` is what the

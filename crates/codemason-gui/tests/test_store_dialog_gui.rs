@@ -95,9 +95,15 @@ fn three() -> Vec<StoreEntry> {
 }
 
 /// A harness of `size` drawing the plugin store over `app`.
+///
+/// The dialog's own input comes first, as the shell runs it: `dialogs::prepare`
+/// resolves this frame's pointer presses against the fields drawn last frame, so
+/// a click on the search field moves the App's query caret before the keys that
+/// follow it are routed.
 fn rig(size: egui::Vec2, app: App) -> Harness<'static, Rig> {
     let mut harness = support_material::builder().with_size(size).build_ui_state(
         |ui, rig: &mut Rig| {
+            codemason_gui::dialogs::prepare(ui.ctx(), &mut rig.app);
             show_plugin_store(ui.ctx(), &mut rig.app);
             rig.keys.extend(take_keys(ui.ctx()));
         },
@@ -615,5 +621,80 @@ fn test_store_dialog_failed_refresh_keeps_entries_and_reports_once() {
         posted, 1,
         "the failure is posted to the message window once"
     );
+    finish(rt, harness);
+}
+
+/// Click at `pos`: a press frame, then a release frame, as a real pointer sends.
+fn click_at(harness: &mut Harness<'static, Rig>, pos: egui::Pos2) {
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run();
+}
+
+/// A point a few points into `rect`'s text: past the field's own left padding,
+/// so the press lands on a character rather than before the first one.
+fn over_text(rect: egui::Rect, into_text: f32) -> egui::Pos2 {
+    egui::pos2(
+        rect.left() + 16.0 + into_text,
+        rect.top() + rect.height() / 2.0,
+    )
+}
+
+/// The plugin store's search field, by its accessible name (its placeholder).
+fn search_label() -> &'static str {
+    codemason_gui::dialogs::stores::plugin::LOOK.search_placeholder
+}
+
+/// A press on the search field puts the query's caret on the character it
+/// landed on.
+///
+/// The field is not an `egui::TextEdit` - app-core holds the query and edits it
+/// from the key router, so the same keys work headless - which is why it has to
+/// report the character a press hit and have the App move its caret there. Before
+/// that, a press did nothing and the caret stayed after the last character.
+#[test]
+fn test_store_dialog_search_field_click_puts_the_caret_on_the_clicked_character() {
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let mut app = app_with(&rt, three());
+    app.plugin_store
+        .as_mut()
+        .expect("panel open")
+        .set_query("alp".to_string());
+    let mut harness = rig(WIDE, app);
+
+    let field = harness.get_by_label(search_label()).rect();
+    click_at(&mut harness, over_text(field, 8.0));
+
+    let caret = harness
+        .state()
+        .app
+        .plugin_store
+        .as_ref()
+        .expect("panel open")
+        .query_caret()
+        .index();
+    assert!(
+        caret > 0 && caret < 3,
+        "the caret moved into the query instead of staying at its end: {caret}"
+    );
+
+    // A press past the last character parks the caret at the end of the query.
+    click_at(&mut harness, over_text(field, 200.0));
+    let caret = harness
+        .state()
+        .app
+        .plugin_store
+        .as_ref()
+        .expect("panel open")
+        .query_caret()
+        .index();
+    assert_eq!(caret, 3, "a press past the text puts the caret at its end");
     finish(rt, harness);
 }

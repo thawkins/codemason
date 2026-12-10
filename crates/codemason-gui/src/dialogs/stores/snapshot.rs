@@ -134,6 +134,10 @@ pub struct StoreSnapshot {
     pub plugin_kind: Option<StoreKind>,
     /// The search query.
     pub query: String,
+    /// Where the search field's caret sits in [`Self::query`], in characters
+    /// from the start, so the field draws it where typing will land rather than
+    /// after the last character.
+    pub query_caret: usize,
     /// How many entries the filters show.
     pub shown: usize,
     /// How many entries the index holds.
@@ -194,6 +198,7 @@ impl StoreSnapshot {
             title: PLUGIN_STORE_TITLE,
             plugin_kind: Some(browser.kind),
             query: browser.query.clone(),
+            query_caret: browser.query_caret().index(),
             shown: browser.filtered.len(),
             total: browser.all.len(),
             state: match &browser.status {
@@ -290,6 +295,7 @@ impl StoreSnapshot {
             title: CONNECTORS_TITLE,
             plugin_kind: None,
             query: browser.query.clone(),
+            query_caret: browser.query_caret().index(),
             shown: browser.filtered.len(),
             total: browser.all.len(),
             state: match &browser.status {
