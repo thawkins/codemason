@@ -520,6 +520,19 @@
 
 ### Fixed
 
+- Fixed: a stdio MCP server's stderr was inherited, so every server's startup
+  banner (`chrome-devtools-mcp exposes content of the browser instance...`,
+  `gridcraft-cli: MCP server on stdio`), a usage error, and the Node stack dump a
+  launcher prints when its teardown writes to a client that has already gone were
+  printed into the middle of codemason's own console output. `mcp::connect_inner`
+  now spawns the child with a *piped* stderr and drains it to the log at `debug`
+  (`MCP server stderr: ...`, tagged with the server id), so the same lines remain
+  available under `--log-level debug` for a server that will not start. The pipe
+  is drained rather than merely piped, because a server that writes more than the
+  64 KiB pipe buffer before it answers `initialize` would otherwise block in that
+  write and hang its own handshake, and the drain reads bounded chunks so a
+  server that writes megabytes without a newline cannot grow an unbounded buffer.
+
 - Fixed: the code-index watcher registered one recursive inotify watch on the
   whole project root, so every directory under `target/` and `.git/` was watched
   and then had to be unwatched - and a directory removed while a build ran logged

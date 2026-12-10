@@ -453,6 +453,9 @@ mod test_mcp_npx_cache_repair;
 #[path = "test_mcp_refresh_more.rs"]
 mod test_mcp_refresh_more;
 
+#[path = "test_mcp_stdio_stderr.rs"]
+mod test_mcp_stdio_stderr;
+
 #[path = "test_mcp_tool_index.rs"]
 mod test_mcp_tool_index;
 

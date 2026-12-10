@@ -21,6 +21,7 @@ pub mod probe;
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::process::Stdio;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -744,7 +745,19 @@ impl McpClient {
                     }),
                 );
                 wrap.wrap(process_wrap::tokio::KillOnDrop);
-                let transport = rmcp::transport::TokioChildProcess::new(wrap)?;
+                // The child's stderr is captured instead of inherited. An MCP
+                // server's startup banner (and the Node stack dump a server
+                // prints when its teardown writes to a client that has already
+                // gone) would otherwise land in the middle of codemason's own
+                // console output, where it is noise rather than a diagnostic.
+                // The pipe is drained to the log at `debug`, so the same lines
+                // remain available for a server that will not start.
+                let (transport, child_stderr) = rmcp::transport::TokioChildProcess::builder(wrap)
+                    .stderr(Stdio::piped())
+                    .spawn()?;
+                if let Some(stderr) = child_stderr {
+                    drain_stdio_stderr(id.to_string(), stderr);
+                }
                 let child_pid = transport.id();
 
                 tracing::info!(
@@ -1388,6 +1401,45 @@ impl Default for McpClient {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Forward a stdio MCP child's stderr to the log, at `debug`, as it is written.
+///
+/// The child's stderr must not be inherited: its startup banner is printed into
+/// the middle of codemason's own output, and a server whose teardown writes to a
+/// client that has already gone dumps an `EPIPE` stack trace there after
+/// codemason exits. It must not be dropped unread either - a full pipe buffer
+/// would block the server mid-write - so the pipe is drained here for the life
+/// of the child, which ends the task at EOF. Read in bounded chunks rather than
+/// by line: a server that writes megabytes without a newline must not be able to
+/// grow an unbounded buffer.
+fn drain_stdio_stderr(id: String, stderr: tokio::process::ChildStderr) {
+    tokio::spawn(async move {
+        use tokio::io::AsyncReadExt;
+
+        let mut reader = stderr;
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(read) => {
+                    let text = String::from_utf8_lossy(&buf[..read]);
+                    let text = text.trim_end();
+                    if !text.is_empty() {
+                        tracing::debug!(server_id = %id, "MCP server stderr: {text}");
+                    }
+                }
+                Err(err) => {
+                    tracing::debug!(
+                        server_id = %id,
+                        error = %err,
+                        "MCP server stderr capture ended"
+                    );
+                    break;
+                }
+            }
+        }
+    });
 }
 
 /// Hard-kill an MCP stdio child by pid.
