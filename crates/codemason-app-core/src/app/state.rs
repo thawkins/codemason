@@ -2988,6 +2988,25 @@ impl PluginStoreBrowser {
         self.edit_query(CaretEdit::Backspace)
     }
 
+    /// Remove the query's last character, wherever the caret sits, and re-apply
+    /// the filter (FR-009).
+    ///
+    /// This is the dismiss path, not the editing one: `Esc` is what closes the
+    /// panel, so it has to drain the query from its end however the reader left
+    /// the caret, or a caret parked at the start would keep the panel open for
+    /// ever. `Backspace` stays where the caret is ([`Self::backspace`]).
+    ///
+    /// Returns `true` when a character was removed, `false` when the query was
+    /// already empty.
+    pub fn remove_last_char(&mut self) -> bool {
+        if self.query.pop().is_none() {
+            return false;
+        }
+        self.query_caret = TextCaret::at_end(&self.query);
+        self.apply_filter();
+        true
+    }
+
     /// Re-derive [`Self::filtered`] from [`Self::all`] and reset the cursor to
     /// the first survivor (FR-008).
     ///

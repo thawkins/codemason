@@ -147,6 +147,61 @@ async fn test_plugin_store_backspace_at_the_start_of_a_query_keeps_the_panel_ope
 }
 
 #[tokio::test]
+async fn test_plugin_store_esc_drains_the_query_from_its_end_whatever_the_caret() {
+    // `Esc` is the dismiss key, not an editing one: once the caret could move, a
+    // caret parked at the start made every `Esc` a no-op and the panel could not
+    // be closed at all. It drains from the end instead.
+    let mut app = plugin_store();
+    type_into(&mut app, "ab").await;
+    handle_key(&mut app, key(KeyCode::Home)).await;
+
+    handle_key(&mut app, key(KeyCode::Esc)).await;
+    assert_eq!(
+        plugin_query(&app),
+        ("a".to_string(), 1),
+        "Esc removes the query's last character, not the one at the caret"
+    );
+    assert!(
+        app.plugin_store.is_some(),
+        "the panel stays open while the query still has text"
+    );
+
+    handle_key(&mut app, key(KeyCode::Esc)).await;
+    assert_eq!(plugin_query(&app), (String::new(), 0));
+
+    handle_key(&mut app, key(KeyCode::Esc)).await;
+    assert!(
+        app.plugin_store.is_none(),
+        "an empty query dismisses the panel, so repeated presses close it"
+    );
+}
+
+#[tokio::test]
+async fn test_connector_catalogue_esc_drains_the_query_from_its_end_whatever_the_caret() {
+    let mut app = support::make_app();
+    app.open_connector_catalogue("", CategoryFilter::all(), false);
+    type_into(&mut app, "go").await;
+    handle_key(&mut app, key(KeyCode::Home)).await;
+
+    handle_key(&mut app, key(KeyCode::Esc)).await;
+    let browser = app.connector_store.as_ref().expect("panel open");
+    assert_eq!(browser.query, "g", "Esc drains the query from its end");
+    assert_eq!(browser.query_caret().index(), 1);
+
+    handle_key(&mut app, key(KeyCode::Esc)).await;
+    assert!(
+        app.connector_store
+            .as_ref()
+            .is_some_and(|browser| browser.query.is_empty())
+    );
+    handle_key(&mut app, key(KeyCode::Esc)).await;
+    assert!(
+        app.connector_store.is_none(),
+        "an empty query dismisses the panel"
+    );
+}
+
+#[tokio::test]
 async fn test_plugin_store_a_press_places_the_query_caret() {
     let mut app = plugin_store();
     // No `c`: the panel binds it to "clear the focused navigator's filter".

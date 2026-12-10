@@ -545,10 +545,16 @@ fn plugin_store_key(app: &mut App, key: KeyInput) {
                 app.plugin_store_clear_category();
             }
         }
-        // Only a plain `Backspace`/`Esc` edits-or-closes: `Ctrl+Backspace`
-        // deletes the word before the caret instead of closing the panel.
-        Key::Backspace | Key::Esc if !key.mods.contains(Modifiers::CTRL) => {
+        // `Backspace` is an editing key and stays caret-relative; `Esc` is the
+        // dismiss key, which drains the query from its end so repeated presses
+        // close the panel however the caret was left
+        // (`plugin_store_esc_or_close`). Only a plain press edits-or-closes:
+        // `Ctrl+Backspace` deletes the word before the caret instead.
+        Key::Backspace if !key.mods.contains(Modifiers::CTRL) => {
             app.plugin_store_edit_or_close();
+        }
+        Key::Esc => {
+            app.plugin_store_esc_or_close();
         }
         Key::Char(c) if !key.mods.contains(Modifiers::CTRL) => {
             app.plugin_store_push_char(c);
@@ -629,10 +635,17 @@ fn connector_store_key(app: &mut App, key: KeyInput) {
                 app.connector_catalogue_clear_category();
             }
         }
-        // Only a plain `Backspace`/`Esc` edits-or-closes: `Ctrl+Backspace`
-        // deletes the word before the caret instead of closing the panel.
-        Key::Backspace | Key::Esc if !key.mods.contains(Modifiers::CTRL) => {
+        // `Backspace` is an editing key and stays caret-relative; `Esc` is the
+        // dismiss key, which drains the query from its end so repeated presses
+        // close the panel however the caret was left
+        // (`connector_catalogue_esc_or_close`). Only a plain press
+        // edits-or-closes: `Ctrl+Backspace` deletes the word before the caret
+        // instead.
+        Key::Backspace if !key.mods.contains(Modifiers::CTRL) => {
             app.connector_catalogue_edit_or_close();
+        }
+        Key::Esc => {
+            app.connector_catalogue_esc_or_close();
         }
         Key::Char(c) if !key.mods.contains(Modifiers::CTRL) => {
             app.connector_catalogue_push_char(c);

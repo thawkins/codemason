@@ -386,7 +386,16 @@
   the caret* rather than the last one, so it edits in the middle of a query the
   way it always did at the end: at the start of a non-empty query it removes
   nothing and no longer closes the panel, and `Ctrl+Backspace` deletes the word
-  before the caret instead of behaving as a plain one.
+  before the caret instead of behaving as a plain one. `Esc` is the dismiss key
+  rather than an editing one, so it still drains the query from its *end*
+  (`plugin_store_esc_or_close`, `connector_catalogue_esc_or_close`): with the
+  caret parked at the start, repeated presses close the panel exactly as they did
+  before the caret existed. A mouse press is also applied in the frame's own
+  event order - the presses that arrived before this frame's keys move the caret
+  before the router runs, and one that arrived after typing moves it afterwards
+  (`dialogs::apply_deferred_caret_presses`) - so `X` typed and then a click
+  before the `a` of `ab` leaves `abX` with the caret at the click, instead of
+  inserting at the click and giving `Xab`.
 - Fixed: an upgraded database could not read its scheduled runs at all -
   every cron query failed with `no such column: reset_session`, which took the
   Cron dialog and the scheduler down together (`get_cron_event` is what the

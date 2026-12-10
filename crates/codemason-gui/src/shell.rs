@@ -1384,6 +1384,11 @@ impl Shell {
         if !overlay_holds_keys {
             self.route_keys(ui.ctx(), focus);
         }
+        // A press that arrived after this frame's typing moves the caret it
+        // edits only now, so the text ahead of it was edited where it was typed
+        // rather than at the caret the pointer chose afterwards. The frame's own
+        // presses (before the typing) were taken by `dialogs::prepare`.
+        dialogs::apply_deferred_caret_presses(ui.ctx(), &mut self.app);
         // `/quit` (or any other path that stops the app) closes the window,
         // which ends `run_gui` the same way closing the window does.
         if !self.app.is_running {

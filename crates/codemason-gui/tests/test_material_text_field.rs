@@ -403,6 +403,116 @@ fn test_material_text_field_editable_value_reports_the_clicked_character() {
     );
 }
 
+/// A press reports whether it arrived after this frame's typing, so the caller
+/// knows when to apply it.
+///
+/// A frame's keys are routed in one batch, before the dialog draws. A press that
+/// arrived *before* that typing has to move the caret first, or the typing lands
+/// at the old place; a press that arrived *after* it has to wait, or the typing
+/// is edited at the caret the pointer chose afterwards. `ab` with the caret at
+/// its end, a typed `X` and a click before the `a` therefore ends as `abX` with
+/// the caret at the start - not `Xab`.
+#[test]
+fn test_material_text_field_press_reports_whether_typing_precedes_it() {
+    use codemason_gui::material::text_field::{begin_value_frame, value_presses};
+
+    /// What one harness records: the field's rect and the press it resolved.
+    #[derive(Default)]
+    struct Drawn {
+        rect: Option<egui::Rect>,
+        press: Option<ValuePress>,
+    }
+
+    let palette = support_material::palette();
+    // What the frame carries besides the press: `Some(true)` for typing before
+    // it, `Some(false)` for typing after it, `None` for a press on its own.
+    let press = |typing: Option<bool>| -> Option<ValuePress> {
+        let mut harness = support_material::builder()
+            .with_size(egui::vec2(400.0, 120.0))
+            .build_ui_state(
+                move |ui, drawn: &mut Drawn| {
+                    // Only a frame that carries a press records one: the harness
+                    // can run the closure more than once per step, and the later
+                    // pass sees no events.
+                    let pressed = ui.ctx().input(|input| {
+                        input.events.iter().any(|event| {
+                            matches!(
+                                event,
+                                egui::Event::PointerButton {
+                                    button: egui::PointerButton::Primary,
+                                    pressed: true,
+                                    ..
+                                }
+                            )
+                        })
+                    });
+                    if pressed {
+                        drawn.press = value_presses(ui.ctx()).into_iter().next();
+                    }
+                    // Each frame's draw replaces the record for the next one.
+                    begin_value_frame(ui.ctx());
+                    let response = outlined_editable_value(
+                        ui,
+                        &palette,
+                        "Session name",
+                        "abcdef",
+                        true,
+                        None,
+                        false,
+                        None,
+                    );
+                    drawn.rect = Some(response.rect);
+                },
+                Drawn::default(),
+            );
+        // The field has to be drawn once before its box is known.
+        harness.run();
+        let rect = harness.state().rect.expect("the field is drawn");
+        // Inside the text, past the field's own left padding.
+        let pos = egui::pos2(rect.width().mul_add(0.10, rect.left()), rect.center().y);
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        // The press as a real click sends it - down, then up - with the typing
+        // before or after it as the case asks.
+        let mut events = Vec::new();
+        if typing == Some(true) {
+            events.push(egui::Event::Text("X".to_string()));
+        }
+        events.push(pointer(true));
+        events.push(pointer(false));
+        if typing == Some(false) {
+            events.push(egui::Event::Text("X".to_string()));
+        }
+        for event in events {
+            harness.input_mut().events.push(event);
+        }
+        harness.step();
+        harness.state().press.clone()
+    };
+
+    let alone = press(None).expect("a press on the field is reported");
+    assert!(
+        !alone.after_key,
+        "a press with no typing before it is applied before the router"
+    );
+
+    let typed_first = press(Some(true)).expect("a press on the field is reported");
+    assert!(
+        typed_first.after_key,
+        "a press that follows typing must wait for the router to edit it first"
+    );
+
+    let typed_after = press(Some(false)).expect("a press on the field is reported");
+    assert!(
+        !typed_after.after_key,
+        "typing that follows a press is the router's, after the caret has moved"
+    );
+}
+
 /// A bound field's editor restores the *binding's* caret, not the one its last
 /// visit left behind.
 ///
