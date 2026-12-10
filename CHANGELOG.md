@@ -378,14 +378,20 @@
   compared against `AgentManager::tasks_snapshot`, which shows only the *live*
   map - and a finished task is reaped from that map the moment it is reported,
   so by the time the pass looked there was no trace of the task and the ghost
-  row was permanent. `AgentManager` now keeps a payload-free record of the last
-  `RECENTLY_FINISHED_CAP` (64) tasks it reaped, and the repair pass reads
-  `reconcile_snapshot()` (live tasks + those records) instead, so a dropped
-  completion is repaired like any other divergence: the row is retired into the
-  completed history with the status the run actually finished with.
+  row was permanent. `AgentManager` now keeps a payload-free record of each task
+  it reaps and the repair pass reads `reconcile_snapshot()` (live tasks + those
+  records) instead, so a dropped completion is repaired like any other
+  divergence: the row is retired into the completed history with the status the
+  run actually finished with. A record is kept until a snapshot has carried it,
+  so a burst that reaps more tasks than the retention budget between two passes
+  strands none of their rows, and the payload (the result, the error text and
+  the unbounded spawn prompt) is dropped on the way in - the retirement path
+  builds the history row from the painted entry, so none of it is read.
   `tests/test_active_tasks_reconcile.rs` drives the whole shape - a reported,
   reaped task whose row is painted as running - and fails without the snapshot
-  change ("the finished run's row must be retired").
+  change ("the finished run's row must be retired"), as does a burst larger
+  than the retention budget with count-only eviction (36 of 100 rows left
+  spinning).
 
 - Fixed: an upgraded database could not read its scheduled runs at all -
   every cron query failed with `no such column: reset_session`, which took the

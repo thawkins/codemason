@@ -141,6 +141,8 @@ async fn test_drain_completed_keeps_a_record_of_the_reaped_task() {
     );
     completed.reported = true;
     completed.result = Some(Arc::from("the report body"));
+    completed.error = Some(Arc::from("a long failure explanation"));
+    completed.task_prompt = "the whole spawn prompt, however long it was".to_string();
     mgr.insert_task_for_test(completed);
     mgr.set_pending_background_for_test();
 
@@ -161,6 +163,16 @@ async fn test_drain_completed_keeps_a_record_of_the_reaped_task() {
         records[0].result.is_none(),
         "the record drops the payload, so the cap bounds its memory"
     );
+    assert!(
+        records[0].error.is_none(),
+        "the record drops the error text too"
+    );
+    assert!(
+        records[0].task_prompt.is_empty(),
+        "the record drops the unbounded spawn prompt: retirement builds the \
+         history row from the painted entry, so this is never read - and \
+         re-copying it every pass is exactly what made the cap meaningless"
+    );
 
     // The repair snapshot still reports the task as finished, which is what
     // retires the painted row.
@@ -173,12 +185,16 @@ async fn test_drain_completed_keeps_a_record_of_the_reaped_task() {
     );
 }
 
+/// A burst can reap more tasks than the retention budget between two repair
+/// passes. Every one of those records must survive until a snapshot carries it,
+/// or the rows whose completion events were dropped in the same burst are left
+/// spinning for ever - the bug the records exist to repair.
 #[tokio::test]
-async fn test_recently_finished_is_capped() {
+async fn test_recently_finished_keeps_records_no_snapshot_has_carried() {
     let mgr = manager(4);
     mgr.set_pending_background_for_test();
-    let sealed = codemason_agent::task::RECENTLY_FINISHED_CAP + 3;
-    for i in 0..sealed {
+    let burst = codemason_agent::task::RECENTLY_FINISHED_CAP + 36;
+    for i in 0..burst {
         let mut completed = entry_full(
             &format!("task-{i}"),
             TaskStatus::Completed,
@@ -192,15 +208,138 @@ async fn test_recently_finished_is_capped() {
 
     mgr.drain_completed("parent").await;
 
+    // No snapshot has been served yet, so nothing has been handed to a
+    // frontend and nothing may be evicted - not even past the budget.
     let records = mgr.recently_finished();
     assert_eq!(
         records.len(),
-        codemason_agent::task::RECENTLY_FINISHED_CAP,
-        "the records list must never grow past its cap"
+        burst,
+        "a burst larger than the retention budget must lose no record \
+         before a snapshot carries it"
+    );
+
+    // The next repair pass is handed all of them, which is what retires every
+    // row of the burst.
+    let snapshot = mgr.reconcile_snapshot().await;
+    let carried = snapshot
+        .iter()
+        .filter(|t| t.id.starts_with("task-") && t.status.is_terminal())
+        .count();
+    assert_eq!(carried, burst, "the snapshot must carry the whole burst");
+}
+
+/// Once a snapshot has carried the records, only one interval's worth is worth
+/// keeping: each one has already retired its row, so the rest is memory the
+/// repair pass no longer needs. A record that no snapshot has carried is never
+/// the one dropped.
+#[tokio::test]
+async fn test_recently_finished_evicts_only_records_a_snapshot_carried() {
+    let mgr = manager(4);
+    mgr.set_pending_background_for_test();
+    let budget = codemason_agent::task::RECENTLY_FINISHED_CAP;
+
+    for i in 0..budget {
+        let mut completed = entry_full(
+            &format!("old-{i}"),
+            TaskStatus::Completed,
+            "parent",
+            true,
+            false,
+        );
+        completed.reported = true;
+        mgr.insert_task_for_test(completed);
+    }
+    mgr.set_pending_background_for_test();
+    mgr.drain_completed("parent").await;
+    assert_eq!(mgr.recently_finished().len(), budget);
+
+    // A repair pass adopts them, so they become evictable.
+    mgr.reconcile_snapshot().await;
+
+    // Reap past the budget again. Purging may only take carried records, so the
+    // three fresh ones all survive whatever order this batch reaps in.
+    for i in 0..3 {
+        let mut completed = entry_full(
+            &format!("new-{i}"),
+            TaskStatus::Completed,
+            "parent",
+            true,
+            false,
+        );
+        completed.reported = true;
+        mgr.insert_task_for_test(completed);
+    }
+    mgr.set_pending_background_for_test();
+    mgr.drain_completed("parent").await;
+
+    let records = mgr.recently_finished();
+    assert_eq!(
+        records.len(),
+        budget,
+        "carried records are evicted, so the list settles at the budget"
+    );
+    let fresh = records.iter().filter(|r| r.id.starts_with("new-")).count();
+    assert_eq!(
+        fresh,
+        3,
+        "a record no snapshot has carried must never be evicted, ids: {:?}",
+        records.iter().map(|r| &r.id).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        records.iter().filter(|r| r.id.starts_with("old-")).count(),
+        budget - 3,
+        "the evicted records are the carried ones"
+    );
+}
+
+/// A manager nothing ever polls must not accumulate a record per sub-agent it
+/// ever ran: past the hard cap the oldest is dropped even unobserved.
+#[tokio::test]
+async fn test_recently_finished_is_bounded_without_a_frontend() {
+    let mgr = manager(4);
+    mgr.set_pending_background_for_test();
+    let hard = codemason_agent::task::RECENTLY_FINISHED_HARD_CAP;
+
+    // Two drains, so "oldest first" is a fact of the test rather than of the
+    // task map's iteration order.
+    for i in 0..5 {
+        let mut completed = entry_full(
+            &format!("first-{i}"),
+            TaskStatus::Completed,
+            "parent",
+            true,
+            false,
+        );
+        completed.reported = true;
+        mgr.insert_task_for_test(completed);
+    }
+    mgr.set_pending_background_for_test();
+    mgr.drain_completed("parent").await;
+
+    for i in 0..hard {
+        let mut completed = entry_full(
+            &format!("second-{i}"),
+            TaskStatus::Completed,
+            "parent",
+            true,
+            false,
+        );
+        completed.reported = true;
+        mgr.insert_task_for_test(completed);
+    }
+    mgr.set_pending_background_for_test();
+    mgr.drain_completed("parent").await;
+
+    let records = mgr.recently_finished();
+    assert_eq!(
+        records.len(),
+        hard,
+        "a manager with no frontend is bounded by the hard cap"
     );
     assert!(
-        records.iter().all(|r| r.id.starts_with("task-")),
-        "only reaped tasks are recorded"
+        records.iter().all(|r| r.id.starts_with("second-")),
+        "the oldest records go first, ids: {:?}",
+        records.iter().map(|r| &r.id).collect::<Vec<_>>()
     );
 }
 

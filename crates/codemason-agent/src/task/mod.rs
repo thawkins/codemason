@@ -582,8 +582,8 @@ pub struct AgentManager {
     /// common "no background tasks" path avoids acquiring the task-map lock
     /// and scanning every entry on every loop step.
     has_pending_background: Arc<AtomicBool>,
-    /// Records of the tasks [`Self::drain_completed`] has reaped, oldest
-    /// first, capped at [`RECENTLY_FINISHED_CAP`].
+    /// Records of the tasks [`Self::drain_completed`] has reaped, and the
+    /// number of repair snapshots taken from them.
     ///
     /// The registry reaps a finished entry as soon as it has been reported,
     /// so after a reap the map holds no trace of it. A frontend that mirrors
@@ -596,32 +596,101 @@ pub struct AgentManager {
     /// "a finished sub-agent still shows as running" bug.
     ///
     /// These records close that hole: the repair pass still learns what a task
-    /// finished as after its entry is gone. They carry no payload
-    /// ([`TaskEntry::result`] and [`TaskEntry::error`] are cleared on the way
-    /// in), so the cap bounds the memory to a few kilobytes.
-    recently_finished: Arc<parking_lot::Mutex<std::collections::VecDeque<TaskEntry>>>,
+    /// finished as after its entry is gone. They carry no payload (the fields
+    /// a repair never reads are cleared on the way in), so the cap bounds the
+    /// memory.
+    recently_finished: Arc<parking_lot::Mutex<RecentFinishLog>>,
 }
 
-/// How many reaped task records [`AgentManager`] keeps for the repair pass.
+/// The reaped-task records kept for the frontend repair pass, and the count of
+/// snapshots that have carried them.
+#[derive(Default)]
+struct RecentFinishLog {
+    /// Oldest first.
+    records: std::collections::VecDeque<ReapedRecord>,
+    /// How many [`AgentManager::reconcile_snapshot`] calls have completed.
+    ///
+    /// A record is only evictable once this has moved past the value it was
+    /// recorded with: that is what tells "a frontend has been handed this" from
+    /// "no frontend has ever seen this".
+    snapshots: u64,
+}
+
+impl RecentFinishLog {
+    /// Evict the oldest records a snapshot has already carried.
+    ///
+    /// A record is kept until a snapshot has included it, so a burst that
+    /// reaps more tasks than [`RECENTLY_FINISHED_CAP`] between two repair
+    /// passes loses nothing: the next pass is handed every one of them and
+    /// retires each painted row. Dropping by age alone would lose the tail of
+    /// such a burst, and a row whose completion event was dropped with it would
+    /// spin for ever - the very bug these records exist to repair.
+    ///
+    /// [`RECENTLY_FINISHED_HARD_CAP`] is the leak guard for a manager nobody
+    /// polls: a frontend that never asks for a snapshot would otherwise let the
+    /// list grow with every sub-agent the process ever ran.
+    fn purge(&mut self) {
+        while self.records.len() > RECENTLY_FINISHED_CAP {
+            let carried = self
+                .records
+                .front()
+                .is_some_and(|record| record.carried_at < self.snapshots);
+            if !carried && self.records.len() <= RECENTLY_FINISHED_HARD_CAP {
+                break;
+            }
+            self.records.pop_front();
+        }
+    }
+}
+
+/// One reaped task, with the snapshot count that stood when it was recorded.
+struct ReapedRecord {
+    /// [`RecentFinishLog::snapshots`] at insertion. Below the current count,
+    /// a snapshot has carried this record, so its painted row has had its
+    /// chance to be repaired and the record may be evicted; at the current
+    /// count it has never been seen and must be kept.
+    carried_at: u64,
+    /// The payload-free copy of the reaped entry.
+    entry: TaskEntry,
+}
+
+/// How many already-carried reaped task records [`AgentManager`] keeps for the
+/// repair pass.
 ///
-/// A frontend reconciles on an interval (the GUI's is 1.5 s), so a record only
-/// has to outlive the next pass: 64 records outlive a burst far longer than
-/// that, and evicting the oldest keeps the memory cost constant no matter how
-/// many sub-agents a long run spawns.
+/// Once a snapshot has carried a record, it has no more work to do: any row
+/// painted for that task was retired by the pass that adopted the snapshot.
+/// Keeping one interval's worth (a frontend reconciles every 1.5 s) is ample,
+/// and evicting the oldest keeps the memory cost constant no matter how many
+/// sub-agents a long run spawns.
 pub const RECENTLY_FINISHED_CAP: usize = 64;
+
+/// The point past which unobserved records are dropped anyway.
+///
+/// A record is normally kept until a snapshot carries it, which is what makes
+/// the repair survive a burst larger than [`RECENTLY_FINISHED_CAP`]. A manager
+/// with no frontend never serves a snapshot at all, so this bounds what such a
+/// process can accumulate - 4096 payload-free records are a few hundred
+/// kilobytes, and a frontend polling every 1.5 s could never reap that many
+/// tasks between two passes.
+pub const RECENTLY_FINISHED_HARD_CAP: usize = 4096;
 
 /// The payload-free copy of a reaped task that [`AgentManager`] keeps for the
 /// frontend repair pass.
 ///
-/// Everything a repair needs is copied - the id, its terminal status, the
+/// Everything a repair reads is copied - the id, its terminal status, the
 /// child session, and the fields a completed-history row is built from - and
-/// the two heavy fields are dropped: `result` is up to 32 KB per run and
-/// `error` can be long too, and neither is read by the retirement path
-/// (`App::retire_reconciled_task` builds the history row from the rest).
+/// the payload is dropped: `result` is up to 32 KB per run, `error` can be long
+/// too, and `task_prompt` is the unbounded spawn prompt. None of the three is
+/// read by the retirement path, which builds the history row from the painted
+/// entry and copies only the terminal metadata from the registry
+/// (`App::retire_reconciled_task`), so clearing them here is what keeps a
+/// record small enough for the cap to mean something - and it stops the repair
+/// pass from re-copying every spawn prompt on every pass.
 fn reaped_record(entry: &TaskEntry) -> TaskEntry {
     let mut record = entry.clone();
     record.result = None;
     record.error = None;
+    record.task_prompt = String::new();
     record
 }
 
@@ -710,7 +779,7 @@ impl AgentManager {
             max_background,
             background_timeout_secs,
             has_pending_background: Arc::new(AtomicBool::new(false)),
-            recently_finished: Arc::new(parking_lot::Mutex::new(std::collections::VecDeque::new())),
+            recently_finished: Arc::new(parking_lot::Mutex::new(RecentFinishLog::default())),
         }
     }
 
@@ -2044,24 +2113,23 @@ impl AgentManager {
         completed
     }
 
-    /// Keep the records of the tasks just reaped, evicting the oldest so the
-    /// list never exceeds [`RECENTLY_FINISHED_CAP`].
+    /// Keep the records of the tasks just reaped, then evict whatever a
+    /// snapshot has already carried.
     ///
     /// Called from [`Self::drain_completed`] after the reap itself, never while
-    /// a task-map shard is held: the records list is a separate lock, and
+    /// a task-map shard is held: the records log is a separate lock, and
     /// nesting it inside `DashMap::retain` would widen the window a task-map
     /// reader waits on to cover work that does not touch the map.
     fn remember_reaped(&self, reaped: Vec<TaskEntry>) {
         if reaped.is_empty() {
             return;
         }
-        let mut records = self.recently_finished.lock();
+        let mut log = self.recently_finished.lock();
+        let carried_at = log.snapshots;
         for entry in reaped {
-            records.push_back(entry);
+            log.records.push_back(ReapedRecord { carried_at, entry });
         }
-        while records.len() > RECENTLY_FINISHED_CAP {
-            records.pop_front();
-        }
+        log.purge();
     }
 
     /// The records of the tasks this registry has reaped, oldest first.
@@ -2071,7 +2139,12 @@ impl AgentManager {
     /// task, which is why a record may outlive the row it retires.
     #[must_use]
     pub fn recently_finished(&self) -> Vec<TaskEntry> {
-        self.recently_finished.lock().iter().cloned().collect()
+        self.recently_finished
+            .lock()
+            .records
+            .iter()
+            .map(|record| record.entry.clone())
+            .collect()
     }
 
     /// The registry as a frontend's repair pass must see it: the live tasks
@@ -2085,12 +2158,27 @@ impl AgentManager {
     /// spin it for ever. Including the reaped records lets the pass learn the
     /// terminal status of a task whose entry is gone.
     ///
+    /// Serving a snapshot is also what makes its records evictable
+    /// ([`RecentFinishLog::purge`]): the caller adopts what it is handed, so a
+    /// record nothing has been handed yet is never the one dropped - which is
+    /// what keeps a burst larger than [`RECENTLY_FINISHED_CAP`] from stranding
+    /// the rows it finished.
+    ///
     /// A consumer that reports what the registry *holds* (`list_agents`,
     /// `wait_agents`) keeps using [`Self::tasks_snapshot`]: reaped tasks are
     /// finished, reported work, and are not part of the live list.
     pub async fn reconcile_snapshot(&self) -> Vec<TaskEntry> {
+        // The live map first, then the records: a task reaped between the two
+        // reads is still carried by the records, so it cannot fall between
+        // them. One reaped after both is caught by the next pass, whose purge
+        // cannot have dropped it - it has never been carried.
         let mut snapshot = self.tasks_snapshot().await;
-        snapshot.extend(self.recently_finished());
+        let mut log = self.recently_finished.lock();
+        // This call carries every record held now, so they are all evictable
+        // from here on.
+        log.snapshots = log.snapshots.saturating_add(1);
+        snapshot.extend(log.records.iter().map(|record| record.entry.clone()));
+        log.purge();
         snapshot
     }
 
