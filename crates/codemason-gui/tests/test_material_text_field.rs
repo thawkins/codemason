@@ -7,7 +7,7 @@ mod support_material;
 
 use codemason_gui::material::text_field::{
     DENSE_HEIGHT, HEIGHT, ValuePress, label_floats, outlined_dense_field, outlined_editable_value,
-    outlined_text_field, outlined_value,
+    outlined_revealable_secret_field_with_id, outlined_text_field, outlined_value,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -94,6 +94,62 @@ fn test_material_text_field_secret_variant_masks_its_text() {
     assert!(
         !node.contains("s3cret"),
         "the field never reports the secret: {node}"
+    );
+}
+
+/// The revealable masked field shows its value on a press of its eye and masks
+/// it again on the next one, and the eye is named after the field it belongs
+/// to, so two masked fields on one surface are told apart.
+#[test]
+fn test_material_text_field_reveal_toggle_unmasks_and_masks_again() {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 160.0))
+        .build_ui_state(
+            move |ui, state: &mut (String, bool)| {
+                let (text, revealed) = state;
+                outlined_revealable_secret_field_with_id(
+                    ui,
+                    &palette,
+                    egui::Id::unique("reveal-test"),
+                    "API key",
+                    text,
+                    None,
+                    false,
+                    revealed,
+                );
+            },
+            ("tvly-abc".to_string(), false),
+        );
+    // Masked: it is a password input and never reports what it holds.
+    let masked = harness
+        .get_by_role_and_label(Role::PasswordInput, "API key")
+        .accesskit_node()
+        .value()
+        .unwrap_or_default();
+    assert!(
+        !masked.contains("tvly-abc"),
+        "the masked field reports the key: {masked}"
+    );
+    // The eye unmasks it, and the field then reads as the value it holds.
+    harness.get_by_label("Show API key").click();
+    harness.run();
+    assert!(harness.state().1, "the eye flipped the flag");
+    let shown = harness
+        .get_by_role_and_label(Role::TextInput, "API key")
+        .accesskit_node()
+        .value()
+        .unwrap_or_default();
+    assert_eq!(shown, "tvly-abc", "the revealed field shows its value");
+    // And masks it again, so a look is not a decision to leave it in clear.
+    harness.get_by_label("Hide API key").click();
+    harness.run();
+    assert!(!harness.state().1, "the eye flipped it back");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::PasswordInput, "API key")
+            .is_some(),
+        "the field masks its value again"
     );
 }
 

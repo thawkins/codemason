@@ -17,16 +17,23 @@
 //! monospace text in a [`DENSE_HEIGHT`] outline, its label carried only as the
 //! accessible name.
 //!
+//! [`outlined_revealable_secret_field_with_id`] is the masked field with an eye
+//! at its trailing edge, so the reader can look at what they pasted and mask it
+//! again; [`outlined_secret_field`] is the plain masked field, which a spec that
+//! forbids showing a credential in clear text keeps.
+//!
 //! Dependencies: `egui`, `codemason-app-core` (the bound field's buffer), and
-//! this crate's palette and metrics.
+//! this crate's palette, metrics and icons.
 
 use codemason_app_core::input_field::InputField;
 use egui::{
-    Color32, CornerRadius, Frame, Id, Rect, Response, Sense, Shape, Stroke, StrokeKind, TextEdit,
-    Vec2,
+    Color32, CornerRadius, Frame, Id, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind,
+    TextEdit, Vec2, WidgetInfo,
 };
 
-use super::{content_colour, text_galley};
+use super::icon_button::{DENSE_ICON_SIZE, DENSE_SIZE};
+use super::{content_colour, icon_galley, paint_focus_ring, paint_state_layer, text_galley};
+use crate::icons::Icon;
 use crate::metrics::{radius, text_size};
 use crate::palette::{Palette, rgb};
 
@@ -108,6 +115,7 @@ pub fn outlined_text_field(
         label,
         text,
         false,
+        None,
         supporting,
         error,
     )
@@ -142,7 +150,7 @@ pub fn outlined_text_field_with_id(
     supporting: Option<&str>,
     error: bool,
 ) -> Response {
-    field(ui, palette, id, label, text, false, supporting, error)
+    field(ui, palette, id, label, text, false, None, supporting, error)
 }
 
 /// [`outlined_text_field`] for a field whose text is a secret: the editor
@@ -177,6 +185,7 @@ pub fn outlined_secret_field(
         label,
         text,
         true,
+        None,
         supporting,
         error,
     )
@@ -207,7 +216,85 @@ pub fn outlined_secret_field_with_id(
     supporting: Option<&str>,
     error: bool,
 ) -> Response {
-    field(ui, palette, id, label, text, true, supporting, error)
+    field(ui, palette, id, label, text, true, None, supporting, error)
+}
+
+/// [`outlined_secret_field_with_id`] with an eye at the field's trailing edge
+/// that unmasks what it holds, and masks it again on a second press, so a key
+/// pasted from a password manager can be checked against what the engine needs.
+///
+/// The toggle is drawn inside the field's own `rect` rather than allocated
+/// after it, so the field keeps its full width in the layout and a click on the
+/// eye never moves the caret. Its accessible name names the field it belongs to
+/// (`Show Tavily API key`), because a dialog may hold several masked fields at
+/// once.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the field fills its available width.
+/// * `palette` - the colours.
+/// * `id` - the editor's id, unique among the fields drawn at once.
+/// * `label` - the field's label, also its accessible name.
+/// * `text` - the text being edited.
+/// * `supporting` - optional supporting (or error) text under the field.
+/// * `error` - whether the field is in the error state.
+/// * `revealed` - whether the value is drawn in clear text; a press on the eye
+///   flips it, and the caller keeps it (egui memory, not app state).
+///
+/// # Returns
+///
+/// The response of the text edit inside the field (`id`).
+pub fn outlined_revealable_secret_field_with_id(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    supporting: Option<&str>,
+    error: bool,
+    revealed: &mut bool,
+) -> Response {
+    field(
+        ui,
+        palette,
+        id,
+        label,
+        text,
+        true,
+        Some(revealed),
+        supporting,
+        error,
+    )
+}
+
+/// The accessible name (and hover text) of the reveal toggle beside the masked
+/// field labelled `label`, while the value is masked.
+///
+/// # Arguments
+///
+/// * `label` - the field's label.
+///
+/// # Returns
+///
+/// The toggle's name.
+#[must_use]
+pub fn show_secret_label(label: &str) -> String {
+    format!("Show {label}")
+}
+
+/// The accessible name (and hover text) of the reveal toggle beside the field
+/// labelled `label`, while the value is shown in clear text.
+///
+/// # Arguments
+///
+/// * `label` - the field's label.
+///
+/// # Returns
+///
+/// The toggle's name.
+#[must_use]
+pub fn hide_secret_label(label: &str) -> String {
+    format!("Hide {label}")
 }
 
 /// Draw an outlined field bound to an app-core [`InputField`], so egui's own
@@ -570,7 +657,13 @@ fn editor_selection(ctx: &egui::Context, id: Id) -> Option<(usize, usize)> {
         .map(|range| (range.secondary.index.0, range.primary.index.0))
 }
 
-/// Draw the outlined field, masking its text when `password` is set.
+/// Draw the outlined field, masking its text when `password` is set and drawing
+/// a reveal toggle at its trailing edge when `reveal` is given.
+///
+/// `reveal` holds the caller's own flag: the value is masked while it is
+/// `false`, and a press on the toggle flips it, so the next frame draws the
+/// text in clear. A `reveal` of `Some` reserves the toggle's width out of the
+/// edit, which is why it has to be known here rather than drawn afterwards.
 fn field(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -578,6 +671,7 @@ fn field(
     label: &str,
     text: &mut String,
     password: bool,
+    reveal: Option<&mut bool>,
     supporting: Option<&str>,
     error: bool,
 ) -> Response {
@@ -590,15 +684,24 @@ fn field(
     // under the edit now.
     let border_slot = ui.painter().add(Shape::Noop);
     let input = input_rect(rect);
+    // A revealed value is a value in clear text: the mask is off and so is the
+    // editor's password mode, which is what a reader's screen reader reports.
+    let revealed = reveal.as_deref().copied().unwrap_or(false);
+    let edit_area = if reveal.is_some() {
+        let right = (input.right() - DENSE_SIZE).max(input.left());
+        Rect::from_min_max(input.min, egui::pos2(right, input.max.y))
+    } else {
+        input
+    };
     let on_surface = content_colour(ui, palette, rgb(m3.on_surface));
     let edit = TextEdit::singleline(text)
         .id(id)
         .frame(Frame::NONE)
         .font(egui::FontId::proportional(INPUT_SIZE))
-        .password(password)
+        .password(password && !revealed)
         .text_color(on_surface)
-        .desired_width(input.width());
-    let response = ui.place(input, edit);
+        .desired_width(edit_area.width());
+    let response = ui.place(edit_area, edit);
     if field.clicked() {
         ui.memory_mut(|m| m.request_focus(response.id));
     }
@@ -613,7 +716,65 @@ fn field(
         supporting,
     };
     decorate(ui, palette, rect, border_slot, &look);
+    if let Some(flag) = reveal {
+        if reveal_toggle(ui, palette, rect, id.with("reveal"), label, revealed).clicked() {
+            *flag = !*flag;
+        }
+    }
     response
+}
+
+/// Draw the reveal toggle at the trailing edge of the field `rect`.
+///
+/// The toggle is a Material icon button drawn inside the field rather than
+/// allocated after it, so the field keeps its full width in the layout; it is
+/// registered after the field, so a press on the eye is the eye's and never the
+/// field's (which would move the caret).
+///
+/// # Arguments
+///
+/// * `ui` - the ui the field is drawn in.
+/// * `palette` - the colours.
+/// * `rect` - the field's rect; the toggle sits inside its trailing padding.
+/// * `id` - the toggle's own id, unique among the fields drawn at once.
+/// * `label` - the field's label, which names the toggle.
+/// * `shown` - whether the value is currently in clear text, which decides the
+///   icon and the toggle's name.
+///
+/// # Returns
+///
+/// The toggle's response: `clicked()` when the reader asked for the other
+/// state, and its hover text; `Tab` reaches it, so the eye is usable without a
+/// mouse.
+fn reveal_toggle(
+    ui: &egui::Ui,
+    palette: &Palette,
+    rect: Rect,
+    id: Id,
+    label: &str,
+    shown: bool,
+) -> Response {
+    let (name, icon) = if shown {
+        (hide_secret_label(label), Icon::EyeOff)
+    } else {
+        (show_secret_label(label), Icon::Eye)
+    };
+    let target = Rect::from_center_size(
+        egui::pos2(rect.right() - PADDING - DENSE_SIZE / 2.0, rect.center().y),
+        Vec2::splat(DENSE_SIZE),
+    );
+    let response = ui.interact(target, id, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &name));
+    if ui.is_rect_visible(target) {
+        let content = content_colour(ui, palette, rgb(palette.m3.on_surface_variant));
+        let radius = CornerRadius::same((DENSE_SIZE / 2.0) as u8);
+        paint_state_layer(ui, &response, radius, content);
+        let glyph = icon_galley(ui, icon, DENSE_ICON_SIZE, content);
+        ui.painter()
+            .galley(target.center() - glyph.size() / 2.0, glyph, content);
+        paint_focus_ring(ui, &response, radius, palette);
+    }
+    response.on_hover_text(name)
 }
 
 /// Where the caret and selection sit in the value an [`outlined_value`] field
