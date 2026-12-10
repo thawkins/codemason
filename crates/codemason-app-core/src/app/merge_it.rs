@@ -363,7 +363,7 @@ impl App {
                 return;
             }
         };
-        if let Err(message) = self.merge_source_for(&request) {
+        if let Err(message) = self.request_source_for(&request) {
             self.open_notice(MERGE_IT_REFUSED_TITLE, message, None);
             return;
         }
@@ -442,7 +442,7 @@ impl App {
             request,
             ..
         } = pending;
-        let (remote, source) = match self.merge_source_for(&request) {
+        let (remote, source) = match self.request_source_for(&request) {
             Ok(pair) => pair,
             Err(message) => {
                 self.open_notice(MERGE_IT_REFUSED_TITLE, message, None);
@@ -529,16 +529,16 @@ impl App {
     /// binding rather than from the focused project.
     ///
     /// The binding names the host, repository and forge it was made against, and
-    /// that is the request this press was asked to merge: a project record that
-    /// has since been re-pointed at another remote must not redirect it, and
-    /// this is also what reaches a GitHub Enterprise host through its configured
-    /// API URL.
+    /// that is the request the press asked about: a project record that has
+    /// since been re-pointed at another remote must not redirect it, and this is
+    /// also what reaches a GitHub Enterprise host through its configured API
+    /// URL. Both entries that act on a bound request read it through here.
     ///
     /// # Errors
     ///
     /// Returns why no client could be built: an unknown forge spelling, or no
     /// credentials for the host.
-    fn merge_source_for(
+    pub(crate) fn request_source_for(
         &self,
         request: &SessionRequest,
     ) -> Result<(ProjectRemote, RequestSource), String> {

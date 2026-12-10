@@ -100,6 +100,10 @@ impl App {
             // alert box that says why it cannot be merged.
             self.poll_merge_it_result();
 
+            // And **Check it**: start the check once the request has been read
+            // from its forge, or raise the alert box that says why it cannot be.
+            self.poll_check_it_result();
+
             // Surface OTLP metric-export failures ("Agent Notice" + auto-disable
             // after repeated failures). The exporter records outcomes on the
             // tokio runtime, so this poll is the only path that reaches the UI.

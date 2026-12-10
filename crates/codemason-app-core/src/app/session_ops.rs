@@ -28,10 +28,10 @@ use codemason_types::caret::CaretEdit;
 // State types from app/state.rs
 use crate::app::state::{
     App, ConnectorCatalogueInstallResult, ContextAction, ContextItem, ContextItems,
-    ContextMenuState, ContextPartitionSnapshot, FileMenuEntry, FileMenuState, LlmRequestStat,
-    LlmStatsSummary, LogEntry, LogLevel, MessageOrigin, PendingQuestion, PlanDecision,
-    PluginStoreBrowser, PluginStoreInstallResult, ProviderSetupStep, QuestionOutcome, QueuedInput,
-    SelectionPane, SettledQuestion, StorePane, atomic_config_update, image_mime_type,
+    ContextMenuState, ContextPartitionSnapshot, FileMenuEntry, FileMenuState, FixedTurnOutcome,
+    LlmRequestStat, LlmStatsSummary, LogEntry, LogLevel, MessageOrigin, PendingQuestion,
+    PlanDecision, PluginStoreBrowser, PluginStoreInstallResult, ProviderSetupStep, QuestionOutcome,
+    QueuedInput, SelectionPane, SettledQuestion, StorePane, atomic_config_update, image_mime_type,
     is_image_path, percent_decode_path, save_clipboard_image_to_temp,
 };
 
@@ -39,6 +39,7 @@ use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
 
 // Helpers
 use crate::app::autofix::current_branch;
+use crate::app::check_it::stored_state_refusal;
 use crate::app::helpers::{MentionSpan, short_id, short_session_id};
 use crate::app::wrap_it::branch_is_protected;
 
@@ -1316,12 +1317,18 @@ impl App {
     /// * `origin` - the command that dispatched it; never
     ///   [`MessageOrigin::User`], so the text is neither history nor a command.
     /// * `label` - how the status line names that command, e.g. `check it`.
+    ///
+    /// # Returns
+    ///
+    /// What became of the instruction. A caller that reports the dispatch to the
+    /// reader reads this rather than assuming a turn started: a full queue starts
+    /// nothing and queues nothing.
     pub(crate) fn dispatch_fixed_turn(
         &mut self,
         prompt: String,
         origin: MessageOrigin,
         label: &str,
-    ) {
+    ) -> FixedTurnOutcome {
         let busy = self.session.is_processing
             || self.session.cancel_flag.is_some()
             || self.session.compact_in_progress
@@ -1332,7 +1339,7 @@ impl App {
                 self.status = format!(
                     "[warn] {label}: the queue is full - wait for the current turn to finish"
                 );
-                return;
+                return FixedTurnOutcome::QueueFull;
             }
             self.session.input_queue.push_back(QueuedInput {
                 text: prompt,
@@ -1340,9 +1347,10 @@ impl App {
                 origin,
             });
             self.status = format!("{label}: queued behind the running turn");
-            return;
+            return FixedTurnOutcome::Queued;
         }
         self.dispatch_message(prompt, Vec::new(), origin);
+        FixedTurnOutcome::Dispatched
     }
 
     /// Set the status line to a working/in-progress message and record it in history.
@@ -4038,6 +4046,38 @@ impl App {
                     LogLevel::Warn,
                     "wrap it: queued instruction dropped - the checkout is no longer on a branch \
                      that may be pushed"
+                        .to_string(),
+                );
+                return false;
+            }
+        }
+        // A queued **Check it** instruction is checked again here too. The press
+        // read the request from its forge before queueing, but the turn it then
+        // waited behind can have closed or merged that request, or unbound the
+        // session, and the instruction would ask for a check of something that is
+        // no longer there to check. The re-read is the stored binding, not the
+        // forge: like the **Wrap it** guard above this path stays local, because a
+        // queued entry must not hold the input drain on a network round trip. That
+        // makes this a last look at the row the Auto-fix poll keeps current, not a
+        // second verification.
+        if origin == MessageOrigin::CheckIt {
+            let bound = match self.session.session_id.clone() {
+                Some(id) => self.session_request_of(&id),
+                None => Ok(None),
+            };
+            let refusal = match bound {
+                Ok(Some(request)) => stored_state_refusal(&request),
+                Ok(None) => {
+                    Some("this session is no longer bound to a pull or merge request.".to_string())
+                }
+                Err(message) => Some(message),
+            };
+            if let Some(reason) = refusal {
+                self.status =
+                    format!("[warn] check it: the queued instruction was dropped - {reason}");
+                self.push_log_no_agent(
+                    LogLevel::Warn,
+                    "check it: queued instruction dropped - there is no open bound request"
                         .to_string(),
                 );
                 return false;
