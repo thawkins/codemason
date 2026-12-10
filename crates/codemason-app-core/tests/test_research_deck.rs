@@ -92,10 +92,14 @@ fn agent_notices(events: &[Event]) -> String {
 // -- FR-001: the arm runs the orchestration --------------------------------
 
 #[tokio::test]
-async fn test_deck_command_sets_a_waiting_status_line() {
+async fn test_deck_command_leaves_the_status_line_alone() {
     let (_dir, mut app) = fixture("status");
+    let status_before = app.status.clone();
     app.execute_slash_command("/research deck deckspec").await;
-    assert_eq!(app.status, "[wait] research: deck 'deckspec'...");
+    assert_eq!(
+        app.status, status_before,
+        "the run's card reports it, never the status line"
+    );
 }
 
 #[tokio::test]

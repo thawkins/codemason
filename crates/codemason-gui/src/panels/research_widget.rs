@@ -18,13 +18,18 @@
 //!
 //! | band | what it says | replaced |
 //! | --- | --- | --- |
-//! | header | the run's name, and a marker that turns while it runs | `Research progress - <name>` |
+//! | header | `Codemason Research Tool: <run>`, and a marker that turns while it runs | `Research progress - <name>` |
 //! | topic | what the run is about, one line | `Topic: ...` |
 //! | rail ([`crate::material::stepper`]) | which phase the run is in, of the phases it has reported | one row per step |
 //! | activity | the last step's detail, one line, cut at the edge | the detail of every row |
 //! | counters | `12 fetched - 1 failed - 3 excluded`, zeros omitted | `Web fetch totals: ...` |
 //! | bar | how much of the web phase's window has gone | `Web phase: 41s left`, re-drawn every second |
 //! | disclosure | `28 steps`, opening the log these replaced | the log itself |
+//!
+//! The rail, the activity line and the counters are a summary of what the run
+//! did, so a running card does not carry them: while the marker turns the card
+//! is its headline, its topic, the web phase's window and the disclosure, and
+//! the three bands appear once the run has stopped.
 //!
 //! Three rules do the work, and they are the reason a step is not simply
 //! redrawn smaller:
@@ -65,8 +70,14 @@ use crate::material::strip::{Weight, line};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
-/// Accessible name of a run's card, before the run's own name.
-pub const RUN_LABEL: &str = "Research progress";
+/// What a run's card puts before the run's own name, so one line of a long
+/// transcript says both what the card is and which run it belongs to
+/// (`Codemason Research Tool: rust-async`).
+///
+/// The card's accessible name is the same string as the headline it draws, so
+/// the label a screen reader announces contains the text on screen
+/// (WCAG 2.5.3, label in name).
+pub const TOOL_LABEL: &str = "Codemason Research Tool:";
 
 /// Accessible name of a research run's phase rail.
 pub const PHASES_LABEL: &str = "Research phases";
@@ -442,7 +453,7 @@ pub fn run_ui(ui: &mut egui::Ui, palette: &Palette, progress: &ResearchProgress)
         ui.add_space(space::XS);
         match &progress.deck {
             Some(deck) => deck_body(ui, palette, progress, deck, outcome),
-            None => research_body(ui, palette, progress),
+            None => research_body(ui, palette, progress, outcome),
         }
     });
     let response = ui.interact(
@@ -450,8 +461,21 @@ pub fn run_ui(ui: &mut egui::Ui, palette: &Palette, progress: &ResearchProgress)
         ui.scope_id().with(("research_run", &progress.name)),
         Sense::hover(),
     );
-    let name = format!("{RUN_LABEL} - {}", progress.name);
+    let name = headline(progress);
     response.widget_info(|| WidgetInfo::labeled(Role::Group, true, &name));
+}
+
+/// The words the card's headline draws, and the accessible name it carries.
+///
+/// # Arguments
+///
+/// * `progress` - the run's live tracker.
+///
+/// # Returns
+///
+/// `Codemason Research Tool: <name>` for the run.
+fn headline(progress: &ResearchProgress) -> String {
+    format!("{TOOL_LABEL} {}", progress.name)
 }
 
 /// The card's first row: a marker, the run's name and, once it has stopped, the
@@ -464,7 +488,7 @@ fn header(ui: &mut egui::Ui, palette: &Palette, progress: &ResearchProgress, out
         marker(ui, palette, outcome);
         ui.add_space(space::SM);
         ui.label(
-            RichText::new(&progress.name)
+            RichText::new(headline(progress))
                 .font(label_large(ui.ctx()))
                 .color(rgb(palette.m3.on_surface)),
         );
@@ -500,17 +524,36 @@ fn state_badge(outcome: Outcome) -> Option<(BadgeTone, &'static str)> {
 }
 
 /// A research run's rail, activity, counters, deadline bar and log.
-fn research_body(ui: &mut egui::Ui, palette: &Palette, progress: &ResearchProgress) {
-    let rows = phase_rows(progress);
-    let steps: Vec<Step<'_>> = rows
-        .iter()
-        .map(|row| Step::new(phase_title(row.phase), row.state))
-        .collect();
-    if !steps.is_empty() {
-        stepper(ui, palette, &steps, PHASES_LABEL);
+///
+/// # Arguments
+///
+/// * `ui` - the card's body.
+/// * `palette` - the colours to draw with.
+/// * `progress` - the run's live tracker.
+/// * `outcome` - whether the run is still going.
+fn research_body(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    progress: &ResearchProgress,
+    outcome: Outcome,
+) {
+    // A running card carries no status block: its marker already says the run is
+    // under way, and the phase, the activity and the counts are the summary of
+    // what the run did, so they are drawn once it has stopped. Until then the
+    // card is its headline, its topic, the web phase's window while that window
+    // is open, and the disclosure onto the live log.
+    if outcome != Outcome::Running {
+        let rows = phase_rows(progress);
+        let steps: Vec<Step<'_>> = rows
+            .iter()
+            .map(|row| Step::new(phase_title(row.phase), row.state))
+            .collect();
+        if !steps.is_empty() {
+            stepper(ui, palette, &steps, PHASES_LABEL);
+        }
+        ui.add_space(space::XS);
+        activity_and_counts(ui, palette, progress);
     }
-    ui.add_space(space::XS);
-    activity_and_counts(ui, palette, progress);
     deadline(ui, palette, progress);
     let record = record(progress);
     log(
@@ -534,29 +577,33 @@ fn deck_body(
     outcome: Outcome,
 ) {
     let running = outcome == Outcome::Running;
-    let mut states: Vec<StepState> = deck
-        .rows
-        .iter()
-        .map(|row| stage_state(row.status))
-        .collect();
-    // The stage the run is in is the last one it started; a deck run walks its
-    // fixed list in order, so the newest start is the last one reported.
-    let current = deck
-        .rows
-        .iter()
-        .rposition(|row| row.status == DeckStepStatus::Started);
-    settle_open_states(&mut states, running, current);
-    let steps: Vec<Step<'_>> = deck
-        .rows
-        .iter()
-        .zip(states)
-        .map(|(row, state)| Step::new(row.stage.label(), state))
-        .collect();
-    if !steps.is_empty() {
-        stepper(ui, palette, &steps, STAGES_LABEL);
+    // As for a session run, a deck run's rail and counts appear once it has
+    // stopped; its failure reason is drawn whenever there is one.
+    if !running {
+        let mut states: Vec<StepState> = deck
+            .rows
+            .iter()
+            .map(|row| stage_state(row.status))
+            .collect();
+        // The stage the run is in is the last one it started; a deck run walks its
+        // fixed list in order, so the newest start is the last one reported.
+        let current = deck
+            .rows
+            .iter()
+            .rposition(|row| row.status == DeckStepStatus::Started);
+        settle_open_states(&mut states, running, current);
+        let steps: Vec<Step<'_>> = deck
+            .rows
+            .iter()
+            .zip(states)
+            .map(|(row, state)| Step::new(row.stage.label(), state))
+            .collect();
+        if !steps.is_empty() {
+            stepper(ui, palette, &steps, STAGES_LABEL);
+        }
+        ui.add_space(space::XS);
+        activity_and_counts(ui, palette, progress);
     }
-    ui.add_space(space::XS);
-    activity_and_counts(ui, palette, progress);
     if let Some(reason) = &deck.failure {
         line(
             ui,

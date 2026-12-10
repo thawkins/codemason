@@ -1238,15 +1238,19 @@ async fn research_bare_and_unknown_subcommands_report_errors() {
 #[tokio::test]
 async fn research_create_with_every_run_flag_seeds_progress() {
     let (_g, _e, _t, mut app) = isolated_app();
+    let status_before = app.status.clone();
     app.execute_slash_command(
         "/research create flagged a concrete 2024 rust async runtime comparison \
          --max-concepts 3 --max-findings 4 --papers --no-oa --url-cloak --depth deep",
     )
     .await;
-    assert_eq!(app.status, "[wait] research: flagged...");
     assert!(
         app.research_progress.iter().any(|p| p.name == "flagged"),
         "a progress tracker is seeded"
+    );
+    assert_eq!(
+        app.status, status_before,
+        "the run's card reports it, never the status line"
     );
 }
 
@@ -1398,11 +1402,15 @@ async fn research_cluster_with_a_model_spawns_the_extraction_and_reports_failure
     app.session.selected_model_ctx_window = Some(1_048_576);
     let mut rx = app.event_bus.clone().subscribe();
 
+    let status_before = app.status.clone();
     app.execute_slash_command("/research cluster kilo").await;
     assert!(
-        app.status.contains("reading sources"),
-        "got: {}",
-        app.status
+        app.research_progress.iter().any(|p| p.name == "kilo"),
+        "the cluster run seeds its progress card"
+    );
+    assert_eq!(
+        app.status, status_before,
+        "the run's card reports it, never the status line"
     );
 
     // The failure arrives as the run's terminal progress report.

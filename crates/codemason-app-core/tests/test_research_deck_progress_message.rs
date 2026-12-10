@@ -9,7 +9,7 @@
 //!   bubble per stage, so a twelve-stage run does not bury the transcript;
 //! - a report that arrives before the handler seeded the tracker still lands on
 //!   the right run, because the tracker is keyed by research item name;
-//! - the status bar carries the live stage and its unit count, and a refused run
+//! - the run's card carries the live stage and its unit count, and a refused run
 //!   never claims to be complete.
 
 use codemason_app_core::app::App;
@@ -129,7 +129,7 @@ fn test_a_stage_row_replaces_itself_rather_than_appending() {
 }
 
 #[test]
-fn test_unit_reports_render_their_counter_in_the_status_bar() {
+fn test_unit_reports_render_their_counter_in_the_run_card() {
     let mut app = app_with_session();
     report(
         &mut app,
@@ -138,13 +138,13 @@ fn test_unit_reports_render_their_counter_in_the_status_bar() {
     );
 
     assert!(
-        app.status.contains("enrich findings 3/12"),
-        "the status bar carries the live unit count: {}",
-        app.status
+        window_text(&app).contains("[3/12]"),
+        "the card carries the live unit count:\n{}",
+        window_text(&app)
     );
     assert!(
-        !app.status.starts_with("[ok]"),
-        "an in-flight stage is not a completion: {}",
+        !app.status.contains("enrich"),
+        "a run reports its stages on its card, not the status line: {}",
         app.status
     );
 }
@@ -174,7 +174,7 @@ fn test_a_missing_tracker_is_created_on_demand() {
 }
 
 #[test]
-fn test_finishing_reports_complete_and_expires_the_status() {
+fn test_finishing_reports_complete_on_the_run_card() {
     let mut app = app_with_session();
     report(
         &mut app,
@@ -188,8 +188,8 @@ fn test_finishing_reports_complete_and_expires_the_status() {
     );
 
     assert!(
-        app.status.contains("complete"),
-        "a finished deck run says so: {}",
+        !app.status.contains("deck"),
+        "a finished run reports on its card, not the status line: {}",
         app.status
     );
     assert!(

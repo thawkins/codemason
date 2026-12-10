@@ -122,10 +122,9 @@ fn clarification_answered(answer: &str) -> bool {
 /// Publish the terminal failure report for research run `name`.
 ///
 /// The TUI's progress handler treats a finalize-phase error as the end of the
-/// run: it marks the run's tracker finished and replaces the `[wait]` status
-/// with a `[warn]` one. Without this, a failed run (including a cancelled
-/// clarification) leaves the status bar on `[wait]` indefinitely, because
-/// `[wait]` is never auto-expired.
+/// run: it marks the run's tracker failed and records the failure on the run's
+/// progress card. Without this, a failed run (including a cancelled
+/// clarification) leaves its card reading `running` indefinitely.
 fn publish_run_failed(event_bus: &EventBus, session_id: &str, name: &str, error: &str) {
     use crate::research_progress::{SessionPhase, encode_cluster_progress_event};
     event_bus.publish(Event::AgentNotice {
@@ -464,9 +463,7 @@ impl App {
         invocation: String,
     ) {
         use codemason_research::cli::ResearchCliCommand;
-        use codemason_research::{
-            OutputFormat, ResearchIo, ResearchManager, ResearchMode, ResearchName,
-        };
+        use codemason_research::{ResearchIo, ResearchManager, ResearchName};
 
         if matches!(cmd, ResearchCliCommand::Help) {
             self.show_research_help();
@@ -550,16 +547,15 @@ impl App {
                     ));
                     return;
                 }
-                // Use the `[wait]` prefix so the status is treated as
-                // async-in-progress and NOT auto-expired to "ready" by
-                // [`App::arm_status_expiry`] while the background research
-                // session is still running. The live progress events update
-                // this status per-phase (see the AgentNotice handler), and
-                // the completion notice sets a terminal status.
+                // A run reports in its own progress card in the message
+                // window, so it writes nothing to the status line: the card
+                // carries the name, topic, phases and counts, and a status
+                // line repeating them was a second, coarser copy of the same
+                // run. Only a command that refuses before starting (an invalid
+                // name, a name already running) still leaves a status behind.
                 let Some(live) = self.claim_research_run("create", &name) else {
                     return;
                 };
-                self.status = format!("[wait] research: {name}...");
                 self.push_log_no_agent(
                     LogLevel::Info,
                     if !from_urls.is_empty() {
@@ -571,6 +567,14 @@ impl App {
                         format!("research: create '{name}' for topic: {topic}")
                     },
                 );
+                // Record the command line that ran, verbatim, so the message
+                // window says what produced the run whose card follows it. The
+                // card carries everything else the run reports (topic, phases,
+                // counts), and the status line carries nothing.
+                self.session.force_new_message = true;
+                self.append_assistant_text(&format!(
+                    "From: /research create\n```\n{invocation}\n```"
+                ));
                 // Seed the live progress tracker so the message window shows
                 // a log list of each phase as it runs. Each `/research
                 // create` gets its own tracker so older runs stay visible.
@@ -638,10 +642,6 @@ impl App {
                 let session = ctx.build_session(&name, &config);
                 let observer = ctx.observer(&name, &topic);
                 let name_for_spawn = name.clone();
-                let topic_for_assistant = topic.clone();
-                let from_urls_for_msg = config.input.from_urls.clone();
-                let from_files_for_msg = config.input.from_files.clone();
-                let mode_override = config.engine.mode;
                 tokio::spawn(async move {
                     let _live = live;
                     let name = name_for_spawn;
@@ -670,47 +670,6 @@ impl App {
                         }
                     }
                 });
-                let resolved_format = format
-                    .as_deref()
-                    .and_then(OutputFormat::parse)
-                    .unwrap_or(if mode_override == ResearchMode::Competitive {
-                        OutputFormat::ComparisonTable
-                    } else {
-                        OutputFormat::Report
-                    })
-                    .as_str();
-                let resolved_mode = mode_override.as_str();
-                let subject_line = if topic_for_assistant.is_empty() {
-                    if !from_urls_for_msg.is_empty() {
-                        format!("URL(s): {}", from_urls_for_msg.join(", "))
-                    } else if !from_files_for_msg.is_empty() {
-                        let paths: Vec<String> = from_files_for_msg
-                            .iter()
-                            .map(|p| p.display().to_string())
-                            .collect();
-                        format!("File(s): {}", paths.join(", "))
-                    } else {
-                        "Topic: (none given)".to_string()
-                    }
-                } else {
-                    format!("Topic: {topic_for_assistant}")
-                };
-                // Echo the full command line first so the message window
-                // records exactly what was run (every argument verbatim)
-                // immediately above the run's output.
-                let rendered = format!(
-                    "From: /research create\n\
-                     ```\n\
-                     {invocation}\n\
-                     ```\n\n\
-                     [note] **Gathering sources for `{name}`...**\n\n\
-                     {subject_line}\n\
-                     Mode: `{resolved_mode}`\n\
-                     Format: `{resolved_format}`\n\n\
-                     Watch the progress log below for each phase (setup, web, local, specs, synthesize, assemble, finalize).\n\
-                     Tip: run `/research list` once finished, or `/research open {name}` to view the result."
-                );
-                self.append_assistant_text(&rendered);
             }
             ResearchCliCommand::List { all, json } => {
                 self.status = format!(
@@ -852,7 +811,6 @@ impl App {
                 let Some(live) = self.claim_research_run("continue", &name) else {
                     return;
                 };
-                self.status = format!("[wait] research: continue {name}...");
                 self.push_log_no_agent(LogLevel::Info, format!("research: continue '{name}'"));
                 self.begin_research_progress(crate::research_progress::ResearchProgress::new(
                     &name, "continue",
@@ -923,7 +881,6 @@ impl App {
                 let Some(live) = self.claim_research_run("update", &name) else {
                     return;
                 };
-                self.status = format!("[wait] research: update {name}...");
                 self.push_log_no_agent(LogLevel::Info, format!("research: update '{name}'"));
                 self.begin_research_progress(crate::research_progress::ResearchProgress::new(
                     &name,
@@ -1065,8 +1022,6 @@ impl App {
                             crate::research_progress::ResearchProgress::new(&name, &name)
                                 .completing_at_finalize(),
                         );
-                        self.status =
-                            format!("[wait] research: cluster '{name}' reading sources...");
                         self.append_assistant_text(&format!(
                             "From: /research cluster\n\n[note] **Clustering `{name}`**{}... \
                              Watch the progress log below.",
@@ -1411,10 +1366,30 @@ impl App {
             ));
             return None;
         }
+        // A run started, so record the launch. The count only ever grows:
+        // completion does not decrement it, which is what lets
+        // [`App::execute_slash_command`](crate::app::App::execute_slash_command)
+        // tell a launch of its own from another run's completion.
+        self.research_runs_launched
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Some(LiveRunGuard {
             runs: self.research_live_runs.clone(),
             name: name.to_string(),
         })
+    }
+
+    /// How many `/research` runs this app has ever launched.
+    ///
+    /// A run reports in its own progress card rather than the status line, so
+    /// its `[wait]` prefix no longer tells
+    /// [`App::execute_slash_command`](crate::app::App::execute_slash_command)
+    /// that the command handed its completion to a background task. The caller
+    /// compares this count before and after a command instead: it is monotonic,
+    /// so a run finishing elsewhere cannot look like a launch and a run that
+    /// begins and ends within the command is still counted.
+    pub fn research_runs_launched(&self) -> u64 {
+        self.research_runs_launched
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Run `work` in the background and publish its result as one
@@ -1570,7 +1545,6 @@ impl App {
         let Some(live) = self.claim_research_run("deck", &name) else {
             return;
         };
-        self.status = format!("[wait] research: deck '{name}'...");
         let progress = crate::deck_progress::DeckProgressAdapter::new(
             self.event_bus.clone(),
             session_id.clone(),

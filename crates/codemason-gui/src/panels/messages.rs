@@ -662,6 +662,11 @@ fn settled_plan_card_height(rows: RowHeights) -> f32 {
 /// card's padding, its header, the topic, the phase rail, the activity line,
 /// the counts and the disclosure row.
 ///
+/// This is the card once the run has stopped, which is the tallest it takes: a
+/// running card draws no rail, activity line or counts (see
+/// [`crate::panels::research_widget`]), so the estimate runs a few rows long
+/// until the run ends and the measured height replaces it.
+///
 /// Its opened log is not modelled, as an opened Auto-fix row's details are
 /// not: the estimate only has to be close, because the card is measured once
 /// it is laid out and the view keeps that height from then on.

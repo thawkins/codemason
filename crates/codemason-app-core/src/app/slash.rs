@@ -4339,18 +4339,32 @@ Usage: `/telemetry help|on|off|setup|counters|logs [<level>]`",
         self.add_to_history(raw.to_string());
 
         // Remember the status line and the expiry state that owns it, so a
-        // command that leaves the status alone can leave the timer alone too.
+        // command that leaves the status alone can leave the timer alone too,
+        // and the number of `/research` launches so far, so a command that
+        // starts one can tell it handed the completion to a background task.
         let status_before = self.status.clone();
         let expiry_before = self.status_set_at;
         let snapshot_before = std::mem::take(&mut self.status_snapshot);
+        let research_launches_before = self.research_runs_launched();
 
         // Call the original implementation moved to an inner function.
         Box::pin(self.execute_slash_command_inner(raw)).await;
 
         // If the command spawned an async task (status begins with [wait]), defer
         // the "Finished" log entry - poll_*_result will emit it once the
-        // background work completes.
-        if self.status.starts_with("[wait]") {
+        // background work completes. A `/research` run is the other shape: it
+        // reports in its own progress card and leaves the status line alone, so
+        // a run this command launched is what defers the entry.
+        if self.status.starts_with("[wait]")
+            || self.research_runs_launched() != research_launches_before
+        {
+            // The snapshot taken above belongs to whatever line the command
+            // found, and a `/research` run leaves that line untouched, so put it
+            // back. An empty snapshot fails the equality check in
+            // `poll_status_expiry`, which then drops the timer without ever
+            // clearing the line: `/help` followed by a run's start would leave
+            // "help" on screen for good.
+            self.status_snapshot = snapshot_before;
             return;
         }
 
