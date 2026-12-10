@@ -31,6 +31,7 @@ use codemason_gui::platform::menu::MenuAction;
 use codemason_gui::ribbon::{RibbonAction, TABS};
 use codemason_types::event::Event;
 use craft_keymap::Platform;
+use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -454,7 +455,11 @@ fn test_research_create_starts_the_run_with_the_typed_values() {
     harness.run();
     harness.get_by_label("Depth").click();
     harness.run();
-    harness.get_by_label("Depth").type_text("deep");
+    // An enumerated option is a dropdown: the value is picked out of the menu
+    // rather than typed, so a value the command would refuse cannot be entered.
+    harness
+        .get_by_role_and_label(Role::MenuItem, "deep")
+        .click();
     harness.run();
     harness.get_by_label(OK_CREATE).click();
     harness.run();
@@ -478,6 +483,67 @@ fn test_research_create_starts_the_run_with_the_typed_values() {
     );
     // Nothing was typed into the prompt: the click is not a command line.
     assert!(app.session.input.is_empty(), "{:?}", app.session.input);
+}
+
+#[test]
+fn test_research_create_enumerated_options_are_dropdowns_naming_the_default() {
+    let scratch = Scratch::new("create-choice");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_entry(&mut harness, "Create");
+    harness.get_by_label(NAME_LABEL).type_text("rust-async");
+    harness.run();
+    // A closed set of values is a dropdown rather than a field to spell a value
+    // into, and it opens on the option left out: "Default" says the run's own
+    // configured tier applies, exactly as a typed command that omits --tier.
+    let tier = harness.get_by_role_and_label(Role::ComboBox, "Tier");
+    assert_eq!(
+        tier.accesskit_node().value(),
+        Some("Default".to_string()),
+        "the option left out is preselected"
+    );
+    tier.click();
+    harness.run();
+    // The menu holds exactly the values the command accepts.
+    for option in ["Default", "light", "full", "dissertation"] {
+        harness.get_by_role_and_label(Role::MenuItem, option);
+    }
+    harness
+        .get_by_role_and_label(Role::MenuItem, "dissertation")
+        .click();
+    harness.run();
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Tier")
+            .accesskit_node()
+            .value(),
+        Some("dissertation".to_string()),
+        "the menu's pick is the field's value"
+    );
+    // Choosing the default again takes the value back, so a pick is never stuck.
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Tier")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::MenuItem, "Default")
+        .click();
+    harness.run();
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Tier")
+            .accesskit_node()
+            .value(),
+        Some("Default".to_string()),
+        "the default leaves the option out again"
+    );
+    harness.get_by_label(OK_CREATE).click();
+    harness.run();
+    assert!(!create_open(&harness.ctx));
+    let text = transcript_text(harness.state().app());
+    assert!(
+        !text.contains("--tier"),
+        "an option left on Default is left out of the command: {text}"
+    );
 }
 
 #[test]

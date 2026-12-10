@@ -431,6 +431,18 @@
 
 ### Changed
 
+- Changed: the **Create research** dialog's four options with a closed set of
+  values (Depth, Tier, Mode, Format) are dropdowns rather than text fields. They
+  were the only options whose value could be typed wrongly, which is why the
+  dialog had to mark a mistyped one with the refusal the command it stands for
+  would give; a dropdown offers exactly the values `/research create` accepts, so
+  a pick cannot be a typo, and the menu is built from `Choice::values` so the
+  option list stays the one source of the dialog's contents. **Default** leads
+  every menu and is what the field holds when the dialog opens: it is the option
+  left out, so the run's configured value applies exactly as it does to a
+  command that omits the flag, and picking **Default** again takes a chosen
+  value back instead of the dialog pinning a value nobody chose.
+
 - Changed: a `/research` run reports **only on its own progress card**, never on
   the window's status line. `create`, `update`, `continue`, `cluster`, `deck` and
   both progress handlers mirrored the run into `app.status` as

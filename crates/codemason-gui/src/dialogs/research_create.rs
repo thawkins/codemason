@@ -22,7 +22,11 @@
 //!
 //! A blank field is the option left out, never a default filled in here: the
 //! run's configured value applies exactly as it does when the flag is omitted,
-//! which is what makes the dialog agree with the command line it stands for.
+//! which is what makes the dialog agree with the command line it stands for. An
+//! enumerated option ([`Kind::Choice`]) is drawn as a dropdown over exactly the
+//! values the command accepts, with **Default** - the option left out - leading
+//! the menu and preselected, so the field says "the configured value" until the
+//! reader picks one, and picking **Default** again takes a chosen value back.
 //!
 //! A repeatable option (`--from-url`, `--from-file`) takes several values in
 //! one field, separated by commas: the dialog shows one field per flag, so a
@@ -39,7 +43,7 @@
 //! rule), and this crate's Material components and palette.
 
 use codemason_app_core::app::research_menu::{
-    CREATE_OPTIONS, GROUPS, Kind, OptionSpec, ResearchCreate, valid_research_name,
+    CREATE_OPTIONS, Choice, GROUPS, Kind, OptionSpec, ResearchCreate, valid_research_name,
 };
 use egui::Id;
 
@@ -48,6 +52,7 @@ use crate::material::button::{ButtonKind, button};
 use crate::material::checkbox::checkbox_row;
 use crate::material::dialog::dialog_actions;
 use crate::material::segmented::segmented_buttons;
+use crate::material::select::select;
 use crate::material::tabs::primary_tabs;
 use crate::material::text_field::outlined_text_field_with_id;
 use crate::metrics::space;
@@ -72,6 +77,10 @@ const TOPIC_HINT: &str = "What to research; may be left blank for a run seeded f
 /// The open-access option's three segments, in the order `Some(true)`,
 /// `Some(false)` and unset are read back.
 const TRI_LABELS: [&str; 3] = ["Default", "On", "Off"];
+
+/// The first option of every choice's menu: the option left out, so the run's
+/// configured value applies exactly as it does when the flag is omitted.
+const CHOICE_DEFAULT: &str = "Default";
 
 /// The button that starts the run. It is not just "Create": the ribbon's
 /// Research tab keeps its own Create button behind the dialog, and two buttons
@@ -192,6 +201,61 @@ fn tri_value(index: usize) -> Option<bool> {
         2 => Some(false),
         _ => None,
     }
+}
+
+/// The menu of `choice`: [`CHOICE_DEFAULT`] first, then the choice's own values
+/// in the order the command's help block lists them.
+///
+/// The default leads because it is what the field holds until the reader picks
+/// something, and choosing it again is how a chosen value is taken back.
+///
+/// # Arguments
+///
+/// * `choice` - the enumerated option.
+#[must_use]
+fn choice_options(choice: Choice) -> Vec<&'static str> {
+    let mut options = Vec::with_capacity(choice.values().len().saturating_add(1));
+    options.push(CHOICE_DEFAULT);
+    options.extend(choice.values().iter().copied());
+    options
+}
+
+/// The index in [`choice_options`] of the option that `raw` names.
+///
+/// A blank value is the default, and a value this build does not know (a line
+/// hand-written into a recorded run, say) reads back as the default rather than
+/// as an option the menu cannot show.
+///
+/// # Arguments
+///
+/// * `raw` - the value held for the option.
+/// * `choice` - the enumerated option.
+#[must_use]
+fn choice_index(raw: &str, choice: Choice) -> usize {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return 0;
+    }
+    choice
+        .values()
+        .iter()
+        .position(|value| *value == raw)
+        .map_or(0, |index| index.saturating_add(1))
+}
+
+/// The value the option at `index` in [`choice_options`] writes, `""` for the
+/// default.
+///
+/// # Arguments
+///
+/// * `choice` - the enumerated option.
+/// * `index` - the selected index in [`choice_options`].
+#[must_use]
+fn choice_value(choice: Choice, index: usize) -> &'static str {
+    index
+        .checked_sub(1)
+        .and_then(|position| choice.values().get(position).copied())
+        .unwrap_or_default()
 }
 
 /// Draw the dialog while it is open.
@@ -346,7 +410,29 @@ fn draw_option(
             crate::dialogs::material_hint(ui, palette, spec.hint);
             false
         }
-        Kind::Text | Kind::Lines | Kind::Integer(_) | Kind::Choice(_) | Kind::Age => {
+        // An enumerated option is a closed set, so it is a dropdown rather than
+        // a field the reader has to spell a value into: the menu holds the
+        // values the command accepts, and the default (the option left out)
+        // leads it so a run that says nothing about the option keeps its
+        // configured value.
+        Kind::Choice(choice) => {
+            let options = choice_options(choice);
+            let mut index = choice_index(state.text(spec.flag), choice);
+            let chosen = select(
+                ui,
+                palette,
+                field_id(spec.flag),
+                spec.label,
+                &options,
+                &mut index,
+            );
+            if chosen.changed() {
+                *state.text_mut(spec.flag) = choice_value(choice, index).to_string();
+            }
+            crate::dialogs::material_hint(ui, palette, spec.hint);
+            false
+        }
+        Kind::Text | Kind::Lines | Kind::Integer(_) | Kind::Age => {
             let error = spec.error(state.text(spec.flag)).is_some();
             let text = state.text_mut(spec.flag);
             let field = outlined_text_field_with_id(
