@@ -7,7 +7,8 @@ mod support_material;
 
 use codemason_gui::material::text_field::{
     DENSE_HEIGHT, HEIGHT, ValuePress, label_floats, outlined_dense_field, outlined_editable_value,
-    outlined_text_area, outlined_text_field, outlined_value,
+    outlined_revealable_secret_field_with_id, outlined_text_area, outlined_text_field,
+    outlined_value,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -95,6 +96,189 @@ fn test_material_text_field_secret_variant_masks_its_text() {
         !node.contains("s3cret"),
         "the field never reports the secret: {node}"
     );
+}
+
+/// The revealable masked field shows its value on a press of its eye and masks
+/// it again on the next one, and the eye is named after the field it belongs
+/// to, so two masked fields on one surface are told apart.
+#[test]
+fn test_material_text_field_reveal_toggle_unmasks_and_masks_again() {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 160.0))
+        .build_ui_state(
+            move |ui, state: &mut (String, bool)| {
+                let (text, revealed) = state;
+                outlined_revealable_secret_field_with_id(
+                    ui,
+                    &palette,
+                    egui::Id::unique("reveal-test"),
+                    "API key",
+                    text,
+                    None,
+                    false,
+                    revealed,
+                );
+            },
+            ("tvly-abc".to_string(), false),
+        );
+    // Masked: it is a password input and never reports what it holds.
+    let masked = harness
+        .get_by_role_and_label(Role::PasswordInput, "API key")
+        .accesskit_node()
+        .value()
+        .unwrap_or_default();
+    assert!(
+        !masked.contains("tvly-abc"),
+        "the masked field reports the key: {masked}"
+    );
+    // The eye unmasks it, and the field then reads as the value it holds.
+    harness.get_by_label("Show API key").click();
+    harness.run();
+    assert!(harness.state().1, "the eye flipped the flag");
+    let shown = harness
+        .get_by_role_and_label(Role::TextInput, "API key")
+        .accesskit_node()
+        .value()
+        .unwrap_or_default();
+    assert_eq!(shown, "tvly-abc", "the revealed field shows its value");
+    // And masks it again, so a look is not a decision to leave it in clear.
+    harness.get_by_label("Hide API key").click();
+    harness.run();
+    assert!(!harness.state().1, "the eye flipped it back");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::PasswordInput, "API key")
+            .is_some(),
+        "the field masks its value again"
+    );
+}
+
+/// The eye is a button of its own, not a painted glyph: `Tab` reaches it from
+/// the field's editor and `Space` or `Enter` presses it, so a key can be looked
+/// at without a pointer.
+#[test]
+fn test_material_text_field_reveal_toggle_is_reached_by_tab_and_pressed_by_key() {
+    let palette = support_material::palette();
+    let field = egui::Id::unique("reveal-keys");
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 160.0))
+        .build_ui_state(
+            move |ui, state: &mut (String, bool)| {
+                let (text, revealed) = state;
+                outlined_revealable_secret_field_with_id(
+                    ui, &palette, field, "API key", text, None, false, revealed,
+                );
+            },
+            ("tvly-abc".to_string(), false),
+        );
+    harness.run();
+
+    // The editor comes first in the field and the eye after it: two Tabs.
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    assert_eq!(
+        harness.ctx.memory(|m| m.focused()),
+        Some(field),
+        "the first Tab reaches the field's editor"
+    );
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    assert_eq!(
+        harness.ctx.memory(|m| m.focused()),
+        Some(field.with("reveal")),
+        "the second Tab reaches the eye inside the field"
+    );
+
+    // Space presses the focused eye, as it does any Material button.
+    harness.key_press(egui::Key::Space);
+    harness.run();
+    assert!(harness.state().1, "Space on the eye revealed the key");
+    let shown = harness
+        .get_by_role_and_label(Role::TextInput, "API key")
+        .accesskit_node()
+        .value()
+        .unwrap_or_default();
+    assert_eq!(shown, "tvly-abc", "the keyboard revealed the value");
+
+    // And Enter presses the same eye again from the focus it kept.
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(!harness.state().1, "Enter masked the value again");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::PasswordInput, "API key")
+            .is_some(),
+        "the field masks its value again"
+    );
+}
+
+/// A press on the eye while the editor holds the focus reveals the key without
+/// moving the caret: the press is the eye's, never the field's, so the caret
+/// stays where the reader left it instead of jumping to the eye's end of the
+/// field, and it is still there when the reader comes back to the editor.
+#[test]
+fn test_material_text_field_reveal_toggle_keeps_the_editors_caret() {
+    let palette = support_material::palette();
+    let field = egui::Id::unique("reveal-caret");
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 160.0))
+        .build_ui_state(
+            move |ui, state: &mut (String, bool)| {
+                let (text, revealed) = state;
+                outlined_revealable_secret_field_with_id(
+                    ui, &palette, field, "API key", text, None, false, revealed,
+                );
+            },
+            ("tvly-abc".to_string(), false),
+        );
+    harness.run();
+
+    // The caret sits after "tvly-", as three `ArrowLeft` presses from the end
+    // of the key leave it, with the rest of the key selected.
+    harness.get_by_label("API key").focus();
+    harness.run();
+    for _ in 0..3 {
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowLeft);
+        harness.run();
+    }
+    assert_eq!(
+        stored_range(&harness.ctx, field),
+        Some(5..8),
+        "the editor holds the end of the key selected"
+    );
+
+    harness.get_by_label("Show API key").click();
+    harness.run();
+    assert!(harness.state().1, "the press on the eye revealed the key");
+    // The selection collapses onto the caret, as it does when any control takes
+    // the focus away from an editor; the caret itself has not moved.
+    assert_eq!(
+        stored_range(&harness.ctx, field),
+        Some(5..5),
+        "the press on the eye left the caret after \"tvly-\" instead of moving \
+         it to the end of the field"
+    );
+
+    // And coming back to the editor finds the caret still there, so a look at
+    // the key does not lose the reader's place in it.
+    harness.get_by_label("API key").focus();
+    harness.run();
+    assert_eq!(
+        stored_range(&harness.ctx, field),
+        Some(5..5),
+        "back in the editor the caret is where the reader left it"
+    );
+    assert_eq!(harness.state().0, "tvly-abc", "the key is unchanged");
+}
+
+/// The caret and selection stored for editor `id`, as a sorted `start..end`
+/// character range.
+fn stored_range(ctx: &egui::Context, id: egui::Id) -> Option<std::ops::Range<usize>> {
+    let range = egui::TextEdit::load_state(ctx, id)
+        .and_then(|state| state.cursor.char_range())?
+        .as_sorted_char_range();
+    Some(range.start.0..range.end.0)
 }
 
 #[test]

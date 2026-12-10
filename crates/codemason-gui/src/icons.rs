@@ -142,11 +142,15 @@ pub enum Icon {
     Delete,
     /// The code index (`database`).
     Database,
+    /// Reveal a masked value (`visibility`).
+    Eye,
+    /// Mask a revealed value again (`visibility_off`).
+    EyeOff,
 }
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 58] = [
         Self::Read,
         Self::Edit,
         Self::Command,
@@ -203,6 +207,8 @@ impl Icon {
         Self::Autofix,
         Self::Delete,
         Self::Database,
+        Self::Eye,
+        Self::EyeOff,
     ];
 
     /// The icon's character in the Material Symbols font.
@@ -265,6 +271,8 @@ impl Icon {
             Self::Autofix => "\u{e863}",
             Self::Delete => "\u{e872}",
             Self::Database => "\u{f20e}",
+            Self::Eye => "\u{e8f4}",
+            Self::EyeOff => "\u{e8f5}",
         }
     }
 
@@ -328,6 +336,8 @@ impl Icon {
             Self::Autofix => "afx",
             Self::Delete => "del",
             Self::Database => "db",
+            Self::Eye => "eye",
+            Self::EyeOff => "eye-",
         }
     }
 }
