@@ -5978,7 +5978,12 @@ impl App {
     /// the registry's task map off-thread and adopts it on a later frame -
     /// the map is authoritative, so the merge repairs the event-driven
     /// divergence in both directions (missing entries re-added, ghosts of
-    /// dropped completions removed).
+    /// dropped completions removed). The snapshot is
+    /// [`codemason_agent::task::AgentManager::reconcile_snapshot`], which also
+    /// carries the records of recently reaped tasks: a task is reaped the
+    /// moment it is reported, so without them a ghost whose completion event
+    /// was dropped could never be retired and its row would spin for the life
+    /// of the process.
     ///
     /// Called from `App::housekeeping`, which the GUI runs every frame.
     ///
@@ -6026,7 +6031,13 @@ impl App {
         let slot = Arc::clone(&self.active_tasks_reconcile_result);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
-                let snapshot = tm.tasks_snapshot().await;
+                // `reconcile_snapshot`, not `tasks_snapshot`: a finished task
+                // is reaped from the live map the moment it is reported, so a
+                // dropped `SubagentComplete` would otherwise be beyond repair -
+                // the registry would hold no trace of the task the painted row
+                // is still spinning for. The snapshot carries the reaped
+                // records for exactly that comparison.
+                let snapshot = tm.reconcile_snapshot().await;
                 if let Ok(mut guard) = slot.lock() {
                     *guard = Some(snapshot);
                 } else {
@@ -6055,6 +6066,12 @@ impl App {
     ///   the registry);
     /// - entries NOT tracked by the registry (bench tasks, shell views) are
     ///   left untouched.
+    ///
+    /// The snapshot is a [`codemason_agent::task::AgentManager::reconcile_snapshot`],
+    /// so it also carries the records of tasks the registry has already
+    /// reaped. Those are finished, so they never paint a row; they are what
+    /// retires a ghost whose entry was reaped before the completion event
+    /// could repair it.
     ///
     /// NFR-008: every log line the merge emits is attributed to the affected
     /// child session (one line per removed ghost, one per re-added row) so the

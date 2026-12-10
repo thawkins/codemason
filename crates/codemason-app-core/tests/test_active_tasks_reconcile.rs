@@ -429,3 +429,150 @@ fn test_reconcile_never_adds_finished_registry_entries() {
         "no log line for never-painted finished tasks"
     );
 }
+
+/// A sub-agent's row that outlived its own run: the completion event was
+/// dropped in a lag burst, and by the time the repair pass looked the registry
+/// had already reaped the finished entry - so the pass saw no trace of the task
+/// and left the row spinning for the life of the process. The snapshot it reads
+/// must carry the records of reaped tasks, not only the live map.
+///
+/// Falsified by reverting `poll_active_tasks_reconcile` to
+/// `AgentManager::tasks_snapshot`: the ghost stays painted and never reaches
+/// the completed history.
+#[tokio::test]
+async fn test_poll_retires_a_ghost_whose_finished_task_was_reaped() {
+    let mut app = make_app();
+    let manager = Arc::new(codemason_agent::task::AgentManager::new(
+        Arc::new(codemason_agent::event::EventBus::new(16)),
+        Arc::clone(&app.session_processor),
+        4,
+        300,
+    ));
+    assert!(
+        app.session_processor
+            .agent_manager
+            .set(Arc::clone(&manager))
+            .is_ok(),
+        "the manager is installed once"
+    );
+
+    // The run finished and was reported, so `drain_completed` reaped its entry
+    // in the same pass: the live map no longer names the task.
+    let mut finished = entry("reaped-1", codemason_agent::task::TaskStatus::Completed);
+    finished.reported = true;
+    manager.seed_completed_for_test(finished).await;
+    manager.set_pending_background_for_test();
+    assert!(manager.drain_completed("s1").await.is_empty());
+    assert!(
+        manager.tasks_now().is_empty(),
+        "the registry reaps a reported task"
+    );
+
+    // The row was painted when the run started; its completion event was lost.
+    app.active_tasks.push(entry(
+        "reaped-1",
+        codemason_agent::task::TaskStatus::Running,
+    ));
+
+    // A lag burst triggers the repair pass.
+    app.set_tui_event_lag_counter(Arc::new(AtomicU64::new(1)));
+    app.poll_active_tasks_reconcile();
+    for _ in 0..200 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        app.poll_active_tasks_reconcile();
+        if !app.active_tasks_reconcile_inflight {
+            break;
+        }
+    }
+    assert!(
+        !app.active_tasks_reconcile_inflight,
+        "the snapshot must have been adopted"
+    );
+
+    let ids: Vec<String> = app.active_tasks.iter().map(|t| t.id.clone()).collect();
+    assert!(
+        !ids.contains(&"reaped-1".to_string()),
+        "the finished run's row must be retired, ids: {ids:?}"
+    );
+    assert!(
+        app.agents_history.iter().any(|h| h.id == "reaped-1"),
+        "the retired run must reach the completed history"
+    );
+}
+
+/// A burst can reap more tasks than the registry's record budget between two
+/// repair passes. Every one of those rows must still be retired: the records
+/// are kept until a snapshot carries them, so the first pass after the burst
+/// sees all of them, not just the last 64.
+///
+/// Falsified by evicting records by count alone (`RECENTLY_FINISHED_CAP`): the
+/// tail of the burst is never handed to the pass, and because
+/// `apply_registry_reconciliation` leaves ids absent from the snapshot
+/// untouched, those rows spin for the life of the process.
+#[tokio::test]
+async fn test_poll_retires_every_ghost_of_a_burst_larger_than_the_record_budget() {
+    let mut app = make_app();
+    let manager = Arc::new(codemason_agent::task::AgentManager::new(
+        Arc::new(codemason_agent::event::EventBus::new(16)),
+        Arc::clone(&app.session_processor),
+        4,
+        300,
+    ));
+    assert!(
+        app.session_processor
+            .agent_manager
+            .set(Arc::clone(&manager))
+            .is_ok(),
+        "the manager is installed once"
+    );
+
+    // More finishes than the registry retains records for, all reaped before
+    // any repair pass runs - and every one of their completion events lost.
+    let burst = codemason_agent::task::RECENTLY_FINISHED_CAP + 36;
+    for i in 0..burst {
+        let id = format!("ghost-{i}");
+        let mut finished = entry(&id, codemason_agent::task::TaskStatus::Completed);
+        finished.reported = true;
+        manager.seed_completed_for_test(finished).await;
+        app.active_tasks
+            .push(entry(&id, codemason_agent::task::TaskStatus::Running));
+    }
+    manager.set_pending_background_for_test();
+    assert!(manager.drain_completed("s1").await.is_empty());
+    assert!(
+        manager.tasks_now().is_empty(),
+        "the registry reaps every reported task"
+    );
+
+    // One repair pass, as the next 1.5 s tick would run.
+    app.set_tui_event_lag_counter(Arc::new(AtomicU64::new(1)));
+    app.poll_active_tasks_reconcile();
+    for _ in 0..200 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        app.poll_active_tasks_reconcile();
+        if !app.active_tasks_reconcile_inflight {
+            break;
+        }
+    }
+    assert!(
+        !app.active_tasks_reconcile_inflight,
+        "the snapshot must have been adopted"
+    );
+
+    let ids: Vec<String> = app.active_tasks.iter().map(|t| t.id.clone()).collect();
+    assert!(
+        ids.is_empty(),
+        "every row of the burst must be retired, still spinning: {ids:?}"
+    );
+    assert_eq!(
+        app.agents_history.len(),
+        burst.min(app.agents_history_cap),
+        "each retired row must reach the completed history"
+    );
+    assert!(
+        app.agents_history
+            .iter()
+            .all(|h| h.id.starts_with("ghost-")),
+        "only the burst's own rows are retired"
+    );
+}
