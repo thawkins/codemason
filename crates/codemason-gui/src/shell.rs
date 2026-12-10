@@ -472,7 +472,7 @@ impl Shell {
                 Some(MenuAction::Cleanup) => dialogs::cleanup::open(ctx, &self.app),
                 Some(MenuAction::Cron) => dialogs::cron::open(ctx, &self.app),
                 Some(MenuAction::Websearch) => {
-                    dialogs::websearch::open(ctx, self.app.websearch_settings());
+                    dialogs::websearch::open_for_app(ctx, &self.app);
                 }
                 Some(MenuAction::SpecCreate) => dialogs::spec_create::open(ctx),
                 Some(MenuAction::SpecList) => {
@@ -871,7 +871,7 @@ impl Shell {
             MenuAction::Swarm => dialogs::swarm::open(ctx),
             MenuAction::Cleanup => dialogs::cleanup::open(ctx, &self.app),
             MenuAction::Cron => dialogs::cron::open(ctx, &self.app),
-            MenuAction::Websearch => dialogs::websearch::open(ctx, self.app.websearch_settings()),
+            MenuAction::Websearch => dialogs::websearch::open_for_app(ctx, &self.app),
             MenuAction::SpecCreate => dialogs::spec_create::open(ctx),
             MenuAction::SpecImplement => {
                 let specs_root = self.app.cwd_path.join("specs");

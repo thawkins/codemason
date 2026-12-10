@@ -133,6 +133,43 @@ pub fn is_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<State>(state_id())).is_some()
 }
 
+/// Open the dialog on the settings `app` would save.
+///
+/// The read is fallible, and its failure is shown rather than hidden: the
+/// dialog opens with no cards, nothing to edit and Save disabled, because the
+/// snapshot it would otherwise fall back to carries the compiled defaults - every
+/// engine on, no keys - and saving one checkbox from that would overwrite the
+/// credentials the unreadable file still holds.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `app` - the App whose settings file is read.
+pub fn open_for_app(ctx: &egui::Context, app: &App) {
+    match app.websearch_settings() {
+        Ok(settings) => open(ctx, settings),
+        Err(reason) => {
+            let empty = WebsearchSettings {
+                engines: Vec::new(),
+            };
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    state_id(),
+                    State {
+                        original: empty.clone(),
+                        draft: empty,
+                        revealed: Vec::new(),
+                        error: Some(format!(
+                            "{reason}. Nothing can be edited or saved until the file \
+                             reads again; close this and open it once it does."
+                        )),
+                    },
+                );
+            });
+        }
+    }
+}
+
 /// Draw the dialog while it is open.
 ///
 /// # Arguments
@@ -168,8 +205,14 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) -> bool {
             material_hint(
                 ui,
                 palette,
-                "Every enabled engine answers a search. A key is stored in the \
-                 user-global codemason.json.",
+                // A snapshot that could not be read has no cards, so the hint
+                // about them would describe nothing.
+                if state.draft.engines.is_empty() {
+                    "The search settings could not be read."
+                } else {
+                    "Every enabled engine answers a search. A key is stored in the \
+                     user-global codemason.json."
+                },
             );
             ui.add_space(space::MD);
             if let Some(error) = state.error.as_deref() {

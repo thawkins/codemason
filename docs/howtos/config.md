@@ -1315,10 +1315,19 @@ queries it, while its key stays stored for when it is switched back on.
 `Config > Setup > Websearch` in the window edits this section together with the
 keys above and `openalex_email`, and writes them to the user-global
 `codemason.json` (or the `--config` file) by merging into the file's JSON, so
-every other key survives. A cleared field removes its key; switching every
-engine back on removes the section. Like the search API keys, the whole section
-is stripped from a project-local overlay - a repository must not decide which
-engines your key is spent on - so it belongs in the user-global file.
+every other key survives. It reads that same file and only that file, never the
+merged config: a value it shows is the value its save replaces, which a layered
+read could not promise (under `--config` the layers it would read are files this
+dialog never writes). When the file cannot be read the dialog says so and leaves
+nothing editable or saveable rather than falling back to the compiled defaults,
+which switch every engine on and carry no keys - saving one checkbox from those
+would overwrite the credentials the file still holds. A cleared field removes
+its key; switching every engine back on removes the section; and a
+`disabled_engines` name this build has no row for is carried through untouched,
+so a save from an older codemason never switches a newer build's engine back on.
+Like the search API keys, the whole section is stripped from a project-local
+overlay - a repository must not decide which engines your key is spent on - so
+it belongs in the user-global file.
 
 ---
 

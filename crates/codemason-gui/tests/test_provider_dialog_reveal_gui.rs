@@ -120,6 +120,118 @@ fn test_the_eye_is_named_for_the_field_it_belongs_to() {
     );
 }
 
+/// Push a Ctrl+R press into the harness's input and let the frame settle.
+///
+/// This is the chord the window's key router leaves in egui's input for this
+/// dialog (`keys::is_modal_reveal_chord`, pinned in `test_keys`).
+fn press_reveal_chord(harness: &mut Harness<'static, App>) {
+    harness.input_mut().events.push(egui::Event::Key {
+        key: egui::Key::R,
+        physical_key: Some(egui::Key::R),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::CTRL,
+    });
+    harness.run();
+}
+
+/// The GitLab step, with its token field active.
+fn gitlab_step() -> ProviderSetupStep {
+    let mut url = InputField::new();
+    url.set_text("https://gitlab.example.com", 0);
+    ProviderSetupStep::GitLabSetup {
+        url,
+        token: InputField::with_text(GITLAB_PAT),
+        active_field: 1,
+        error: None,
+    }
+}
+
+#[test]
+fn test_the_reveal_chord_opens_the_active_secret_and_masks_it_again() {
+    // Tab, Enter and Space are the form's own keys, so the eye cannot be reached
+    // from the keyboard; Ctrl+R is the keyboard path to the same choice.
+    let mut harness = harness_for(key_step("openai", "OpenAI (GPT)", API_KEY));
+    assert_eq!(
+        value_of(&harness, "API key"),
+        mask_secret(API_KEY),
+        "the field starts masked"
+    );
+
+    press_reveal_chord(&mut harness);
+    assert_eq!(
+        value_of(&harness, "API key"),
+        API_KEY,
+        "Ctrl+R opens the key for a reader who never touches the pointer"
+    );
+
+    press_reveal_chord(&mut harness);
+    assert_eq!(
+        value_of(&harness, "API key"),
+        mask_secret(API_KEY),
+        "and masks it again, so a look is still not a decision to leave it shown"
+    );
+}
+
+#[test]
+fn test_the_reveal_chord_acting_on_an_inactive_field_leaves_it_masked() {
+    // The GitLab step holds a URL and a token. With the URL active, the chord
+    // must not open the token the reader is not editing.
+    let mut harness = harness_for(ProviderSetupStep::GitLabSetup {
+        url: {
+            let mut url = InputField::new();
+            url.set_text("https://gitlab.example.com", 0);
+            url
+        },
+        token: InputField::with_text(GITLAB_PAT),
+        active_field: 0,
+        error: None,
+    });
+    press_reveal_chord(&mut harness);
+    assert_eq!(
+        value_of(&harness, "Personal access token"),
+        mask_secret(GITLAB_PAT),
+        "the chord acts on the step's active field, not on every secret it draws"
+    );
+}
+
+#[test]
+fn test_a_reopened_flow_starts_masked() {
+    // The reveal is a per-invocation reading choice. `provider::show` is not
+    // called while the flow is closed, so without the reset `dialogs::show` makes
+    // when the dialog stops being the active one, a token typed into a second
+    // `/gitlab setup` would be drawn in clear text from the first one's flag.
+    let mut app = support::make_app();
+    app.provider_setup = Some(gitlab_step());
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(900.0, 600.0))
+        .build_ui_state(
+            |ui, app: &mut App| {
+                codemason_gui::dialogs::show(ui.ctx(), app);
+            },
+            app,
+        );
+    harness.run();
+    harness.get_by_label("Show Personal access token").click();
+    harness.run();
+    assert_eq!(
+        value_of(&harness, "Personal access token"),
+        GITLAB_PAT,
+        "the eye opened the token"
+    );
+
+    // Cancel, then open the same flow again.
+    harness.state_mut().provider_setup = None;
+    harness.run();
+    harness.state_mut().provider_setup = Some(gitlab_step());
+    harness.run();
+    assert_eq!(
+        value_of(&harness, "Personal access token"),
+        mask_secret(GITLAB_PAT),
+        "a token entered after reopening the flow starts masked"
+    );
+}
+
 #[test]
 fn test_opening_one_providers_key_does_not_open_the_next() {
     let mut harness = harness_for(key_step("openai", "OpenAI (GPT)", API_KEY));

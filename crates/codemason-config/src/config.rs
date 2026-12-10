@@ -2202,7 +2202,31 @@ impl Config {
         )
     }
 
-    pub(crate) fn load_file(path: &Path) -> anyhow::Result<Self> {
+    /// Loads exactly one config file, as the whole configuration.
+    ///
+    /// No layering is applied: the file is not merged over the compiled defaults
+    /// and the user-global `codemason.json`, the project overlay is not folded in
+    /// and neither `CODEMASON_CONFIG` nor `CODEMASON_CONFIG_CONTENT` is read. That
+    /// makes this the reader for a caller that also *writes* one specific file -
+    /// the `Config > Setup > Websearch` dialog reads the file
+    /// [`config_write_target`](Self::config_write_target) names (or the
+    /// user-global one) because that is the file its save rewrites. Reading the
+    /// layered config there instead would show a value another layer supplied and
+    /// then write that value into this file, or remove the key when the layered
+    /// value was empty.
+    ///
+    /// A caller that only wants to *layer* this file must merge it with
+    /// [`merge`](Self::merge) as an overlay, which is what the loader does.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - the file to read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the file when it cannot be read, and the position
+    /// of the problem when it is not valid config JSON.
+    pub fn load_file(path: &Path) -> anyhow::Result<Self> {
         let content = std::fs::read_to_string(path).map_err(|e| {
             anyhow::anyhow!("Failed to read config file '{}': {}", path.display(), e)
         })?;

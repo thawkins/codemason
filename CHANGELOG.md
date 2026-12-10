@@ -25,9 +25,17 @@
   blank, switching every engine back on removes the section, a refused write
   stays in the dialog with its reason, and the loader strips the whole section
   from a project-local overlay because repository content must not decide which
-  engines the user's configured key is spent on. The saved ribbon tab index in
-  `gui-ribbon.json` shifts by one, so an existing window opens on the tab after
-  the one it last left, once.
+  engines the user's configured key is spent on. The dialog also reads the file
+  its save rewrites, and only that file: the merged config would show a value
+  another layer supplied and then store it into this one, which under `--config`
+  is a file it never writes, and a file it cannot read is reported in the dialog
+  with nothing editable or saveable rather than falling back to the compiled
+  defaults - those switch every engine on and carry no keys, so saving one
+  checkbox from them would overwrite the credentials the file still holds. A
+  `disabled_engines` name this build has no row for survives a save untouched, so
+  an older window cannot switch a newer build's engine back on. The saved ribbon
+  tab index in `gui-ribbon.json` shifts by one, so an existing window opens on the
+  tab after the one it last left, once.
 
 - Added: every masked credential field carries an eye that opens it and masks it
   again - the API key of the Provider Setup dialog (`/provider`, `/model`, the
@@ -42,7 +50,14 @@
   and per step and lives in egui memory, so stepping to another provider's key
   starts masked again; the field keeps reporting the mask to assistive
   technology until the eye is pressed, which is what keeps
-  `test_provider_dialog_masking_gui`'s "no node carries the secret" true.
+  `test_provider_dialog_masking_gui`'s "no node carries the secret" true. That
+  dialog cannot give egui the keys that would focus and press the eye - Tab moves
+  its active field, Enter confirms the step and Space types into it, all in
+  app-core - so the keyboard path is `Ctrl+R`, which opens or masks the step's
+  active secret and is named under the fields it acts on. The choice is also
+  forgotten the frame the dialog stops being the active one, so a token typed into
+  a second `/gitlab setup` is not drawn in clear text because the first
+  invocation left the same field's flag set.
 
 - Added: the Agent tab's **Run** group carries **Check it** directly after
   **Merge it**, which asks the focused session to check the pull request (or

@@ -7,10 +7,15 @@
 //! dialog and the tool cannot disagree about it), its API key where it needs
 //! one, and the OpenAlex polite-pool address where it accepts one.
 //!
-//! [`App::websearch_settings`] reads the merged config into a
-//! [`WebsearchSettings`] snapshot: the dialog edits that snapshot, so nothing
-//! half-written reaches the live config and Cancel simply drops the snapshot.
-//! [`App::save_websearch_settings`] writes it back to the user-global
+//! [`App::websearch_settings`] reads that one config file into a
+//! [`WebsearchSettings`] snapshot: the dialog edits the snapshot, so nothing
+//! half-written reaches the live config and Cancel simply drops it. It is the
+//! same file the save rewrites and only that file - never the layered config,
+//! whose other layers this dialog does not write (see [`Config::load_file`]) -
+//! and a file that cannot be read is reported rather than replaced with the
+//! compiled defaults, so a failed read can never be saved over the credentials
+//! the file still holds.
+//! [`App::save_websearch_settings`] writes the snapshot back to the user-global
 //! `codemason.json` (or the `--config` file in that mode) with
 //! [`atomic_config_update`](crate::app::state::atomic_config_update), which
 //! merges into the file's JSON and so preserves every key this dialog does not
@@ -26,11 +31,24 @@
 //! Dependencies: `codemason-config` (the typed config and its engine names),
 //! `serde_json` (the raw-JSON write) and `codemason-account`'s `App` state.
 
+use std::path::PathBuf;
+
 use serde_json::{Map, Value};
 
 use codemason_config::Config;
 
 use crate::app::state::App;
+
+/// The config file this module reads and writes: the explicit `--config` file
+/// when the process registered one, else the user-global `codemason.json`.
+///
+/// The snapshot and the save both go through this one function, so a draft can
+/// never be read from a different file than the save rewrites (see
+/// [`Config::load_file`]).
+#[must_use]
+fn config_file() -> Option<PathBuf> {
+    Config::config_write_target().or_else(Config::global_config_path)
+}
 
 /// The config key an engine's API key is stored under, or `None` for a keyless
 /// engine.
@@ -221,6 +239,12 @@ impl WebsearchSettings {
     /// clearing a key means "no key" to the tool (which treats a blank value as
     /// unset) and leaves the file as a never-configured one looks.
     ///
+    /// The `websearch` section is edited in place rather than rebuilt from the
+    /// snapshot: a name in `disabled_engines` that this build has no row for
+    /// belongs to an engine a newer codemason knows, and dropping it here would
+    /// silently switch that engine back on for the build that does - which is
+    /// exactly what the section's own contract promises not to do.
+    ///
     /// # Arguments
     ///
     /// * `root` - the config file's root object.
@@ -229,7 +253,23 @@ impl WebsearchSettings {
     ///
     /// Returns an error message when the root is not a JSON object.
     pub fn write_json(&self, root: &mut Map<String, Value>) -> Result<(), String> {
-        let mut disabled = Vec::new();
+        let mut section = match root.get("websearch") {
+            Some(Value::Object(map)) => map.clone(),
+            _ => Map::new(),
+        };
+        let drawn: Vec<&str> = self.engines.iter().map(|engine| engine.id).collect();
+        let mut disabled: Vec<String> = section
+            .get("disabled_engines")
+            .and_then(Value::as_array)
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|id| !drawn.contains(id))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
         for engine in &self.engines {
             if !engine.enabled {
                 disabled.push(engine.id.to_string());
@@ -242,14 +282,20 @@ impl WebsearchSettings {
             }
         }
         if disabled.is_empty() {
-            root.remove("websearch");
+            section.remove("disabled_engines");
         } else {
             disabled.sort();
-            let section = Value::Object(Map::from_iter([(
+            section.insert(
                 "disabled_engines".to_string(),
                 Value::Array(disabled.into_iter().map(Value::String).collect()),
-            )]));
-            root.insert("websearch".to_string(), section);
+            );
+        }
+        // Only a section left with nothing in it goes: a key a newer build added
+        // beside the switches keeps the section alive.
+        if section.is_empty() {
+            root.remove("websearch");
+        } else {
+            root.insert("websearch".to_string(), Value::Object(section));
         }
         Ok(())
     }
@@ -319,19 +365,38 @@ fn engine_blurb(id: &str) -> &'static str {
 
 impl App {
     /// The web-search engine settings the `Config > Setup > Websearch` dialog
-    /// edits, read from the config this session runs with.
+    /// edits, read from the config file a save would rewrite.
     ///
-    /// The merged config is re-read (rather than taken from a cache) so the
-    /// dialog shows what a save would replace, and so a key another window added
-    /// is visible.
+    /// The file is re-read (rather than taken from a cache or from the layered
+    /// config) so the dialog shows what a save would replace, and so a key another
+    /// window added is visible. The loaded file is the one
+    /// [`config_file`] names - see [`Config::load_file`] for why the layered load
+    /// would be the wrong source here.
     ///
     /// # Returns
     ///
-    /// One entry per engine, in `SEARCH_ENGINES` order.
-    #[must_use]
-    pub fn websearch_settings(&self) -> WebsearchSettings {
-        let config = codemason_config::Config::load_for(&self.cwd_path).unwrap_or_default();
-        WebsearchSettings::from_config(&config)
+    /// One entry per engine, in `SEARCH_ENGINES` order, or the reason the file
+    /// could not be read. A caller must not offer an editable snapshot when this
+    /// fails: the compiled defaults it would fall back to switch every engine on
+    /// and carry no keys, so saving one of them would overwrite the credentials
+    /// the unreadable file still holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message naming the file and the cause when it exists but cannot
+    /// be read or parsed.
+    pub fn websearch_settings(&self) -> Result<WebsearchSettings, String> {
+        let Some(path) = config_file() else {
+            // No config file can be resolved at all, so nothing is stored yet:
+            // the compiled defaults are what a first save would start from.
+            return Ok(WebsearchSettings::from_config(&Config::default()));
+        };
+        if !path.exists() {
+            return Ok(WebsearchSettings::from_config(&Config::default()));
+        }
+        let config =
+            Config::load_file(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        Ok(WebsearchSettings::from_config(&config))
     }
 
     /// Save the dialog's web-search engine settings.
@@ -347,8 +412,7 @@ impl App {
     /// file is left as it was on every error: the update reads, merges and
     /// renames atomically.
     pub fn save_websearch_settings(&mut self, settings: &WebsearchSettings) -> Result<(), String> {
-        let path = codemason_config::Config::config_write_target()
-            .or_else(codemason_config::Config::global_config_path)
+        let path = config_file()
             .ok_or_else(|| "no config file to save the search settings to".to_string())?;
         // A first save may be the first write to the user-global config.
         if let Some(parent) = path.parent() {

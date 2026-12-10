@@ -398,6 +398,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     if dialog != Some(ActiveDialog::ModelPicker) {
         model_picker::reset(ctx);
     }
+    if dialog != Some(ActiveDialog::Provider) {
+        // Which secret field the reader opened is a reading choice for one
+        // invocation of the flow: `provider::show` is not called while it is
+        // closed, so a flag left behind would draw a newly entered token in
+        // clear text when the same flow is opened again.
+        provider::reset_reveal(ctx);
+    }
     if dialog != Some(ActiveDialog::OutputView) {
         output_view::reset(ctx);
     }

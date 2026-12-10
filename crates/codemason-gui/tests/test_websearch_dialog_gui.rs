@@ -157,6 +157,46 @@ fn test_the_config_tab_opens_the_websearch_dialog() {
 }
 
 #[test]
+fn test_an_unreadable_config_leaves_nothing_to_edit_or_save() {
+    // The file a save would rewrite cannot be read. Falling back to the compiled
+    // defaults would show every engine on with no keys, and saving one checkbox
+    // from that would overwrite the credentials the file still holds.
+    let config = support::scratch_config_target();
+    let (_runtime, mut harness) = rig_configured(|_| {});
+    // Written after the window exists: the snapshot is read when the entry is
+    // pressed, which is what a reader who broke the file and retried would see.
+    std::fs::write(config.path(), "{\"tavily_api_key\": ").expect("seed a broken config");
+
+    harness.get_by_label("Config").click();
+    harness.run();
+    harness.get_by_label("Websearch").click();
+    harness.run();
+
+    assert!(
+        is_open(&harness.ctx),
+        "the dialog opens, so the reason can be read"
+    );
+    assert_eq!(
+        harness.query_all_by_label(ENABLED).count(),
+        0,
+        "no engine can be edited when the file holding its switch could not be read"
+    );
+    assert!(
+        harness.get_by_label(SAVE).accesskit_node().is_disabled(),
+        "Save is refused: there is no snapshot it could write"
+    );
+    assert!(
+        harness.query_by_label_contains("cannot read").is_some(),
+        "the dialog names the file it could not read"
+    );
+    assert_eq!(
+        std::fs::read_to_string(config.path()).expect("read the config"),
+        "{\"tavily_api_key\": ",
+        "nothing was written over the unreadable file"
+    );
+}
+
+#[test]
 fn test_every_engine_has_a_card_with_a_switch() {
     let (_runtime, harness) = rig_open(WebsearchSettings::from_config(&Config::default()));
     for name in card_labels() {

@@ -11,7 +11,14 @@
 //! - clearing a key removes it rather than storing an empty string, and
 //!   switching every engine back on removes the `websearch` section;
 //! - `differs_from` sees a change to the switch, the key or the address and
-//!   nothing else.
+//!   nothing else;
+//! - the snapshot is read from the file a save rewrites, and from that file
+//!   alone, so it can never show one layer's value and store it into another's;
+//! - a file that cannot be read is reported instead of collapsing to the
+//!   compiled defaults, which a save would then write over the stored keys;
+//! - a save keeps a `disabled_engines` name this build has no row for, and the
+//!   section's other keys, so an older build never switches a newer engine back
+//!   on.
 
 use codemason_app_core::app::{WebsearchEngineSettings, WebsearchSettings};
 use codemason_config::Config;
@@ -224,6 +231,89 @@ fn test_saving_writes_the_switch_and_the_key_and_keeps_the_rest() {
     );
     assert_eq!(written["username"], "alice", "unrelated keys survive");
     assert_eq!(written["theme"], "nord", "unrelated keys survive");
+}
+
+#[test]
+fn test_the_snapshot_comes_from_the_file_a_save_writes() {
+    // The draft and the save must read and write the same file. The write target
+    // is registered here and is *not* the user-global `codemason.json`, so a
+    // snapshot taken from the layered load would show none of these values.
+    // env-isolation: scratch_config_target() holds the binary-wide global_env_lock.
+    let config = crate::scratch_config_target();
+    std::fs::write(
+        config.path(),
+        r#"{"tavily_api_key":"tvly-from-target","websearch":{"disabled_engines":["exa"]}}"#,
+    )
+    .expect("seed the write target");
+
+    let app = support::make_app();
+    let settings = app
+        .websearch_settings()
+        .expect("the write target is readable");
+
+    assert_eq!(
+        engine(&settings, "tavily").api_key.as_str(),
+        "tvly-from-target",
+        "the draft shows the key in the file a save rewrites, so storing it back changes nothing"
+    );
+    assert!(
+        !engine(&settings, "exa").enabled,
+        "and the switches in that same file, not another layer's"
+    );
+    assert!(
+        engine(&settings, "serper").api_key.is_empty(),
+        "a key the file does not hold is not invented from another layer"
+    );
+}
+
+#[test]
+fn test_an_unreadable_config_is_reported_rather_than_defaulted() {
+    // A failed read used to collapse to the compiled defaults: every engine on,
+    // no keys. Saving one checkbox from that would have overwritten the
+    // credentials the file still holds.
+    let config = crate::scratch_config_target();
+    std::fs::write(config.path(), "{\"tavily_api_key\": ").expect("seed a broken config");
+
+    let app = support::make_app();
+    let error = app
+        .websearch_settings()
+        .expect_err("an unreadable file must not read as the compiled defaults");
+
+    assert!(
+        error.contains(config.path().to_string_lossy().as_ref()),
+        "the refusal names the file that could not be read: {error}"
+    );
+}
+
+#[test]
+fn test_saving_keeps_a_switch_this_build_has_no_row_for() {
+    let config = crate::scratch_config_target();
+    std::fs::write(
+        config.path(),
+        r#"{"websearch":{"disabled_engines":["newengine","tavily"],"future":"kept"}}"#,
+    )
+    .expect("seed the write target");
+
+    let mut app = support::make_app();
+    let mut settings = app.websearch_settings().expect("the target is readable");
+    engine_mut(&mut settings, "wikipedia").enabled = false;
+    app.save_websearch_settings(&settings)
+        .expect("the settings are saved");
+
+    let written: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(config.path()).expect("read the saved config"),
+    )
+    .expect("parse the saved config");
+    assert_eq!(
+        written["websearch"]["disabled_engines"],
+        serde_json::json!(["newengine", "tavily", "wikipedia"]),
+        "a switch this build has no row for belongs to an engine a newer one knows, \
+         so saving must not switch it back on: {written}"
+    );
+    assert_eq!(
+        written["websearch"]["future"], "kept",
+        "and the section keeps a key this build does not know: {written}"
+    );
 }
 
 #[test]
