@@ -520,6 +520,33 @@
 
 ### Fixed
 
+- Fixed: the code-index watcher's
+  `test_watcher_watches_a_directory_created_after_start` failed on Windows only,
+  because it matched the event path as text (`contains("src/newmod/mod.rs")`) while
+  `notify`'s Windows backend builds an event path by joining the native
+  `FILE_NOTIFY_INFORMATION` name onto the watched directory, giving
+  `src\newmod\mod.rs`. The path is now matched by component (`Path::ends_with`), so
+  the test proves the same behaviour on every platform instead of failing on one.
+
+- Fixed: a stdio MCP server's stderr was inherited, so every server's startup
+  banner (`chrome-devtools-mcp exposes content of the browser instance...`,
+  `gridcraft-cli: MCP server on stdio`), a usage error, and the Node stack dump a
+  launcher prints when its teardown writes to a client that has already gone were
+  printed into the middle of codemason's own console output. `mcp::connect_inner`
+  now spawns the child with a *piped* stderr and drains it to the log at `debug`
+  (`MCP server stderr [<server>]: ...`), so the same lines remain available under
+  `--log-level debug` for a server that will not start. The pipe is drained rather
+  than merely piped, because a server that writes more than the 64 KiB pipe buffer
+  before it answers `initialize` would otherwise block in that write and hang its
+  own handshake; whole lines are logged so a credential is redacted as one string
+  rather than as two halves that each match nothing; each line is passed through
+  `redact_secrets` first, because a startup or authentication failure routinely
+  prints a token or a credential-bearing URL; and the buffer is capped, carrying a
+  tail across a forced flush so a credential straddling it is still whole when it
+  is redacted, so a server that writes megabytes without a newline cannot grow an
+  unbounded buffer. The server's name is in the rendered message as well as in a
+  field, because the GUI log panel's visitor keeps only the message.
+
 - Fixed: the code-index watcher registered one recursive inotify watch on the
   whole project root, so every directory under `target/` and `.git/` was watched
   and then had to be unwatched - and a directory removed while a build ran logged

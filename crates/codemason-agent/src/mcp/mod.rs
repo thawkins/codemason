@@ -21,6 +21,7 @@ pub mod probe;
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::process::Stdio;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -744,7 +745,19 @@ impl McpClient {
                     }),
                 );
                 wrap.wrap(process_wrap::tokio::KillOnDrop);
-                let transport = rmcp::transport::TokioChildProcess::new(wrap)?;
+                // The child's stderr is captured instead of inherited. An MCP
+                // server's startup banner (and the Node stack dump a server
+                // prints when its teardown writes to a client that has already
+                // gone) would otherwise land in the middle of codemason's own
+                // console output, where it is noise rather than a diagnostic.
+                // The pipe is drained to the log at `debug`, so the same lines
+                // remain available for a server that will not start.
+                let (transport, child_stderr) = rmcp::transport::TokioChildProcess::builder(wrap)
+                    .stderr(Stdio::piped())
+                    .spawn()?;
+                if let Some(stderr) = child_stderr {
+                    drain_stdio_stderr(id.to_string(), stderr);
+                }
                 let child_pid = transport.id();
 
                 tracing::info!(
@@ -1388,6 +1401,100 @@ impl Default for McpClient {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Forward a stdio MCP child's stderr to the log, at `debug`, as it is written.
+///
+/// The child's stderr must not be inherited: its startup banner is printed into
+/// the middle of codemason's own output, and a server whose teardown writes to a
+/// client that has already gone dumps an `EPIPE` stack trace there after
+/// codemason exits. It must not be dropped unread either - a full pipe buffer
+/// would block the server mid-write - so the pipe is drained here for the life
+/// of the child, which ends the task at EOF.
+///
+/// Three bounds shape the reads:
+///
+/// * Whole lines are logged, never an arbitrary slice of one, so a credential is
+///   redacted as one string instead of arriving as two halves that each match
+///   nothing. An unterminated tail is held until the rest of its line arrives.
+/// * The held tail is capped, so a server that floods stderr without ever
+///   writing a newline can still not grow the buffer without limit.
+/// * Reaching that cap flushes all but a carried tail, which is kept and redacted
+///   with the following bytes - so a credential straddling the forced flush is
+///   still whole when `redact_secrets` sees it.
+fn drain_stdio_stderr(id: String, stderr: tokio::process::ChildStderr) {
+    /// Longest unterminated run held before a forced flush.
+    const MAX_PENDING: usize = 64 * 1024;
+    /// Bytes carried across a forced flush so a credential spanning it stays whole.
+    const CARRY: usize = 4 * 1024;
+
+    tokio::spawn(async move {
+        use tokio::io::AsyncReadExt;
+
+        let mut reader = stderr;
+        let mut pending: Vec<u8> = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let read = match reader.read(&mut buf).await {
+                Ok(0) => {
+                    log_stdio_stderr(&id, &pending);
+                    return;
+                }
+                Ok(read) => read,
+                Err(err) => {
+                    log_stdio_stderr(&id, &pending);
+                    tracing::debug!(
+                        server_id = %id,
+                        error = %err,
+                        "MCP server stderr capture ended"
+                    );
+                    return;
+                }
+            };
+            pending.extend_from_slice(&buf[..read]);
+            while let Some(newline) = pending.iter().position(|&byte| byte == b'\n') {
+                let line: Vec<u8> = pending.drain(..=newline).collect();
+                log_stdio_stderr(&id, &line);
+            }
+            if pending.len() > MAX_PENDING {
+                let cut = char_boundary_at_or_before(&pending, pending.len() - CARRY);
+                let line: Vec<u8> = pending.drain(..cut).collect();
+                log_stdio_stderr(&id, &line);
+            }
+        }
+    });
+}
+
+/// Log one line of a stdio MCP child's stderr, redacted, naming its server.
+///
+/// The server id is written into the message as well as carried as a field: the
+/// GUI log panel's visitor retains only the message, so with several servers
+/// emitting diagnostics a field alone leaves their output indistinguishable
+/// there. Redaction covers the common startup and authentication failures, which
+/// print a token or a credential-bearing URL verbatim.
+fn log_stdio_stderr(id: &str, line: &[u8]) {
+    let text = String::from_utf8_lossy(line);
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    let text = codemason_types::sanitize::redact_secrets(text);
+    tracing::debug!(server_id = %id, "MCP server stderr [{id}]: {text}");
+}
+
+/// The largest index at or below `index` that starts a UTF-8 character.
+///
+/// A forced flush can land inside a multi-byte character. Cutting there would
+/// log two replacement characters in place of the one the server actually wrote.
+fn char_boundary_at_or_before(bytes: &[u8], index: usize) -> usize {
+    let mut cut = index.min(bytes.len());
+    if cut == bytes.len() {
+        return cut;
+    }
+    while cut > 0 && (bytes[cut] & 0xC0) == 0x80 {
+        cut -= 1;
+    }
+    cut
 }
 
 /// Hard-kill an MCP stdio child by pid.
