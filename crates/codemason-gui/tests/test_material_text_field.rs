@@ -7,7 +7,8 @@ mod support_material;
 
 use codemason_gui::material::text_field::{
     DENSE_HEIGHT, HEIGHT, ValuePress, label_floats, outlined_dense_field, outlined_editable_value,
-    outlined_revealable_secret_field_with_id, outlined_text_field, outlined_value,
+    outlined_revealable_secret_field_with_id, outlined_text_area, outlined_text_field,
+    outlined_value,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -600,4 +601,96 @@ fn test_material_text_field_dense_field_outlines_an_error_in_the_error_role() {
         );
     harness.run();
     assert!(error_outline_drawn(harness.output(), &palette));
+}
+
+/// The position the last frame painted the galley `text` at, if it did.
+fn painted_at(output: &egui::FullOutput, text: &str) -> Option<egui::Pos2> {
+    output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.job.text == text => Some(shape.pos),
+            _ => None,
+        })
+}
+
+#[test]
+fn test_material_text_area_takes_multiline_text_and_keeps_its_height() {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 260.0))
+        .build_ui_state(
+            move |ui, text: &mut String| {
+                let top = ui.cursor().top();
+                outlined_text_area(
+                    ui,
+                    &palette,
+                    egui::Id::unique("memory content"),
+                    "Content",
+                    text,
+                    160.0,
+                    None,
+                    false,
+                );
+                let height = ui.cursor().top() - top - ui.spacing().item_spacing.y;
+                assert!((height - 160.0).abs() < 0.5, "height {height}");
+            },
+            String::new(),
+        );
+    harness.run();
+    // An empty area that nobody has focused still floats its label in the top
+    // border, where the first line of text will start, rather than resting
+    // centred in the box: a multi-line field's label never sits on the text.
+    let label = painted_at(harness.output(), "Content").expect("the label is painted");
+    assert!(
+        label.y < harness.get_by_label("Content").rect().top(),
+        "the label does not float above the text: label at {label:?}"
+    );
+    // And it edits: the text is the editor's, not a picture of it.
+    harness.get_by_label("Content").focus();
+    harness.get_by_label("Content").type_text("first line");
+    harness.run();
+    assert_eq!(harness.state(), "first line");
+}
+
+#[test]
+fn test_material_text_area_padding_click_focuses_the_editor() {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 260.0))
+        .build_ui_state(
+            move |ui, text: &mut String| {
+                outlined_text_area(
+                    ui,
+                    &palette,
+                    egui::Id::unique("memory content"),
+                    "Content",
+                    text,
+                    160.0,
+                    None,
+                    false,
+                );
+            },
+            String::new(),
+        );
+    harness.run();
+    let editor = harness.get_by_label("Content").rect();
+    // Inside the outline, left of the editor itself.
+    let pos = egui::pos2(editor.left() - 8.0, editor.center().y);
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+    }
+    harness.get_by_label("Content").type_text("typed");
+    harness.run();
+    assert_eq!(
+        harness.state(),
+        "typed",
+        "a click on the area's padding puts the caret in it"
+    );
 }

@@ -333,6 +333,8 @@ mod test_input_queue_menu_render_gui;
 mod test_layout_extra_gui;
 #[path = "test_memory_clear_confirm_gui.rs"]
 mod test_memory_clear_confirm_gui;
+#[path = "test_memory_edit_gui.rs"]
+mod test_memory_edit_gui;
 #[path = "test_memory_panel_gui.rs"]
 mod test_memory_panel_gui;
 #[path = "test_output_view_footer_gui.rs"]

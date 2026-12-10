@@ -1135,6 +1135,19 @@ Remember that we prefer tracing over println in this project
 ### Interacting with the Memory panel
 
 - **`Scroll`** with the mouse wheel or drag the scrollbar.
+- **Right-click a memory's card** for its menu: **Edit** opens that memory in
+  the editor, and **Delete** asks before it deletes it.
+- The editor shows the memory's own content in a text area that wraps and
+  scrolls (so a long memory stays in one dialog). `Ctrl+X` / `Ctrl+C` /
+  `Ctrl+V` cut, copy and paste as in any other field; **Save** is available
+  once the text differs from the stored memory, and stores what the area
+  shows; **Cancel** leaves it alone.
+- A blank memory is refused, and so is one that was forgotten while the
+  dialog was open: the reason is shown in the dialog and nothing is stored.
+- An edit at risk is never lost by a stray click: if you close the dialog
+  (the **X**, `Esc` or a click outside) with unsaved changes it asks first -
+  **Discard changes** closes and loses the edit, **Keep editing** (or `Esc`
+  again) goes back to it with the text intact.
 - Press **`Alt+M` | `Cmd+Shift+M`** again to hide the pane.
 
 ## 13a. Context panel — `Alt+C`

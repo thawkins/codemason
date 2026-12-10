@@ -16,7 +16,7 @@ mod support_material;
 use codemason_app_core::app::App;
 use codemason_gui::fonts::BOLD_FAMILY;
 use codemason_gui::palette::{Palette, rgb};
-use codemason_gui::panels::memory::{DELETE, memory_ui};
+use codemason_gui::panels::memory::{DELETE, EDIT, memory_ui};
 use codemason_gui::panels::tasks::tasks_ui;
 use egui::FontFamily;
 use egui::accesskit::Role;
@@ -471,10 +471,10 @@ fn test_memory_card_gives_back_a_cut_supporting_line_on_hover() {
 
 #[test]
 fn test_memory_card_menu_asks_to_delete_that_card() {
-    // A right-click on a card offers one item, `Delete`, and the menu belongs to
-    // the card it was opened on: choosing it asks about that memory, not about
-    // the one the cursor happens to be on, and nothing leaves the store until
-    // the question is answered.
+    // A right-click on a card offers `Edit` and `Delete`, and the menu belongs
+    // to the card it was opened on: choosing `Delete` asks about that memory,
+    // not about the one the cursor happens to be on, and nothing leaves the
+    // store until the question is answered.
     let app = app_with_tasks(&[]);
     let fact = remember(&app, "uses nextest for tests", "fact", &["testing"]);
     let preference = remember(&app, "prefers tabs", "preference", &["style"]);
@@ -488,9 +488,10 @@ fn test_memory_card_menu_asks_to_delete_that_card() {
         let item = harness.get_by_role_and_label(Role::MenuItem, DELETE);
         assert_eq!(
             harness.query_all_by_role(Role::MenuItem).count(),
-            1,
-            "the card's menu holds one item"
+            2,
+            "the card's menu holds Edit and Delete"
         );
+        harness.get_by_role_and_label(Role::MenuItem, EDIT);
         // The menu is a context menu: it opens at the pointer it was asked
         // from, so it belongs to the card under that pointer.
         assert!(
@@ -568,7 +569,7 @@ fn test_memory_card_menu_stays_with_its_memory_when_the_list_refreshes() {
 
         assert_eq!(
             harness.query_all_by_role(Role::MenuItem).count(),
-            1,
+            2,
             "the refresh did not hand the open menu to a second card"
         );
         harness
