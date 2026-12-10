@@ -366,6 +366,27 @@
 
 ### Fixed
 
+- Fixed: a sub-agent's row in the Sessions pane could spin for the rest of the
+  session after the sub-agent had finished - its transcript ended with a
+  successful `agent_complete`, the status line read `Ready`, and the row still
+  showed the activity indicator turning. The pane's live rows are a mirror of
+  the task registry fed by `SubagentStart`/`SubagentComplete`, and the event bus
+  is a bounded broadcast: a burst of streaming events from a chatty sub-agent
+  makes the GUI's bridge receiver lag and drop a window of events, and when the
+  dropped one is the completion, the repair pass
+  (`App::poll_active_tasks_reconcile`) is what should retire the row. It
+  compared against `AgentManager::tasks_snapshot`, which shows only the *live*
+  map - and a finished task is reaped from that map the moment it is reported,
+  so by the time the pass looked there was no trace of the task and the ghost
+  row was permanent. `AgentManager` now keeps a payload-free record of the last
+  `RECENTLY_FINISHED_CAP` (64) tasks it reaped, and the repair pass reads
+  `reconcile_snapshot()` (live tasks + those records) instead, so a dropped
+  completion is repaired like any other divergence: the row is retired into the
+  completed history with the status the run actually finished with.
+  `tests/test_active_tasks_reconcile.rs` drives the whole shape - a reported,
+  reaped task whose row is painted as running - and fails without the snapshot
+  change ("the finished run's row must be retired").
+
 - Fixed: an upgraded database could not read its scheduled runs at all -
   every cron query failed with `no such column: reset_session`, which took the
   Cron dialog and the scheduler down together (`get_cron_event` is what the

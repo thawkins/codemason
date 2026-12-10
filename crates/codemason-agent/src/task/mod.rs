@@ -582,6 +582,47 @@ pub struct AgentManager {
     /// common "no background tasks" path avoids acquiring the task-map lock
     /// and scanning every entry on every loop step.
     has_pending_background: Arc<AtomicBool>,
+    /// Records of the tasks [`Self::drain_completed`] has reaped, oldest
+    /// first, capped at [`RECENTLY_FINISHED_CAP`].
+    ///
+    /// The registry reaps a finished entry as soon as it has been reported,
+    /// so after a reap the map holds no trace of it. A frontend that mirrors
+    /// this registry through lifecycle events (the GUI's `active_tasks`, fed
+    /// by `SubagentStart`/`SubagentComplete`) can lose an event: the event bus
+    /// is a bounded broadcast, so a burst of streaming events makes a receiver
+    /// lag and drop a window of them. The mirror's repair pass
+    /// ([`Self::reconcile_snapshot`]) then has nothing left to compare against
+    /// and the dropped row spins for the rest of the process's life - the
+    /// "a finished sub-agent still shows as running" bug.
+    ///
+    /// These records close that hole: the repair pass still learns what a task
+    /// finished as after its entry is gone. They carry no payload
+    /// ([`TaskEntry::result`] and [`TaskEntry::error`] are cleared on the way
+    /// in), so the cap bounds the memory to a few kilobytes.
+    recently_finished: Arc<parking_lot::Mutex<std::collections::VecDeque<TaskEntry>>>,
+}
+
+/// How many reaped task records [`AgentManager`] keeps for the repair pass.
+///
+/// A frontend reconciles on an interval (the GUI's is 1.5 s), so a record only
+/// has to outlive the next pass: 64 records outlive a burst far longer than
+/// that, and evicting the oldest keeps the memory cost constant no matter how
+/// many sub-agents a long run spawns.
+pub const RECENTLY_FINISHED_CAP: usize = 64;
+
+/// The payload-free copy of a reaped task that [`AgentManager`] keeps for the
+/// frontend repair pass.
+///
+/// Everything a repair needs is copied - the id, its terminal status, the
+/// child session, and the fields a completed-history row is built from - and
+/// the two heavy fields are dropped: `result` is up to 32 KB per run and
+/// `error` can be long too, and neither is read by the retirement path
+/// (`App::retire_reconciled_task` builds the history row from the rest).
+fn reaped_record(entry: &TaskEntry) -> TaskEntry {
+    let mut record = entry.clone();
+    record.result = None;
+    record.error = None;
+    record
 }
 
 impl Drop for AgentManager {
@@ -669,6 +710,7 @@ impl AgentManager {
             max_background,
             background_timeout_secs,
             has_pending_background: Arc::new(AtomicBool::new(false)),
+            recently_finished: Arc::new(parking_lot::Mutex::new(std::collections::VecDeque::new())),
         }
     }
 
@@ -1974,10 +2016,14 @@ impl AgentManager {
         // entries, folding `still_pending` (same-parent, background,
         // unreported, non-running) out of the survivors.
         let mut still_pending = false;
+        let mut reaped: Vec<TaskEntry> = Vec::new();
         self.tasks.retain(|_k, e| {
             let same_parent = e.parent_session_id == parent_session_id;
             if same_parent && e.reported && e.status.is_terminal() && e.waiter_count == 0 {
-                // Reportable and drained: reap.
+                // Reportable and drained: reap, keeping a payload-free record
+                // so a frontend whose completion event was dropped can still
+                // learn that this task finished ([`Self::reconcile_snapshot`]).
+                reaped.push(reaped_record(e));
                 return false;
             }
             // The flag is manager-wide, so it may only be cleared when NO
@@ -1994,7 +2040,58 @@ impl AgentManager {
         if !still_pending {
             self.has_pending_background.store(false, Ordering::Relaxed);
         }
+        self.remember_reaped(reaped);
         completed
+    }
+
+    /// Keep the records of the tasks just reaped, evicting the oldest so the
+    /// list never exceeds [`RECENTLY_FINISHED_CAP`].
+    ///
+    /// Called from [`Self::drain_completed`] after the reap itself, never while
+    /// a task-map shard is held: the records list is a separate lock, and
+    /// nesting it inside `DashMap::retain` would widen the window a task-map
+    /// reader waits on to cover work that does not touch the map.
+    fn remember_reaped(&self, reaped: Vec<TaskEntry>) {
+        if reaped.is_empty() {
+            return;
+        }
+        let mut records = self.recently_finished.lock();
+        for entry in reaped {
+            records.push_back(entry);
+        }
+        while records.len() > RECENTLY_FINISHED_CAP {
+            records.pop_front();
+        }
+    }
+
+    /// The records of the tasks this registry has reaped, oldest first.
+    ///
+    /// A task id is unique per spawn, so a record can only ever match the row
+    /// painted for its own run: a stale record is never mistaken for a newer
+    /// task, which is why a record may outlive the row it retires.
+    #[must_use]
+    pub fn recently_finished(&self) -> Vec<TaskEntry> {
+        self.recently_finished.lock().iter().cloned().collect()
+    }
+
+    /// The registry as a frontend's repair pass must see it: the live tasks
+    /// plus the records of the tasks it has already reaped.
+    ///
+    /// [`Self::tasks_snapshot`] alone is not enough for that pass. A finished
+    /// task is reaped as soon as it is reported, so a mirror that lost the
+    /// completion event - the event bus is a bounded broadcast and a streaming
+    /// burst makes a receiver lag - would compare a left-over running row
+    /// against a registry that no longer mentions the task, keep the row, and
+    /// spin it for ever. Including the reaped records lets the pass learn the
+    /// terminal status of a task whose entry is gone.
+    ///
+    /// A consumer that reports what the registry *holds* (`list_agents`,
+    /// `wait_agents`) keeps using [`Self::tasks_snapshot`]: reaped tasks are
+    /// finished, reported work, and are not part of the live list.
+    pub async fn reconcile_snapshot(&self) -> Vec<TaskEntry> {
+        let mut snapshot = self.tasks_snapshot().await;
+        snapshot.extend(self.recently_finished());
+        snapshot
     }
 
     /// P-11: returns `true` when at least one background task has been

@@ -124,6 +124,87 @@ async fn test_drain_completed_keeps_terminating_task() {
 }
 
 #[tokio::test]
+async fn test_drain_completed_keeps_a_record_of_the_reaped_task() {
+    // A frontend mirrors this registry through `SubagentStart` /
+    // `SubagentComplete`, and the bus drops a window of events when a
+    // streaming burst makes a receiver lag. The repair pass then compares its
+    // painted rows against a snapshot of the registry - but a reported task is
+    // reaped at once, so without a record the finished task would be
+    // invisible and the row painted for it would spin for ever.
+    let mgr = manager(4);
+    let mut completed = entry_full(
+        "explore-reaped",
+        TaskStatus::Completed,
+        "parent",
+        true,
+        false,
+    );
+    completed.reported = true;
+    completed.result = Some(Arc::from("the report body"));
+    mgr.insert_task_for_test(completed);
+    mgr.set_pending_background_for_test();
+
+    assert!(
+        mgr.drain_completed("parent").await.is_empty(),
+        "an already-reported task is not re-injected"
+    );
+    assert!(
+        mgr.tasks_now().is_empty(),
+        "the entry itself is reaped, as before"
+    );
+
+    let records = mgr.recently_finished();
+    assert_eq!(records.len(), 1, "records: {records:?}");
+    assert_eq!(records[0].id, "explore-reaped");
+    assert_eq!(records[0].status, TaskStatus::Completed);
+    assert!(
+        records[0].result.is_none(),
+        "the record drops the payload, so the cap bounds its memory"
+    );
+
+    // The repair snapshot still reports the task as finished, which is what
+    // retires the painted row.
+    let snapshot = mgr.reconcile_snapshot().await;
+    assert!(
+        snapshot
+            .iter()
+            .any(|t| t.id == "explore-reaped" && t.status.is_terminal()),
+        "snapshot: {snapshot:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_recently_finished_is_capped() {
+    let mgr = manager(4);
+    mgr.set_pending_background_for_test();
+    let sealed = codemason_agent::task::RECENTLY_FINISHED_CAP + 3;
+    for i in 0..sealed {
+        let mut completed = entry_full(
+            &format!("task-{i}"),
+            TaskStatus::Completed,
+            "parent",
+            true,
+            false,
+        );
+        completed.reported = true;
+        mgr.insert_task_for_test(completed);
+    }
+
+    mgr.drain_completed("parent").await;
+
+    let records = mgr.recently_finished();
+    assert_eq!(
+        records.len(),
+        codemason_agent::task::RECENTLY_FINISHED_CAP,
+        "the records list must never grow past its cap"
+    );
+    assert!(
+        records.iter().all(|r| r.id.starts_with("task-")),
+        "only reaped tasks are recorded"
+    );
+}
+
+#[tokio::test]
 async fn test_kill_task_refuses_timed_out_task() {
     let mgr = manager(4);
     mgr.insert_task_for_test(entry_full(
