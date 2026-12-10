@@ -84,8 +84,9 @@ pub struct EngineTestResult {
 /// Returned by [`MfSearchTool::engine_status`] for UI diagnostics (e.g. the
 /// TUI `/websearch show` command). `enabled` means the engine can be used with
 /// the current configuration; `in_use` means it is currently wired into the
-/// search orchestrator; `failed` means it is unavailable due to missing or
-/// invalid configuration.
+/// search orchestrator; `failed` means it is switched on but unavailable
+/// because configuration is missing. An engine the `websearch` config section
+/// switched off is neither usable nor failed: it is off on purpose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineStatus {
     /// Human-readable engine name.
@@ -123,31 +124,62 @@ impl MfSearchTool {
     ///
     /// This helper is public so integration tests can verify backend wiring
     /// without making network requests.
+    ///
+    /// A key is not enough on its own: an engine the `websearch` config section
+    /// switched off ([`codemason_config::WebsearchConfig`]) is not registered at
+    /// all, so neither a query nor the `engine` / `exclude_engines` parameters
+    /// can bring it back. A disabled engine therefore costs no request, which is
+    /// what lets a reader keep a key stored while its engine rests.
     #[must_use]
     pub fn build_orchestrator(ctx: &ToolContext) -> SearchOrchestrator {
         let (langsearch_key, tavily_key, perplexity_key, exa_key, serper_key) =
             Self::resolve_search_keys(ctx);
         let mailto = Self::resolve_openalex_mailto(ctx);
-        let mut engines: Vec<Arc<dyn SearchEngine>> = vec![
-            Arc::new(OpenAlexEngine::with_mailto(mailto)),
-            Arc::new(WikipediaEngine::new()),
-        ];
-        if let Some(key) = langsearch_key {
+        let allowed = |engine: &str| Self::is_enabled(ctx, engine);
+        let mut engines: Vec<Arc<dyn SearchEngine>> = Vec::new();
+        if allowed("openalex") {
+            engines.push(Arc::new(OpenAlexEngine::with_mailto(mailto)));
+        }
+        if allowed("wikipedia") {
+            engines.push(Arc::new(WikipediaEngine::new()));
+        }
+        if let Some(key) = langsearch_key.filter(|_| allowed("langsearch")) {
             engines.push(Arc::new(LangSearchEngine::new(key)));
         }
-        if let Some(key) = tavily_key {
+        if let Some(key) = tavily_key.filter(|_| allowed("tavily")) {
             engines.push(Arc::new(TavilyEngine::new(key)));
         }
-        if let Some(key) = perplexity_key {
+        if let Some(key) = perplexity_key.filter(|_| allowed("perplexity")) {
             engines.push(Arc::new(PerplexityEngine::new(key)));
         }
-        if let Some(key) = exa_key {
+        if let Some(key) = exa_key.filter(|_| allowed("exa")) {
             engines.push(Arc::new(ExaEngine::new(&key)));
         }
-        if let Some(key) = serper_key {
+        if let Some(key) = serper_key.filter(|_| allowed("serper")) {
             engines.push(Arc::new(SerperEngine::new(key)));
         }
         SearchOrchestrator::with_engines(engines)
+    }
+
+    /// Whether the configuration lets engine `engine` run.
+    ///
+    /// A context with no config at all (a tool driven outside a session) has no
+    /// switches to read, so every engine it has a key for is allowed, as before
+    /// the `websearch` section existed.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the tool context whose config carries the switches.
+    /// * `engine` - the engine's name, as `mf_search` reports it.
+    ///
+    /// # Returns
+    ///
+    /// `false` only when the config explicitly switched the engine off.
+    #[must_use]
+    fn is_enabled(ctx: &ToolContext, engine: &str) -> bool {
+        ctx.config
+            .as_ref()
+            .is_none_or(|cfg| cfg.websearch.is_enabled(engine))
     }
 
     /// Resolve configured API keys for optional search backends.
@@ -224,24 +256,27 @@ impl MfSearchTool {
 
     /// Return availability status for all possible search backends.
     ///
-    /// OpenAlex and Wikipedia are always considered available (keyless).
-    /// LangSearch, Tavily, Perplexity, Exa, and Serper require an API key and
-    /// are marked as `failed` when the key is missing. `in_use` reflects the
-    /// engines that are actually wired into the orchestrator built from the
-    /// supplied [`ToolContext`].
+    /// `enabled` says whether the configuration lets the engine run (a keyed
+    /// engine needs its key, and the `websearch` section must not have switched
+    /// it off); `in_use` reflects the engines actually wired into the
+    /// orchestrator built from the supplied [`ToolContext`]; `failed` marks an
+    /// engine that is switched on but unusable - a keyed one whose key is
+    /// missing. An engine the reader switched off is neither in use nor failed.
     #[must_use]
     pub fn engine_status(ctx: &ToolContext) -> Vec<EngineStatus> {
         let orchestrator = Self::build_orchestrator(ctx);
         let in_use: HashSet<&str> = orchestrator.engine_names().into_iter().collect();
-        // An engine is wired in iff its key was present and non-empty, so the
-        // three flags are all derivable from `in_use`.
+        // A keyed engine is wired in only when its key was present and non-empty
+        // and the switch is on, so `failed` (wanted, but not wired) is derivable
+        // from `in_use`; a switched-off engine is not wanted, so it never fails.
         let row = |name: &'static str, id: &str| {
+            let switched_on = Self::is_enabled(ctx, id);
             let on = in_use.contains(id);
             EngineStatus {
                 name,
                 enabled: on,
                 in_use: on,
-                failed: !on,
+                failed: switched_on && !on,
             }
         };
         vec![

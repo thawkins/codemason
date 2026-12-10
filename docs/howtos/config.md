@@ -189,7 +189,8 @@ credential, and `"local"` would downgrade a sandbox), `automation` (unattended
 runs that can post an env var to any URL), `gitlab` (whose `instance_url`
 receives the GitLab token), `plugins` or `connectors`, the search API keys
 (`tavily_api_key`, `langsearch_api_key`, `perplexity_api_key`, `exa_api_key`,
-`serper_api_key`), or the budgets and safety switches `loop`, `prices`,
+`serper_api_key`) and the `websearch` engine switches, or the budgets and safety
+switches `loop`, `prices`,
 `input_queue_capacity`, `experimental.max_background_agents` /
 `background_agent_timeout`, `activity_log` and `edit_log`. Put those in the
 user-global `~/.config/codemason/codemason.json`. The rest of a project provider
@@ -220,6 +221,7 @@ global value is never copied into a project file.
 | `plugins` | Overlay wins wholesale when the `plugins` section is present, so a project-level block is not discarded by an absent user-global block. |
 | `connectors` | Overlay wins wholesale when the `connectors` section is present, so a project-level block is not discarded by an absent user-global block. |
 | `input_queue_capacity` | Overlay wins when explicitly set, so a project-level override is not discarded by an absent user-global value. |
+| `websearch` | Overlay replaces the base section when it switches anything off; a file that never mentions the section leaves the lower layer's switches alone (an omitted key deserialises to the empty default, so an unconditional assignment would silently re-enable every engine). |
 | `tools` | `aliases` entries union **per spelling** (the overlay wins a collision, so a project can add one spelling without discarding the user-global table); `expose_alias_names` and `wire_trace` use OR semantics. The one exception is an overlay that writes `aliases: false`, which switches resolution off and drops the inherited entries - `false` is the only way an author can say "no table", and an unconditional union would make a user-global `true` impossible to switch off. An empty object `{}` is *not* that switch. |
 
 The `config_paths` field records every file that contributed to the final
@@ -1292,6 +1294,31 @@ config file. Environment variables always take precedence.
 
 When present, `mf_search` queries the corresponding backend as an additional
 search engine alongside the keyless backends (OpenAlex, Wikipedia).
+
+#### `websearch`: which engines run
+
+A stored key is what makes a keyed engine a backend, and this section is its
+switch: an engine named in `disabled_engines` is not registered at all, so no
+search - and neither the tool's `engine` nor its `exclude_engines` parameter -
+queries it, while its key stays stored for when it is switched back on.
+
+```json
+{
+  "websearch": { "disabled_engines": ["wikipedia"] }
+}
+```
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `disabled_engines` | `Vec<String>` | `[]` | Engines switched off, by the name `mf_search` gives them: `openalex`, `wikipedia`, `langsearch`, `tavily`, `perplexity`, `exa`, `serper`. An engine the list does not name runs; a name this build does not know disables nothing but is kept, so a newer codemason's switch is not lost. |
+
+`Config > Setup > Websearch` in the window edits this section together with the
+keys above and `openalex_email`, and writes them to the user-global
+`codemason.json` (or the `--config` file) by merging into the file's JSON, so
+every other key survives. A cleared field removes its key; switching every
+engine back on removes the section. Like the search API keys, the whole section
+is stripped from a project-local overlay - a repository must not decide which
+engines your key is spent on - so it belongs in the user-global file.
 
 ---
 

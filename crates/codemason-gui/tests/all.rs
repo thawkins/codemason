@@ -210,6 +210,9 @@ mod test_plan_widget;
 mod test_prompt;
 #[path = "test_provider_dialog_masking_gui.rs"]
 mod test_provider_dialog_masking_gui;
+
+#[path = "test_provider_dialog_reveal_gui.rs"]
+mod test_provider_dialog_reveal_gui;
 #[path = "test_question_answer_delay.rs"]
 mod test_question_answer_delay;
 #[path = "test_question_answer_route.rs"]
@@ -379,6 +382,8 @@ mod test_teams_tui_gui;
 mod test_template_dialog_gui;
 #[path = "test_title_bar.rs"]
 mod test_title_bar;
+#[path = "test_websearch_dialog_gui.rs"]
+mod test_websearch_dialog_gui;
 #[path = "test_wrap_it_confirmation_gui.rs"]
 mod test_wrap_it_confirmation_gui;
 

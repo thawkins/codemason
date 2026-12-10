@@ -16,6 +16,7 @@ use codemason_gui::dialogs::spec_create::is_open as spec_create_open;
 use codemason_gui::dialogs::spec_implement::is_open as spec_implement_open;
 use codemason_gui::dialogs::swarm::is_open as swarm_open;
 use codemason_gui::dialogs::template::is_open as template_open;
+use codemason_gui::dialogs::websearch::is_open as websearch_open;
 use codemason_gui::dialogs::wrap_it::is_open as wrap_it_open;
 use codemason_gui::icons::Icon;
 use codemason_gui::keys::default_keymap;
@@ -82,7 +83,8 @@ fn test_ribbon_commands_are_ones_the_window_has() {
                 | MenuAction::SpecImplement
                 | MenuAction::ResearchCreate
                 | MenuAction::ResearchList
-                | MenuAction::Cron,
+                | MenuAction::Cron
+                | MenuAction::Websearch,
             )
             | RibbonAction::Files(_) => {}
         }
@@ -382,7 +384,8 @@ fn click_ribbon_entry(harness: &mut Harness<'static, Shell>, tab: &str, entry: &
 fn test_every_ribbon_dialog_entry_opens_without_sources() {
     // Each entry a click opens a dialog for, with the tab it sits on and the
     // module's own `is_open`.
-    let dialogs: [(&str, &str, fn(&egui::Context) -> bool); 7] = [
+    let dialogs: [(&str, &str, fn(&egui::Context) -> bool); 8] = [
+        ("Config", "Websearch", websearch_open),
         ("Help", "About", about_open),
         ("Agent", "Swarm", swarm_open),
         ("Agent", "Wrap it", wrap_it_open),

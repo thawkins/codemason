@@ -200,6 +200,9 @@ mod test_mf_search_author;
 #[path = "test_mf_search_tool.rs"]
 mod test_mf_search_tool;
 
+#[path = "test_mf_search_engine_switches.rs"]
+mod test_mf_search_engine_switches;
+
 #[path = "test_mf_security.rs"]
 mod test_mf_security;
 

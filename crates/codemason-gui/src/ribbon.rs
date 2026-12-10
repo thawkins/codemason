@@ -92,8 +92,8 @@ const STATUS_LINE_SHARE: f32 = 0.4;
 /// The accessible name of the button listing the tabs that do not fit.
 pub const MORE_TABS_LABEL: &str = "More ribbon tabs";
 
-/// The tab the ribbon opens on: Home.
-pub const HOME_TAB: usize = 1;
+/// The tab the ribbon opens on: Home, which follows File and Config.
+pub const HOME_TAB: usize = 2;
 
 /// What a ribbon or quick access command runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,6 +187,17 @@ pub const TABS: &[RibbonTab] = &[
                 items: &[command("Quit", Icon::Quit, UiCommand::Quit)],
             },
         ],
+    },
+    RibbonTab {
+        label: "Config",
+        groups: &[RibbonGroup {
+            label: "Setup",
+            items: &[RibbonItem {
+                label: "Websearch",
+                icon: Icon::Search,
+                action: RibbonAction::Menu(MenuAction::Websearch),
+            }],
+        }],
     },
     RibbonTab {
         label: "Home",

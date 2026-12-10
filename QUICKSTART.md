@@ -2374,6 +2374,45 @@ Type `/` in the input to open an autocomplete menu:
 | `/new help` | Show `/new` usage, flag table, and supported values |
 | `/spawn <agent> <prompt...>` | Launch a **detached** fire-and-forget background sub-agent from the chat input (not listed by `list_agents`, not awaitable, result never injected back); `/spawn help` for usage |
 
+### Web Search Settings
+
+The ribbon's **Config** tab sits directly after **File**, and its **Setup**
+group carries **Websearch**. The dialog lists every engine `mf_search` searches
+with, one card each, in the order the tool reports them: **OpenAlex** and
+**Wikipedia** (both keyless), then **LangSearch**, **Tavily**, **Perplexity**,
+**Exa** and **Serper**, each of which becomes a backend only when it has an API
+key.
+
+Each card carries:
+
+- an **Enabled** box. Clearing it stops that engine being searched at all,
+  while its key stays stored, so an engine you want to keep for later can rest
+  instead of being deleted. Neither a search nor the tool's `engine` /
+  `exclude_engines` parameters can bring a switched-off engine back, and
+  `/websearch show` lists it as off rather than failed;
+- an **API key** field where the engine needs one, showing the key already
+  stored in `codemason.json`. The eye at the field's right opens it for reading
+  and masks it again on the next press - useful for checking a key pasted from
+  a password manager. The line under the field names the environment variable
+  (`TAVILY_API_KEY`, `EXA_API_KEY`, ...) that overrides the stored value when it
+  is set;
+- the **polite-pool email** on OpenAlex's card. It is optional; giving one
+  joins OpenAlex's polite pool and raises the daily request limit.
+
+**Save** is only offered while something has changed. It writes to your
+user-global `codemason.json`, or to the `--config` file when you started
+codemason with one, and leaves every other key in the file alone; clearing a
+field removes that key, and switching every engine back on removes the
+`websearch` section entirely. The next turn searches with the new settings -
+there is no restart. **Cancel**, the **X** at the right of the headline and
+`Esc` close without writing.
+
+Search API keys and the engine switches are user-global on purpose: a
+project-local `.codemason/codemason.json` cannot set them, because repository
+content must not spend your key on an engine of its choosing or silence one for
+every session in that project. A key another tool put in the environment still
+wins over the one stored here.
+
 ### Benchmark Workflow
 
 ## Cron Scheduling

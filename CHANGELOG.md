@@ -4,6 +4,46 @@
 
 ### Added
 
+- Added: a **Config** tab in the ribbon, directly after **File**, whose **Setup**
+  group carries **Websearch** - a Material dialog listing every search engine
+  `mf_search` can query with its settings shown and editable in one place: an
+  **Enabled** checkbox per engine, an API key field for the five that need one
+  (LangSearch, Tavily, Perplexity, Exa, Serper) and the OpenAlex polite-pool
+  address for the one that accepts it. Before this an engine was configured by
+  hand-editing `codemason.json` and could only be silenced by deleting its key,
+  so a key kept for later meant the engine kept answering. The switch is the new
+  `websearch.disabled_engines` section, which `MfSearchTool::build_orchestrator`
+  reads: a switched-off engine is never registered, so neither a query nor the
+  `engine` / `exclude_engines` parameters can bring it back, and `/websearch show`
+  reports it as off rather than failed. Every field shows the value the file
+  already holds, so the dialog answers "what is set?" as well as "what should be
+  set?"; Save is offered only while something changed, writes through
+  `App::save_websearch_settings` into the user-global `codemason.json` (or the
+  `--config` file) with `atomic_config_update` so keys the dialog does not own
+  survive, then invalidates the session config cache so the next turn searches
+  with the new switches. A cleared field removes its key instead of storing a
+  blank, switching every engine back on removes the section, a refused write
+  stays in the dialog with its reason, and the loader strips the whole section
+  from a project-local overlay because repository content must not decide which
+  engines the user's configured key is spent on. The saved ribbon tab index in
+  `gui-ribbon.json` shifts by one, so an existing window opens on the tab after
+  the one it last left, once.
+
+- Added: every masked credential field carries an eye that opens it and masks it
+  again - the API key of the Provider Setup dialog (`/provider`, `/model`, the
+  first-run flow) and the GitLab personal access token beside it. Before this the
+  dialog only ever drew `mask_secret` of the key, so a key pasted from a password
+  manager, or one typed with a character missing, could not be checked against
+  what the engine expects without leaving the dialog. The eye is drawn by
+  `outlined_revealable_editable_value` (the read-only field for a value the App
+  owns and the key router edits) and sits inside the field's own rect at its
+  trailing edge, so it keeps its place and cuts its strip out of the box a click
+  resolves against - opening a key never moves its caret. The choice is per field
+  and per step and lives in egui memory, so stepping to another provider's key
+  starts masked again; the field keeps reporting the mask to assistive
+  technology until the eye is pressed, which is what keeps
+  `test_provider_dialog_masking_gui`'s "no node carries the secret" true.
+
 - Added: the Agent tab's **Run** group carries **Check it** directly after
   **Merge it**, which asks the focused session to check the pull request (or
   merge request) it is bound to. The check is the session's own work - the diff,

@@ -98,6 +98,9 @@ pub enum MenuAction {
     /// Open the Cron dialog ([`crate::dialogs::cron`]): the scheduled agent
     /// runs, with adding, pausing, running and deleting one.
     Cron,
+    /// Open the Websearch dialog ([`crate::dialogs::websearch`]): the search
+    /// engines' switches, API keys and the OpenAlex polite-pool address.
+    Websearch,
 }
 
 /// The app's menus, before the platform layout: the app menu, holding About.

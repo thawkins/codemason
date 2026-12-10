@@ -471,6 +471,9 @@ impl Shell {
                 Some(MenuAction::Swarm) => dialogs::swarm::open(ctx),
                 Some(MenuAction::Cleanup) => dialogs::cleanup::open(ctx, &self.app),
                 Some(MenuAction::Cron) => dialogs::cron::open(ctx, &self.app),
+                Some(MenuAction::Websearch) => {
+                    dialogs::websearch::open(ctx, self.app.websearch_settings());
+                }
                 Some(MenuAction::SpecCreate) => dialogs::spec_create::open(ctx),
                 Some(MenuAction::SpecList) => {
                     sources.runtime.block_on(self.app.spec_list_from_menu());
@@ -617,6 +620,7 @@ impl Shell {
             if let Some(request) = dialogs::cron::show(ui.ctx(), &self.app, &palette) {
                 self.run_cron_request(ui.ctx(), request);
             }
+            dialogs::websearch::show(ui.ctx(), &mut self.app, &palette);
             if let Some(spec) = dialogs::spec_create::show(ui.ctx(), &palette)
                 && let Some(sources) = self.sources.as_ref()
             {
@@ -867,6 +871,7 @@ impl Shell {
             MenuAction::Swarm => dialogs::swarm::open(ctx),
             MenuAction::Cleanup => dialogs::cleanup::open(ctx, &self.app),
             MenuAction::Cron => dialogs::cron::open(ctx, &self.app),
+            MenuAction::Websearch => dialogs::websearch::open(ctx, self.app.websearch_settings()),
             MenuAction::SpecCreate => dialogs::spec_create::open(ctx),
             MenuAction::SpecImplement => {
                 let specs_root = self.app.cwd_path.join("specs");
