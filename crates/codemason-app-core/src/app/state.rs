@@ -4682,6 +4682,17 @@ pub struct App {
     /// guard that removes its name when the task ends, so the set never
     /// depends on a final progress event arriving.
     pub research_live_runs: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// How many `/research` runs this app has ever launched.
+    ///
+    /// Monotonic: only a launch bumps it, and a run finishing never decrements
+    /// it. [`App::execute_slash_command`] compares it before and after a command
+    /// to tell whether *that* command handed its completion to a background run.
+    /// The live-run set cannot answer that: another run finishing during the
+    /// await shrinks the set, so an unrelated command would look like a launcher
+    /// and lose its `Finished` log entry and status-expiry setup; a run that
+    /// starts and ends within the await leaves the set as it was, so its own
+    /// entry would be logged while the run is still going.
+    pub research_runs_launched: std::sync::atomic::AtomicU64,
 
     // -- Skill-registry cache (slash autocomplete hot path) ------------------
 

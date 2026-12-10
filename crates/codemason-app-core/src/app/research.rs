@@ -1366,26 +1366,30 @@ impl App {
             ));
             return None;
         }
+        // A run started, so record the launch. The count only ever grows:
+        // completion does not decrement it, which is what lets
+        // [`App::execute_slash_command`](crate::app::App::execute_slash_command)
+        // tell a launch of its own from another run's completion.
+        self.research_runs_launched
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Some(LiveRunGuard {
             runs: self.research_live_runs.clone(),
             name: name.to_string(),
         })
     }
 
-    /// The names of the `/research` runs live in this session.
+    /// How many `/research` runs this app has ever launched.
     ///
     /// A run reports in its own progress card rather than the status line, so
     /// its `[wait]` prefix no longer tells
     /// [`App::execute_slash_command`](crate::app::App::execute_slash_command)
-    /// that the command handed its completion to a background task. The
-    /// caller compares this set before and after a command to know whether the
-    /// command started a run.
-    pub fn live_research_run_names(&self) -> std::collections::HashSet<String> {
-        crate::app::session_ops::recover_poisoned(
-            self.research_live_runs.lock(),
-            "research_live_runs",
-        )
-        .clone()
+    /// that the command handed its completion to a background task. The caller
+    /// compares this count before and after a command instead: it is monotonic,
+    /// so a run finishing elsewhere cannot look like a launch and a run that
+    /// begins and ends within the command is still counted.
+    pub fn research_runs_launched(&self) -> u64 {
+        self.research_runs_launched
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Run `work` in the background and publish its result as one

@@ -298,3 +298,43 @@ fn test_research_progress_status_is_async_in_progress() {
     app.poll_status_expiry();
     assert_eq!(app.status, "ready");
 }
+
+/// `/help` followed by a `/research create` must still let the "help" line
+/// expire, and must not leave it on screen for good.
+///
+/// A research run leaves the status line alone - its card reports it - while the
+/// command wrapper takes the status snapshot out before dispatch. Handing the
+/// empty snapshot back left [`App::poll_status_expiry`] unable to recognise the
+/// line it still owned: it dropped the timer without clearing the status, and
+/// because the run no longer rewrites that line either, "help" stayed on screen
+/// indefinitely.
+#[tokio::test]
+async fn test_research_launch_leaves_a_previous_status_to_expire() {
+    let mut app = make_app();
+    app.session.session_id = Some("s1".to_string());
+
+    app.execute_slash_command("/help").await;
+    assert_eq!(app.status, "help");
+
+    app.execute_slash_command("/research create statusrun a topic about rust")
+        .await;
+
+    // The run reports on its own card, so the line it found is still on screen...
+    assert_eq!(app.status, "help", "a run writes no status line");
+    // ...and it must still be the line whose expiry the timer owns.
+    assert_eq!(
+        app.status_snapshot, "help",
+        "the wrapper hands back the snapshot it took"
+    );
+    assert!(app.status_set_at.is_some(), "the timer is still armed");
+
+    // Backdate the timer so the grace period has elapsed.
+    app.status_set_at = Some(
+        std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(5))
+            .expect("now - 5s is representable"),
+    );
+    app.poll_status_expiry();
+
+    assert_eq!(app.status, "ready", "the stale help line is cleared");
+}

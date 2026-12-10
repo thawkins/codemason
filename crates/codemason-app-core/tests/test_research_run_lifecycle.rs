@@ -327,3 +327,40 @@ async fn test_tier_done_does_not_end_a_session_run() {
         app.status
     );
 }
+
+/// The launch count only ever grows: a run finishing must not decrement it.
+///
+/// [`App::execute_slash_command`] compares the count before and after a command
+/// to know whether *that* command launched a run. A set of live run names cannot
+/// stand in for it - a run ending during an unrelated command shrinks the set, so
+/// the unrelated command would look like a launcher and lose its `Finished` log
+/// entry and status-expiry setup.
+#[tokio::test]
+async fn test_a_finished_run_does_not_decrement_the_launch_count() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = app_with_session();
+    app.cwd_path = dir.path().to_path_buf();
+    assert_eq!(app.research_runs_launched(), 0);
+
+    app.execute_slash_command("/research update ghost").await;
+    assert_eq!(
+        app.research_runs_launched(),
+        1,
+        "launching a run records the launch"
+    );
+
+    // The run's task ends - the item does not exist, so it fails quickly - and
+    // frees its name.
+    for _ in 0..100 {
+        if app.research_live_runs.lock().expect("lock").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        app.research_runs_launched(),
+        1,
+        "a finished run leaves the count alone, so a later command is not \
+         mistaken for a launcher"
+    );
+}
