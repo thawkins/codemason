@@ -3,10 +3,10 @@ name: connectors
 title: "Across 279 captured sources, Codex and Claude both implement \"connectors\" as..."
 topic: "research the format of connectors on both codex and claude, determine what are the common elements between the two systems --no-papers"
 Model: "ollama_cloud/deepseek-v4.1-flash"
-status: complete
+status: in-progress
 created: 2026-10-02T13:50:56.976304286+00:00
-modified: 2026-10-02T13:50:56.976687912+00:00
-sources: 279 # see sources/ subdirectory
+modified: 2026-12-10T11:27:54.463469694+00:00
+sources: 0 # see sources/ subdirectory
 queries:
   - "Codex CLI MCP connector configuration format"
   - "Claude Desktop connector MCP configuration format"
