@@ -364,3 +364,48 @@ async fn engine_does_not_renew_the_web_deadline_per_iteration() {
         deadline
     );
 }
+
+/// A planner that takes 2 s.
+struct SlowPlanner;
+
+#[async_trait]
+impl Planner for SlowPlanner {
+    async fn plan(&self, topic: &str) -> anyhow::Result<crate::state::ResearchPlan> {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        HeuristicPlanner::new().plan(topic).await
+    }
+}
+
+/// The web deadline bounds the planner too: a pass whose deadline passes
+/// while the planner runs ends at the deadline with what it holds.
+#[tokio::test]
+async fn engine_planner_is_bounded_by_the_web_deadline() {
+    let engine = IterativeEngine::new(
+        Arc::new(SlowPlanner),
+        None,
+        Arc::new(NoopAnalysisEngine),
+        Arc::new(SimpleCritic),
+        EngineConfig {
+            max_iterations: 2,
+            max_sources_per_question: 2,
+            max_concurrency: 2,
+            force_deeper: false,
+        },
+    )
+    .with_phase_deadline(Some(
+        std::time::Instant::now() + std::time::Duration::from_millis(300),
+    ));
+
+    let started = std::time::Instant::now();
+    let state = engine
+        .run("Rust macros", Arc::new(NoopObserver))
+        .await
+        .expect("a planner cut off by the deadline is a partial pass, not an error");
+
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1500),
+        "the pass must end at the deadline, took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(state.sources.len(), 0, "no sources without a plan");
+}

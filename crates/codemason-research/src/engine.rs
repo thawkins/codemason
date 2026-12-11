@@ -320,9 +320,34 @@ impl IterativeEngine {
         topic: &str,
         observer: Arc<dyn SessionObserver>,
     ) -> anyhow::Result<ResearchState> {
-        let plan = self.planner.plan(topic).await?;
         let mut state = ResearchState::new(topic);
-        state.plan = plan;
+        // The planner runs inside the web phase, so the deadline bounds it
+        // too: a plan cut off by the deadline ends the pass with an empty
+        // state, as a pass whose iterations ran out of time would.
+        let plan = match self.web_phase_deadline {
+            Some(deadline) => {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    None
+                } else {
+                    tokio::time::timeout(left, self.planner.plan(topic))
+                        .await
+                        .ok()
+                }
+            }
+            None => Some(self.planner.plan(topic).await),
+        };
+        let Some(plan) = plan else {
+            tracing::info!(
+                "iterative engine: web deadline reached while planning; ending the pass"
+            );
+            observer.on_event(SessionEvent::IterationCompleted {
+                iteration: 0,
+                score: state.evaluation_score,
+            });
+            return Ok(state);
+        };
+        state.plan = plan?;
         observer.on_event(SessionEvent::PlanUpdated {
             sub_questions: state
                 .plan

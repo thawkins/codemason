@@ -2369,9 +2369,22 @@ impl WebGatherer {
             collected.push(entry);
         }
         drop(stream);
-        let tally = tally_cell
+        let mut tally = tally_cell
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A page whose enrichment the deadline dropped was already captured
+        // and reported: keep it, with its full body, from the held copy.
+        let held = std::mem::take(&mut tally.held);
+        let done: HashSet<usize> = collected
+            .iter()
+            .filter(|(_, source)| source.is_some())
+            .map(|(index, _)| *index)
+            .collect();
+        collected.extend(
+            held.into_iter()
+                .filter(|(index, _)| !done.contains(index))
+                .map(|(index, source)| (index, Some(source))),
+        );
         Ok(self.finish_sweep(
             collected,
             queries,
@@ -2512,6 +2525,7 @@ impl WebGatherer {
             per_engine,
             excluded_by_reason,
             failed_by_kind,
+            held: _,
         } = tally;
         // Restore search-ranking order so `web-NN.md` numbers track hit
         // position rather than fetch-completion timing.
@@ -3199,6 +3213,35 @@ impl WebGatherer {
             })),
         );
         let captured_at = Utc::now();
+        // Credit the capture now that it is decided, before the enrichment
+        // below, which a phase deadline may cut off.
+        bump_engine_stats(
+            &mut lock_unpoisoned(tally).per_engine,
+            &hit.search_engine,
+            |s| s.captured += 1,
+        );
+        let mut source = Source::Web {
+            url: page.url.clone(),
+            title: title.clone(),
+            captured_at,
+            published_at: page.published_at,
+            body_path,
+            body: body.to_string(),
+            relevance,
+            search_tool: hit.search_tool.clone(),
+            search_engine: hit.search_engine.clone(),
+            content_type: page.content_type.clone(),
+            page_type: page.page_type.clone(),
+            media_type: media_type.clone(),
+            language: detected_language.clone(),
+            author: page.author.clone(),
+            oa_recovery,
+        };
+        // Under a deadline the enrichment can be dropped mid-way: hold the
+        // full-body source so the pass keeps the page it already reported.
+        if self.phase_deadline.is_some() {
+            lock_unpoisoned(tally).held.push((index, source.clone()));
+        }
         let body_for_source = self
             .summarize_and_store(
                 &page,
@@ -3210,30 +3253,10 @@ impl WebGatherer {
                 observer,
             )
             .await;
-        // Credit the capture before `hit.search_engine` is moved
-        // into the source below, so no clone is needed.
-        bump_engine_stats(
-            &mut lock_unpoisoned(tally).per_engine,
-            &hit.search_engine,
-            |s| s.captured += 1,
-        );
-        Some(Source::Web {
-            url: page.url.clone(),
-            title,
-            captured_at,
-            published_at: page.published_at,
-            body_path,
-            body: body_for_source,
-            relevance,
-            search_tool: hit.search_tool,
-            search_engine: hit.search_engine,
-            content_type: page.content_type.clone(),
-            page_type: page.page_type.clone(),
-            media_type: media_type.clone(),
-            language: detected_language.clone(),
-            author: page.author.clone(),
-            oa_recovery,
-        })
+        if let Source::Web { body, .. } = &mut source {
+            *body = body_for_source;
+        }
+        Some(source)
     }
 
     /// When open-access recovery is on and `page` is a short scholarly page,
@@ -3494,6 +3517,11 @@ struct SweepTally {
     // reason column on the totals row breaks down into the individual
     // fetch failure modes.
     failed_by_kind: std::collections::BTreeMap<FetchFailureKind, usize>,
+    // Pages captured but still being enriched (summary, vault store), with
+    // their full body, held only under a phase deadline: when the deadline
+    // drops an enrichment in flight, the page is kept from here instead of
+    // being lost after its capture was already reported.
+    held: Vec<(usize, Source)>,
 }
 
 impl SweepTally {

@@ -840,3 +840,61 @@ async fn test_supervisor_run_keeps_to_the_web_deadline() {
             .collect::<Vec<_>>()
     );
 }
+
+/// A summarizer that takes 2 s per page.
+struct SlowSummarizer;
+
+#[async_trait::async_trait]
+impl codemason_research::PageSummarizer for SlowSummarizer {
+    async fn summarize_page(
+        &self,
+        url: &str,
+        _body: &str,
+    ) -> anyhow::Result<codemason_research::PageSummary> {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        Ok(codemason_research::PageSummary {
+            url: url.to_string(),
+            summary: "summary".into(),
+            summarized_at: chrono::Utc::now(),
+        })
+    }
+}
+
+/// A page fetched and captured before the deadline is kept with its full
+/// body when the deadline interrupts its summary, rather than lost with the
+/// cancelled enrichment.
+#[tokio::test]
+async fn test_captured_page_survives_a_summary_cut_by_the_deadline() {
+    let search = Arc::new(CountingSearch {
+        hits: vec![hit("https://fast-one.example")],
+        delay: std::time::Duration::ZERO,
+        call_times: Mutex::new(Vec::new()),
+    });
+    let deadline = Instant::now() + std::time::Duration::from_millis(500);
+    let web = WebGatherer::new(
+        search,
+        Arc::new(MixedFetch {
+            fast: vec!["https://fast-one.example".to_string()],
+        }),
+    )
+    .with_summarizer(Arc::new(SlowSummarizer))
+    .with_phase_deadline(Some(deadline));
+
+    let started = Instant::now();
+    let result = web
+        .gather_with_observer("Rust async runtime", 5, None)
+        .await
+        .expect("a deadline-truncated gather returns what it captured");
+
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1400),
+        "the pass must end at the deadline, took {:?}",
+        started.elapsed()
+    );
+    let urls: Vec<&str> = result.sources.iter().map(|s| s.path_or_url()).collect();
+    assert_eq!(
+        urls,
+        ["https://fast-one.example"],
+        "the captured page must be kept though its summary was cut off"
+    );
+}
