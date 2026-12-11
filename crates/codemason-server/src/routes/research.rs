@@ -23,7 +23,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::get,
+    routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +61,78 @@ pub fn research_routes() -> Router<AppState> {
                 .put(update_research),
         )
         .route("/{name}/events", get(research_events_stream))
+        .route("/{name}/cancel", post(cancel_research))
+}
+
+/// One live research run in [`AppState::research_runs`].
+#[derive(Debug, Clone)]
+pub struct ResearchRunEntry {
+    /// The run's SSE event channel.
+    pub events: tokio::sync::broadcast::Sender<SessionEvent>,
+    /// Stops the run (`POST /research/{name}/cancel`, R-20).
+    pub cancel: codemason_research::RunCancel,
+}
+
+impl ResearchRunEntry {
+    /// An entry with a fresh event channel and an uncancelled handle.
+    #[must_use]
+    pub fn new() -> Self {
+        let (events, _rx) = tokio::sync::broadcast::channel(SSE_CHANNEL_CAPACITY);
+        Self {
+            events,
+            cancel: codemason_research::RunCancel::new(),
+        }
+    }
+}
+
+impl Default for ResearchRunEntry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// -- POST /research/{name}/cancel -----------------------------------------
+
+/// Stop the live research run `name` (R-20).
+///
+/// - `202 Accepted` once the run has been asked to stop; its SSE stream ends
+///   with a `cancelled` run step and the item keeps the status it had before.
+/// - `404` when no run of that name is in progress.
+async fn cancel_research(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> axum::response::Response {
+    let cancel = {
+        let runs = state.research_runs.lock().await;
+        runs.get(&name).map(|entry| entry.cancel.clone())
+    };
+    let Some(cancel) = cancel else {
+        return error_response(
+            StatusCode::NOT_FOUND,
+            format!("no active research run for '{name}'"),
+        )
+        .into_response();
+    };
+    cancel.cancel();
+    (
+        StatusCode::ACCEPTED,
+        Json(serde_json::json!({ "name": name, "status": "cancelling" })),
+    )
+        .into_response()
+}
+
+/// The terminal run step for a background run that ended with `error`:
+/// `cancelled` for a cancel, `failed` otherwise.
+fn terminal_step(step: &str, error: &codemason_research::ResearchError) -> SessionEvent {
+    let status = match error {
+        codemason_research::ResearchError::Cancelled => "cancelled",
+        _ => "failed",
+    };
+    SessionEvent::RunStep {
+        step: step.to_string(),
+        status: status.to_string(),
+        detail: Some(error.to_string()),
+    }
 }
 
 /// The research vault root held in [`AppState::research_root`].
@@ -636,9 +708,9 @@ async fn create_research(
     // duplicate check above only sees completed items). The check and insert
     // run atomically so two concurrent requests cannot both register
     // (FUNC-016).
-    let observer =
+    let (observer, cancel) =
         match BroadcastObserver::register_if_absent(&state.research_runs, req.name.clone()).await {
-            Some(observer) => observer,
+            Some(registered) => registered,
             None => {
                 return error_response(
                     StatusCode::CONFLICT,
@@ -670,7 +742,8 @@ async fn create_research(
         active_model,
         Some(req.name.as_str()),
         config.web.max_queries,
-    );
+    )
+    .with_cancel(cancel);
 
     // Spawn the research run as a background task so the HTTP response
     // returns immediately with 202 Accepted. The SSE sender is cloned so a
@@ -701,14 +774,7 @@ async fn create_research(
                 // Surface the failure to any SSE subscriber so the stream
                 // ends with an explicit terminal event. FUNC-037: a dropped
                 // terminal send is logged, not silently ignored.
-                if err_tx
-                    .send(SessionEvent::RunStep {
-                        step: "run".to_string(),
-                        status: "failed".to_string(),
-                        detail: Some(e.to_string()),
-                    })
-                    .is_err()
-                {
+                if err_tx.send(terminal_step("run", &e)).is_err() {
                     tracing::warn!(
                         name = %name_clone,
                         "research: no SSE subscriber received the failure event"
@@ -744,6 +810,9 @@ async fn create_research(
 /// `POST /research` (create) and `PUT /research/{name}` (update) routes.
 struct BroadcastObserver(tokio::sync::broadcast::Sender<SessionEvent>);
 
+/// The result of registering a run: its observer and its cancel handle.
+type RegisteredRun = (BroadcastObserver, codemason_research::RunCancel);
+
 impl BroadcastObserver {
     /// Register a fresh broadcast channel in the run registry, atomically.
     ///
@@ -752,18 +821,17 @@ impl BroadcastObserver {
     /// both register (which would orphan one SSE channel and defeat the 409)
     /// (FUNC-016). Returns `None` when the name is already in flight.
     async fn register_if_absent(
-        runs: &tokio::sync::Mutex<
-            std::collections::HashMap<String, tokio::sync::broadcast::Sender<SessionEvent>>,
-        >,
+        runs: &tokio::sync::Mutex<std::collections::HashMap<String, ResearchRunEntry>>,
         name: String,
-    ) -> Option<Self> {
+    ) -> Option<RegisteredRun> {
         let mut runs = runs.lock().await;
         if runs.contains_key(&name) {
             return None;
         }
-        let (tx, _rx) = tokio::sync::broadcast::channel::<SessionEvent>(SSE_CHANNEL_CAPACITY);
-        runs.insert(name, tx.clone());
-        Some(Self(tx))
+        let entry = ResearchRunEntry::new();
+        let registered = (Self(entry.events.clone()), entry.cancel.clone());
+        runs.insert(name, entry);
+        Some(registered)
     }
 }
 
@@ -831,9 +899,9 @@ async fn update_research(
 
     // In-flight guard + SSE broadcast channel (shared with POST /research),
     // registered atomically to close the check-then-insert race (FUNC-016).
-    let observer =
+    let (observer, cancel) =
         match BroadcastObserver::register_if_absent(&state.research_runs, name.clone()).await {
-            Some(observer) => observer,
+            Some(registered) => registered,
             None => {
                 return error_response(
                     StatusCode::CONFLICT,
@@ -868,7 +936,8 @@ async fn update_research(
         active_model,
         Some(name.as_str()),
         config.web.max_queries,
-    );
+    )
+    .with_cancel(cancel);
 
     // Spawn the replay as a background task so the HTTP response returns
     // immediately with 202 Accepted. Failed runs still deliver a terminal
@@ -895,14 +964,7 @@ async fn update_research(
                     "research: background replay failed"
                 );
                 // FUNC-037: log a dropped terminal send instead of ignoring it.
-                if err_tx
-                    .send(SessionEvent::RunStep {
-                        step: "update".to_string(),
-                        status: "failed".to_string(),
-                        detail: Some(e.to_string()),
-                    })
-                    .is_err()
-                {
+                if err_tx.send(terminal_step("update", &e)).is_err() {
                     tracing::warn!(
                         name = %name_clone,
                         "research: no SSE subscriber received the replay failure event"
@@ -1080,7 +1142,7 @@ async fn research_events_stream(
     // Look up the broadcast channel for this research run.
     let tx = {
         let runs = state.research_runs.lock().await;
-        runs.get(&name).cloned()
+        runs.get(&name).map(|entry| entry.events.clone())
     };
 
     let Some(tx) = tx else {

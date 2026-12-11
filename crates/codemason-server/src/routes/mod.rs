@@ -43,7 +43,6 @@ use codemason_agent::{
 };
 
 use crate::sse::event_to_sse;
-use codemason_research::SessionEvent;
 
 /// Maximum request body size accepted by every API route (F-M10).
 ///
@@ -110,9 +109,9 @@ pub struct AppState {
     /// Optional in-process coordinator for orchestration features.
     pub coordinator: Option<codemason_agent::orchestrator::Coordinator>,
     /// In-memory registry of running background research sessions.
-    /// Keyed by research name; stores the broadcast channel for SSE events.
-    pub research_runs:
-        Arc<tokio::sync::Mutex<HashMap<String, tokio::sync::broadcast::Sender<SessionEvent>>>>,
+    /// Keyed by research name; each entry carries the run's SSE channel and
+    /// its cancel handle.
+    pub research_runs: Arc<tokio::sync::Mutex<HashMap<String, research::ResearchRunEntry>>>,
     /// Research vault root (`<working_dir>/research` in production).
     ///
     /// Explicit state rather than a process-global `cwd` lookup so a test can

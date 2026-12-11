@@ -335,8 +335,10 @@ async fn test_research_delete_refuses_a_live_run() {
     create_test_item(&root, &name, "topic").await;
 
     let state = research_state("tok", &root);
-    let (tx, _rx) = tokio::sync::broadcast::channel(4);
-    state.research_runs.lock().await.insert(name.clone(), tx);
+    state.research_runs.lock().await.insert(
+        name.clone(),
+        codemason_server::routes::research::ResearchRunEntry::new(),
+    );
     let app = router(state);
     let resp = app
         .oneshot(auth_delete(
@@ -657,8 +659,10 @@ async fn test_research_update_conflicts_with_in_flight_run() {
     // Simulate an in-flight run by pre-registering the name.
     {
         let mut runs = state.research_runs.lock().await;
-        let (tx, _rx) = tokio::sync::broadcast::channel(16);
-        runs.insert(name.clone(), tx);
+        runs.insert(
+            name.clone(),
+            codemason_server::routes::research::ResearchRunEntry::new(),
+        );
     }
     let app = router(state);
     let resp = app
@@ -702,6 +706,31 @@ async fn test_research_events_not_found() {
     let app = router(research_state("tok", &root));
     let resp = app
         .oneshot(auth_get("tok", "/research/nonexistent-xyz/events"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+/// R-20: `POST /research/{name}/cancel` stops the live run through its handle
+/// and answers 404 when no run of that name is in progress.
+#[tokio::test]
+async fn test_research_cancel_route_stops_a_live_run() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    let state = research_state("tok", &root);
+    let entry = codemason_server::routes::research::ResearchRunEntry::new();
+    let cancel = entry.cancel.clone();
+    state.research_runs.lock().await.insert(name.clone(), entry);
+
+    let resp = router(state.clone())
+        .oneshot(auth_post("tok", &format!("/research/{name}/cancel"), ""))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    assert!(cancel.is_cancelled(), "the run's handle was cancelled");
+
+    let resp = router(state)
+        .oneshot(auth_post("tok", "/research/no-such-run/cancel", ""))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
