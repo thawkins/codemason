@@ -461,3 +461,35 @@ async fn test_cancelled_run_ends_its_tracker_without_failing() {
         "a cancel is not a failure: {card}"
     );
 }
+
+/// R-20: the ribbon's Research > Cancel stops this session's newest running
+/// run, and leaves a finished one alone.
+#[tokio::test]
+async fn test_cancel_latest_research_run_stops_the_newest_running_run() {
+    let mut app = app_with_session();
+    let mut older = ResearchProgress::new("older", "topic");
+    older.session_id = Some("s1".to_string());
+    app.research_progress.push(older);
+    let mut newest = ResearchProgress::new("newest", "topic");
+    newest.session_id = Some("s1".to_string());
+    app.research_progress.push(newest);
+    let mut finished = ResearchProgress::new("finished", "topic");
+    finished.session_id = Some("s1".to_string());
+    finished.fail();
+    app.research_progress.push(finished);
+    let handles: Vec<_> = ["older", "newest", "finished"]
+        .iter()
+        .map(|name| {
+            let cancel = codemason_research::RunCancel::new();
+            app.research_cancels
+                .lock()
+                .expect("lock")
+                .insert((*name).to_string(), cancel.clone());
+            cancel
+        })
+        .collect();
+
+    assert!(app.cancel_latest_research_run());
+    let cancelled: Vec<bool> = handles.iter().map(|c| c.is_cancelled()).collect();
+    assert_eq!(cancelled, [false, true, false]);
+}

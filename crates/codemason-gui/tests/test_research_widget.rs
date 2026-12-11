@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
 use codemason_gui::material::stepper::StepState;
 use codemason_gui::panels::research_widget::{
-    COMPLETE_WORD, Outcome, PHASES_LABEL, PhaseRow, TOOL_LABEL, activity, counters,
-    deadline_fraction, outcome, phase_rows, phase_title, run_ui,
+    CANCELLED_WORD, COMPLETE_WORD, Outcome, PHASES_LABEL, PhaseRow, STOP_LABEL, TOOL_LABEL,
+    activity, counters, deadline_fraction, outcome, phase_rows, phase_title, run_ui,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -347,4 +347,72 @@ fn test_research_widget_draws_a_completed_run_as_complete() {
         Role::ProgressIndicator,
         &format!("{PHASES_LABEL}: 2 of 2 done"),
     );
+}
+
+/// R-20: a run closed by a cancel reads as cancelled, not complete or failed.
+#[test]
+fn test_research_widget_outcome_reads_a_cancel_as_cancelled() {
+    let mut progress = searching();
+    progress.apply(
+        SessionPhase::Finalize,
+        StepStatus::Skipped,
+        "rust-async cancelled; sources gathered so far are kept",
+    );
+    progress.fail();
+    assert_eq!(outcome(&progress), Outcome::Cancelled);
+}
+
+/// R-20: a running card carries a Stop button whose click `run_ui` reports;
+/// a stopped card has none and says how it ended.
+#[test]
+fn test_research_widget_stop_button_reports_a_click_while_running() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let palette = support_material::palette();
+    let progress = searching();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let seen = stopped.clone();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 320.0))
+        .build_ui(move |ui| {
+            let mut markdown = egui_commonmark::CommonMarkCache::default();
+            if run_ui(
+                ui,
+                &palette,
+                &progress,
+                &mut markdown,
+                std::path::Path::new("."),
+            ) {
+                seen.store(true, Ordering::SeqCst);
+            }
+        });
+    harness.get_by_label(STOP_LABEL).click();
+    harness.run();
+    assert!(
+        stopped.load(Ordering::SeqCst),
+        "the click reached the caller"
+    );
+
+    let palette = support_material::palette();
+    let mut cancelled = searching();
+    cancelled.apply(SessionPhase::Finalize, StepStatus::Skipped, "cancelled");
+    cancelled.fail();
+    let harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 320.0))
+        .build_ui(move |ui| {
+            let mut markdown = egui_commonmark::CommonMarkCache::default();
+            run_ui(
+                ui,
+                &palette,
+                &cancelled,
+                &mut markdown,
+                std::path::Path::new("."),
+            );
+        });
+    assert!(
+        harness.query_by_label(STOP_LABEL).is_none(),
+        "no Stop once it ended"
+    );
+    harness.get_by_label(CANCELLED_WORD);
 }

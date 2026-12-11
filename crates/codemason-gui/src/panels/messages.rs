@@ -177,6 +177,8 @@ enum BlockAction {
     },
     /// The reader decided the pending plan `decision` this frame.
     Plan(PlanDecision),
+    /// The reader pressed Stop on the research run named here (R-20).
+    CancelResearch(String),
 }
 
 /// The space between two blocks of one message: the added gap plus the
@@ -781,6 +783,8 @@ pub struct MessagesView {
     /// [`MessagesView::apply_actions`] to publish through app-core's single
     /// resolution path.
     pending_plan: Option<PlanDecision>,
+    /// The research run whose Stop button was pressed this frame (R-20).
+    pending_cancel: Option<String>,
 }
 
 impl std::fmt::Debug for Entry {
@@ -922,6 +926,7 @@ impl Default for MessagesView {
             pending_diff: None,
             pending_question: None,
             pending_plan: None,
+            pending_cancel: None,
         }
     }
 }
@@ -1185,6 +1190,10 @@ impl MessagesView {
             // The question is settled, so its widget must give way to its
             // record: the entries were built before this frame's answer was
             // known, so draw again now rather than at the next event.
+            ctx.request_repaint();
+        }
+        if let Some(name) = self.pending_cancel.take() {
+            app.request_research_cancel(&name);
             ctx.request_repaint();
         }
         if let Some(decision) = self.pending_plan.take() {
@@ -1966,6 +1975,7 @@ impl MessagesView {
                         });
                     }
                     BlockAction::Plan(decision) => self.pending_plan = Some(decision),
+                    BlockAction::CancelResearch(name) => self.pending_cancel = Some(name),
                 }
             }
             self.laid_out += 1;
@@ -2256,7 +2266,9 @@ fn draw_blocks(
                     &progress.name == name && progress.session_id.as_deref() == Some(style.session)
                 }) {
                     Some(progress) => {
-                        research_widget::run_ui(ui, palette, progress, markdown, root);
+                        if research_widget::run_ui(ui, palette, progress, markdown, root) {
+                            actions.push(BlockAction::CancelResearch(name.clone()));
+                        }
                     }
                     None => markdown_ui(ui, markdown, text, root),
                 }

@@ -1194,10 +1194,7 @@ impl App {
                 }
             },
             ResearchCliCommand::Cancel { name } => {
-                if self.cancel_research_run(&name) {
-                    self.status = format!("research: cancelling '{name}'...");
-                } else {
-                    self.status = format!("research: '{name}' is not running");
+                if !self.request_research_cancel(&name) {
                     self.append_assistant_text(&format!(
                         "From: /research cancel\n\nNo research run for `{name}` is in progress."
                     ));
@@ -1635,6 +1632,39 @@ impl App {
             name: name.to_string(),
             cancel,
         }
+    }
+
+    /// Stop this session's newest research run in progress: the ribbon's
+    /// Research > Cancel, which names no run (R-20). Returns `false`, with a
+    /// status line saying so, when the session has none.
+    pub fn cancel_latest_research_run(&mut self) -> bool {
+        let owner = self.session.session_id.clone();
+        let latest = self
+            .research_progress
+            .iter()
+            .rev()
+            .find(|p| p.is_running() && p.session_id == owner)
+            .map(|p| p.name.clone());
+        match latest {
+            Some(name) => self.request_research_cancel(&name),
+            None => {
+                self.status = "research: no run in progress".to_string();
+                false
+            }
+        }
+    }
+
+    /// Ask the live `/research` run `name` to stop and say so on the status
+    /// line: the `/research cancel` command and a card's Stop button (R-20).
+    /// Returns `false` when no run of that name is in progress.
+    pub fn request_research_cancel(&mut self, name: &str) -> bool {
+        let cancelled = self.cancel_research_run(name);
+        self.status = if cancelled {
+            format!("research: cancelling '{name}'...")
+        } else {
+            format!("research: '{name}' is not running")
+        };
+        cancelled
     }
 
     /// Stop the live `/research` run `name` (R-20). Returns `false` when no

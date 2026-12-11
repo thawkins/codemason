@@ -361,6 +361,11 @@ pub const TABS: &[RibbonTab] = &[
                     icon: Icon::Tasks,
                     action: RibbonAction::Menu(MenuAction::ResearchList),
                 },
+                RibbonItem {
+                    label: "Cancel",
+                    icon: Icon::Stop,
+                    action: RibbonAction::Menu(MenuAction::ResearchCancel),
+                },
             ],
         }],
     },

@@ -95,6 +95,9 @@ pub enum MenuAction {
     /// List the research items in the message window, as `/research list`
     /// does.
     ResearchList,
+    /// Stop this session's newest research run in progress, as
+    /// `/research cancel <name>` does (R-20).
+    ResearchCancel,
     /// Open the Cron dialog ([`crate::dialogs::cron`]): the scheduled agent
     /// runs, with adding, pausing, running and deleting one.
     Cron,
