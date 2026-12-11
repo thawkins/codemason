@@ -1529,8 +1529,8 @@ pub(crate) struct AssembleInput<'a> {
     /// `provider/model` recorded as the report's `Model:` (the final-report
     /// engine's model).
     pub model_label: Option<String>,
-    /// Concept-list cap.
-    pub max_concepts: usize,
+    /// Concept section, already extracted alongside synthesis.
+    pub concepts_section: Option<String>,
     /// Finding-list cap.
     pub max_findings: usize,
     /// Progress observer.
@@ -1872,10 +1872,18 @@ impl ResearchSession {
             self.final_report_engine(config.models.final_report_model.as_deref());
         // A synthesis failure falls back to the mechanical digest, as in the
         // tiered path, so the researchers' gathered sources still ship.
-        let (analysis, synth_outcome, synth_detail) = match self
-            .synthesize(&name, topic, &merged_sources, brief, &final_engine)
-            .await
-        {
+        // Concept extraction reads only the merged sources, so it runs
+        // alongside synthesis rather than after it (R-15).
+        let (synthesized, concepts_section) = tokio::join!(
+            self.synthesize(&name, topic, &merged_sources, brief, &final_engine),
+            self.extract_concepts_section(
+                &name,
+                &merged_sources,
+                &observer,
+                config.analysis.max_concepts,
+            ),
+        );
+        let (analysis, synth_outcome, synth_detail) = match synthesized {
             Ok((analysis, engine_outcome)) => {
                 (analysis, map_analysis_outcome(engine_outcome), None)
             }
@@ -1924,7 +1932,7 @@ impl ResearchSession {
                 evaluate: config.evaluate,
                 invocation: config.invocation.clone(),
                 url_cloak: config.output.url_cloak,
-                max_concepts: config.analysis.max_concepts,
+                concepts_section,
                 max_findings: config.analysis.max_findings,
                 observer: observer.clone(),
                 model_label,
@@ -1953,7 +1961,7 @@ impl ResearchSession {
             evaluate,
             invocation,
             url_cloak,
-            max_concepts,
+            concepts_section,
             max_findings,
             observer,
             model_label,
@@ -1983,10 +1991,6 @@ impl ResearchSession {
         // `Finding N` numbering are contiguous and stable across modes.
         analysis.findings =
             crate::analysis::cap_findings_to_limit(analysis.findings, max_findings, &sources);
-
-        let concepts_section = self
-            .extract_concepts_section(name, &sources, &observer, max_concepts)
-            .await;
 
         let mut item_with_sources = item.clone();
         item_with_sources.set_queries(queries.clone());
@@ -2294,16 +2298,25 @@ impl ResearchSession {
         let artifacts = self
             .run_analysis(config, &observer, &mut state, &mut router, &router_observer)
             .await;
-        let mut synth = self
-            .run_synthesize_step(
+        // Concept extraction reads only the gathered sources, so it runs
+        // alongside synthesis instead of after it (R-15): the two LLM round
+        // trips overlap rather than add up.
+        let (mut synth, concepts_section) = tokio::join!(
+            self.run_synthesize_step(
                 config,
                 &observer,
-                &mut state,
+                &state,
                 &artifacts,
                 &mut router,
                 &router_observer,
-            )
-            .await;
+            ),
+            self.extract_concepts_section(
+                &state.name,
+                &state.sources,
+                &observer,
+                config.analysis.max_concepts,
+            ),
+        );
         Self::critique_and_patch(
             &observer,
             &state.topic,
@@ -2322,18 +2335,10 @@ impl ResearchSession {
         );
 
         // -- Concepts (spec researchcluster) ------------------------------
-        // Extract the cross-source concept list from the same gathered corpus
-        // the synthesis step consumed. The section renders directly above
-        // `## Findings` in `RESEARCH.md`. When no concepts engine is wired
-        // (or the extraction fails), the section is omitted entirely.
-        let concepts_section = self
-            .extract_concepts_section(
-                &state.name,
-                &state.sources,
-                &observer,
-                config.analysis.max_concepts,
-            )
-            .await;
+        // `concepts_section` was extracted alongside synthesis from the same
+        // gathered corpus. It renders directly above `## Findings` in
+        // `RESEARCH.md`; when no concepts engine is wired (or the extraction
+        // fails), the section is omitted entirely.
 
         // -- Assemble -----------------------------------------------------
         observer.on_event(SessionEvent::Phase {
@@ -3130,7 +3135,7 @@ impl ResearchSession {
         &self,
         config: &SessionConfig,
         observer: &Arc<dyn SessionObserver>,
-        state: &mut RunState,
+        state: &RunState,
         artifacts: &AnalysisArtifacts,
         router: &mut TierRouter,
         router_observer: &TierRouterToSessionObserver,

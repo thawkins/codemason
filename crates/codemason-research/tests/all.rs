@@ -140,6 +140,7 @@ mod test_research_config_event;
 #[path = "test_research_config_fallbacks.rs"]
 mod test_research_config_fallbacks;
 
+mod test_research_concepts_overlap;
 #[path = "test_research_create_synthesis.rs"]
 mod test_research_create_synthesis;
 #[path = "test_research_e2e.rs"]
