@@ -3373,3 +3373,50 @@ async fn gap_fill_gatherer_searches_each_gap_query_directly() {
     expected.sort();
     assert_eq!(searched, expected);
 }
+
+/// R-17: a supervisor researcher's gatherer needs the tier's number of vault
+/// matches before it skips searching; one weak match is not enough.
+#[tokio::test]
+async fn researcher_web_settings_requires_the_tier_threshold_from_the_vault() {
+    #[derive(Default)]
+    struct QueryLog {
+        queries: std::sync::Mutex<Vec<String>>,
+    }
+    #[async_trait]
+    impl WebSearchTool for QueryLog {
+        async fn search(&self, query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+            self.queries.lock().unwrap().push(query.to_string());
+            Ok(Vec::new())
+        }
+    }
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let vault = SourceVault::open_with_root(&tmp.path().join("vault"), "t").unwrap();
+    vault
+        .store(&crate::source_vault::NewVaultSource {
+            url: "https://vaulted.example/page".into(),
+            title: "Rust async runtime".into(),
+            fetch_timestamp: Some(chrono::Utc::now()),
+            search_tool: "mf_search".into(),
+            search_engine: "langsearch".into(),
+            media_type: "page".into(),
+            content_type: None,
+            body_text: "rust async runtime ".repeat(40),
+            summary_text: None,
+        })
+        .unwrap();
+    let log = Arc::new(QueryLog::default());
+    let fetch = Arc::new(FakeFetch {
+        pages: HashMap::new(),
+    });
+    let web = WebGatherer::new(log.clone(), fetch).with_vault(Arc::new(vault));
+    let config = SessionConfig::default();
+    assert!(config.engine.tier.sufficient_sources() > 1);
+    let web = researcher_web_settings(web, &config);
+    let _ = web
+        .gather_with_observer("rust async runtime", 5, None)
+        .await;
+    assert!(
+        !log.queries.lock().unwrap().is_empty(),
+        "one vault match must not skip the search"
+    );
+}

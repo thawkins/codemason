@@ -1717,19 +1717,7 @@ impl ResearchSession {
 
         // Open a source vault for this supervisor run so every captured web
         // source is persisted with its original URL and timestamp (FR-003).
-        let project_root = project_root_for(self.manager.root());
-        let run_tag = name.to_string();
-        let vault = match SourceVault::open(project_root, &run_tag) {
-            Ok(v) => Some(Arc::new(v)),
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    run_tag,
-                    "supervisor: failed to open source vault; continuing without it"
-                );
-                None
-            }
-        };
+        let vault = open_project_vault(project_root_for(self.manager.root()));
 
         // Run-scoped search controls shared by every researcher in this run:
         //
@@ -1749,7 +1737,7 @@ impl ResearchSession {
         // reported at the end of the run.
         let provider_stats = Arc::new(crate::provider_stats::ProviderCallStats::new());
         let researcher_web = self.web.clone().map(|w| {
-            let w = apply_run_web_settings(w, config, config.allow_pdf_web_sources());
+            let w = researcher_web_settings(w, config);
             let w = match &search_budget {
                 Some(budget) => w.with_search_budget(budget.clone()),
                 None => w,
@@ -4235,18 +4223,7 @@ impl ResearchSession {
                 // and every candidate found is then fetched to completion -
                 // fetches are never gated on or cancelled by the deadline.
                 // `--web-time 0` disables the deadline entirely.
-                let run_tag = crate::tier_router::default_run_tag("web-gather");
-                let vault = match SourceVault::open(project_root, &run_tag) {
-                    Ok(v) => Some(Arc::new(v)),
-                    Err(e) => {
-                        tracing::warn!(
-                            error = %e,
-                            run_tag,
-                            "research: failed to open source vault; continuing without it"
-                        );
-                        None
-                    }
-                };
+                let vault = open_project_vault(project_root);
                 let summarizer: Option<Arc<dyn crate::page_summarizer::PageSummarizer>> =
                     self.provider_registry.as_ref().and_then(|registry| {
                         let model_ref = config
@@ -4676,6 +4653,31 @@ pub struct RunOutcome {
 }
 
 // -- Free helpers ---------------------------------------------------------
+
+/// The run settings every supervisor researcher's gatherer starts from.
+///
+/// The tier's vault threshold is set here as on the tiered path: without it
+/// the gatherer's default of one source let a single weak vault match stand
+/// in for a sub-question's whole search (R-17).
+fn researcher_web_settings(web: WebGatherer, config: &SessionConfig) -> WebGatherer {
+    apply_run_web_settings(web, config, config.allow_pdf_web_sources())
+        .with_sufficient_sources(config.engine.tier.sufficient_sources())
+}
+
+/// Open the project's shared source vault (R-17), or `None` with a warning
+/// when it cannot be opened: the run then searches the web as usual.
+fn open_project_vault(project_root: &std::path::Path) -> Option<Arc<SourceVault>> {
+    match SourceVault::open_project(project_root) {
+        Ok(vault) => Some(Arc::new(vault)),
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "research: failed to open the source vault; continuing without it"
+            );
+            None
+        }
+    }
+}
 
 /// Configure `web` to search exactly `gap_queries`: the corpus critic's
 /// queries are already specific, so they skip the query decomposer, which

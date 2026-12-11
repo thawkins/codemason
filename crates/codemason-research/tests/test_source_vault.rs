@@ -255,3 +255,54 @@ async fn async_wrappers_round_trip() {
         .expect("read_content_async");
     assert!(body.contains("unique-needle-func017b"));
 }
+
+/// R-17: every run opens the same project vault, so a second run sees what
+/// the first one stored, and opening it removes old per-run directories.
+#[test]
+fn vault_project_vault_is_shared_across_runs_and_prunes_run_dirs() {
+    let temp = crate::test_temp_dir().unwrap();
+    let vault_root = temp.path().join(".codemason").join("research_vault");
+    let legacy = vault_root.join("web-gather-20260101-120000");
+    std::fs::create_dir_all(legacy.join("raw")).unwrap();
+
+    let first = SourceVault::open_project(temp.path()).unwrap();
+    first
+        .store(&sample_source(
+            "https://example.com/a",
+            "Tokio runtime",
+            "tokio runtime internals",
+        ))
+        .unwrap();
+    drop(first);
+
+    let second = SourceVault::open_project(temp.path()).unwrap();
+    let hits = second.search("tokio runtime", 10).unwrap();
+    assert_eq!(
+        hits.len(),
+        1,
+        "the second run reuses the first run's source"
+    );
+    assert!(!legacy.exists(), "the old per-run directory is pruned");
+}
+
+/// R-17: sources past the retention cut-off are deleted with their files.
+#[test]
+fn vault_prune_older_than_deletes_stale_sources_and_files() {
+    let temp = crate::test_temp_dir().unwrap();
+    let vault = open_vault(&temp, "prune");
+    let mut old = sample_source("https://example.com/old", "Old", "old body");
+    old.fetch_timestamp = Some(chrono::Utc::now() - chrono::Duration::days(40));
+    let old = vault.store(&old).unwrap();
+    let new = vault
+        .store(&sample_source("https://example.com/new", "New", "new body"))
+        .unwrap();
+
+    let removed = vault
+        .prune_older_than(chrono::Utc::now() - chrono::Duration::days(30))
+        .unwrap();
+    assert_eq!(removed, 1);
+    assert!(!old.content_path.exists(), "the stale file is removed");
+    assert!(new.content_path.exists());
+    let urls: Vec<String> = vault.list(10).unwrap().into_iter().map(|s| s.url).collect();
+    assert_eq!(urls, ["https://example.com/new"]);
+}

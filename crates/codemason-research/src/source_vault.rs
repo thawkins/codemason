@@ -1,10 +1,11 @@
 //! Persistent source vault for Hyperresearch-style deep research (FR-002, FR-003).
 //!
-//! A [`SourceVault`] is a per-run store at `.codemason/research_vault/<run_tag>/`.
-//! It keeps an embedded SQLite index plus raw content files so that future
-//! research runs can reuse gathered sources before issuing new web searches
-//! (FR-009) and so that every citation can be traced back to the captured
-//! source text (FR-014).
+//! A [`SourceVault`] is a store at `.codemason/research_vault/<run_tag>/`.
+//! Research runs share one per project ([`SourceVault::open_project`]), so a
+//! later run can reuse recently gathered sources before issuing new web
+//! searches (FR-009). It keeps an embedded SQLite index plus raw content files
+//! so that every citation can be traced back to the captured source text
+//! (FR-014).
 //!
 //! The SQLite schema records provenance metadata required by FR-003:
 //! URL, title, fetch timestamp, search engine, media type, and the on-disk
@@ -46,6 +47,19 @@ pub enum SourceVaultError {
 
 /// Result alias for vault operations.
 pub type Result<T> = std::result::Result<T, SourceVaultError>;
+
+/// Run tag of the one vault a project shares across research runs (R-17).
+///
+/// Runs used to open a vault under a fresh timestamped tag, so every run got
+/// an empty database and reuse never happened, while one directory per run
+/// piled up. A single tag lets a later run reuse what an earlier one
+/// captured, and the URL dedup in [`SourceVault::store`] keeps one copy of
+/// each page per project rather than one per run.
+pub const PROJECT_VAULT_TAG: &str = "project";
+
+/// Sources captured longer ago than this are deleted when the project vault
+/// opens, so the vault does not grow without bound.
+pub const VAULT_RETENTION_DAYS: i64 = 30;
 
 /// Metadata stored in the vault for one captured web source (FR-003).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +171,76 @@ impl SourceVault {
     pub fn open(project_root: &Path, run_tag: &str) -> Result<Self> {
         let vault_root = project_root.join(".codemason").join("research_vault");
         Self::open_with_root(&vault_root, run_tag)
+    }
+
+    /// Open (or create) the project's shared vault at
+    /// `project_root/.codemason/research_vault/project/`.
+    ///
+    /// Opening also prunes: per-run directories left by older versions are
+    /// removed, and so are sources past [`VAULT_RETENTION_DAYS`]. A pruning
+    /// failure is logged and does not stop the vault from opening.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open_with_root`].
+    pub fn open_project(project_root: &Path) -> Result<Self> {
+        let vault_root = project_root.join(".codemason").join("research_vault");
+        prune_run_dirs(&vault_root);
+        let vault = Self::open_with_root(&vault_root, PROJECT_VAULT_TAG)?;
+        let cutoff = Utc::now() - chrono::Duration::days(VAULT_RETENTION_DAYS);
+        if let Err(e) = vault.prune_older_than(cutoff) {
+            tracing::warn!(error = %e, "research vault: failed to prune old sources");
+        }
+        Ok(vault)
+    }
+
+    /// Delete every source of this run captured before `cutoff`, with its
+    /// raw content file.
+    ///
+    /// # Returns
+    ///
+    /// The number of sources deleted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SourceVaultError::Sqlite`] when the index cannot be read or
+    /// updated. A raw file that cannot be removed is logged, not an error.
+    pub fn prune_older_than(&self, cutoff: DateTime<Utc>) -> Result<usize> {
+        let conn = self.lock_conn()?;
+        let mut stale: Vec<(String, String)> = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT source_id, fetch_timestamp, content_path FROM vault_sources
+                 WHERE run_tag = ?1",
+            )?;
+            let mut rows = stmt.query(params![self.run_tag])?;
+            while let Some(row) = rows.next()? {
+                let fetched: String = row.get(1)?;
+                // A timestamp that does not parse is kept: it cannot be shown
+                // to be stale.
+                let is_stale = DateTime::parse_from_rfc3339(&fetched)
+                    .is_ok_and(|at| at.with_timezone(&Utc) < cutoff);
+                if is_stale {
+                    stale.push((row.get(0)?, row.get(2)?));
+                }
+            }
+        }
+        for (source_id, content_path) in &stale {
+            conn.execute(
+                "DELETE FROM vault_sources WHERE run_tag = ?1 AND source_id = ?2",
+                params![self.run_tag, source_id],
+            )?;
+            if let Err(e) = fs::remove_file(content_path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(
+                    path = %content_path,
+                    error = %e,
+                    "research vault: failed to remove a pruned source file"
+                );
+            }
+        }
+        Ok(stale.len())
     }
 
     /// Open (or create) a vault with an explicit root directory.
@@ -578,6 +662,28 @@ fn row_to_source(row: &rusqlite::Row<'_>) -> Result<VaultSource> {
 }
 
 /// Reject run tags that are empty or would escape the intended directory.
+/// Remove every run directory under `vault_root` except the shared project
+/// vault: older versions opened one vault per run, and nothing read them
+/// again. Failures are logged; a missing root is nothing to prune.
+fn prune_run_dirs(vault_root: &Path) {
+    let Ok(entries) = fs::read_dir(vault_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() || entry.file_name() == PROJECT_VAULT_TAG {
+            continue;
+        }
+        if let Err(e) = fs::remove_dir_all(&path) {
+            tracing::warn!(
+                path = %path.display(),
+                error = %e,
+                "research vault: failed to remove an old run directory"
+            );
+        }
+    }
+}
+
 fn validate_run_tag(run_tag: &str) -> Result<()> {
     if run_tag.is_empty() {
         return Err(SourceVaultError::InvalidRunTag("empty".into()));

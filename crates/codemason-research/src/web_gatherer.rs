@@ -53,6 +53,10 @@ use crate::source::Source;
 use crate::source_vault::SourceVault;
 use std::time::{Duration, Instant};
 
+/// Vaulted sources captured within this many days may stand in for a web
+/// search; older ones are ignored (R-17).
+const VAULT_FRESHNESS_DAYS: i64 = 7;
+
 mod classify;
 mod decomposer;
 pub(crate) mod relevance;
@@ -1788,7 +1792,7 @@ impl WebGatherer {
         }
     }
 
-    /// Search the configured [`SourceVault`] for sources matching `topic` and
+    /// Search the configured [`SourceVault`] for recent sources matching `topic` and
     /// convert any matches into `Source::Web` entries.
     ///
     /// Returns `Ok(Some(GatherResult))` when the vault contains at least one
@@ -1805,13 +1809,17 @@ impl WebGatherer {
     ) -> anyhow::Result<Option<GatherResult>> {
         let topic = topic.to_string();
         let limit = max_results;
-        let hits = {
+        let mut hits = {
             let vault = Arc::clone(&vault);
             let topic = topic.clone();
             tokio::task::spawn_blocking(move || vault.search(&topic, limit))
                 .await
                 .map_err(|e| anyhow::anyhow!("vault search task panicked: {e}"))??
         };
+        // A source captured long ago may be out of date; only recent captures
+        // stand in for a fresh search (R-17).
+        let cutoff = Utc::now() - chrono::Duration::days(VAULT_FRESHNESS_DAYS);
+        hits.retain(|hit| hit.fetch_timestamp >= cutoff);
 
         if hits.is_empty() {
             return Ok(None);
