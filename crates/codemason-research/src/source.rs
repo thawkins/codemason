@@ -182,6 +182,32 @@ fn default_media_type() -> String {
     "page".to_string()
 }
 
+/// Canonical form of a web URL, used as its deduplication key.
+///
+/// Applies the masterfetch normaliser (lowercase scheme and host, default
+/// ports, trailing slash on non-root paths, tracking parameters) and drops the
+/// fragment, so the same page reached through a campaign link or an in-page
+/// anchor is one source. The path keeps its case: paths are case-sensitive.
+/// A URL that does not parse is returned unchanged.
+///
+/// # Arguments
+/// * `raw` - the URL as captured.
+///
+/// # Returns
+/// The canonical URL string.
+#[must_use]
+pub(crate) fn canonical_url(raw: &str) -> String {
+    let normalised = codemason_tools_extended::masterfetch::urlnorm::normalise_url(raw)
+        .unwrap_or_else(|_| raw.to_string()); // INTENTIONAL: unparseable URLs dedup on their raw text
+    match url::Url::parse(&normalised) {
+        Ok(mut parsed) => {
+            parsed.set_fragment(None);
+            parsed.to_string()
+        }
+        Err(_) => normalised, // INTENTIONAL: keep the raw text as the key
+    }
+}
+
 impl Source {
     /// Type-column value used in the References Index table.
     #[must_use]

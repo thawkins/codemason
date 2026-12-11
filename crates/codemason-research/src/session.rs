@@ -2977,10 +2977,21 @@ impl ResearchSession {
                         .await
                     {
                         Ok(result) => {
-                            gap_fetch.new_sources = result.sources.len();
+                            // Gap-fill can re-find pages the main pass
+                            // already captured; keep only new ones.
+                            let before = state.sources.len();
+                            for source in result.sources {
+                                if !state
+                                    .sources
+                                    .iter()
+                                    .any(|s| crate::supervisor::same_source(s, &source))
+                                {
+                                    state.sources.push(source);
+                                }
+                            }
+                            gap_fetch.new_sources = state.sources.len() - before;
                             gap_fetch.queries = gap_queries.clone();
                             gap_fetch.attempted = true;
-                            state.sources.extend(result.sources);
                         }
                         Err(e) => {
                             gap_fetch.failed_queries = gap_queries.len();

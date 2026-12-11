@@ -435,3 +435,33 @@ fn build_competitive_sub_topics_returns_empty_for_no_entities() {
     let topics = build_competitive_sub_topics(&[], &[]);
     assert_eq!(topics, Vec::<String>::new());
 }
+
+/// R-08: supervisor merges treat canonically equal URLs as one source.
+#[test]
+fn same_source_matches_canonically_equal_urls() {
+    let make = |url: &str| crate::source::Source::Web {
+        published_at: None,
+        url: url.to_string(),
+        title: String::new(),
+        captured_at: chrono::Utc::now(),
+        body_path: std::path::PathBuf::from("sources/web-01.md"),
+        body: String::new(),
+        relevance: String::new(),
+        search_tool: String::new(),
+        search_engine: String::new(),
+        content_type: None,
+        page_type: None,
+        media_type: "page".into(),
+        language: None,
+        oa_recovery: None,
+        author: None,
+    };
+    assert!(same_source(
+        &make("https://example.com/a/?utm_medium=x#top"),
+        &make("https://example.com/a")
+    ));
+    assert!(!same_source(
+        &make("https://example.com/A"),
+        &make("https://example.com/a")
+    ));
+}
