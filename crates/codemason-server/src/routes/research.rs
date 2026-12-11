@@ -1008,14 +1008,19 @@ async fn delete_research(
         );
     }
     // A live run is still writing into the item's directory; deleting it
-    // now would break the run, so refuse until the run has finished.
-    if state.research_runs.lock().await.contains_key(&name) {
+    // now would break the run, so refuse until the run has finished. The
+    // registry lock is held through the delete so a concurrent POST or PUT
+    // cannot register a run for this name between the check and the delete.
+    let runs = state.research_runs.lock().await;
+    if runs.contains_key(&name) {
         return error_response(
             StatusCode::CONFLICT,
             format!("refusing to delete research/{name}: a research run for it is in progress"),
         );
     }
-    match manager.delete(&name).await {
+    let deleted = manager.delete(&name).await;
+    drop(runs);
+    match deleted {
         // F-L3: RFC 9110 forbids a body on 204, so a body-carrying success is
         // reported as 200 OK (the client still learns the deleted name).
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "deleted": name }))),

@@ -800,12 +800,15 @@ impl App {
                 }
                 // Deleting the directory of a live run would pull it out
                 // from under the run's writes, so refuse until it finishes.
-                let live = crate::app::session_ops::recover_poisoned(
+                // The check claims the name in the same lock: the guard moves
+                // into the delete task, so an `update` or `continue` cannot
+                // claim the name while the background delete is pending.
+                let claimed = crate::app::session_ops::recover_poisoned(
                     self.research_live_runs.lock(),
                     "research_live_runs",
                 )
-                .contains(&name);
-                if live {
+                .insert(name.clone());
+                if !claimed {
                     self.status = format!("research: '{name}' is running; not deleted");
                     self.append_assistant_text(&format!(
                         "From: /research delete\n\nNot deleted. A research run for `{name}` is \
@@ -813,9 +816,14 @@ impl App {
                     ));
                     return;
                 }
+                let guard = LiveRunGuard {
+                    runs: self.research_live_runs.clone(),
+                    name: name.clone(),
+                };
                 self.status = format!("research: deleting '{name}'...");
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "delete", async move {
+                    let _guard = guard;
                     mgr.delete(&name).await.map_err(|e| e.to_string())?;
                     Ok(Some(format!("[ok] Deleted research/{name}.")))
                 });
