@@ -215,6 +215,21 @@ If the first argument after `/research create` is not a recognised
 subcommand, the parser treats the whole line as `<name> <topic>`; this lets
 you type quickly when the name is valid.
 
+**The GUI dialog.** The ribbon's **Research > Create** dialog offers the same
+options without a typed line: Name and Topic, then one tab per option group
+(Run, Sources, Models, Limits, Options) with a field for every flag above. Its
+four closed-set options - Depth, Tier, Mode and Format - are dropdowns over
+exactly the values the command accepts, so a pick cannot be a typo. Each menu
+opens on the value the run uses when the flag is left out (`standard`, `full`,
+`tiered`, `report`); a field left on that value writes nothing, so the option is
+left out and the configured default applies exactly as it does to a typed line,
+while picking another value writes it, and picking the run's own value again
+takes the pick back. Format follows Mode, because `--mode competitive` produces
+a `comparison-table` unless a format is named: the Format menu opens on that
+table, and a pick of `report` there is written as `--format report` rather than
+discarded, since that is the only way to ask a competitive run for a report. Any
+other blank field is the option left out too.
+
 **Re-running a research item:** `/research update <name>` replays the item's
 recorded invocation line and re-runs the full pipeline, writing a **new dated
 report** (`RESEARCH-<run date>.md` plus its `CORPA-<run date>.md` companion) and
@@ -1183,18 +1198,20 @@ formatting. Tables (including the references index) are preserved as rows.
 
 ## 12. Following live progress
 
-When a research session runs, the GUI shows progress in three places:
+When a research session runs, the GUI shows progress in two places:
 
-1. **Status bar** — a transient line such as
-   `research: rust-async -- web -- running`. It updates per phase and
-   becomes `research: rust-async complete -- 12 sources` when finished.
-   While the web phase is active, the top-right status segment also shows a
-   live `web:M:SS` countdown from the phase deadline (see below).
-2. **Message window** — a pinned `Research Progress -- rust-async` log
-   lists each phase (setup, web, local, specs, synthesize, assemble,
-   finalize) and audit results. The web phase ends with a per-engine
-   width-sweep table (separated from the surrounding lines by a blank line),
-   showing for each backend search engine how many candidates were
+1. **The run's own card**, in the transcript of the session that started it.
+   A `/research create`, `update`, `continue`, `cluster` or `deck` run draws a
+   Material card where it was asked for: a headline naming the run with a marker
+   that turns while it works and a `Complete` / `Failed` badge once it stops, the
+   topic, a rail of the phases it has reported (one node per phase, so ten
+   synthesis steps are one node), one line saying what it last did, the
+   fetched / failed / excluded counts with the zeros left out, the web phase's
+   window as a progress bar, and a `28 steps` row that opens the full log. That
+   log is the per-phase record (setup, web, local, specs, synthesize, assemble,
+   finalize) and audit results, and it is where the web phase's per-engine
+   width-sweep table lands (separated from the surrounding lines by a blank
+   line), showing for each backend search engine how many candidates were
    `considered`, `captured`, and `excluded`, plus a breakdown of the
    exclusion reasons: `papers` (scholarly-engine blocks - clear with `--papers`), `pdf`
    (disabled PDF sources), `relev` (low title/snippet or post-fetch
@@ -1208,7 +1225,16 @@ When a research session runs, the GUI shows progress in three places:
    `totals` row carry the reason columns and the fetch-failure columns; the
    totals reasons sum back to the reported `excluded` count, and the totals
    fetch-failure counts sum back to the totals `fetch` count.
-3. **Log panel** — every progress event is logged at `Info` level.
+2. **Log panel** — every progress event is logged at `Info` level.
+
+The window's status line (the ribbon's top right, beside the tabs) is **not** a
+progress surface for a run: the card is where a run reports, so a run taking
+minutes no longer owns the line everything else shares. Only a command that
+never started a run - `/research list`, `/research help`, or a refusal for an
+invalid or already-running name - leaves a line there, because a refusal has no
+card to land on. The one status-bar element a run still owns is the web phase's
+`web:M:SS` countdown chip (see below), which exists for a reader who has
+scrolled away from the card.
 
 Research runs in the background; you can continue typing or start other
 work while it gathers.

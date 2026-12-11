@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.190] - 2026-12-11
+
 ### Added
 
 - Added: a **Test** group on the ribbon's **Config** tab, carrying **Websearch
@@ -742,6 +744,34 @@
   **New session**, the `/loop` setup fields, provider, router, theme editor,
   spec and research **Create**, swarm, template, **Wrap it**, cleanup) keep
   `Save`/`Cancel`/`OK`, because an X beside a draft reads as "discard".
+
+### Documentation
+
+- Docs: the research how-to and the GUI quick start no longer describe a
+  research progress **panel above the message pane** or a per-phase
+  `research: <name> -- <phase> -- running` **status line**. Both were removed
+  when a run moved onto its own Material card in the transcript, so
+  `docs/howtos/research.md` §12 now names the card - its headline and
+  `Complete`/`Failed` badge, the phase rail, the activity line, the counts and
+  the `28 steps` disclosure that holds the per-phase log and the per-engine
+  width-sweep table - and says that the window's status line is not a progress
+  surface for a run, the `web:M:SS` countdown chip being the one status-bar
+  element a run still owns. `GUI-QUICKSTART.md` §6 is rewritten the same way and
+  gains the **Create research** dialog, whose Depth, Tier, Mode and Format
+  dropdowns open on the value the run uses when a flag is left out, with Format
+  following Mode. `docs/howtos/research.md` §4.2 describes the same dialog beside
+  the typed command.
+
+- Docs: a stdio MCP server's captured stderr and the code index's per-directory
+  watch are documented where a reader meets them - `README.md` (MCP client
+  bullet), `QUICKSTART.md`, `docs/howtos/mcp.md` §10 (a server's banner, usage
+  error or Node stack dump now reaches `--log-level debug` as
+  `MCP server stderr [<server>]: ...`, redacted line by line) and
+  `docs/howtos/codeindex.md` §1 (one non-recursive watch per indexed directory,
+  the ignored tree never watched, a directory created later registered as it
+  appears). `SPEC.md` gains §11.5.1 for the research dialog and the run's card,
+  a §8.3 paragraph for the watcher, a §19.4.2 paragraph for the piped stderr,
+  and the GUI section's note that a GPU device error drops the frame.
 
 ## [1.0.189] - 2026-12-07
 

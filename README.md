@@ -459,7 +459,12 @@ per-project state lives in `.codemason/`. Start with
   Material dialog with the CodeMason lockup (dark or light to match the theme),
   the version and the repository link; the `X` in its headline, `Esc` or a click
   outside dismisses it, it fits the smallest window, and app shortcuts do not
-  act behind it.
+  act behind it. A device error drops the frame instead of taking the window
+  down: wgpu's default uncaught-error handler panics, so codemason installs its
+  own before the first frame, and an out-of-memory acquire (`wgpu error: Out of
+  Memory` on an integrated GPU) logs one throttled line and lets the next
+  repaint retry, with the suppressed count carried into the next line that
+  prints.
   Without a display
   (an SSH session) `cdmn` exits with a pointer to `cdmn run`
 - **Telemetry export health** — every OTLP metric export outcome is classified
@@ -681,7 +686,13 @@ per-project state lives in `.codemason/`. Start with
   server types, stdio and Streamable-HTTP clients, and tool bridging; a server
   entry's `"type"` is optional and defaults to `stdio`, so a command-launched
   server needs no transport key (a config written back still carries an explicit
-  `"type"`); GUI commands
+  `"type"`); a stdio server's stderr is piped and drained to the log at `debug`
+  level instead of being inherited, so a server's startup banner, usage error or
+  Node stack dump no longer lands in the middle of codemason's own console
+  output - the lines stay available as
+  `MCP server stderr [<server>]: ...` under `--log-level debug`, with credentials
+  redacted line by line and the buffer capped so a chatty server cannot block its
+  own handshake or grow it without bound; GUI commands
   (`/mcp` / `/mcp status`, `/mcp config`, `/mcp discover`, `/mcp connect <id>`,
   `/mcp disconnect <id>`, `/mcp remove <id>`) with durable global enable/disable state
   (`mcp_state.json`) and live connect/disconnect. `/mcp config` reports where

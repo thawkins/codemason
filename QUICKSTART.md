@@ -1023,6 +1023,16 @@ connector is refused by name and is removed with `/plugins remove <id>` or
 name the manifest that declares each server, so a bridged row is
 distinguishable from your own `codemason.json` entry before any removal.
 
+A stdio server's own stderr no longer lands in codemason's console. The child is
+spawned with a **piped** stderr that codemason drains into the log at `debug`
+level as `MCP server stderr [<server>]: ...`, so a server's startup banner, a
+usage error, or the Node stack dump a launcher prints when its teardown writes to
+a client that has already gone stays out of the way but remains readable with
+`--log-level debug` when a server will not start. Each line is passed through
+the secret redactor before it is logged, because a failed authentication
+routinely prints a token or a credential-bearing URL, and the buffer is capped so
+a server that writes megabytes without a newline cannot grow it without bound.
+
 UI internationalisation is opt-in and English by default. Install a locale
 message catalog at `<project>/.codemason/locales/<locale>.json` (or
 `~/.config/codemason/locales/<locale>.json`), then enable it with the **`/i18n`**

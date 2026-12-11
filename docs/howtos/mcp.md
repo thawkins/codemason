@@ -496,6 +496,15 @@ arguments in the project file so they travel with the repository.
   that stalls resolving a package fails within the bound with an actionable
   error. Raise the bound for a slow network with
   `CODEMASON_MCP_CONNECT_TIMEOUT_SECS=<seconds>`.
+- **A server prints to stderr** - its output no longer reaches codemason's
+  console. The stdio child's stderr is piped and drained into the log at `debug`
+  level as `MCP server stderr [<server>]: ...`, so `cdmn --log-level debug` (or
+  the GUI's Log pane set to `debug`) shows a server's startup banner, its usage
+  error, or the Node stack dump a launcher prints when its teardown writes to a
+  client that has already gone. Each line goes through the secret redactor
+  first, because a failed authentication routinely prints a token or a
+  credential-bearing URL, and the buffer is capped so a server writing megabytes
+  without a newline cannot grow it without bound.
 - **A server is configured but not started** - check, in order: the ledger
   (`/mcp status`), and `mcp.<id>.disabled` in `codemason.json`. The `disabled` flag
   wins over the ledger.

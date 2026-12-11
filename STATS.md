@@ -1,7 +1,44 @@
 # Project Statistics
 
-**Version:** 1.0.188
+**Version:** 1.0.190
 
+> **The research create dialog cannot be typed wrong, a research run reports on
+> its own card, a GPU device error drops the frame, a stdio MCP server's stderr
+> is captured, and the code-index watcher stops watching the ignored tree
+> (unreleased).** No crate is added or removed. The **Create research** dialog's
+> four closed-set options (Depth, Tier, Mode, Format) became Material dropdowns
+> over exactly the values `/research create` accepts, opened on the value the run
+> actually uses when the flag is not given (`Choice::default_value_in` in
+> `crates/codemason-app-core/src/app/research_menu.rs`, which names the same
+> fallbacks `build_session_config` applies rather than the enums' `#[default]`),
+> with Format following the Mode above it because a competitive run produces a
+> `comparison-table` unless a format is named
+> (`crates/codemason-gui/src/dialogs/research_create.rs` +92); a field left on
+> its own default writes nothing, so the option is left out exactly as a typed
+> command does. A `/research` run now reports **only** on its progress card in the
+> transcript of the session that started it, never on the window's status line,
+> and `App::research_runs_launched` counts claims so the deferred "Finished" log
+> entry no longer keys off a `[wait]` prefix. `crates/codemason-gui/src/gpu.rs`
+> (new, +108) installs a wgpu error handler before the first frame, so an
+> out-of-memory acquire logs one throttled line and the frame is dropped instead
+> of the process dying in wgpu's default panic, and
+> `crates/codemason-agent/src/mcp/mod.rs` (+133) pipes and drains a stdio
+> server's stderr into the log at `debug` level, redacted line by line and with a
+> capped buffer. `crates/codemason-codeindex/src/watcher.rs` (+303/-44) walks the
+> tree once and registers one non-recursive watch per directory the index reads
+> (41,396 -> 26,585 directories here, 14,530 of them under `target/`), so a build
+> no longer logs thousands of `unable to remove watch descriptor from inotify`
+> records. Measured on this tree with
+> `git ls-files 'crates/**/*.rs' 'src/*.rs'`: **2,469** Rust files and
+> **947,127** lines, of which **1,591** files holding **499,450** lines sit
+> under a `tests/` directory, across **19** crates (17,224 test attributes).
+> `cargo check --workspace` is clean and `cargo audit` reports no vulnerabilities
+> (1,640 advisories, 1,031 crates; three warnings for yanked `serde`,
+> `serde_core` and `serde_derive` 1.0.229). The dialog, the card and the watcher
+> are documented in `README.md`, `SPEC.md` (§8.3, §11.5.1),
+> `docs/howtos/research.md` and `docs/howtos/codeindex.md`; `CHANGELOG.md`
+> carries one entry per commit.
+>
 > **A finished request can be landed and a session wrapped up from the window,
 > and the Tasks and Memory panes became cards (unreleased).** No crate is added
 > or removed. The ribbon's **Agent > Run** group gains **Wrap it** and, directly

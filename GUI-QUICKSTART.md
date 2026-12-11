@@ -746,21 +746,28 @@ References Index so `[#N]` citations resolve in both documents. An item created
 by an older codemason keeps its undated `RESEARCH.md` / `CORPA.md`, which resolves
 the same way.
 
-While the run is gathering, the research progress view above the message pane
-does not list each captured URL. Instead it maintains a compact summary table
-with one row per backend search engine (duckduckgo, brave, openalex, wikipedia, tavily, ...)
-showing the counts of captured files by type (`page` / `pdf` / `yt`) and a
-`languages` cell listing every currently acquired language with its article
-count:
+While the run is gathering, it reports on one **progress card** in the
+transcript of the session that started it - not on the status line, and not in
+a separate view above the message pane (that panel is gone). The card's headline
+names the run and carries a marker that turns while it works, then a `Complete`
+or `Failed` badge; under it are the topic, a rail of the phases the run has
+reported (one node per phase, so ten synthesis steps are one node), one line
+saying what it last did, the fetched / failed / excluded counts with the zeros
+left out, and the web phase's window as a progress bar. A `28 steps` row opens
+the full log, which is where the per-engine sweep, each captured URL and each
+fetch failure are still listed - the card is the summary, the log is the
+detail. `/research deck` draws the same card over its fixed stage list, so one
+run is one shape whichever command started it.
 
-| engine   | page | pdf | yt | total | languages           |
-| -------- | ---- | --- | -- | ----- | ------------------- |
-| brave    | 3    | 0   | 0  | 3     | ENGLISH:2, FRENCH:1 |
-| openalex | 0    | 1   | 0  | 1     | ENGLISH:1           |
-
-A `total` row aggregates every engine. Per-URL capture lines still appear in
-the log panel (not the message window) so individual fetch failures remain
-traceable.
+The **Create research** dialog (ribbon **Research > Create**) offers every
+`/research create` option, and its four closed-set options - Depth, Tier, Mode
+and Format - are dropdowns over exactly the values the command accepts, so a
+pick cannot be a typo. Each opens on the value the run uses when you leave it
+alone (`standard`, `full`, `tiered`, `report`), which means a field you do not
+touch writes nothing and the run's configured default applies, exactly as if you
+had typed no flag. Format follows Mode: a competitive mode produces a
+`comparison-table` unless a format is named, so that is what the Format menu
+opens on, and picking `report` there is written rather than discarded.
 
 > Note: web research uses keyless search by default; a `TAVILY_API_KEY` or
 > `LANGSEARCH_API_KEY` can be configured in `codemason.json` for higher-quality

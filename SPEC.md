@@ -2286,7 +2286,19 @@ modes (`cdmn run`, `serve`, ACP) are unchanged, and `--no-tui` keeps the plain
 stdin/stdout mode. The window opens maximized the first time and then restores
 its size, position and maximized state (`gui-window.json`); the dock layout is
 persisted in `gui-layout.json` and shortcut overrides in `gui-keys.json`, all in
-the codemason config directory. Dialogs follow one Material layout: headline,
+the codemason config directory. A GPU **device error drops the frame** instead
+of taking the window down: wgpu's default uncaught-error handler panics, so
+`gpu::install_error_handler` installs codemason's own handler from the `eframe`
+creation context before the first frame, logging an out-of-memory acquire as
+`GPU ran out of memory - the frame was dropped and the window will retry on the
+next repaint` and any other device error with the error itself, while the window
+keeps running. The reports are throttled to one per second and the suppressed
+count is carried into the next line that prints, so a device failing every frame
+does not turn the log into the fault; `OutOfMemory` is reported apart from the
+other kinds because it is the one a reader can act on (close the heavy job,
+lower the zoom) rather than a bug to report.
+
+Dialogs follow one Material layout: headline,
 body, any error (`material::dialog::dialog_error`, Body Medium in the `error`
 role), the action row (confirming action rightmost), then the key hint. In a
 two-option confirmation the filled button is the one `Enter` picks, so the
@@ -3708,6 +3720,20 @@ graph LR
 
 **Figure 9:** Code Index Pipeline — File scan → parse → index → search
 
+The incremental watcher registers **one non-recursive watch per directory the
+index actually reads**, not one recursive watch on the project root: it walks
+the tree once, skipping the ignored names as it goes, so every directory under
+`target/` and `.git/` is never watched and never has to be unwatched (14,530 of
+41,396 watched directories on this workspace were under `target/`, and a
+directory removed while a build ran logged one
+`unable to remove watch descriptor from inotify` record each time). The walk
+and the event filter share one `ignored_by_name` rule, so a directory the events
+prune is a directory the watches never open. A non-recursive watch does not
+inherit a directory's later children, so a directory created after the watcher
+started is registered by the watcher thread as it appears; the `notify` watcher
+lives on its own thread, because dropping it from inside a callback would join
+the thread running that callback.
+
 ### 8.4 Code Index Tools
 
 | Tool | Purpose |
@@ -4526,6 +4552,46 @@ in-memory strings; the implementation contains no `unsafe` code and no
 | `/research deck <name> --elements <list>` | Restrict the deck to named elements (case-insensitive; slide label or report heading); unknown names are refused |
 | `/research deck <name> --include-old` | Also emit slides for elements that changed nothing |
 | `/research deck <name> --out <path>` / `--force` | Write elsewhere (parent dirs created) / overwrite an existing target |
+
+### 11.5.1 The Create research dialog and the run's progress card
+
+The ribbon's **Research** tab (the last before **Help**) carries **Create**, a
+Material dialog over the `/research create` options: Name and Topic, then one
+tab per option group - Run, Sources, Models, Limits, Options - holding a field
+for every flag the command takes, built over the command's own option list
+rather than a copy of it, so a value the command would refuse is marked where it
+was typed and Start research waits for a valid name and every field to be
+usable. The four options with a **closed set** of values are dropdowns over
+exactly the values the command accepts (`standard`, `full`, `tiered`, `report`
+among the defaults), so a pick cannot be a typo. Each menu opens on the value
+the run actually uses when the flag is not given - `Choice::default_value_in`,
+which names the same fallbacks `build_session_config` applies rather than the
+enums' `#[default]` (an omitted `--depth` runs at `standard`, not at
+`Depth::default()`'s `shallow`) - so the field says what will happen instead of
+naming nothing. A field left on its own default writes nothing, leaving the
+option out exactly as a typed command does; picking another value writes it, and
+picking the run's own value again takes the pick back. The Format menu follows
+the Mode above it, because `--mode competitive` produces a `comparison-table`
+unless a format is named: the field opens on that table, and a pick of `report`
+there is written as `--format report` rather than taken back as the flag left
+out, which is the only way to ask a competitive run for a report. Any other
+blank field is the option left out, so the configured default applies.
+
+A `/research` run **reports only on its own progress card**, never on the
+window's status line. The card is a Material card in the transcript of the
+session that started the run: a headline naming the run with a marker that turns
+while it works and a `Complete`/`Failed` badge once it stops, the topic, a phase
+rail (`material::stepper`, one node per phase reported rather than per event),
+one activity line naming the last step, the fetched/failed/excluded counts with
+the zeros left out, the web phase's window as a progress bar, and an `N steps`
+disclosure that opens the full log. A `/research deck` run draws the same card
+over its fixed stage list, so one run is one shape whichever command started it.
+Deferring the "Finished" log entry keys off `App::research_runs_launched` (a
+successful claim counted across the command), not off a `[wait]` status prefix,
+so a run that begins and ends inside one command still reads as a launch and a
+refused claim is not one. A command that never started a run - `list`, `help`, a
+refusal for an invalid or already-running name - keeps its status line, because
+a refusal has no card to land on.
 
 ### 11.6 Iterative Research Loop (`researchext`)
 
@@ -6190,6 +6256,23 @@ declares an HTTP port (`--httpPort <n>` / `--port <n>`), that port is probed
 with a short-timeout `initialize` first and a live MCP server there is adopted
 instead of spawning a child; a bare TCP listener that fails the handshake is
 rejected as not-MCP.
+
+A stdio child's **stderr is piped, not inherited**. Inherited stderr put every
+server's startup banner, usage error and the Node stack dump a launcher prints
+when its teardown writes to a client that has already gone into the middle of
+codemason's own console output. `mcp::connect_inner` spawns the child with a
+piped stderr and **drains** it into the log at `debug` level as
+`MCP server stderr [<server>]: ...`, so the lines remain available for a server
+that will not start. Draining is required, not cosmetic: a server writing more
+than the 64 KiB pipe buffer before it answers `initialize` would otherwise block
+in that write and hang its own handshake. Whole lines are logged, each passed
+through `redact_secrets` first, because a startup or authentication failure
+routinely prints a token or a credential-bearing URL and half a redacted line
+matches nothing; the buffer is capped and carries a tail across a forced flush,
+so a credential straddling the cap is still whole when it is redacted and a
+server writing megabytes without a newline cannot grow the buffer without bound.
+The server's name is in the rendered message as well as in a structured field,
+because the GUI log panel keeps only the message.
 
 The startup connect loop publishes the shared `McpClient` **before** connecting
 the first server, so every reader (the tool registry, `/mcp`, the startup

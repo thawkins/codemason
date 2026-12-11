@@ -51,6 +51,16 @@ A background **file watcher** performs incremental updates — when a file
 changes on disk, only that file is re-parsed and re-indexed, keeping the
 index fresh without full re-scans.
 
+The watcher registers **one non-recursive watch per directory the index
+actually reads**, not one recursive watch on the project root. It walks the
+tree once and skips the ignored names as it goes (`target/`, `.git/` and the
+rest of the ignore list), so a build writing thousands of files under
+`target/` no longer leaves watches that have to be removed — and no longer
+logs an `unable to remove watch descriptor from inotify` record for each one.
+Because a non-recursive watch does not inherit a directory's later children, a
+directory created after the watcher started is registered by the watcher thread
+as it appears.
+
 Key capabilities:
 
 - **Symbol search** — find functions, types, and modules by name or keyword
