@@ -95,8 +95,8 @@ fn node_text(harness: &Harness<'_, Shell>, text: &str) -> String {
 
 /// Mark run `name` stopped, as a run's last report does, then draw again.
 ///
-/// The card's rail, activity line and counts summarise what the run did, so a
-/// running card does not carry them: they appear once the run has stopped.
+/// A stopped card shows its outcome (badge, final rail and counts) where a
+/// running card shows its live progress (R-30).
 fn stop_run(harness: &mut Harness<'static, Shell>, name: &str) {
     let progress = harness
         .state_mut()
@@ -143,17 +143,17 @@ fn test_research_run_draws_its_card_in_the_transcript() {
     // The card names the run, and its topic sits under it. The notice helper
     // passes the run's name as its topic, so the topic line repeats the name.
     assert_eq!(harness.query_all_by_label("rust-async").count(), 1);
-    // While the run is under way the card is its headline, its topic and the
-    // log it stands in for: the bands below are what the run did, so they
-    // appear once it has stopped.
+    // R-30: while the run is under way the card already shows its phase rail
+    // and its activity line, so a reader sees where it is. (Before R-30 a
+    // running card carried neither; the plan changed that.)
     assert!(
-        harness.query_by_label_contains(PHASES_LABEL).is_none(),
-        "a running card carries no rail"
+        harness.query_by_label_contains(PHASES_LABEL).is_some(),
+        "a running card carries its rail"
     );
     assert!(
         harness
             .query_by_label_contains("searching 12 queries")
-            .is_none()
+            .is_some()
     );
 
     stop_run(&mut harness, "rust-async");
@@ -345,11 +345,13 @@ fn test_research_card_reports_a_failed_run_with_its_reason() {
         "rust-async failed: provider unreachable",
     );
     harness.get_by_label(FAILED_WORD);
-    // The failure is the activity line: one sentence, in the card, where the
-    // run is.
+    // The failure is one sentence in the card, where the run is: since R-31 it
+    // is the card's error banner rather than its activity line.
     assert_eq!(
-        node_text(&harness, "rust-async failed: provider unreachable"),
-        "rust-async failed: provider unreachable"
+        harness
+            .query_all_by_role_and_label(Role::Alert, "rust-async failed: provider unreachable")
+            .count(),
+        1
     );
     // The card says how it ended once; the word is not also a step row.
     assert!(harness.query_by_label(FAILED_WORD).is_some());
@@ -387,9 +389,13 @@ fn test_deck_run_draws_its_stage_rail_and_reason() {
     );
     // The failure reason is stated in the card.
     assert!(harness.query_by_label(FAILED_WORD).is_some());
-    assert_eq!(
-        node_text(&harness, "Failed: research item `q3-review` not found"),
-        "Failed: research item `q3-review` not found"
+    // Since R-31 the reason is the card's error banner, without the
+    // `Failed:` prefix the badge already says.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Alert, "research item `q3-review` not found")
+            .is_some(),
+        "the deck's failure is stated in the card"
     );
     // The stage counter of a countable stage is in the log, one click away.
     harness
@@ -428,8 +434,9 @@ fn test_two_runs_draw_two_cards() {
             .query_by_role_and_label(Role::Group, &format!("{TOOL_LABEL} second"))
             .is_some()
     );
-    // Both runs are under way, so neither card carries its summary bands yet.
-    assert_eq!(harness.query_all_by_label_contains(PHASES_LABEL).count(), 0);
+    // R-30: both runs are under way and each card already carries its own
+    // rail. (Before R-30 neither did.)
+    assert_eq!(harness.query_all_by_label_contains(PHASES_LABEL).count(), 2);
     // Once both have stopped, each card carries its own rail.
     stop_run(&mut harness, "first");
     stop_run(&mut harness, "second");

@@ -1106,16 +1106,29 @@ async fn gather_with_observer_emits_search_failed_on_search_error() {
     assert_eq!(result.sources, [] as [crate::source::Source; 0]);
     assert_eq!(result.queries, vec!["topic".to_string()]);
     let events = obs.0.lock().unwrap();
-    assert_eq!(events.len(), 3);
+    // R-30 added one `QuerySearched` per sub-query, so the run reports four
+    // events where it reported three.
+    assert_eq!(events.len(), 4, "got {events:?}");
     assert!(
         matches!(&events[0], GatherEvent::QueriesDecomposed { queries } if queries == &["topic".to_string()])
     );
+    assert_eq!(
+        events
+            .iter()
+            .filter(
+                |event| matches!(event, GatherEvent::QuerySearched { query } if query == "topic")
+            )
+            .count(),
+        1,
+        "one search finished for the one query"
+    );
     assert!(
-        matches!(&events[1],
+        // The outcome follows the query's `QuerySearched` (R-30).
+        matches!(&events[2],
             GatherEvent::SearchFailed { error } if error.contains("api key missing")
         ),
         "got {:?}",
-        events[1]
+        events[2]
     );
 }
 #[tokio::test]
@@ -1136,11 +1149,25 @@ async fn gather_with_observer_emits_no_hits_when_search_is_empty() {
     assert_eq!(result.sources, [] as [crate::source::Source; 0]);
     assert_eq!(result.queries, vec!["rust async".to_string()]);
     let events = obs.0.lock().unwrap();
-    assert_eq!(events.len(), 3);
+    // R-30 added one `QuerySearched` per sub-query, so the run reports four
+    // events where it reported three.
+    assert_eq!(events.len(), 4, "got {events:?}");
     assert!(
         matches!(&events[0], GatherEvent::QueriesDecomposed { queries } if queries == &["rust async".to_string()])
     );
-    assert!(matches!(events[1], GatherEvent::SearchReturnedNoHits));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, GatherEvent::QuerySearched { query } if query == "rust async"))
+            .count(),
+        1,
+        "one search finished for the one query"
+    );
+    // The outcome follows the query's `QuerySearched` (R-30).
+    assert!(
+        matches!(events[2], GatherEvent::SearchReturnedNoHits),
+        "got {events:?}"
+    );
 }
 #[tokio::test]
 async fn gather_with_observer_emits_fetch_failed_for_each_bad_url() {
