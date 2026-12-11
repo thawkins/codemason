@@ -146,6 +146,7 @@ mod test_research_concepts_overlap;
 mod test_research_create_synthesis;
 #[path = "test_research_e2e.rs"]
 mod test_research_e2e;
+mod test_research_index_incremental;
 #[path = "test_research_integration.rs"]
 mod test_research_integration;
 #[path = "test_research_invocation_frontmatter.rs"]

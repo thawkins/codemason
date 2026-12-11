@@ -287,6 +287,8 @@ pub enum ResearchCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Rebuild research/INDEX.md and research/.index.json from every item on disk
+    Reindex,
     /// Print the absolute path of a research item's RESEARCH.md
     Open {
         /// Research name
@@ -698,6 +700,7 @@ pub async fn handle_research_command_with_model(
             }
         }
         ResearchCommands::List { all, json } => ResearchCliCommand::List { all, json },
+        ResearchCommands::Reindex => ResearchCliCommand::Reindex,
         ResearchCommands::Open { name } => ResearchCliCommand::Open { name },
         ResearchCommands::Search { json, query } => ResearchCliCommand::Search {
             query: query.join(" "),
@@ -739,10 +742,9 @@ pub async fn handle_research_command_with_model(
             cliprintln!("{}", ResearchCliCommand::build_help_message());
         }
         ResearchCliCommand::List { all, json } => {
-            // `list` scans the research root directly, so a refresh here also
-            // repairs a stale INDEX.md after items are moved or removed from
-            // disk outside of the manager (e.g. manual directory moves).
-            manager.refresh_index().await?;
+            // Read-only: `list` scans the research root directly, so it is
+            // current without rewriting INDEX.md; `research reindex` repairs
+            // the index after items are moved or removed by hand.
             let items = manager.list(all).await?;
             let rows: Vec<(String, String, String, String, String, String)> = items
                 .into_iter()
@@ -1331,6 +1333,10 @@ pub async fn handle_research_command_with_model(
         ResearchCliCommand::Config => {
             let research = &startup_config.research;
             cliprintln!("{}", serde_json::to_string_pretty(&research)?);
+        }
+        ResearchCliCommand::Reindex => {
+            manager.refresh_index().await?;
+            cliprintln!("Rebuilt research/INDEX.md and research/.index.json from disk.");
         }
         ResearchCliCommand::Resume { name } => {
             cliprintln!("codemason-research: resume '{name}' is not implemented in the CLI.");

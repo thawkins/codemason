@@ -505,7 +505,15 @@ impl App {
         // onto "~/Projects/codemason" yields a relative path that tokio fs
         // resolves against the process cwd, creating a literal `~/` directory
         // tree inside the project. `cwd_path` carries the real absolute path.
-        let manager = ResearchManager::new(self.cwd_path.join("research"));
+        let research_root = self.cwd_path.join("research");
+        let manager = match &self.research_manager {
+            Some(manager) if manager.root() == research_root.as_path() => manager.clone(),
+            _ => {
+                let manager = ResearchManager::new(research_root);
+                self.research_manager = Some(manager.clone());
+                manager
+            }
+        };
         if tokio::runtime::Handle::try_current().is_err() {
             self.append_assistant_text(
                 "From: /research\n\n**Error:** async runtime not available in this context.",
@@ -708,9 +716,8 @@ impl App {
                 );
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "list", async move {
-                    // Refresh first, as `codemason research list` does, so items
-                    // moved or removed outside the manager are reflected.
-                    mgr.refresh_index().await.map_err(|e| e.to_string())?;
+                    // Read-only: `list` scans the directories itself, so it is
+                    // current without rewriting the index (`reindex` does that).
                     let items = mgr.list(all).await.map_err(|e| e.to_string())?;
                     let rows: Vec<(String, String, String, String, String, String)> = items
                         .into_iter()
@@ -1119,6 +1126,17 @@ impl App {
                     );
                 }
             },
+            ResearchCliCommand::Reindex => {
+                self.status = "research: rebuilding the index...".to_string();
+                let mgr = manager.clone();
+                self.spawn_research_query(&session_id, "reindex", async move {
+                    mgr.refresh_index().await.map_err(|e| e.to_string())?;
+                    Ok(Some(
+                        "Rebuilt `research/INDEX.md` and `research/.index.json` from disk."
+                            .to_string(),
+                    ))
+                });
+            }
             ResearchCliCommand::Config => {
                 let research = self.load_research_config(None).unwrap_or_default().research;
                 let body = serde_json::to_string_pretty(&research)

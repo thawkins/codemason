@@ -281,6 +281,9 @@ pub enum ResearchCliCommand {
     },
     /// `codemason research config` - show effective research defaults.
     Config,
+    /// `codemason research reindex` - rebuild `INDEX.md` and `.index.json`
+    /// from every item on disk (after items were moved or removed by hand).
+    Reindex,
     /// `codemason research help`
     Help,
     /// `create` was given an invalid argument value (for example a
@@ -348,6 +351,7 @@ impl ResearchCliCommand {
             "export" => Self::parse_export(&args[1..]),
             "import" => Self::parse_import(&args[1..]),
             "config" => Self::Config,
+            "reindex" => Self::Reindex,
             "help" | "--help" | "-h" => Self::Help,
             other => Self::Unknown(other.to_string()),
         };
@@ -397,6 +401,7 @@ impl ResearchCliCommand {
             Self::Export { .. } => "export",
             Self::Import { .. } => "import",
             Self::Config => "config",
+            Self::Reindex => "reindex",
             Self::Help => "help",
             Self::Invalid(_) | Self::Unknown(_) => "research",
         }
@@ -1007,6 +1012,7 @@ impl ResearchCliCommand {
   cluster <name> [--force]         Extract concept clusters for a run
   deck <name> [flags]              Write a diff deck from two dated reports
   config                           Show the effective `research` settings
+  reindex                          Rebuild the research index from disk
   help                             Show this help message
   resume <name>                    (not yet implemented)
   export <name> [--output path]    (not yet implemented)

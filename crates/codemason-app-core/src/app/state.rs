@@ -4294,6 +4294,10 @@ pub struct App {
     /// True while a TUI-spawned codeindex full reindex is running; guards
     /// against overlapping `/codeindex reindex` commands.
     pub code_index_reindex_spawned: bool,
+    /// The research manager for the current project, kept across `/research`
+    /// commands so its item cache stays warm (R-18). Rebuilt when the
+    /// project's research root changes.
+    pub research_manager: Option<codemason_research::ResearchManager>,
     /// Completion result from an off-thread codeindex graph build or full
     /// reindex: `(message, status)` on success - the rendered assistant text
     /// plus the status-bar line - or the error text. Drained by

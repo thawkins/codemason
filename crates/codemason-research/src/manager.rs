@@ -247,6 +247,9 @@ pub struct ResearchManager {
     /// (PERF-MGR-02). Entries are invalidated when the file's mtime changes.
     /// Wrapped in `Arc` so `ResearchManager` remains `Clone`.
     item_cache: Arc<Mutex<FxHashMap<PathBuf, (SystemTime, ResearchItem)>>>,
+    /// Number of full directory scans ([`Self::list`]) this manager and its
+    /// clones have made; tests use it to pin the cost of a run.
+    scans: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl ResearchManager {
@@ -255,7 +258,15 @@ impl ResearchManager {
         Self {
             research_root: research_root.into(),
             item_cache: Arc::new(Mutex::new(FxHashMap::default())),
+            scans: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
+    }
+
+    /// How many full directory scans this manager and its clones have made.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn directory_scans(&self) -> usize {
+        self.scans.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Get the root directory.
@@ -330,7 +341,7 @@ impl ResearchManager {
             format = %output_format.as_str(),
             "research: created research item"
         );
-        self.refresh_index().await?;
+        self.refresh_index_entry(&name).await?;
         Ok(item)
     }
 
@@ -338,6 +349,8 @@ impl ResearchManager {
 
     /// Discover every research item under the root.
     pub async fn list(&self, include_archived: bool) -> Result<Vec<ResearchItem>> {
+        self.scans
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut items = Vec::new();
         let read_dir = match tokio::fs::read_dir(&self.research_root).await {
             Ok(d) => d,
@@ -454,7 +467,7 @@ impl ResearchManager {
         }
         ResearchIo::remove_item(&self.research_root, &name).await?;
         tracing::info!(name = %name, "research: deleted research item");
-        self.refresh_index().await?;
+        self.refresh_index_entry(&name).await?;
         Ok(())
     }
 
@@ -503,7 +516,7 @@ impl ResearchManager {
             status = %status.as_str(),
             "research: transitioned status"
         );
-        self.refresh_index().await?;
+        self.refresh_index_entry(&item.name).await?;
         Ok(())
     }
 
@@ -726,7 +739,7 @@ impl ResearchManager {
             path = %path.display(),
             "research: wrote research report"
         );
-        self.refresh_index().await?;
+        self.refresh_index_entry(&name).await?;
         Ok(assembled)
     }
 
@@ -735,7 +748,7 @@ impl ResearchManager {
         let mut item = self.show(name).await?;
         mark_in_progress(&mut item);
         self.persist_frontmatter(&item).await?;
-        self.refresh_index().await?;
+        self.refresh_index_entry(&item.name).await?;
         Ok(())
     }
 
@@ -755,15 +768,16 @@ impl ResearchManager {
             status = %ResearchStatus::Complete.as_str(),
             "research: marked item complete"
         );
-        self.refresh_index().await?;
+        self.refresh_index_entry(&name).await?;
         Ok(())
     }
 
     /// Persist the current [`ResearchState`] for a research item (T-013).
     pub async fn save_state(&self, name: &str, state: &ResearchState) -> Result<()> {
         let name = ResearchName::try_new(name)?;
+        // `state.json` feeds neither INDEX.md nor `.index.json`, so the index
+        // is left alone (R-18).
         ResearchIo::write_state(&self.research_root, &name, state).await?;
-        self.refresh_index().await?;
         Ok(())
     }
 
@@ -1267,23 +1281,115 @@ impl ResearchManager {
     // -- INDEX.md (T-012) + .index.json cache (Milestone G) ---------------
 
     /// Regenerate `research/INDEX.md` and `research/.index.json` from the
-    /// on-disk state. Cheap; safe to call after any mutation.
+    /// on-disk state: one directory scan plus a read of every report.
+    ///
+    /// Mutations keep the index current one entry at a time (see
+    /// [`Self::refresh_index_entry`]); this full rebuild is for
+    /// `research reindex`, after items were moved or removed outside the
+    /// manager, and for a missing or unreadable cache.
     pub async fn refresh_index(&self) -> Result<()> {
+        let index_lock = self.index_write_lock();
+        let _index_guard = index_lock.lock().await;
+        self.rebuild_index().await
+    }
+
+    /// Update the index entry of one item after it changed: re-read that
+    /// item's report, replace (or, when the item is gone, drop) its entry in
+    /// `.index.json`, and rewrite both index files from the cache. No other
+    /// item is read (R-18). Falls back to a full rebuild when the cache is
+    /// missing or cannot be parsed.
+    async fn refresh_index_entry(&self, name: &ResearchName) -> Result<()> {
+        let index_lock = self.index_write_lock();
+        let _index_guard = index_lock.lock().await;
+        let cache_path = ResearchIo::cache_path(&self.research_root);
+        let cached = tokio::fs::read_to_string(&cache_path)
+            .await
+            .ok()
+            .and_then(|json| serde_json::from_str::<SearchIndex>(&json).ok());
+        let Some(mut cache) = cached else {
+            return self.rebuild_index().await;
+        };
+        cache.entries.retain(|entry| entry.name != name.as_str());
+        if let Ok(path) = ResearchIo::find_research_md(&self.research_root, name).await
+            && let Ok(item) = self.read_item_cached(&path).await
+        {
+            cache.entries.push(self.search_entry(&item).await);
+        }
+        self.write_index_files(cache.entries).await
+    }
+
+    /// The full rebuild behind [`Self::refresh_index`]; the caller holds the
+    /// index lock.
+    async fn rebuild_index(&self) -> Result<()> {
         let items = self.list(true).await?;
-        let entries: Vec<IndexEntry> = items
+        let mut entries = Vec::with_capacity(items.len());
+        for item in &items {
+            entries.push(self.search_entry(item).await);
+        }
+        self.write_index_files(entries).await
+    }
+
+    /// Build one `.index.json` entry, reading the item's report for its
+    /// summary and search text.
+    async fn search_entry(&self, i: &ResearchItem) -> SearchIndexEntry {
+        let research_md =
+            ResearchIo::resolve_research_md(&self.research_root, &i.name, i.created_at)
+                .await
+                .unwrap_or_else(|_| {
+                    ResearchIo::primary_research_md_path(&self.research_root, &i.name, i.created_at)
+                });
+        // FUNC-028: an unreadable report must not become a blank index
+        // entry that is silently unsearchable. Log the failure and still
+        // emit the entry, but with a clear summary note rather than empty
+        // content, so the omission is traceable.
+        let (body, readable) = match tokio::fs::read_to_string(&research_md).await {
+            Ok(body) => (body, true),
+            Err(e) => {
+                tracing::warn!(
+                    name = %i.name,
+                    path = %research_md.display(),
+                    error = %e,
+                    "failed to read the research report while building search index; entry will lack full text"
+                );
+                (String::new(), false)
+            }
+        };
+        let (_, body_after_fm) = ResearchIo::split_frontmatter(&body);
+        let summary = if readable {
+            extract_one_line_summary(&body_after_fm)
+        } else {
+            format!("[unreadable: {}]", research_md.display())
+        };
+        SearchIndexEntry {
+            name: i.name.to_string(),
+            title: i.title.clone(),
+            topic: i.topic.clone(),
+            status: i.status.as_str().to_string(),
+            tags: Vec::new(),
+            summary,
+            created_at: i.created_at,
+            modified_at: i.modified_at,
+            search_text: body_after_fm,
+        }
+    }
+
+    /// Write `INDEX.md` and `.index.json` from the search entries, both
+    /// sorted alphabetically by name for stable output.
+    async fn write_index_files(&self, mut entries: Vec<SearchIndexEntry>) -> Result<()> {
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        let rows: Vec<IndexEntry> = entries
             .iter()
-            .map(|i| IndexEntry {
-                name: i.name.to_string(),
-                title: i.title.clone(),
-                status: i.status,
-                created_at: i.created_at,
-                modified_at: i.modified_at,
+            .map(|e| IndexEntry {
+                name: e.name.clone(),
+                title: e.title.clone(),
+                // The status was written by `as_str`, so it always parses; an
+                // entry from a hand-edited cache reads as a draft.
+                status: ResearchStatus::parse(&e.status).unwrap_or(ResearchStatus::Draft),
+                created_at: e.created_at,
+                modified_at: e.modified_at,
             })
             .collect();
-        // Sort INDEX.md rows alphabetically by name for stability.
-        let mut entries = entries;
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
-        let body = ResearchIo::render_index(&entries);
+        let body = ResearchIo::render_index(&rows);
         let path = ResearchIo::index_path(&self.research_root);
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent)
@@ -1292,61 +1398,33 @@ impl ResearchManager {
         }
         ResearchIo::atomic_write(&path, &body).await?;
 
-        // Build and write the derived `.index.json` search cache (G-001).
-        let mut cache_entries = Vec::with_capacity(items.len());
-        for i in &items {
-            let research_md =
-                ResearchIo::resolve_research_md(&self.research_root, &i.name, i.created_at)
-                    .await
-                    .unwrap_or_else(|_| {
-                        ResearchIo::primary_research_md_path(
-                            &self.research_root,
-                            &i.name,
-                            i.created_at,
-                        )
-                    });
-            // FUNC-028: an unreadable report must not become a blank index
-            // entry that is silently unsearchable. Log the failure and still
-            // emit the entry, but with a clear summary note rather than empty
-            // content, so the omission is traceable.
-            let (body, readable) = match tokio::fs::read_to_string(&research_md).await {
-                Ok(body) => (body, true),
-                Err(e) => {
-                    tracing::warn!(
-                        name = %i.name,
-                        path = %research_md.display(),
-                        error = %e,
-                        "failed to read the research report while building search index; entry will lack full text"
-                    );
-                    (String::new(), false)
-                }
-            };
-            let (_, body_after_fm) = ResearchIo::split_frontmatter(&body);
-            let summary = if readable {
-                extract_one_line_summary(&body_after_fm)
-            } else {
-                format!("[unreadable: {}]", research_md.display())
-            };
-            cache_entries.push(SearchIndexEntry {
-                name: i.name.to_string(),
-                title: i.title.clone(),
-                topic: i.topic.clone(),
-                status: i.status.as_str().to_string(),
-                tags: Vec::new(),
-                summary,
-                created_at: i.created_at,
-                modified_at: i.modified_at,
-                search_text: body_after_fm,
-            });
-        }
+        // The derived `.index.json` search cache (G-001).
         let cache = SearchIndex {
             generated_at: Utc::now(),
-            entries: cache_entries,
+            entries,
         };
         let cache_json = serde_json::to_string(&cache).map_err(ResearchIoError::Serde)?;
         let cache_path = ResearchIo::cache_path(&self.research_root);
         ResearchIo::atomic_write(&cache_path, &cache_json).await?;
         Ok(())
+    }
+
+    /// The lock that serialises index rewrites under one research root. An
+    /// entry update is a read-modify-write of `.index.json`, so two updates
+    /// racing would drop one of them. Keyed by the root, so two managers over
+    /// the same root serialise too.
+    fn index_write_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+        use std::collections::HashMap;
+        use std::sync::OnceLock;
+
+        static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+            OnceLock::new();
+
+        let locks = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut guard = locks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(guard.entry(self.research_root.clone()).or_default())
     }
 
     // -- Internal helpers --------------------------------------------------
