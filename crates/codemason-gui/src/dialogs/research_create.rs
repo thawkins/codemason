@@ -24,9 +24,14 @@
 //! run's configured value applies exactly as it does when the flag is omitted,
 //! which is what makes the dialog agree with the command line it stands for. An
 //! enumerated option ([`Kind::Choice`]) is drawn as a dropdown over exactly the
-//! values the command accepts, with **Default** - the option left out - leading
-//! the menu and preselected, so the field says "the configured value" until the
-//! reader picks one, and picking **Default** again takes a chosen value back.
+//! values the command accepts, opened on [`Choice::default_value_in`] - the value
+//! the run uses when the flag is not given, which for `--format` is the mode's,
+//! because `--mode competitive` produces a comparison table unless a format is
+//! named - so the field says what will happen rather than that something will.
+//! That value writes nothing: the option stays out of the command while the field
+//! holds it, and picking it again after another value is how a pick is taken back.
+//! A value the mode's default makes explicit (`report` under competitive mode) is
+//! written, because omitting the flag there produces the comparison table instead.
 //!
 //! A repeatable option (`--from-url`, `--from-file`) takes several values in
 //! one field, separated by commas: the dialog shows one field per flag, so a
@@ -77,10 +82,6 @@ const TOPIC_HINT: &str = "What to research; may be left blank for a run seeded f
 /// The open-access option's three segments, in the order `Some(true)`,
 /// `Some(false)` and unset are read back.
 const TRI_LABELS: [&str; 3] = ["Default", "On", "Off"];
-
-/// The first option of every choice's menu: the option left out, so the run's
-/// configured value applies exactly as it does when the flag is omitted.
-const CHOICE_DEFAULT: &str = "Default";
 
 /// The button that starts the run. It is not just "Create": the ribbon's
 /// Research tab keeps its own Create button behind the dialog, and two buttons
@@ -203,59 +204,62 @@ fn tri_value(index: usize) -> Option<bool> {
     }
 }
 
-/// The menu of `choice`: [`CHOICE_DEFAULT`] first, then the choice's own values
-/// in the order the command's help block lists them.
+/// The index in [`Choice::values`] of the option that `raw` names.
 ///
-/// The default leads because it is what the field holds until the reader picks
-/// something, and choosing it again is how a chosen value is taken back.
-///
-/// # Arguments
-///
-/// * `choice` - the enumerated option.
-#[must_use]
-fn choice_options(choice: Choice) -> Vec<&'static str> {
-    let mut options = Vec::with_capacity(choice.values().len().saturating_add(1));
-    options.push(CHOICE_DEFAULT);
-    options.extend(choice.values().iter().copied());
-    options
-}
-
-/// The index in [`choice_options`] of the option that `raw` names.
-///
-/// A blank value is the default, and a value this build does not know (a line
-/// hand-written into a recorded run, say) reads back as the default rather than
-/// as an option the menu cannot show.
+/// A blank value is the option left out, which the field shows as the value the
+/// run uses for it; a value this build does not know (a line hand-written into a
+/// recorded run, say) reads back the same way rather than as nothing at all.
 ///
 /// # Arguments
 ///
 /// * `raw` - the value held for the option.
 /// * `choice` - the enumerated option.
+/// * `default` - the value the run uses when the flag is not given, as
+///   [`Choice::default_value_in`] reads it from the rest of the dialog.
 #[must_use]
-fn choice_index(raw: &str, choice: Choice) -> usize {
+fn choice_index(raw: &str, choice: Choice, default: &str) -> usize {
     let raw = raw.trim();
     if raw.is_empty() {
-        return 0;
+        return default_choice_index(choice, default);
     }
     choice
         .values()
         .iter()
         .position(|value| *value == raw)
-        .map_or(0, |index| index.saturating_add(1))
+        .unwrap_or_else(|| default_choice_index(choice, default))
 }
 
-/// The value the option at `index` in [`choice_options`] writes, `""` for the
-/// default.
+/// The index in [`Choice::values`] of the value the run uses when the flag is
+/// not given.
 ///
 /// # Arguments
 ///
 /// * `choice` - the enumerated option.
-/// * `index` - the selected index in [`choice_options`].
+/// * `default` - the value the run uses when the flag is not given.
 #[must_use]
-fn choice_value(choice: Choice, index: usize) -> &'static str {
-    index
-        .checked_sub(1)
-        .and_then(|position| choice.values().get(position).copied())
-        .unwrap_or_default()
+fn default_choice_index(choice: Choice, default: &str) -> usize {
+    choice
+        .values()
+        .iter()
+        .position(|value| *value == default)
+        .unwrap_or(0)
+}
+
+/// The value the option at `index` writes: the choice's own value, except the
+/// one the run already uses, which writes `""` - the option left out, so the
+/// command reads exactly as it does without the flag.
+///
+/// # Arguments
+///
+/// * `choice` - the enumerated option.
+/// * `index` - the selected index in [`Choice::values`].
+/// * `default` - the value the run uses when the flag is not given, so a value
+///   the mode implies writes nothing while the same value typed under another
+///   mode is written.
+#[must_use]
+fn choice_value(choice: Choice, index: usize, default: &str) -> &'static str {
+    let value = choice.values().get(index).copied().unwrap_or_default();
+    if value == default { "" } else { value }
 }
 
 /// Draw the dialog while it is open.
@@ -411,23 +415,28 @@ fn draw_option(
             false
         }
         // An enumerated option is a closed set, so it is a dropdown rather than
-        // a field the reader has to spell a value into: the menu holds the
-        // values the command accepts, and the default (the option left out)
-        // leads it so a run that says nothing about the option keeps its
-        // configured value.
+        // a field the reader has to spell a value into: the menu holds exactly
+        // the values the command accepts, and it opens on the one the run uses
+        // when the flag is not given, so the field answers "what will happen?"
+        // instead of "something else".
         Kind::Choice(choice) => {
-            let options = choice_options(choice);
-            let mut index = choice_index(state.text(spec.flag), choice);
+            let options = choice.values();
+            // Read per frame, because `--format`'s default is the mode's: `--mode
+            // competitive` produces a comparison table unless a format is named.
+            // `--mode` is drawn before `--format`, so picking a mode settles the
+            // format field in the same frame.
+            let default = choice.default_value_in(state);
+            let mut index = choice_index(state.text(spec.flag), choice, default);
             let chosen = select(
                 ui,
                 palette,
                 field_id(spec.flag),
                 spec.label,
-                &options,
+                options,
                 &mut index,
             );
             if chosen.changed() {
-                *state.text_mut(spec.flag) = choice_value(choice, index).to_string();
+                *state.text_mut(spec.flag) = choice_value(choice, index, default).to_string();
             }
             crate::dialogs::material_hint(ui, palette, spec.hint);
             false

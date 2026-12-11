@@ -46,7 +46,7 @@ use std::collections::BTreeMap;
 
 use codemason_research::cli::{ResearchCliCommand, parse_depth, parse_mode, parse_tier};
 use codemason_research::io::pick_research_file_name;
-use codemason_research::run_config::OutputFormat;
+use codemason_research::run_config::{Depth, OutputFormat, ResearchMode, Tier};
 use codemason_research::{AgeSpan, ResearchIo, ResearchItem, ResearchName, ResearchStatus};
 
 /// How an option's value is written, which is also how it is checked.
@@ -134,6 +134,54 @@ impl Choice {
         }
     }
 
+    /// The value a run uses when the flag is not given: the fallback
+    /// `build_session_config` applies, not the enum's `#[default]` (they differ -
+    /// an omitted `--depth` runs at `standard`, not at `Depth::default()`'s
+    /// `shallow`).
+    ///
+    /// A dialog opens its dropdown on this value, so the field says what the run
+    /// will do; it writes the option out only when the reader picks another
+    /// value, so a field left on this one is the flag left out, exactly as a
+    /// typed command omits it.
+    ///
+    /// Every fallback here stands on its own except `Self::Format`'s, which
+    /// depends on the mode: read the value the other choices make with
+    /// [`Choice::default_value_in`].
+    #[must_use]
+    pub const fn default_value(self) -> &'static str {
+        match self {
+            Self::Depth => Depth::Standard.as_str(),
+            Self::Tier => Tier::Full.as_str(),
+            Self::Mode => ResearchMode::Tiered.as_str(),
+            Self::Format => OutputFormat::Report.as_str(),
+        }
+    }
+
+    /// The value a run uses for this option when its flag is not given, as the
+    /// values held for the other options make it.
+    ///
+    /// All of them but `--format` ignore the rest of the dialog. `--format`'s
+    /// cannot: `build_session_config` makes `--mode competitive` imply
+    /// `comparison-table` unless `--format` is given
+    /// (`codemason_research::run_request`), so under competitive mode `report` is
+    /// a value the reader can ask for rather than the default. Reading the fixed
+    /// [`Choice::default_value`] there would both show a format the run will not
+    /// produce and take an explicit `--format report` back as if it were the flag
+    /// left out.
+    ///
+    /// # Arguments
+    ///
+    /// * `values` - the options the dialog holds, which is where the mode is.
+    #[must_use]
+    pub fn default_value_in(self, values: &ResearchCreate) -> &'static str {
+        match self {
+            Self::Format if mode_of(values) == ResearchMode::Competitive => {
+                OutputFormat::ComparisonTable.as_str()
+            }
+            _ => self.default_value(),
+        }
+    }
+
     /// Whether `raw` names one of this choice's values.
     ///
     /// The command's own parsers decide, so every alias a typed `/research
@@ -149,6 +197,23 @@ impl Choice {
             Self::Format => OutputFormat::parse(raw).is_some(),
         }
     }
+}
+
+/// The mode the values name, or the mode a run takes when `--mode` is not given,
+/// resolved through the command's own parser so the format default answers the
+/// mode the run will actually take.
+///
+/// # Arguments
+///
+/// * `values` - the options the dialog holds.
+fn mode_of(values: &ResearchCreate) -> ResearchMode {
+    let named = values.text("--mode").trim();
+    let named = if named.is_empty() {
+        Choice::Mode.default_value()
+    } else {
+        named
+    };
+    parse_mode(named).unwrap_or(ResearchMode::Tiered)
 }
 
 /// One option of `/research create`, as its dialog draws it and its command
