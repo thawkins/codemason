@@ -1040,7 +1040,7 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
         let Some(report) = report_path(&dir) else {
             continue;
         };
-        let Ok(text) = std::fs::read_to_string(&report) else {
+        let Some(text) = read_frontmatter_block(&report) else {
             continue;
         };
         let (frontmatter, _) = ResearchIo::split_frontmatter(&text);
@@ -1066,6 +1066,45 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
     // time.
     rows.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
     rows
+}
+
+/// The most of a report [`read_frontmatter_block`] reads looking for the
+/// frontmatter's end.
+const FRONTMATTER_READ_LIMIT: u64 = 64 * 1024;
+
+/// The opening lines of the report at `path`, through the line that closes
+/// its frontmatter (R-29).
+///
+/// The List needs only the frontmatter, and a report can be megabytes: the
+/// read stops at the closing `---`, or after [`FRONTMATTER_READ_LIMIT`] bytes.
+/// The body is never decoded, so it need not even be valid UTF-8.
+///
+/// # Returns
+///
+/// The text read, or `None` when the file cannot be opened or its first
+/// lines are not text.
+fn read_frontmatter_block(path: &std::path::Path) -> Option<String> {
+    use std::io::{BufRead, Read};
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = std::io::BufReader::new(file.take(FRONTMATTER_READ_LIMIT));
+    let mut text = String::new();
+    let mut fences = 0;
+    loop {
+        let start = text.len();
+        if reader.read_line(&mut text).ok()? == 0 {
+            break;
+        }
+        if text[start..].trim_end() == "---" {
+            fences += 1;
+            if fences == 2 {
+                break;
+            }
+        } else if fences == 0 {
+            // No frontmatter opens the report: nothing more to look for.
+            break;
+        }
+    }
+    Some(text)
 }
 
 /// What a background read of a project's research items deposits for

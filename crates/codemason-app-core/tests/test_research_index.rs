@@ -259,3 +259,21 @@ async fn test_research_list_scan_of_another_project_is_not_shown() {
         "the rows are the project in front of the reader, not the one scanned"
     );
 }
+
+/// R-29: the List reads only a report's frontmatter, so a body it never needs
+/// (here, bytes that are not text) neither costs a read nor hides the item.
+#[test]
+fn test_research_index_reads_only_the_frontmatter() {
+    let scratch = Scratch::new("frontmatter-only");
+    let dir = scratch.research().join("binary-body");
+    std::fs::create_dir_all(&dir).expect("research item dir");
+    let mut report = b"---\nname: binary-body\ntitle: Binary body\ntopic: Binary body\n\
+        status: complete\ncreated: 2025-01-01T00:00:00Z\nmodified: 2025-01-02T00:00:00Z\n---\n\n"
+        .to_vec();
+    report.extend(std::iter::repeat_n(0xFF_u8, 256 * 1024));
+    std::fs::write(dir.join("RESEARCH-2025-01-02.md"), report).expect("report file");
+
+    let rows = scratch.rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].title, "Binary body");
+}
