@@ -191,6 +191,31 @@ async fn research_delete_with_yes_sets_deleting_status() {
     );
 }
 
+/// R-09: deleting an item whose run is still live would pull its directory
+/// out from under the run, so the delete is refused.
+#[tokio::test]
+async fn research_delete_refuses_a_live_run() {
+    let dir = temp_dir("delete-live");
+    let mut app = app_with_session("s1");
+    app.cwd_path = dir;
+    app.research_live_runs
+        .lock()
+        .unwrap()
+        .insert("topic-a".to_string());
+    app.execute_slash_command("/research delete topic-a --yes")
+        .await;
+    assert!(
+        !app.status.contains("deleting"),
+        "a live run must not be deleted; got: {}",
+        app.status
+    );
+    assert!(
+        app.status.contains("running"),
+        "the status names the live run; got: {}",
+        app.status
+    );
+}
+
 // ---------------------------------------------------------------------------
 // list / open / search / show / archive status lines with a store root
 // ---------------------------------------------------------------------------

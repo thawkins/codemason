@@ -996,6 +996,14 @@ async fn delete_research(
             format!("refusing to delete research/{name}: pass `?confirm=delete-{name}` to confirm"),
         );
     }
+    // A live run is still writing into the item's directory; deleting it
+    // now would break the run, so refuse until the run has finished.
+    if state.research_runs.lock().await.contains_key(&name) {
+        return error_response(
+            StatusCode::CONFLICT,
+            format!("refusing to delete research/{name}: a research run for it is in progress"),
+        );
+    }
     match manager.delete(&name).await {
         // F-L3: RFC 9110 forbids a body on 204, so a body-carrying success is
         // reported as 200 OK (the client still learns the deleted name).

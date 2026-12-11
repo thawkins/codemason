@@ -789,6 +789,21 @@ impl App {
                     ));
                     return;
                 }
+                // Deleting the directory of a live run would pull it out
+                // from under the run's writes, so refuse until it finishes.
+                let live = crate::app::session_ops::recover_poisoned(
+                    self.research_live_runs.lock(),
+                    "research_live_runs",
+                )
+                .contains(&name);
+                if live {
+                    self.status = format!("research: '{name}' is running; not deleted");
+                    self.append_assistant_text(&format!(
+                        "From: /research delete\n\nNot deleted. A research run for `{name}` is \
+                         still in progress; delete it after the run finishes."
+                    ));
+                    return;
+                }
                 self.status = format!("research: deleting '{name}'...");
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "delete", async move {
