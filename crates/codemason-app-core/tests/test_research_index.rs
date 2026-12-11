@@ -10,7 +10,9 @@
 mod support;
 
 use codemason_app_core::app::App;
-use codemason_app_core::app::research_menu::{ResearchRow, research_index};
+use codemason_app_core::app::research_menu::{
+    ResearchRow, STATUS_RUNNING, STATUS_UNREADABLE, research_index, with_live_runs,
+};
 
 /// A scratch project directory holding the research items a test writes,
 /// removed on drop.
@@ -123,8 +125,13 @@ fn test_research_index_lists_items_newest_first() {
     );
 }
 
+/// R-32/R-34: archived items are listed with their status (the dialog hides
+/// them behind its chip), a folder with no report is listed as unreadable
+/// rather than hidden, and `_templates` is still not an item. (Before R-32
+/// archived items and report-less folders were skipped; the plan changed that
+/// rule, so this test replaced the one pinning it.)
 #[test]
-fn test_research_index_leaves_out_archived_reports_items_with_no_report_and_folders() {
+fn test_research_index_lists_archived_and_unreadable_items_and_skips_folders() {
     let scratch = Scratch::new("skips");
     scratch
         .item(
@@ -144,11 +151,46 @@ fn test_research_index_leaves_out_archived_reports_items_with_no_report_and_fold
         .dir("no-report-yet")
         .dir("_templates");
     let rows = scratch.rows();
-    let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+    let named: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.status.as_str()))
+        .collect();
     assert_eq!(
-        names,
-        ["kept"],
-        "archived items are left out without --all, and a folder with no report is not an item"
+        named,
+        [
+            ("kept", "complete"),
+            ("archived-run", "archived"),
+            ("no-report-yet", STATUS_UNREADABLE),
+        ],
+    );
+}
+
+/// R-34: a run going now is merged in: its listed item reads `running`, and a
+/// run with no report yet gets a row of its own, first.
+#[test]
+fn test_research_index_merges_live_runs() {
+    let scratch = Scratch::new("live");
+    scratch.item(
+        "kept",
+        "RESEARCH-2025-02-14.md",
+        "Kept",
+        "complete",
+        "2025-02-14T09:00:00Z",
+    );
+    let rows = with_live_runs(
+        &scratch.rows(),
+        [("kept", "kept topic"), ("fresh", "a new topic")],
+    );
+    let named: Vec<(&str, &str, &str)> = rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.title.as_str(), row.status.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("fresh", "a new topic", STATUS_RUNNING),
+            ("kept", "Kept", STATUS_RUNNING),
+        ]
     );
 }
 

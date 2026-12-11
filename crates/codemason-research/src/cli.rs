@@ -216,6 +216,12 @@ pub enum ResearchCliCommand {
         /// URL-safe research item name.
         name: String,
     },
+    /// `codemason research unarchive <name>` - return an archived item to
+    /// `complete`, so lists show it again (R-32).
+    Unarchive {
+        /// URL-safe research item name.
+        name: String,
+    },
     /// `codemason research continue <name> [--message <text>]`
     Continue {
         /// URL-safe research item name.
@@ -329,6 +335,9 @@ impl ResearchCliCommand {
             "open" => Self::parse_open(&args[1..]),
             "delete" => Self::parse_delete(&args[1..]),
             "archive" => Self::parse_archive(&args[1..]),
+            "unarchive" => Self::Unarchive {
+                name: Self::first_positional(&args[1..], &[]).unwrap_or_default(),
+            },
             // `resume` is `continue` under its other name (R-21).
             "resume" => Self::parse_continue(&args[1..]),
             "continue" => Self::parse_continue(&args[1..]),
@@ -355,6 +364,7 @@ impl ResearchCliCommand {
             | Self::Open { name }
             | Self::Delete { name, .. }
             | Self::Archive { name }
+            | Self::Unarchive { name }
             | Self::Cancel { name }
             | Self::Continue { name, .. }
             | Self::Update { name }
@@ -379,6 +389,7 @@ impl ResearchCliCommand {
             Self::Search { .. } => "search",
             Self::Delete { .. } => "delete",
             Self::Archive { .. } => "archive",
+            Self::Unarchive { .. } => "unarchive",
             Self::Continue { .. } => "continue",
             Self::Update { .. } => "update",
             Self::Cluster { .. } => "cluster",
@@ -949,6 +960,7 @@ impl ResearchCliCommand {
   search <query> [--json]          Search research items
   delete <name> [--yes]            Delete a research item
   archive <name>                   Archive a research item
+  unarchive <name>                 Return an archived item to the list
   continue <name> [--message ...]  Continue a run (resume: same), with a follow-up
   update <name>                    Replay the recorded invocation for a run
   cancel <name>                    Stop a run in progress

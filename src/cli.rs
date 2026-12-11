@@ -324,6 +324,11 @@ pub enum ResearchCommands {
         /// Research name
         name: String,
     },
+    /// Return an archived research item to the list
+    Unarchive {
+        /// Research name
+        name: String,
+    },
     /// Continue a stopped research item, optionally with a follow-up message;
     /// a run stopped after gathering resumes from its checkpoint
     #[command(alias = "resume")]
@@ -768,6 +773,7 @@ pub async fn handle_research_command_with_model(
         ResearchCommands::Show { name, json } => ResearchCliCommand::Show { name, json },
         ResearchCommands::Delete { name, yes } => ResearchCliCommand::Delete { name, yes },
         ResearchCommands::Archive { name } => ResearchCliCommand::Archive { name },
+        ResearchCommands::Unarchive { name } => ResearchCliCommand::Unarchive { name },
         ResearchCommands::Continue { name, message } => ResearchCliCommand::Continue {
             name,
             message: if message.is_empty() {
@@ -893,6 +899,10 @@ pub async fn handle_research_command_with_model(
         ResearchCliCommand::Archive { name } => {
             manager.archive(&name).await?;
             cliprintln!("codemason-research: archived research/{name}");
+        }
+        ResearchCliCommand::Unarchive { name } => {
+            manager.unarchive(&name).await?;
+            cliprintln!("codemason-research: unarchived research/{name}");
         }
         ResearchCliCommand::Create {
             name,

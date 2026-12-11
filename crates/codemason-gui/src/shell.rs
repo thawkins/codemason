@@ -650,15 +650,33 @@ impl Shell {
             }
             if let Some(action) = dialogs::research_list::show(ui.ctx(), &self.app) {
                 // The row's action is app-core's own backend, so it runs the
-                // same `/research update` or `/research open` a typed command
-                // runs - with the item's name as a value, never as command
-                // text.
+                // same `/research update`, `open`, `archive`, `unarchive` or
+                // `delete` a typed command runs - with the item's name as a
+                // value, never as command text. Open folder and Copy path are
+                // the window's own.
                 match action.kind {
                     dialogs::research_list::ResearchActionKind::Update => {
                         self.app.research_update_from_menu(&action.name);
                     }
                     dialogs::research_list::ResearchActionKind::View => {
                         self.app.research_open_from_menu(&action.name);
+                    }
+                    dialogs::research_list::ResearchActionKind::ViewDeck(path) => {
+                        self.app.research_open_deck_from_menu(&action.name, &path);
+                    }
+                    dialogs::research_list::ResearchActionKind::Manage(manage) => {
+                        self.app.research_manage_from_menu(&action.name, manage);
+                    }
+                    dialogs::research_list::ResearchActionKind::OpenFolder => {
+                        let folder = self.app.cwd_path.join("research").join(&action.name);
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
+                            "file://{}",
+                            folder.display()
+                        )));
+                    }
+                    dialogs::research_list::ResearchActionKind::CopyPath => {
+                        let folder = self.app.cwd_path.join("research").join(&action.name);
+                        ui.ctx().copy_text(folder.display().to_string());
                     }
                 }
             }

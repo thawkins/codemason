@@ -960,6 +960,14 @@ impl App {
                     Ok(Some(format!("[ok] Archived research/{name}.")))
                 });
             }
+            ResearchCliCommand::Unarchive { name } => {
+                self.status = format!("research: unarchiving '{name}'...");
+                let mgr = manager.clone();
+                self.spawn_research_query(&session_id, "unarchive", async move {
+                    mgr.unarchive(&name).await.map_err(|e| e.to_string())?;
+                    Ok(Some(format!("[ok] Unarchived research/{name}.")))
+                });
+            }
             ResearchCliCommand::Continue { name, message } => {
                 // Add the follow-up to the item's plan (marking it in
                 // progress), then re-run the session on the plan's topic -
@@ -1484,6 +1492,77 @@ impl App {
             },
             format!("/research open {name}"),
         );
+    }
+
+    /// Archive, unarchive or delete the research item `name` from the List
+    /// dialog's row menu (R-32), as `/research archive`, `/research
+    /// unarchive` and `/research delete <name> --yes` do.
+    ///
+    /// The dialog has already asked the reader to confirm a delete, so the
+    /// command carries `--yes`.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name, as the List dialog's row carries it.
+    /// * `action` - what to do with it.
+    pub fn research_manage_from_menu(
+        &mut self,
+        name: &str,
+        action: crate::app::research_menu::ResearchManage,
+    ) {
+        use crate::app::research_menu::ResearchManage;
+        use codemason_research::cli::ResearchCliCommand;
+        self.session.force_new_message = true;
+        let name = name.to_string();
+        let (cmd, invocation) = match action {
+            ResearchManage::Archive => (
+                ResearchCliCommand::Archive { name: name.clone() },
+                format!("/research archive {name}"),
+            ),
+            ResearchManage::Unarchive => (
+                ResearchCliCommand::Unarchive { name: name.clone() },
+                format!("/research unarchive {name}"),
+            ),
+            ResearchManage::Delete => (
+                ResearchCliCommand::Delete {
+                    name: name.clone(),
+                    yes: true,
+                },
+                format!("/research delete {name} --yes"),
+            ),
+        };
+        self.dispatch_research_command(cmd, invocation);
+    }
+
+    /// Open the deck at `path`, item `name`'s newest `DECK-*.md`, in the
+    /// markdown viewer, as `/research open` opens a report (R-32).
+    ///
+    /// The file is read off the UI thread; a read that fails is reported in
+    /// the status line.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name, the viewer's title.
+    /// * `path` - the deck file the List row found.
+    pub fn research_open_deck_from_menu(&mut self, name: &str, path: &std::path::Path) {
+        let event_bus = self.event_bus.clone();
+        let name = name.to_string();
+        let path = path.to_path_buf();
+        self.status = format!("research: opening the deck of '{name}'...");
+        tokio::spawn(async move {
+            match tokio::fs::read_to_string(&path).await {
+                Ok(markdown) => event_bus.publish(Event::OpenResearchView {
+                    name,
+                    path,
+                    markdown,
+                }),
+                Err(error) => tracing::warn!(
+                    path = %path.display(),
+                    %error,
+                    "research: the deck could not be read"
+                ),
+            }
+        });
     }
 
     /// Run a `/research` command from a run card's button (R-31): Retry

@@ -47,7 +47,7 @@ use std::collections::BTreeMap;
 use codemason_research::cli::{ResearchCliCommand, parse_depth, parse_mode, parse_tier};
 use codemason_research::io::pick_research_file_name;
 use codemason_research::run_config::{Depth, OutputFormat, ResearchMode, Tier};
-use codemason_research::{AgeSpan, ResearchIo, ResearchItem, ResearchName, ResearchStatus};
+use codemason_research::{AgeSpan, ResearchIo, ResearchItem, ResearchName};
 
 /// How an option's value is written, which is also how it is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -977,13 +977,39 @@ pub struct ResearchRow {
     pub title: String,
     /// The free-form topic the run was created for.
     pub topic: String,
-    /// The lifecycle status (`draft`, `in-progress`, `complete`).
+    /// The lifecycle status (`draft`, `in-progress`, `complete`,
+    /// `archived`), or [`STATUS_RUNNING`] for a run going now and
+    /// [`STATUS_UNREADABLE`] for a folder whose report cannot be read.
     pub status: String,
     /// The creation instant, RFC 3339.
     pub created_at: String,
     /// The last-write instant, RFC 3339.
     pub modified_at: String,
+    /// The command the item's frontmatter recorded, which `/research update`
+    /// replays: the List's Update confirmation shows it (R-33).
+    pub invocation: Option<String>,
+    /// The newest `DECK-*.md` in the item's folder, which the row's View deck
+    /// opens (R-32).
+    pub deck: Option<std::path::PathBuf>,
 }
+
+/// What the List dialog's row menu asks of an item (R-32).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResearchManage {
+    /// Archive it, as `/research archive` does.
+    Archive,
+    /// Return it from the archive, as `/research unarchive` does.
+    Unarchive,
+    /// Delete it, as `/research delete --yes` does.
+    Delete,
+}
+
+/// The status of a List row for a run going now (R-34).
+pub const STATUS_RUNNING: &str = "running";
+
+/// The status of a List row whose folder has no report that can be read
+/// (R-34).
+pub const STATUS_UNREADABLE: &str = "unreadable";
 
 impl ResearchRow {
     /// The `YYYY-MM-DD` day the item was last written, as the dialog's
@@ -997,8 +1023,13 @@ impl ResearchRow {
     }
 }
 
-/// Every research item under `research_root`, newest first, archived items
-/// left out.
+/// Every research item under `research_root`, newest first.
+///
+/// Archived items are included, with the `archived` status, so the List's
+/// Show archived chip can offer them (R-32). A folder that holds no report, or
+/// a report whose frontmatter does not parse, is listed as
+/// [`STATUS_UNREADABLE`] rather than skipped (R-34): a run that failed early
+/// leaves such a folder, and a list that hid it would contradict its card.
 ///
 /// This is what the Research menu's List dialog draws: a dialog cannot await,
 /// so the same items `/research list` lists are read here synchronously, from
@@ -1036,36 +1067,105 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
             continue;
         };
         // One unreadable item (no report yet, a hand edit that will not parse,
-        // permissions) must not hide every other item from the dialog.
-        let Some(report) = report_path(&dir) else {
-            continue;
+        // permissions) is listed as such, never hides the others.
+        let item = report_path(&dir)
+            .ok_or("no report")
+            .and_then(|report| read_frontmatter_block(&report).ok_or("report cannot be read"))
+            .and_then(|text| {
+                let (frontmatter, _) = ResearchIo::split_frontmatter(&text);
+                ResearchItem::from_frontmatter(&frontmatter)
+                    .map_err(|_| "frontmatter does not parse")
+            });
+        let deck = newest_deck(&dir);
+        let row = match item {
+            Ok(item) => ResearchRow {
+                name: name.to_string(),
+                title: item.title,
+                topic: item.topic,
+                status: item.status.as_str().to_string(),
+                created_at: item.created_at.to_rfc3339(),
+                modified_at: item.modified_at.to_rfc3339(),
+                invocation: item.invocation,
+                deck,
+            },
+            Err(reason) => ResearchRow {
+                name: name.to_string(),
+                title: name.to_string(),
+                topic: reason.to_string(),
+                status: STATUS_UNREADABLE.to_string(),
+                created_at: String::new(),
+                modified_at: String::new(),
+                invocation: None,
+                deck,
+            },
         };
-        let Some(text) = read_frontmatter_block(&report) else {
-            continue;
-        };
-        let (frontmatter, _) = ResearchIo::split_frontmatter(&text);
-        let Ok(item) = ResearchItem::from_frontmatter(&frontmatter) else {
-            continue;
-        };
-        // `/research list` leaves archived items out without `--all`, and the
-        // menu has no `--all`, so the dialog does not offer them either.
-        if item.status == ResearchStatus::Archived {
-            continue;
-        }
-        rows.push(ResearchRow {
-            name: name.to_string(),
-            title: item.title,
-            topic: item.topic,
-            status: item.status.as_str().to_string(),
-            created_at: item.created_at.to_rfc3339(),
-            modified_at: item.modified_at.to_rfc3339(),
-        });
+        rows.push(row);
     }
     // Newest first, as `/research list` sorts. Every timestamp is rendered by
     // the same RFC 3339 writer, so comparing them as text is comparing them in
     // time.
     rows.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
     rows
+}
+
+/// The newest `DECK-*.md` file in an item's folder, by name: deck names carry
+/// their date (`DECK-YYYY-MM-DD.md`), so the greatest name is the newest.
+fn newest_deck(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+        .filter(|name| {
+            name.starts_with("DECK-")
+                && std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        })
+        .max()
+        .map(|name| dir.join(name))
+}
+
+/// The List's rows with the runs going now merged in (R-34).
+///
+/// A run whose item is already listed has its row's status replaced by
+/// [`STATUS_RUNNING`]; a run whose item has no report yet gets a row of its
+/// own, first, titled with its topic. The scan reads the disk and the runs are
+/// app-core's trackers, so the two are merged when the dialog draws rather than
+/// when the scan lands: a run that starts or ends while the dialog is open shows
+/// at once.
+///
+/// # Arguments
+///
+/// * `rows` - the scanned rows.
+/// * `live` - each running run's item name and topic.
+///
+/// # Returns
+///
+/// The rows with the running ones marked or added.
+#[must_use]
+pub fn with_live_runs<'a>(
+    rows: &[ResearchRow],
+    live: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<ResearchRow> {
+    let mut merged = rows.to_vec();
+    let mut added = Vec::new();
+    for (name, topic) in live {
+        match merged.iter_mut().find(|row| row.name == name) {
+            Some(row) => row.status = STATUS_RUNNING.to_string(),
+            None => added.push(ResearchRow {
+                name: name.to_string(),
+                title: topic.to_string(),
+                topic: topic.to_string(),
+                status: STATUS_RUNNING.to_string(),
+                created_at: String::new(),
+                modified_at: String::new(),
+                invocation: None,
+                deck: None,
+            }),
+        }
+    }
+    added.extend(merged);
+    added
 }
 
 /// The most of a report [`read_frontmatter_block`] reads looking for the
