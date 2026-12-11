@@ -532,6 +532,24 @@
 
 ### Fixed
 
+- Fixed: a GPU device error took the whole window down instead of dropping the
+  frame. When the driver could not allocate a swapchain image - seen on an Intel
+  integrated GPU as `wgpu error: Out of Memory` while a research run was drawing -
+  `Surface::get_current_texture` reported the failed acquire through the device's
+  error sink, and wgpu's default uncaught-error handler **panics**, so the process
+  died before egui-wgpu could skip the frame it already knows how to skip. The
+  handler is now installed from the `eframe` creation context
+  (`gpu::install_error_handler`, called before the first frame), so an
+  out-of-memory acquire logs `GPU ran out of memory - the frame was dropped and
+  the window will retry on the next repaint` and validation/internal errors log
+  with the error itself, and the window keeps running. A device that fails every
+  frame would otherwise write one line per repaint, so the reports are throttled
+  to one per second and the suppressed count is carried into the next line that
+  does print, which keeps a genuine fault visible without the log becoming the
+  fault. `OutOfMemory` is reported apart from the other kinds because it is the
+  one a reader can act on (close the heavy job, lower the zoom) rather than a
+  bug to report.
+
 - Fixed: the code-index watcher's
   `test_watcher_watches_a_directory_created_after_start` failed on Windows only,
   because it matched the event path as text (`contains("src/newmod/mod.rs")`) while

@@ -132,6 +132,8 @@ mod test_external_edit;
 mod test_files;
 #[path = "test_fonts.rs"]
 mod test_fonts;
+#[path = "test_gpu_report_throttle.rs"]
+mod test_gpu_report_throttle;
 #[path = "test_housekeeping.rs"]
 mod test_housekeeping;
 #[path = "test_image_load.rs"]

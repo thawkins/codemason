@@ -196,6 +196,12 @@ fn run_window(launch: GuiLaunch) -> Result<(), GuiLaunchError> {
         APP_NAME,
         native_options,
         Box::new(|cc| {
+            // A GPU device error (a swapchain acquire that ran out of
+            // memory) must drop the frame, not panic: without this
+            // handler wgpu's default one takes the whole window down.
+            if let Some(render_state) = cc.wgpu_render_state.as_ref() {
+                crate::gpu::install_error_handler(render_state);
+            }
             // The saved interface scale, before any frame is drawn, so the
             // first layout is already at the user's zoom.
             cc.egui_ctx.set_zoom_factor(saved_zoom);

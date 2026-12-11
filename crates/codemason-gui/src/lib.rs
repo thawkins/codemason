@@ -26,6 +26,9 @@
 //!   restyles the window when the mode changes.
 //! - [`bridge::spawn_event_bridge`] forwards agent events from the
 //!   [`EventBus`] into the shell's queue and wakes egui.
+//! - [`gpu::install_error_handler`] keeps a GPU device error (a swapchain
+//!   acquire that ran out of memory) from panicking the app: the failed frame
+//!   is dropped, reported in the log panel, and retried.
 //! - [`signal`] turns Ctrl+C and SIGTERM into the window's normal quit.
 //!
 //! Dependencies: `eframe`/`egui` (the storytold forks, via the workspace
@@ -42,6 +45,7 @@ pub mod dock;
 pub mod dock_tabs;
 pub mod external_edit;
 pub mod fonts;
+pub mod gpu;
 pub mod icons;
 pub mod image_load;
 pub mod keys;
