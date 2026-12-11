@@ -108,3 +108,127 @@ async fn test_research_cancel_stops_a_run_mid_gather() {
         .unwrap();
     assert_eq!(item.status, ResearchStatus::Draft, "no InProgress is left");
 }
+
+/// Counts analysis events and cancels the run on the first one.
+struct CancelOnFirstAnalysis {
+    cancel: RunCancel,
+    seen: std::sync::atomic::AtomicUsize,
+}
+
+impl codemason_research::SessionObserver for CancelOnFirstAnalysis {
+    fn on_event(&self, event: codemason_research::SessionEvent) {
+        if matches!(event, codemason_research::SessionEvent::Analysis(_)) {
+            self.seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.cancel.cancel();
+        }
+    }
+}
+
+/// A page fetch that always succeeds.
+struct OkFetch;
+
+#[async_trait]
+impl WebFetchTool for OkFetch {
+    async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
+        Ok(WebFetchedPage {
+            published_at: None,
+            url: url.into(),
+            title: "Rust Async Guide".into(),
+            body: Arc::from("Use async/await for concurrent Rust. ".repeat(10)),
+            content_type: None,
+            page_type: None,
+            language: None,
+            author: None,
+        })
+    }
+
+    async fn fetch_with_limit(&self, url: &str, _max: usize) -> anyhow::Result<WebFetchedPage> {
+        self.fetch(url).await
+    }
+}
+
+fn gather_config(topic: &str) -> SessionConfig {
+    SessionConfig {
+        input: InputConfig {
+            topic: topic.into(),
+            ..InputConfig::default()
+        },
+        web: WebConfig {
+            max_web_results: 1,
+            ..WebConfig::default()
+        },
+        local: LocalConfig {
+            disable_local: true,
+            disable_specs: true,
+            ..LocalConfig::default()
+        },
+        clarify: false,
+        ..SessionConfig::default()
+    }
+}
+
+/// R-20 review: the analysis worker outlives a cancelled pipeline; none of
+/// its later events may reach the run's observer.
+#[tokio::test]
+async fn test_research_cancel_drops_events_from_the_analysis_worker() {
+    let tmp = crate::test_temp_dir().unwrap();
+    let root = tmp.path().join("research");
+    tokio::fs::create_dir_all(&root).await.unwrap();
+    let cancel = RunCancel::new();
+    let session = ResearchSession::new(
+        ResearchManager::new(&root),
+        Some(WebGatherer::new(Arc::new(OneHitSearch), Arc::new(OkFetch))),
+        None,
+        Arc::new(NoopAnalysisEngine),
+    )
+    .with_cancel(cancel.clone());
+    let observer = Arc::new(CancelOnFirstAnalysis {
+        cancel,
+        seen: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let outcome = session
+        .run(
+            "gated",
+            "Gated",
+            &gather_config("Rust async runtime internals"),
+            observer.clone(),
+        )
+        .await;
+    assert!(
+        matches!(outcome, Err(ResearchError::Cancelled)),
+        "{outcome:?}"
+    );
+    // Let the blocking analysis task finish its remaining steps.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        observer.seen.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "only the event that triggered the cancel was delivered"
+    );
+}
+
+/// R-20 review: a run paused on a clarifying question does not leave its item
+/// `InProgress` while the question waits.
+#[tokio::test]
+async fn test_research_clarification_pause_restores_the_status() {
+    let tmp = crate::test_temp_dir().unwrap();
+    let root = tmp.path().join("research");
+    tokio::fs::create_dir_all(&root).await.unwrap();
+    let session = ResearchSession::new(
+        ResearchManager::new(&root),
+        Some(WebGatherer::new(Arc::new(OneHitSearch), Arc::new(OkFetch))),
+        None,
+        Arc::new(NoopAnalysisEngine),
+    );
+    let mut config = gather_config("rust");
+    config.clarify = true;
+    let outcome = session
+        .run("paused", "Paused", &config, Arc::new(NoopObserver))
+        .await;
+    assert!(
+        matches!(outcome, Err(ResearchError::NeedsClarification { .. })),
+        "{outcome:?}"
+    );
+    let item = ResearchManager::new(&root).show("paused").await.unwrap();
+    assert_eq!(item.status, ResearchStatus::Draft);
+}

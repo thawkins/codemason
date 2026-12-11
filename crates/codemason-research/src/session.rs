@@ -2194,6 +2194,23 @@ struct RunState {
     youtube_count: usize,
 }
 
+/// Forwards session events until its run is cancelled, then drops them
+/// (R-20): a blocking analysis task outlives the dropped pipeline and would
+/// otherwise keep updating a cancelled run's card, or a newer run's under the
+/// same name.
+struct CancelGatedObserver {
+    inner: Arc<dyn SessionObserver>,
+    cancel: crate::cancel::RunCancel,
+}
+
+impl SessionObserver for CancelGatedObserver {
+    fn on_event(&self, event: SessionEvent) {
+        if !self.cancel.is_cancelled() {
+            self.inner.on_event(event);
+        }
+    }
+}
+
 /// Results of the deterministic analysis steps that run between gathering and
 /// synthesis in [`ResearchSession::run`].
 struct AnalysisArtifacts {
@@ -2267,30 +2284,45 @@ impl ResearchSession {
         config: &SessionConfig,
         observer: Arc<dyn SessionObserver>,
     ) -> Result<RunOutcome> {
-        let Some(cancel) = self.cancel.clone() else {
-            return self.run_pipeline(name_str, title, config, observer).await;
-        };
-        if cancel.is_cancelled() {
-            return Err(ResearchError::Cancelled);
-        }
-        // The status to go back to: an `update` of a finished item stays
-        // finished, a new item returns to draft.
+        // The status to go back to when the run stops without a report: an
+        // `update` of a finished item stays finished, a new item returns to
+        // draft.
         let prior_status = self
             .manager
             .show(name_str)
             .await
             .ok()
             .map(|item| item.status);
-        tokio::select! {
-            outcome = self.run_pipeline(name_str, title, config, observer) => outcome,
-            () = cancel.cancelled() => {
-                self.restore_status_after_cancel(name_str, prior_status).await;
-                Err(ResearchError::Cancelled)
+        let outcome = match self.cancel.clone() {
+            None => self.run_pipeline(name_str, title, config, observer).await,
+            Some(cancel) if cancel.is_cancelled() => Err(ResearchError::Cancelled),
+            Some(cancel) => {
+                // Work handed to a blocking thread keeps running after the
+                // pipeline is dropped; its events must not reach the card
+                // once the run has been cancelled.
+                let observer: Arc<dyn SessionObserver> = Arc::new(CancelGatedObserver {
+                    inner: observer,
+                    cancel: cancel.clone(),
+                });
+                tokio::select! {
+                    outcome = self.run_pipeline(name_str, title, config, observer) => outcome,
+                    () = cancel.cancelled() => Err(ResearchError::Cancelled),
+                }
             }
+        };
+        // A cancelled run, and one paused on a clarifying question, is not in
+        // progress: the item must not be left `InProgress` meanwhile.
+        if matches!(
+            outcome,
+            Err(ResearchError::Cancelled | ResearchError::NeedsClarification { .. })
+        ) {
+            self.restore_status_after_cancel(name_str, prior_status)
+                .await;
         }
+        outcome
     }
 
-    /// Put a cancelled run's item back to `prior` (draft when it had none).
+    /// Put a stopped run's item back to `prior` (draft when it had none).
     async fn restore_status_after_cancel(
         &self,
         name: &str,
