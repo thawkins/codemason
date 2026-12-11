@@ -1952,7 +1952,10 @@ impl ResearchSession {
             // Only the competitive comparison table reads the researcher
             // summaries; elsewhere the final synthesis re-reads the sources.
             .with_llm_compression(config.engine.mode == ResearchMode::Competitive)
-            .with_vault(vault);
+            .with_vault(vault)
+            // The researchers are the run's web phase: one deadline, fixed as
+            // they start, bounds all of them (`--web-time`).
+            .with_web_deadline(web_phase_deadline(config));
         let node: Arc<dyn crate::supervisor::ResearcherNode> = Arc::new(node);
 
         let concurrency = supervisor_cfg.max_concurrent_research_units.max(1);
