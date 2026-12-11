@@ -115,6 +115,10 @@ const FIELDS_MAX_HEIGHT: f32 = 520.0;
 /// scrolls instead, as every other Material dialog does in a small window.
 const FIELDS_MIN_HEIGHT: f32 = 160.0;
 
+/// The dialog's values, shared so a frame borrows them rather than copying
+/// every field out of egui memory and back (R-28).
+type SharedCreate = std::sync::Arc<std::sync::Mutex<ResearchCreate>>;
+
 /// The egui memory slot of the dialog's values; present while it is open.
 fn state_id() -> Id {
     Id::unique("codemason_research_create_dialog")
@@ -146,7 +150,7 @@ fn field_id(flag: &str) -> Id {
 ///
 /// * `ctx` - the window's context.
 pub fn open(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(state_id(), ResearchCreate::default()));
+    ctx.data_mut(|d| d.insert_temp(state_id(), SharedCreate::default()));
     ctx.data_mut(|d| d.insert_temp(tab_id(), 0_usize));
     ctx.data_mut(|d| d.insert_temp(focus_id(), true));
 }
@@ -158,21 +162,8 @@ pub fn open(ctx: &egui::Context) {
 /// * `ctx` - the window's context.
 #[must_use]
 pub fn is_open(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<ResearchCreate>(state_id()))
+    ctx.data(|d| d.get_temp::<SharedCreate>(state_id()))
         .is_some()
-}
-
-/// Whether the dialog may start a run with these values.
-///
-/// The rule `/research create` applies: a well-formed item name, and no option
-/// holding a value the command would refuse.
-///
-/// # Arguments
-///
-/// * `state` - the dialog's values.
-#[must_use]
-fn ready(state: &ResearchCreate) -> bool {
-    valid_research_name(&state.name) && state.problem().is_none()
 }
 
 /// The label the tri-state segments map onto, for `value`.
@@ -275,7 +266,11 @@ fn choice_value(choice: Choice, index: usize, default: &str) -> &'static str {
 /// unusable option this frame (the dialog is then closed), else `None`.
 #[must_use = "the values must be run"]
 pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<ResearchCreate> {
-    let mut state = ctx.data(|d| d.get_temp::<ResearchCreate>(state_id()))?;
+    let shared = ctx.data(|d| d.get_temp::<SharedCreate>(state_id()))?;
+    let mut guard = shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let state = &mut *guard;
     let mut ok = false;
     let mut cancel = false;
     let focused = ctx
@@ -333,7 +328,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<ResearchCreate> {
                 .max_height(fields_height)
                 .show(ui, |ui| {
                     for spec in CREATE_OPTIONS.iter().filter(|spec| spec.group == group) {
-                        submitted |= draw_option(ui, palette, &mut state, spec);
+                        submitted |= draw_option(ui, palette, state, spec);
                         ui.add_space(space::LG);
                     }
                 });
@@ -344,8 +339,12 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<ResearchCreate> {
             let entered = submitted && ui.input(|i| i.key_pressed(egui::Key::Enter));
             // The check covers every tab, not only the group on show: an
             // unusable value stays unusable where it was typed.
-            let ok_ready = ready(&state);
-            if let Some(problem) = state.problem() {
+            // Checked once a frame: the error line and Ok's state share it.
+            // Ok needs what `/research create` needs: a well-formed name and
+            // no option holding a value the command would refuse.
+            let problem = state.problem();
+            let ok_ready = valid_research_name(&state.name) && problem.is_none();
+            if let Some(problem) = problem {
                 crate::material::dialog::dialog_error(ui, palette, &problem);
             }
             ui.add_space(space::LG);
@@ -364,16 +363,16 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<ResearchCreate> {
     );
     // Esc or a click outside cancels too.
     if ok || cancel || modal.should_close() {
+        let chosen = ok.then(|| std::mem::take(state));
+        drop(guard);
         ctx.data_mut(|d| {
-            d.remove::<ResearchCreate>(state_id());
+            d.remove::<SharedCreate>(state_id());
             d.remove::<usize>(tab_id());
         });
-        return if ok { Some(state) } else { None };
+        return chosen;
     }
-    ctx.data_mut(|d| {
-        d.insert_temp(state_id(), state);
-        d.insert_temp(tab_id(), tab);
-    });
+    drop(guard);
+    ctx.data_mut(|d| d.insert_temp(tab_id(), tab));
     None
 }
 
