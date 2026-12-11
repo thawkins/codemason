@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use codemason_llm::llm::StreamEvent;
 use codemason_research::{AnalysisEngine, AnalysisOutcome, LlmAnalysisEngine, SourceBody};
 use codemason_types::llm::LlmFinishReason;
 
@@ -90,4 +91,35 @@ async fn test_llm_completion_reports_a_truncated_synthesis() {
         .await
         .unwrap();
     assert_eq!(outcome, AnalysisOutcome::LlmTruncated);
+}
+
+/// Anthropic reports usage after its length stop and then sends a plain
+/// finish; neither may be lost.
+#[tokio::test]
+async fn test_llm_completion_reads_usage_and_length_after_finish() {
+    let mock = MockLlm::new();
+    mock.push(Reply::Events(vec![
+        StreamEvent::TextDelta {
+            text: "partial".to_string(),
+        },
+        StreamEvent::Finish {
+            reason: LlmFinishReason::Length,
+        },
+        StreamEvent::Usage {
+            input_tokens: 70,
+            output_tokens: 9,
+        },
+        StreamEvent::Finish {
+            reason: LlmFinishReason::Stop,
+        },
+    ]));
+    let engine = engine(&mock);
+    let completion = engine.complete_raw_detailed("q", None, 100).await.unwrap();
+    assert_eq!(completion.text, "partial");
+    assert!(
+        completion.truncated,
+        "the length stop survives the later finish"
+    );
+    assert_eq!(engine.usage().input_tokens, 70);
+    assert_eq!(engine.usage().output_tokens, 9);
 }

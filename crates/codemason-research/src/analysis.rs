@@ -488,7 +488,7 @@ impl AnalysisEngine for LlmAnalysisEngine {
         // what the model's context window leaves after the instructions and
         // the answer, so a single prompt always fits.
         let budget = self.synthesis_source_budget(topic);
-        let total: usize = prepared.iter().map(source_prompt_chars).sum();
+        let total: usize = prepared.iter().map(source_prompt_bytes).sum();
         if total <= budget {
             let completion = self.stream_synthesis(topic, prepared).await?;
             let (result, outcome) =
@@ -696,8 +696,7 @@ impl LlmAnalysisEngine {
             .output_format(self.output_format.unwrap_or(OutputFormat::Report))
             .brief(self.brief.as_deref())
             .build()
-            .chars()
-            .count();
+            .len();
         crate::cluster::estimate_max_payload_bytes(context_tokens)
             .saturating_sub(SYNTHESIS_MAX_TOKENS as usize * crate::cluster::BYTES_PER_TOKEN_GUESS)
             .saturating_sub(instructions)
@@ -922,9 +921,11 @@ impl LlmAnalysisEngine {
                     self.usage.input_tokens.fetch_add(input_tokens, Relaxed);
                     self.usage.output_tokens.fetch_add(output_tokens, Relaxed);
                 }
+                // Keep draining after a finish: some providers report usage
+                // after it, and may send a second, plain finish that must not
+                // clear an earlier length stop.
                 StreamEvent::Finish { reason } => {
-                    completion.truncated = reason == codemason_llm::llm::LlmFinishReason::Length;
-                    break;
+                    completion.truncated |= reason == codemason_llm::llm::LlmFinishReason::Length;
                 }
                 _ => {}
             }
@@ -1187,24 +1188,29 @@ const SYNTHESIS_CHUNK_CONCURRENCY: usize = 4;
 /// carries at least a few sources per chunk.
 const MIN_SYNTHESIS_SOURCE_BUDGET: usize = 16_000;
 
-/// Characters a source's header lines take in the prompt besides its title
-/// and path (the `#### Source`, `Path/URL`, `Author`, `Relevance` and
-/// `Published` labels, the code fence and the date).
-const SOURCE_HEADER_CHARS: usize = 160;
+/// Bytes a source's header lines take in the prompt besides its title and
+/// path (the `#### Source`, `Path/URL`, `Author`, `Relevance` and
+/// `Published` labels, the code fence and the date), with room for the few
+/// bytes fence neutralisation adds.
+const SOURCE_HEADER_BYTES: usize = 160;
 
-/// Characters `source` takes in a synthesis prompt: its header plus its body
+/// UTF-8 bytes `source` takes in a synthesis prompt: its header plus its body
 /// as the prompt truncates it.
-fn source_prompt_chars(source: &SourceBody) -> usize {
-    SOURCE_HEADER_CHARS
-        + source.title.chars().count()
-        + source.path_or_url.chars().count()
-        + source.relevance.chars().count()
-        + source.author.as_deref().map_or(0, |a| a.chars().count())
-        + source
-            .body
-            .chars()
-            .count()
-            .min(prompt::PROMPT_SOURCE_BODY_CHARS)
+fn source_prompt_bytes(source: &SourceBody) -> usize {
+    // The budget is in UTF-8 bytes, so count bytes: a CJK character is three.
+    // The body is capped at `PROMPT_SOURCE_BODY_CHARS` characters in the
+    // prompt, so the cap is applied in characters and measured in bytes.
+    let body_bytes = source
+        .body
+        .char_indices()
+        .nth(prompt::PROMPT_SOURCE_BODY_CHARS)
+        .map_or(source.body.len(), |(end, _)| end);
+    SOURCE_HEADER_BYTES
+        + source.title.len()
+        + source.path_or_url.len()
+        + source.relevance.len()
+        + source.author.as_deref().map_or(0, str::len)
+        + body_bytes
 }
 
 /// Split `bodies` into contiguous chunks whose rendered prompt size stays
@@ -1213,15 +1219,15 @@ fn source_prompt_chars(source: &SourceBody) -> usize {
 fn chunk_by_prompt_size(bodies: &[SourceBody], budget: usize) -> Vec<Vec<SourceBody>> {
     let mut chunks: Vec<Vec<SourceBody>> = Vec::new();
     let mut current: Vec<SourceBody> = Vec::new();
-    let mut current_chars = 0_usize;
+    let mut current_bytes = 0_usize;
     for body in bodies {
-        let chars = source_prompt_chars(body);
-        if !current.is_empty() && current_chars + chars > budget {
+        let bytes = source_prompt_bytes(body);
+        if !current.is_empty() && current_bytes + bytes > budget {
             chunks.push(std::mem::take(&mut current));
-            current_chars = 0;
+            current_bytes = 0;
         }
         current.push(body.clone());
-        current_chars += chars;
+        current_bytes += bytes;
     }
     if !current.is_empty() {
         chunks.push(current);

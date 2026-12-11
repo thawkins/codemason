@@ -888,3 +888,30 @@ fn synthesis_prompt_excerpts_long_sources_by_topic_terms() {
     let topic_passage = prompt.find("The Tokio scheduler uses").unwrap();
     assert!(lead < topic_passage, "passages keep their original order");
 }
+
+/// R-12: a chunk keeps corpus-wide indices, so `[#150]` in a chunk holding
+/// sources 101-150 is a valid citation, not an out-of-range one.
+#[test]
+fn citation_check_accepts_a_chunks_corpus_wide_index() {
+    let chunk: Vec<SourceBody> = (101..=150).map(|i| src_body(i, None)).collect();
+    let mut findings = vec!["Claim [#150] and [#12].".to_string()];
+    let warnings = validate_citations_and_dates(&mut findings, &chunk);
+    assert!(findings[0].contains("[#150]") && !findings[0].contains("[#150?]"));
+    assert!(findings[0].contains("[#12?]"), "12 is not in this chunk");
+    assert_eq!(warnings.len(), 1);
+}
+
+/// R-12: the budget is in bytes, so a CJK body counts three bytes a
+/// character.
+#[test]
+fn source_prompt_size_counts_utf8_bytes() {
+    let mut cjk = src_body(1, None);
+    cjk.body = "\u{6f22}".repeat(1000);
+    let mut ascii = src_body(1, None);
+    ascii.body = "a".repeat(1000);
+    assert_eq!(
+        source_prompt_bytes(&cjk) - source_prompt_bytes(&ascii),
+        2000,
+        "each CJK character is two bytes more than an ASCII one"
+    );
+}

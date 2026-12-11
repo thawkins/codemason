@@ -27,6 +27,8 @@ pub enum Reply {
     Text(String, LlmFinishReason),
     /// Fail the `chat` call with this message.
     Fail(String),
+    /// Stream exactly these events, in order.
+    Events(Vec<StreamEvent>),
 }
 
 impl Reply {
@@ -194,6 +196,7 @@ impl LlmClient for MockClient {
         state.in_flight.fetch_sub(1, Ordering::SeqCst);
         match reply {
             Reply::Fail(message) => Err(anyhow::anyhow!(message)),
+            Reply::Events(events) => Ok(Box::pin(futures::stream::iter(events))),
             Reply::Text(text, reason) => {
                 let mut events = vec![StreamEvent::TextDelta { text }];
                 let usage = *state.usage.lock().unwrap();

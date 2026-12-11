@@ -154,7 +154,8 @@ pub(super) fn parse_analysis_response_with_outcome(
 ///
 /// Mutates `findings` in place:
 /// - Out-of-range `[#N]` citations (N == 0 or N > `sources.len()`) are
-///   rewritten to `[#N?] (out of range - not in source list)`.
+///   rewritten to `[#N?] (out of range - not in source list)`. A citation
+///   is in range when some source carries index `N`.
 /// - Explicit publication dates in a **Sources Cited / Date Spread** paragraph
 ///   that do not match any cited source's `published_at` are rewritten to
 ///   `(unsupported date)`.
@@ -187,7 +188,10 @@ pub(super) fn validate_citations_and_dates(
             let Some(m) = cap.get(0) else { continue };
             new_finding.push_str(&finding[last_end..m.start()]);
             let n: usize = cap[1].parse().unwrap_or(0);
-            if n == 0 || n > sources.len() {
+            // A source's `[#N]` is its own index, not its position: a chunk of
+            // a larger corpus keeps the corpus-wide indices (R-12), so a
+            // position check would reject `[#150]` in a 50-source chunk.
+            if n == 0 || !sources.iter().any(|s| s.index == n) {
                 let replacement = format!("[#{n}?] (out of range - not in source list)");
                 new_finding.push_str(&replacement);
                 warnings.push(format!(
