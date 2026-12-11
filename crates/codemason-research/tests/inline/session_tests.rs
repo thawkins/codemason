@@ -3335,3 +3335,41 @@ fn new_gap_sources_dedups_and_stops_at_budget() {
     let ids: Vec<&str> = added.iter().map(|s| s.path_or_url()).collect();
     assert_eq!(ids, vec!["b", "c"]);
 }
+
+/// R-12b: gap-fill searches each gap query as it is. They used to be joined
+/// with " | " and sent back through the decomposer, which split them again
+/// with an LLM call (or, heuristically, searched the joined string).
+#[tokio::test]
+async fn gap_fill_gatherer_searches_each_gap_query_directly() {
+    #[derive(Default)]
+    struct QueryLog {
+        queries: std::sync::Mutex<Vec<String>>,
+    }
+    #[async_trait]
+    impl WebSearchTool for QueryLog {
+        async fn search(&self, query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+            self.queries.lock().unwrap().push(query.to_string());
+            Ok(Vec::new())
+        }
+    }
+    let log = Arc::new(QueryLog::default());
+    let fetch = Arc::new(FakeFetch {
+        pages: HashMap::new(),
+    });
+    let web = WebGatherer::new(log.clone(), fetch).with_decomposer(Arc::new(
+        crate::web_gatherer::HeuristicQueryDecomposer::new(),
+    ));
+    let gap_queries = vec![
+        "tokio scheduler fairness benchmarks".to_string(),
+        "async-std maintenance status 2025".to_string(),
+    ];
+    let web = gap_fill_gatherer(web, &gap_queries);
+    let _ = web
+        .gather_with_observer(&gap_queries.join(" | "), 5, None)
+        .await;
+    let mut searched = log.queries.lock().unwrap().clone();
+    searched.sort();
+    let mut expected = gap_queries.clone();
+    expected.sort();
+    assert_eq!(searched, expected);
+}

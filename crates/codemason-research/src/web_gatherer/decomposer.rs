@@ -38,6 +38,34 @@ pub trait QueryDecomposer: Send + Sync {
     }
 }
 
+/// Decomposer that ignores the topic and returns a fixed list of queries,
+/// uncapped. Used where the queries are already planned - the gap-fill pass
+/// searches the corpus critic's gap queries as they are, rather than joining
+/// them into one string for an LLM to split again (R-12b).
+#[derive(Debug, Clone)]
+pub struct FixedQueries {
+    queries: Vec<String>,
+}
+
+impl FixedQueries {
+    /// Search exactly `queries`.
+    #[must_use]
+    pub fn new(queries: Vec<String>) -> Self {
+        Self { queries }
+    }
+}
+
+#[async_trait]
+impl QueryDecomposer for FixedQueries {
+    async fn decompose(&self, _topic: &str) -> anyhow::Result<Vec<String>> {
+        Ok(self.queries.clone())
+    }
+
+    fn query_limit(&self) -> Option<usize> {
+        None
+    }
+}
+
 /// Simple heuristic decomposer that splits a topic on conjunctions and
 /// commas, then also includes the original topic as a catch-all query.
 ///

@@ -60,7 +60,8 @@ mod title;
 
 pub use classify::{WebSourceKind, classify_web_source};
 pub use decomposer::{
-    DEFAULT_MAX_QUERIES, HeuristicQueryDecomposer, LlmQueryDecomposer, QueryDecomposer,
+    DEFAULT_MAX_QUERIES, FixedQueries, HeuristicQueryDecomposer, LlmQueryDecomposer,
+    QueryDecomposer,
 };
 pub use relevance::PreparedQuery;
 use title::clean_web_source_title;

@@ -2989,9 +2989,14 @@ impl ResearchSession {
                     let forwarder = GatherEventForwarder {
                         observer: observer.clone(),
                     };
+                    // The combined string only labels the pass (logs, vault
+                    // lookup); the gap queries themselves are searched as
+                    // they are, with no decomposer call (R-12b).
                     let combined_query = gap_queries.join(" | ");
-                    let web =
-                        apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources());
+                    let web = gap_fill_gatherer(
+                        apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources()),
+                        &gap_queries,
+                    );
                     match web
                         .gather_with_observer(&combined_query, budget, Some(&forwarder))
                         .await
@@ -4664,6 +4669,22 @@ pub struct RunOutcome {
 }
 
 // -- Free helpers ---------------------------------------------------------
+
+/// Configure `web` to search exactly `gap_queries`: the corpus critic's
+/// queries are already specific, so they skip the query decomposer, which
+/// would cost an LLM call and blur them.
+///
+/// # Arguments
+/// * `web` - the run's gatherer, with its web settings applied.
+/// * `gap_queries` - the queries to search.
+///
+/// # Returns
+/// The gatherer to run the gap-fill pass with.
+fn gap_fill_gatherer(web: WebGatherer, gap_queries: &[String]) -> WebGatherer {
+    web.with_decomposer(Arc::new(crate::web_gatherer::FixedQueries::new(
+        gap_queries.to_vec(),
+    )))
+}
 
 /// Apply the run's per-search and per-fetch settings to a web gatherer.
 ///
