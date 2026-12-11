@@ -597,6 +597,76 @@ pub(super) fn parse_cross_reference_list(body: &str) -> Vec<CrossReference> {
     out
 }
 
+/// Separator placed between excerpted passages that were not adjacent.
+const EXCERPT_GAP: &str = "\n\n[...]\n\n";
+
+/// Fit `body` into `max_chars` by keeping the passages that mention the most
+/// terms of `topic`.
+///
+/// The lead paragraph always stays, for context; the remaining paragraphs
+/// (blank-line separated) are taken in descending order of how many topic
+/// terms they contain, while they fit, and are emitted in their original
+/// order with a gap marker between non-adjacent ones. A body that already
+/// fits, has no topic terms, no second paragraph, or no paragraph matching a
+/// term is truncated as before by [`truncate_body`].
+pub(super) fn excerpt_body(body: &str, topic: &str, max_chars: usize) -> String {
+    if body.chars().count() <= max_chars {
+        return body.to_string();
+    }
+    let terms: Vec<String> = crate::web_gatherer::relevance::normalize_query_terms(topic)
+        .into_iter()
+        .map(|t| t.trim_matches(|c: char| !c.is_alphanumeric()).to_string())
+        .filter(|t| t.chars().count() >= 3)
+        .collect();
+    let paragraphs: Vec<&str> = body
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    let lead_chars = paragraphs.first().map_or(0, |p| p.chars().count());
+    if terms.is_empty() || paragraphs.len() < 2 || lead_chars > max_chars {
+        return truncate_body(body, max_chars);
+    }
+    let scores: Vec<usize> = paragraphs
+        .iter()
+        .map(|p| {
+            let lowered = p.to_lowercase();
+            terms
+                .iter()
+                .filter(|t| lowered.contains(t.as_str()))
+                .count()
+        })
+        .collect();
+    let mut ranked: Vec<usize> = (1..paragraphs.len()).filter(|&i| scores[i] > 0).collect();
+    ranked.sort_by(|&a, &b| scores[b].cmp(&scores[a]).then(a.cmp(&b)));
+    let gap_chars = EXCERPT_GAP.chars().count();
+    let mut chosen = vec![0_usize];
+    let mut used = lead_chars;
+    for index in ranked {
+        let cost = paragraphs[index].chars().count() + gap_chars;
+        if used + cost <= max_chars {
+            chosen.push(index);
+            used += cost;
+        }
+    }
+    if chosen.len() == 1 {
+        return truncate_body(body, max_chars);
+    }
+    chosen.sort_unstable();
+    let mut out = String::with_capacity(used);
+    for (n, &index) in chosen.iter().enumerate() {
+        if n > 0 {
+            out.push_str(if index == chosen[n - 1] + 1 {
+                "\n\n"
+            } else {
+                EXCERPT_GAP
+            });
+        }
+        out.push_str(paragraphs[index]);
+    }
+    out
+}
+
 /// Truncate a source body to a character budget so the prompt fits in common
 /// context windows. The limit is approximate and errs on the side of inclusion.
 pub(super) fn truncate_body(body: &str, max_chars: usize) -> String {

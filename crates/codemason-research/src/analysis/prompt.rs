@@ -5,7 +5,7 @@
 //! These helpers were previously inline in `analysis.rs`.
 
 use super::SourceBody;
-use super::parser::truncate_body;
+use super::parser::excerpt_body;
 use crate::run_config::OutputFormat;
 
 /// Most characters of one source body that enter a synthesis prompt.
@@ -122,6 +122,7 @@ impl<'a> SynthesisPromptBuilder<'a> {
             prompt.push_str(&render_output_template(&self.config));
             prompt.push_str(&render_sources_block(
                 self.sources,
+                self.topic,
                 self.config.date_spread_paragraph,
             ));
         }
@@ -371,7 +372,11 @@ pub(super) fn render_output_template(config: &SynthesisPromptConfig) -> String {
 /// enables the **Sources Cited / Date Spread** paragraph, the caller passes
 /// `include_published = true` so each web source header gains a `Published`
 /// line the model can quote in its date-spread analysis.
-pub(super) fn render_sources_block(sources: &[SourceBody], include_published: bool) -> String {
+pub(super) fn render_sources_block(
+    sources: &[SourceBody],
+    topic: &str,
+    include_published: bool,
+) -> String {
     let mut out = String::new();
     out.push_str("---\n\n### Sources\n\n");
     for src in sources {
@@ -404,8 +409,11 @@ pub(super) fn render_sources_block(sources: &[SourceBody], include_published: bo
             // fetched content embedded in a fenced block, so it is neutralised
             // before it can close the fence or spoof a `#### Source [#N]`
             // citation header.
-            body = crate::document::neutralise_fenced_body(&truncate_body(
+            // R-12: a long body is excerpted around the topic's terms rather
+            // than cut to its opening characters.
+            body = crate::document::neutralise_fenced_body(&excerpt_body(
                 &src.body,
+                topic,
                 PROMPT_SOURCE_BODY_CHARS
             )),
         ));

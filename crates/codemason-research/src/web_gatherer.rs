@@ -55,7 +55,7 @@ use std::time::{Duration, Instant};
 
 mod classify;
 mod decomposer;
-mod relevance;
+pub(crate) mod relevance;
 mod title;
 
 pub use classify::{WebSourceKind, classify_web_source};

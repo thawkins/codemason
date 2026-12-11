@@ -219,7 +219,7 @@ fn morph_variants(term: &str) -> Vec<String> {
 ///
 /// This is intentionally exposed at module scope so benchmarks and unit tests
 /// can measure it in isolation (Milestone B-003).
-pub(super) fn normalize_query_terms(query: &str) -> Vec<String> {
+pub fn normalize_query_terms(query: &str) -> Vec<String> {
     let query_lc = query.to_lowercase();
     query_lc
         .split_whitespace()

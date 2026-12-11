@@ -861,3 +861,30 @@ fn synthesis_prompt_closing_does_not_list_other_formats_sections() {
     assert!(!closing.contains("six sections"), "{closing}");
     assert!(!closing.contains("Top 10 Implications"), "{closing}");
 }
+
+/// R-12: a long source keeps the passages that talk about the topic, not
+/// just its first 4000 characters. Its lead paragraph stays for context and
+/// the passages stay in their original order.
+#[test]
+fn synthesis_prompt_excerpts_long_sources_by_topic_terms() {
+    let filler = "Unrelated material about gardening and weather patterns. ".repeat(12);
+    let mut paragraphs = vec!["Lead paragraph introducing the article.".to_string()];
+    paragraphs.extend((0..10).map(|_| filler.clone()));
+    paragraphs.push("The Tokio scheduler uses work stealing across worker threads.".to_string());
+    let mut source = src_body(1, None);
+    source.body = paragraphs.join("\n\n");
+    assert!(source.body.chars().count() > 4000);
+
+    let prompt = SynthesisPromptBuilder::new("How does the Tokio scheduler work?")
+        .sources(std::slice::from_ref(&source))
+        .build();
+
+    assert!(
+        prompt.contains("The Tokio scheduler uses work stealing"),
+        "the on-topic passage beyond 4000 chars reaches the prompt"
+    );
+    assert!(prompt.contains("Lead paragraph introducing the article."));
+    let lead = prompt.find("Lead paragraph").unwrap();
+    let topic_passage = prompt.find("The Tokio scheduler uses").unwrap();
+    assert!(lead < topic_passage, "passages keep their original order");
+}
