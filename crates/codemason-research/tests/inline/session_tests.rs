@@ -3311,3 +3311,20 @@ async fn run_analysis_applies_synthesis_cap_before_indexing_sources() {
         "the cap must already apply to the corpus the analysis indexed"
     );
 }
+
+/// Review follow-up to R-04: gap-fill adds at most its budget of new sources
+/// (the gatherer's own fetch bound is its volume cap, not that budget), skips
+/// sources already held or repeated, and keeps the order it found them in.
+#[test]
+fn new_gap_sources_dedups_and_stops_at_budget() {
+    let spec = |id: &str| Source::Spec {
+        spec_id: id.to_string(),
+        captured_at: chrono::Utc::now(),
+        relevance: String::new(),
+    };
+    let existing = vec![spec("a")];
+    let found = vec![spec("a"), spec("b"), spec("b"), spec("c"), spec("d")];
+    let added = ResearchSession::new_gap_sources(&existing, found, 2);
+    let ids: Vec<&str> = added.iter().map(|s| s.path_or_url()).collect();
+    assert_eq!(ids, vec!["b", "c"]);
+}

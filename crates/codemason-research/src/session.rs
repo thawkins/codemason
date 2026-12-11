@@ -2993,17 +2993,17 @@ impl ResearchSession {
                     {
                         Ok(result) => {
                             // Gap-fill can re-find pages the main pass
-                            // already captured; keep only new ones.
+                            // already captured; keep only new ones, and at
+                            // most `budget` of them: the gatherer bounds its
+                            // fetches by its volume cap, not by `budget`, and
+                            // the synthesis cap has already been applied.
+                            // Appending keeps earlier source indices valid.
                             let before = state.sources.len();
-                            for source in result.sources {
-                                if !state
-                                    .sources
-                                    .iter()
-                                    .any(|s| crate::supervisor::same_source(s, &source))
-                                {
-                                    state.sources.push(source);
-                                }
-                            }
+                            state.sources.extend(Self::new_gap_sources(
+                                &state.sources,
+                                result.sources,
+                                budget,
+                            ));
                             gap_fetch.new_sources = state.sources.len() - before;
                             gap_fetch.queries = gap_queries.clone();
                             gap_fetch.attempted = true;
@@ -3024,6 +3024,33 @@ impl ResearchSession {
             router.finish_step(RunStep::GapFetch, router_observer);
         }
         gap_fetch
+    }
+
+    /// Pick the gap-fill sources to append: those not already held, in
+    /// order, up to `budget`.
+    ///
+    /// # Arguments
+    /// * `existing` - the sources the run already holds.
+    /// * `found` - the sources the gap-fill pass captured.
+    /// * `budget` - the most sources gap-fill may add.
+    ///
+    /// # Returns
+    /// The sources to append.
+    fn new_gap_sources(existing: &[Source], found: Vec<Source>, budget: usize) -> Vec<Source> {
+        let mut added: Vec<Source> = Vec::new();
+        for source in found {
+            if added.len() >= budget {
+                break;
+            }
+            let held = existing
+                .iter()
+                .chain(added.iter())
+                .any(|s| crate::supervisor::same_source(s, &source));
+            if !held {
+                added.push(source);
+            }
+        }
+        added
     }
 
     /// Run the triple-draft router step from the evidence digest.
