@@ -4600,10 +4600,15 @@ run is written as a separate message beside it: the command line is the card's
 step, and the run's result (the source count and search-request summary, the
 written `CONCEPTS.md` path, a deck's `[ok] Wrote ...` line) is its closing
 finalize step - a deck run's is the detail of its closing Export stage. A
-failure is the card's finalize-phase error. A run **refused before it starts**
-(an invalid name or option, a `cluster` precondition, the agent still executing
-a turn) is a card of its own, ended as failed with the reason and the command
-line. A second command for a run that is still going is a `refused` line on that
+failure is the card's finalize-phase error. Every card carries the command line
+that started it, a deck card's included. A run **refused before it starts** (an
+invalid name or option - typed options that do not parse included, whose item
+`codemason_research::cli::run_target` recovers - a `cluster` precondition, the
+agent still executing a turn) is a card of its own, ended as failed with the
+reason and the command line. Refusal and warning lines are card notes
+(`ResearchProgress::notes`), never pipeline steps, so they change no phase's
+state. A run is looked up by name **and** the focused session, so a refusal, a
+warning or a card refresh never touches another session's run of the same name. A second command for a run that is still going is a `refused` line on that
 run's card, which is never ended or replaced, because a failed card under the
 live run's name would also catch that run's own progress. A `codemason.json`
 load warning is a line on the run's card. A deck card renders these lines after
