@@ -133,6 +133,11 @@ pub enum ResearchCommands {
         /// Research name (URL-safe identifier)
         #[arg(value_name = "NAME")]
         name: String,
+        /// Stream every session event as a `codemason-research: {json}` line on
+        /// stdout, for a pipe. Without it, a readable line for each phase goes
+        /// to stderr and stdout keeps only the run's summary.
+        #[arg(long)]
+        json: bool,
         /// Topic description (the positional words after the name). Optional
         /// when `--from-urls` or `--from-files` is supplied; in that case the
         /// fetched or extracted content becomes the research subject. Flags may
@@ -335,6 +340,11 @@ pub enum ResearchCommands {
     Continue {
         /// Research name
         name: String,
+        /// Stream every session event as a `codemason-research: {json}` line on
+        /// stdout, for a pipe. Without it, a readable line for each phase goes
+        /// to stderr and stdout keeps only the run's summary.
+        #[arg(long)]
+        json: bool,
         /// Optional follow-up message to add to the research plan
         #[arg(value_name = "MESSAGE", trailing_var_arg = true, num_args = 0..)]
         message: Vec<String>,
@@ -344,6 +354,11 @@ pub enum ResearchCommands {
     Update {
         /// Research name
         name: String,
+        /// Stream every session event as a `codemason-research: {json}` line on
+        /// stdout, for a pipe. Without it, a readable line for each phase goes
+        /// to stderr and stdout keeps only the run's summary.
+        #[arg(long)]
+        json: bool,
     },
     /// Extract top 10 concepts from the web-source documents under a research
     /// item and write them to `CONCEPTS.md`.
@@ -604,9 +619,10 @@ fn read_stdin_line() -> std::io::Result<String> {
 }
 
 /// Dispatch `codemason research ...` sub-commands to the `codemason-research`
-/// crate. Emits a `codemason-research:` JSON line for each event so the
-/// output is machine-parseable even when the session produces many
-/// sources (T-035).
+/// crate. A session run prints a readable line per phase on stderr; with
+/// `--json` it emits a `codemason-research:` JSON line for each event on
+/// stdout instead, so the output is machine-parseable even when the session
+/// produces many sources (T-035, R-40b).
 /// The registry is what lets the `/research deck` enrichment stage reach the
 /// selected model (spec `diffdeck` FR-023, FR-024). Passing `None` leaves the
 /// deck on its deterministic enrichment, so a caller without a registry still
@@ -627,15 +643,29 @@ pub async fn handle_research_command_with_model(
     use codemason_research::{ResearchManager, SessionEvent, SessionObserver};
     use std::sync::Arc;
 
-    // Wire the session through a streaming JSON observer so the CLI consumer
-    // (e.g. `jq -R '.payload'`) can pipe the output. Shared by both the
-    // `create` and `continue` subcommands.
-    struct CliObserver;
+    // Wire the session through an observer: readable lines for a person, or
+    // with `--json` the event stream a CLI consumer (e.g. `jq -R '.payload'`)
+    // can pipe. Shared by the `create`, `continue` and `update` subcommands.
+    // R-40b: readable phase lines on stderr by default; `--json` streams every
+    // event on stdout instead, as this observer always did before.
+    struct CliObserver {
+        json: bool,
+    }
     impl SessionObserver for CliObserver {
         fn on_event(&self, event: SessionEvent) {
-            cliprintln!("{}", codemason_research::render_session_event_json(&event));
+            match codemason_research::render_session_event_cli(&event, self.json) {
+                Some(codemason_research::CliEventLine::Stdout(line)) => cliprintln!("{line}"),
+                Some(codemason_research::CliEventLine::Stderr(line)) => cliprintln_err!("{line}"),
+                None => {}
+            }
         }
     }
+    let json_events = matches!(
+        command,
+        ResearchCommands::Create { json: true, .. }
+            | ResearchCommands::Continue { json: true, .. }
+            | ResearchCommands::Update { json: true, .. }
+    );
 
     let working_dir = std::env::current_dir()?;
     let research_root = working_dir.join("research");
@@ -705,6 +735,7 @@ pub async fn handle_research_command_with_model(
             clarify,
             url_cloak,
             max_age,
+            json: _,
         } => {
             let topic = topic.join(" ");
             // Clarification defaults to off; --clarify opts in.
@@ -774,7 +805,7 @@ pub async fn handle_research_command_with_model(
         ResearchCommands::Delete { name, yes } => ResearchCliCommand::Delete { name, yes },
         ResearchCommands::Archive { name } => ResearchCliCommand::Archive { name },
         ResearchCommands::Unarchive { name } => ResearchCliCommand::Unarchive { name },
-        ResearchCommands::Continue { name, message } => ResearchCliCommand::Continue {
+        ResearchCommands::Continue { name, message, .. } => ResearchCliCommand::Continue {
             name,
             message: if message.is_empty() {
                 None
@@ -782,7 +813,7 @@ pub async fn handle_research_command_with_model(
                 Some(message.join(" "))
             },
         },
-        ResearchCommands::Update { name } => ResearchCliCommand::Update { name },
+        ResearchCommands::Update { name, .. } => ResearchCliCommand::Update { name },
         ResearchCommands::Cluster { name, force } => ResearchCliCommand::Cluster { name, force },
         ResearchCommands::Deck {
             name,
@@ -1025,7 +1056,12 @@ pub async fn handle_research_command_with_model(
             )
             .with_cancel(cancel.clone());
             match session
-                .run(&name, &title, &config, Arc::new(CliObserver))
+                .run(
+                    &name,
+                    &title,
+                    &config,
+                    Arc::new(CliObserver { json: json_events }),
+                )
                 .await
             {
                 Ok(outcome) => {
@@ -1072,7 +1108,12 @@ pub async fn handle_research_command_with_model(
                     let config =
                         codemason_research::build_session_config(&req, config_arc.as_deref());
                     match session
-                        .run(&name, &title, &config, Arc::new(CliObserver))
+                        .run(
+                            &name,
+                            &title,
+                            &config,
+                            Arc::new(CliObserver { json: json_events }),
+                        )
                         .await
                     {
                         Ok(outcome) => {
@@ -1162,7 +1203,12 @@ pub async fn handle_research_command_with_model(
                     )
                     .with_cancel(cancel_on_ctrl_c());
                     match session
-                        .run(&name, &title, &config, Arc::new(CliObserver))
+                        .run(
+                            &name,
+                            &title,
+                            &config,
+                            Arc::new(CliObserver { json: json_events }),
+                        )
                         .await
                     {
                         Ok(outcome) => {
@@ -1240,7 +1286,12 @@ pub async fn handle_research_command_with_model(
             )
             .with_cancel(cancel.clone());
             match session
-                .run(&name, &item.title, &config, Arc::new(CliObserver))
+                .run(
+                    &name,
+                    &item.title,
+                    &config,
+                    Arc::new(CliObserver { json: json_events }),
+                )
                 .await
             {
                 Ok(outcome) => {
@@ -1268,7 +1319,12 @@ pub async fn handle_research_command_with_model(
                     let config =
                         codemason_research::build_session_config(&req, config_arc.as_deref());
                     match session
-                        .run(&name, &item.title, &config, Arc::new(CliObserver))
+                        .run(
+                            &name,
+                            &item.title,
+                            &config,
+                            Arc::new(CliObserver { json: json_events }),
+                        )
                         .await
                     {
                         Ok(outcome) => {
