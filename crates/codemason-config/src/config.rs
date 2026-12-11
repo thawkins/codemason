@@ -3816,10 +3816,11 @@ impl Config {
 
     /// The `research` section of [`Self::merge_inner`].
     ///
-    /// The overlay takes precedence for explicitly set fields: contact email
-    /// and the numeric limits override the base when present or changed from
-    /// their defaults; the recovery and academic-exclusion flags use OR
-    /// semantics because they are opt-in.
+    /// The overlay takes precedence for explicitly set fields: contact email,
+    /// the per-phase `models` and the numeric limits (including
+    /// `supervisor`) override the base when present or changed from their
+    /// defaults; the recovery and academic-exclusion flags use OR semantics
+    /// because they are opt-in.
     fn merge_research(base: &mut Self, research: ResearchConfig) {
         base.research.open_access_recovery |= research.open_access_recovery;
         base.research.exclude_academic_engines |= research.exclude_academic_engines;
@@ -3837,6 +3838,22 @@ impl Config {
             base.research.max_queries = research.max_queries;
         }
         base.research.evaluate.merge(&research.evaluate);
+        let models = research.models;
+        override_some(
+            &mut base.research.models.research_model,
+            models.research_model,
+        );
+        override_some(
+            &mut base.research.models.compression_model,
+            models.compression_model,
+        );
+        override_some(
+            &mut base.research.models.final_report_model,
+            models.final_report_model,
+        );
+        if !research.supervisor.is_default() {
+            base.research.supervisor = research.supervisor;
+        }
     }
 
     /// The stream, memory, storage, agent-perf, trigger and security-analyzer

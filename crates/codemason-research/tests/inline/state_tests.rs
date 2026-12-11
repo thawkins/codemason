@@ -153,3 +153,18 @@ fn test_same_source_local() {
     };
     assert!(same_source(&a, &b));
 }
+
+/// R-08: the same page reached through tracking parameters, a fragment or a
+/// trailing slash is one source, while URLs that differ only in path case
+/// stay distinct (paths are case-sensitive).
+#[test]
+fn add_source_dedups_canonically_equal_urls() {
+    let mut state = ResearchState::new("topic");
+    state.add_source(web_source("https://Example.com/Guide/"));
+    state.add_source(web_source("https://example.com/Guide?utm_source=feed"));
+    state.add_source(web_source("https://example.com/Guide#intro"));
+    assert_eq!(state.sources.len(), 1);
+
+    state.add_source(web_source("https://example.com/guide"));
+    assert_eq!(state.sources.len(), 2, "path case is significant");
+}

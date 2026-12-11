@@ -2171,7 +2171,7 @@ impl WebGatherer {
                     // of it so it can be mutated while screening. The Arc
                     // keeps the cache entry alive without a deep copy.
                     for hit in hits.iter().cloned() {
-                        let url_key = hit.url.to_lowercase();
+                        let url_key = crate::source::canonical_url(&hit.url);
                         if !seen_urls.insert(url_key) {
                             continue;
                         }

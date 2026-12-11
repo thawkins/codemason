@@ -12,7 +12,7 @@
 use crate::analysis::{
     AnalysisEngine, AnalysisOutcome, AnalysisResult, LlmAnalysisEngine, build_source_bodies,
 };
-use crate::cite_checker::{CitationCheckResult, check_citations};
+use crate::cite_checker::{CitationCheckResult, check_citations, mark_unsupported_citations};
 use crate::contradiction::{
     ContradictionGraph, build_contradiction_graph, build_contradiction_graph_with,
 };
@@ -687,6 +687,18 @@ pub struct ModelConfig {
 }
 
 impl SessionConfig {
+    /// Whether web PDF sources are gathered: `--pdf`, or implied when a
+    /// `--from-file` seed is a PDF.
+    #[must_use]
+    pub fn allow_pdf_web_sources(&self) -> bool {
+        self.web.use_pdf_web_sources
+            || self
+                .input
+                .from_files
+                .iter()
+                .any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")))
+    }
+
     /// Resolve the effective [`EngineConfig`] from depth + iterations.
     #[must_use]
     pub fn engine_config(&self) -> EngineConfig {
@@ -1728,6 +1740,7 @@ impl ResearchSession {
         // reported at the end of the run.
         let provider_stats = Arc::new(crate::provider_stats::ProviderCallStats::new());
         let researcher_web = self.web.clone().map(|w| {
+            let w = apply_run_web_settings(w, config, config.allow_pdf_web_sources());
             let w = match &search_budget {
                 Some(budget) => w.with_search_budget(budget.clone()),
                 None => w,
@@ -1857,17 +1870,36 @@ impl ResearchSession {
         }
         let (final_engine, model_label) =
             self.final_report_engine(config.models.final_report_model.as_deref());
-        let (analysis, engine_outcome) = self
+        // A synthesis failure falls back to the mechanical digest, as in the
+        // tiered path, so the researchers' gathered sources still ship.
+        let (analysis, synth_outcome, synth_detail) = match self
             .synthesize(&name, topic, &merged_sources, brief, &final_engine)
             .await
-            .map_err(|e| {
-                ResearchError::EngineRunFailed(format!("supervisor synthesis failed: {e}"))
-            })?;
-        let synth_outcome = map_analysis_outcome(engine_outcome);
+        {
+            Ok((analysis, engine_outcome)) => {
+                (analysis, map_analysis_outcome(engine_outcome), None)
+            }
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    "research: supervisor synthesis failed; falling back to mechanical summary"
+                );
+                let detail = e.to_string();
+                let mut analysis = AnalysisResult::default();
+                Self::fill_fallback_analysis(
+                    &mut analysis,
+                    &merged_sources,
+                    topic,
+                    SynthesizeOutcome::FallbackError,
+                    Some(&detail),
+                );
+                (analysis, SynthesizeOutcome::FallbackError, Some(detail))
+            }
+        };
 
         observer.on_event(SessionEvent::Synthesis(SynthesisEvent::SynthesizeResult {
             outcome: synth_outcome,
-            detail: None,
+            detail: synth_detail,
         }));
 
         // -- Finalize -----------------------------------------------------
@@ -2287,7 +2319,7 @@ impl ResearchSession {
             &mut synth,
             &mut router,
             &router_observer,
-        )?;
+        );
 
         // -- Concepts (spec researchcluster) ------------------------------
         // Extract the cross-source concept list from the same gathered corpus
@@ -2596,12 +2628,7 @@ impl ResearchSession {
             config.analysis.iterations.is_some() || config.analysis.depth == Some(Depth::Deep);
         // PDF files supplied via --from-file automatically enable PDF web sources
         // for the gather phase.
-        let from_file_pdf = config
-            .input
-            .from_files
-            .iter()
-            .any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")));
-        let allow_pdf_web_sources = config.web.use_pdf_web_sources || from_file_pdf;
+        let allow_pdf_web_sources = config.allow_pdf_web_sources();
         let gather_start = Instant::now();
 
         // Decompose is the first step for every tier except dissertation.
@@ -2770,6 +2797,11 @@ impl ResearchSession {
         router: &mut TierRouter,
         router_observer: &TierRouterToSessionObserver,
     ) -> AnalysisArtifacts {
+        // Apply the `max_synthesis_sources` cap before any analysis: the
+        // artefacts store 1-based `[#N]` source positions, and capping later
+        // shifted the sources those positions point at. Gap-fill sources are
+        // appended after the capped corpus, so earlier positions stay valid.
+        state.sources = Self::select_synthesis_sources(config, std::mem::take(&mut state.sources));
         let mut artifacts = Self::analyze_corpus(config, observer, state, router, router_observer);
         artifacts.gap_fetch = self
             .run_gap_fetch(config, observer, state, &artifacts, router, router_observer)
@@ -2950,15 +2982,28 @@ impl ResearchSession {
                         observer: observer.clone(),
                     };
                     let combined_query = gap_queries.join(" | ");
+                    let web =
+                        apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources());
                     match web
                         .gather_with_observer(&combined_query, budget, Some(&forwarder))
                         .await
                     {
                         Ok(result) => {
-                            gap_fetch.new_sources = result.sources.len();
+                            // Gap-fill can re-find pages the main pass
+                            // already captured; keep only new ones, and at
+                            // most `budget` of them: the gatherer bounds its
+                            // fetches by its volume cap, not by `budget`, and
+                            // the synthesis cap has already been applied.
+                            // Appending keeps earlier source indices valid.
+                            let before = state.sources.len();
+                            state.sources.extend(Self::new_gap_sources(
+                                &state.sources,
+                                result.sources,
+                                budget,
+                            ));
+                            gap_fetch.new_sources = state.sources.len() - before;
                             gap_fetch.queries = gap_queries.clone();
                             gap_fetch.attempted = true;
-                            state.sources.extend(result.sources);
                         }
                         Err(e) => {
                             gap_fetch.failed_queries = gap_queries.len();
@@ -2976,6 +3021,33 @@ impl ResearchSession {
             router.finish_step(RunStep::GapFetch, router_observer);
         }
         gap_fetch
+    }
+
+    /// Pick the gap-fill sources to append: those not already held, in
+    /// order, up to `budget`.
+    ///
+    /// # Arguments
+    /// * `existing` - the sources the run already holds.
+    /// * `found` - the sources the gap-fill pass captured.
+    /// * `budget` - the most sources gap-fill may add.
+    ///
+    /// # Returns
+    /// The sources to append.
+    fn new_gap_sources(existing: &[Source], found: Vec<Source>, budget: usize) -> Vec<Source> {
+        let mut added: Vec<Source> = Vec::new();
+        for source in found {
+            if added.len() >= budget {
+                break;
+            }
+            let held = existing
+                .iter()
+                .chain(added.iter())
+                .any(|s| crate::supervisor::same_source(s, &source));
+            if !held {
+                added.push(source);
+            }
+        }
+        added
     }
 
     /// Run the triple-draft router step from the evidence digest.
@@ -3077,7 +3149,6 @@ impl ResearchSession {
         observer.on_event(SessionEvent::Phase {
             phase: SessionPhase::Synthesize,
         });
-        state.sources = Self::select_synthesis_sources(config, std::mem::take(&mut state.sources));
         // Decide which fallback path we'll take *before* calling the engine
         // so we can attribute the resulting summary correctly in the UI.
         // FR-013: resolve the final-report engine once, so the outcome is
@@ -3377,8 +3448,7 @@ impl ResearchSession {
     /// * `synth` - the synthesis results, updated in place.
     /// * `router` / `router_observer` - the tier router and its event bridge.
     ///
-    /// # Returns
-    /// `Err(ResearchError::CiteCheckFailed)` when the cite-check gate closes.
+    /// An unsupported citation is flagged in place rather than failing the run.
     fn verify_and_polish(
         config: &SessionConfig,
         observer: &Arc<dyn SessionObserver>,
@@ -3386,11 +3456,11 @@ impl ResearchSession {
         synth: &mut SynthesisArtifacts,
         router: &mut TierRouter,
         router_observer: &TierRouterToSessionObserver,
-    ) -> Result<()> {
+    ) {
         // -- Cite Check (T-014) -------------------------------------------
         // Verify that every `[#N]` citation in the patched draft is backed by a
-        // source in the gathered corpus. If the failure gate closes, abort
-        // before writing the report so unsupported citations are not shipped.
+        // source in the gathered corpus. Unsupported markers are flagged
+        // `[#N?]` so they are not shipped as if verified.
         if let Some(step) = router.next_step()
             && step == RunStep::CiteCheck
         {
@@ -3406,13 +3476,23 @@ impl ResearchSession {
                 result: cite_check.clone(),
             }));
             if !cite_check.gate_open {
-                tracing::error!(
+                // Flag the unsupported markers rather than abort: one bad
+                // `[#N]` must not discard the run's gathering and synthesis.
+                // The failure stays visible in the citation-check section.
+                tracing::warn!(
                     failed = cite_check.failed_claims.len(),
-                    "research: cite-check gate closed; aborting before report shipment"
+                    "research: cite-check found unsupported citations; flagging them as [#N?]"
                 );
-                return Err(ResearchError::CiteCheckFailed {
-                    claims: cite_check.failed_claims,
-                });
+                let analysis = &mut synth.analysis;
+                analysis.summary = mark_unsupported_citations(&analysis.summary, sources);
+                for text in analysis
+                    .findings
+                    .iter_mut()
+                    .chain(analysis.top_implications.iter_mut())
+                    .chain(analysis.open_questions.iter_mut())
+                {
+                    *text = mark_unsupported_citations(text, sources);
+                }
             }
             router.finish_step(RunStep::CiteCheck, router_observer);
             synth.cite_check = cite_check;
@@ -3455,7 +3535,6 @@ impl ResearchSession {
             config.analysis.max_findings,
             sources,
         );
-        Ok(())
     }
 
     /// Build the `RESEARCH.md` document from the run state and every stage
@@ -4179,23 +4258,7 @@ impl ResearchSession {
                                 as Arc<dyn crate::page_summarizer::PageSummarizer>,
                         )
                     });
-                let mut web = web
-                    .clone()
-                    .with_fetch_concurrency(config.web.fetch_concurrency)
-                    .with_fetch_timeout(std::time::Duration::from_secs(
-                        config.web.fetch_timeout_secs,
-                    ))
-                    .with_keep_low_relevance(config.web.use_low_relevance)
-                    .with_disable_scholarly(config.web.disable_scholarly)
-                    .with_max_age(config.web.max_age)
-                    .with_allow_pdf_web_sources(allow_pdf_web_sources)
-                    .with_search_max_retries(config.resilience.search_max_retries)
-                    .with_search_retry_base_delay_ms(config.resilience.search_retry_base_delay_ms)
-                    .with_open_access_recovery(
-                        config.resilience.open_access_recovery,
-                        config.resilience.contact_email.clone(),
-                    )
-                    .with_oa_min_full_text_chars(config.resilience.oa_min_full_text_chars)
+                let mut web = apply_run_web_settings(web.clone(), config, allow_pdf_web_sources)
                     .with_sufficient_sources(config.engine.tier.sufficient_sources())
                     .with_phase_deadline(
                         config
@@ -4307,6 +4370,7 @@ impl ResearchSession {
         // Run-scoped search budget (`--max-search-calls`): every engine
         // iteration draws from the same per-run pool.
         let engine_web = self.web.clone().map(|w| {
+            let w = apply_run_web_settings(w, config, config.allow_pdf_web_sources());
             let w = match config.web.max_search_calls {
                 Some(limit) => w.with_search_budget(Arc::new(
                     crate::search_budget::SearchBudget::new(Some(limit)),
@@ -4593,27 +4657,60 @@ pub struct RunOutcome {
 
 // -- Free helpers ---------------------------------------------------------
 
+/// Apply the run's per-search and per-fetch settings to a web gatherer.
+///
+/// Every gather path (single pass, iterative, supervisor researchers, gap
+/// fill) goes through this so `--age`, `--papers`, `--use-low-relevance`,
+/// the fetch timeout and concurrency, search retries and open-access recovery
+/// mean the same thing whichever path a run takes. Path-specific settings
+/// (vault, summariser, budgets, deadlines) stay with each caller.
+///
+/// # Arguments
+/// * `web` - the gatherer to configure.
+/// * `config` - the run configuration.
+/// * `allow_pdf_web_sources` - whether web PDF sources are gathered.
+///
+/// # Returns
+/// The configured gatherer.
+fn apply_run_web_settings(
+    web: WebGatherer,
+    config: &SessionConfig,
+    allow_pdf_web_sources: bool,
+) -> WebGatherer {
+    web.with_fetch_concurrency(config.web.fetch_concurrency)
+        .with_fetch_timeout(std::time::Duration::from_secs(
+            config.web.fetch_timeout_secs,
+        ))
+        .with_keep_low_relevance(config.web.use_low_relevance)
+        .with_disable_scholarly(config.web.disable_scholarly)
+        .with_max_age(config.web.max_age)
+        .with_allow_pdf_web_sources(allow_pdf_web_sources)
+        .with_search_max_retries(config.resilience.search_max_retries)
+        .with_search_retry_base_delay_ms(config.resilience.search_retry_base_delay_ms)
+        .with_open_access_recovery(
+            config.resilience.open_access_recovery,
+            config.resilience.contact_email.clone(),
+        )
+        .with_oa_min_full_text_chars(config.resilience.oa_min_full_text_chars)
+}
+
 /// Map web supporting-file numbers (`sources/web-NN.md`) to the combined
 /// 1-based References Index position of each web source in `sources`, so
 /// filename-style citations (`web-NN`) emitted by the concept-extraction LLM
 /// can be rewritten to `[#N]` markers that resolve against `RESEARCH.md`.
+///
+/// The file number is the source's position among the web sources, the same
+/// numbering `ResearchManager::write_document` uses for the files it writes.
+/// The gatherer's own `body_path` is not used: each gather pass (gap fill,
+/// iterative, supervisor) numbers from `web-01`, so those paths collide.
 fn build_web_index_map(sources: &[Source]) -> rustc_hash::FxHashMap<usize, usize> {
-    static WEB_FILE_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let web_file_re =
-        // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
-        WEB_FILE_RE.get_or_init(|| regex::Regex::new(r"web-(\d+)\.md$").expect("valid regex"));
-    let mut map = rustc_hash::FxHashMap::default();
-    for (i, src) in sources.iter().enumerate() {
-        if let Source::Web { body_path, .. } = src {
-            let path_str = body_path.to_string_lossy();
-            if let Some(caps) = web_file_re.captures(&path_str)
-                && let Ok(file_no) = caps[1].parse::<usize>()
-            {
-                map.insert(file_no, i + 1);
-            }
-        }
-    }
-    map
+    sources
+        .iter()
+        .enumerate()
+        .filter(|(_, src)| matches!(src, Source::Web { .. }))
+        .enumerate()
+        .map(|(web_no, (i, _))| (web_no + 1, i + 1))
+        .collect()
 }
 
 /// Resolve the captured body text for one source, shared by the synthesis and

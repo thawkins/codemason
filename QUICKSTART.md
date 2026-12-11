@@ -2128,8 +2128,9 @@ cited count) before truncation. Override per run with `--max-concepts N` /
 `POST /research`) or persistently via the `research.max_concepts` /
 `research.max_findings` config keys; `0` means unbounded. Scholarly engines are
 excluded from research runs by default; pass `--papers` to include
-academically-classified engines (OpenAlex) in the search sweep
-(`research.exclude_academic_engines` persists the exclusion), and
+academically-classified engines (OpenAlex) in the search sweep (the
+`research.exclude_academic_engines` config key has no further effect, since
+the exclusion is already the default), and
 `--oa-enable` / `--no-oa` toggle open-access recovery for the run.
 
 Select the artifact with `--format report|executive-summary|comparison-table|

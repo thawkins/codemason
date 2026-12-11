@@ -78,7 +78,8 @@ pub trait Critic: Send + Sync {
 pub struct CriticResult {
     /// Quality score (higher is better). `None` when the critic cannot score.
     pub score: Option<u32>,
-    /// New evidence gaps detected this iteration.
+    /// Every evidence gap open in the evaluated state. A recorded gap left
+    /// out of this list is treated as resolved by the engine.
     pub gaps: Vec<EvidenceGap>,
 }
 
@@ -354,6 +355,15 @@ impl IterativeEngine {
             };
             let critic_result = self.critic.evaluate(&state, analysis.as_ref()).await;
             state.set_evaluation_score(critic_result.score.unwrap_or(0));
+            // Reconcile against this evaluation: a gap the critic reports is
+            // open (again, if an earlier pass had closed it), and a recorded
+            // gap it no longer reports has been resolved by the evidence now
+            // held. Queuing a follow-up never closes a gap by itself.
+            let reported: std::collections::HashSet<&str> =
+                critic_result.gaps.iter().map(|g| g.id.as_str()).collect();
+            for gap in &mut state.gaps {
+                gap.resolved = !reported.contains(gap.id.as_str());
+            }
             for gap in critic_result.gaps {
                 if !state.gaps.iter().any(|g| g.id == gap.id) {
                     state.gaps.push(gap);
@@ -376,15 +386,29 @@ impl IterativeEngine {
                 issues: verification.issues.clone(),
             });
 
-            // Follow-up bridge queries from active gaps (FR-005).
-            let queries: Vec<String> = state
+            // Follow-up bridge queries from active gaps (FR-005). Each new
+            // one is queued as a pending sub-question so the next iteration
+            // searches it (`run_iteration` only works on pending
+            // sub-questions); the query dedup keeps a gap that stays open from
+            // being queued again. After the last allowed iteration nothing
+            // would research them, so they are reported but not queued.
+            let another_iteration = state.iteration_count < self.config.max_iterations;
+            let gaps: Vec<(String, String)> = state
                 .active_gaps()
                 .iter()
-                .map(|g| format!("{} evidence for {}", g.description, topic))
+                .map(|g| {
+                    let query = format!("{} evidence for {}", g.description, topic);
+                    (g.id.clone(), query)
+                })
                 .collect();
-            if !queries.is_empty() {
-                for q in &queries {
-                    state.add_follow_up_query(q.clone());
+            if !gaps.is_empty() {
+                let mut queries = Vec::with_capacity(gaps.len());
+                for (gap_id, query) in gaps {
+                    if another_iteration && !state.follow_up_queries.contains(&query) {
+                        state.add_follow_up_query(query.clone());
+                        state.add_sub_question(format!("follow-up-{gap_id}"), query.clone(), 1);
+                    }
+                    queries.push(query);
                 }
                 observer.on_event(SessionEvent::FollowUpQueries { queries });
             }

@@ -328,7 +328,9 @@ pub struct EvidenceGap {
 /// Determine whether two sources refer to the same evidence.
 fn same_source(left: &Source, right: &Source) -> bool {
     match (left, right) {
-        (Source::Web { url: l, .. }, Source::Web { url: r, .. }) => l == r,
+        (Source::Web { url: l, .. }, Source::Web { url: r, .. }) => {
+            l == r || crate::source::canonical_url(l) == crate::source::canonical_url(r)
+        }
         (Source::Local { path: l, .. }, Source::Local { path: r, .. }) => l == r,
         (Source::Spec { spec_id: l, .. }, Source::Spec { spec_id: r, .. }) => l == r,
         (Source::Other { label: l, .. }, Source::Other { label: r, .. }) => l == r,

@@ -3108,3 +3108,230 @@ async fn competitive_mode_caps_researchers_at_max_concurrent_units() {
     );
     assert_ne!(outcome.sources, [] as [crate::source::Source; 0]);
 }
+
+/// R-03: an unsupported `[#N]` citation must not abort the run after all the
+/// gathering and synthesis work. The marker is flagged `[#N?]` in place, the
+/// supported citations are left alone, and the failed check is kept for the
+/// CORPA citation-check section.
+#[test]
+fn verify_and_polish_marks_unsupported_citations_instead_of_aborting() {
+    let observer: Arc<dyn SessionObserver> = Arc::new(NoopObserver);
+    let router_observer = TierRouterToSessionObserver::new(observer.clone());
+    let mut router = TierRouter::new_with_mode(
+        "r03",
+        "r03",
+        "topic",
+        crate::run_config::Tier::Full,
+        crate::run_config::ResearchMode::default(),
+    );
+    // Advance the router to the cite-check step.
+    while let Some(step) = router.next_step() {
+        if step == RunStep::CiteCheck {
+            break;
+        }
+        router.start_step(step, &router_observer);
+        router.finish_step(step, &router_observer);
+    }
+    assert_eq!(router.next_step(), Some(RunStep::CiteCheck));
+
+    let sources = vec![Source::Spec {
+        spec_id: "alpha".to_string(),
+        captured_at: chrono::Utc::now(),
+        relevance: String::new(),
+    }];
+    let mut synth = SynthesisArtifacts {
+        analysis: AnalysisResult {
+            summary: "Backed [#1] and invented [#9].".to_string(),
+            findings: vec!["Finding cites [#9] only.".to_string()],
+            ..AnalysisResult::default()
+        },
+        synth_outcome: SynthesizeOutcome::Llm,
+        final_model_label: None,
+        synthesis_audit: crate::synthesis::SynthesisAudit::default(),
+        patch_result: PatchResult::empty(),
+        cite_check: CitationCheckResult::empty(),
+        polish_result: PolishResult::empty(),
+        readability_audit: ReadabilityAudit::empty(),
+    };
+
+    ResearchSession::verify_and_polish(
+        &SessionConfig::default(),
+        &observer,
+        &sources,
+        &mut synth,
+        &mut router,
+        &router_observer,
+    );
+
+    assert_eq!(synth.analysis.summary, "Backed [#1] and invented [#9?].");
+    assert_eq!(synth.analysis.findings[0], "Finding cites [#9?] only.");
+    assert!(!synth.cite_check.passed);
+    assert_eq!(synth.cite_check.failed_claims.len(), 2);
+}
+
+/// R-07: separate gather passes each number bodies from `web-01`, so two web
+/// sources can carry the same `body_path`. `write_document` numbers the files
+/// by position, so the concept-citation map must use that position too, not
+/// the colliding gatherer number.
+#[test]
+fn build_web_index_map_uses_written_file_positions() {
+    let make_web = |url: &str| Source::Web {
+        published_at: None,
+        url: url.to_string(),
+        title: url.to_string(),
+        captured_at: chrono::Utc::now(),
+        body_path: std::path::PathBuf::from("sources/web-01.md"),
+        body: "text".to_string(),
+        relevance: String::new(),
+        search_tool: String::new(),
+        search_engine: String::new(),
+        author: None,
+        content_type: None,
+        page_type: None,
+        media_type: "page".to_string(),
+        language: None,
+        oa_recovery: None,
+    };
+    let sources = vec![
+        Source::Spec {
+            spec_id: "alpha".to_string(),
+            captured_at: chrono::Utc::now(),
+            relevance: String::new(),
+        },
+        make_web("https://a.example"),
+        make_web("https://b.example"),
+    ];
+    let map = build_web_index_map(&sources);
+    assert_eq!(map.get(&1), Some(&2), "web-01 is the first web source");
+    assert_eq!(map.get(&2), Some(&3), "web-02 is the second web source");
+}
+
+/// Search tool that records the engine exclusions of every sweep.
+#[derive(Default)]
+struct ExclusionRecordingSearch {
+    exclusions: Mutex<Vec<Vec<String>>>,
+}
+#[async_trait]
+impl WebSearchTool for ExclusionRecordingSearch {
+    async fn search(&self, _query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+        Ok(Vec::new())
+    }
+
+    async fn search_with_exclusions(
+        &self,
+        _query: &str,
+        _max_results: usize,
+        exclude_engines: &[&str],
+    ) -> anyhow::Result<Vec<WebSearchHit>> {
+        self.exclusions
+            .lock()
+            .unwrap()
+            .push(exclude_engines.iter().map(|e| (*e).to_string()).collect());
+        Ok(Vec::new())
+    }
+}
+
+/// R-02: the iterative (`--iterations` / `--depth deep`) pass must apply the
+/// run's web settings like the single-pass gather does. Before the fix it used
+/// the bare gatherer, so scholarly engines were queried despite the run
+/// excluding them.
+#[tokio::test]
+async fn iterative_pass_applies_run_web_settings() {
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let research_root = tmp.path().join("research");
+    tokio::fs::create_dir_all(&research_root).await.unwrap();
+    let search = Arc::new(ExclusionRecordingSearch::default());
+    let web = WebGatherer::new(
+        search.clone(),
+        Arc::new(FakeFetch {
+            pages: HashMap::new(),
+        }),
+    );
+    let session = ResearchSession::new(
+        ResearchManager::new(&research_root),
+        Some(web),
+        None,
+        Arc::new(crate::analysis::NoopAnalysisEngine),
+    );
+    let mut cfg = SessionConfig {
+        clarify: false,
+        ..SessionConfig::default()
+    };
+    cfg.web.disable_scholarly = true;
+    cfg.analysis.iterations = Some(2);
+
+    session
+        .run_iterative_pass("rust async", &cfg, Arc::new(NoopObserver))
+        .await
+        .unwrap();
+
+    let exclusions = search.exclusions.lock().unwrap();
+    assert!(!exclusions.is_empty(), "the pass must search");
+    assert!(
+        exclusions.iter().all(|e| !e.is_empty()),
+        "every sweep must exclude the scholarly engines; got {exclusions:?}"
+    );
+}
+
+/// R-04: the analysis artefacts store 1-based `[#N]` source indices. The
+/// optional `max_synthesis_sources` cap used to run after analysis, dropping
+/// sources and shifting the positions those indices point at. The cap must
+/// apply before analysis so both see one source list.
+#[tokio::test]
+async fn run_analysis_applies_synthesis_cap_before_indexing_sources() {
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let research_root = tmp.path().join("research");
+    tokio::fs::create_dir_all(&research_root).await.unwrap();
+    let session = ResearchSession::new(
+        ResearchManager::new(&research_root),
+        None,
+        None,
+        Arc::new(crate::analysis::NoopAnalysisEngine),
+    );
+    let mut cfg = SessionConfig {
+        clarify: false,
+        ..SessionConfig::default()
+    };
+    cfg.analysis.max_synthesis_sources = Some(2);
+
+    let name = ResearchName::try_new("r04").unwrap();
+    let mut state = ResearchSession::new_run_state(name, "R04", &cfg);
+    state.sources = ["a", "b", "c"]
+        .iter()
+        .map(|id| Source::Spec {
+            spec_id: (*id).to_string(),
+            captured_at: chrono::Utc::now(),
+            relevance: String::new(),
+        })
+        .collect();
+    let observer: Arc<dyn SessionObserver> = Arc::new(NoopObserver);
+    let (mut router, router_observer) =
+        ResearchSession::init_router("r04", &cfg, &state, &observer);
+
+    session
+        .run_analysis(&cfg, &observer, &mut state, &mut router, &router_observer)
+        .await;
+
+    assert_eq!(
+        state.sources.len(),
+        2,
+        "the cap must already apply to the corpus the analysis indexed"
+    );
+}
+
+/// Review follow-up to R-04: gap-fill adds at most its budget of new sources
+/// (the gatherer's own fetch bound is its volume cap, not that budget), skips
+/// sources already held or repeated, and keeps the order it found them in.
+#[test]
+fn new_gap_sources_dedups_and_stops_at_budget() {
+    let spec = |id: &str| Source::Spec {
+        spec_id: id.to_string(),
+        captured_at: chrono::Utc::now(),
+        relevance: String::new(),
+    };
+    let existing = vec![spec("a")];
+    let found = vec![spec("a"), spec("b"), spec("b"), spec("c"), spec("d")];
+    let added = ResearchSession::new_gap_sources(&existing, found, 2);
+    let ids: Vec<&str> = added.iter().map(|s| s.path_or_url()).collect();
+    assert_eq!(ids, vec!["b", "c"]);
+}

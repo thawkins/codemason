@@ -581,6 +581,17 @@ impl App {
                     );
                     return;
                 }
+                if topic.trim().is_empty() && from_urls.is_empty() && from_files.is_empty() {
+                    self.status = "research: create needs a topic".to_string();
+                    self.refuse_research_run(
+                        &name,
+                        &topic,
+                        Some(&invocation),
+                        "`/research create` needs a topic to research: give one after the \
+                         name, or seed the run with `--from-url` or `--from-file`",
+                    );
+                    return;
+                }
                 // A run reports in its own progress card in the message
                 // window, so it writes nothing to the status line: the card
                 // carries the name, topic, phases and counts, and a status
@@ -808,9 +819,32 @@ impl App {
                     ));
                     return;
                 }
+                // Deleting the directory of a live run would pull it out
+                // from under the run's writes, so refuse until it finishes.
+                // The check claims the name in the same lock: the guard moves
+                // into the delete task, so an `update` or `continue` cannot
+                // claim the name while the background delete is pending.
+                let claimed = crate::app::session_ops::recover_poisoned(
+                    self.research_live_runs.lock(),
+                    "research_live_runs",
+                )
+                .insert(name.clone());
+                if !claimed {
+                    self.status = format!("research: '{name}' is running; not deleted");
+                    self.append_assistant_text(&format!(
+                        "From: /research delete\n\nNot deleted. A research run for `{name}` is \
+                         still in progress; delete it after the run finishes."
+                    ));
+                    return;
+                }
+                let guard = LiveRunGuard {
+                    runs: self.research_live_runs.clone(),
+                    name: name.clone(),
+                };
                 self.status = format!("research: deleting '{name}'...");
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "delete", async move {
+                    let _guard = guard;
                     mgr.delete(&name).await.map_err(|e| e.to_string())?;
                     Ok(Some(format!("[ok] Deleted research/{name}.")))
                 });

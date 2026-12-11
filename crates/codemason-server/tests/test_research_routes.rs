@@ -325,6 +325,33 @@ async fn test_research_delete_with_confirmation() {
     assert!(mgr.show(&name).await.is_err());
 }
 
+/// R-09: an item whose run is still writing into its directory must not be
+/// deleted; the request is refused with 409 Conflict and the item stays.
+#[tokio::test]
+async fn test_research_delete_refuses_a_live_run() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "topic").await;
+
+    let state = research_state("tok", &root);
+    let (tx, _rx) = tokio::sync::broadcast::channel(4);
+    state.research_runs.lock().await.insert(name.clone(), tx);
+    let app = router(state);
+    let resp = app
+        .oneshot(auth_delete(
+            "tok",
+            &format!("/research/{name}?confirm=delete-{name}"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let mgr = ResearchManager::new(&root);
+    assert!(mgr.show(&name).await.is_ok(), "the item must survive");
+
+    delete_test_item(&root, &name).await;
+}
+
 #[tokio::test]
 async fn test_research_delete_not_found() {
     let root = crate::research_sandbox::isolated_research_root();
@@ -439,6 +466,27 @@ async fn test_research_post_accepts_output_limit_fields() {
     // Clean up - the background run may fail (no LLM), but the item exists.
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
     delete_test_item(&root, &name).await;
+}
+
+/// R-10b: a create with no topic, URL or file has nothing to research and
+/// is rejected with 400 rather than started.
+#[tokio::test]
+async fn test_research_post_without_topic_or_seed_returns_bad_request() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    let app = router(research_state("tok", &root));
+    let resp = app
+        .oneshot(auth_post(
+            "tok",
+            "/research",
+            &format!(r#"{{"name":"{name}","topic":"  "}}"#),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = body_string(resp).await;
+    assert!(body.contains("topic"), "{body}");
 }
 
 #[tokio::test]

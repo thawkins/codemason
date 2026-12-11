@@ -842,3 +842,22 @@ fn merge_chunk_results_empty_returns_default() {
     let merged = merge_chunk_results(&[]);
     assert_eq!(merged, AnalysisResult::default());
 }
+
+/// R-10b: the closing instruction named "six sections" while listing five, and
+/// listed the full-report sections for every format, so a comparison-table
+/// prompt was told to write Top 10 Implications it never asked for. The
+/// closing line must defer to the sections the prompt actually set out.
+#[test]
+fn synthesis_prompt_closing_does_not_list_other_formats_sections() {
+    let sources: Vec<SourceBody> = Vec::new();
+    let prompt = SynthesisPromptBuilder::new("topic")
+        .sources(&sources)
+        .output_format(OutputFormat::ComparisonTable)
+        .build();
+    let closing = prompt
+        .lines()
+        .find(|l| l.starts_with("Now produce only"))
+        .expect("prompt has a closing instruction");
+    assert!(!closing.contains("six sections"), "{closing}");
+    assert!(!closing.contains("Top 10 Implications"), "{closing}");
+}

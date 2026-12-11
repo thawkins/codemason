@@ -163,3 +163,63 @@ async fn engine_adds_gap_when_no_sources() {
             .any(|g| g.description.contains("No direct source"))
     );
 }
+
+/// R-05: a critic gap must turn into a follow-up sub-question that the next
+/// iteration actually researches. Before the fix the follow-up query was only
+/// recorded, so iteration 2 found no pending work and the loop stopped.
+#[tokio::test]
+async fn engine_researches_follow_up_queries_in_next_iteration() {
+    let engine = engine_with_fake(vec![]);
+    let state = engine
+        .run("obscure topic", Arc::new(NoopObserver))
+        .await
+        .unwrap();
+
+    let follow_ups: Vec<&crate::state::SubQuestion> = state
+        .plan
+        .sub_questions
+        .iter()
+        .filter(|sq| state.follow_up_queries.contains(&sq.question))
+        .collect();
+    assert!(
+        !follow_ups.is_empty(),
+        "follow-up queries must become sub-questions"
+    );
+    assert!(
+        follow_ups.iter().all(|sq| !sq.status.is_pending()),
+        "the second iteration must research every follow-up sub-question"
+    );
+    assert_eq!(state.iteration_count, 2);
+}
+
+/// Review follow-up to R-05: queuing a follow-up must not mark its gap
+/// resolved. A sub-question the critic still reports as unsourced keeps its
+/// gap open, so the run is not reported complete on missing evidence.
+#[tokio::test]
+async fn engine_keeps_gap_open_while_critic_still_reports_it() {
+    let engine = engine_with_fake(vec![]);
+    let state = engine
+        .run("obscure topic", Arc::new(NoopObserver))
+        .await
+        .unwrap();
+    let original: Vec<&crate::state::SubQuestion> = state
+        .plan
+        .sub_questions
+        .iter()
+        .filter(|sq| !sq.id.starts_with("follow-up-"))
+        .collect();
+    assert!(!original.is_empty(), "the planner produced sub-questions");
+    for sq in original {
+        let gap_id = format!("gap-{}", sq.id);
+        let gap = state
+            .gaps
+            .iter()
+            .find(|g| g.id == gap_id)
+            .expect("an unsourced sub-question has a gap");
+        assert!(
+            !gap.resolved,
+            "{gap_id} is still reported, so it stays open"
+        );
+    }
+    assert!(!state.is_complete());
+}

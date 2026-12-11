@@ -407,12 +407,15 @@ pub(super) fn render_sources_block(sources: &[SourceBody], include_published: bo
     out
 }
 
-/// Render the closing instruction line. With the default config this is
-/// byte-identical to the legacy final lines of `build_synthesis_prompt`.
+/// Render the closing instruction line.
+///
+/// It refers to "the sections above" rather than naming them: each output
+/// format sets out its own section list, and naming the report's sections
+/// here contradicted the other formats.
 pub(super) fn render_closing(_config: &SynthesisPromptConfig) -> String {
     let mut out = String::new();
     out.push_str(
-        "\nNow produce only the six sections above: Executive Summary, Top 10 Implications, Findings, In-Project Cross-References, and Open Questions. Do not include a title or any other preamble. ",
+        "\nNow produce only the sections above, in that order. Do not include a title or any other preamble. ",
     );
     out.push_str(
         "Within Findings, always begin with a **Headline:** paragraph (maximum 15 words) and include the four required paragraphs (Observation, Analysis, ",

@@ -33,7 +33,9 @@ use crate::routes::AppState;
 
 use codemason_agent::research_adapter::build_research_session;
 
-use codemason_research::{ResearchManager, SearchHit, SessionEvent, SessionObserver};
+use codemason_research::{
+    ResearchManager, SearchHit, SessionEvent, SessionObserver, quote_recorded_value,
+};
 
 /// Capacity of the per-run broadcast channel carrying live research events
 /// (F-L1). Sized to absorb a burst of gathering events before a slow SSE
@@ -365,21 +367,23 @@ struct CreateResearchRequest {
 impl CreateResearchRequest {
     /// Reconstruct an equivalent `POST /research` invocation summary from the
     /// parsed JSON body. Used to populate the `invocation` frontmatter field
-    /// so a future `/research update` command can replay the run.
+    /// so a future `/research update` command can replay the run. Free-text
+    /// values are written with [`quote_recorded_value`] so spaces and quotes
+    /// survive the replay tokenizer.
     fn invocation_summary(&self) -> String {
         let mut parts = vec![format!("POST /research {}", self.name)];
-        parts.push(format!("\"{}\"", self.topic));
+        parts.push(quote_recorded_value(&self.topic));
         for url in &self.from_urls {
-            parts.push(format!("--from-url {url}"));
+            parts.push(format!("--from-url {}", quote_recorded_value(url)));
         }
         for file in &self.from_files {
-            parts.push(format!("--from-file {file}"));
+            parts.push(format!("--from-file {}", quote_recorded_value(file)));
         }
         if let Some(v) = &self.sources_dir {
-            parts.push(format!("--sources-dir {v}"));
+            parts.push(format!("--sources-dir {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.template {
-            parts.push(format!("--template {v}"));
+            parts.push(format!("--template {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.depth {
             parts.push(format!("--depth {v}"));
@@ -464,7 +468,7 @@ impl CreateResearchRequest {
             parts.push(format!("--summarization-model {v}"));
         }
         if let Some(v) = &self.brief {
-            parts.push(format!("--brief \"{v}\""));
+            parts.push(format!("--brief {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.research_model {
             parts.push(format!("--research-model {v}"));
@@ -550,6 +554,13 @@ async fn create_research(
     // config so rejected requests do not pay for config loading / cloning.
     if let Err(e) = codemason_research::ResearchName::try_new(&req.name) {
         return error_response(StatusCode::BAD_REQUEST, e.to_string()).into_response();
+    }
+    if req.topic.trim().is_empty() && req.from_urls.is_empty() && req.from_files.is_empty() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "a research run needs a topic, or a from_urls / from_files seed".to_string(),
+        )
+        .into_response();
     }
     if manager.show(&req.name).await.is_ok() {
         return error_response(
@@ -996,7 +1007,20 @@ async fn delete_research(
             format!("refusing to delete research/{name}: pass `?confirm=delete-{name}` to confirm"),
         );
     }
-    match manager.delete(&name).await {
+    // A live run is still writing into the item's directory; deleting it
+    // now would break the run, so refuse until the run has finished. The
+    // registry lock is held through the delete so a concurrent POST or PUT
+    // cannot register a run for this name between the check and the delete.
+    let runs = state.research_runs.lock().await;
+    if runs.contains_key(&name) {
+        return error_response(
+            StatusCode::CONFLICT,
+            format!("refusing to delete research/{name}: a research run for it is in progress"),
+        );
+    }
+    let deleted = manager.delete(&name).await;
+    drop(runs);
+    match deleted {
         // F-L3: RFC 9110 forbids a body on 204, so a body-carrying success is
         // reported as 200 OK (the client still learns the deleted name).
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "deleted": name }))),

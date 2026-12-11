@@ -199,6 +199,31 @@ async fn research_delete_with_yes_sets_deleting_status() {
     );
 }
 
+/// R-09: deleting an item whose run is still live would pull its directory
+/// out from under the run, so the delete is refused.
+#[tokio::test]
+async fn research_delete_refuses_a_live_run() {
+    let dir = temp_dir("delete-live");
+    let mut app = app_with_session("s1");
+    app.cwd_path = dir;
+    app.research_live_runs
+        .lock()
+        .unwrap()
+        .insert("topic-a".to_string());
+    app.execute_slash_command("/research delete topic-a --yes")
+        .await;
+    assert!(
+        !app.status.contains("deleting"),
+        "a live run must not be deleted; got: {}",
+        app.status
+    );
+    assert!(
+        app.status.contains("running"),
+        "the status names the live run; got: {}",
+        app.status
+    );
+}
+
 // ---------------------------------------------------------------------------
 // list / open / search / show / archive status lines with a store root
 // ---------------------------------------------------------------------------
@@ -218,4 +243,58 @@ async fn research_subcommands_with_all_flag_set_status_line() {
 
     app.execute_slash_command("/research show topic-a").await;
     assert!(app.status.contains("showing"), "got: {}", app.status);
+}
+
+/// R-10: trackers are app-wide but each belongs to one session. Starting a
+/// same-named run in session `s1` must leave session `s2`'s live tracker
+/// alone instead of retiring it by name.
+#[tokio::test]
+async fn begin_research_progress_keeps_another_sessions_same_named_run() {
+    let mut app = app_with_session("s1");
+    let mut other = codemason_app_core::research_progress::ResearchProgress::new("notes", "topic");
+    other.session_id = Some("s2".to_string());
+    app.research_progress.push(other);
+
+    app.begin_research_progress(
+        codemason_app_core::research_progress::ResearchProgress::new("notes", "topic"),
+    );
+
+    let owners: Vec<Option<&str>> = app
+        .research_progress
+        .iter()
+        .filter(|p| p.name == "notes")
+        .map(|p| p.session_id.as_deref())
+        .collect();
+    assert!(
+        owners.contains(&Some("s2")),
+        "s2's tracker must survive; got {owners:?}"
+    );
+    assert!(
+        owners.contains(&Some("s1")),
+        "s1's tracker is added; got {owners:?}"
+    );
+}
+
+/// R-10b: a create with no topic, URL or file has nothing to research. The
+/// CLI already refused it; the slash command (and the GUI dialog, which
+/// dispatches through it) must refuse it too instead of starting a run. The
+/// refusal is the run's own card, ended as failed, like other refusals.
+#[tokio::test]
+async fn research_create_without_topic_or_seed_is_refused() {
+    let dir = temp_dir("create-empty");
+    let mut app = app_with_session("s1");
+    app.cwd_path = dir;
+    app.execute_slash_command("/research create empty-topic")
+        .await;
+    assert!(
+        !app.research_progress
+            .iter()
+            .any(|p| p.name == "empty-topic" && p.is_running()),
+        "no run may start without a topic"
+    );
+    assert!(
+        joined_text(&app).contains("needs a topic"),
+        "the refusal says what is missing; got: {}",
+        joined_text(&app)
+    );
 }

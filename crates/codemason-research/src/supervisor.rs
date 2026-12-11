@@ -181,9 +181,19 @@ impl SupervisorState {
 }
 
 /// Returns `true` when `a` and `b` refer to the same source by URL/path.
-/// Used by the supervisor state machine and the session merge step.
+/// Web URLs compare by their canonical form (see
+/// [`crate::source::canonical_url`]). Used by the supervisor state machine and
+/// the session merge steps.
 pub(crate) fn same_source(a: &Source, b: &Source) -> bool {
-    a.path_or_url() == b.path_or_url()
+    if a.path_or_url() == b.path_or_url() {
+        return true;
+    }
+    match (a, b) {
+        (Source::Web { url: l, .. }, Source::Web { url: r, .. }) => {
+            crate::source::canonical_url(l) == crate::source::canonical_url(r)
+        }
+        _ => false,
+    }
 }
 
 /// Build one sub-topic per competitive entity so the supervisor delegates a
