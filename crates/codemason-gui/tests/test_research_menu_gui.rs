@@ -1159,12 +1159,18 @@ fn test_research_view_prepares_the_report_once() {
         1,
         "ten frames prepare the report once"
     );
-    assert!(
-        harness.query_by_label("Section 1").is_some(),
-        "the first section is drawn"
-    );
-    assert!(
-        harness.query_by_label("Section 60").is_none(),
+    // The outline beside the body (R-40) lists every heading as an option;
+    // these count the body's own text only.
+    let in_body = |label: &str| {
+        harness
+            .query_all_by_label(label)
+            .filter(|node| node.accesskit_node().role() != Role::ListBoxOption)
+            .count()
+    };
+    assert_eq!(in_body("Section 1"), 1, "the first section is drawn");
+    assert_eq!(
+        in_body("Section 60"),
+        0,
         "a section far below the view is not laid out"
     );
 }
@@ -1360,4 +1366,115 @@ fn test_research_list_searches_sorts_and_shows_the_topic() {
     harness.run();
     assert!(harness.query_all_by_label("alpha").next().is_none());
     assert!(harness.query_all_by_label("zeta").next().is_some());
+}
+
+/// Open the viewer on a 60-section report in item `name`, whose frontmatter
+/// records 7 sources and the command that made it.
+fn open_long_report(
+    scratch: &Scratch,
+    runtime: &tokio::runtime::Runtime,
+    harness: &mut Harness<'static, Shell>,
+    name: &str,
+) {
+    let dir = scratch.dir.dir().join("research").join(name);
+    std::fs::create_dir_all(&dir).expect("item dir");
+    let body: String = (1..=60)
+        .map(|n| {
+            // Tall sections, so the body shows only the first few.
+            format!(
+                "## Section {n}\n\nText of part {n}.\n\n{}",
+                "A filler line.\n\n".repeat(8)
+            )
+        })
+        .collect();
+    let path = dir.join("RESEARCH-2025-02-14.md");
+    std::fs::write(
+        &path,
+        format!(
+            "---\nname: {name}\ntitle: {name}\ntopic: {name}\nstatus: complete\n\
+             created: 2025-02-14T09:00:00Z\nmodified: 2025-02-14T09:00:00Z\nsources: 7\n\
+             invocation: \"/research {name} a topic\"\n---\n\n{body}"
+        ),
+    )
+    .expect("report");
+    runtime.block_on(
+        harness
+            .state_mut()
+            .app_mut()
+            .handle_event(Event::OpenResearchView {
+                name: name.to_string(),
+                path,
+                markdown: body,
+            }),
+    );
+    harness.run_steps(3);
+}
+
+/// Whether the body (not the outline) shows `label`.
+fn body_shows(harness: &Harness<'static, Shell>, label: &str) -> bool {
+    harness
+        .query_all_by_label(label)
+        .any(|node| node.accesskit_node().role() != Role::ListBoxOption)
+}
+
+/// R-40: the viewer states the item's metadata, and Update says what it will
+/// run before it runs.
+#[test]
+fn test_research_view_shows_metadata_and_confirms_update() {
+    use codemason_gui::dialogs::research_view::{BACK_LABEL, CONFIRM_UPDATE_LABEL, UPDATE_LABEL};
+    let scratch = Scratch::new("view-meta");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    open_long_report(&scratch, &runtime, &mut harness, "meta-run");
+    harness.get_by_label("complete - 7 sources - updated 2025-02-14 09:00 UTC");
+    harness.get_by_label("Open folder");
+    harness.get_by_label("Copy path");
+    harness.get_by_label("Build deck");
+    harness.get_by_label(UPDATE_LABEL).click();
+    harness.run();
+    harness.get_by_label("Update runs again: /research meta-run a topic");
+    harness.get_by_label(CONFIRM_UPDATE_LABEL);
+    harness.get_by_label(BACK_LABEL).click();
+    harness.run();
+    assert!(
+        harness.query_by_label(CONFIRM_UPDATE_LABEL).is_none(),
+        "Back leaves without running"
+    );
+    assert!(harness.state().app().research_view.is_some());
+}
+
+/// R-40: a heading in the outline scrolls the body to it, and Ctrl+F finds
+/// text and goes to its section.
+#[test]
+fn test_research_view_outline_and_find_scroll_the_body() {
+    use codemason_gui::dialogs::research_view::FIND_LABEL;
+    let scratch = Scratch::new("view-outline");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    open_long_report(&scratch, &runtime, &mut harness, "outline-run");
+    // Section 12 is in the outline's view but below the body's.
+    assert!(!body_shows(&harness, "Section 12"), "starts at the top");
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, "Section 12")
+        .click();
+    harness.run_steps(3);
+    assert!(
+        body_shows(&harness, "Section 12"),
+        "the outline scrolled to it"
+    );
+    assert!(!body_shows(&harness, "Section 1"), "the top left the view");
+    harness.key_press_modifiers(
+        egui::Modifiers::CTRL | egui::Modifiers::COMMAND,
+        egui::Key::F,
+    );
+    harness.run_steps(2);
+    assert!(
+        harness.get_by_label(FIND_LABEL).is_focused(),
+        "Ctrl+F focuses find"
+    );
+    harness.get_by_label(FIND_LABEL).type_text("part 45.");
+    harness.run_steps(3);
+    harness.get_by_label("1 of 1 sections");
+    assert!(
+        body_shows(&harness, "Section 45"),
+        "find scrolled to the match"
+    );
 }

@@ -4733,6 +4733,23 @@ pub struct ResearchViewState {
     pub max_scroll: u16,
     /// Cached pre-wrapped markdown lines.
     pub line_cache: crate::app::OutputViewLineCache,
+    /// The viewer's find bar (R-40), driven by the keys app-core owns while
+    /// the viewer is open.
+    pub find: ResearchViewFind,
+}
+
+/// The research viewer's find bar (R-40).
+///
+/// app-core owns every key while the viewer is open, so Ctrl+F and Enter
+/// land here as requests the frontend carries out on its next frame.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResearchViewFind {
+    /// Whether the find bar is shown.
+    pub open: bool,
+    /// A request to put the keyboard in the find field (Ctrl+F).
+    pub focus: bool,
+    /// A request to move to the next match (Enter while the bar is open).
+    pub next: bool,
 }
 
 impl ResearchViewState {

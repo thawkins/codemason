@@ -703,3 +703,39 @@ fn test_research_menu_group_status_counts_errors_and_changes() {
     let (spec, _) = create.problem_at().expect("a problem");
     assert_eq!(spec.flag, "--iterations");
 }
+
+/// R-40: the viewer's metadata comes from the report's frontmatter (status,
+/// the recorded source count, update time, command) and the deck beside it.
+#[test]
+fn test_research_menu_view_meta_reads_the_frontmatter_and_deck() {
+    use codemason_app_core::app::research_menu::research_view_meta;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/research-view-meta")
+        .join(std::process::id().to_string());
+    std::fs::create_dir_all(&dir).expect("dir");
+    let report = dir.join("RESEARCH-2025-02-14.md");
+    std::fs::write(
+        &report,
+        "---\nname: meta-item\ntitle: \"Meta\"\ntopic: \"A topic\"\nstatus: complete\n\
+         created: 2025-02-14T09:00:00Z\nmodified: 2025-02-14T10:30:00Z\nsources: 12\n\
+         invocation: \"/research meta-item A topic\"\n---\n\n# Meta\n",
+    )
+    .expect("report");
+    let meta = research_view_meta(&report).expect("meta");
+    assert_eq!(meta.status, "complete");
+    assert_eq!(meta.sources, 12);
+    assert_eq!(meta.updated, "2025-02-14 10:30 UTC");
+    assert_eq!(meta.topic, "A topic");
+    assert_eq!(
+        meta.invocation.as_deref(),
+        Some("/research meta-item A topic")
+    );
+    assert_eq!(meta.deck, None);
+    std::fs::write(dir.join("DECK-2025-02-14.md"), "# deck\n").expect("deck");
+    assert_eq!(
+        research_view_meta(&report).and_then(|meta| meta.deck),
+        Some(dir.join("DECK-2025-02-14.md"))
+    );
+    assert!(research_view_meta(&dir.join("missing.md")).is_none());
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}

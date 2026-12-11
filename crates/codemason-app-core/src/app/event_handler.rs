@@ -3389,6 +3389,7 @@ impl App {
                 cache_width: 0,
                 source_generation: 0,
             },
+            find: crate::app::ResearchViewFind::default(),
         });
     }
 

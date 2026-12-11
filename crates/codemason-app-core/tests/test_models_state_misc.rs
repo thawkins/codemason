@@ -365,6 +365,7 @@ fn state_scroll_view_states() {
         scroll_offset: 0,
         max_scroll: 8,
         line_cache: OutputViewLineCache::default(),
+        find: Default::default(),
     };
     research.scroll_by(3);
     assert_eq!(research.scroll_offset, 3);

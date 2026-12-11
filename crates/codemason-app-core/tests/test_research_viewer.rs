@@ -30,7 +30,39 @@ mod interaction_tests {
                 cache_width: 0,
                 source_generation: 0,
             },
+            find: Default::default(),
         }
+    }
+
+    /// R-40: Ctrl+F opens the find bar and asks for its focus, Enter then
+    /// asks for the next match, and Esc closes the bar before the viewer.
+    #[tokio::test]
+    async fn test_research_view_find_keys() {
+        let mut app = support::make_app();
+        app.research_view = Some(make_research_view());
+        app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .await;
+        assert!(
+            !app.research_view.as_ref().expect("open").find.next,
+            "Enter does nothing while the bar is closed"
+        );
+        app.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL))
+            .await;
+        let find = &app.research_view.as_ref().expect("open").find;
+        assert!(find.open && find.focus, "Ctrl+F opens and focuses the bar");
+        app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .await;
+        assert!(app.research_view.as_ref().expect("open").find.next);
+        app.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+            .await;
+        let view = app.research_view.as_ref().expect("Esc closed only the bar");
+        assert!(!view.find.open);
+        app.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+            .await;
+        assert!(
+            app.research_view.is_none(),
+            "a second Esc closes the viewer"
+        );
     }
 
     #[tokio::test]

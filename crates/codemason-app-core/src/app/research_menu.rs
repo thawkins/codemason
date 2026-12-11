@@ -1236,6 +1236,59 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
 
 /// The newest `DECK-*.md` file in an item's folder, by name: deck names carry
 /// their date (`DECK-YYYY-MM-DD.md`), so the greatest name is the newest.
+/// What the research viewer shows about the open report (R-40).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResearchViewMeta {
+    /// The item's status, as `/research list` names it.
+    pub status: String,
+    /// How many sources the item cites.
+    pub sources: usize,
+    /// When the item last changed, as `2026-12-11 14:03 UTC`.
+    pub updated: String,
+    /// The item's topic.
+    pub topic: String,
+    /// The command line that made the item, which Update runs again.
+    pub invocation: Option<String>,
+    /// The newest slide deck in the item's folder, if one was built.
+    pub deck: Option<std::path::PathBuf>,
+}
+
+/// Read what the research viewer shows about the report at `report` (R-40):
+/// its frontmatter's status, source count, update time, topic and command,
+/// and the newest deck beside it.
+///
+/// Token use is not here: the engine totals it during a run (R-16) but does
+/// not record it in the item.
+///
+/// # Arguments
+///
+/// * `report` - the item's `RESEARCH.md`.
+///
+/// # Returns
+///
+/// The metadata, or `None` when the report or its frontmatter cannot be read.
+#[must_use]
+pub fn research_view_meta(report: &std::path::Path) -> Option<ResearchViewMeta> {
+    let text = read_frontmatter_block(report)?;
+    let (frontmatter, _) = ResearchIo::split_frontmatter(&text);
+    let item = ResearchItem::from_frontmatter(&frontmatter).ok()?;
+    // The frontmatter records the sources as a count (`sources: 12`), which
+    // `from_frontmatter` does not read back into `item.sources`.
+    let sources = frontmatter
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("sources:"))
+        .and_then(|count| count.trim().parse().ok())
+        .unwrap_or(0);
+    Some(ResearchViewMeta {
+        status: item.status.as_str().to_string(),
+        sources,
+        updated: item.modified_at.format("%Y-%m-%d %H:%M UTC").to_string(),
+        topic: item.topic,
+        invocation: item.invocation,
+        deck: report.parent().and_then(newest_deck),
+    })
+}
+
 fn newest_deck(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     std::fs::read_dir(dir)
         .ok()?
