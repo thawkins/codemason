@@ -379,35 +379,71 @@ impl AnalysisEngine for LlmAnalysisEngine {
             sources
         };
 
-        // E-002: decide whether to chunk.
-        let threshold = self.synthesis_chunk_threshold;
-        let total = total_body_chars(prepared);
-        let needs_chunking = threshold.is_some_and(|t| total > t);
-
-        if !needs_chunking {
-            // Single-call path (legacy behavior).
+        // E-002 / R-12: chunk when the sources, as the prompt renders them,
+        // exceed the budget. The budget is the configured threshold, else
+        // what the model's context window leaves after the instructions and
+        // the answer, so a single prompt always fits.
+        let budget = self.synthesis_source_budget(topic);
+        let total: usize = prepared.iter().map(source_prompt_chars).sum();
+        if total <= budget {
             let text = self.stream_synthesis(topic, prepared).await?;
             return Ok(parse_analysis_response_with_outcome(&text, prepared));
         }
 
-        // Chunked path: split sources, send each chunk, merge results.
-        let chunks = chunk_source_bodies(prepared, total / 2 + 1);
+        // Chunked path: split sources into chunks that each fit the budget,
+        // send the chunks concurrently, and merge the results in order.
+        let chunks = chunk_by_prompt_size(prepared, budget);
         tracing::info!(
             chunks = chunks.len(),
-            total_body_chars = total,
+            prompt_source_chars = total,
+            budget,
             "research: chunked synthesis enabled"
         );
+        // Boxed in a loop rather than mapped through a closure: a closure
+        // over borrowed chunks trips the higher-ranked lifetime check of the
+        // `async_trait` future.
+        let mut calls: Vec<
+            std::pin::Pin<
+                Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send + '_>,
+            >,
+        > = Vec::with_capacity(chunks.len());
+        for chunk in &chunks {
+            calls.push(Box::pin(self.stream_synthesis(topic, chunk)));
+        }
+        let answers: Vec<anyhow::Result<String>> = futures::stream::iter(calls)
+            .buffered(SYNTHESIS_CHUNK_CONCURRENCY)
+            .collect()
+            .await;
 
+        // One failed chunk leaves its sources out rather than failing the
+        // whole synthesis; only when every chunk fails is the error returned.
         let mut parts: Vec<AnalysisResult> = Vec::with_capacity(chunks.len());
         let mut all_clean = true;
-        // Collect all source bodies across chunks for citation validation.
-        for chunk in &chunks {
-            let text = self.stream_synthesis(topic, chunk).await?;
-            let (result, outcome) = parse_analysis_response_with_outcome(&text, chunk);
-            if outcome == AnalysisOutcome::FallbackEmpty {
-                all_clean = false;
+        let mut first_error: Option<anyhow::Error> = None;
+        for (chunk, answer) in chunks.iter().zip(answers) {
+            match answer {
+                Ok(text) => {
+                    let (result, outcome) = parse_analysis_response_with_outcome(&text, chunk);
+                    if outcome == AnalysisOutcome::FallbackEmpty {
+                        all_clean = false;
+                    }
+                    parts.push(result);
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        sources = chunk.len(),
+                        "research: a synthesis chunk failed; its sources are left out"
+                    );
+                    all_clean = false;
+                    first_error.get_or_insert(e);
+                }
             }
-            parts.push(result);
+        }
+        if parts.is_empty()
+            && let Some(e) = first_error
+        {
+            return Err(e);
         }
 
         let merged = merge_chunk_results(&parts);
@@ -533,8 +569,35 @@ impl LlmAnalysisEngine {
                     .to_string(),
             )
         });
-        self.complete_raw(&prompt, system_persona.as_deref(), 8192)
+        self.complete_raw(&prompt, system_persona.as_deref(), SYNTHESIS_MAX_TOKENS)
             .await
+    }
+
+    /// Characters of rendered sources one synthesis prompt may carry: the
+    /// configured chunk threshold, else the model's context window (the
+    /// cluster default when the model is unknown) less the answer's tokens
+    /// and the prompt's own instructions.
+    fn synthesis_source_budget(&self, topic: &str) -> usize {
+        if let Some(threshold) = self.synthesis_chunk_threshold {
+            return threshold.max(1);
+        }
+        let context_tokens = crate::cluster::resolve_context_window_tokens(
+            Some(&self.provider_id),
+            Some(&self.model_id),
+            Some(&self.provider_registry),
+        )
+        .unwrap_or(crate::cluster::DEFAULT_CONTEXT_WINDOW_TOKENS);
+        let instructions = SynthesisPromptBuilder::new(topic)
+            .sources(&[])
+            .output_format(self.output_format.unwrap_or(OutputFormat::Report))
+            .brief(self.brief.as_deref())
+            .build()
+            .chars()
+            .count();
+        crate::cluster::estimate_max_payload_bytes(context_tokens)
+            .saturating_sub(SYNTHESIS_MAX_TOKENS as usize * crate::cluster::BYTES_PER_TOKEN_GUESS)
+            .saturating_sub(instructions)
+            .max(MIN_SYNTHESIS_SOURCE_BUDGET)
     }
 
     /// Summarize a single webpage body for use as a source/vault entry
@@ -905,6 +968,59 @@ pub fn summarize_source_bodies(
 /// Used to decide whether chunked synthesis is needed (Milestone E-002).
 pub fn total_body_chars(bodies: &[SourceBody]) -> usize {
     bodies.iter().map(|sb| sb.body.chars().count()).sum()
+}
+
+/// Most output tokens asked of one synthesis call.
+const SYNTHESIS_MAX_TOKENS: u32 = 8192;
+
+/// Most synthesis chunks sent to the provider at once: enough to overlap
+/// their latency, few enough not to trip a provider's rate limit.
+const SYNTHESIS_CHUNK_CONCURRENCY: usize = 4;
+
+/// Floor for the per-prompt source budget, so a tiny context window still
+/// carries at least a few sources per chunk.
+const MIN_SYNTHESIS_SOURCE_BUDGET: usize = 16_000;
+
+/// Characters a source's header lines take in the prompt besides its title
+/// and path (the `#### Source`, `Path/URL`, `Author`, `Relevance` and
+/// `Published` labels, the code fence and the date).
+const SOURCE_HEADER_CHARS: usize = 160;
+
+/// Characters `source` takes in a synthesis prompt: its header plus its body
+/// as the prompt truncates it.
+fn source_prompt_chars(source: &SourceBody) -> usize {
+    SOURCE_HEADER_CHARS
+        + source.title.chars().count()
+        + source.path_or_url.chars().count()
+        + source.relevance.chars().count()
+        + source.author.as_deref().map_or(0, |a| a.chars().count())
+        + source
+            .body
+            .chars()
+            .count()
+            .min(prompt::PROMPT_SOURCE_BODY_CHARS)
+}
+
+/// Split `bodies` into contiguous chunks whose rendered prompt size stays
+/// within `budget`. Source indices are kept, so `[#N]` citations stay valid
+/// across chunks; a single source larger than `budget` forms its own chunk.
+fn chunk_by_prompt_size(bodies: &[SourceBody], budget: usize) -> Vec<Vec<SourceBody>> {
+    let mut chunks: Vec<Vec<SourceBody>> = Vec::new();
+    let mut current: Vec<SourceBody> = Vec::new();
+    let mut current_chars = 0_usize;
+    for body in bodies {
+        let chars = source_prompt_chars(body);
+        if !current.is_empty() && current_chars + chars > budget {
+            chunks.push(std::mem::take(&mut current));
+            current_chars = 0;
+        }
+        current.push(body.clone());
+        current_chars += chars;
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
 }
 
 /// Split `bodies` into chunks whose total body character count does not exceed

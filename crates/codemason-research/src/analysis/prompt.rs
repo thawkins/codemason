@@ -8,6 +8,9 @@ use super::SourceBody;
 use super::parser::truncate_body;
 use crate::run_config::OutputFormat;
 
+/// Most characters of one source body that enter a synthesis prompt.
+pub(super) const PROMPT_SOURCE_BODY_CHARS: usize = 4000;
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct SynthesisPromptConfig {
     /// Optional audience/domain framing appended to the task preamble
@@ -401,7 +404,10 @@ pub(super) fn render_sources_block(sources: &[SourceBody], include_published: bo
             // fetched content embedded in a fenced block, so it is neutralised
             // before it can close the fence or spoof a `#### Source [#N]`
             // citation header.
-            body = crate::document::neutralise_fenced_body(&truncate_body(&src.body, 4000)),
+            body = crate::document::neutralise_fenced_body(&truncate_body(
+                &src.body,
+                PROMPT_SOURCE_BODY_CHARS
+            )),
         ));
     }
     out

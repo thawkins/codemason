@@ -179,6 +179,7 @@ mod test_session_topic;
 mod test_session_topic_extra;
 #[path = "test_source_vault.rs"]
 mod test_source_vault;
+mod test_synthesis_budget;
 #[path = "test_template_merge.rs"]
 mod test_template_merge;
 #[path = "test_title_extraction.rs"]
