@@ -268,10 +268,9 @@ pub struct IterativeEngine {
     analysis: Arc<dyn AnalysisEngine>,
     critic: Arc<dyn Critic>,
     config: EngineConfig,
-    /// Per-iteration web-phase budget (FR-006). When set, each iteration's
-    /// web-gathering phase is bounded by a fresh wall-clock deadline computed
-    /// at the start of that iteration; `None` disables the deadline.
-    web_phase_deadline: Option<std::time::Duration>,
+    /// The run's web-phase deadline (FR-006): one instant for the whole
+    /// pass, shared by every iteration's gathering. `None` disables it.
+    web_phase_deadline: Option<std::time::Instant>,
 }
 
 impl std::fmt::Debug for IterativeEngine {
@@ -303,16 +302,14 @@ impl IterativeEngine {
         }
     }
 
-    /// Bound each iteration's web *search stage* by a wall-clock deadline
-    /// (FR-006). The timeout is converted to a fresh `Instant` at the start of
-    /// every iteration, so a multi-iteration run gets the full budget per
-    /// iteration; `None` (or a zero duration) disables the deadline. The
-    /// fetch stage is never deadline-bounded: every candidate found by a
-    /// truncated search stage is still fetched to completion and in-flight
-    /// fetches are never cancelled.
+    /// Bound the whole pass's web gathering by one wall-clock deadline
+    /// (FR-006), a hard limit: every iteration's gathering stops at the same
+    /// instant, and no iteration starts once it has passed. It is not renewed
+    /// per iteration, so the run's web phase as a whole stays within the
+    /// configured `--web-time`. `None` disables the deadline.
     #[must_use]
-    pub fn with_phase_deadline(mut self, timeout: Option<std::time::Duration>) -> Self {
-        self.web_phase_deadline = timeout.filter(|d| !d.is_zero());
+    pub fn with_phase_deadline(mut self, deadline: Option<std::time::Instant>) -> Self {
+        self.web_phase_deadline = deadline;
         self
     }
 
@@ -341,7 +338,18 @@ impl IterativeEngine {
         loop {
             let iteration = state.iteration_count + 1;
             let decision = stopper.decide(iteration, state.evaluation_score, state.is_complete());
-            if decision.should_stop() {
+            // Past the web deadline an iteration could gather nothing, so the
+            // pass ends with what it holds.
+            let out_of_time = self
+                .web_phase_deadline
+                .is_some_and(|d| d <= std::time::Instant::now());
+            if out_of_time {
+                tracing::info!(
+                    iteration,
+                    "iterative engine: web deadline reached; ending the pass"
+                );
+            }
+            if decision.should_stop() || out_of_time {
                 observer.on_event(SessionEvent::IterationCompleted {
                     iteration: state.iteration_count,
                     score: state.evaluation_score,
@@ -474,11 +482,8 @@ impl IterativeEngine {
         let forwarder = StateGatherForwarder {
             observer: observer.clone(),
         };
-        // FR-006: fresh deadline per iteration so every iteration's web
-        // gathering gets the full configured budget.
-        let phase_deadline = self
-            .web_phase_deadline
-            .map(|timeout| std::time::Instant::now() + timeout);
+        // FR-006: every iteration shares the pass's one deadline.
+        let phase_deadline = self.web_phase_deadline;
 
         let questions: std::collections::HashMap<String, String> = pending
             .iter()

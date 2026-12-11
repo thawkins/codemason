@@ -308,3 +308,59 @@ async fn engine_skips_draft_synthesis_for_a_critic_that_ignores_it() {
         "one draft per iteration for a critic that reads it"
     );
 }
+
+/// A search that finds nothing after a delay and records when each call
+/// started.
+#[derive(Debug, Default)]
+struct SlowEmptySearch {
+    starts: Mutex<Vec<std::time::Instant>>,
+}
+
+#[async_trait]
+impl WebSearchTool for SlowEmptySearch {
+    async fn search(&self, _query: &str, _max_results: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+        self.starts.lock().unwrap().push(std::time::Instant::now());
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        Ok(Vec::new())
+    }
+}
+
+/// The web deadline is one instant for the whole iterative pass: it is not
+/// renewed per iteration, so once the first iteration runs it out no later
+/// iteration starts a search.
+#[tokio::test]
+async fn engine_does_not_renew_the_web_deadline_per_iteration() {
+    let search = Arc::new(SlowEmptySearch::default());
+    let web = WebGatherer::new(search.clone(), Arc::new(FakeFetch));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    let engine = IterativeEngine::new(
+        Arc::new(HeuristicPlanner::new()),
+        Some(web),
+        Arc::new(NoopAnalysisEngine),
+        Arc::new(SimpleCritic),
+        EngineConfig {
+            max_iterations: 3,
+            max_sources_per_question: 2,
+            max_concurrency: 2,
+            force_deeper: false,
+        },
+    )
+    .with_phase_deadline(Some(deadline));
+
+    engine
+        .run("Rust macros", Arc::new(NoopObserver))
+        .await
+        .unwrap();
+
+    let starts = search.starts.lock().unwrap();
+    assert!(!starts.is_empty(), "the first iteration must search");
+    assert!(
+        starts.iter().all(|t| *t <= deadline),
+        "no search may start after the run's web deadline, starts {:?} after {:?}",
+        starts
+            .iter()
+            .map(|t| t.saturating_duration_since(deadline))
+            .collect::<Vec<_>>(),
+        deadline
+    );
+}
