@@ -191,3 +191,35 @@ async fn engine_researches_follow_up_queries_in_next_iteration() {
     );
     assert_eq!(state.iteration_count, 2);
 }
+
+/// Review follow-up to R-05: queuing a follow-up must not mark its gap
+/// resolved. A sub-question the critic still reports as unsourced keeps its
+/// gap open, so the run is not reported complete on missing evidence.
+#[tokio::test]
+async fn engine_keeps_gap_open_while_critic_still_reports_it() {
+    let engine = engine_with_fake(vec![]);
+    let state = engine
+        .run("obscure topic", Arc::new(NoopObserver))
+        .await
+        .unwrap();
+    let original: Vec<&crate::state::SubQuestion> = state
+        .plan
+        .sub_questions
+        .iter()
+        .filter(|sq| !sq.id.starts_with("follow-up-"))
+        .collect();
+    assert!(!original.is_empty(), "the planner produced sub-questions");
+    for sq in original {
+        let gap_id = format!("gap-{}", sq.id);
+        let gap = state
+            .gaps
+            .iter()
+            .find(|g| g.id == gap_id)
+            .expect("an unsourced sub-question has a gap");
+        assert!(
+            !gap.resolved,
+            "{gap_id} is still reported, so it stays open"
+        );
+    }
+    assert!(!state.is_complete());
+}
