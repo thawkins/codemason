@@ -376,3 +376,43 @@ async fn test_a_finished_run_does_not_decrement_the_launch_count() {
          mistaken for a launcher"
     );
 }
+
+/// A second command refused in one session never touches another session's
+/// live run of the same name: the refusal gets a card in this session, and the
+/// other session's card keeps its log out of this transcript.
+#[tokio::test]
+async fn test_refusal_does_not_touch_another_sessions_run() {
+    let mut app = app_with_session();
+    app.research_live_runs
+        .lock()
+        .expect("lock")
+        .insert("shared".to_string());
+    let mut other = ResearchProgress::new("shared", "session A's run");
+    other.session_id = Some("session-a".to_string());
+    app.research_progress.push(other);
+
+    app.execute_slash_command("/research update shared").await;
+
+    let theirs = app
+        .research_progress
+        .iter()
+        .find(|p| p.session_id.as_deref() == Some("session-a"))
+        .expect("session A's tracker is kept");
+    assert!(theirs.notes.is_empty(), "session A's card is not modified");
+    assert!(theirs.is_running(), "session A's run is not ended");
+    let ours = app
+        .research_progress
+        .iter()
+        .find(|p| p.name == "shared" && p.session_id.as_deref() == Some("s1"))
+        .expect("the refusal has a card in this session");
+    assert!(
+        ours.notes.iter().any(|n| n.contains("already in progress")),
+        "{:?}",
+        ours.notes
+    );
+    let texts = assistant_texts(&app);
+    assert!(
+        !texts.iter().any(|t| t.contains("session A's run")),
+        "session A's log must not be copied here: {texts:?}"
+    );
+}

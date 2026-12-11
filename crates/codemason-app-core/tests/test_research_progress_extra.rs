@@ -434,3 +434,19 @@ fn is_table_row_recognises_only_pipe_delimited_rows() {
     assert!(!is_table_row("a | b"));
     assert!(!is_table_row(""));
 }
+
+/// A note is not a pipeline step: it changes no phase's state, and a note
+/// arriving between a phase's start and its end does not stop the end from
+/// updating that phase's row.
+#[test]
+fn note_leaves_the_phase_steps_alone() {
+    let mut progress = ResearchProgress::new("n", "topic");
+    progress.apply(SessionPhase::Setup, StepStatus::Started, "preparing");
+    progress.note(StepStatus::Skipped, "refused: a second run");
+    progress.apply(SessionPhase::Setup, StepStatus::Done, "workspace ready");
+    assert_eq!(progress.steps.len(), 1, "{:?}", progress.steps);
+    assert_eq!(progress.steps[0].status, StepStatus::Done);
+    assert_eq!(progress.steps[0].detail, "workspace ready");
+    assert_eq!(progress.notes, vec!["o refused: a second run".to_string()]);
+    assert!(progress.render().contains("  o refused: a second run\n"));
+}

@@ -287,3 +287,16 @@ fn test_deck_note_renders_after_the_stages() {
     assert!(stage < note, "{rendered}");
     assert!(progress.steps.is_empty(), "a deck note is not a step");
 }
+
+/// A deck card names the command line that started it, flags included.
+#[test]
+fn test_deck_card_names_its_command_line() {
+    let mut progress = codemason_app_core::research_progress::ResearchProgress::new("d", "d")
+        .with_invocation("/research deck d --force");
+    progress.deck = Some(DeckTracker::new());
+    let rendered = progress.render_card();
+    assert!(
+        rendered.contains("Command: `/research deck d --force`"),
+        "{rendered}"
+    );
+}

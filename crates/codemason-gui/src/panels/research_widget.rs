@@ -399,11 +399,7 @@ fn plural(count: usize) -> &'static str {
 /// than stand in front of it. Both trackers render it, so a `/research deck`
 /// run's stages keep their own statuses too.
 fn record(progress: &ResearchProgress) -> String {
-    let rendered = match &progress.deck {
-        Some(deck) => deck.render(&progress.name),
-        None => progress.render(),
-    };
-    match rendered.split_once('\n') {
+    match progress.render_card().split_once('\n') {
         Some((_, body)) => body.to_string(),
         None => String::new(),
     }
@@ -619,7 +615,7 @@ fn research_body(
         ui,
         palette,
         &progress.name,
-        progress.steps.len(),
+        progress.steps.len() + progress.notes.len(),
         "step",
         |ui| {
             show_record(ui, palette, markdown, root, &record);

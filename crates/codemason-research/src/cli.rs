@@ -471,39 +471,7 @@ impl ResearchCliCommand {
                 continue;
             }
             match arg {
-                "--from-url"
-                | "--from-urls"
-                | "--from-file"
-                | "--from-files"
-                | "--iterations"
-                | "--depth"
-                | "--tier"
-                | "--mode"
-                | "--summarization-model"
-                | "--research-model"
-                | "--compression-model"
-                | "--final-report-model"
-                | "--max-concurrent-research-units"
-                | "--format"
-                | "--sources-dir"
-                | "--template"
-                | "--fetch-concurrently"
-                | "--local-concurrently"
-                | "--fetch-timeout-secs"
-                | "--web-phase-timeout-secs"
-                | "--web-time"
-                | "--local-phase-timeout-secs"
-                | "--search-max-retries"
-                | "--search-retry-base-delay-ms"
-                | "--max-web-results"
-                | "--max-search-calls"
-                | "--max-queries"
-                | "--max-local-sources"
-                | "--max-synthesis-sources"
-                | "--max-concepts"
-                | "--max-findings"
-                | "--age"
-                | "--brief" => {
+                flag if CREATE_VALUE_FLAGS.contains(&flag) => {
                     // Typed input: a missing value, or another `--flag` where
                     // the value belongs, is refused without consuming that
                     // flag (`--depth --use-local` must not set depth to
@@ -1117,6 +1085,75 @@ pub(crate) const CREATE_MISSING_NAME: &str = "`create` requires a research item 
 /// [`ResearchCliCommand::first_positional`] skips a flag together with its value,
 /// so the item name is never mistaken for an `--out` path or a date.
 const DECK_VALUE_FLAGS: &[&str] = &["--from", "--to", "--elements", "--out"];
+
+/// `create` flags whose next token is their value rather than a positional.
+const CREATE_VALUE_FLAGS: &[&str] = &[
+    "--from-url",
+    "--from-urls",
+    "--from-file",
+    "--from-files",
+    "--iterations",
+    "--depth",
+    "--tier",
+    "--mode",
+    "--summarization-model",
+    "--research-model",
+    "--compression-model",
+    "--final-report-model",
+    "--max-concurrent-research-units",
+    "--format",
+    "--sources-dir",
+    "--template",
+    "--fetch-concurrently",
+    "--local-concurrently",
+    "--fetch-timeout-secs",
+    "--web-phase-timeout-secs",
+    "--web-time",
+    "--local-phase-timeout-secs",
+    "--search-max-retries",
+    "--search-retry-base-delay-ms",
+    "--max-web-results",
+    "--max-search-calls",
+    "--max-queries",
+    "--max-local-sources",
+    "--max-synthesis-sources",
+    "--max-concepts",
+    "--max-findings",
+    "--age",
+    "--brief",
+];
+
+/// The verb and item name a `/research` run command names, read even when the
+/// command does not parse.
+///
+/// A run refused for an unusable option still has a target, and a frontend
+/// reports the refusal on that run's card rather than as a loose message. Only
+/// the verbs that start a run (`create`, `continue`, `update`, `cluster`,
+/// `deck`) have one; the name is the first positional after the verb, skipping
+/// the values of that verb's value flags, exactly as the parser reads it.
+///
+/// # Arguments
+///
+/// * `input` - the arguments after `/research`, as typed.
+///
+/// # Returns
+///
+/// `(verb, name)`, or `None` for a verb that starts no run or a command that
+/// names no item.
+#[must_use]
+pub fn run_target(input: &str) -> Option<(&'static str, String)> {
+    let (tokens, _) = split_args(input);
+    let args: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let (verb, value_flags): (&'static str, &[&str]) = match *args.first()? {
+        "create" => ("create", CREATE_VALUE_FLAGS),
+        "continue" => ("continue", &["--message"]),
+        "update" => ("update", &[]),
+        "cluster" => ("cluster", &[]),
+        "deck" => ("deck", DECK_VALUE_FLAGS),
+        _ => return None,
+    };
+    ResearchCliCommand::first_positional(&args[1..], value_flags).map(|name| (verb, name))
+}
 
 /// Validate one `--from` / `--to` value against the `YYYY-MM-DD` stamp form.
 ///

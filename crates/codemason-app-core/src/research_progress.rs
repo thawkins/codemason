@@ -82,6 +82,13 @@ pub struct ResearchProgress {
     /// so the run's card says what produced it instead of a separate message
     /// in the transcript.
     pub invocation: Option<String>,
+    /// Lines about the run that are not pipeline steps (a config warning, a
+    /// second command refused while it runs), rendered after the steps.
+    ///
+    /// Kept apart from [`Self::steps`] so they never touch the phase
+    /// bookkeeping: a note is not a phase state, and a note pushed between a
+    /// phase's start and its end must not stop the end updating that row.
+    pub notes: Vec<String>,
     /// Ordered log of steps emitted so far.
     pub steps: Vec<ResearchStep>,
     /// Total source count once the run completes.
@@ -149,6 +156,7 @@ impl ResearchProgress {
             topic: topic.into(),
             options: None,
             invocation: None,
+            notes: Vec::new(),
             steps: Vec::new(),
             total_sources: None,
             done: false,
@@ -315,18 +323,25 @@ impl ResearchProgress {
     /// Add a line about the run that is not one of its pipeline events - a
     /// config warning, or a second command refused while it runs - to its card.
     ///
-    /// The line is appended as it is, never folded into an open step of the
-    /// same phase as [`Self::apply`] would, and a deck run takes it among its
-    /// [`DeckTracker::notes`], since its card renders stages rather than steps.
+    /// The line goes to [`Self::notes`] (a deck run's to its
+    /// [`DeckTracker::notes`], since its card renders stages), never among the
+    /// steps, so it changes no phase's state.
     pub fn note(&mut self, status: StepStatus, detail: impl Into<String>) {
-        let detail = detail.into();
+        let line = format!("{} {}", status.icon(), detail.into());
         match self.deck.as_mut() {
-            Some(deck) => deck.notes.push(format!("{} {detail}", status.icon())),
-            None => self.steps.push(ResearchStep {
-                phase: SessionPhase::Setup.as_str(),
-                detail,
-                status,
-            }),
+            Some(deck) => deck.notes.push(line),
+            None => self.notes.push(line),
+        }
+    }
+
+    /// Render the run's card text: a deck run's stage list, or the step log.
+    ///
+    /// Both carry the run's command line ([`Self::invocation`]).
+    #[must_use]
+    pub fn render_card(&self) -> String {
+        match &self.deck {
+            Some(deck) => deck.render_with_command(&self.name, self.invocation.as_deref()),
+            None => self.render(),
         }
     }
 
@@ -389,6 +404,9 @@ impl ResearchProgress {
                 out.push_str(line);
                 out.push('\n');
             }
+        }
+        for note in &self.notes {
+            out.push_str(&format!("  {note}\n"));
         }
         if self.done
             && let Some(total) = self.total_sources

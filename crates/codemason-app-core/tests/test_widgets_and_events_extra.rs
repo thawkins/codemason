@@ -1704,6 +1704,10 @@ async fn research_continue_reports_resume() {
     );
     assert!(text.contains("more"), "got: {text}");
     assert!(!text.contains("Resuming"), "got: {text}");
+    assert!(
+        text.contains("Command: `/research continue topic-a --message more`"),
+        "the card carries the command line: {text}"
+    );
 }
 
 #[tokio::test]

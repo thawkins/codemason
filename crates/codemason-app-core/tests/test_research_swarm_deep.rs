@@ -978,6 +978,39 @@ async fn research_create_refusal_is_a_failed_card() {
     );
 }
 
+/// A typed run command whose options do not parse is refused on that run's
+/// card, as a refusal after parsing is.
+#[tokio::test]
+async fn research_create_with_an_invalid_option_is_a_failed_card() {
+    let mut app = app_with_session("s1");
+    app.execute_slash_command("/research create topic rust --max-concepts nope")
+        .await;
+    let assistant: Vec<String> = app
+        .session
+        .messages
+        .iter()
+        .filter(|m| m.role == codemason_agent::message::Role::Assistant)
+        .map(|m| m.text_content())
+        .collect();
+    assert_eq!(assistant.len(), 1, "only the refusal card: {assistant:?}");
+    let card = &assistant[0];
+    assert!(
+        card.starts_with("[research] Research Progress - `topic`"),
+        "{card}"
+    );
+    assert!(card.contains("--max-concepts"), "{card}");
+    assert!(
+        card.contains("Command: `/research create topic rust --max-concepts nope`"),
+        "{card}"
+    );
+    assert!(
+        app.research_progress
+            .iter()
+            .any(|p| p.name == "topic" && !p.is_running()),
+        "the refusal card is ended"
+    );
+}
+
 #[tokio::test]
 async fn research_create_from_a_url_seeds_a_progress_card() {
     let mut app = app_with_session("s1");

@@ -151,9 +151,19 @@ impl DeckTracker {
     /// line per stage.
     #[must_use]
     pub fn render(&self, name: &str) -> String {
+        self.render_with_command(name, None)
+    }
+
+    /// [`Self::render`], naming the command line that started the run when it
+    /// is known (`/research deck <name> --force ...`) instead of the bare verb.
+    #[must_use]
+    pub fn render_with_command(&self, name: &str, command: Option<&str>) -> String {
         let mut out = String::new();
         out.push_str(&format!("[research] Research Progress - `{name}`\n"));
-        out.push_str("Command: /research deck\n");
+        match command {
+            Some(command) => out.push_str(&format!("Command: `{command}`\n")),
+            None => out.push_str("Command: /research deck\n"),
+        }
         out.push('\n');
         for row in &self.rows {
             out.push_str(&format!(

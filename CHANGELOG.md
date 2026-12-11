@@ -23,7 +23,17 @@
   `codemason.json` load warning is a line on the run's card. A deck card shows
   these lines after its stages (`DeckTracker::notes`). Commands that never start
   a run (`list`, `search`, `show`, `delete`, `config`, `help`) keep their own
-  report blocks.
+  report blocks. A typed run command whose options do not parse
+  (`/research create topic rust --max-concepts nope`) is refused on that run's
+  card too (`codemason_research::cli::run_target` recovers the verb and item).
+- Changed: every run card carries the command line that started it - `continue`,
+  `update`, `cluster` and `deck` included, a deck card naming its flags rather
+  than the bare `/research deck`. Refusal and warning lines are kept apart from
+  the pipeline steps (`ResearchProgress::notes`), so they never mark a phase
+  skipped or stop a phase's end updating its row. A refusal, a config warning
+  and a card refresh only ever touch the focused session's run of a name, so a
+  run of the same name in another session keeps its card and its log stays out
+  of this transcript.
 - Changed: the web phase's per-engine counts table (considered, captured,
   excluded, the exclusion reasons and the fetch-failure causes) is a markdown
   table instead of space-padded columns. The card's step log draws it with the

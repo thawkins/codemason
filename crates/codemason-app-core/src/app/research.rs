@@ -833,16 +833,19 @@ impl App {
                 self.push_log_no_agent(LogLevel::Info, format!("research: continue '{name}'"));
                 // The card's topic line says what is being resumed, so the run
                 // writes nothing to the transcript outside its card.
-                self.begin_research_progress(crate::research_progress::ResearchProgress::new(
-                    &name,
-                    format!(
-                        "continue{}",
-                        message
-                            .as_ref()
-                            .map(|m| format!(" with follow-up: {m}"))
-                            .unwrap_or_default()
-                    ),
-                ));
+                self.begin_research_progress(
+                    crate::research_progress::ResearchProgress::new(
+                        &name,
+                        format!(
+                            "continue{}",
+                            message
+                                .as_ref()
+                                .map(|m| format!(" with follow-up: {m}"))
+                                .unwrap_or_default()
+                        ),
+                    )
+                    .with_invocation(invocation.clone()),
+                );
                 let ctx = self.research_run_context(&manager, &session_id, &name);
                 tokio::spawn(async move {
                     let _live = live;
@@ -893,10 +896,10 @@ impl App {
                     return;
                 };
                 self.push_log_no_agent(LogLevel::Info, format!("research: update '{name}'"));
-                self.begin_research_progress(crate::research_progress::ResearchProgress::new(
-                    &name,
-                    UPDATE_TOPIC,
-                ));
+                self.begin_research_progress(
+                    crate::research_progress::ResearchProgress::new(&name, UPDATE_TOPIC)
+                        .with_invocation(invocation.clone()),
+                );
                 let ctx = self.research_run_context(&manager, &session_id, &name);
                 tokio::spawn(async move {
                     let _live = live;
@@ -1040,6 +1043,7 @@ impl App {
                                     CLUSTER_TOPIC.to_string()
                                 },
                             )
+                            .with_invocation(invocation.clone())
                             .completing_at_finalize(),
                         );
 
@@ -1118,14 +1122,32 @@ impl App {
                     out,
                     force,
                 },
+                invocation,
             ),
             ResearchCliCommand::Import { path, .. } => {
                 self.append_assistant_text(&format!("From: /research import\n\nImporting `{path}` is not yet implemented in the TUI."));
             }
             ResearchCliCommand::Invalid(arg) => {
-                self.append_assistant_text(&format!(
-                    "From: /research\n\n**Error:** {arg}. Try `/research help`."
-                ));
+                // A run command that names its item is refused on that run's
+                // card, as a refusal after parsing is; only a command with no
+                // run target keeps a block of its own.
+                let target = invocation
+                    .strip_prefix("/research")
+                    .and_then(codemason_research::cli::run_target);
+                match target {
+                    Some((verb, name)) => {
+                        self.status = format!("research: {verb} invalid option");
+                        self.refuse_research_run(
+                            &name,
+                            &format!("/research {verb}"),
+                            Some(&invocation),
+                            &format!("{arg}. Try `/research help`."),
+                        );
+                    }
+                    None => self.append_assistant_text(&format!(
+                        "From: /research\n\n**Error:** {arg}. Try `/research help`."
+                    )),
+                }
             }
             ResearchCliCommand::Unknown(sub) => {
                 self.append_assistant_text(&format!(
@@ -1381,11 +1403,12 @@ impl App {
         reason: &str,
     ) {
         use crate::research_progress::{ResearchProgress, SessionPhase, StepStatus};
-        if let Some(live) = self
-            .research_progress
-            .iter_mut()
-            .find(|progress| progress.name == name && progress.is_running())
-        {
+        // Only this session's run of the name is touched: another session's live
+        // run under the same name keeps its card, and this refusal gets its own.
+        let owner = self.session.session_id.clone();
+        if let Some(live) = self.research_progress.iter_mut().find(|progress| {
+            progress.name == name && progress.session_id == owner && progress.is_running()
+        }) {
             live.note(StepStatus::Skipped, format!("refused: {reason}"));
         } else {
             let mut card = ResearchProgress::new(name, topic);
@@ -1416,11 +1439,12 @@ impl App {
     fn note_refused_second_run(&mut self, name: &str, reason: &str, topic: &str) {
         use crate::research_progress::{ResearchProgress, StepStatus};
         let detail = format!("refused: {reason}");
+        let owner = self.session.session_id.clone();
         match self
             .research_progress
             .iter_mut()
             .rev()
-            .find(|progress| progress.name == name)
+            .find(|progress| progress.name == name && progress.session_id == owner)
         {
             Some(card) => card.note(StepStatus::Skipped, detail),
             None => {
@@ -1544,10 +1568,11 @@ impl App {
                     "[warn] Could not load `codemason.json` ({error}); \
                      using built-in research defaults."
                 );
+                let owner = self.session.session_id.clone();
                 let card = run.and_then(|name| {
                     self.research_progress
                         .iter_mut()
-                        .find(|progress| progress.name == name)
+                        .find(|progress| progress.name == name && progress.session_id == owner)
                 });
                 match card {
                     Some(card) => {
@@ -1634,6 +1659,7 @@ impl App {
         manager: &codemason_research::ResearchManager,
         name: &str,
         options: codemason_research::deck::DeckRunOptions,
+        invocation: String,
     ) {
         let Some(session_id) = self.session.session_id.clone() else {
             self.status = "research: no active session".to_string();
@@ -1677,7 +1703,8 @@ impl App {
             format!("starting a deck run for '{name}'"),
         ));
         let mut seeded =
-            crate::research_progress::ResearchProgress::new(name.clone(), name.clone());
+            crate::research_progress::ResearchProgress::new(name.clone(), name.clone())
+                .with_invocation(invocation);
         seeded.deck = Some(tracker);
         self.begin_research_progress(seeded);
         // FR-023, FR-024: the finding paragraphs and the implication-to-finding
