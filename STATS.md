@@ -2,6 +2,18 @@
 
 **Version:** 1.0.190
 
+> **Research Phase 4: run card next steps, List management, a reorganised
+> Create dialog, a status-bar chip, a richer report viewer and readable CLI
+> progress (unreleased).** No crate is added or removed. R-30 to R-40b touch
+> `codemason-research` (`CliEventLine`, `render_session_event_cli`,
+> `render_session_event_human`, the `unarchive` verb), `codemason-app-core`
+> (`research_menu::research_view_meta`, `ResearchViewFind`, the List's row
+> actions and Ctrl+F/Enter/Esc routing in `viewer_key`), `codemason-gui`
+> (`status_bar::research_chip`, the Create dialog's Advanced tabs, the
+> viewer's outline and find bar) and `src/cli.rs` (`--json` on `create`,
+> `continue` and `update`). 47 files changed, +3,768/-354 lines, across 10
+> commits.
+
 > **A research run writes only to its own card (unreleased).** No crate is
 > added or removed. `crates/codemason-app-core/src/app/research.rs` drops every
 > `From: /research <verb>` message a run wrote beside its card: the command
