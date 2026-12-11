@@ -9,10 +9,10 @@
 //! apply to every option a person did not fill in.
 
 use codemason_app_core::app::research_menu::{
-    CREATE_OPTIONS, GROUPS, Integer, Kind, ResearchCreate, option, valid_research_name,
+    CREATE_OPTIONS, Choice, GROUPS, Integer, Kind, ResearchCreate, option, valid_research_name,
 };
-use codemason_research::ResearchRunRequest;
 use codemason_research::cli::ResearchCliCommand;
+use codemason_research::{Depth, ResearchRunRequest, build_session_config};
 
 /// A `ResearchCreate` with the two positionals filled and no option set.
 fn bare() -> ResearchCreate {
@@ -528,6 +528,52 @@ fn test_a_value_the_command_would_refuse_is_refused_in_its_own_words() {
         set(&mut create, flag, value);
         assert_eq!(create.problem().as_deref(), Some(message), "{flag} {value}");
         assert_eq!(create.to_command(), Err(message.to_string()), "{flag}");
+    }
+}
+
+#[test]
+fn test_a_choice_opens_on_the_value_the_run_uses_without_the_flag() {
+    // A dropdown nobody touched sends nothing to the backend, so the value it
+    // opens on has to be the one the run resolves the omitted flag to. The proof
+    // is the backend itself: the same request run with the flag set to
+    // `default_value` has to end up with the same setting as one that omits it.
+    let topic = "Rust async patterns";
+    let omitted = build_session_config(&ResearchRunRequest::new("rust-async", topic), None);
+    for choice in [Choice::Depth, Choice::Tier, Choice::Mode, Choice::Format] {
+        let mut request = ResearchRunRequest::new("rust-async", topic);
+        let value = choice.default_value();
+        match choice {
+            Choice::Depth => request.depth = Some(value.to_string()),
+            Choice::Tier => request.tier = Some(value.to_string()),
+            Choice::Mode => request.mode = Some(value.to_string()),
+            Choice::Format => request.output_format = Some(value.to_string()),
+        }
+        let named = build_session_config(&request, None);
+        match choice {
+            // An omitted `--depth` reads as `standard` at its use sites, not as
+            // `Depth::default()`'s `shallow`.
+            Choice::Depth => assert_eq!(
+                named.analysis.depth.unwrap_or(Depth::Standard),
+                omitted.analysis.depth.unwrap_or(Depth::Standard),
+                "--depth {value} is what an omitted --depth runs"
+            ),
+            Choice::Tier => assert_eq!(
+                named.engine.tier, omitted.engine.tier,
+                "--tier {value} is what an omitted --tier runs"
+            ),
+            Choice::Mode => assert_eq!(
+                named.engine.mode, omitted.engine.mode,
+                "--mode {value} is what an omitted --mode runs"
+            ),
+            Choice::Format => assert_eq!(
+                named.output.output_format, omitted.output.output_format,
+                "--format {value} is what an omitted --format runs"
+            ),
+        }
+        assert!(
+            choice.accepts(value),
+            "{value} is a value the command accepts"
+        );
     }
 }
 

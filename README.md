@@ -429,13 +429,15 @@ per-project state lives in `.codemason/`. Start with
   would refuse is marked where it was typed and Start research waits for a
   valid research name and every field on every tab to be usable; the four
   options with a closed set of values (Depth, Tier, Mode, Format) are dropdowns
-  over exactly those values, with **Default** - the option left out - leading
-  the menu and preselected, so the field says "the configured value" until one
-  is picked and picking **Default** again takes a pick back; any other blank
-  field is the option left out too, so the run's configured default applies
-  exactly as it does to a typed command) and **List** (this project's research
-  items as a large Material dialog: a scrollable table of every item's name,
-  title, status and the day it was last written, with an **Update** and a
+  over exactly those values, opened on the value the run uses when the flag is
+  not given - `standard`, `full`, `tiered`, `report` - so the field says what
+  will happen rather than naming nothing, and a field left on it writes nothing,
+  leaving the option out exactly as a typed command does while picking another
+  value writes it and picking the run's own value again takes the pick back; any
+  other blank field is the option left out too, so the run's configured default
+  applies exactly as it does to a typed command) and **List** (this project's
+  research items as a large Material dialog: a scrollable table of every item's
+  name, title, status and the day it was last written, with an **Update** and a
   **View** button against each row - Update runs `/research update <name>`,
   replaying the invocation the item recorded and rewriting its report, and View
   runs `/research open <name>`, showing that item's `RESEARCH.md` in a markdown

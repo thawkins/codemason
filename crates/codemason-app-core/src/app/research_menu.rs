@@ -46,7 +46,7 @@ use std::collections::BTreeMap;
 
 use codemason_research::cli::{ResearchCliCommand, parse_depth, parse_mode, parse_tier};
 use codemason_research::io::pick_research_file_name;
-use codemason_research::run_config::OutputFormat;
+use codemason_research::run_config::{Depth, OutputFormat, ResearchMode, Tier};
 use codemason_research::{AgeSpan, ResearchIo, ResearchItem, ResearchName, ResearchStatus};
 
 /// How an option's value is written, which is also how it is checked.
@@ -131,6 +131,25 @@ impl Choice {
                 "imrad",
                 "newsletter",
             ],
+        }
+    }
+
+    /// The value a run uses when the flag is not given: the fallback
+    /// `build_session_config` applies, not the enum's `#[default]` (they differ -
+    /// an omitted `--depth` runs at `standard`, not at `Depth::default()`'s
+    /// `shallow`).
+    ///
+    /// A dialog opens its dropdown on this value, so the field says what the run
+    /// will do; it writes the option out only when the reader picks another
+    /// value, so a field left on this one is the flag left out, exactly as a
+    /// typed command omits it.
+    #[must_use]
+    pub const fn default_value(self) -> &'static str {
+        match self {
+            Self::Depth => Depth::Standard.as_str(),
+            Self::Tier => Tier::Full.as_str(),
+            Self::Mode => ResearchMode::Tiered.as_str(),
+            Self::Format => OutputFormat::Report.as_str(),
         }
     }
 
