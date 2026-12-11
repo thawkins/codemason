@@ -55,6 +55,14 @@
 
 ### Changed
 
+- Changed: research progress no longer slows the window on large runs. A
+  run's message is rewritten at most every 250 ms while only its counters
+  move, and local-file and spec captures are counted on one totals line
+  instead of logged one by one. The report viewer prepares a report once and
+  lays out only the sections in view; a run card builds its log text only
+  when the log is open; the List draws only its visible rows and reads only
+  each report's frontmatter; the Create dialog no longer copies its state
+  every frame.
 - Changed: `GET /research/{name}/events` replays a run's events to a client
   that connects late. Every event has an id, and `Last-Event-ID` resumes after
   it. A lag is sent as `event: lagged` with `{"missed": n}`. The stream always

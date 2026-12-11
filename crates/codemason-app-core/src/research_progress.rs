@@ -105,6 +105,27 @@ pub struct ResearchProgress {
     /// relevance, too-short extraction). Superseded by the final
     /// `excluded_count` once the run completes.
     pub excluded_live: usize,
+    /// Local files captured with `--use-local` (R-24): counted, not logged,
+    /// so a large repository does not flood the steps.
+    pub local_count: usize,
+    /// Specs referenced with `--use-specs`, counted like
+    /// [`Self::local_count`].
+    pub spec_count: usize,
+    /// How many times the run's transcript message has been rewritten
+    /// (R-24). Read by tests and diagnostics to check the refresh throttle.
+    pub message_refreshes: u64,
+    /// When the run's message was last rewritten (R-24).
+    pub last_refresh: Option<std::time::Instant>,
+    /// An update the throttle held back, which housekeeping writes once the
+    /// interval has passed if no later event does first (R-24).
+    pub refresh_pending: bool,
+    /// The log's length and last step status when the message was last
+    /// rewritten: a new or changed log line always refreshes, while an
+    /// update that only moves a counter waits for the throttle (R-24).
+    pub last_refresh_log: Option<(usize, Option<StepStatus>)>,
+    /// Where the run's message last was in the transcript, checked before
+    /// use since messages can be trimmed (R-24).
+    pub message_index: Option<usize>,
     /// Number of recovered PDF documents.
     pub pdf_count: usize,
     /// Number of recovered YouTube transcripts / video URLs.
@@ -163,6 +184,13 @@ impl ResearchProgress {
             fetched_count: 0,
             failed_count: 0,
             excluded_live: 0,
+            local_count: 0,
+            spec_count: 0,
+            message_refreshes: 0,
+            last_refresh: None,
+            refresh_pending: false,
+            last_refresh_log: None,
+            message_index: None,
             pdf_count: 0,
             youtube_count: 0,
             excluded_count: 0,
@@ -201,6 +229,13 @@ impl ResearchProgress {
             Some(deck) => !deck.finished,
             None => !self.done,
         }
+    }
+
+    /// The log's shape the refresh throttle compares: its length and its
+    /// last step's status (R-24).
+    #[must_use]
+    pub fn log_shape(&self) -> (usize, Option<StepStatus>) {
+        (self.steps.len(), self.steps.last().map(|s| s.status))
     }
 
     /// Apply a parsed step update, appending or completing a step.
@@ -254,6 +289,18 @@ impl ResearchProgress {
             return;
         } else if phase == SessionPhase::Web && status == StepStatus::Excluded {
             self.excluded_live += 1;
+            return;
+        } else if phase == SessionPhase::Local
+            && status == StepStatus::Done
+            && detail.starts_with("captured ")
+        {
+            self.local_count += 1;
+            return;
+        } else if phase == SessionPhase::Specs
+            && status == StepStatus::Done
+            && detail.starts_with("referenced spec ")
+        {
+            self.spec_count += 1;
             return;
         }
 
@@ -407,6 +454,12 @@ impl ResearchProgress {
         }
         for note in &self.notes {
             out.push_str(&format!("  {note}\n"));
+        }
+        if self.local_count > 0 || self.spec_count > 0 {
+            out.push_str(&format!(
+                "[totals] Local sources: {} file(s), {} spec(s)\n",
+                self.local_count, self.spec_count
+            ));
         }
         if self.done
             && let Some(total) = self.total_sources

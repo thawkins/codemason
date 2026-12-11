@@ -1,0 +1,115 @@
+//! R-25 review: the report viewer's section layout keeps the report's height
+//! whether a section is drawn or skipped, and re-measures after a resize.
+
+// Only `builder` is used here; the shared helper also has `palette`.
+#[allow(dead_code)]
+#[path = "support_material.rs"]
+mod support_material;
+
+use std::sync::{Arc, Mutex};
+
+use codemason_gui::dialogs::research_view::{SectionLayout, draw_sections};
+use codemason_gui::panels::messages::{PreparedDocument, prepare_document};
+
+/// What a test frame draws with, and the height it measured.
+struct Rig {
+    cache: egui_commonmark::CommonMarkCache,
+    layout: SectionLayout,
+    document: PreparedDocument,
+    viewport_height: f32,
+    measured: f32,
+}
+
+/// A report of `count` sections, each a heading and a paragraph that wraps.
+fn report(count: usize) -> PreparedDocument {
+    let markdown: String = (1..=count)
+        .map(|n| {
+            format!(
+                "## Section {n}\n\n{}\n\n",
+                "A sentence long enough to wrap at a narrow width. ".repeat(6)
+            )
+        })
+        .collect();
+    prepare_document(&markdown)
+}
+
+/// Draw `rig`'s report `frames` times at `width`, recording its height.
+fn draw(rig: &Arc<Mutex<Rig>>, width: f32, frames: usize) -> f32 {
+    let shared = rig.clone();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(width, 600.0))
+        .build_ui(move |ui| {
+            let mut guard = shared.lock().unwrap();
+            let rig = &mut *guard;
+            let viewport = egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(width, rig.viewport_height),
+            );
+            let top = ui.cursor().top();
+            draw_sections(
+                ui,
+                &mut rig.cache,
+                &rig.document,
+                &mut rig.layout,
+                viewport,
+                std::path::Path::new("."),
+            );
+            rig.measured = ui.cursor().top() - top;
+        });
+    for _ in 0..frames {
+        harness.run();
+    }
+    rig.lock().unwrap().measured
+}
+
+fn rig(viewport_height: f32) -> Arc<Mutex<Rig>> {
+    Arc::new(Mutex::new(Rig {
+        cache: egui_commonmark::CommonMarkCache::default(),
+        layout: SectionLayout::default(),
+        document: report(30),
+        viewport_height,
+        measured: 0.0,
+    }))
+}
+
+#[test]
+fn test_research_view_skipped_sections_keep_their_height() {
+    // Every section drawn.
+    let full = draw(&rig(100_000.0), 500.0, 3);
+    // Measured on the first frame, then mostly skipped.
+    let skipping = draw(&rig(10.0), 500.0, 3);
+    assert!(
+        (full - skipping).abs() < 1.0,
+        "a skipped section keeps its drawn height: drawn {full}, skipped {skipping}"
+    );
+}
+
+#[test]
+fn test_research_view_resize_remeasures_sections() {
+    let shared = rig(10.0);
+    let wide = draw(&shared, 900.0, 3);
+    let narrowed = draw(&shared, 350.0, 3);
+    let fresh = draw(&rig(10.0), 350.0, 3);
+    assert!(narrowed > wide, "narrow text wraps onto more lines");
+    assert!(
+        (narrowed - fresh).abs() < 1.0,
+        "a resize re-measures: {narrowed} after narrowing, {fresh} measured fresh"
+    );
+}
+
+/// A `##` line inside a longer fence is code, and a `[docs][d]` link resolves
+/// to a definition in another section.
+#[test]
+fn test_research_view_sections_follow_markdown_structure() {
+    let document = prepare_document(
+        "# Report\n\nSee [docs][d].\n\n````text\n```\n## not a heading\n````\n\n\
+         ## Sources\n\n[d]: https://example.com/docs\n",
+    );
+    assert_eq!(document.sections.len(), 2, "{:#?}", document.sections);
+    assert!(document.sections[0].contains("## not a heading"));
+    assert!(
+        document.sections[0].contains("[d]: https://example.com/docs"),
+        "the first section carries the definition: {}",
+        document.sections[0]
+    );
+}

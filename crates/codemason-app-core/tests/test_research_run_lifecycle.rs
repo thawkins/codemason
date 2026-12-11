@@ -569,3 +569,111 @@ async fn test_cancelled_deck_run_stops_and_reads_cancelled() {
     assert!(rendered.contains("Cancelled"), "{rendered}");
     assert!(!rendered.contains("Complete"), "{rendered}");
 }
+
+/// R-24: a burst of per-page and per-file events is counted, and rewrites
+/// the run's message a handful of times rather than once per event; the
+/// next phase still reaches the message at once.
+#[tokio::test]
+async fn test_research_progress_refresh_is_throttled() {
+    let mut app = app_with_session();
+    app.begin_research_progress(ResearchProgress::new("item", "item"));
+    let before = item_tracker(&app).message_refreshes;
+    for i in 0..250 {
+        cluster_report(
+            &mut app,
+            SessionPhase::Web,
+            "captured",
+            &format!("captured https://example.com/{i} - page {i}"),
+        )
+        .await;
+        cluster_report(
+            &mut app,
+            SessionPhase::Local,
+            "captured",
+            &format!("captured src/file{i}.rs (score 3)"),
+        )
+        .await;
+    }
+    let tracker = item_tracker(&app);
+    assert_eq!(tracker.fetched_count, 250);
+    assert_eq!(tracker.local_count, 250);
+    assert!(
+        tracker.steps.len() < 10,
+        "per-file events are counted, not logged: {} steps",
+        tracker.steps.len()
+    );
+    let burst = tracker.message_refreshes - before;
+    assert!(burst <= 20, "500 events rewrote the message {burst} times");
+
+    cluster_report(
+        &mut app,
+        SessionPhase::Synthesize,
+        "started",
+        "synthesising",
+    )
+    .await;
+    let message = app
+        .session
+        .messages
+        .iter()
+        .rev()
+        .find_map(|m| match m.parts.first() {
+            Some(codemason_agent::message::MessagePart::Text { text })
+                if text.contains("Research Progress") =>
+            {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .expect("the run's message");
+    assert!(message.contains("synthesising"), "{message}");
+    assert!(message.contains("250 file(s)"), "{message}");
+}
+
+/// The run's progress message text.
+fn progress_message(app: &App) -> String {
+    app.session
+        .messages
+        .iter()
+        .rev()
+        .find_map(|m| match m.parts.first() {
+            Some(codemason_agent::message::MessagePart::Text { text })
+                if text.contains("Research Progress") =>
+            {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .expect("the run's message")
+}
+
+/// R-24 review: a counter update the throttle held back reaches the message
+/// once the interval passes, without waiting for another event.
+#[tokio::test]
+async fn test_research_progress_held_update_is_flushed() {
+    let mut app = app_with_session();
+    app.begin_research_progress(ResearchProgress::new("item", "item"));
+    cluster_report(
+        &mut app,
+        SessionPhase::Web,
+        "captured",
+        "captured https://a.example - A",
+    )
+    .await;
+    cluster_report(
+        &mut app,
+        SessionPhase::Web,
+        "captured",
+        "captured https://b.example - B",
+    )
+    .await;
+    assert!(
+        !progress_message(&app).contains("2 fetched"),
+        "the second capture was held back"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    app.flush_research_progress();
+    let message = progress_message(&app);
+    assert!(message.contains("2 fetched"), "{message}");
+    assert!(!item_tracker(&app).refresh_pending);
+}

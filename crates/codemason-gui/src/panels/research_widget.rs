@@ -420,10 +420,22 @@ fn plural(count: usize) -> &'static str {
 /// than stand in front of it. Both trackers render it, so a `/research deck`
 /// run's stages keep their own statuses too.
 fn record(progress: &ResearchProgress) -> String {
+    RECORD_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     match progress.render_card().split_once('\n') {
         Some((_, body)) => body.to_string(),
         None => String::new(),
     }
+}
+
+/// How many times a card's log text has been built in this process, for
+/// tests that check a collapsed log is not built (R-26).
+static RECORD_BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The number of card log texts built so far (see [`RECORD_BUILDS`]).
+#[doc(hidden)]
+#[must_use]
+pub fn record_builds() -> usize {
+    RECORD_BUILDS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Draw `record` in the opened disclosure, one line each.
@@ -670,15 +682,16 @@ fn research_body(
         activity_and_counts(ui, palette, progress);
     }
     deadline(ui, palette, progress);
-    let record = record(progress);
     log(
         ui,
         palette,
         &progress.name,
         progress.steps.len() + progress.notes.len(),
         "step",
+        // Built only while the log is open (R-26): a collapsed card no
+        // longer renders the whole tracker on every frame.
         |ui| {
-            show_record(ui, palette, markdown, root, &record);
+            show_record(ui, palette, markdown, root, &record(progress));
         },
     );
 }
@@ -731,15 +744,16 @@ fn deck_body(
             Weight::Regular,
         );
     }
-    let record = record(progress);
     log(
         ui,
         palette,
         &progress.name,
         deck.rows.len(),
         "stage",
+        // Built only while the log is open (R-26): a collapsed card no
+        // longer renders the whole tracker on every frame.
         |ui| {
-            show_record(ui, palette, markdown, root, &record);
+            show_record(ui, palette, markdown, root, &record(progress));
         },
     );
 }

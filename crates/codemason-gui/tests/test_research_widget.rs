@@ -426,3 +426,32 @@ fn test_research_widget_outcome_reads_a_cancelled_deck_as_cancelled() {
     progress.deck = Some(deck);
     assert_eq!(outcome(&progress), Outcome::Cancelled);
 }
+
+/// R-26: a card whose log is collapsed does not build the log's text.
+#[test]
+fn test_research_widget_collapsed_log_is_not_built() {
+    let palette = support_material::palette();
+    let progress = finished();
+    assert!(!progress.steps.is_empty(), "the fixture has a log");
+    let before = codemason_gui::panels::research_widget::record_builds();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 320.0))
+        .build_ui(move |ui| {
+            let mut markdown = egui_commonmark::CommonMarkCache::default();
+            run_ui(
+                ui,
+                &palette,
+                &progress,
+                &mut markdown,
+                std::path::Path::new("."),
+            );
+        });
+    for _ in 0..5 {
+        harness.run();
+    }
+    assert_eq!(
+        codemason_gui::panels::research_widget::record_builds(),
+        before,
+        "five frames with the log collapsed build no log text"
+    );
+}

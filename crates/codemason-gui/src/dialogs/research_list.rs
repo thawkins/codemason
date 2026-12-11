@@ -279,13 +279,26 @@ fn table(
                 heading_row(ui, palette, title);
                 ui.add_space(space::XS);
                 let height = table_height(ctx);
+                // Rows are one height, so only those in view are drawn (R-27):
+                // a long list no longer lays out, and labels, every row each
+                // frame. A row's divider is painted on its top edge rather than
+                // taking a separator's space, which keeps every row the same
+                // height for `show_rows`.
                 egui::ScrollArea::vertical()
                     .id_salt("codemason_research_list_rows")
                     .max_height(height)
-                    .show(ui, |ui| {
-                        for (index, row) in rows.iter().enumerate() {
+                    .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
+                        for index in range {
+                            let Some(row) = rows.get(index) else {
+                                continue;
+                            };
                             if index > 0 {
-                                ui.separator();
+                                let top = ui.cursor().top() - ui.spacing().item_spacing.y / 2.0;
+                                ui.painter().hline(
+                                    ui.max_rect().x_range(),
+                                    top,
+                                    ui.visuals().widgets.noninteractive.bg_stroke,
+                                );
                             }
                             if let Some(action) = item_row(ui, palette, row, title) {
                                 chosen = Some(action);

@@ -2425,6 +2425,121 @@ pub fn markdown_document(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &
     markdown_ui(ui, cache, text, root);
 }
 
+/// A document made ready to draw once, rather than on every frame (R-25).
+///
+/// [`markdown_document`] scans the text for a table and copies it to turn bare
+/// URLs into links each time it draws; for a long report repainted many times
+/// a second that is the bulk of the frame. The viewer prepares the report once
+/// and draws it section by section, so only the sections in view are laid out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreparedDocument {
+    /// The document's top-level sections, bare URLs already linked; each
+    /// starts at a `#` or `##` heading, except a preamble before the first.
+    pub sections: Vec<String>,
+    /// Whether the document has a table, whose border is drawn wider.
+    pub has_table: bool,
+}
+
+/// How many documents [`prepare_document`] has prepared in this process,
+/// for tests that check a viewer prepares its report once.
+static DOCUMENT_PREPARATIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// The number of documents prepared so far (see [`prepare_document`]).
+#[doc(hidden)]
+#[must_use]
+pub fn document_preparations() -> usize {
+    DOCUMENT_PREPARATIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Prepare `text` for drawing with [`markdown_section`]: link its bare URLs,
+/// note whether it has a table, and split it at its top-level headings.
+///
+/// The headings are found by parsing, so a `#` line inside a code block of
+/// any fence length is never a split point. Each section is drawn on its own,
+/// so the document's reference definitions (`[d]: https://...`) are appended
+/// to every section, where they render as nothing, so a `[docs][d]` link
+/// resolves whichever section defines it.
+#[must_use]
+pub fn prepare_document(text: &str) -> PreparedDocument {
+    use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
+
+    DOCUMENT_PREPARATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let linked = autolink_bare_urls(text);
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
+    let definitions: Vec<&str> = Parser::new_ext(&linked, options)
+        .reference_definitions()
+        .iter()
+        .filter_map(|(_, def)| linked.get(def.span.clone()))
+        .map(str::trim)
+        .collect();
+    let mut starts = vec![0];
+    let mut depth = 0usize;
+    for (event, range) in Parser::new_ext(&linked, options).into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                let top_heading = matches!(
+                    tag,
+                    Tag::Heading {
+                        level: HeadingLevel::H1 | HeadingLevel::H2,
+                        ..
+                    }
+                );
+                if depth == 0 && top_heading && range.start > 0 {
+                    starts.push(range.start);
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    starts.push(linked.len());
+    let sections = starts
+        .windows(2)
+        .filter_map(|bounds| linked.get(bounds[0]..bounds[1]))
+        .filter(|section| !section.trim().is_empty())
+        .map(|section| {
+            let mut section = section.to_string();
+            if !definitions.is_empty() {
+                section.push_str("\n\n");
+                section.push_str(&definitions.join("\n"));
+            }
+            section
+        })
+        .collect();
+    PreparedDocument {
+        sections,
+        has_table: has_table(text),
+    }
+}
+
+/// Draw one section of a [`PreparedDocument`], as [`markdown_document`]
+/// draws a whole document.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `cache` - the renderer's cache; a caller keeps it between frames.
+/// * `section` - the section's markdown, its bare URLs already linked.
+/// * `has_table` - whether the document has a table (its border is widened).
+/// * `root` - the folder a relative path in it is read from.
+pub fn markdown_section(
+    ui: &mut egui::Ui,
+    cache: &mut CommonMarkCache,
+    section: &str,
+    has_table: bool,
+    root: &Path,
+) {
+    if has_table {
+        let border = &mut ui.visuals_mut().widgets.noninteractive.bg_stroke;
+        border.width *= TABLE_BORDER_SCALE;
+    }
+    CommonMarkViewer::new()
+        .default_implicit_uri_scheme(crate::image_load::file_uri_dir(root))
+        .show(ui, cache, section);
+}
+
 /// Where an image in a reply is read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplyImageSource {

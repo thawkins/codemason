@@ -249,6 +249,8 @@ mod test_quit_confirm_gui;
 mod test_research;
 #[path = "test_research_menu_gui.rs"]
 mod test_research_menu_gui;
+#[path = "test_research_view_sections.rs"]
+mod test_research_view_sections;
 #[path = "test_research_widget.rs"]
 mod test_research_widget;
 #[path = "test_ribbon_overflow_gui.rs"]

@@ -96,6 +96,9 @@ impl App {
             // whole collection.
             self.poll_research_list();
 
+            // Write research progress the refresh throttle held back (R-24).
+            self.flush_research_progress();
+
             // The same for **Merge it**: merge the checked request, or raise the
             // alert box that says why it cannot be merged.
             self.poll_merge_it_result();
