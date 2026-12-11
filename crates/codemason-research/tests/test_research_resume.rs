@@ -168,3 +168,151 @@ fn test_research_resume_checkpoint_needs_same_topic_and_age() {
         "a stale checkpoint is ignored"
     );
 }
+
+/// Counts every search.
+#[derive(Default)]
+struct CountingSearch {
+    searches: AtomicUsize,
+}
+
+#[async_trait]
+impl WebSearchTool for CountingSearch {
+    async fn search(&self, query: &str, max: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+        self.searches.fetch_add(1, Ordering::SeqCst);
+        OneHitSearch.search(query, max).await
+    }
+}
+
+/// Cancels the run once the supervisor's final synthesis starts, i.e. after
+/// its researchers have finished.
+struct CancelAtSupervisorSynthesis(RunCancel);
+
+impl SessionObserver for CancelAtSupervisorSynthesis {
+    fn on_event(&self, event: SessionEvent) {
+        if matches!(
+            event,
+            SessionEvent::Phase {
+                phase: codemason_research::SessionPhase::SupervisorSynthesize
+            }
+        ) {
+            self.0.cancel();
+        }
+    }
+}
+
+/// A session over `root` whose searches and fetches are counted.
+fn counted_session(
+    root: &std::path::Path,
+    search: &Arc<CountingSearch>,
+    cancel: RunCancel,
+) -> ResearchSession {
+    ResearchSession::new(
+        ResearchManager::new(root),
+        Some(WebGatherer::new(
+            search.clone(),
+            Arc::new(CountingFetch::default()),
+        )),
+        None,
+        Arc::new(NoopAnalysisEngine),
+    )
+    .with_cancel(cancel)
+}
+
+/// R-21 review: a supervisor run stopped during its final synthesis resumes
+/// from its checkpoint without researching again.
+#[tokio::test]
+async fn test_research_resume_supervisor_run_skips_research() {
+    let tmp = crate::test_temp_dir().unwrap();
+    let root = tmp.path().join("research");
+    tokio::fs::create_dir_all(&root).await.unwrap();
+    let search = Arc::new(CountingSearch::default());
+    let supervisor = |resume: bool| {
+        let mut c = config(resume);
+        c.engine.mode = codemason_research::ResearchMode::Supervisor;
+        c
+    };
+
+    let cancel = RunCancel::new();
+    let stopped = counted_session(&root, &search, cancel.clone())
+        .run(
+            "graph",
+            "Graph",
+            &supervisor(false),
+            Arc::new(CancelAtSupervisorSynthesis(cancel)),
+        )
+        .await;
+    assert!(
+        matches!(stopped, Err(ResearchError::Cancelled)),
+        "{stopped:?}"
+    );
+    let researched = search.searches.load(Ordering::SeqCst);
+    assert!(researched > 0, "the first run's researchers searched");
+    let checkpoint = root.join("graph").join("checkpoint.json");
+    assert!(checkpoint.exists(), "the collect phase left a checkpoint");
+
+    let resumed = Arc::new(SawResume::default());
+    counted_session(&root, &search, RunCancel::new())
+        .run("graph", "Graph", &supervisor(true), resumed.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        search.searches.load(Ordering::SeqCst),
+        researched,
+        "the continued run researched nothing new"
+    );
+    assert!(
+        resumed.0.load(Ordering::SeqCst),
+        "the run reported resuming from the checkpoint"
+    );
+    assert!(
+        !checkpoint.exists(),
+        "a finished run removes its checkpoint"
+    );
+}
+
+/// Records whether the run reported a resumed gather.
+#[derive(Default)]
+struct SawResume(std::sync::atomic::AtomicBool);
+
+impl SessionObserver for SawResume {
+    fn on_event(&self, event: SessionEvent) {
+        if let SessionEvent::RunStep { step, status, .. } = event
+            && step == "gather"
+            && status == "resumed"
+        {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// R-21 review: a tiered run does not resume from a supervisor checkpoint,
+/// whose sources it did not gather.
+#[tokio::test]
+async fn test_research_resume_ignores_a_checkpoint_of_another_kind() {
+    use codemason_research::checkpoint::{GatherCheckpoint, write_checkpoint};
+    let tmp = crate::test_temp_dir().unwrap();
+    let root = tmp.path().join("research");
+    tokio::fs::create_dir_all(&root).await.unwrap();
+    let search = Arc::new(CountingSearch::default());
+    // A first, complete run creates the item.
+    counted_session(&root, &search, RunCancel::new())
+        .run("kind", "Kind", &config(false), Arc::new(NoopObserver))
+        .await
+        .unwrap();
+    let name = codemason_research::ResearchName::try_new("kind").unwrap();
+    let checkpoint = GatherCheckpoint {
+        supervisor: Some(Vec::new()),
+        ..GatherCheckpoint::new("Rust async", Vec::new())
+    };
+    write_checkpoint(&root, &name, &checkpoint).await.unwrap();
+    let before = search.searches.load(Ordering::SeqCst);
+
+    counted_session(&root, &search, RunCancel::new())
+        .run("kind", "Kind", &config(true), Arc::new(NoopObserver))
+        .await
+        .unwrap();
+    assert!(
+        search.searches.load(Ordering::SeqCst) > before,
+        "the tiered run gathered its own sources"
+    );
+}

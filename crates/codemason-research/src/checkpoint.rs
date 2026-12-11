@@ -44,6 +44,21 @@ pub struct GatherCheckpoint {
     pub pdf_count: usize,
     /// YouTube sources counted by the gather.
     pub youtube_count: usize,
+    /// The researchers' summaries when a supervisor or competitive run wrote
+    /// the checkpoint; `None` for a tiered run. A run resumes only from a
+    /// checkpoint of its own kind, since the competitive comparison table is
+    /// built from these summaries.
+    #[serde(default)]
+    pub supervisor: Option<Vec<ResearcherSummary>>,
+}
+
+/// One completed researcher of a supervisor run, as a checkpoint keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResearcherSummary {
+    /// The sub-topic the researcher was given.
+    pub sub_topic: String,
+    /// What it found.
+    pub summary: String,
 }
 
 impl GatherCheckpoint {
@@ -59,6 +74,7 @@ impl GatherCheckpoint {
             excluded_count: 0,
             pdf_count: 0,
             youtube_count: 0,
+            supervisor: None,
         }
     }
 

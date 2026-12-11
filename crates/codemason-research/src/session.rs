@@ -1666,11 +1666,175 @@ impl ResearchSession {
         router: &mut TierRouter,
         router_observer: &dyn TierRouterObserver,
     ) -> Result<RunOutcome> {
+        let name = ResearchName::try_new(name_str).map_err(ResearchError::InvalidName)?;
+
+        // A resumed run skips planning and research (R-21): the checkpoint
+        // holds the researchers' merged sources and summaries.
+        let (state, competitive_extraction, mut merged_sources) = match self
+            .resume_supervisor_from_checkpoint(config, &observer, &name, topic)
+            .await
+        {
+            Some(resumed) => resumed,
+            None => {
+                let (state, extraction) = self
+                    .collect_supervisor_research(
+                        topic,
+                        config,
+                        brief,
+                        &observer,
+                        router,
+                        router_observer,
+                    )
+                    .await?;
+                let merged = state.merged_sources();
+                self.write_supervisor_checkpoint(&name, topic, &state, &merged)
+                    .await;
+                (state, extraction, merged)
+            }
+        };
+
+        // Build the deterministic comparison table from the per-entity
+        // researcher summaries so the artifact always ships with explicit
+        // criteria and a cross-entity table (FR-016 / T-011).
+        let comparison_table = competitive_extraction.map(|extraction| {
+            let profiles: Vec<crate::comparison::CompetitiveProfile> = extraction
+                .entities
+                .iter()
+                .map(|entity| {
+                    // Match the assignment generated FOR this entity (its
+                    // sub-topic starts with "Research {entity}") rather than
+                    // any sub-topic that merely mentions it - competitive
+                    // sub-topics embed the full topic, which names every
+                    // entity, so a `contains` match would attribute the first
+                    // entity's summary to all rows.
+                    let summary = state
+                        .assignments
+                        .iter()
+                        .find(|a| {
+                            crate::supervisor::sub_topic_matches_entity(&a.sub_topic, &entity.name)
+                        })
+                        .map(|a| a.summary.clone())
+                        .unwrap_or_default();
+                    crate::comparison::CompetitiveProfile::new(entity, summary)
+                })
+                .collect();
+            crate::comparison::build_comparison_table_body(
+                &extraction.entities,
+                &extraction.criteria,
+                &profiles,
+            )
+        });
+
+        // -- Synthesize ---------------------------------------------------
+        router.run_step_if(RunStep::SupervisorSynthesize, router_observer, || {});
+        observer.on_event(SessionEvent::Phase {
+            phase: SessionPhase::SupervisorSynthesize,
+        });
+        for seed in seed_sources {
+            if !merged_sources
+                .iter()
+                .any(|s| crate::supervisor::same_source(s, &seed))
+            {
+                merged_sources.push(seed);
+            }
+        }
+        let (final_engine, model_label) =
+            self.final_report_engine(config.models.final_report_model.as_deref());
+        // A synthesis failure falls back to the mechanical digest, as in the
+        // tiered path, so the researchers' gathered sources still ship.
+        // Concept extraction reads only the merged sources, so it runs
+        // alongside synthesis rather than after it (R-15).
+        let (synthesized, concepts_section) = tokio::join!(
+            self.synthesize(&name, topic, &merged_sources, brief, &final_engine),
+            self.extract_concepts_section(
+                &name,
+                &merged_sources,
+                &observer,
+                config.analysis.max_concepts,
+            ),
+        );
+        let (analysis, synth_outcome, synth_detail) = match synthesized {
+            Ok((analysis, engine_outcome)) => (
+                analysis,
+                map_analysis_outcome(engine_outcome),
+                truncation_detail(engine_outcome),
+            ),
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    "research: supervisor synthesis failed; falling back to mechanical summary"
+                );
+                let detail = e.to_string();
+                let mut analysis = AnalysisResult::default();
+                Self::fill_fallback_analysis(
+                    &mut analysis,
+                    &merged_sources,
+                    topic,
+                    SynthesizeOutcome::FallbackError,
+                    Some(&detail),
+                );
+                (analysis, SynthesizeOutcome::FallbackError, Some(detail))
+            }
+        };
+
+        observer.on_event(SessionEvent::Synthesis(SynthesisEvent::SynthesizeResult {
+            outcome: synth_outcome,
+            detail: synth_detail,
+        }));
+
+        // -- Finalize -----------------------------------------------------
+        router.run_step_if(RunStep::SupervisorFinalize, router_observer, || {});
+        observer.on_event(SessionEvent::Phase {
+            phase: SessionPhase::SupervisorFinalize,
+        });
+        let outcome = self
+            .assemble_and_write(AssembleInput {
+                name_str,
+                name: &name,
+                title,
+                topic,
+                item,
+                sources: merged_sources,
+                analysis,
+                synth_outcome,
+                brief,
+                queries: seed_queries,
+                output_format: config.output.output_format,
+                comparison_table,
+                evaluate: config.evaluate,
+                invocation: config.invocation.clone(),
+                url_cloak: config.output.url_cloak,
+                concepts_section,
+                max_findings: config.analysis.max_findings,
+                observer: observer.clone(),
+                model_label,
+            })
+            .await?;
+        crate::checkpoint::remove_checkpoint(self.manager.root(), &name).await;
+
+        router.complete_run(router_observer);
+
+        Ok(outcome)
+    }
+
+    /// Plan, delegate and collect a supervisor or competitive run: the part a
+    /// resume skips. Returns the researchers' state and, for a competitive
+    /// run, its extracted entities and criteria.
+    async fn collect_supervisor_research(
+        &self,
+        topic: &str,
+        config: &SessionConfig,
+        brief: Option<&str>,
+        observer: &Arc<dyn SessionObserver>,
+        router: &mut TierRouter,
+        router_observer: &dyn TierRouterObserver,
+    ) -> Result<(
+        crate::supervisor::SupervisorState,
+        Option<crate::entities::EntityExtractionResult>,
+    )> {
         use crate::supervisor::{IterativeResearcherNode, SupervisorNode};
 
-        let name = ResearchName::try_new(name_str).map_err(ResearchError::InvalidName)?;
         let supervisor_cfg = config.supervisor_config();
-
         // -- Plan ----------------------------------------------------------
         router.run_step_if(RunStep::SupervisorPlan, router_observer, || {});
         observer.on_event(SessionEvent::Phase {
@@ -1840,128 +2004,80 @@ impl ResearchSession {
             findings_count: state.completed().len(),
         });
 
-        // Build the deterministic comparison table from the per-entity
-        // researcher summaries so the artifact always ships with explicit
-        // criteria and a cross-entity table (FR-016 / T-011).
-        let comparison_table = competitive_extraction.map(|extraction| {
-            let profiles: Vec<crate::comparison::CompetitiveProfile> = extraction
-                .entities
-                .iter()
-                .map(|entity| {
-                    // Match the assignment generated FOR this entity (its
-                    // sub-topic starts with "Research {entity}") rather than
-                    // any sub-topic that merely mentions it - competitive
-                    // sub-topics embed the full topic, which names every
-                    // entity, so a `contains` match would attribute the first
-                    // entity's summary to all rows.
-                    let summary = state
-                        .assignments
-                        .iter()
-                        .find(|a| {
-                            crate::supervisor::sub_topic_matches_entity(&a.sub_topic, &entity.name)
-                        })
-                        .map(|a| a.summary.clone())
-                        .unwrap_or_default();
-                    crate::comparison::CompetitiveProfile::new(entity, summary)
-                })
-                .collect();
-            crate::comparison::build_comparison_table_body(
-                &extraction.entities,
-                &extraction.criteria,
-                &profiles,
-            )
-        });
+        Ok((state, competitive_extraction))
+    }
 
-        // -- Synthesize ---------------------------------------------------
-        router.run_step_if(RunStep::SupervisorSynthesize, router_observer, || {});
-        observer.on_event(SessionEvent::Phase {
-            phase: SessionPhase::SupervisorSynthesize,
-        });
-        let mut merged_sources = state.merged_sources();
-        for seed in seed_sources {
-            if !merged_sources
-                .iter()
-                .any(|s| crate::supervisor::same_source(s, &seed))
-            {
-                merged_sources.push(seed);
-            }
+    /// Restore a supervisor run's collected research from a fresh checkpoint
+    /// of the same topic and kind, when the run is a resume (R-21).
+    async fn resume_supervisor_from_checkpoint(
+        &self,
+        config: &SessionConfig,
+        observer: &Arc<dyn SessionObserver>,
+        name: &ResearchName,
+        topic: &str,
+    ) -> Option<(
+        crate::supervisor::SupervisorState,
+        Option<crate::entities::EntityExtractionResult>,
+        Vec<Source>,
+    )> {
+        if !config.resume {
+            return None;
         }
-        let (final_engine, model_label) =
-            self.final_report_engine(config.models.final_report_model.as_deref());
-        // A synthesis failure falls back to the mechanical digest, as in the
-        // tiered path, so the researchers' gathered sources still ship.
-        // Concept extraction reads only the merged sources, so it runs
-        // alongside synthesis rather than after it (R-15).
-        let (synthesized, concepts_section) = tokio::join!(
-            self.synthesize(&name, topic, &merged_sources, brief, &final_engine),
-            self.extract_concepts_section(
-                &name,
-                &merged_sources,
-                &observer,
-                config.analysis.max_concepts,
-            ),
-        );
-        let (analysis, synth_outcome, synth_detail) = match synthesized {
-            Ok((analysis, engine_outcome)) => (
-                analysis,
-                map_analysis_outcome(engine_outcome),
-                truncation_detail(engine_outcome),
-            ),
-            Err(e) => {
-                tracing::error!(
-                    error = %e,
-                    "research: supervisor synthesis failed; falling back to mechanical summary"
-                );
-                let detail = e.to_string();
-                let mut analysis = AnalysisResult::default();
-                Self::fill_fallback_analysis(
-                    &mut analysis,
-                    &merged_sources,
-                    topic,
-                    SynthesizeOutcome::FallbackError,
-                    Some(&detail),
-                );
-                (analysis, SynthesizeOutcome::FallbackError, Some(detail))
-            }
-        };
-
-        observer.on_event(SessionEvent::Synthesis(SynthesisEvent::SynthesizeResult {
-            outcome: synth_outcome,
-            detail: synth_detail,
-        }));
-
-        // -- Finalize -----------------------------------------------------
-        router.run_step_if(RunStep::SupervisorFinalize, router_observer, || {});
-        observer.on_event(SessionEvent::Phase {
-            phase: SessionPhase::SupervisorFinalize,
+        let checkpoint = crate::checkpoint::read_checkpoint(self.manager.root(), name).await?;
+        if !checkpoint.resumes(topic, chrono::Utc::now()) {
+            return None;
+        }
+        let summaries = checkpoint.supervisor?;
+        observer.on_event(SessionEvent::RunStep {
+            step: "gather".to_string(),
+            status: "resumed".to_string(),
+            detail: Some(format!(
+                "{} source(s) from {} researcher(s) in the checkpoint of {}",
+                checkpoint.sources.len(),
+                summaries.len(),
+                checkpoint.created_at.format("%Y-%m-%d %H:%M UTC")
+            )),
         });
-        let outcome = self
-            .assemble_and_write(AssembleInput {
-                name_str,
-                name: &name,
-                title,
-                topic,
-                item,
-                sources: merged_sources,
-                analysis,
-                synth_outcome,
-                brief,
-                queries: seed_queries,
-                output_format: config.output.output_format,
-                comparison_table,
-                evaluate: config.evaluate,
-                invocation: config.invocation.clone(),
-                url_cloak: config.output.url_cloak,
-                concepts_section,
-                max_findings: config.analysis.max_findings,
-                observer: observer.clone(),
-                model_label,
+        let mut state = crate::supervisor::SupervisorState::new(topic);
+        for researcher in summaries {
+            state.add_sub_topic(researcher.sub_topic);
+            let id = format!("researcher-{}", state.assignments.len());
+            state.set_completed(&id, Vec::new(), researcher.summary);
+        }
+        // Entity extraction is a deterministic read of the topic, so a
+        // competitive resume recomputes it rather than storing it.
+        let extraction = (config.engine.mode == ResearchMode::Competitive)
+            .then(|| crate::entities::extract_entities_for_competitive_analysis(topic));
+        Some((state, extraction, checkpoint.sources))
+    }
+
+    /// Record a supervisor run's collected research so a stopped run can
+    /// resume after it (R-21). A failed write is logged: it only costs a
+    /// later re-research.
+    async fn write_supervisor_checkpoint(
+        &self,
+        name: &ResearchName,
+        topic: &str,
+        state: &crate::supervisor::SupervisorState,
+        merged: &[Source],
+    ) {
+        let summaries = state
+            .completed()
+            .into_iter()
+            .map(|a| crate::checkpoint::ResearcherSummary {
+                sub_topic: a.sub_topic.clone(),
+                summary: a.summary.clone(),
             })
-            .await?;
-
-        router.complete_run(router_observer);
-
-        Ok(outcome)
+            .collect();
+        let checkpoint = crate::checkpoint::GatherCheckpoint {
+            supervisor: Some(summaries),
+            ..crate::checkpoint::GatherCheckpoint::new(topic, merged.to_vec())
+        };
+        if let Err(e) =
+            crate::checkpoint::write_checkpoint(self.manager.root(), name, &checkpoint).await
+        {
+            tracing::warn!(name = %name, error = %e, "research: checkpoint not written");
+        }
     }
 
     pub(crate) async fn assemble_and_write(&self, input: AssembleInput<'_>) -> Result<RunOutcome> {
@@ -2488,7 +2604,8 @@ impl ResearchSession {
         else {
             return false;
         };
-        if !checkpoint.resumes(&state.topic, chrono::Utc::now()) {
+        if !checkpoint.resumes(&state.topic, chrono::Utc::now()) || checkpoint.supervisor.is_some()
+        {
             return false;
         }
         observer.on_event(SessionEvent::RunStep {
