@@ -3101,3 +3101,63 @@ async fn competitive_mode_caps_researchers_at_max_concurrent_units() {
     );
     assert_ne!(outcome.sources, [] as [crate::source::Source; 0]);
 }
+
+/// R-03: an unsupported `[#N]` citation must not abort the run after all the
+/// gathering and synthesis work. The marker is flagged `[#N?]` in place, the
+/// supported citations are left alone, and the failed check is kept for the
+/// CORPA citation-check section.
+#[test]
+fn verify_and_polish_marks_unsupported_citations_instead_of_aborting() {
+    let observer: Arc<dyn SessionObserver> = Arc::new(NoopObserver);
+    let router_observer = TierRouterToSessionObserver::new(observer.clone());
+    let mut router = TierRouter::new_with_mode(
+        "r03",
+        "r03",
+        "topic",
+        crate::run_config::Tier::Full,
+        crate::run_config::ResearchMode::default(),
+    );
+    // Advance the router to the cite-check step.
+    while let Some(step) = router.next_step() {
+        if step == RunStep::CiteCheck {
+            break;
+        }
+        router.start_step(step, &router_observer);
+        router.finish_step(step, &router_observer);
+    }
+    assert_eq!(router.next_step(), Some(RunStep::CiteCheck));
+
+    let sources = vec![Source::Spec {
+        spec_id: "alpha".to_string(),
+        captured_at: chrono::Utc::now(),
+        relevance: String::new(),
+    }];
+    let mut synth = SynthesisArtifacts {
+        analysis: AnalysisResult {
+            summary: "Backed [#1] and invented [#9].".to_string(),
+            findings: vec!["Finding cites [#9] only.".to_string()],
+            ..AnalysisResult::default()
+        },
+        synth_outcome: SynthesizeOutcome::Llm,
+        final_model_label: None,
+        synthesis_audit: crate::synthesis::SynthesisAudit::default(),
+        patch_result: PatchResult::empty(),
+        cite_check: CitationCheckResult::empty(),
+        polish_result: PolishResult::empty(),
+        readability_audit: ReadabilityAudit::empty(),
+    };
+
+    ResearchSession::verify_and_polish(
+        &SessionConfig::default(),
+        &observer,
+        &sources,
+        &mut synth,
+        &mut router,
+        &router_observer,
+    );
+
+    assert_eq!(synth.analysis.summary, "Backed [#1] and invented [#9?].");
+    assert_eq!(synth.analysis.findings[0], "Finding cites [#9?] only.");
+    assert!(!synth.cite_check.passed);
+    assert_eq!(synth.cite_check.failed_claims.len(), 2);
+}

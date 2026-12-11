@@ -12,7 +12,7 @@
 use crate::analysis::{
     AnalysisEngine, AnalysisOutcome, AnalysisResult, LlmAnalysisEngine, build_source_bodies,
 };
-use crate::cite_checker::{CitationCheckResult, check_citations};
+use crate::cite_checker::{CitationCheckResult, check_citations, mark_unsupported_citations};
 use crate::contradiction::{
     ContradictionGraph, build_contradiction_graph, build_contradiction_graph_with,
 };
@@ -2290,7 +2290,7 @@ impl ResearchSession {
             &mut synth,
             &mut router,
             &router_observer,
-        )?;
+        );
 
         // -- Concepts (spec researchcluster) ------------------------------
         // Extract the cross-source concept list from the same gathered corpus
@@ -3380,8 +3380,7 @@ impl ResearchSession {
     /// * `synth` - the synthesis results, updated in place.
     /// * `router` / `router_observer` - the tier router and its event bridge.
     ///
-    /// # Returns
-    /// `Err(ResearchError::CiteCheckFailed)` when the cite-check gate closes.
+    /// An unsupported citation is flagged in place rather than failing the run.
     fn verify_and_polish(
         config: &SessionConfig,
         observer: &Arc<dyn SessionObserver>,
@@ -3389,11 +3388,11 @@ impl ResearchSession {
         synth: &mut SynthesisArtifacts,
         router: &mut TierRouter,
         router_observer: &TierRouterToSessionObserver,
-    ) -> Result<()> {
+    ) {
         // -- Cite Check (T-014) -------------------------------------------
         // Verify that every `[#N]` citation in the patched draft is backed by a
-        // source in the gathered corpus. If the failure gate closes, abort
-        // before writing the report so unsupported citations are not shipped.
+        // source in the gathered corpus. Unsupported markers are flagged
+        // `[#N?]` so they are not shipped as if verified.
         if let Some(step) = router.next_step()
             && step == RunStep::CiteCheck
         {
@@ -3409,13 +3408,23 @@ impl ResearchSession {
                 result: cite_check.clone(),
             }));
             if !cite_check.gate_open {
-                tracing::error!(
+                // Flag the unsupported markers rather than abort: one bad
+                // `[#N]` must not discard the run's gathering and synthesis.
+                // The failure stays visible in the citation-check section.
+                tracing::warn!(
                     failed = cite_check.failed_claims.len(),
-                    "research: cite-check gate closed; aborting before report shipment"
+                    "research: cite-check found unsupported citations; flagging them as [#N?]"
                 );
-                return Err(ResearchError::CiteCheckFailed {
-                    claims: cite_check.failed_claims,
-                });
+                let analysis = &mut synth.analysis;
+                analysis.summary = mark_unsupported_citations(&analysis.summary, sources);
+                for text in analysis
+                    .findings
+                    .iter_mut()
+                    .chain(analysis.top_implications.iter_mut())
+                    .chain(analysis.open_questions.iter_mut())
+                {
+                    *text = mark_unsupported_citations(text, sources);
+                }
             }
             router.finish_step(RunStep::CiteCheck, router_observer);
             synth.cite_check = cite_check;
@@ -3458,7 +3467,6 @@ impl ResearchSession {
             config.analysis.max_findings,
             sources,
         );
-        Ok(())
     }
 
     /// Build the `RESEARCH.md` document from the run state and every stage

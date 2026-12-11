@@ -4,7 +4,10 @@
 //! summary, findings, implications, and open questions for `[#N]` citations
 //! and verifies that each cited source exists in the gathered corpus and has
 //! usable content. Any unsupported citation is flagged with the
-//! `CITATION_VERIFICATION_FAILED` marker and blocks the report from shipping.
+//! `CITATION_VERIFICATION_FAILED` marker, and [`mark_unsupported_citations`]
+//! rewrites its `[#N]` marker to `[#N?]` so the report still ships (with the
+//! failure recorded in its citation-check section) instead of the whole run's
+//! gathering and synthesis being discarded over one bad marker.
 //!
 //! The checker is intentionally deterministic and does not call an LLM. It
 //! relies on the source vault invariant (FR-004): every cited claim must map
@@ -25,8 +28,9 @@ pub struct CitationCheckResult {
     pub failed_claims: Vec<String>,
     /// Human-readable issue strings for each failure.
     pub issues: Vec<String>,
-    /// `true` when the failure gate is open (i.e. the report may ship).
-    /// This is identical to `passed` for the strict implementation.
+    /// `true` when the failure gate is open (every citation is supported).
+    /// Identical to `passed`; when closed, the session flags the unsupported
+    /// markers with [`mark_unsupported_citations`] before writing the report.
     pub gate_open: bool,
 }
 
@@ -60,8 +64,8 @@ impl CitationCheckResult {
 ///   (which has no body by design but still counts as a valid cross-reference).
 ///
 /// The returned [`CitationCheckResult::passed`] is `false` as soon as any
-/// citation fails. The failure gate (`gate_open`) is closed in the same case,
-/// preventing the session from writing the report.
+/// citation fails. The failure gate (`gate_open`) is closed in the same case;
+/// the session then flags the unsupported markers in the narrative.
 #[must_use]
 pub fn check_citations(
     summary: &str,
@@ -93,11 +97,7 @@ pub fn check_citations(
                     ));
                 }
                 Some(src) => {
-                    let valid = match src {
-                        Source::Spec { .. } => true,
-                        _ => src.has_body(),
-                    };
-                    if !valid {
+                    if !source_supports_citation(src) {
                         let claim = format!(
                             "CITATION_VERIFICATION_FAILED: {source_label} in {context} points to a source with no captured body.",
                         );
@@ -130,6 +130,47 @@ pub fn check_citations(
         issues,
         gate_open: passed,
     }
+}
+
+/// `true` when `src` can back a citation: spec references carry no body by
+/// design, every other source needs a non-empty captured body.
+fn source_supports_citation(src: &Source) -> bool {
+    match src {
+        Source::Spec { .. } => true,
+        _ => src.has_body(),
+    }
+}
+
+/// Rewrite each unsupported `[#N]` marker in `text` to `[#N?]`.
+///
+/// A marker is unsupported when `N` is out of range or its source cannot back
+/// a citation (see [`check_citations`]). The `?` form no longer matches the
+/// citation syntax, so later passes do not resolve it to a source, while the
+/// reader still sees that the claim had a citation that failed verification.
+///
+/// # Arguments
+/// * `text` - narrative text that may contain `[#N]` markers.
+/// * `sources` - the sources the markers index into (1-based).
+///
+/// # Returns
+/// The text with only the unsupported markers rewritten.
+#[must_use]
+pub fn mark_unsupported_citations(text: &str, sources: &[Source]) -> String {
+    crate::polarity::citation_re()
+        .replace_all(text, |cap: &regex::Captures<'_>| {
+            let supported = cap[1]
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|i| sources.get(i))
+                .is_some_and(source_supports_citation);
+            if supported {
+                cap[0].to_string()
+            } else {
+                format!("[#{}?]", &cap[1])
+            }
+        })
+        .into_owned()
 }
 
 #[cfg(test)]

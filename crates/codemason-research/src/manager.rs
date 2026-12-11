@@ -99,13 +99,6 @@ pub enum ResearchError {
     /// The iterative research engine failed during a multi-iteration pass.
     #[error("iterative research engine failed: {0}")]
     EngineRunFailed(String),
-    /// The cite-check gate closed because a cited source was missing or its
-    /// captured body did not support the claim (FR-006, FR-014).
-    #[error("cite-check failed: {claims:?}")]
-    CiteCheckFailed {
-        /// Failed claims, each prefixed with `CITATION_VERIFICATION_FAILED`.
-        claims: Vec<String>,
-    },
     /// The configured analysis provider is not available.
     #[error("research provider not available: {0}")]
     ProviderNotAvailable(String),
