@@ -84,6 +84,11 @@ pub const DEFAULT_MAX_WEB_RESULTS: usize = 500;
 /// gather pass (Milestone B-004).
 pub const DEFAULT_FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Longest a page summary (one LLM call) may take before the page keeps its
+/// full body instead. The provider stream has no deadline of its own, so
+/// without this one stalled summary held its fetch slot indefinitely.
+const PAGE_SUMMARY_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Default upper bound on the number of concurrent page fetches issued during
 /// the capture phase of [`WebGatherer::gather_with_observer`]. 10 is a safe
 /// middle ground: fast enough to keep wall-clock latency low when a search
@@ -1239,6 +1244,8 @@ pub struct WebGatherer {
     /// full body is still written to the vault so citations can trace back to
     /// the captured source (FR-003, FR-018).
     summarizer: Option<Arc<dyn crate::page_summarizer::PageSummarizer>>,
+    /// Bound on one page summary; [`PAGE_SUMMARY_TIMEOUT`] by default.
+    page_summary_timeout: Duration,
     /// Optional run-scoped search budget. When configured, each sub-query
     /// search reserves one call from the shared counter before issuing any
     /// provider request; once exhausted, remaining sub-queries are skipped.
@@ -1317,6 +1324,7 @@ impl WebGatherer {
             oa_client: Some(Arc::new(ReqwestOpenAccessClient::new(None))),
             phase_deadline: None,
             summarizer: None,
+            page_summary_timeout: PAGE_SUMMARY_TIMEOUT,
             search_budget: None,
             query_cache: None,
             provider_stats: None,
@@ -1687,7 +1695,7 @@ impl WebGatherer {
         let captured_at = chrono::Utc::now();
         let mut summary_text: Option<String> = None;
         let body_for_source: String = if let Some(sum) = self.summarizer.as_ref() {
-            match sum.summarize_page(&page.url, &page.body).await {
+            match self.summarize_bounded(sum, &page.url, &page.body).await {
                 Ok(page_summary) => {
                     summary_text = Some(page_summary.summary.clone());
                     page_summary.summary
@@ -2300,100 +2308,55 @@ impl WebGatherer {
         // allowance above.
         let candidate_total = hits_by_url.len();
         let capped_count = candidate_total.saturating_sub(fetch_budget);
+        // Each candidate's whole capture (fetch, open-access recovery, page
+        // summary, vault store) runs inside its own future under
+        // `fetch_concurrency` (R-13). Draining the stream only collects
+        // results: awaiting a summary in the loop stalled every other
+        // in-flight fetch, so the summaries ran one after another and a
+        // fetch left unpolled meanwhile ran out its own timeout. The tally
+        // and the per-query relevance cache are shared through short-lived
+        // locks that are never held across an `.await`.
+        let tally_cell = std::sync::Mutex::new(tally);
+        let prepared_cell = std::sync::Mutex::new(prepared_queries);
         let fetch_futures =
             hits_by_url
                 .into_iter()
                 .take(fetch_budget)
                 .enumerate()
                 .map(|(index, (query, hit))| {
-                    fetch_candidate(fetch_tool.clone(), fetch_timeout, index, query, hit)
+                    let fetch_tool = fetch_tool.clone();
+                    let tally_cell = &tally_cell;
+                    let prepared_cell = &prepared_cell;
+                    async move {
+                        let candidate =
+                            fetch_candidate(fetch_tool.clone(), fetch_timeout, index, query, hit)
+                                .await;
+                        self.settle_candidate(
+                            candidate,
+                            observer,
+                            prepared_cell,
+                            tally_cell,
+                            &fetch_tool,
+                            fetch_timeout,
+                        )
+                        .await
+                    }
                 });
-        let mut collected: Vec<(usize, Option<Source>)> =
-            Vec::with_capacity(candidate_total.min(UNCAPTED_MAX_RESULTS));
         let mut stream = futures::stream::iter(fetch_futures).buffer_unordered(fetch_concurrency);
         // The fetch stage is deliberately NOT deadline-bounded: once the
         // search stage produced the candidate set, every candidate fetch is
         // started regardless of the phase deadline and in-flight fetches are
         // never cancelled on deadline - each fetch is still individually
         // capped by `fetch_timeout`, so the stage stays bounded.
-        while let Some(FetchedCandidate {
-            index,
-            query,
-            hit,
-            result,
-            language_fallback,
-        }) = stream.next().await
-        {
-            match result {
-                Ok(Ok(page)) => {
-                    let source = self
-                        .capture_page(
-                            index,
-                            query,
-                            hit,
-                            page,
-                            language_fallback,
-                            observer,
-                            &mut prepared_queries,
-                            &mut tally,
-                            &fetch_tool,
-                            fetch_timeout,
-                        )
-                        .await;
-                    collected.push((index, source));
-                }
-                Ok(Err(e)) => {
-                    if let Some(obs) = observer {
-                        obs.on_event(GatherEvent::FetchFailed {
-                            url: hit.url.clone(),
-                            error: e.to_string(),
-                        });
-                    }
-                    tracing::warn!(
-                        query = %query,
-                        url = %hit.url,
-                        error = %e,
-                        "research: webfetch failed; skipping"
-                    );
-                    tally.fetch_failed(&hit.search_engine, classify_fetch_failure(&e));
-                    self.log_rejected(
-                        &hit.url,
-                        &query,
-                        &hit.title,
-                        &hit.search_tool,
-                        &hit.search_engine,
-                        &e.to_string(),
-                        None,
-                    );
-                    collected.push((index, None));
-                }
-                Err(_) => {
-                    let error = format!("fetch timed out after {}s", fetch_timeout.as_secs());
-                    if let Some(obs) = observer {
-                        obs.on_event(GatherEvent::FetchFailed {
-                            url: hit.url.clone(),
-                            error: error.clone(),
-                        });
-                    }
-                    tracing::warn!(
-                        query = %query,
-                        url = %hit.url,
-                        "research: webfetch timed out; skipping"
-                    );
-                    tally.fetch_failed(&hit.search_engine, FetchFailureKind::Timeout);
-                    self.log_rejected(
-                        &hit.url,
-                        &query,
-                        &hit.title,
-                        &hit.search_tool,
-                        &hit.search_engine,
-                        &error,
-                        None,
-                    );
-                    collected.push((index, None));
-                }
-            }
+        let mut collected: Vec<(usize, Option<Source>)> =
+            Vec::with_capacity(candidate_total.min(UNCAPTED_MAX_RESULTS));
+        while let Some(entry) = stream.next().await {
+            collected.push(entry);
         }
+        drop(stream);
+        let tally = tally_cell
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Ok(self.finish_sweep(
             collected,
             queries,
@@ -2405,6 +2368,107 @@ impl WebGatherer {
             deadline_secs,
             observer,
         ))
+    }
+
+    /// Turn one fetched candidate into its gather entry: capture the page
+    /// (relevance, open-access recovery, summary, vault store) or record why
+    /// it failed. Runs inside the candidate's own fan-out future.
+    ///
+    /// # Arguments
+    /// * `candidate` - the fetch result for one search hit.
+    /// * `observer` - receives the capture or failure event.
+    /// * `prepared_queries` - per-query relevance cache shared by the sweep.
+    /// * `tally` - the sweep's counters.
+    /// * `fetch_tool` / `fetch_timeout` - used by open-access recovery.
+    ///
+    /// # Returns
+    /// The candidate's index and its source, when one was captured.
+    #[allow(clippy::too_many_arguments)]
+    async fn settle_candidate(
+        &self,
+        candidate: FetchedCandidate,
+        observer: Option<&dyn GatherObserver>,
+        prepared_queries: &std::sync::Mutex<std::collections::HashMap<Arc<str>, PreparedQuery>>,
+        tally: &std::sync::Mutex<SweepTally>,
+        fetch_tool: &Arc<dyn WebFetchTool>,
+        fetch_timeout: Duration,
+    ) -> (usize, Option<Source>) {
+        let FetchedCandidate {
+            index,
+            query,
+            hit,
+            result,
+            language_fallback,
+        } = candidate;
+        match result {
+            Ok(Ok(page)) => {
+                let source = self
+                    .capture_page(
+                        index,
+                        query,
+                        hit,
+                        page,
+                        language_fallback,
+                        observer,
+                        prepared_queries,
+                        tally,
+                        fetch_tool,
+                        fetch_timeout,
+                    )
+                    .await;
+                (index, source)
+            }
+            Ok(Err(e)) => {
+                if let Some(obs) = observer {
+                    obs.on_event(GatherEvent::FetchFailed {
+                        url: hit.url.clone(),
+                        error: e.to_string(),
+                    });
+                }
+                tracing::warn!(
+                    query = %query,
+                    url = %hit.url,
+                    error = %e,
+                    "research: webfetch failed; skipping"
+                );
+                lock_unpoisoned(tally).fetch_failed(&hit.search_engine, classify_fetch_failure(&e));
+                self.log_rejected(
+                    &hit.url,
+                    &query,
+                    &hit.title,
+                    &hit.search_tool,
+                    &hit.search_engine,
+                    &e.to_string(),
+                    None,
+                );
+                (index, None)
+            }
+            Err(_) => {
+                let error = format!("fetch timed out after {}s", fetch_timeout.as_secs());
+                if let Some(obs) = observer {
+                    obs.on_event(GatherEvent::FetchFailed {
+                        url: hit.url.clone(),
+                        error: error.clone(),
+                    });
+                }
+                tracing::warn!(
+                    query = %query,
+                    url = %hit.url,
+                    "research: webfetch timed out; skipping"
+                );
+                lock_unpoisoned(tally).fetch_failed(&hit.search_engine, FetchFailureKind::Timeout);
+                self.log_rejected(
+                    &hit.url,
+                    &query,
+                    &hit.title,
+                    &hit.search_tool,
+                    &hit.search_engine,
+                    &error,
+                    None,
+                );
+                (index, None)
+            }
+        }
     }
 
     /// Close a gather pass that captured candidates: restore search-ranking
@@ -2925,8 +2989,8 @@ impl WebGatherer {
         page: WebFetchedPage,
         language_fallback: Option<String>,
         observer: Option<&dyn GatherObserver>,
-        prepared_queries: &mut std::collections::HashMap<Arc<str>, PreparedQuery>,
-        tally: &mut SweepTally,
+        prepared_queries: &std::sync::Mutex<std::collections::HashMap<Arc<str>, PreparedQuery>>,
+        tally: &std::sync::Mutex<SweepTally>,
         fetch_tool: &Arc<dyn WebFetchTool>,
         fetch_timeout: Duration,
     ) -> Option<Source> {
@@ -2957,13 +3021,13 @@ impl WebGatherer {
         } else {
             // Post-fetch relevance, reusing the prepared query built
             // by the pre-filter (PERF-068).
-            let prepared = prepared_queries
+            lock_unpoisoned(prepared_queries)
                 .entry(Arc::clone(&query))
-                .or_insert_with(|| PreparedQuery::new(&query));
-            prepared.label(&title, &hit.snippet, &page.url)
+                .or_insert_with(|| PreparedQuery::new(&query))
+                .label(&title, &hit.snippet, &page.url)
         };
         if !retained && !self.keep_low_relevance {
-            tally.exclude(&hit.search_engine, ExclusionReason::LowRelevance);
+            lock_unpoisoned(tally).exclude(&hit.search_engine, ExclusionReason::LowRelevance);
             tracing::info!(
                 query = %query,
                 url = %page.url,
@@ -3012,7 +3076,7 @@ impl WebGatherer {
         if let Some(span) = self.max_age
             && let Some(reason) = span.rejection_reason(page.published_at, self.age_reference)
         {
-            tally.exclude(&hit.search_engine, ExclusionReason::TooOld);
+            lock_unpoisoned(tally).exclude(&hit.search_engine, ExclusionReason::TooOld);
             tracing::info!(
                 query = %query,
                 url = %page.url,
@@ -3053,7 +3117,7 @@ impl WebGatherer {
             MIN_EXTRACTABLE_CONTENT_CHARS
         };
         if content_chars < min_chars {
-            tally.exclude(&hit.search_engine, ExclusionReason::ContentTooShort);
+            lock_unpoisoned(tally).exclude(&hit.search_engine, ExclusionReason::ContentTooShort);
             let error = if scholarly {
                 format!("scholarly abstract too short ({content_chars} < {min_chars} chars)")
             } else if encyclopedia {
@@ -3134,9 +3198,11 @@ impl WebGatherer {
             .await;
         // Credit the capture before `hit.search_engine` is moved
         // into the source below, so no clone is needed.
-        bump_engine_stats(&mut tally.per_engine, &hit.search_engine, |s| {
-            s.captured += 1
-        });
+        bump_engine_stats(
+            &mut lock_unpoisoned(tally).per_engine,
+            &hit.search_engine,
+            |s| s.captured += 1,
+        );
         Some(Source::Web {
             url: page.url.clone(),
             title,
@@ -3252,6 +3318,30 @@ impl WebGatherer {
         oa_recovery
     }
 
+    /// Summarize one page, giving up after `page_summary_timeout`.
+    ///
+    /// # Errors
+    /// The summarizer's error, or a timeout error; either way the caller
+    /// keeps the page's full body.
+    async fn summarize_bounded(
+        &self,
+        summarizer: &Arc<dyn crate::page_summarizer::PageSummarizer>,
+        url: &str,
+        body: &str,
+    ) -> anyhow::Result<crate::page_summarizer::PageSummary> {
+        tokio::time::timeout(
+            self.page_summary_timeout,
+            summarizer.summarize_page(url, body),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(anyhow::anyhow!(
+                "page summary timed out after {} ms",
+                self.page_summary_timeout.as_millis()
+            ))
+        })
+    }
+
     /// Summarize a captured page when a summarizer is configured and store it
     /// in the source vault when one is configured.
     ///
@@ -3269,7 +3359,7 @@ impl WebGatherer {
     ) -> String {
         let mut summary_text: Option<String> = None;
         let body_for_source: String = if let Some(sum) = self.summarizer.as_ref() {
-            match sum.summarize_page(&page.url, &page.body).await {
+            match self.summarize_bounded(sum, &page.url, &page.body).await {
                 Ok(page_summary) => {
                     summary_text = Some(page_summary.summary.clone());
                     tracing::info!(
@@ -3533,6 +3623,14 @@ struct FetchedCandidate {
     hit: WebSearchHit,
     result: Result<Result<WebFetchedPage, anyhow::Error>, tokio::time::error::Elapsed>,
     language_fallback: Option<String>,
+}
+
+/// Lock `mutex`, recovering the data when an earlier holder panicked: the
+/// sweep's counters stay usable rather than failing every later page.
+fn lock_unpoisoned<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Fetch one candidate (or synthesize its page from the hit for scholarly and

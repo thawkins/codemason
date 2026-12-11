@@ -3677,3 +3677,171 @@ async fn volume_cap_scales_fetch_budget_with_sub_query_count() {
     assert_eq!(result.considered_count, 6);
     assert_eq!(result.sources.len(), 6, "scaled budget covers the sweep");
 }
+
+/// A page summarizer that sleeps before answering and records the peak
+/// number of summaries in flight at once.
+struct SleepySummarizer {
+    delay: std::time::Duration,
+    in_flight: std::sync::atomic::AtomicUsize,
+    peak: std::sync::atomic::AtomicUsize,
+}
+
+impl SleepySummarizer {
+    fn new(delay: std::time::Duration) -> Self {
+        Self {
+            delay,
+            in_flight: std::sync::atomic::AtomicUsize::new(0),
+            peak: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait]
+impl crate::page_summarizer::PageSummarizer for SleepySummarizer {
+    async fn summarize_page(
+        &self,
+        url: &str,
+        _body: &str,
+    ) -> anyhow::Result<crate::page_summarizer::PageSummary> {
+        use std::sync::atomic::Ordering;
+        let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(now, Ordering::SeqCst);
+        tokio::time::sleep(self.delay).await;
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
+        Ok(crate::page_summarizer::PageSummary {
+            url: url.to_string(),
+            summary: format!("summary of {url}"),
+            summarized_at: chrono::Utc::now(),
+        })
+    }
+}
+
+/// A fetch tool whose fetch for each URL takes `stages` sleeps of `step`
+/// each, so a fetch that is not polled between stages stalls mid-way, the
+/// way a real HTTP fetch stalls between connect, headers and body.
+struct StagedFetch {
+    step: std::time::Duration,
+    stages: std::collections::HashMap<String, u32>,
+}
+
+#[async_trait]
+impl WebFetchTool for StagedFetch {
+    async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
+        for _ in 0..self.stages.get(url).copied().unwrap_or(1) {
+            tokio::time::sleep(self.step).await;
+        }
+        Ok(WebFetchedPage {
+            published_at: None,
+            url: url.to_string(),
+            title: format!("title-{url}"),
+            body: Arc::from(body256(&format!("body-{url}"))),
+            content_type: None,
+            page_type: None,
+            language: None,
+            author: None,
+        })
+    }
+
+    async fn fetch_with_limit(&self, url: &str, _max: usize) -> anyhow::Result<WebFetchedPage> {
+        self.fetch(url).await
+    }
+}
+
+fn topic_hits(n: usize) -> Vec<WebSearchHit> {
+    (0..n)
+        .map(|i| WebSearchHit {
+            url: format!("https://h{i}.example"),
+            title: format!("H{i}"),
+            snippet: "topic Rust async Tokio runtime".into(),
+            matched_query: String::new(),
+            search_tool: String::new(),
+            search_engine: String::new(),
+            author: None,
+        })
+        .collect()
+}
+
+/// R-13: a page summary is an LLM call, so the summaries of different pages
+/// run inside the fetch fan-out, up to `fetch_concurrency` at once, instead
+/// of one after another in the loop that drains it.
+#[tokio::test]
+async fn gather_summarizes_pages_concurrently() {
+    let summarizer = Arc::new(SleepySummarizer::new(std::time::Duration::from_millis(150)));
+    let search: Arc<dyn WebSearchTool> = Arc::new(FakeSearch {
+        hits: topic_hits(4),
+        calls: Mutex::new(Vec::new()),
+    });
+    let fetch: Arc<dyn WebFetchTool> = Arc::new(StagedFetch {
+        step: std::time::Duration::from_millis(1),
+        stages: std::collections::HashMap::new(),
+    });
+    let g = WebGatherer::new(search, fetch)
+        .with_fetch_concurrency(4)
+        .with_summarizer(summarizer.clone());
+    let sources = g.gather("topic", 4).await.unwrap();
+    assert_eq!(sources.len(), 4);
+    assert_eq!(
+        summarizer.peak.load(std::sync::atomic::Ordering::SeqCst),
+        4,
+        "all four page summaries should be in flight at once"
+    );
+}
+
+/// R-13: while one page is being summarized, the other in-flight fetches
+/// keep being polled, so a fetch that finishes well inside its timeout is
+/// captured rather than reported as timed out.
+#[tokio::test]
+async fn gather_does_not_time_out_fetches_while_summarizing() {
+    let summarizer = Arc::new(SleepySummarizer::new(std::time::Duration::from_millis(400)));
+    let hits = topic_hits(2);
+    // h0 takes one 40 ms stage; h1 needs five, 200 ms in all, inside the
+    // 250 ms timeout as long as it keeps being polled.
+    let stages = std::collections::HashMap::from([(hits[1].url.clone(), 5_u32)]);
+    let search: Arc<dyn WebSearchTool> = Arc::new(FakeSearch {
+        hits,
+        calls: Mutex::new(Vec::new()),
+    });
+    let fetch: Arc<dyn WebFetchTool> = Arc::new(StagedFetch {
+        step: std::time::Duration::from_millis(40),
+        stages,
+    });
+    let g = WebGatherer::new(search, fetch)
+        .with_fetch_concurrency(2)
+        .with_fetch_timeout(std::time::Duration::from_millis(250))
+        .with_summarizer(summarizer);
+    let sources = g.gather("topic", 2).await.unwrap();
+    assert_eq!(
+        sources.len(),
+        2,
+        "the slower fetch finished in time and must not be counted as timed out"
+    );
+}
+
+/// R-13: a page summary that never answers is abandoned after the summary
+/// timeout and the page keeps its full body, instead of holding its fetch
+/// slot for good.
+#[tokio::test]
+async fn gather_keeps_full_body_when_summary_times_out() {
+    let summarizer = Arc::new(SleepySummarizer::new(std::time::Duration::from_secs(3600)));
+    let search: Arc<dyn WebSearchTool> = Arc::new(FakeSearch {
+        hits: topic_hits(1),
+        calls: Mutex::new(Vec::new()),
+    });
+    let fetch: Arc<dyn WebFetchTool> = Arc::new(StagedFetch {
+        step: std::time::Duration::from_millis(1),
+        stages: std::collections::HashMap::new(),
+    });
+    let mut g = WebGatherer::new(search, fetch).with_summarizer(summarizer);
+    g.page_summary_timeout = std::time::Duration::from_millis(50);
+    let sources = tokio::time::timeout(std::time::Duration::from_secs(10), g.gather("topic", 1))
+        .await
+        .expect("a stalled summary must not stall the gather")
+        .unwrap();
+    assert_eq!(sources.len(), 1);
+    assert!(
+        sources[0]
+            .body()
+            .is_some_and(|b| b.contains("body-https://h0.example")),
+        "the page keeps its full body when the summary times out"
+    );
+}
