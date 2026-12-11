@@ -290,8 +290,8 @@ fn classify_engine(engine: &str) -> EngineClass {
 /// engine (LangSearch, Tavily) also returned the URL, a fetchable HTML page
 /// exists and the normal fetch path is preferred so the richer page body is
 /// captured instead of the concise engine-provided snippet.
-fn is_sole_engine_class(hit: &WebSearchHit, class: EngineClass) -> bool {
-    hit.search_engine
+fn is_sole_engine_class(search_engine: &str, class: EngineClass) -> bool {
+    search_engine
         .split(',')
         .map(str::trim)
         .all(|e| !e.is_empty() && classify_engine(e) == class)
@@ -308,7 +308,7 @@ fn is_sole_engine_class(hit: &WebSearchHit, class: EngineClass) -> bool {
 /// research sub-query. Scholarly hits are therefore exempt from the lexical
 /// filter and from the URL fetch - their snippet is the evidence.
 fn is_scholarly_hit(hit: &WebSearchHit) -> bool {
-    is_sole_engine_class(hit, EngineClass::Academic)
+    is_sole_engine_class(&hit.search_engine, EngineClass::Academic)
 }
 
 /// Returns `true` for encyclopedia search-engine hits that carry a page
@@ -324,7 +324,7 @@ fn is_scholarly_hit(hit: &WebSearchHit) -> bool {
 /// and from the URL fetch - their snippet (the REST API page summary) is the
 /// evidence.
 fn is_encyclopedia_hit(hit: &WebSearchHit) -> bool {
-    is_sole_engine_class(hit, EngineClass::Encyclopedia)
+    is_sole_engine_class(&hit.search_engine, EngineClass::Encyclopedia)
 }
 
 /// Field separator used to fold the search modifiers into one cache key.
@@ -1816,10 +1816,24 @@ impl WebGatherer {
                 .await
                 .map_err(|e| anyhow::anyhow!("vault search task panicked: {e}"))??
         };
+        // `--age` needs each source's publication date, which the vault does
+        // not keep: nothing in it can be shown to satisfy the window, so the
+        // run searches instead.
+        if self.max_age.is_some() {
+            return Ok(None);
+        }
         // A source captured long ago may be out of date; only recent captures
-        // stand in for a fresh search (R-17).
+        // stand in for a fresh search (R-17). An earlier run may have allowed
+        // what this one excludes, so this run's PDF and scholarly filters
+        // apply before the hits are counted.
         let cutoff = Utc::now() - chrono::Duration::days(VAULT_FRESHNESS_DAYS);
-        hits.retain(|hit| hit.fetch_timestamp >= cutoff);
+        hits.retain(|hit| {
+            hit.fetch_timestamp >= cutoff
+                && (self.allow_pdf_web_sources
+                    || classify_web_source(&hit.url, None) != WebSourceKind::Pdf)
+                && !(self.disable_scholarly
+                    && is_sole_engine_class(&hit.search_engine, EngineClass::Academic))
+        });
 
         if hits.is_empty() {
             return Ok(None);

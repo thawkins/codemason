@@ -61,6 +61,11 @@ pub const PROJECT_VAULT_TAG: &str = "project";
 /// opens, so the vault does not grow without bound.
 pub const VAULT_RETENTION_DAYS: i64 = 30;
 
+/// A stored copy older than this is replaced when its URL is captured again.
+/// Within a run (minutes apart) the first capture is kept; a later run's
+/// recapture refreshes a copy that would otherwise age out of reuse.
+pub const VAULT_REFRESH_AFTER_HOURS: i64 = 24;
+
 /// Metadata stored in the vault for one captured web source (FR-003).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultSource {
@@ -230,15 +235,7 @@ impl SourceVault {
                 "DELETE FROM vault_sources WHERE run_tag = ?1 AND source_id = ?2",
                 params![self.run_tag, source_id],
             )?;
-            if let Err(e) = fs::remove_file(content_path)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                tracing::warn!(
-                    path = %content_path,
-                    error = %e,
-                    "research vault: failed to remove a pruned source file"
-                );
-            }
+            remove_raw_file(Path::new(content_path));
         }
         Ok(stale.len())
     }
@@ -331,25 +328,30 @@ impl SourceVault {
     }
 
     /// Store a new source in the vault, or return the existing record if the
-    /// same URL has already been captured for this run.
+    /// same URL has already been captured for this run. An existing copy
+    /// older than [`VAULT_REFRESH_AFTER_HOURS`] is replaced by this capture,
+    /// keeping its id.
     ///
     /// The body text is written to a raw-content file and also indexed for
     /// full-text search.
     pub fn store(&self, source: &NewVaultSource) -> Result<VaultSource> {
-        // Hold the connection lock across the lookup and the insert so the
-        // URL-dedup check and the write are atomic: two concurrent `store`
-        // calls for the same URL would otherwise both pass the check (each
-        // `source_id` is a fresh UUID, so the `UNIQUE(source_id)` index does
-        // not catch a URL duplicate) and insert two rows for one URL.
+        // Hold the connection lock across the lookup and the write so this
+        // vault's own callers cannot interleave. Another connection to the
+        // same database (a concurrent run) is kept out by the unique
+        // `(run_tag, url)` index: its duplicate insert does nothing.
         let conn = self.lock_conn()?;
+        let fetch_timestamp = source.fetch_timestamp();
 
-        // Deduplicate within the run by URL.
         if let Some(existing) = find_by_url_on(&conn, &self.run_tag, &source.url)? {
-            return Ok(existing);
+            let refresh_before =
+                fetch_timestamp - chrono::Duration::hours(VAULT_REFRESH_AFTER_HOURS);
+            if existing.fetch_timestamp >= refresh_before {
+                return Ok(existing);
+            }
+            return self.refresh_on(&conn, existing, source, fetch_timestamp);
         }
 
         let source_id = Uuid::new_v4().to_string();
-        let fetch_timestamp = source.fetch_timestamp();
         let content_hash = blake3::hash(source.body_text.as_bytes())
             .to_hex()
             .to_string();
@@ -357,11 +359,12 @@ impl SourceVault {
 
         atomic_write_file(&content_path, source.body_text.as_bytes())?;
 
-        conn.execute(
+        let inserted = conn.execute(
             "INSERT INTO vault_sources
                (source_id, run_tag, url, title, fetch_timestamp, search_tool, search_engine,
                 media_type, content_path, content_hash, body_text, summary_text)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+               ON CONFLICT(run_tag, url) DO NOTHING",
             params![
                 source_id,
                 self.run_tag,
@@ -377,6 +380,13 @@ impl SourceVault {
                 source.summary_text,
             ],
         )?;
+        if inserted == 0 {
+            // Another connection stored this URL between the lookup and the
+            // insert: keep its record and drop the file written for ours.
+            remove_raw_file(&content_path);
+            return find_by_url_on(&conn, &self.run_tag, &source.url)?
+                .ok_or_else(|| SourceVaultError::SourceNotFound(source.url.clone()));
+        }
 
         let id = conn.last_insert_rowid();
         drop(conn);
@@ -395,6 +405,56 @@ impl SourceVault {
             content_hash,
             body_text: source.body_text.clone(),
             summary_text: source.summary_text.clone(),
+        })
+    }
+
+    /// Replace a stale stored copy with a fresh capture of the same URL,
+    /// keeping its row and source id.
+    fn refresh_on(
+        &self,
+        conn: &Connection,
+        existing: VaultSource,
+        source: &NewVaultSource,
+        fetch_timestamp: DateTime<Utc>,
+    ) -> Result<VaultSource> {
+        let content_hash = blake3::hash(source.body_text.as_bytes())
+            .to_hex()
+            .to_string();
+        let content_path = self.content_path(&existing.source_id, &source.media_type);
+        atomic_write_file(&content_path, source.body_text.as_bytes())?;
+        if content_path != existing.content_path {
+            remove_raw_file(&existing.content_path);
+        }
+        conn.execute(
+            "UPDATE vault_sources
+               SET title = ?1, fetch_timestamp = ?2, search_tool = ?3, search_engine = ?4,
+                   media_type = ?5, content_path = ?6, content_hash = ?7, body_text = ?8,
+                   summary_text = ?9
+             WHERE id = ?10",
+            params![
+                source.title,
+                fetch_timestamp.to_rfc3339(),
+                source.search_tool,
+                source.search_engine,
+                source.media_type,
+                content_path.to_string_lossy().as_ref(),
+                content_hash,
+                source.body_text,
+                source.summary_text,
+                existing.id,
+            ],
+        )?;
+        Ok(VaultSource {
+            title: source.title.clone(),
+            fetch_timestamp,
+            search_tool: source.search_tool.clone(),
+            search_engine: source.search_engine.clone(),
+            media_type: source.media_type.clone(),
+            content_path,
+            content_hash,
+            body_text: source.body_text.clone(),
+            summary_text: source.summary_text.clone(),
+            ..existing
         })
     }
 
@@ -514,6 +574,34 @@ impl SourceVault {
         // need the column added. SQLite does not support `ADD COLUMN IF NOT
         // EXISTS`, so we ignore the error when the column already exists.
         let _ = conn.execute("ALTER TABLE vault_sources ADD COLUMN summary_text TEXT", []); // INTENTIONAL: column may already exist (migration)
+
+        // One row per URL in a run, enforced by the database so that two
+        // connections (concurrent runs sharing the project vault) cannot both
+        // insert it. A vault written before the index existed may hold
+        // duplicates: keep each URL's newest row and remove the others with
+        // their raw files before creating it.
+        let duplicates: Vec<String> = {
+            let mut stmt = conn.prepare(
+                "SELECT content_path FROM vault_sources WHERE id NOT IN
+                   (SELECT MAX(id) FROM vault_sources GROUP BY run_tag, url)",
+            )?;
+            let paths = stmt.query_map([], |row| row.get(0))?;
+            paths.collect::<std::result::Result<_, _>>()?
+        };
+        if !duplicates.is_empty() {
+            conn.execute(
+                "DELETE FROM vault_sources WHERE id NOT IN
+                   (SELECT MAX(id) FROM vault_sources GROUP BY run_tag, url)",
+                [],
+            )?;
+            for path in &duplicates {
+                remove_raw_file(Path::new(path));
+            }
+        }
+        conn.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_vault_sources_run_tag_url_unique
+                ON vault_sources(run_tag, url);",
+        )?;
         Ok(())
     }
 
@@ -662,6 +750,21 @@ fn row_to_source(row: &rusqlite::Row<'_>) -> Result<VaultSource> {
 }
 
 /// Reject run tags that are empty or would escape the intended directory.
+/// Remove a raw content file the index no longer points at. A file that is
+/// already gone is fine; any other failure is logged, since the row is what
+/// matters and a stray file only costs disk.
+fn remove_raw_file(path: &Path) {
+    if let Err(e) = fs::remove_file(path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            path = %path.display(),
+            error = %e,
+            "research vault: failed to remove a raw source file"
+        );
+    }
+}
+
 /// Remove every run directory under `vault_root` except the shared project
 /// vault: older versions opened one vault per run, and nothing read them
 /// again. Failures are logged; a missing root is nothing to prune.

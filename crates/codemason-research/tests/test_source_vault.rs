@@ -306,3 +306,84 @@ fn vault_prune_older_than_deletes_stale_sources_and_files() {
     let urls: Vec<String> = vault.list(10).unwrap().into_iter().map(|s| s.url).collect();
     assert_eq!(urls, ["https://example.com/new"]);
 }
+
+/// R-17: a later capture of a URL whose stored copy is stale replaces it, so
+/// the page becomes reusable again instead of waiting to be pruned.
+#[test]
+fn vault_recapture_refreshes_a_stale_copy() {
+    let temp = crate::test_temp_dir().unwrap();
+    let vault = open_vault(&temp, "refresh");
+    let mut old = sample_source("https://example.com/page", "Old", "old body");
+    old.fetch_timestamp = Some(chrono::Utc::now() - chrono::Duration::days(10));
+    let first = vault.store(&old).unwrap();
+
+    let second = vault
+        .store(&sample_source(
+            "https://example.com/page",
+            "New",
+            "new body",
+        ))
+        .unwrap();
+    assert_eq!(second.source_id, first.source_id, "the row is kept");
+    assert_eq!(second.title, "New");
+    assert!(second.fetch_timestamp > first.fetch_timestamp);
+    assert_eq!(vault.read_content(&first.source_id).unwrap(), "new body");
+    assert_eq!(vault.count().unwrap(), 1);
+}
+
+/// R-17: a vault written before URLs were unique keeps one row per URL once
+/// opened, and the database refuses a second row for it from then on.
+#[test]
+fn vault_open_removes_duplicate_urls_and_enforces_uniqueness() {
+    let temp = crate::test_temp_dir().unwrap();
+    let run_dir = temp.path().join("legacy");
+    std::fs::create_dir_all(run_dir.join("raw")).unwrap();
+    {
+        let conn = rusqlite::Connection::open(run_dir.join("vault.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE vault_sources (
+                id INTEGER PRIMARY KEY, source_id TEXT NOT NULL UNIQUE,
+                run_tag TEXT NOT NULL, url TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '', fetch_timestamp TEXT NOT NULL,
+                search_tool TEXT NOT NULL DEFAULT '', search_engine TEXT NOT NULL DEFAULT '',
+                media_type TEXT NOT NULL DEFAULT 'page', content_path TEXT NOT NULL,
+                content_hash TEXT NOT NULL, body_text TEXT NOT NULL DEFAULT '',
+                summary_text TEXT);",
+        )
+        .unwrap();
+        for (id, title) in [("a", "Older"), ("b", "Newer")] {
+            let path = run_dir.join("raw").join(format!("{id}.md"));
+            std::fs::write(&path, title).unwrap();
+            conn.execute(
+                "INSERT INTO vault_sources (source_id, run_tag, url, title, fetch_timestamp,
+                   content_path, content_hash, body_text)
+                 VALUES (?1, 'legacy', 'https://example.com/dup', ?2, ?3, ?4, 'h', ?2)",
+                rusqlite::params![
+                    id,
+                    title,
+                    chrono::Utc::now().to_rfc3339(),
+                    path.to_string_lossy()
+                ],
+            )
+            .unwrap();
+        }
+    }
+
+    let vault = open_vault(&temp, "legacy");
+    let rows = vault.list(10).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].title, "Newer", "the newest row is kept");
+    assert!(
+        !run_dir.join("raw").join("a.md").exists(),
+        "its duplicate's file goes"
+    );
+
+    let conn = rusqlite::Connection::open(run_dir.join("vault.db")).unwrap();
+    let duplicate = conn.execute(
+        "INSERT INTO vault_sources (source_id, run_tag, url, fetch_timestamp, content_path,
+           content_hash)
+         VALUES ('c', 'legacy', 'https://example.com/dup', 'x', 'p', 'h')",
+        [],
+    );
+    assert!(duplicate.is_err(), "a second row for the URL is refused");
+}

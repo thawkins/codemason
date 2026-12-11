@@ -2278,6 +2278,74 @@ async fn gather_ignores_stale_vault_sources() {
     assert!(result.sources.is_empty(), "the stale source is not reused");
 }
 
+/// How many searches a gather issues when the vault holds one fresh source
+/// at `url` from `engine`, with the gatherer configured by `configure`.
+async fn searches_with_vaulted(
+    url: &str,
+    engine: &str,
+    configure: impl FnOnce(WebGatherer) -> WebGatherer,
+) -> usize {
+    #[derive(Default)]
+    struct CountingSearch {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait]
+    impl WebSearchTool for CountingSearch {
+        async fn search(&self, _query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Vec::new())
+        }
+    }
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let vault = SourceVault::open_with_root(&tmp.path().join("vault"), "filters").unwrap();
+    vault
+        .store(&NewVaultSource {
+            url: url.into(),
+            title: "Rust Async Runtime".into(),
+            fetch_timestamp: Some(Utc::now()),
+            search_tool: "mf_search".into(),
+            search_engine: engine.into(),
+            media_type: "page".into(),
+            content_type: None,
+            body_text: body256("vaulted rust async runtime content"),
+            summary_text: None,
+        })
+        .unwrap();
+    let search = Arc::new(CountingSearch::default());
+    let g = configure(
+        WebGatherer::new(search.clone(), Arc::new(FakeFetch::default()))
+            .with_vault(Arc::new(vault)),
+    );
+    let _ = g.gather_with_observer("rust async runtime", 5, None).await;
+    search.calls.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// R-17: a vaulted source only stands in for a search when this run would
+/// have accepted it: PDFs need `--use-pdf`, scholarly sources need
+/// `--papers`, and `--age` needs publication dates the vault does not keep.
+#[tokio::test]
+async fn gather_applies_run_filters_to_vault_sources() {
+    let page = "https://vaulted.example/page";
+    assert_eq!(
+        searches_with_vaulted(page, "langsearch", |g| g).await,
+        0,
+        "control: an eligible vaulted page skips the search"
+    );
+    assert!(
+        searches_with_vaulted("https://vaulted.example/paper.pdf", "langsearch", |g| g).await > 0,
+        "a vaulted PDF without --use-pdf"
+    );
+    assert!(
+        searches_with_vaulted(page, "openalex", |g| g.with_disable_scholarly(true)).await > 0,
+        "a vaulted scholarly source without --papers"
+    );
+    let span = crate::source_age::AgeSpan::parse("30d").unwrap();
+    assert!(
+        searches_with_vaulted(page, "langsearch", |g| g.with_max_age(Some(span))).await > 0,
+        "a vaulted source under --age"
+    );
+}
+
 #[tokio::test]
 async fn gather_falls_back_to_search_when_vault_has_no_matches() {
     let tmp = target_temp::test_temp_dir().unwrap();
