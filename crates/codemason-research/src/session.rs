@@ -1860,17 +1860,36 @@ impl ResearchSession {
         }
         let (final_engine, model_label) =
             self.final_report_engine(config.models.final_report_model.as_deref());
-        let (analysis, engine_outcome) = self
+        // A synthesis failure falls back to the mechanical digest, as in the
+        // tiered path, so the researchers' gathered sources still ship.
+        let (analysis, synth_outcome, synth_detail) = match self
             .synthesize(&name, topic, &merged_sources, brief, &final_engine)
             .await
-            .map_err(|e| {
-                ResearchError::EngineRunFailed(format!("supervisor synthesis failed: {e}"))
-            })?;
-        let synth_outcome = map_analysis_outcome(engine_outcome);
+        {
+            Ok((analysis, engine_outcome)) => {
+                (analysis, map_analysis_outcome(engine_outcome), None)
+            }
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    "research: supervisor synthesis failed; falling back to mechanical summary"
+                );
+                let detail = e.to_string();
+                let mut analysis = AnalysisResult::default();
+                Self::fill_fallback_analysis(
+                    &mut analysis,
+                    &merged_sources,
+                    topic,
+                    SynthesizeOutcome::FallbackError,
+                    Some(&detail),
+                );
+                (analysis, SynthesizeOutcome::FallbackError, Some(detail))
+            }
+        };
 
         observer.on_event(SessionEvent::Synthesis(SynthesisEvent::SynthesizeResult {
             outcome: synth_outcome,
-            detail: None,
+            detail: synth_detail,
         }));
 
         // -- Finalize -----------------------------------------------------

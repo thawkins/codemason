@@ -1106,3 +1106,69 @@ async fn competitive_mode_produces_comparison_table_and_entity_profiles() {
         "competitive run must emit Done event"
     );
 }
+
+/// R-06: a supervisor-mode synthesis failure must fall back to the mechanical
+/// summary and still write the report, as the tiered path does, instead of
+/// discarding every researcher's output with `EngineRunFailed`.
+#[tokio::test]
+async fn supervisor_synthesis_failure_falls_back_and_writes_report() {
+    use async_trait::async_trait;
+    use codemason_research::{
+        AnalysisEngine, AnalysisResult, InputConfig, ResearchManager, ResearchMode,
+        ResearchSession, RunEngineConfig, SessionConfig,
+    };
+
+    struct FailingEngine;
+    #[async_trait]
+    impl AnalysisEngine for FailingEngine {
+        fn with_brief(&self, _brief: Option<String>) -> Arc<dyn AnalysisEngine> {
+            Arc::new(Self)
+        }
+
+        async fn analyze(
+            &self,
+            _topic: &str,
+            _sources: &[codemason_research::SourceBody],
+        ) -> anyhow::Result<AnalysisResult> {
+            Err(anyhow::anyhow!("provider returned 502"))
+        }
+    }
+
+    let tmp = crate::test_temp_dir().unwrap();
+    let research_root = tmp.path().join("research");
+    tokio::fs::create_dir_all(&research_root).await.unwrap();
+    let manager = ResearchManager::new(&research_root);
+    let session = ResearchSession::new(manager, None, None, Arc::new(FailingEngine));
+
+    let config = SessionConfig {
+        input: InputConfig {
+            topic: "Rust async".into(),
+            ..InputConfig::default()
+        },
+        engine: RunEngineConfig {
+            mode: ResearchMode::Supervisor,
+            ..RunEngineConfig::default()
+        },
+        clarify: false,
+        ..SessionConfig::default()
+    };
+    session
+        .run(
+            "rust-async-sup",
+            "Rust Async",
+            &config,
+            Arc::new(codemason_research::NoopObserver),
+        )
+        .await
+        .expect("a synthesis failure must not abort a supervisor run");
+
+    let body = tokio::fs::read_to_string(
+        crate::research_report_path(&research_root, "rust-async-sup").await,
+    )
+    .await
+    .unwrap();
+    assert!(
+        body.contains("provider returned 502"),
+        "RESEARCH.md should surface the synthesis error detail\n{body}"
+    );
+}
