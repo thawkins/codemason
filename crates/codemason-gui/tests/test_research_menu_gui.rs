@@ -1126,3 +1126,23 @@ fn test_research_view_prepares_the_report_once() {
         "a section far below the view is not laid out"
     );
 }
+
+/// R-27: a long List draws only the rows in view.
+#[test]
+fn test_research_list_draws_only_visible_rows() {
+    let scratch = Scratch::new("list-many");
+    for n in 0..120 {
+        scratch.item(&format!("topic-{n:03}"), &format!("Topic {n:03}"));
+    }
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    assert_eq!(
+        harness.state().app().research_list_rows().map(<[_]>::len),
+        Some(120)
+    );
+    let drawn = harness
+        .query_all_by_label_contains(&format!("{VIEW_LABEL} topic-"))
+        .count();
+    assert!(drawn > 0, "the first rows are drawn");
+    assert!(drawn < 40, "only the rows in view are drawn: {drawn}");
+}
