@@ -190,6 +190,10 @@ impl GatherObserver for StateGatherForwarder {
                 self.observer
                     .on_event(SessionEvent::QueriesDecomposed { queries });
             }
+            GatherEvent::QuerySearched { query } => {
+                self.observer
+                    .on_event(SessionEvent::WebQuerySearched { query });
+            }
             GatherEvent::SourceCaptured {
                 url,
                 title,

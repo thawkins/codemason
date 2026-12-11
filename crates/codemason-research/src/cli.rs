@@ -1463,6 +1463,9 @@ pub fn session_event_json(event: &crate::session::SessionEvent) -> String {
         SessionEvent::QueriesDecomposed { queries } => {
             ("queries", serde_json::json!({ "queries": queries }))
         }
+        SessionEvent::WebQuerySearched { query } => {
+            ("query_searched", serde_json::json!({ "query": query }))
+        }
         SessionEvent::WebCaptured {
             url,
             title,

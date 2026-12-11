@@ -661,13 +661,12 @@ fn settled_plan_card_height(rows: RowHeights) -> f32 {
 }
 
 /// The estimated height of a research run's collapsed card, in points: the
-/// card's padding, its header, the topic, the phase rail, the activity line,
-/// the counts and the disclosure row.
+/// card's padding, its header, the progress line, the topic, the phase rail,
+/// the activity line, the counts and the disclosure row.
 ///
-/// This is the card once the run has stopped, which is the tallest it takes: a
-/// running card draws no rail, activity line or counts (see
-/// [`crate::panels::research_widget`]), so the estimate runs a few rows long
-/// until the run ends and the measured height replaces it.
+/// This is the running card (R-30), which is the tallest it takes: it adds a
+/// progress line under its header that a stopped card drops, so the estimate
+/// runs one row long once the run ends and the measured height replaces it.
 ///
 /// Its opened log is not modelled, as an opened Auto-fix row's details are
 /// not: the estimate only has to be close, because the card is measured once
@@ -681,16 +680,17 @@ fn settled_plan_card_height(rows: RowHeights) -> f32 {
 ///
 /// The height the card is expected to take.
 fn research_card_height(rows: RowHeights) -> f32 {
-    // The header, the topic, the activity and the counts are one row each; the
-    // rail is a node and the label beneath it; the disclosure is a dense row.
+    // The header, the progress line, the topic, the activity and the counts
+    // are one row each; the rail is a node and the label beneath it; the
+    // disclosure is a dense row.
     let labels = rows.label.mul_add(
-        4.0,
+        5.0,
         crate::material::stepper::NODE + crate::material::stepper::LABEL_GAP,
     );
     let chrome = CARD_PADDING.mul_add(2.0, crate::material::list::DENSE_HEIGHT);
     // The card spaces its bands by `space::SM`, with a tighter gap either side
     // of the rail.
-    let gaps = space::SM.mul_add(4.0, space::XS * 2.0);
+    let gaps = space::SM.mul_add(5.0, space::XS * 2.0);
     CARD_STROKE.mul_add(2.0, labels + chrome + gaps)
 }
 

@@ -111,6 +111,15 @@ pub struct ResearchProgress {
     /// Specs referenced with `--use-specs`, counted like
     /// [`Self::local_count`].
     pub spec_count: usize,
+    /// How many web sub-queries the topic was decomposed into, once the
+    /// `QueriesDecomposed` event has reported them (R-30).
+    pub queries_total: Option<usize>,
+    /// How many of those sub-queries have finished searching (R-30):
+    /// counted, not logged, like [`Self::local_count`].
+    pub queries_done: usize,
+    /// When the tracker was built, which is when the run started: the card's
+    /// header states the time since (R-30).
+    pub started_at: std::time::Instant,
     /// How many times the run's transcript message has been rewritten
     /// (R-24). Read by tests and diagnostics to check the refresh throttle.
     pub message_refreshes: u64,
@@ -186,6 +195,9 @@ impl ResearchProgress {
             excluded_live: 0,
             local_count: 0,
             spec_count: 0,
+            queries_total: None,
+            queries_done: 0,
+            started_at: std::time::Instant::now(),
             message_refreshes: 0,
             last_refresh: None,
             refresh_pending: false,
@@ -290,6 +302,12 @@ impl ResearchProgress {
         } else if phase == SessionPhase::Web && status == StepStatus::Excluded {
             self.excluded_live += 1;
             return;
+        } else if phase == SessionPhase::Web
+            && status == StepStatus::Done
+            && detail.starts_with("searched ")
+        {
+            self.queries_done += 1;
+            return;
         } else if phase == SessionPhase::Local
             && status == StepStatus::Done
             && detail.starts_with("captured ")
@@ -302,6 +320,18 @@ impl ResearchProgress {
         {
             self.spec_count += 1;
             return;
+        }
+
+        // The decomposition stays a log line (it lists the queries); its
+        // count is the denominator of the card's `done/total queries`.
+        if phase == SessionPhase::Web
+            && status == StepStatus::Done
+            && let Some(count) = detail
+                .strip_prefix("decomposed into ")
+                .and_then(|rest| rest.split(' ').next())
+                .and_then(|n| n.parse::<usize>().ok())
+        {
+            self.queries_total = Some(count);
         }
 
         // Render a distinct single-shot deadline notice when the web phase
@@ -455,6 +485,15 @@ impl ResearchProgress {
         for note in &self.notes {
             out.push_str(&format!("  {note}\n"));
         }
+        if self.queries_done > 0 {
+            out.push_str(&format!(
+                "[totals] Web queries searched: {}{}\n",
+                self.queries_done,
+                self.queries_total
+                    .map(|total| format!(" of {total}"))
+                    .unwrap_or_default()
+            ));
+        }
         if self.local_count > 0 || self.spec_count > 0 {
             out.push_str(&format!(
                 "[totals] Local sources: {} file(s), {} spec(s)\n",
@@ -590,6 +629,17 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
                 };
                 (SessionPhase::Web, "queries", detail, None, 0, 0, 0)
             }
+            // Counted by the tracker (R-30), never logged: the card states
+            // done/total queries instead of a line per query.
+            SessionEvent::WebQuerySearched { query } => (
+                SessionPhase::Web,
+                "query_searched",
+                format!("searched {}", sanitize_for_display(query)),
+                None,
+                0,
+                0,
+                0,
+            ),
             SessionEvent::WebSearchFailed { error } => (
                 SessionPhase::Web,
                 "error",
@@ -1290,8 +1340,8 @@ pub fn decode_progress_event(message: &str) -> Option<DecodedProgress> {
     let phase = parse_phase(&payload.phase)?;
     let status = match payload.status.as_str() {
         "started" | "in_progress" | "pending" => StepStatus::Started,
-        "completed" | "captured" | "done" | "queries" | "preview" | "config" | "event"
-        | "tier done" => StepStatus::Done,
+        "completed" | "captured" | "done" | "queries" | "query_searched" | "preview" | "config"
+        | "event" | "tier done" => StepStatus::Done,
         "failed" | "failed_url" | "error" => StepStatus::Error,
         "excluded_url" => StepStatus::Excluded,
         "skipped" => StepStatus::Skipped,

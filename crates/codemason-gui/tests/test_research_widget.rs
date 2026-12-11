@@ -12,7 +12,7 @@ use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, Step
 use codemason_gui::material::stepper::StepState;
 use codemason_gui::panels::research_widget::{
     CANCELLED_WORD, COMPLETE_WORD, Outcome, PHASES_LABEL, PhaseRow, STOP_LABEL, TOOL_LABEL,
-    activity, counters, deadline_fraction, outcome, phase_rows, phase_title, run_ui,
+    activity, counters, deadline_fraction, outcome, phase_rows, phase_title, progress_line, run_ui,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -270,10 +270,15 @@ fn test_research_widget_phase_titles_are_readable() {
     assert_eq!(phase_title("future_phase"), "future_phase");
 }
 
+/// R-30: a running card draws its rail with the current phase, and a line
+/// saying how far the run has got. (Before R-30 a running card drew no rail;
+/// the plan changed that rule, so this test replaced the one pinning it.)
 #[test]
-fn test_research_widget_draws_one_group_and_no_rail_while_running() {
+fn test_research_widget_draws_one_group_and_the_rail_while_running() {
     let palette = support_material::palette();
-    let progress = searching();
+    let mut progress = searching();
+    progress.queries_total = Some(20);
+    progress.queries_done = 12;
     let harness = support_material::builder()
         .with_size(egui::vec2(600.0, 320.0))
         .build_ui(move |ui| {
@@ -287,14 +292,42 @@ fn test_research_widget_draws_one_group_and_no_rail_while_running() {
             );
         });
     harness.get_by_role_and_label(Role::Group, &format!("{TOOL_LABEL} rust-async"));
-    // A running card is its headline, its topic, the web phase's window and the
-    // log it stands in for: the rail summarises what the run did, so it appears
-    // once the run has stopped (see
-    // [`test_research_widget_draws_a_completed_run_as_complete`]).
     assert!(
-        harness.query_by_label_contains(PHASES_LABEL).is_none(),
-        "a running card carries no rail"
+        harness.query_by_label_contains(PHASES_LABEL).is_some(),
+        "a running card carries its rail"
     );
+    assert!(
+        harness
+            .query_by_label_contains("phase 2/7 - 12/20 queries")
+            .is_some(),
+        "a running card says how far the run has got"
+    );
+}
+
+/// R-30: the progress line counts the phase along the run's mode, states
+/// queries once the topic is decomposed, and the time since the run began.
+#[test]
+fn test_research_widget_progress_line_states_phase_queries_and_time() {
+    let mut progress = searching();
+    let start = progress.started_at;
+    assert_eq!(
+        progress_line(&progress, start + Duration::from_secs(5)),
+        "phase 2/7 - 5s"
+    );
+    progress.queries_total = Some(20);
+    progress.queries_done = 12;
+    assert_eq!(
+        progress_line(&progress, start + Duration::from_secs(192)),
+        "phase 2/7 - 12/20 queries - 3m12s"
+    );
+    let mut supervisor = ResearchProgress::new("s", "t");
+    supervisor.apply(
+        SessionPhase::SupervisorPlan,
+        StepStatus::Started,
+        "planning",
+    );
+    let start = supervisor.started_at;
+    assert_eq!(progress_line(&supervisor, start), "phase 2/5 - 0s");
 }
 
 #[test]

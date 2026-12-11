@@ -450,3 +450,42 @@ fn note_leaves_the_phase_steps_alone() {
     assert_eq!(progress.notes, vec!["o refused: a second run".to_string()]);
     assert!(progress.render().contains("  o refused: a second run\n"));
 }
+
+// ---------------------------------------------------------------------------
+// R-30: query counters
+// ---------------------------------------------------------------------------
+
+/// Decode `event` as the TUI observer would and apply it to `p`.
+fn feed(p: &mut ResearchProgress, event: &SessionEvent) {
+    let decoded = decode_progress_event(&encode_progress_event("run", "topic", event))
+        .expect("every session event decodes");
+    p.apply(decoded.phase, decoded.status, decoded.detail);
+}
+
+#[test]
+fn queries_are_counted_from_the_decomposition_and_each_search() {
+    let mut p = ResearchProgress::new("run", "topic");
+    feed(
+        &mut p,
+        &SessionEvent::QueriesDecomposed {
+            queries: vec!["a".into(), "b".into(), "c".into()],
+        },
+    );
+    assert_eq!(p.queries_total, Some(3));
+    let logged = p.steps.len();
+    for query in ["a", "b"] {
+        feed(
+            &mut p,
+            &SessionEvent::WebQuerySearched {
+                query: query.into(),
+            },
+        );
+    }
+    assert_eq!(p.queries_done, 2);
+    assert_eq!(
+        p.steps.len(),
+        logged,
+        "a finished query is counted, not logged"
+    );
+    assert!(p.render().contains("Web queries searched: 2 of 3"));
+}

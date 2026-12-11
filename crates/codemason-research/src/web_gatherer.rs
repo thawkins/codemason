@@ -987,6 +987,12 @@ pub enum GatherEvent {
         /// Sub-queries that will be issued to the search tool.
         queries: Vec<String>,
     },
+    /// One sub-query's search finished, with or without hits, so a surface
+    /// can show how many of the decomposed queries are done (R-30).
+    QuerySearched {
+        /// The sub-query whose search finished.
+        query: String,
+    },
     /// A single candidate page was fetched and captured as a source.
     /// Emitted inline as each fetch succeeds so the UI can show
     /// successfully retrieved URLs as they arrive, rather than only
@@ -2196,6 +2202,11 @@ impl WebGatherer {
             // yields, instead of cloning the query `String` per hit below.
             let query: Arc<str> =
                 Arc::from(queries.get(idx).map_or(topic, std::string::String::as_str));
+            if let Some(obs) = observer {
+                obs.on_event(GatherEvent::QuerySearched {
+                    query: query.to_string(),
+                });
+            }
             match outcome {
                 SearchCallOutcome::Ok { hits } => {
                     // `hits` is an `Arc<[WebSearchHit]>`; clone each hit out

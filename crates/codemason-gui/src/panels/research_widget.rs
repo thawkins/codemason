@@ -26,10 +26,12 @@
 //! | bar | how much of the web phase's window has gone | `Web phase: 41s left`, re-drawn every second |
 //! | disclosure | `28 steps`, opening the log these replaced | the log itself |
 //!
-//! The rail, the activity line and the counters are a summary of what the run
-//! did, so a running card does not carry them: while the marker turns the card
-//! is its headline, its topic, the web phase's window and the disclosure, and
-//! the three bands appear once the run has stopped.
+//! The rail, the activity line and the counters are drawn while the run goes
+//! as well as after it (R-30): a run takes minutes, and a card that only turns
+//! a marker says nothing about how far it has got. A running card adds one
+//! line under its header, [`progress_line`]: the phase it is in of the phases
+//! its mode runs, the web queries searched of those decomposed, and the time
+//! since it started (`phase 2/7 - 12/20 queries - 3m12s`).
 //!
 //! Three rules do the work, and they are the reason a step is not simply
 //! redrawn smaller:
@@ -405,6 +407,78 @@ pub fn counters(progress: &ResearchProgress) -> Vec<String> {
     out
 }
 
+/// The phases a tiered run goes through, in order: the denominator of
+/// [`progress_line`]'s `phase n/m` for a run that is not a supervisor run.
+const TIERED_PHASES: &[&str] = &[
+    "setup",
+    "web",
+    "local",
+    "specs",
+    "synthesize",
+    "assemble",
+    "finalize",
+];
+
+/// The phases a supervisor run goes through, in order.
+const SUPERVISOR_PHASES: &[&str] = &[
+    "setup",
+    "supervisor_plan",
+    "supervisor_delegate",
+    "supervisor_synthesize",
+    "supervisor_finalize",
+];
+
+/// How far a running card's run has got, in one line (R-30):
+/// `phase 2/7 - 12/20 queries - 3m12s`.
+///
+/// The phase is the rail's current node counted along the phases the run's
+/// mode goes through, not along the rail (which only lists the phases reported
+/// so far, so its length would grow with the count). The query part is left
+/// out until the topic has been decomposed, and the phase part until a phase
+/// has started.
+///
+/// # Arguments
+///
+/// * `progress` - the run's tracker.
+/// * `now` - the instant the elapsed time is measured to.
+///
+/// # Returns
+///
+/// The parts that are known, joined by ` - `; the elapsed time always.
+#[must_use]
+pub fn progress_line(progress: &ResearchProgress, now: Instant) -> String {
+    let mut parts = Vec::new();
+    let supervisor = progress
+        .steps
+        .iter()
+        .any(|step| step.phase.starts_with("supervisor_"));
+    let track = if supervisor {
+        SUPERVISOR_PHASES
+    } else {
+        TIERED_PHASES
+    };
+    let current = phase_rows(progress)
+        .into_iter()
+        .rfind(|row| row.state == StepState::Current)
+        .and_then(|row| track.iter().position(|phase| *phase == row.phase));
+    if let Some(index) = current {
+        parts.push(format!("phase {}/{}", index + 1, track.len()));
+    }
+    if let Some(total) = progress.queries_total {
+        parts.push(format!(
+            "{}/{total} queries",
+            progress.queries_done.min(total)
+        ));
+    }
+    let secs = now.saturating_duration_since(progress.started_at).as_secs();
+    parts.push(if secs >= 60 {
+        format!("{}m{:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{secs}s")
+    });
+    parts.join(" - ")
+}
+
 /// The suffix that makes a count read as English.
 fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
@@ -531,6 +605,19 @@ pub fn run_ui(
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = space::SM;
         stop = header(ui, palette, progress, outcome);
+        if outcome == Outcome::Running && progress.deck.is_none() {
+            line(
+                ui,
+                palette,
+                &progress_line(progress, Instant::now()),
+                text_size::SMALL,
+                rgb(palette.m3.on_surface_variant),
+                Weight::Regular,
+            );
+            // The elapsed time is stated in seconds.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
+        }
         line(
             ui,
             palette,
@@ -542,7 +629,7 @@ pub fn run_ui(
         ui.add_space(space::XS);
         match &progress.deck {
             Some(deck) => deck_body(ui, palette, progress, deck, outcome, markdown, root),
-            None => research_body(ui, palette, progress, outcome, markdown, root),
+            None => research_body(ui, palette, progress, markdown, root),
         }
     });
     let response = ui.interact(
@@ -653,34 +740,28 @@ fn state_badge(outcome: Outcome) -> Option<(BadgeTone, &'static str)> {
 /// * `ui` - the card's body.
 /// * `palette` - the colours to draw with.
 /// * `progress` - the run's live tracker.
-/// * `outcome` - whether the run is still going.
 /// * `markdown` - the transcript's markdown cache.
 /// * `root` - the folder a relative path in the log is read from.
 fn research_body(
     ui: &mut egui::Ui,
     palette: &Palette,
     progress: &ResearchProgress,
-    outcome: Outcome,
     markdown: &mut CommonMarkCache,
     root: &Path,
 ) {
-    // A running card carries no status block: its marker already says the run is
-    // under way, and the phase, the activity and the counts are the summary of
-    // what the run did, so they are drawn once it has stopped. Until then the
-    // card is its headline, its topic, the web phase's window while that window
-    // is open, and the disclosure onto the live log.
-    if outcome != Outcome::Running {
-        let rows = phase_rows(progress);
-        let steps: Vec<Step<'_>> = rows
-            .iter()
-            .map(|row| Step::new(phase_title(row.phase), row.state))
-            .collect();
-        if !steps.is_empty() {
-            stepper(ui, palette, &steps, PHASES_LABEL);
-        }
-        ui.add_space(space::XS);
-        activity_and_counts(ui, palette, progress);
+    // The rail, the activity and the counts are drawn while the run goes too
+    // (R-30), so the card says where a long run has got, not only that it is
+    // going.
+    let rows = phase_rows(progress);
+    let steps: Vec<Step<'_>> = rows
+        .iter()
+        .map(|row| Step::new(phase_title(row.phase), row.state))
+        .collect();
+    if !steps.is_empty() {
+        stepper(ui, palette, &steps, PHASES_LABEL);
     }
+    ui.add_space(space::XS);
+    activity_and_counts(ui, palette, progress);
     deadline(ui, palette, progress);
     log(
         ui,
@@ -707,33 +788,31 @@ fn deck_body(
     root: &Path,
 ) {
     let running = outcome == Outcome::Running;
-    // As for a session run, a deck run's rail and counts appear once it has
-    // stopped; its failure reason is drawn whenever there is one.
-    if !running {
-        let mut states: Vec<StepState> = deck
-            .rows
-            .iter()
-            .map(|row| stage_state(row.status))
-            .collect();
-        // The stage the run is in is the last one it started; a deck run walks its
-        // fixed list in order, so the newest start is the last one reported.
-        let current = deck
-            .rows
-            .iter()
-            .rposition(|row| row.status == DeckStepStatus::Started);
-        settle_open_states(&mut states, running, current);
-        let steps: Vec<Step<'_>> = deck
-            .rows
-            .iter()
-            .zip(states)
-            .map(|(row, state)| Step::new(row.stage.label(), state))
-            .collect();
-        if !steps.is_empty() {
-            stepper(ui, palette, &steps, STAGES_LABEL);
-        }
-        ui.add_space(space::XS);
-        activity_and_counts(ui, palette, progress);
+    // As for a session run, a deck run's rail and counts are drawn while it
+    // runs and after (R-30); its failure reason whenever there is one.
+    let mut states: Vec<StepState> = deck
+        .rows
+        .iter()
+        .map(|row| stage_state(row.status))
+        .collect();
+    // The stage the run is in is the last one it started; a deck run walks its
+    // fixed list in order, so the newest start is the last one reported.
+    let current = deck
+        .rows
+        .iter()
+        .rposition(|row| row.status == DeckStepStatus::Started);
+    settle_open_states(&mut states, running, current);
+    let steps: Vec<Step<'_>> = deck
+        .rows
+        .iter()
+        .zip(states)
+        .map(|(row, state)| Step::new(row.stage.label(), state))
+        .collect();
+    if !steps.is_empty() {
+        stepper(ui, palette, &steps, STAGES_LABEL);
     }
+    ui.add_space(space::XS);
+    activity_and_counts(ui, palette, progress);
     if let Some(reason) = &deck.failure {
         line(
             ui,
