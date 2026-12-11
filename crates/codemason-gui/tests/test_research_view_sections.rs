@@ -1,6 +1,8 @@
 //! R-25 review: the report viewer's section layout keeps the report's height
 //! whether a section is drawn or skipped, and re-measures after a resize.
 
+// Only `builder` is used here; the shared helper also has `palette`.
+#[allow(dead_code)]
 #[path = "support_material.rs"]
 mod support_material;
 
@@ -92,5 +94,22 @@ fn test_research_view_resize_remeasures_sections() {
     assert!(
         (narrowed - fresh).abs() < 1.0,
         "a resize re-measures: {narrowed} after narrowing, {fresh} measured fresh"
+    );
+}
+
+/// A `##` line inside a longer fence is code, and a `[docs][d]` link resolves
+/// to a definition in another section.
+#[test]
+fn test_research_view_sections_follow_markdown_structure() {
+    let document = prepare_document(
+        "# Report\n\nSee [docs][d].\n\n````text\n```\n## not a heading\n````\n\n\
+         ## Sources\n\n[d]: https://example.com/docs\n",
+    );
+    assert_eq!(document.sections.len(), 2, "{:#?}", document.sections);
+    assert!(document.sections[0].contains("## not a heading"));
+    assert!(
+        document.sections[0].contains("[d]: https://example.com/docs"),
+        "the first section carries the definition: {}",
+        document.sections[0]
     );
 }

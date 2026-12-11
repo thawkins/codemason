@@ -36,6 +36,9 @@ craft-window = { workspace = true }
 eframe = { workspace = true }
 egui = { workspace = true }
 egui_commonmark = { version = "0.26", default-features = false, features = ["pulldown_cmark"] }
+# Splits a research report at its top-level headings for the viewer (R-25);
+# the same version egui_commonmark already parses with.
+pulldown-cmark = "0.13"
 # Thumbnails of attached images in the transcript (`file://` URIs, decoded
 # by `image` with the workspace's formats).
 # `svg`, `svg_text` and `svg_images` rasterise SVGs (rendered Mermaid

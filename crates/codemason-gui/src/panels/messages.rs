@@ -2455,28 +2455,59 @@ pub fn document_preparations() -> usize {
 /// Prepare `text` for drawing with [`markdown_section`]: link its bare URLs,
 /// note whether it has a table, and split it at its top-level headings.
 ///
-/// A heading inside a fenced code block does not start a section.
+/// The headings are found by parsing, so a `#` line inside a code block of
+/// any fence length is never a split point. Each section is drawn on its own,
+/// so the document's reference definitions (`[d]: https://...`) are appended
+/// to every section, where they render as nothing, so a `[docs][d]` link
+/// resolves whichever section defines it.
 #[must_use]
 pub fn prepare_document(text: &str) -> PreparedDocument {
+    use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
+
     DOCUMENT_PREPARATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let linked = autolink_bare_urls(text);
-    let mut sections: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let mut in_fence = false;
-    for line in linked.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
+    let definitions: Vec<&str> = Parser::new_ext(&linked, options)
+        .reference_definitions()
+        .iter()
+        .filter_map(|(_, def)| linked.get(def.span.clone()))
+        .map(str::trim)
+        .collect();
+    let mut starts = vec![0];
+    let mut depth = 0usize;
+    for (event, range) in Parser::new_ext(&linked, options).into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                let top_heading = matches!(
+                    tag,
+                    Tag::Heading {
+                        level: HeadingLevel::H1 | HeadingLevel::H2,
+                        ..
+                    }
+                );
+                if depth == 0 && top_heading && range.start > 0 {
+                    starts.push(range.start);
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth = depth.saturating_sub(1),
+            _ => {}
         }
-        let top_heading = !in_fence && (line.starts_with("# ") || line.starts_with("## "));
-        if top_heading && !current.trim().is_empty() {
-            sections.push(std::mem::take(&mut current));
-        }
-        current.push_str(line);
     }
-    if !current.trim().is_empty() {
-        sections.push(current);
-    }
+    starts.push(linked.len());
+    let sections = starts
+        .windows(2)
+        .filter_map(|bounds| linked.get(bounds[0]..bounds[1]))
+        .filter(|section| !section.trim().is_empty())
+        .map(|section| {
+            let mut section = section.to_string();
+            if !definitions.is_empty() {
+                section.push_str("\n\n");
+                section.push_str(&definitions.join("\n"));
+            }
+            section
+        })
+        .collect();
     PreparedDocument {
         sections,
         has_table: has_table(text),
