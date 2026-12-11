@@ -1048,3 +1048,120 @@ fn test_parse_mf_search_metadata_returns_empty_on_missing_results() {
         "no in-project files should match an unrelated topic"
     );
 }
+
+/// A fake `mf_fetch` returning a readability-extracted HTML envelope, with or
+/// without a publication date in its metadata.
+struct EnvelopeMfFetch {
+    published_time: Option<&'static str>,
+}
+
+#[async_trait::async_trait]
+impl AgentTool for EnvelopeMfFetch {
+    fn name(&self) -> &'static str {
+        "mf_fetch"
+    }
+    fn description(&self) -> &'static str {
+        "fake"
+    }
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({})
+    }
+    fn permission_category(&self) -> &'static str {
+        "web:read"
+    }
+    async fn execute(
+        &self,
+        _input: serde_json::Value,
+        _ctx: &AgentToolContext,
+    ) -> Result<ToolOutput> {
+        let envelope = serde_json::json!({
+            "content": "Article body. ".repeat(40),
+            "content_type": "text/html",
+            "metadata": {
+                "title": "An article",
+                "author": "A. Writer",
+                "published_time": self.published_time,
+            },
+        });
+        Ok(ToolOutput {
+            content: envelope.to_string(),
+            metadata: Some(serde_json::json!({
+                "content_type": "text/html",
+                "extraction_method": "readability",
+            })),
+        })
+    }
+}
+
+/// Serve every connection on a loopback port with a small HTML page that has
+/// a publication date, and count the connections.
+async fn counting_html_server() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = hits.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut buf = [0_u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            let html = "<html><head><meta property=\"article:published_time\" \
+                        content=\"2020-03-04T00:00:00Z\"></head><body>x</body></html>";
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{html}",
+                html.len()
+            );
+            let _ = socket.write_all(reply.as_bytes()).await;
+        }
+    });
+    (format!("http://{addr}/article"), hits)
+}
+
+/// R-14: a page whose `mf_fetch` envelope already carries a publication date
+/// is not downloaded a second time for its `<head>`, and keeps the
+/// envelope's date.
+#[tokio::test]
+async fn test_research_adapter_fetch_skips_head_fetch_when_envelope_has_date() {
+    let (url, hits) = counting_html_server().await;
+    let fetcher = AgentWebFetchTool {
+        tool: Arc::new(EnvelopeMfFetch {
+            published_time: Some("2024-05-06T00:00:00Z"),
+        }),
+        ctx: test_tool_context(),
+        legacy_verifier: None,
+    };
+    let page = fetcher.fetch(&url).await.expect("fetch succeeds");
+    assert_eq!(
+        page.published_at.map(|d| d.to_rfc3339()),
+        Some("2024-05-06T00:00:00+00:00".to_string())
+    );
+    assert_eq!(page.author.as_deref(), Some("A. Writer"));
+    assert_eq!(
+        hits.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "the page must not be downloaded a second time"
+    );
+}
+
+/// R-14: the supplementary head fetch passes the SSRF guard first, so a
+/// loopback URL is never requested by it, even when the envelope has no date.
+#[tokio::test]
+async fn test_research_adapter_head_fetch_refuses_loopback() {
+    let (url, hits) = counting_html_server().await;
+    let fetcher = AgentWebFetchTool {
+        tool: Arc::new(EnvelopeMfFetch {
+            published_time: None,
+        }),
+        ctx: test_tool_context(),
+        legacy_verifier: None,
+    };
+    let page = fetcher.fetch(&url).await.expect("fetch succeeds");
+    assert_eq!(page.published_at, None);
+    assert_eq!(
+        hits.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "the head fetch must not reach a loopback address"
+    );
+}

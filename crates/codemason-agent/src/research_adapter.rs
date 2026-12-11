@@ -815,24 +815,21 @@ impl WebFetchTool for AgentWebFetchTool {
             }
         }
 
-        // When the primary fetch did not yield an author, fall back to a
-        // supplementary raw-HTML head fetch and parse the embedded page
-        // metadata directly from the URL. Author information often lives in
-        // `article:author` / JSON-LD / standard `<meta name="author">` tags
-        // even when the search backend and the extracted metadata envelope
-        // did not report it. This runs unconditionally for the publication
-        // date (which the envelope does not always expose) and only when
-        // `author` is still `None`. Best-effort: any failure simply leaves the
+        // When the envelope carries no publication date, read the page's
+        // `<head>` once more for one: `extract_published_at` also finds dates
+        // in `<time>` elements and visible text, which the envelope's
+        // metadata extraction does not. The author comes from the same bytes
+        // when it is still missing. A page whose envelope has a date is not
+        // downloaded a second time (R-14). Best-effort: any failure leaves the
         // fields as `None`.
-        let need_author = author.is_none();
-        let page_meta = extract_head_metadata_for_url(&url, need_author)
-            .await
-            .unwrap_or_default();
-        // The supplementary head fetch is authoritative when it finds a date;
-        // pages that carry one only in the `mf_fetch` envelope (PDFs and
-        // YouTube responses have no `<head>` to read) fall back to the
-        // envelope's freshness signal.
-        let published_at = page_meta.published_at.or(envelope_published);
+        let page_meta = if envelope_published.is_none() {
+            extract_head_metadata_for_url(&url, author.is_none())
+                .await
+                .unwrap_or_default()
+        } else {
+            HeadMetadata::default()
+        };
+        let published_at = envelope_published.or(page_meta.published_at);
         if author.is_none() {
             author = page_meta.author;
         }
@@ -1312,7 +1309,9 @@ struct HeadMetadata {
 /// still read the page's own HTML to look for standard author markup. Only
 /// the first [`HEAD_METADATA_MAX_HTML_BYTES`] bytes are read because the
 /// metadata lives in the document `<head>`, which appears near the start of
-/// the response.
+/// the response. The request goes through masterfetch's shared client, whose
+/// resolver and redirect policy apply the same SSRF guard as `mf_fetch`, after
+/// the URL itself passes that guard.
 ///
 /// `want_author` controls whether author extraction is attempted. When `false`
 /// the caller already has an author (e.g. from the metadata envelope or the
@@ -1321,17 +1320,17 @@ struct HeadMetadata {
 /// are mapped to `Ok(HeadMetadata::default())` so callers can treat the
 /// extraction as best-effort.
 async fn extract_head_metadata_for_url(url: &str, want_author: bool) -> Result<HeadMetadata> {
-    if !codemason_types::strutil::is_http_url(url) {
+    if !codemason_types::strutil::is_http_url(url)
+        || codemason_tools_extended::masterfetch::security::validate_url(url).is_err()
+    {
         return Ok(HeadMetadata::default());
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .user_agent(HEAD_METADATA_USER_AGENT)
-        .build()
-        .context("failed to build HTTP client for head-metadata extraction")?;
-    let response = client
+    let client = codemason_tools_extended::masterfetch::http::shared_client()
+        .context("failed to get HTTP client for head-metadata extraction")?;
+    let mut response = client
         .get(url)
+        .timeout(std::time::Duration::from_secs(20))
+        .header(reqwest::header::USER_AGENT, HEAD_METADATA_USER_AGENT)
         .send()
         .await
         .with_context(|| format!("head-metadata fetch failed for {url}"))?;
@@ -1347,19 +1346,21 @@ async fn extract_head_metadata_for_url(url: &str, want_author: bool) -> Result<H
     if !content_type.contains("text/html") && !content_type.contains("application/xhtml") {
         return Ok(HeadMetadata::default());
     }
-    // Read only the leading chunk: the <head> with the metadata is at the
-    // top of the document. `text()` reads the whole body; instead we take the
-    // first bytes via a streaming read.
-    let body_bytes = response
-        .bytes()
-        .await
-        .with_context(|| format!("failed to read body for head-metadata extraction: {url}"))?;
-    let head_chunk: &[u8] = if body_bytes.len() > HEAD_METADATA_MAX_HTML_BYTES {
-        &body_bytes[..HEAD_METADATA_MAX_HTML_BYTES]
-    } else {
-        &body_bytes
-    };
-    let html = String::from_utf8_lossy(head_chunk);
+    // Read only the leading bytes: the <head> with the metadata is at the
+    // top of the document, so the rest of the body is never downloaded.
+    let mut head_bytes: Vec<u8> = Vec::new();
+    while head_bytes.len() < HEAD_METADATA_MAX_HTML_BYTES {
+        let Some(chunk) = response
+            .chunk()
+            .await
+            .with_context(|| format!("failed to read body for head-metadata extraction: {url}"))?
+        else {
+            break;
+        };
+        head_bytes.extend_from_slice(&chunk);
+    }
+    head_bytes.truncate(HEAD_METADATA_MAX_HTML_BYTES);
+    let html = String::from_utf8_lossy(&head_bytes);
     let published_at = codemason_research::extract_published_at(&html);
     let author = if want_author {
         codemason_tools_extended::masterfetch::metadata::extract_metadata(&html)
