@@ -913,7 +913,10 @@ impl App {
                     ));
                     return;
                 }
-                let guard = self.live_run_guard(&name);
+                // A delete cannot be stopped part-way, so its guard registers
+                // no cancel handle and `/research cancel` reports it as not
+                // running.
+                let guard = self.live_run_guard_without_cancel(&name);
                 self.status = format!("research: deleting '{name}'...");
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "delete", async move {
@@ -1665,6 +1668,16 @@ impl App {
             format!("research: '{name}' is not running")
         };
         cancelled
+    }
+
+    /// The guard for a task holding `name` that cannot be cancelled.
+    fn live_run_guard_without_cancel(&self, name: &str) -> LiveRunGuard {
+        LiveRunGuard {
+            runs: self.research_live_runs.clone(),
+            cancels: self.research_cancels.clone(),
+            name: name.to_string(),
+            cancel: codemason_research::RunCancel::new(),
+        }
     }
 
     /// Stop the live `/research` run `name` (R-20). Returns `false` when no
