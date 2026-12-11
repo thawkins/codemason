@@ -155,6 +155,10 @@ pub enum AnalysisOutcome {
     /// [`AnalysisEngine::analyze_with_outcome`] generally return
     /// [`AnalysisOutcome::FallbackEmpty`] instead.
     FallbackError,
+    /// The model's structured answer parsed cleanly but stopped at the
+    /// output-token limit, so its later sections may be missing. Reported as
+    /// an LLM synthesis with a warning rather than silently (R-16).
+    LlmTruncated,
 }
 
 /// Analysis engine that returns empty/default content, preserving the legacy
@@ -221,6 +225,101 @@ pub struct LlmAnalysisEngine {
     /// prompt (FR-004 / T-004). When `Some`, the prompt preamble includes the
     /// brief and instructs the model to treat it as the guiding mission.
     brief: Option<String>,
+    /// Provider client, built on the first call and reused by every later
+    /// one (and by every clone of this engine), instead of one per call.
+    client: Arc<tokio::sync::OnceCell<Arc<dyn codemason_llm::llm::LlmClient>>>,
+    /// Token usage of every call made through this engine and its clones.
+    usage: Arc<LlmUsage>,
+    /// Delay before the first retry of a transient provider error; doubled
+    /// for each further retry.
+    retry_backoff: std::time::Duration,
+}
+
+/// Token usage accumulated across an engine's calls.
+#[derive(Debug, Default)]
+pub struct LlmUsage {
+    calls: std::sync::atomic::AtomicU64,
+    input_tokens: std::sync::atomic::AtomicU64,
+    output_tokens: std::sync::atomic::AtomicU64,
+}
+
+/// A snapshot of [`LlmUsage`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LlmUsageTotals {
+    /// Completed calls (each retry counts once).
+    pub calls: u64,
+    /// Prompt tokens the provider reported.
+    pub input_tokens: u64,
+    /// Answer tokens the provider reported.
+    pub output_tokens: u64,
+}
+
+impl LlmUsage {
+    fn snapshot(&self) -> LlmUsageTotals {
+        use std::sync::atomic::Ordering::Relaxed;
+        LlmUsageTotals {
+            calls: self.calls.load(Relaxed),
+            input_tokens: self.input_tokens.load(Relaxed),
+            output_tokens: self.output_tokens.load(Relaxed),
+        }
+    }
+}
+
+/// The text of one completion and whether the provider cut it short.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Completion {
+    /// The answer text.
+    pub text: String,
+    /// `true` when the answer stopped at the output-token limit.
+    pub truncated: bool,
+}
+
+/// Downgrade a clean parse to [`AnalysisOutcome::LlmTruncated`] when the
+/// answer behind it stopped at the output-token limit.
+fn mark_truncated(outcome: AnalysisOutcome, truncated: bool) -> AnalysisOutcome {
+    match outcome {
+        AnalysisOutcome::Llm if truncated => AnalysisOutcome::LlmTruncated,
+        AnalysisOutcome::Llm
+        | AnalysisOutcome::LlmTruncated
+        | AnalysisOutcome::FallbackEmpty
+        | AnalysisOutcome::FallbackError => outcome,
+    }
+}
+
+/// Most attempts at one completion: the first call plus two retries.
+const LLM_MAX_ATTEMPTS: u32 = 3;
+
+/// Delay before the first retry of a transient provider error.
+const LLM_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether a provider error is worth retrying: a rate limit, an overload, a
+/// timeout or a dropped connection, as opposed to a bad key, an unknown
+/// model or a rejected request.
+fn is_transient_llm_error(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    let status_transient = lower
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|t| t.len() == 3)
+        .filter_map(|t| t.parse::<u16>().ok())
+        .any(|code| code == 408 || code == 429 || (500..=599).contains(&code));
+    status_transient
+        || [
+            "rate limit",
+            "rate_limit",
+            "too many requests",
+            "overloaded",
+            "temporarily unavailable",
+            "timed out",
+            "timeout",
+            "stall",
+            "connection reset",
+            "connection closed",
+            "broken pipe",
+            "unexpected eof",
+            "stream ended unexpectedly",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
 }
 
 impl std::fmt::Debug for LlmAnalysisEngine {
@@ -253,6 +352,9 @@ impl LlmAnalysisEngine {
             output_format: None,
             source_summary_budget: None,
             synthesis_chunk_threshold: None,
+            client: Arc::new(tokio::sync::OnceCell::new()),
+            usage: Arc::new(LlmUsage::default()),
+            retry_backoff: LLM_RETRY_BACKOFF,
             brief: None,
         }
     }
@@ -260,6 +362,7 @@ impl LlmAnalysisEngine {
     #[must_use]
     pub fn with_api_key(mut self, api_key: Option<String>) -> Self {
         self.api_key = api_key;
+        self.client = Arc::new(tokio::sync::OnceCell::new());
         self
     }
 
@@ -274,6 +377,7 @@ impl LlmAnalysisEngine {
     #[must_use]
     pub fn with_base_url(mut self, base_url: Option<String>) -> Self {
         self.base_url = base_url;
+        self.client = Arc::new(tokio::sync::OnceCell::new());
         self
     }
 
@@ -379,35 +483,76 @@ impl AnalysisEngine for LlmAnalysisEngine {
             sources
         };
 
-        // E-002: decide whether to chunk.
-        let threshold = self.synthesis_chunk_threshold;
-        let total = total_body_chars(prepared);
-        let needs_chunking = threshold.is_some_and(|t| total > t);
-
-        if !needs_chunking {
-            // Single-call path (legacy behavior).
-            let text = self.stream_synthesis(topic, prepared).await?;
-            return Ok(parse_analysis_response_with_outcome(&text, prepared));
+        // E-002 / R-12: chunk when the sources, as the prompt renders them,
+        // exceed the budget. The budget is the configured threshold, else
+        // what the model's context window leaves after the instructions and
+        // the answer, so a single prompt always fits.
+        let budget = self.synthesis_source_budget(topic);
+        let total: usize = prepared.iter().map(source_prompt_bytes).sum();
+        if total <= budget {
+            let completion = self.stream_synthesis(topic, prepared).await?;
+            let (result, outcome) =
+                parse_analysis_response_with_outcome(&completion.text, prepared);
+            return Ok((result, mark_truncated(outcome, completion.truncated)));
         }
 
-        // Chunked path: split sources, send each chunk, merge results.
-        let chunks = chunk_source_bodies(prepared, total / 2 + 1);
+        // Chunked path: split sources into chunks that each fit the budget,
+        // send the chunks concurrently, and merge the results in order.
+        let chunks = chunk_by_prompt_size(prepared, budget);
         tracing::info!(
             chunks = chunks.len(),
-            total_body_chars = total,
+            prompt_source_chars = total,
+            budget,
             "research: chunked synthesis enabled"
         );
+        // Boxed in a loop rather than mapped through a closure: a closure
+        // over borrowed chunks trips the higher-ranked lifetime check of the
+        // `async_trait` future.
+        let mut calls: Vec<
+            std::pin::Pin<
+                Box<dyn std::future::Future<Output = anyhow::Result<Completion>> + Send + '_>,
+            >,
+        > = Vec::with_capacity(chunks.len());
+        for chunk in &chunks {
+            calls.push(Box::pin(self.stream_synthesis(topic, chunk)));
+        }
+        let answers: Vec<anyhow::Result<Completion>> = futures::stream::iter(calls)
+            .buffered(SYNTHESIS_CHUNK_CONCURRENCY)
+            .collect()
+            .await;
 
+        // One failed chunk leaves its sources out rather than failing the
+        // whole synthesis; only when every chunk fails is the error returned.
         let mut parts: Vec<AnalysisResult> = Vec::with_capacity(chunks.len());
         let mut all_clean = true;
-        // Collect all source bodies across chunks for citation validation.
-        for chunk in &chunks {
-            let text = self.stream_synthesis(topic, chunk).await?;
-            let (result, outcome) = parse_analysis_response_with_outcome(&text, chunk);
-            if outcome == AnalysisOutcome::FallbackEmpty {
-                all_clean = false;
+        let mut first_error: Option<anyhow::Error> = None;
+        let mut any_truncated = false;
+        for (chunk, answer) in chunks.iter().zip(answers) {
+            match answer {
+                Ok(completion) => {
+                    any_truncated |= completion.truncated;
+                    let (result, outcome) =
+                        parse_analysis_response_with_outcome(&completion.text, chunk);
+                    if outcome == AnalysisOutcome::FallbackEmpty {
+                        all_clean = false;
+                    }
+                    parts.push(result);
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        sources = chunk.len(),
+                        "research: a synthesis chunk failed; its sources are left out"
+                    );
+                    all_clean = false;
+                    first_error.get_or_insert(e);
+                }
             }
-            parts.push(result);
+        }
+        if parts.is_empty()
+            && let Some(e) = first_error
+        {
+            return Err(e);
         }
 
         let merged = merge_chunk_results(&parts);
@@ -416,7 +561,7 @@ impl AnalysisEngine for LlmAnalysisEngine {
         } else {
             AnalysisOutcome::FallbackEmpty
         };
-        Ok((merged, outcome))
+        Ok((merged, mark_truncated(outcome, any_truncated)))
     }
 }
 
@@ -434,12 +579,7 @@ impl LlmAnalysisEngine {
     /// parsed. Callers should fall back to their local heuristics when
     /// `None` is returned so the feature degrades gracefully without an LLM.
     pub async fn summarize_subject(&self, body: &str) -> Option<(String, String)> {
-        let provider = self.provider_registry.get(&self.provider_id)?;
-        let api_key = self.api_key.as_deref().unwrap_or("");
-        let client = match provider
-            .create_client(api_key, self.base_url.as_deref(), &HashMap::new())
-            .await
-        {
+        let client = match self.client().await {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(error = %e, "summarize_subject: failed to create client");
@@ -515,7 +655,7 @@ impl LlmAnalysisEngine {
         &self,
         topic: &str,
         sources: &[SourceBody],
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<Completion> {
         let prompt = SynthesisPromptBuilder::new(topic)
             .sources(sources)
             .output_format(self.output_format.unwrap_or(OutputFormat::Report))
@@ -533,8 +673,34 @@ impl LlmAnalysisEngine {
                     .to_string(),
             )
         });
-        self.complete_raw(&prompt, system_persona.as_deref(), 8192)
+        self.complete_raw_detailed(&prompt, system_persona.as_deref(), SYNTHESIS_MAX_TOKENS)
             .await
+    }
+
+    /// Characters of rendered sources one synthesis prompt may carry: the
+    /// configured chunk threshold, else the model's context window (the
+    /// cluster default when the model is unknown) less the answer's tokens
+    /// and the prompt's own instructions.
+    fn synthesis_source_budget(&self, topic: &str) -> usize {
+        if let Some(threshold) = self.synthesis_chunk_threshold {
+            return threshold.max(1);
+        }
+        let context_tokens = crate::cluster::resolve_context_window_tokens(
+            Some(&self.provider_id),
+            Some(&self.model_id),
+            Some(&self.provider_registry),
+        )
+        .unwrap_or(crate::cluster::DEFAULT_CONTEXT_WINDOW_TOKENS);
+        let instructions = SynthesisPromptBuilder::new(topic)
+            .sources(&[])
+            .output_format(self.output_format.unwrap_or(OutputFormat::Report))
+            .brief(self.brief.as_deref())
+            .build()
+            .len();
+        crate::cluster::estimate_max_payload_bytes(context_tokens)
+            .saturating_sub(SYNTHESIS_MAX_TOKENS as usize * crate::cluster::BYTES_PER_TOKEN_GUESS)
+            .saturating_sub(instructions)
+            .max(MIN_SYNTHESIS_SOURCE_BUDGET)
     }
 
     /// Summarize a single webpage body for use as a source/vault entry
@@ -603,36 +769,127 @@ impl LlmAnalysisEngine {
 
     /// Send a raw prompt to the wired provider/model and return the full
     /// response text. This is the shared low-level completion path for the
-    /// synthesis stream and the `/research create` concept-extraction step:
-    /// it resolves the provider client from the registry, streams the reply,
-    /// and accumulates the text deltas into one string.
+    /// synthesis stream, page summaries, concept extraction and titles; see
+    /// [`Self::complete_raw_detailed`]. An answer cut off at `max_tokens` is
+    /// logged as a warning.
     ///
     /// # Errors
     ///
-    /// Returns an error when the provider is unknown, the client cannot be
-    /// created, or the stream reports a provider-level error.
+    /// As [`Self::complete_raw_detailed`].
     pub async fn complete_raw(
         &self,
         prompt: &str,
         system: Option<&str>,
         max_tokens: u32,
     ) -> anyhow::Result<String> {
-        let provider = self
-            .provider_registry
-            .get(&self.provider_id)
-            .ok_or_else(|| anyhow::anyhow!("unknown provider '{}'", self.provider_id))?;
-        let api_key = self.api_key.as_deref().unwrap_or("");
-        let client = provider
-            .create_client(api_key, self.base_url.as_deref(), &HashMap::new())
-            .await
-            .map_err(|e| {
-                anyhow::anyhow!(
-                    "failed to create LLM client for {}/{}: {e}",
-                    self.provider_id,
-                    self.model_id
-                )
-            })?;
+        let completion = self
+            .complete_raw_detailed(prompt, system, max_tokens)
+            .await?;
+        if completion.truncated {
+            tracing::warn!(
+                provider = %self.provider_id,
+                model = %self.model_id,
+                max_tokens,
+                "research: LLM answer stopped at the output-token limit"
+            );
+        }
+        Ok(completion.text)
+    }
 
+    /// Send a raw prompt and return the answer with its truncation flag.
+    ///
+    /// The provider client is built once per engine and reused. A transient
+    /// provider error (rate limit, overload, timeout, dropped connection) is
+    /// retried up to [`LLM_MAX_ATTEMPTS`] times with doubling backoff, so one
+    /// blip does not turn a whole report into the mechanical fallback. Token
+    /// usage the provider reports is added to [`Self::usage`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the provider is unknown, the client cannot be
+    /// created, or the call fails with a non-transient error or with a
+    /// transient one on every attempt.
+    pub async fn complete_raw_detailed(
+        &self,
+        prompt: &str,
+        system: Option<&str>,
+        max_tokens: u32,
+    ) -> anyhow::Result<Completion> {
+        let client = self.client().await?;
+        let mut attempt: u32 = 1;
+        loop {
+            match self
+                .complete_once(client.as_ref(), prompt, system, max_tokens)
+                .await
+            {
+                Ok(completion) => return Ok(completion),
+                Err(e) if attempt < LLM_MAX_ATTEMPTS && is_transient_llm_error(&e.to_string()) => {
+                    let delay = self.retry_backoff * 2_u32.pow(attempt - 1);
+                    tracing::warn!(
+                        error = %e,
+                        attempt,
+                        delay_ms = delay.as_millis() as u64,
+                        "research: transient LLM error; retrying"
+                    );
+                    tokio::time::sleep(delay).await;
+                    attempt += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Token usage of every call made through this engine and its clones.
+    #[must_use]
+    pub fn usage(&self) -> LlmUsageTotals {
+        self.usage.snapshot()
+    }
+
+    /// Set the delay before the first retry of a transient error (doubled for
+    /// each further retry). Tests shorten it; production keeps the default.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_retry_backoff(mut self, backoff: std::time::Duration) -> Self {
+        self.retry_backoff = backoff;
+        self
+    }
+
+    /// The provider client, built on first use.
+    async fn client(&self) -> anyhow::Result<Arc<dyn codemason_llm::llm::LlmClient>> {
+        let client = self
+            .client
+            .get_or_try_init(|| async {
+                let provider = self
+                    .provider_registry
+                    .get(&self.provider_id)
+                    .ok_or_else(|| anyhow::anyhow!("unknown provider '{}'", self.provider_id))?;
+                let api_key = self.api_key.as_deref().unwrap_or("");
+                provider
+                    .create_client(api_key, self.base_url.as_deref(), &HashMap::new())
+                    .await
+                    .map(Arc::from)
+                    .map_err(|e| {
+                        anyhow::anyhow!(
+                            "failed to create LLM client for {}/{}: {e}",
+                            self.provider_id,
+                            self.model_id
+                        )
+                    })
+            })
+            .await?;
+        Ok(client.clone())
+    }
+
+    /// One completion attempt: stream the answer, note a length stop, and
+    /// record the reported token usage.
+    async fn complete_once(
+        &self,
+        client: &dyn codemason_llm::llm::LlmClient,
+        prompt: &str,
+        system: Option<&str>,
+        max_tokens: u32,
+    ) -> anyhow::Result<Completion> {
+        use std::sync::atomic::Ordering::Relaxed;
         let request = ChatRequest {
             model: self.model_id.clone(),
             messages: Arc::new(vec![ChatMessage {
@@ -652,16 +909,29 @@ impl LlmAnalysisEngine {
         };
 
         let mut stream = client.chat(request).await?;
-        let mut text = String::new();
+        let mut completion = Completion::default();
         while let Some(event) = stream.next().await {
             match event {
-                StreamEvent::TextDelta { text: delta } => text.push_str(&delta),
+                StreamEvent::TextDelta { text: delta } => completion.text.push_str(&delta),
                 StreamEvent::Error { message } => anyhow::bail!("provider error: {message}"),
-                StreamEvent::Finish { .. } => break,
+                StreamEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                } => {
+                    self.usage.input_tokens.fetch_add(input_tokens, Relaxed);
+                    self.usage.output_tokens.fetch_add(output_tokens, Relaxed);
+                }
+                // Keep draining after a finish: some providers report usage
+                // after it, and may send a second, plain finish that must not
+                // clear an earlier length stop.
+                StreamEvent::Finish { reason } => {
+                    completion.truncated |= reason == codemason_llm::llm::LlmFinishReason::Length;
+                }
                 _ => {}
             }
         }
-        Ok(text)
+        self.usage.calls.fetch_add(1, Relaxed);
+        Ok(completion)
     }
 }
 
@@ -905,6 +1175,64 @@ pub fn summarize_source_bodies(
 /// Used to decide whether chunked synthesis is needed (Milestone E-002).
 pub fn total_body_chars(bodies: &[SourceBody]) -> usize {
     bodies.iter().map(|sb| sb.body.chars().count()).sum()
+}
+
+/// Most output tokens asked of one synthesis call.
+const SYNTHESIS_MAX_TOKENS: u32 = 8192;
+
+/// Most synthesis chunks sent to the provider at once: enough to overlap
+/// their latency, few enough not to trip a provider's rate limit.
+const SYNTHESIS_CHUNK_CONCURRENCY: usize = 4;
+
+/// Floor for the per-prompt source budget, so a tiny context window still
+/// carries at least a few sources per chunk.
+const MIN_SYNTHESIS_SOURCE_BUDGET: usize = 16_000;
+
+/// Bytes a source's header lines take in the prompt besides its title and
+/// path (the `#### Source`, `Path/URL`, `Author`, `Relevance` and
+/// `Published` labels, the code fence and the date), with room for the few
+/// bytes fence neutralisation adds.
+const SOURCE_HEADER_BYTES: usize = 160;
+
+/// UTF-8 bytes `source` takes in a synthesis prompt: its header plus its body
+/// as the prompt truncates it.
+fn source_prompt_bytes(source: &SourceBody) -> usize {
+    // The budget is in UTF-8 bytes, so count bytes: a CJK character is three.
+    // The body is capped at `PROMPT_SOURCE_BODY_CHARS` characters in the
+    // prompt, so the cap is applied in characters and measured in bytes.
+    let body_bytes = source
+        .body
+        .char_indices()
+        .nth(prompt::PROMPT_SOURCE_BODY_CHARS)
+        .map_or(source.body.len(), |(end, _)| end);
+    SOURCE_HEADER_BYTES
+        + source.title.len()
+        + source.path_or_url.len()
+        + source.relevance.len()
+        + source.author.as_deref().map_or(0, str::len)
+        + body_bytes
+}
+
+/// Split `bodies` into contiguous chunks whose rendered prompt size stays
+/// within `budget`. Source indices are kept, so `[#N]` citations stay valid
+/// across chunks; a single source larger than `budget` forms its own chunk.
+fn chunk_by_prompt_size(bodies: &[SourceBody], budget: usize) -> Vec<Vec<SourceBody>> {
+    let mut chunks: Vec<Vec<SourceBody>> = Vec::new();
+    let mut current: Vec<SourceBody> = Vec::new();
+    let mut current_bytes = 0_usize;
+    for body in bodies {
+        let bytes = source_prompt_bytes(body);
+        if !current.is_empty() && current_bytes + bytes > budget {
+            chunks.push(std::mem::take(&mut current));
+            current_bytes = 0;
+        }
+        current.push(body.clone());
+        current_bytes += bytes;
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
 }
 
 /// Split `bodies` into chunks whose total body character count does not exceed

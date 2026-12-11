@@ -99,9 +99,10 @@ pub mod web_gatherer;
 
 pub use adaptive::{AdaptiveStopper, StopDecision};
 pub use analysis::{
-    AnalysisEngine, AnalysisOutcome, AnalysisResult, HeuristicSummarizer, LlmAnalysisEngine,
-    NoopAnalysisEngine, SourceBody, SourceSummarizer, build_source_bodies, cap_findings_to_limit,
-    chunk_source_bodies, merge_chunk_results, summarize_source_bodies, total_body_chars,
+    AnalysisEngine, AnalysisOutcome, AnalysisResult, Completion, HeuristicSummarizer,
+    LlmAnalysisEngine, LlmUsageTotals, NoopAnalysisEngine, SourceBody, SourceSummarizer,
+    build_source_bodies, cap_findings_to_limit, chunk_source_bodies, merge_chunk_results,
+    summarize_source_bodies, total_body_chars,
 };
 pub use brief::generate_research_brief;
 pub use cite_checker::{CitationCheckResult, check_citations};

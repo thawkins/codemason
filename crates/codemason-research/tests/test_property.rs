@@ -12,6 +12,7 @@
 #[path = "../src/web_gatherer/title.rs"]
 mod title;
 
+#[allow(dead_code)] // INTENTIONAL: this file uses only the two relevance helpers
 #[path = "../src/web_gatherer/relevance.rs"]
 mod relevance;
 

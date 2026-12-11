@@ -640,7 +640,12 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             ),
             SessionEvent::Synthesis(SynthesisEvent::SynthesizeResult { outcome, detail }) => {
                 let detail = match (outcome, detail) {
-                    (SynthesizeOutcome::Llm, _) => "LLM analysis applied".to_string(),
+                    // An LLM synthesis carries a detail only as a warning,
+                    // such as an answer cut off at the output limit (R-16).
+                    (SynthesizeOutcome::Llm, Some(warning)) => {
+                        format!("LLM analysis applied - warning: {warning}")
+                    }
+                    (SynthesizeOutcome::Llm, None) => "LLM analysis applied".to_string(),
                     (SynthesizeOutcome::FallbackEmpty, _) => {
                         "LLM returned empty content - using mechanical fallback".to_string()
                     }

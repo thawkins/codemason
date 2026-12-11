@@ -3335,3 +3335,113 @@ fn new_gap_sources_dedups_and_stops_at_budget() {
     let ids: Vec<&str> = added.iter().map(|s| s.path_or_url()).collect();
     assert_eq!(ids, vec!["b", "c"]);
 }
+
+/// R-12b: gap-fill searches each gap query as it is. They used to be joined
+/// with " | " and sent back through the decomposer, which split them again
+/// with an LLM call (or, heuristically, searched the joined string).
+#[tokio::test]
+async fn gap_fill_gatherer_searches_each_gap_query_directly() {
+    #[derive(Default)]
+    struct QueryLog {
+        queries: std::sync::Mutex<Vec<String>>,
+    }
+    #[async_trait]
+    impl WebSearchTool for QueryLog {
+        async fn search(&self, query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+            self.queries.lock().unwrap().push(query.to_string());
+            Ok(Vec::new())
+        }
+    }
+    let log = Arc::new(QueryLog::default());
+    let fetch = Arc::new(FakeFetch {
+        pages: HashMap::new(),
+    });
+    let web = WebGatherer::new(log.clone(), fetch).with_decomposer(Arc::new(
+        crate::web_gatherer::HeuristicQueryDecomposer::new(),
+    ));
+    let gap_queries = vec![
+        "tokio scheduler fairness benchmarks".to_string(),
+        "async-std maintenance status 2025".to_string(),
+    ];
+    let web = gap_fill_gatherer(web, &gap_queries);
+    let _ = web
+        .gather_with_observer(&gap_queries.join(" | "), 5, None)
+        .await;
+    let mut searched = log.queries.lock().unwrap().clone();
+    searched.sort();
+    let mut expected = gap_queries.clone();
+    expected.sort();
+    assert_eq!(searched, expected);
+}
+
+/// R-17: a supervisor researcher's gatherer needs the tier's number of vault
+/// matches before it skips searching; one weak match is not enough.
+#[tokio::test]
+async fn researcher_web_settings_requires_the_tier_threshold_from_the_vault() {
+    #[derive(Default)]
+    struct QueryLog {
+        queries: std::sync::Mutex<Vec<String>>,
+    }
+    #[async_trait]
+    impl WebSearchTool for QueryLog {
+        async fn search(&self, query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+            self.queries.lock().unwrap().push(query.to_string());
+            Ok(Vec::new())
+        }
+    }
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let vault = SourceVault::open_with_root(&tmp.path().join("vault"), "t").unwrap();
+    vault
+        .store(&crate::source_vault::NewVaultSource {
+            url: "https://vaulted.example/page".into(),
+            title: "Rust async runtime".into(),
+            fetch_timestamp: Some(chrono::Utc::now()),
+            search_tool: "mf_search".into(),
+            search_engine: "langsearch".into(),
+            media_type: "page".into(),
+            content_type: None,
+            body_text: "rust async runtime ".repeat(40),
+            summary_text: None,
+        })
+        .unwrap();
+    let log = Arc::new(QueryLog::default());
+    let fetch = Arc::new(FakeFetch {
+        pages: HashMap::new(),
+    });
+    let web = WebGatherer::new(log.clone(), fetch).with_vault(Arc::new(vault));
+    let config = SessionConfig::default();
+    assert!(config.engine.tier.sufficient_sources() > 1);
+    let web = researcher_web_settings(web, &config);
+    let _ = web
+        .gather_with_observer("rust async runtime", 5, None)
+        .await;
+    assert!(
+        !log.queries.lock().unwrap().is_empty(),
+        "one vault match must not skip the search"
+    );
+}
+
+/// R-16: a truncated but clean LLM synthesis is labelled with a warning, not
+/// as a failed synthesis replaced by the mechanical digest.
+#[test]
+fn fill_fallback_analysis_labels_a_truncated_llm_answer_as_a_warning() {
+    let mut analysis = AnalysisResult {
+        summary: "LLM summary.".to_string(),
+        findings: vec!["LLM finding".to_string()],
+        ..AnalysisResult::default()
+    };
+    ResearchSession::fill_fallback_analysis(
+        &mut analysis,
+        &[],
+        "topic",
+        SynthesizeOutcome::Llm,
+        Some("the answer stopped at its output-token limit"),
+    );
+    assert!(
+        analysis.summary.starts_with("_Warning: the answer stopped"),
+        "{}",
+        analysis.summary
+    );
+    assert!(!analysis.summary.contains("failed"), "{}", analysis.summary);
+    assert!(analysis.summary.contains("LLM summary."));
+}

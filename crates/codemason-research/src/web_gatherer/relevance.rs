@@ -48,6 +48,12 @@ impl PreparedQuery {
         Self { lower, terms }
     }
 
+    /// The query's normalised terms: lowercased, deduplicated, with stopwords
+    /// and very short tokens removed.
+    pub fn terms(&self) -> impl Iterator<Item = &str> {
+        self.terms.iter().map(|(term, _)| term.as_str())
+    }
+
     /// Compute the relevance label for a candidate and whether it is retained.
     ///
     /// Equivalent to `compute_relevance_label` for the query this was built

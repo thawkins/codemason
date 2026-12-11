@@ -372,6 +372,7 @@ impl App {
             code_index_graph_busy: false,
             code_index_graph_spawned: false,
             code_index_reindex_spawned: false,
+            research_manager: None,
             code_index_bg_result: Arc::new(std::sync::Mutex::new(None)),
             code_index_watch_session: None,
             code_index_startup_rx: None,

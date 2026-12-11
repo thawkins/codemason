@@ -2234,6 +2234,118 @@ async fn gather_uses_vault_sources_when_available() {
     }
 }
 
+/// R-17: a vaulted source older than the freshness window does not stand in
+/// for a web search.
+#[tokio::test]
+async fn gather_ignores_stale_vault_sources() {
+    #[derive(Default)]
+    struct CountingSearch {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait]
+    impl WebSearchTool for CountingSearch {
+        async fn search(&self, _query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Vec::new())
+        }
+    }
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let vault = SourceVault::open_with_root(&tmp.path().join("vault"), "stale").unwrap();
+    vault
+        .store(&NewVaultSource {
+            url: "https://vaulted.example/old".into(),
+            title: "Old Rust Async Page".into(),
+            fetch_timestamp: Some(Utc::now() - chrono::Duration::days(30)),
+            search_tool: "mf_search".into(),
+            search_engine: "langsearch".into(),
+            media_type: "page".into(),
+            content_type: None,
+            body_text: body256("vaulted rust async runtime content"),
+            summary_text: None,
+        })
+        .unwrap();
+    let search = Arc::new(CountingSearch::default());
+    let fetch = Arc::new(FakeFetch::default());
+    let g = WebGatherer::new(search.clone(), fetch).with_vault(Arc::new(vault));
+    let result = g
+        .gather_with_observer("rust async runtime", 5, None)
+        .await
+        .unwrap();
+    assert!(
+        search.calls.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "a stale vault source must not skip the search"
+    );
+    assert!(result.sources.is_empty(), "the stale source is not reused");
+}
+
+/// How many searches a gather issues when the vault holds one fresh source
+/// at `url` from `engine`, with the gatherer configured by `configure`.
+async fn searches_with_vaulted(
+    url: &str,
+    engine: &str,
+    configure: impl FnOnce(WebGatherer) -> WebGatherer,
+) -> usize {
+    #[derive(Default)]
+    struct CountingSearch {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait]
+    impl WebSearchTool for CountingSearch {
+        async fn search(&self, _query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Vec::new())
+        }
+    }
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let vault = SourceVault::open_with_root(&tmp.path().join("vault"), "filters").unwrap();
+    vault
+        .store(&NewVaultSource {
+            url: url.into(),
+            title: "Rust Async Runtime".into(),
+            fetch_timestamp: Some(Utc::now()),
+            search_tool: "mf_search".into(),
+            search_engine: engine.into(),
+            media_type: "page".into(),
+            content_type: None,
+            body_text: body256("vaulted rust async runtime content"),
+            summary_text: None,
+        })
+        .unwrap();
+    let search = Arc::new(CountingSearch::default());
+    let g = configure(
+        WebGatherer::new(search.clone(), Arc::new(FakeFetch::default()))
+            .with_vault(Arc::new(vault)),
+    );
+    let _ = g.gather_with_observer("rust async runtime", 5, None).await;
+    search.calls.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// R-17: a vaulted source only stands in for a search when this run would
+/// have accepted it: PDFs need `--use-pdf`, scholarly sources need
+/// `--papers`, and `--age` needs publication dates the vault does not keep.
+#[tokio::test]
+async fn gather_applies_run_filters_to_vault_sources() {
+    let page = "https://vaulted.example/page";
+    assert_eq!(
+        searches_with_vaulted(page, "langsearch", |g| g).await,
+        0,
+        "control: an eligible vaulted page skips the search"
+    );
+    assert!(
+        searches_with_vaulted("https://vaulted.example/paper.pdf", "langsearch", |g| g).await > 0,
+        "a vaulted PDF without --use-pdf"
+    );
+    assert!(
+        searches_with_vaulted(page, "openalex", |g| g.with_disable_scholarly(true)).await > 0,
+        "a vaulted scholarly source without --papers"
+    );
+    let span = crate::source_age::AgeSpan::parse("30d").unwrap();
+    assert!(
+        searches_with_vaulted(page, "langsearch", |g| g.with_max_age(Some(span))).await > 0,
+        "a vaulted source under --age"
+    );
+}
+
 #[tokio::test]
 async fn gather_falls_back_to_search_when_vault_has_no_matches() {
     let tmp = target_temp::test_temp_dir().unwrap();
@@ -3676,4 +3788,172 @@ async fn volume_cap_scales_fetch_budget_with_sub_query_count() {
     // Budget = cap 2 x 3 sub-queries = 6 = candidate total: no capping.
     assert_eq!(result.considered_count, 6);
     assert_eq!(result.sources.len(), 6, "scaled budget covers the sweep");
+}
+
+/// A page summarizer that sleeps before answering and records the peak
+/// number of summaries in flight at once.
+struct SleepySummarizer {
+    delay: std::time::Duration,
+    in_flight: std::sync::atomic::AtomicUsize,
+    peak: std::sync::atomic::AtomicUsize,
+}
+
+impl SleepySummarizer {
+    fn new(delay: std::time::Duration) -> Self {
+        Self {
+            delay,
+            in_flight: std::sync::atomic::AtomicUsize::new(0),
+            peak: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait]
+impl crate::page_summarizer::PageSummarizer for SleepySummarizer {
+    async fn summarize_page(
+        &self,
+        url: &str,
+        _body: &str,
+    ) -> anyhow::Result<crate::page_summarizer::PageSummary> {
+        use std::sync::atomic::Ordering;
+        let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(now, Ordering::SeqCst);
+        tokio::time::sleep(self.delay).await;
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
+        Ok(crate::page_summarizer::PageSummary {
+            url: url.to_string(),
+            summary: format!("summary of {url}"),
+            summarized_at: chrono::Utc::now(),
+        })
+    }
+}
+
+/// A fetch tool whose fetch for each URL takes `stages` sleeps of `step`
+/// each, so a fetch that is not polled between stages stalls mid-way, the
+/// way a real HTTP fetch stalls between connect, headers and body.
+struct StagedFetch {
+    step: std::time::Duration,
+    stages: std::collections::HashMap<String, u32>,
+}
+
+#[async_trait]
+impl WebFetchTool for StagedFetch {
+    async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
+        for _ in 0..self.stages.get(url).copied().unwrap_or(1) {
+            tokio::time::sleep(self.step).await;
+        }
+        Ok(WebFetchedPage {
+            published_at: None,
+            url: url.to_string(),
+            title: format!("title-{url}"),
+            body: Arc::from(body256(&format!("body-{url}"))),
+            content_type: None,
+            page_type: None,
+            language: None,
+            author: None,
+        })
+    }
+
+    async fn fetch_with_limit(&self, url: &str, _max: usize) -> anyhow::Result<WebFetchedPage> {
+        self.fetch(url).await
+    }
+}
+
+fn topic_hits(n: usize) -> Vec<WebSearchHit> {
+    (0..n)
+        .map(|i| WebSearchHit {
+            url: format!("https://h{i}.example"),
+            title: format!("H{i}"),
+            snippet: "topic Rust async Tokio runtime".into(),
+            matched_query: String::new(),
+            search_tool: String::new(),
+            search_engine: String::new(),
+            author: None,
+        })
+        .collect()
+}
+
+/// R-13: a page summary is an LLM call, so the summaries of different pages
+/// run inside the fetch fan-out, up to `fetch_concurrency` at once, instead
+/// of one after another in the loop that drains it.
+#[tokio::test]
+async fn gather_summarizes_pages_concurrently() {
+    let summarizer = Arc::new(SleepySummarizer::new(std::time::Duration::from_millis(150)));
+    let search: Arc<dyn WebSearchTool> = Arc::new(FakeSearch {
+        hits: topic_hits(4),
+        calls: Mutex::new(Vec::new()),
+    });
+    let fetch: Arc<dyn WebFetchTool> = Arc::new(StagedFetch {
+        step: std::time::Duration::from_millis(1),
+        stages: std::collections::HashMap::new(),
+    });
+    let g = WebGatherer::new(search, fetch)
+        .with_fetch_concurrency(4)
+        .with_summarizer(summarizer.clone());
+    let sources = g.gather("topic", 4).await.unwrap();
+    assert_eq!(sources.len(), 4);
+    assert_eq!(
+        summarizer.peak.load(std::sync::atomic::Ordering::SeqCst),
+        4,
+        "all four page summaries should be in flight at once"
+    );
+}
+
+/// R-13: while one page is being summarized, the other in-flight fetches
+/// keep being polled, so a fetch that finishes well inside its timeout is
+/// captured rather than reported as timed out.
+#[tokio::test]
+async fn gather_does_not_time_out_fetches_while_summarizing() {
+    let summarizer = Arc::new(SleepySummarizer::new(std::time::Duration::from_millis(400)));
+    let hits = topic_hits(2);
+    // h0 takes one 40 ms stage; h1 needs five, 200 ms in all, inside the
+    // 250 ms timeout as long as it keeps being polled.
+    let stages = std::collections::HashMap::from([(hits[1].url.clone(), 5_u32)]);
+    let search: Arc<dyn WebSearchTool> = Arc::new(FakeSearch {
+        hits,
+        calls: Mutex::new(Vec::new()),
+    });
+    let fetch: Arc<dyn WebFetchTool> = Arc::new(StagedFetch {
+        step: std::time::Duration::from_millis(40),
+        stages,
+    });
+    let g = WebGatherer::new(search, fetch)
+        .with_fetch_concurrency(2)
+        .with_fetch_timeout(std::time::Duration::from_millis(250))
+        .with_summarizer(summarizer);
+    let sources = g.gather("topic", 2).await.unwrap();
+    assert_eq!(
+        sources.len(),
+        2,
+        "the slower fetch finished in time and must not be counted as timed out"
+    );
+}
+
+/// R-13: a page summary that never answers is abandoned after the summary
+/// timeout and the page keeps its full body, instead of holding its fetch
+/// slot for good.
+#[tokio::test]
+async fn gather_keeps_full_body_when_summary_times_out() {
+    let summarizer = Arc::new(SleepySummarizer::new(std::time::Duration::from_secs(3600)));
+    let search: Arc<dyn WebSearchTool> = Arc::new(FakeSearch {
+        hits: topic_hits(1),
+        calls: Mutex::new(Vec::new()),
+    });
+    let fetch: Arc<dyn WebFetchTool> = Arc::new(StagedFetch {
+        step: std::time::Duration::from_millis(1),
+        stages: std::collections::HashMap::new(),
+    });
+    let mut g = WebGatherer::new(search, fetch).with_summarizer(summarizer);
+    g.page_summary_timeout = std::time::Duration::from_millis(50);
+    let sources = tokio::time::timeout(std::time::Duration::from_secs(10), g.gather("topic", 1))
+        .await
+        .expect("a stalled summary must not stall the gather")
+        .unwrap();
+    assert_eq!(sources.len(), 1);
+    assert!(
+        sources[0]
+            .body()
+            .is_some_and(|b| b.contains("body-https://h0.example")),
+        "the page keeps its full body when the summary times out"
+    );
 }

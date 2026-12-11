@@ -111,6 +111,7 @@ mod test_findings_diagram_section_skeleton;
 mod test_hit_author_propagation;
 #[path = "test_hyperresearch_manual.rs"]
 mod test_hyperresearch_manual;
+mod test_llm_completion;
 #[path = "test_max_queries.rs"]
 mod test_max_queries;
 #[path = "test_ms04_source_neutralisation.rs"]
@@ -140,10 +141,13 @@ mod test_research_config_event;
 #[path = "test_research_config_fallbacks.rs"]
 mod test_research_config_fallbacks;
 
+mod test_research_concepts_overlap;
+mod test_research_corpus_offload;
 #[path = "test_research_create_synthesis.rs"]
 mod test_research_create_synthesis;
 #[path = "test_research_e2e.rs"]
 mod test_research_e2e;
+mod test_research_index_incremental;
 #[path = "test_research_integration.rs"]
 mod test_research_integration;
 #[path = "test_research_invocation_frontmatter.rs"]
@@ -178,6 +182,7 @@ mod test_session_topic;
 mod test_session_topic_extra;
 #[path = "test_source_vault.rs"]
 mod test_source_vault;
+mod test_synthesis_budget;
 #[path = "test_template_merge.rs"]
 mod test_template_merge;
 #[path = "test_title_extraction.rs"]

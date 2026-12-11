@@ -298,3 +298,57 @@ async fn research_create_without_topic_or_seed_is_refused() {
         joined_text(&app)
     );
 }
+
+/// Wait for the `/research <verb>` query's report on the bus.
+async fn report_of(
+    bus: &mut tokio::sync::broadcast::Receiver<codemason_agent::event::Event>,
+    verb: &str,
+) -> String {
+    let prefix = format!("From: /research {verb}");
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match tokio::time::timeout_at(deadline, bus.recv()).await {
+            Ok(Ok(codemason_agent::event::Event::ReportBlock { text, .. }))
+                if text.starts_with(&prefix) =>
+            {
+                return text;
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => panic!("event bus closed: {e}"),
+            Err(elapsed) => panic!("no `/research {verb}` report within 10s: {elapsed}"),
+        }
+    }
+}
+
+/// R-18: `/research list` is a read; it must not write `INDEX.md` or
+/// `.index.json`. `/research reindex` is the explicit rebuild.
+#[tokio::test]
+async fn research_list_is_read_only_and_reindex_rebuilds() {
+    let dir = temp_dir("list-read-only");
+    let research = dir.join("research");
+    let item = research.join("alpha");
+    std::fs::create_dir_all(&item).unwrap();
+    std::fs::write(
+        item.join("RESEARCH.md"),
+        "---\nname: alpha\ntitle: Alpha\ntopic: Alpha\nstatus: complete\n\
+         created: 2025-01-01T00:00:00Z\nmodified: 2025-01-01T00:00:00Z\n---\n\nBody.\n",
+    )
+    .unwrap();
+    let mut app = app_with_session("s1");
+    app.cwd_path = dir;
+    let mut bus = app.event_bus.subscribe();
+
+    app.execute_slash_command("/research list").await;
+    let report = report_of(&mut bus, "list").await;
+    assert!(report.contains("alpha"), "got: {report}");
+    assert!(!research.join("INDEX.md").exists(), "list wrote INDEX.md");
+    assert!(
+        !research.join(".index.json").exists(),
+        "list wrote .index.json"
+    );
+
+    app.execute_slash_command("/research reindex").await;
+    report_of(&mut bus, "reindex").await;
+    let index = std::fs::read_to_string(research.join("INDEX.md")).unwrap();
+    assert!(index.contains("alpha"), "got: {index}");
+}

@@ -154,7 +154,8 @@ pub(super) fn parse_analysis_response_with_outcome(
 ///
 /// Mutates `findings` in place:
 /// - Out-of-range `[#N]` citations (N == 0 or N > `sources.len()`) are
-///   rewritten to `[#N?] (out of range - not in source list)`.
+///   rewritten to `[#N?] (out of range - not in source list)`. A citation
+///   is in range when some source carries index `N`.
 /// - Explicit publication dates in a **Sources Cited / Date Spread** paragraph
 ///   that do not match any cited source's `published_at` are rewritten to
 ///   `(unsupported date)`.
@@ -187,7 +188,10 @@ pub(super) fn validate_citations_and_dates(
             let Some(m) = cap.get(0) else { continue };
             new_finding.push_str(&finding[last_end..m.start()]);
             let n: usize = cap[1].parse().unwrap_or(0);
-            if n == 0 || n > sources.len() {
+            // A source's `[#N]` is its own index, not its position: a chunk of
+            // a larger corpus keeps the corpus-wide indices (R-12), so a
+            // position check would reject `[#150]` in a 50-source chunk.
+            if n == 0 || !sources.iter().any(|s| s.index == n) {
                 let replacement = format!("[#{n}?] (out of range - not in source list)");
                 new_finding.push_str(&replacement);
                 warnings.push(format!(
@@ -593,6 +597,76 @@ pub(super) fn parse_cross_reference_list(body: &str) -> Vec<CrossReference> {
         };
         let path = path.trim_matches('`').to_string();
         out.push(CrossReference { path, relevance });
+    }
+    out
+}
+
+/// Separator placed between excerpted passages that were not adjacent.
+const EXCERPT_GAP: &str = "\n\n[...]\n\n";
+
+/// Fit `body` into `max_chars` by keeping the passages that mention the most
+/// terms of `topic`.
+///
+/// The lead paragraph always stays, for context; the remaining paragraphs
+/// (blank-line separated) are taken in descending order of how many topic
+/// terms they contain, while they fit, and are emitted in their original
+/// order with a gap marker between non-adjacent ones. A body that already
+/// fits, has no topic terms, no second paragraph, or no paragraph matching a
+/// term is truncated as before by [`truncate_body`].
+pub(super) fn excerpt_body(body: &str, topic: &str, max_chars: usize) -> String {
+    if body.chars().count() <= max_chars {
+        return body.to_string();
+    }
+    let terms: Vec<String> = crate::web_gatherer::PreparedQuery::new(topic)
+        .terms()
+        .map(|t| t.trim_matches(|c: char| !c.is_alphanumeric()).to_string())
+        .filter(|t| t.chars().count() >= 3)
+        .collect();
+    let paragraphs: Vec<&str> = body
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    let lead_chars = paragraphs.first().map_or(0, |p| p.chars().count());
+    if terms.is_empty() || paragraphs.len() < 2 || lead_chars > max_chars {
+        return truncate_body(body, max_chars);
+    }
+    let scores: Vec<usize> = paragraphs
+        .iter()
+        .map(|p| {
+            let lowered = p.to_lowercase();
+            terms
+                .iter()
+                .filter(|t| lowered.contains(t.as_str()))
+                .count()
+        })
+        .collect();
+    let mut ranked: Vec<usize> = (1..paragraphs.len()).filter(|&i| scores[i] > 0).collect();
+    ranked.sort_by(|&a, &b| scores[b].cmp(&scores[a]).then(a.cmp(&b)));
+    let gap_chars = EXCERPT_GAP.chars().count();
+    let mut chosen = vec![0_usize];
+    let mut used = lead_chars;
+    for index in ranked {
+        let cost = paragraphs[index].chars().count() + gap_chars;
+        if used + cost <= max_chars {
+            chosen.push(index);
+            used += cost;
+        }
+    }
+    if chosen.len() == 1 {
+        return truncate_body(body, max_chars);
+    }
+    chosen.sort_unstable();
+    let mut out = String::with_capacity(used);
+    for (n, &index) in chosen.iter().enumerate() {
+        if n > 0 {
+            out.push_str(if index == chosen[n - 1] + 1 {
+                "\n\n"
+            } else {
+                EXCERPT_GAP
+            });
+        }
+        out.push_str(paragraphs[index]);
     }
     out
 }

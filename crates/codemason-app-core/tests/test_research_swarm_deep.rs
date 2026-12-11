@@ -172,6 +172,18 @@ fn synthesize_outcome_variants_render() {
     assert!(detail.contains("LLM synthesis failed - using mechanical fallback"));
 }
 
+/// R-16: a truncation warning on an LLM synthesis reaches the progress card.
+#[test]
+fn synthesize_llm_outcome_shows_its_warning() {
+    let detail = detail_of(&SessionEvent::Synthesis(SynthesisEvent::SynthesizeResult {
+        outcome: SynthesizeOutcome::Llm,
+        detail: Some("the answer stopped at its output-token limit".into()),
+    }));
+    assert!(detail.contains("LLM analysis applied"), "got: {detail}");
+    assert!(detail.contains("output-token limit"), "got: {detail}");
+    assert!(!detail.contains("fallback"), "got: {detail}");
+}
+
 #[test]
 fn supervisor_plan_and_entities_encode() {
     // `SupervisorPlanUpdated` encodes status "started", which `parse_phase`

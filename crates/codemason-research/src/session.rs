@@ -1342,10 +1342,19 @@ impl std::fmt::Debug for ResearchSession {
 /// `SynthesizeOutcome` emitted in the `SynthesizeResult` session event.
 fn map_analysis_outcome(outcome: AnalysisOutcome) -> SynthesizeOutcome {
     match outcome {
-        AnalysisOutcome::Llm => SynthesizeOutcome::Llm,
+        AnalysisOutcome::Llm | AnalysisOutcome::LlmTruncated => SynthesizeOutcome::Llm,
         AnalysisOutcome::FallbackEmpty => SynthesizeOutcome::FallbackEmpty,
         AnalysisOutcome::FallbackError => SynthesizeOutcome::FallbackError,
     }
+}
+
+/// The run-visible note for a synthesis whose answer was cut short, if any.
+fn truncation_detail(outcome: AnalysisOutcome) -> Option<String> {
+    (outcome == AnalysisOutcome::LlmTruncated).then(|| {
+        "the model's answer stopped at its output-token limit; \
+         later report sections may be missing"
+            .to_string()
+    })
 }
 
 impl ResearchSession {
@@ -1529,8 +1538,8 @@ pub(crate) struct AssembleInput<'a> {
     /// `provider/model` recorded as the report's `Model:` (the final-report
     /// engine's model).
     pub model_label: Option<String>,
-    /// Concept-list cap.
-    pub max_concepts: usize,
+    /// Concept section, already extracted alongside synthesis.
+    pub concepts_section: Option<String>,
     /// Finding-list cap.
     pub max_findings: usize,
     /// Progress observer.
@@ -1708,19 +1717,7 @@ impl ResearchSession {
 
         // Open a source vault for this supervisor run so every captured web
         // source is persisted with its original URL and timestamp (FR-003).
-        let project_root = project_root_for(self.manager.root());
-        let run_tag = name.to_string();
-        let vault = match SourceVault::open(project_root, &run_tag) {
-            Ok(v) => Some(Arc::new(v)),
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    run_tag,
-                    "supervisor: failed to open source vault; continuing without it"
-                );
-                None
-            }
-        };
+        let vault = open_project_vault(project_root_for(self.manager.root())).await;
 
         // Run-scoped search controls shared by every researcher in this run:
         //
@@ -1740,7 +1737,7 @@ impl ResearchSession {
         // reported at the end of the run.
         let provider_stats = Arc::new(crate::provider_stats::ProviderCallStats::new());
         let researcher_web = self.web.clone().map(|w| {
-            let w = apply_run_web_settings(w, config, config.allow_pdf_web_sources());
+            let w = researcher_web_settings(w, config);
             let w = match &search_budget {
                 Some(budget) => w.with_search_budget(budget.clone()),
                 None => w,
@@ -1772,6 +1769,9 @@ impl ResearchSession {
             .with_engine_config(config.engine_config())
             .with_brief(brief.map(|b| b.to_string()))
             .with_research_model(config.models.research_model.clone())
+            // Only the competitive comparison table reads the researcher
+            // summaries; elsewhere the final synthesis re-reads the sources.
+            .with_llm_compression(config.engine.mode == ResearchMode::Competitive)
             .with_vault(vault);
         let node: Arc<dyn crate::supervisor::ResearcherNode> = Arc::new(node);
 
@@ -1872,13 +1872,23 @@ impl ResearchSession {
             self.final_report_engine(config.models.final_report_model.as_deref());
         // A synthesis failure falls back to the mechanical digest, as in the
         // tiered path, so the researchers' gathered sources still ship.
-        let (analysis, synth_outcome, synth_detail) = match self
-            .synthesize(&name, topic, &merged_sources, brief, &final_engine)
-            .await
-        {
-            Ok((analysis, engine_outcome)) => {
-                (analysis, map_analysis_outcome(engine_outcome), None)
-            }
+        // Concept extraction reads only the merged sources, so it runs
+        // alongside synthesis rather than after it (R-15).
+        let (synthesized, concepts_section) = tokio::join!(
+            self.synthesize(&name, topic, &merged_sources, brief, &final_engine),
+            self.extract_concepts_section(
+                &name,
+                &merged_sources,
+                &observer,
+                config.analysis.max_concepts,
+            ),
+        );
+        let (analysis, synth_outcome, synth_detail) = match synthesized {
+            Ok((analysis, engine_outcome)) => (
+                analysis,
+                map_analysis_outcome(engine_outcome),
+                truncation_detail(engine_outcome),
+            ),
             Err(e) => {
                 tracing::error!(
                     error = %e,
@@ -1924,7 +1934,7 @@ impl ResearchSession {
                 evaluate: config.evaluate,
                 invocation: config.invocation.clone(),
                 url_cloak: config.output.url_cloak,
-                max_concepts: config.analysis.max_concepts,
+                concepts_section,
                 max_findings: config.analysis.max_findings,
                 observer: observer.clone(),
                 model_label,
@@ -1953,7 +1963,7 @@ impl ResearchSession {
             evaluate,
             invocation,
             url_cloak,
-            max_concepts,
+            concepts_section,
             max_findings,
             observer,
             model_label,
@@ -1983,10 +1993,6 @@ impl ResearchSession {
         // `Finding N` numbering are contiguous and stable across modes.
         analysis.findings =
             crate::analysis::cap_findings_to_limit(analysis.findings, max_findings, &sources);
-
-        let concepts_section = self
-            .extract_concepts_section(name, &sources, &observer, max_concepts)
-            .await;
 
         let mut item_with_sources = item.clone();
         item_with_sources.set_queries(queries.clone());
@@ -2294,16 +2300,25 @@ impl ResearchSession {
         let artifacts = self
             .run_analysis(config, &observer, &mut state, &mut router, &router_observer)
             .await;
-        let mut synth = self
-            .run_synthesize_step(
+        // Concept extraction reads only the gathered sources, so it runs
+        // alongside synthesis instead of after it (R-15): the two LLM round
+        // trips overlap rather than add up.
+        let (mut synth, concepts_section) = tokio::join!(
+            self.run_synthesize_step(
                 config,
                 &observer,
-                &mut state,
+                &state,
                 &artifacts,
                 &mut router,
                 &router_observer,
-            )
-            .await;
+            ),
+            self.extract_concepts_section(
+                &state.name,
+                &state.sources,
+                &observer,
+                config.analysis.max_concepts,
+            ),
+        );
         Self::critique_and_patch(
             &observer,
             &state.topic,
@@ -2322,18 +2337,10 @@ impl ResearchSession {
         );
 
         // -- Concepts (spec researchcluster) ------------------------------
-        // Extract the cross-source concept list from the same gathered corpus
-        // the synthesis step consumed. The section renders directly above
-        // `## Findings` in `RESEARCH.md`. When no concepts engine is wired
-        // (or the extraction fails), the section is omitted entirely.
-        let concepts_section = self
-            .extract_concepts_section(
-                &state.name,
-                &state.sources,
-                &observer,
-                config.analysis.max_concepts,
-            )
-            .await;
+        // `concepts_section` was extracted alongside synthesis from the same
+        // gathered corpus. It renders directly above `## Findings` in
+        // `RESEARCH.md`; when no concepts engine is wired (or the extraction
+        // fails), the section is omitted entirely.
 
         // -- Assemble -----------------------------------------------------
         observer.on_event(SessionEvent::Phase {
@@ -2802,7 +2809,8 @@ impl ResearchSession {
         // shifted the sources those positions point at. Gap-fill sources are
         // appended after the capped corpus, so earlier positions stay valid.
         state.sources = Self::select_synthesis_sources(config, std::mem::take(&mut state.sources));
-        let mut artifacts = Self::analyze_corpus(config, observer, state, router, router_observer);
+        let mut artifacts =
+            Self::analyze_corpus_off_worker(config, observer, state, router, router_observer).await;
         artifacts.gap_fetch = self
             .run_gap_fetch(config, observer, state, &artifacts, router, router_observer)
             .await;
@@ -2812,25 +2820,87 @@ impl ResearchSession {
         artifacts
     }
 
+    /// [`Self::analyze_corpus`] on the blocking pool (R-19).
+    ///
+    /// The corpus steps are synchronous scans over every source body (up to
+    /// 256 KiB each); on a tokio worker they stall every other task the
+    /// worker runs, such as progress events and parallel fetches. The
+    /// sources and a copy of the router move to the blocking thread and come
+    /// back with the results, so nothing is cloned but the router's small
+    /// manifest. A panic in the analysis is re-raised here, as it was when
+    /// the steps ran inline.
+    async fn analyze_corpus_off_worker(
+        config: &SessionConfig,
+        observer: &Arc<dyn SessionObserver>,
+        state: &mut RunState,
+        router: &mut TierRouter,
+        router_observer: &TierRouterToSessionObserver,
+    ) -> AnalysisArtifacts {
+        let contradiction = config.analysis.contradiction.clone();
+        let observer = Arc::clone(observer);
+        let sources = std::mem::take(&mut state.sources);
+        let topic = state.topic.clone();
+        let mut owned_router = router.clone();
+        let router_observer = router_observer.clone();
+        let joined = tokio::task::spawn_blocking(move || {
+            let artifacts = Self::analyze_corpus(
+                contradiction.as_ref(),
+                &observer,
+                &sources,
+                &topic,
+                &mut owned_router,
+                &router_observer,
+            );
+            (artifacts, sources, owned_router)
+        })
+        .await;
+        match joined {
+            Ok((artifacts, sources, owned_router)) => {
+                state.sources = sources;
+                *router = owned_router;
+                artifacts
+            }
+            Err(e) => match e.try_into_panic() {
+                Ok(payload) => std::panic::resume_unwind(payload),
+                // Only a runtime shutting down cancels a blocking task; the
+                // run is being torn down with it, so its results go unused.
+                Err(e) => {
+                    tracing::error!(error = %e, "research: corpus analysis task was cancelled");
+                    AnalysisArtifacts {
+                        contradiction_graph: None,
+                        loci: crate::locus::LocusSet::empty(),
+                        depth_investigation: Vec::new(),
+                        cross_locus_reconcile: crate::reconcile::CrossLocusReconcile::empty(),
+                        source_tensions: crate::reconcile::SourceTensions::empty(),
+                        evidence_digest: crate::digest::EvidenceDigest::empty(),
+                        corpus_critic: crate::corpus_critic::CorpusCriticReport::empty(),
+                        gap_fetch: GapFetchResult::empty(),
+                        triple_draft: crate::digest::TripleDraft::empty(),
+                    }
+                }
+            },
+        }
+    }
+
     /// Run the width-sweep through corpus-critic router steps over the
     /// gathered sources.
     ///
     /// # Arguments
-    /// * `config` - supplies the optional contradiction configuration.
+    /// * `contradiction` - the optional contradiction configuration.
     /// * `observer` - receives one analysis event per step that runs.
-    /// * `state` - supplies the sources and topic.
+    /// * `sources` / `topic` - the gathered corpus and the run's topic.
     /// * `router` / `router_observer` - the tier router and its event bridge.
     ///
     /// # Returns
     /// The analysis results, with an empty gap fetch and triple draft.
     fn analyze_corpus(
-        config: &SessionConfig,
+        contradiction: Option<&crate::contradiction::ContradictionConfig>,
         observer: &Arc<dyn SessionObserver>,
-        state: &RunState,
+        sources: &[Source],
+        topic: &str,
         router: &mut TierRouter,
         router_observer: &TierRouterToSessionObserver,
     ) -> AnalysisArtifacts {
-        let sources = &state.sources;
         // -- Synthesize -----------------------------------------------------
         // Advance the tier router to mark WidthSweep/DepthInvestigation-style
         // steps as completed. Full tier: we keep adversarial steps as
@@ -2842,7 +2912,7 @@ impl ResearchSession {
         // for the assembled document.
         let contradiction_graph: Option<ContradictionGraph> =
             router.run_step_if(RunStep::ContradictionGraph, router_observer, || {
-                let graph = match &config.analysis.contradiction {
+                let graph = match contradiction {
                     Some(cfg) => build_contradiction_graph_with(sources, cfg),
                     None => build_contradiction_graph(sources),
                 };
@@ -2925,7 +2995,7 @@ impl ResearchSession {
                     &source_tensions,
                     contradiction_graph.as_ref(),
                     None,
-                    &state.topic,
+                    topic,
                 );
                 observer.on_event(SessionEvent::Analysis(AnalysisEvent::CorpusCritic {
                     report: report.clone(),
@@ -2981,9 +3051,14 @@ impl ResearchSession {
                     let forwarder = GatherEventForwarder {
                         observer: observer.clone(),
                     };
+                    // The combined string only labels the pass (logs, vault
+                    // lookup); the gap queries themselves are searched as
+                    // they are, with no decomposer call (R-12b).
                     let combined_query = gap_queries.join(" | ");
-                    let web =
-                        apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources());
+                    let web = gap_fill_gatherer(
+                        apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources()),
+                        &gap_queries,
+                    );
                     match web
                         .gather_with_observer(&combined_query, budget, Some(&forwarder))
                         .await
@@ -3130,7 +3205,7 @@ impl ResearchSession {
         &self,
         config: &SessionConfig,
         observer: &Arc<dyn SessionObserver>,
-        state: &mut RunState,
+        state: &RunState,
         artifacts: &AnalysisArtifacts,
         router: &mut TierRouter,
         router_observer: &TierRouterToSessionObserver,
@@ -3271,15 +3346,11 @@ impl ResearchSession {
             // so the UI is transparent about the provenance.
             Ok((result, engine_outcome)) => {
                 let synth = if has_llm_engine {
-                    match engine_outcome {
-                        AnalysisOutcome::Llm => SynthesizeOutcome::Llm,
-                        AnalysisOutcome::FallbackEmpty => SynthesizeOutcome::FallbackEmpty,
-                        AnalysisOutcome::FallbackError => SynthesizeOutcome::FallbackError,
-                    }
+                    map_analysis_outcome(engine_outcome)
                 } else {
                     SynthesizeOutcome::NoLlm
                 };
-                (result, synth, None)
+                (result, synth, truncation_detail(engine_outcome))
             }
             Err(e) => {
                 // Log at error level (not warn) so it's visible by default
@@ -3335,7 +3406,11 @@ impl ResearchSession {
         if analysis.top_implications.is_empty() && !had_llm_analysis {
             analysis.top_implications = default_top_implications(&analysis.findings, topic);
         }
-        if let Some(err) = synth_detail {
+        // A detail on an LLM synthesis is a warning about an answer that was
+        // used (an output-limit stop), not a failure: the LLM findings ship.
+        if had_llm_analysis && let Some(warning) = synth_detail {
+            analysis.summary = format!("_Warning: {warning}._\n\n{}", analysis.summary);
+        } else if let Some(err) = synth_detail {
             analysis.summary = format!(
                 "_Synthesis engine failed ({}): {} - the fallback mechanical digest is shown below._\n\n{}",
                 synth_outcome.as_str(),
@@ -4215,18 +4290,7 @@ impl ResearchSession {
                 // and every candidate found is then fetched to completion -
                 // fetches are never gated on or cancelled by the deadline.
                 // `--web-time 0` disables the deadline entirely.
-                let run_tag = crate::tier_router::default_run_tag("web-gather");
-                let vault = match SourceVault::open(project_root, &run_tag) {
-                    Ok(v) => Some(Arc::new(v)),
-                    Err(e) => {
-                        tracing::warn!(
-                            error = %e,
-                            run_tag,
-                            "research: failed to open source vault; continuing without it"
-                        );
-                        None
-                    }
-                };
+                let vault = open_project_vault(project_root).await;
                 let summarizer: Option<Arc<dyn crate::page_summarizer::PageSummarizer>> =
                     self.provider_registry.as_ref().and_then(|registry| {
                         let model_ref = config
@@ -4656,6 +4720,56 @@ pub struct RunOutcome {
 }
 
 // -- Free helpers ---------------------------------------------------------
+
+/// The run settings every supervisor researcher's gatherer starts from.
+///
+/// The tier's vault threshold is set here as on the tiered path: without it
+/// the gatherer's default of one source let a single weak vault match stand
+/// in for a sub-question's whole search (R-17).
+fn researcher_web_settings(web: WebGatherer, config: &SessionConfig) -> WebGatherer {
+    apply_run_web_settings(web, config, config.allow_pdf_web_sources())
+        .with_sufficient_sources(config.engine.tier.sufficient_sources())
+}
+
+/// Open the project's shared source vault (R-17), or `None` with a warning
+/// when it cannot be opened: the run then searches the web as usual.
+///
+/// Opening is a SQLite open, a migration and a prune of old files, all
+/// blocking I/O, so it runs on the blocking pool rather than the async
+/// worker (R-19).
+async fn open_project_vault(project_root: &std::path::Path) -> Option<Arc<SourceVault>> {
+    let project_root = project_root.to_path_buf();
+    let opened = tokio::task::spawn_blocking(move || SourceVault::open_project(&project_root))
+        .await
+        .map_err(|e| anyhow::anyhow!("vault open task failed: {e}"))
+        .and_then(|opened| opened.map_err(anyhow::Error::from));
+    match opened {
+        Ok(vault) => Some(Arc::new(vault)),
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "research: failed to open the source vault; continuing without it"
+            );
+            None
+        }
+    }
+}
+
+/// Configure `web` to search exactly `gap_queries`: the corpus critic's
+/// queries are already specific, so they skip the query decomposer, which
+/// would cost an LLM call and blur them.
+///
+/// # Arguments
+/// * `web` - the run's gatherer, with its web settings applied.
+/// * `gap_queries` - the queries to search.
+///
+/// # Returns
+/// The gatherer to run the gap-fill pass with.
+fn gap_fill_gatherer(web: WebGatherer, gap_queries: &[String]) -> WebGatherer {
+    web.with_decomposer(Arc::new(crate::web_gatherer::FixedQueries::new(
+        gap_queries.to_vec(),
+    )))
+}
 
 /// Apply the run's per-search and per-fetch settings to a web gatherer.
 ///
