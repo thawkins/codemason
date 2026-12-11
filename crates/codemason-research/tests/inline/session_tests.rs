@@ -3198,3 +3198,70 @@ fn build_web_index_map_uses_written_file_positions() {
     assert_eq!(map.get(&1), Some(&2), "web-01 is the first web source");
     assert_eq!(map.get(&2), Some(&3), "web-02 is the second web source");
 }
+
+/// Search tool that records the engine exclusions of every sweep.
+#[derive(Default)]
+struct ExclusionRecordingSearch {
+    exclusions: Mutex<Vec<Vec<String>>>,
+}
+#[async_trait]
+impl WebSearchTool for ExclusionRecordingSearch {
+    async fn search(&self, _query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+        Ok(Vec::new())
+    }
+
+    async fn search_with_exclusions(
+        &self,
+        _query: &str,
+        _max_results: usize,
+        exclude_engines: &[&str],
+    ) -> anyhow::Result<Vec<WebSearchHit>> {
+        self.exclusions
+            .lock()
+            .unwrap()
+            .push(exclude_engines.iter().map(|e| (*e).to_string()).collect());
+        Ok(Vec::new())
+    }
+}
+
+/// R-02: the iterative (`--iterations` / `--depth deep`) pass must apply the
+/// run's web settings like the single-pass gather does. Before the fix it used
+/// the bare gatherer, so scholarly engines were queried despite the run
+/// excluding them.
+#[tokio::test]
+async fn iterative_pass_applies_run_web_settings() {
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let research_root = tmp.path().join("research");
+    tokio::fs::create_dir_all(&research_root).await.unwrap();
+    let search = Arc::new(ExclusionRecordingSearch::default());
+    let web = WebGatherer::new(
+        search.clone(),
+        Arc::new(FakeFetch {
+            pages: HashMap::new(),
+        }),
+    );
+    let session = ResearchSession::new(
+        ResearchManager::new(&research_root),
+        Some(web),
+        None,
+        Arc::new(crate::analysis::NoopAnalysisEngine),
+    );
+    let mut cfg = SessionConfig {
+        clarify: false,
+        ..SessionConfig::default()
+    };
+    cfg.web.disable_scholarly = true;
+    cfg.analysis.iterations = Some(2);
+
+    session
+        .run_iterative_pass("rust async", &cfg, Arc::new(NoopObserver))
+        .await
+        .unwrap();
+
+    let exclusions = search.exclusions.lock().unwrap();
+    assert!(!exclusions.is_empty(), "the pass must search");
+    assert!(
+        exclusions.iter().all(|e| !e.is_empty()),
+        "every sweep must exclude the scholarly engines; got {exclusions:?}"
+    );
+}

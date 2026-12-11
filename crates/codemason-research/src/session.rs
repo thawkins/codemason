@@ -690,6 +690,18 @@ pub struct ModelConfig {
 }
 
 impl SessionConfig {
+    /// Whether web PDF sources are gathered: `--pdf`, or implied when a
+    /// `--from-file` seed is a PDF.
+    #[must_use]
+    pub fn allow_pdf_web_sources(&self) -> bool {
+        self.web.use_pdf_web_sources
+            || self
+                .input
+                .from_files
+                .iter()
+                .any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")))
+    }
+
     /// Resolve the effective [`EngineConfig`] from depth + iterations.
     #[must_use]
     pub fn engine_config(&self) -> EngineConfig {
@@ -1731,6 +1743,7 @@ impl ResearchSession {
         // reported at the end of the run.
         let provider_stats = Arc::new(crate::provider_stats::ProviderCallStats::new());
         let researcher_web = self.web.clone().map(|w| {
+            let w = apply_run_web_settings(w, config, config.allow_pdf_web_sources());
             let w = match &search_budget {
                 Some(budget) => w.with_search_budget(budget.clone()),
                 None => w,
@@ -2618,12 +2631,7 @@ impl ResearchSession {
             config.analysis.iterations.is_some() || config.analysis.depth == Some(Depth::Deep);
         // PDF files supplied via --from-file automatically enable PDF web sources
         // for the gather phase.
-        let from_file_pdf = config
-            .input
-            .from_files
-            .iter()
-            .any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")));
-        let allow_pdf_web_sources = config.web.use_pdf_web_sources || from_file_pdf;
+        let allow_pdf_web_sources = config.allow_pdf_web_sources();
         let gather_start = Instant::now();
 
         // Decompose is the first step for every tier except dissertation.
@@ -2972,6 +2980,8 @@ impl ResearchSession {
                         observer: observer.clone(),
                     };
                     let combined_query = gap_queries.join(" | ");
+                    let web =
+                        apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources());
                     match web
                         .gather_with_observer(&combined_query, budget, Some(&forwarder))
                         .await
@@ -4220,23 +4230,7 @@ impl ResearchSession {
                                 as Arc<dyn crate::page_summarizer::PageSummarizer>,
                         )
                     });
-                let mut web = web
-                    .clone()
-                    .with_fetch_concurrency(config.web.fetch_concurrency)
-                    .with_fetch_timeout(std::time::Duration::from_secs(
-                        config.web.fetch_timeout_secs,
-                    ))
-                    .with_keep_low_relevance(config.web.use_low_relevance)
-                    .with_disable_scholarly(config.web.disable_scholarly)
-                    .with_max_age(config.web.max_age)
-                    .with_allow_pdf_web_sources(allow_pdf_web_sources)
-                    .with_search_max_retries(config.resilience.search_max_retries)
-                    .with_search_retry_base_delay_ms(config.resilience.search_retry_base_delay_ms)
-                    .with_open_access_recovery(
-                        config.resilience.open_access_recovery,
-                        config.resilience.contact_email.clone(),
-                    )
-                    .with_oa_min_full_text_chars(config.resilience.oa_min_full_text_chars)
+                let mut web = apply_run_web_settings(web.clone(), config, allow_pdf_web_sources)
                     .with_sufficient_sources(config.engine.tier.sufficient_sources())
                     .with_phase_deadline(
                         config
@@ -4348,6 +4342,7 @@ impl ResearchSession {
         // Run-scoped search budget (`--max-search-calls`): every engine
         // iteration draws from the same per-run pool.
         let engine_web = self.web.clone().map(|w| {
+            let w = apply_run_web_settings(w, config, config.allow_pdf_web_sources());
             let w = match config.web.max_search_calls {
                 Some(limit) => w.with_search_budget(Arc::new(
                     crate::search_budget::SearchBudget::new(Some(limit)),
@@ -4633,6 +4628,43 @@ pub struct RunOutcome {
 }
 
 // -- Free helpers ---------------------------------------------------------
+
+/// Apply the run's per-search and per-fetch settings to a web gatherer.
+///
+/// Every gather path (single pass, iterative, supervisor researchers, gap
+/// fill) goes through this so `--age`, `--papers`, `--use-low-relevance`,
+/// the fetch timeout and concurrency, search retries and open-access recovery
+/// mean the same thing whichever path a run takes. Path-specific settings
+/// (vault, summariser, budgets, deadlines) stay with each caller.
+///
+/// # Arguments
+/// * `web` - the gatherer to configure.
+/// * `config` - the run configuration.
+/// * `allow_pdf_web_sources` - whether web PDF sources are gathered.
+///
+/// # Returns
+/// The configured gatherer.
+fn apply_run_web_settings(
+    web: WebGatherer,
+    config: &SessionConfig,
+    allow_pdf_web_sources: bool,
+) -> WebGatherer {
+    web.with_fetch_concurrency(config.web.fetch_concurrency)
+        .with_fetch_timeout(std::time::Duration::from_secs(
+            config.web.fetch_timeout_secs,
+        ))
+        .with_keep_low_relevance(config.web.use_low_relevance)
+        .with_disable_scholarly(config.web.disable_scholarly)
+        .with_max_age(config.web.max_age)
+        .with_allow_pdf_web_sources(allow_pdf_web_sources)
+        .with_search_max_retries(config.resilience.search_max_retries)
+        .with_search_retry_base_delay_ms(config.resilience.search_retry_base_delay_ms)
+        .with_open_access_recovery(
+            config.resilience.open_access_recovery,
+            config.resilience.contact_email.clone(),
+        )
+        .with_oa_min_full_text_chars(config.resilience.oa_min_full_text_chars)
+}
 
 /// Map web supporting-file numbers (`sources/web-NN.md`) to the combined
 /// 1-based References Index position of each web source in `sources`, so
