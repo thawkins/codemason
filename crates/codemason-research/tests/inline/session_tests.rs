@@ -37,8 +37,9 @@ async fn read_report(research_root: &std::path::Path, name: &str) -> String {
         .unwrap_or_else(|e| panic!("reading {}: {e}", path.display()))
 }
 
-/// The width-sweep detail must render the per-engine reason columns, the
-/// fetch-failure breakdown columns, blank lines above and below the table,
+/// The width-sweep detail must render a markdown table with the per-engine
+/// reason columns, the fetch-failure breakdown columns, blank lines above and
+/// below the table,
 /// and a totals row whose reason counts sum to the global exclusion tally.
 #[test]
 fn format_width_sweep_detail_renders_reason_columns_and_blank_lines() {
@@ -91,31 +92,37 @@ fn format_width_sweep_detail_renders_reason_columns_and_blank_lines() {
     );
     // Blank line above and below the table (2 newlines each side).
     assert!(
-        detail.contains("excluded=4\n\nengine"),
+        detail.contains("excluded=4\n\n| engine |"),
         "table must be preceded by a blank line:\n{detail}"
     );
     assert!(
         detail.ends_with(
-            "totals                7        3        4        1        1        1        0        0        1      1      0      0      0      0      0      0\n\n"
+            "| totals | 7 | 3 | 4 | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |\n\n"
         ),
         "table must be followed by a blank line and the totals row must \
          carry the reason and fetch-failure columns:\n{detail}"
     );
-    // Reason columns use the short labels in ALL order, followed by the
-    // fetch-failure breakdown columns.
+    // The table is markdown: a header row naming the reason columns (short
+    // labels in ALL order, then the fetch-failure breakdown), then a
+    // delimiter row that left-aligns the label and right-aligns every count.
     assert!(
         detail.contains(
-            "excluded   papers      pdf    relev    short      age    fetch    t/o    net    blk   http   wall     js   extr"
+            "| engine | considered | captured | excluded | papers | pdf | relev | short | age | fetch | t/o | net | blk | http | wall | js | extr |\n\
+             | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n"
         ),
-        "header must carry the reason and fetch-failure columns:\n{detail}"
+        "header and delimiter rows must form a markdown table:\n{detail}"
     );
     // Per-engine breakdown row.
     assert!(
-        detail.contains("langsearch            5        2        3        0        1        1        0        0        1      1      0      0      0      0      0      0"),
+        detail.contains(
+            "| langsearch | 5 | 2 | 3 | 0 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |"
+        ),
         "langsearch row must break exclusions out by reason:\n{detail}"
     );
     assert!(
-        detail.contains("openalex              2        1        1        1        0        0        0        0        0      0      0      0      0      0      0      0"),
+        detail.contains(
+            "| openalex | 2 | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |"
+        ),
         "openalex row must break exclusions out by reason:\n{detail}"
     );
 }

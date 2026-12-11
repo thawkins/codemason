@@ -132,30 +132,25 @@ async fn test_continue_runs_and_reports_a_missing_item() {
         app.status
     );
 
-    let mut error_text = None;
+    // The failure is reported in the run's card only: no text is streamed
+    // into the transcript beside it.
+    let mut stray_text = None;
     let mut failure_report = false;
     for _ in 0..100 {
         match tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await {
-            Ok(Ok(Event::TextDelta { text, .. }))
-                if text.starts_with("From: /research continue") =>
-            {
-                error_text = Some(text);
-            }
+            Ok(Ok(Event::TextDelta { text, .. })) => stray_text = Some(text),
             Ok(Ok(Event::AgentNotice { message, .. })) if message.contains("ghost failed:") => {
                 failure_report = true;
+                break;
             }
             Ok(Ok(_)) | Ok(Err(_)) | Err(_) => {}
         }
-        if error_text.is_some() && failure_report {
-            break;
-        }
     }
-    let text = error_text.expect("continue publishes its outcome");
-    assert!(text.contains("**Error:**"), "{text}");
     assert!(
         failure_report,
         "the run's tracker is ended by a failure report"
     );
+    assert_eq!(stray_text, None, "the run writes outside its card");
 }
 
 #[test]
@@ -185,19 +180,36 @@ async fn test_second_run_for_a_live_name_is_refused() {
         .lock()
         .expect("lock")
         .insert("busy".to_string());
+    app.begin_research_progress(ResearchProgress::new("busy", "the live run"));
 
     app.execute_slash_command("/research update busy").await;
 
+    // The refusal is a line on the live run's card, not a message of its own,
+    // and the card is neither replaced nor ended.
     let texts = assistant_texts(&app);
+    assert_eq!(texts.len(), 1, "only the live run's card: {texts:?}");
     assert!(
-        texts
-            .iter()
-            .any(|t| t.contains("a research run for `busy` is already in progress")),
+        texts[0].starts_with("[research] Research Progress - `busy`"),
         "{texts:?}"
     );
     assert!(
-        !app.research_progress.iter().any(|p| p.name == "busy"),
-        "the refused command must not seed or replace a tracker"
+        texts[0].contains("a research run for `busy` is already in progress"),
+        "{texts:?}"
+    );
+    let cards: Vec<&ResearchProgress> = app
+        .research_progress
+        .iter()
+        .filter(|p| p.name == "busy")
+        .collect();
+    assert_eq!(
+        cards.len(),
+        1,
+        "the refused command must not seed a tracker"
+    );
+    assert_eq!(cards[0].topic, "the live run", "the live card is kept");
+    assert!(
+        cards[0].is_running(),
+        "the refusal must not end the live run"
     );
     assert!(!app.status.starts_with("[wait]"), "{}", app.status);
 }
@@ -362,5 +374,45 @@ async fn test_a_finished_run_does_not_decrement_the_launch_count() {
         1,
         "a finished run leaves the count alone, so a later command is not \
          mistaken for a launcher"
+    );
+}
+
+/// A second command refused in one session never touches another session's
+/// live run of the same name: the refusal gets a card in this session, and the
+/// other session's card keeps its log out of this transcript.
+#[tokio::test]
+async fn test_refusal_does_not_touch_another_sessions_run() {
+    let mut app = app_with_session();
+    app.research_live_runs
+        .lock()
+        .expect("lock")
+        .insert("shared".to_string());
+    let mut other = ResearchProgress::new("shared", "session A's run");
+    other.session_id = Some("session-a".to_string());
+    app.research_progress.push(other);
+
+    app.execute_slash_command("/research update shared").await;
+
+    let theirs = app
+        .research_progress
+        .iter()
+        .find(|p| p.session_id.as_deref() == Some("session-a"))
+        .expect("session A's tracker is kept");
+    assert!(theirs.notes.is_empty(), "session A's card is not modified");
+    assert!(theirs.is_running(), "session A's run is not ended");
+    let ours = app
+        .research_progress
+        .iter()
+        .find(|p| p.name == "shared" && p.session_id.as_deref() == Some("s1"))
+        .expect("the refusal has a card in this session");
+    assert!(
+        ours.notes.iter().any(|n| n.contains("already in progress")),
+        "{:?}",
+        ours.notes
+    );
+    let texts = assistant_texts(&app);
+    assert!(
+        !texts.iter().any(|t| t.contains("session A's run")),
+        "session A's log must not be copied here: {texts:?}"
     );
 }

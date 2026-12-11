@@ -202,18 +202,6 @@ fn wait_for(
     panic!("no matching event was published within 30s");
 }
 
-/// Wait for the next text the App publishes - a finished query's report block,
-/// or a run's own delta - and return it.
-fn wait_for_text(bus: &mut tokio::sync::broadcast::Receiver<Event>) -> String {
-    let event = wait_for(bus, |event| {
-        matches!(event, Event::ReportBlock { .. } | Event::TextDelta { .. })
-    });
-    match event {
-        Event::ReportBlock { text, .. } | Event::TextDelta { text, .. } => text,
-        other => unreachable!("the waiter matched a text event, not {other:?}"),
-    }
-}
-
 /// How long a closing dialog is watched for a report, in milliseconds.
 ///
 /// A research command is dispatched onto the runtime
@@ -233,6 +221,7 @@ fn is_research_command_event(event: &Event) -> bool {
         event,
         Event::ReportBlock { .. }
             | Event::TextDelta { .. }
+            | Event::AgentNotice { .. }
             | Event::OpenResearchView { .. }
             | Event::QuestionRequested { .. }
     )
@@ -852,10 +841,15 @@ fn test_research_list_update_runs_the_update_command() {
     // The row ran `/research update <name>`: the fixture records no invocation
     // to replay, so the command refuses it by name - which is exactly the
     // report a typed `/research update topic-a` gives.
-    let text = wait_for_text(&mut bus);
-    assert!(text.starts_with("From: /research update"), "{text}");
-    assert!(text.contains("topic-a"), "{text}");
-    assert!(text.contains("no invocation recorded"), "{text}");
+    // The refusal is reported in the run's card, as the failure that ends it.
+    let event = wait_for(
+        &mut bus,
+        |event| matches!(event, Event::AgentNotice { message, .. } if message.contains("topic-a failed:")),
+    );
+    let Event::AgentNotice { message, .. } = event else {
+        unreachable!("the waiter matched an agent notice, not {event:?}");
+    };
+    assert!(message.contains("no invocation recorded"), "{message}");
 }
 
 #[test]

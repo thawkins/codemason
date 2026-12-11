@@ -85,6 +85,10 @@ pub struct DeckTracker {
     pub finished: bool,
     /// Why the run failed, once it has; rendered instead of `[ok] Complete`.
     pub failure: Option<String>,
+    /// Lines about the run that are not a stage of it (a config warning, a
+    /// second command refused while it runs), rendered after the stage rows so
+    /// they appear in the run's card.
+    pub notes: Vec<String>,
 }
 
 impl DeckTracker {
@@ -147,9 +151,19 @@ impl DeckTracker {
     /// line per stage.
     #[must_use]
     pub fn render(&self, name: &str) -> String {
+        self.render_with_command(name, None)
+    }
+
+    /// [`Self::render`], naming the command line that started the run when it
+    /// is known (`/research deck <name> --force ...`) instead of the bare verb.
+    #[must_use]
+    pub fn render_with_command(&self, name: &str, command: Option<&str>) -> String {
         let mut out = String::new();
         out.push_str(&format!("[research] Research Progress - `{name}`\n"));
-        out.push_str("Command: /research deck\n");
+        match command {
+            Some(command) => out.push_str(&format!("Command: `{command}`\n")),
+            None => out.push_str("Command: /research deck\n"),
+        }
         out.push('\n');
         for row in &self.rows {
             out.push_str(&format!(
@@ -159,6 +173,9 @@ impl DeckTracker {
                 row.counter(),
                 row.detail
             ));
+        }
+        for note in &self.notes {
+            out.push_str(&format!("  {note}\n"));
         }
         if let Some(reason) = &self.failure {
             out.push('\n');

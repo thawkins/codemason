@@ -53,11 +53,13 @@
 //! Dependencies: `codemason-app-core` (the trackers) and this crate's Material
 //! components, palette, metrics and icons.
 
+use std::path::Path;
 use std::time::Instant;
 
 use codemason_app_core::deck_progress::{DeckStepStatus, DeckTracker};
-use codemason_app_core::research_progress::{ResearchProgress, StepStatus};
+use codemason_app_core::research_progress::{ResearchProgress, StepStatus, is_table_row};
 use egui::{RichText, Role, Sense, WidgetInfo};
+use egui_commonmark::CommonMarkCache;
 
 use crate::icons::{Icon, icon_label};
 use crate::material::badge::{BadgeTone, badge};
@@ -397,11 +399,7 @@ fn plural(count: usize) -> &'static str {
 /// than stand in front of it. Both trackers render it, so a `/research deck`
 /// run's stages keep their own statuses too.
 fn record(progress: &ResearchProgress) -> String {
-    let rendered = match &progress.deck {
-        Some(deck) => deck.render(&progress.name),
-        None => progress.render(),
-    };
-    match rendered.split_once('\n') {
+    match progress.render_card().split_once('\n') {
         Some((_, body)) => body.to_string(),
         None => String::new(),
     }
@@ -411,8 +409,51 @@ fn record(progress: &ResearchProgress) -> String {
 ///
 /// A line is cut at the card's edge like every other line in the card, and its
 /// whole text is on hover: the record is reachable without widening the window.
-fn show_record(ui: &mut egui::Ui, palette: &Palette, record: &str) {
+/// A run of markdown table rows (a step's per-engine counts) is drawn as one
+/// table by the transcript's markdown renderer instead, scrolling sideways when
+/// it is wider than the card, because a table read one cut line at a time is
+/// unreadable.
+///
+/// # Arguments
+///
+/// * `ui` - the opened disclosure.
+/// * `palette` - the colours to draw with.
+/// * `markdown` - the transcript's markdown cache.
+/// * `root` - the folder a relative path in the record is read from.
+/// * `record` - the run's log ([`record`]).
+fn show_record(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    markdown: &mut CommonMarkCache,
+    root: &Path,
+    record: &str,
+) {
+    let mut table: Vec<&str> = Vec::new();
+    let mut tables = 0usize;
+    let mut flush = |ui: &mut egui::Ui, table: &mut Vec<&str>| {
+        if table.is_empty() {
+            return;
+        }
+        let text = table
+            .iter()
+            .map(|row| row.trim())
+            .collect::<Vec<_>>()
+            .join("\n");
+        table.clear();
+        egui::ScrollArea::horizontal()
+            .id_salt(("research_record_table", tables))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                crate::panels::messages::markdown_document(ui, markdown, &text, root);
+            });
+        tables += 1;
+    };
     for text in record.trim_end().lines() {
+        if is_table_row(text) {
+            table.push(text);
+            continue;
+        }
+        flush(ui, &mut table);
         line(
             ui,
             palette,
@@ -422,6 +463,7 @@ fn show_record(ui: &mut egui::Ui, palette: &Palette, record: &str) {
             Weight::Regular,
         );
     }
+    flush(ui, &mut table);
 }
 
 /// The disclosure's own word for what it opens.
@@ -436,7 +478,16 @@ fn disclosure_word(count: usize, noun: &str) -> String {
 /// * `ui` - the transcript, where the message this card replaces sits.
 /// * `palette` - the colours to draw with.
 /// * `progress` - the run's live tracker.
-pub fn run_ui(ui: &mut egui::Ui, palette: &Palette, progress: &ResearchProgress) {
+/// * `markdown` - the transcript's markdown cache, which draws a table in the
+///   run's log.
+/// * `root` - the folder a relative path in the log is read from.
+pub fn run_ui(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    progress: &ResearchProgress,
+    markdown: &mut CommonMarkCache,
+    root: &Path,
+) {
     let outcome = outcome(progress);
     let frame = card_frame(CardKind::Filled, palette).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -452,8 +503,8 @@ pub fn run_ui(ui: &mut egui::Ui, palette: &Palette, progress: &ResearchProgress)
         );
         ui.add_space(space::XS);
         match &progress.deck {
-            Some(deck) => deck_body(ui, palette, progress, deck, outcome),
-            None => research_body(ui, palette, progress, outcome),
+            Some(deck) => deck_body(ui, palette, progress, deck, outcome, markdown, root),
+            None => research_body(ui, palette, progress, outcome, markdown, root),
         }
     });
     let response = ui.interact(
@@ -531,11 +582,15 @@ fn state_badge(outcome: Outcome) -> Option<(BadgeTone, &'static str)> {
 /// * `palette` - the colours to draw with.
 /// * `progress` - the run's live tracker.
 /// * `outcome` - whether the run is still going.
+/// * `markdown` - the transcript's markdown cache.
+/// * `root` - the folder a relative path in the log is read from.
 fn research_body(
     ui: &mut egui::Ui,
     palette: &Palette,
     progress: &ResearchProgress,
     outcome: Outcome,
+    markdown: &mut CommonMarkCache,
+    root: &Path,
 ) {
     // A running card carries no status block: its marker already says the run is
     // under way, and the phase, the activity and the counts are the summary of
@@ -560,10 +615,10 @@ fn research_body(
         ui,
         palette,
         &progress.name,
-        progress.steps.len(),
+        progress.steps.len() + progress.notes.len(),
         "step",
         |ui| {
-            show_record(ui, palette, &record);
+            show_record(ui, palette, markdown, root, &record);
         },
     );
 }
@@ -575,6 +630,8 @@ fn deck_body(
     progress: &ResearchProgress,
     deck: &DeckTracker,
     outcome: Outcome,
+    markdown: &mut CommonMarkCache,
+    root: &Path,
 ) {
     let running = outcome == Outcome::Running;
     // As for a session run, a deck run's rail and counts appear once it has
@@ -622,7 +679,7 @@ fn deck_body(
         deck.rows.len(),
         "stage",
         |ui| {
-            show_record(ui, palette, &record);
+            show_record(ui, palette, markdown, root, &record);
         },
     );
 }

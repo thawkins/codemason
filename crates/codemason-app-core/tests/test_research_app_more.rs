@@ -103,10 +103,18 @@ async fn research_invalid_flag_reports_error() {
     let mut app = app_with_session("s1");
     app.execute_slash_command("/research create mytopic topic --iterations notanumber")
         .await;
+    // The refusal is the run's own card, ended as failed with the reason.
     let text = joined_text(&app);
     assert!(
-        text.contains("Error") && text.contains("expected an integer"),
+        text.contains("[research] Research Progress - `mytopic`"),
         "got: {text}"
+    );
+    assert!(text.contains("expected an integer"), "got: {text}");
+    assert!(
+        app.research_progress
+            .iter()
+            .any(|p| p.name == "mytopic" && !p.is_running()),
+        "the refusal card is ended"
     );
 }
 
@@ -269,7 +277,8 @@ async fn begin_research_progress_keeps_another_sessions_same_named_run() {
 
 /// R-10b: a create with no topic, URL or file has nothing to research. The
 /// CLI already refused it; the slash command (and the GUI dialog, which
-/// dispatches through it) must refuse it too instead of starting a run.
+/// dispatches through it) must refuse it too instead of starting a run. The
+/// refusal is the run's own card, ended as failed, like other refusals.
 #[tokio::test]
 async fn research_create_without_topic_or_seed_is_refused() {
     let dir = temp_dir("create-empty");
@@ -280,7 +289,7 @@ async fn research_create_without_topic_or_seed_is_refused() {
     assert!(
         !app.research_progress
             .iter()
-            .any(|p| p.name == "empty-topic"),
+            .any(|p| p.name == "empty-topic" && p.is_running()),
         "no run may start without a topic"
     );
     assert!(

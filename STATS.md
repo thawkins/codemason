@@ -2,6 +2,18 @@
 
 **Version:** 1.0.190
 
+> **A research run writes only to its own card (unreleased).** No crate is
+> added or removed. `crates/codemason-app-core/src/app/research.rs` drops every
+> `From: /research <verb>` message a run wrote beside its card: the command
+> line, result and failure of `create`/`continue`/`update`/`cluster`/`deck` are
+> card lines, and a run refused before it starts is a failed card of its own
+> (`refuse_research_run`, `note_refused_second_run`). `ResearchProgress` gains
+> `invocation` and `note`, `DeckTracker` gains `notes`, and the web phase's
+> per-engine counts in `crates/codemason-research/src/session.rs` are a markdown
+> table that the card's log draws with the transcript's markdown renderer
+> (`crates/codemason-gui/src/panels/research_widget.rs`). 17 source and test files changed across
+> the three crates and their tests; 6,694 tests pass in them.
+
 > **The research create dialog cannot be typed wrong, a research run reports on
 > its own card, a GPU device error drops the frame, a stdio MCP server's stderr
 > is captured, and the code-index watcher stops watching the ignored tree

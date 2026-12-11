@@ -829,8 +829,10 @@ per-project state lives in `.codemason/`. Start with
   towards material inside the window, `mf_search` `exclude_engines` /
   `published_after` (an exact `YYYY-MM-DD` bound that Exa, Tavily and Serper
   honour server-side and the coarse `freshness` enum cannot express), and a
-  per-engine progress table that breaks exclusions
-  and fetch failures out by reason/cause (including its own `age` column).
+  per-engine progress table, drawn as a markdown table in the run's card, that
+  breaks exclusions and fetch failures out by reason/cause (including its own
+  `age` column). A run writes only to its progress card: the command line, the
+  result, a failure and a refusal before it starts are all shown there.
   The report `title` is named by the LLM from the generated executive summary
   when the synthesis came from the model (seeded with the topic, normalised and
   capped at 80 characters), falling back to the truncated summary; `--format`
