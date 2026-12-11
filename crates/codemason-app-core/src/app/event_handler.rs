@@ -49,6 +49,10 @@ const ERROR_PREVIEW_CHARS: usize = 200;
 /// never chose.
 pub(super) const QUESTION_TIMEOUT_SECS: u64 = codemason_types::question::ANSWER_TIMEOUT.as_secs();
 
+/// Finished research trackers kept for their cards (R-23); older finished
+/// runs draw their card from the message text instead.
+pub(super) const MAX_FINISHED_RESEARCH_TRACKERS: usize = 16;
+
 /// The exact first line of the progress message for run `name`.
 fn research_progress_header_line(name: &str) -> String {
     format!("{RESEARCH_PROGRESS_HEADER} - `{name}`")
@@ -3898,7 +3902,28 @@ impl App {
             }
         }
         self.research_progress.push(progress);
+        self.prune_finished_research_progress();
         self.refresh_research_progress_message(&name);
+    }
+
+    /// Drop the oldest finished trackers beyond
+    /// [`MAX_FINISHED_RESEARCH_TRACKERS`] (R-23).
+    ///
+    /// Trackers were only ever replaced by a run of the same name, so a long
+    /// session kept one for every run it made. A finished run's message keeps
+    /// its log, which its card falls back to once the tracker is gone; running
+    /// trackers are never dropped. The list is in start order, so the first
+    /// finished entries are the oldest.
+    fn prune_finished_research_progress(&mut self) {
+        let finished = self.research_progress.iter().filter(|p| p.done).count();
+        let mut excess = finished.saturating_sub(MAX_FINISHED_RESEARCH_TRACKERS);
+        self.research_progress.retain(|p| {
+            if excess > 0 && p.done {
+                excess -= 1;
+                return false;
+            }
+            true
+        });
     }
 
     /// Stamp `progress` with the session that owns it.

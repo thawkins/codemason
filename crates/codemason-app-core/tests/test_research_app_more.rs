@@ -352,3 +352,40 @@ async fn research_list_is_read_only_and_reindex_rebuilds() {
     let index = std::fs::read_to_string(research.join("INDEX.md")).unwrap();
     assert!(index.contains("alpha"), "got: {index}");
 }
+
+/// R-23: starting runs under many names keeps at most 16 finished trackers,
+/// dropping the oldest, and never drops a running one.
+#[tokio::test]
+async fn begin_research_progress_prunes_old_finished_trackers() {
+    use codemason_app_core::research_progress::ResearchProgress;
+    let mut app = app_with_session("s1");
+    let mut running = ResearchProgress::new("still-running", "topic");
+    running.session_id = Some("s1".to_string());
+    app.research_progress.push(running);
+    for i in 0..30 {
+        app.begin_research_progress(ResearchProgress::new(format!("run-{i:02}"), "topic"));
+        if let Some(last) = app.research_progress.last_mut() {
+            last.fail();
+        }
+    }
+    app.begin_research_progress(ResearchProgress::new("latest", "topic"));
+
+    let finished: Vec<&str> = app
+        .research_progress
+        .iter()
+        .filter(|p| p.done)
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(finished.len(), 16);
+    assert_eq!(
+        finished.first(),
+        Some(&"run-14"),
+        "the oldest finished go first"
+    );
+    assert!(
+        app.research_progress
+            .iter()
+            .any(|p| p.name == "still-running")
+    );
+    assert!(app.research_progress.iter().any(|p| p.name == "latest"));
+}
