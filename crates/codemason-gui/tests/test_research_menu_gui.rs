@@ -1146,3 +1146,36 @@ fn test_research_list_draws_only_visible_rows() {
     assert!(drawn > 0, "the first rows are drawn");
     assert!(drawn < 40, "only the rows in view are drawn: {drawn}");
 }
+
+/// R-31: a card button runs its `/research` command through the same path a
+/// typed command takes, and refuses a line that is not one.
+#[test]
+fn test_research_card_runs_its_recorded_research_command() {
+    let scratch = Scratch::new("card-run");
+    scratch.item("topic-a", "Topic A");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    let mut bus = harness.state().app().event_bus.subscribe();
+    {
+        let _enter = runtime.enter();
+        harness.state_mut().app_mut().research_run_from_card(
+            "topic-a",
+            "Topic A",
+            "/research open topic-a",
+        );
+    }
+    let event = wait_for(&mut bus, |event| {
+        matches!(event, Event::OpenResearchView { .. })
+    });
+    let Event::OpenResearchView { name, .. } = event else {
+        unreachable!("the waiter matched an open-research-view event");
+    };
+    assert_eq!(name, "topic-a");
+
+    let app = harness.state_mut().app_mut();
+    app.research_run_from_card("topic-a", "Topic A", "rm -rf /");
+    assert!(
+        app.status.contains("no /research command"),
+        "a line that is not a /research command is refused: {}",
+        app.status
+    );
+}

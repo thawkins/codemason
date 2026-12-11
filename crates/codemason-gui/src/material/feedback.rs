@@ -19,6 +19,8 @@
 //!   own to put under the facts.
 //! - [`snackbar`] shows a message with an optional action at the bottom
 //!   centre of the window.
+//! - [`error_banner`] states an error in full, wrapped, on an
+//!   `error_container` surface, with room for the actions that answer it.
 //!
 //! Dependencies: `egui`, `codemason-app-core` (the tip a card tooltip draws)
 //! and this crate's palette and metrics.
@@ -401,6 +403,55 @@ pub fn swatch(ui: &mut egui::Ui, colour: egui::Color32) -> Response {
 pub(crate) fn swatch_rect(min: egui::Pos2) -> Rect {
     Rect::from_min_size(min, Vec2::splat(SWATCH_SIZE))
 }
+
+/// Draw an error stated in full on an `error_container` surface, with the
+/// actions that answer it beneath.
+///
+/// The text is wrapped, never cut: an error is read to decide what to do, so
+/// a one-line excerpt with the rest hidden is the wrong shape for it. The text
+/// is `on_error_container`, the role paired with the surface, so it keeps
+/// contrast on every theme where `palette.error` text on a card would not.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `text` - the error, in full.
+/// * `actions` - draws the banner's buttons on one row under the text.
+///
+/// # Returns
+///
+/// The banner's response, whose accessible name is the error.
+pub fn error_banner<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    text: &str,
+    actions: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let inner = Frame::new()
+        .fill(rgb(palette.m3.error_container))
+        .corner_radius(CornerRadius::same(radius::MD))
+        .inner_margin(Margin::same(ERROR_BANNER_PADDING))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(text)
+                        .size(text_size::SMALL)
+                        .color(rgb(palette.m3.on_error_container)),
+                )
+                .wrap(),
+            );
+            ui.horizontal_wrapped(actions).inner
+        });
+    inner
+        .response
+        .widget_info(|| WidgetInfo::labeled(Role::Alert, true, text));
+    inner
+}
+
+/// Padding inside an [`error_banner`], in points.
+const ERROR_BANNER_PADDING: i8 = 8;
 
 /// Show a plain tooltip under `response` while it is hovered.
 ///

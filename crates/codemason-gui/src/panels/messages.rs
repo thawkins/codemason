@@ -177,8 +177,23 @@ enum BlockAction {
     },
     /// The reader decided the pending plan `decision` this frame.
     Plan(PlanDecision),
-    /// The reader pressed Stop on the research run named here (R-20).
-    CancelResearch(String),
+    /// The reader pressed a button on a research run's card: Stop (R-20) or
+    /// one of the next steps of a stopped run (R-31).
+    Research(ResearchCardClick),
+}
+
+/// A button pressed on a research run's card, with what app-core needs to act
+/// on it without looking the run up again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResearchCardClick {
+    /// The run's item name.
+    name: String,
+    /// The run's topic, for a refusal card.
+    topic: String,
+    /// The command that started the run, which Retry replays.
+    invocation: Option<String>,
+    /// The button pressed.
+    action: research_widget::CardAction,
 }
 
 /// The space between two blocks of one message: the added gap plus the
@@ -783,8 +798,8 @@ pub struct MessagesView {
     /// [`MessagesView::apply_actions`] to publish through app-core's single
     /// resolution path.
     pending_plan: Option<PlanDecision>,
-    /// The research run whose Stop button was pressed this frame (R-20).
-    pending_cancel: Option<String>,
+    /// The research card button pressed this frame (R-20, R-31).
+    pending_research: Option<ResearchCardClick>,
 }
 
 impl std::fmt::Debug for Entry {
@@ -926,7 +941,7 @@ impl Default for MessagesView {
             pending_diff: None,
             pending_question: None,
             pending_plan: None,
-            pending_cancel: None,
+            pending_research: None,
         }
     }
 }
@@ -1192,8 +1207,8 @@ impl MessagesView {
             // known, so draw again now rather than at the next event.
             ctx.request_repaint();
         }
-        if let Some(name) = self.pending_cancel.take() {
-            app.request_research_cancel(&name);
+        if let Some(click) = self.pending_research.take() {
+            apply_research_click(ctx, app, click);
             ctx.request_repaint();
         }
         if let Some(decision) = self.pending_plan.take() {
@@ -1975,7 +1990,7 @@ impl MessagesView {
                         });
                     }
                     BlockAction::Plan(decision) => self.pending_plan = Some(decision),
-                    BlockAction::CancelResearch(name) => self.pending_cancel = Some(name),
+                    BlockAction::Research(click) => self.pending_research = Some(click),
                 }
             }
             self.laid_out += 1;
@@ -2266,8 +2281,15 @@ fn draw_blocks(
                     &progress.name == name && progress.session_id.as_deref() == Some(style.session)
                 }) {
                     Some(progress) => {
-                        if research_widget::run_ui(ui, palette, progress, markdown, root) {
-                            actions.push(BlockAction::CancelResearch(name.clone()));
+                        if let Some(action) =
+                            research_widget::run_ui(ui, palette, progress, markdown, root)
+                        {
+                            actions.push(BlockAction::Research(ResearchCardClick {
+                                name: name.clone(),
+                                topic: progress.topic.clone(),
+                                invocation: progress.invocation.clone(),
+                                action,
+                            }));
                         }
                     }
                     None => markdown_ui(ui, markdown, text, root),
@@ -2290,6 +2312,43 @@ fn draw_blocks(
         let height = ui.text_style_height(&egui::TextStyle::Body);
         let (rect, _) = ui.allocate_exact_size(vec2(CARET_WIDTH, height), Sense::hover());
         ui.painter().rect_filled(rect, 1.0, palette.accent);
+    }
+}
+
+/// Carry out a button pressed on a research run's card (R-20, R-31).
+///
+/// Every action goes through app-core's own entry points - the ones the
+/// Research menu and the typed commands use - so a card button and its typed
+/// command do the same thing.
+fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardClick) {
+    use research_widget::CardAction;
+    let ResearchCardClick {
+        name,
+        topic,
+        invocation,
+        action,
+    } = click;
+    match action {
+        CardAction::Stop => {
+            app.request_research_cancel(&name);
+        }
+        CardAction::OpenReport => app.research_open_from_menu(&name),
+        CardAction::BuildDeck => {
+            app.research_run_from_card(&name, &topic, &format!("/research deck {name}"));
+        }
+        CardAction::Retry => {
+            if let Some(line) = invocation {
+                app.research_run_from_card(&name, &topic, &line);
+            }
+        }
+        CardAction::OpenFolder => {
+            let folder = app.cwd_path.join("research").join(&name);
+            ctx.open_url(egui::OpenUrl::new_tab(format!(
+                "file://{}",
+                folder.display()
+            )));
+        }
+        CardAction::CopyError(reason) => ctx.copy_text(reason),
     }
 }
 

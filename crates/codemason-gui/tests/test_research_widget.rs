@@ -11,8 +11,10 @@ use std::time::{Duration, Instant};
 use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
 use codemason_gui::material::stepper::StepState;
 use codemason_gui::panels::research_widget::{
-    CANCELLED_WORD, COMPLETE_WORD, Outcome, PHASES_LABEL, PhaseRow, STOP_LABEL, TOOL_LABEL,
-    activity, counters, deadline_fraction, outcome, phase_rows, phase_title, progress_line, run_ui,
+    BUILD_DECK_LABEL, CANCELLED_WORD, COMPLETE_WORD, COPY_ERROR_LABEL, CardAction,
+    OPEN_FOLDER_LABEL, OPEN_REPORT_LABEL, Outcome, PHASES_LABEL, PhaseRow, RETRY_LABEL, STOP_LABEL,
+    TOOL_LABEL, activity, counters, deadline_fraction, outcome, phase_rows, phase_title,
+    progress_line, run_ui,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -416,7 +418,8 @@ fn test_research_widget_stop_button_reports_a_click_while_running() {
                 &progress,
                 &mut markdown,
                 std::path::Path::new("."),
-            ) {
+            ) == Some(CardAction::Stop)
+            {
                 seen.store(true, Ordering::SeqCst);
             }
         });
@@ -487,4 +490,87 @@ fn test_research_widget_collapsed_log_is_not_built() {
         before,
         "five frames with the log collapsed build no log text"
     );
+}
+
+/// Draw `progress`'s card and record the last action it reported.
+fn card_harness(
+    progress: ResearchProgress,
+) -> (
+    egui_kittest::Harness<'static>,
+    std::sync::Arc<std::sync::Mutex<Option<CardAction>>>,
+) {
+    let palette = support_material::palette();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot = seen.clone();
+    let harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 420.0))
+        .build_ui(move |ui| {
+            let mut markdown = egui_commonmark::CommonMarkCache::default();
+            if let Some(action) = run_ui(
+                ui,
+                &palette,
+                &progress,
+                &mut markdown,
+                std::path::Path::new("."),
+            ) {
+                *slot.lock().expect("slot") = Some(action);
+            }
+        });
+    (harness, seen)
+}
+
+/// R-31: a finished card offers its next steps, and a click reaches the caller.
+#[test]
+fn test_research_widget_complete_card_offers_next_steps() {
+    let (mut harness, seen) = card_harness(finished());
+    harness.get_by_label(OPEN_REPORT_LABEL);
+    harness.get_by_label(OPEN_FOLDER_LABEL);
+    harness.get_by_label(BUILD_DECK_LABEL).click();
+    harness.run();
+    assert_eq!(*seen.lock().expect("slot"), Some(CardAction::BuildDeck));
+    assert!(harness.query_by_label(RETRY_LABEL).is_none());
+}
+
+/// R-31: a failed card states its error in full on an error banner, with Retry
+/// (when it recorded a `/research` command) and Copy error.
+#[test]
+fn test_research_widget_failed_card_states_the_error_with_retry_and_copy() {
+    let reason = format!(
+        "synthesis failed: {}",
+        "provider refused the request ".repeat(8).trim_end()
+    );
+    let mut progress = searching().with_invocation("/research create rust-async async");
+    progress.apply(SessionPhase::Synthesize, StepStatus::Error, reason.clone());
+    progress.fail();
+    let (mut harness, seen) = card_harness(progress);
+    harness.get_by_role_and_label(Role::Alert, &reason);
+    harness.get_by_label(RETRY_LABEL);
+    harness.get_by_label(COPY_ERROR_LABEL).click();
+    harness.run();
+    assert_eq!(
+        *seen.lock().expect("slot"),
+        Some(CardAction::CopyError(reason)),
+        "Copy error carries the whole reason"
+    );
+
+    // A run with no recorded /research command cannot be replayed.
+    let mut bare = searching();
+    bare.apply(SessionPhase::Web, StepStatus::Error, "boom");
+    bare.fail();
+    let (harness, _) = card_harness(bare);
+    assert!(harness.query_by_label(RETRY_LABEL).is_none());
+    harness.get_by_label(COPY_ERROR_LABEL);
+}
+
+/// R-31: a failed deck run states its reason on the error banner too, not as
+/// `palette.error` text.
+#[test]
+fn test_research_widget_failed_deck_uses_the_error_banner() {
+    let mut progress = ResearchProgress::new("deck", "deck");
+    let mut deck = codemason_app_core::deck_progress::DeckTracker::new();
+    deck.failure = Some("no dated reports to compare".to_string());
+    deck.finished = true;
+    progress.deck = Some(deck);
+    let (harness, _) = card_harness(progress);
+    harness.get_by_role_and_label(Role::Alert, "no dated reports to compare");
 }

@@ -1486,6 +1486,33 @@ impl App {
         );
     }
 
+    /// Run a `/research` command from a run card's button (R-31): Retry
+    /// replays the card's recorded invocation, Build deck runs
+    /// `/research deck <name>`.
+    ///
+    /// The command is parsed as a typed one is and refused, like a menu
+    /// action, while a turn is executing. A line that is not a `/research`
+    /// command is refused with a status message rather than run: only the
+    /// research commands a card recorded are replayed here.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the run's item name, for the refusal card.
+    /// * `topic` - the run's topic, for the refusal card.
+    /// * `invocation` - the command line to run, starting `/research `.
+    pub fn research_run_from_card(&mut self, name: &str, topic: &str, invocation: &str) {
+        let Some(args) = invocation.trim().strip_prefix("/research ") else {
+            self.status = "research: the card has no /research command to run".to_string();
+            return;
+        };
+        self.session.force_new_message = true;
+        if self.research_menu_refuse_while_busy(invocation, name, topic, invocation) {
+            return;
+        }
+        let cmd = codemason_research::cli::ResearchCliCommand::parse(args);
+        self.dispatch_research_command(cmd, invocation.trim().to_string());
+    }
+
     /// Refuse a Research menu action that would start work while a turn is
     /// executing, reporting why.
     ///
