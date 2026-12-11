@@ -52,8 +52,8 @@ struct GatherEventForwarder {
 }
 
 /// Build the width-sweep progress detail: a one-line summary followed by a
-/// blank line, a per-engine `considered/captured/excluded` table with the
-/// exclusion reasons broken out by column (T-006), and a trailing blank line.
+/// blank line, a per-engine `considered/captured/excluded` markdown table with
+/// the exclusion reasons broken out by column (T-006), and a trailing blank line.
 /// The balance `considered == captured + excluded + capped + cancelled` always
 /// holds, where `capped` URLs were dropped by the fetch budget; the reason
 /// columns always sum back to `excluded`. The `fetch` reason column is
@@ -89,36 +89,33 @@ fn format_width_sweep_detail(
     // breakdown of the `fetch` column.
     let reasons = ExclusionReason::ALL;
     let kinds = FetchFailureKind::ALL;
-    let mut header = format!(
-        "{:<12} {:>10} {:>8} {:>8}",
-        "engine", "considered", "captured", "excluded"
+    // A GitHub-flavoured markdown table, so the transcript draws it as a table
+    // rather than as space-padded columns that only line up in a monospace font.
+    // The label column is left-aligned and every count column right-aligned.
+    let labels: Vec<&str> = ["engine", "considered", "captured", "excluded"]
+        .into_iter()
+        .chain(reasons.iter().map(|reason| reason.short_label()))
+        .chain(kinds.iter().map(|kind| kind.short_label()))
+        .collect();
+    let header = format!("| {} |", labels.join(" | "));
+    let rule = format!(
+        "| --- |{}",
+        " ---: |".repeat(labels.len().saturating_sub(1))
     );
-    for reason in reasons {
-        header.push_str(&format!(" {:>8}", reason.short_label()));
-    }
-    for kind in kinds {
-        header.push_str(&format!(" {:>6}", kind.short_label()));
-    }
+    let header = format!("{header}\n{rule}");
     let render_row = |label: &str,
                       considered: usize,
                       captured: usize,
                       counts: &[usize],
                       fail: &[usize]|
      -> String {
-        let mut row = format!(
-            "{:<12} {:>10} {:>8} {:>8}",
-            label,
-            considered,
-            captured,
-            counts.iter().sum::<usize>()
-        );
-        for count in counts {
-            row.push_str(&format!(" {:>8}", count));
-        }
-        for count in fail {
-            row.push_str(&format!(" {:>6}", count));
-        }
-        row
+        let cells: Vec<String> = [considered, captured, counts.iter().sum::<usize>()]
+            .into_iter()
+            .chain(counts.iter().copied())
+            .chain(fail.iter().copied())
+            .map(|count| count.to_string())
+            .collect();
+        format!("| {label} | {} |", cells.join(" | "))
     };
     // Blank line separating the summary line from the table.
     out.push_str("\n\n");

@@ -919,6 +919,32 @@ async fn research_create_seeds_a_progress_card_and_no_status_line() {
     );
 }
 
+/// A run writes nothing to the transcript outside its card: the command line
+/// that started it is the card's own `Command:` line, not a message before it.
+#[tokio::test]
+async fn research_create_writes_only_its_card() {
+    let mut app = app_with_session("s1");
+    app.execute_slash_command("/research create onlycard a topic about rust")
+        .await;
+    let assistant: Vec<String> = app
+        .session
+        .messages
+        .iter()
+        .filter(|m| m.role == codemason_agent::message::Role::Assistant)
+        .map(|m| m.text_content())
+        .collect();
+    assert_eq!(assistant.len(), 1, "only the run's card: {assistant:?}");
+    let card = &assistant[0];
+    assert!(
+        card.starts_with("[research] Research Progress - `onlycard`"),
+        "{card}"
+    );
+    assert!(
+        card.contains("Command: `/research create onlycard a topic about rust`"),
+        "the card carries the command line: {card}"
+    );
+}
+
 #[tokio::test]
 async fn research_create_from_a_url_seeds_a_progress_card() {
     let mut app = app_with_session("s1");

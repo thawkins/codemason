@@ -2255,7 +2255,9 @@ fn draw_blocks(
                 match research.iter().find(|progress| {
                     &progress.name == name && progress.session_id.as_deref() == Some(style.session)
                 }) {
-                    Some(progress) => research_widget::run_ui(ui, palette, progress),
+                    Some(progress) => {
+                        research_widget::run_ui(ui, palette, progress, markdown, root);
+                    }
                     None => markdown_ui(ui, markdown, text, root),
                 }
             }

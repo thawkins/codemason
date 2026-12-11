@@ -68,8 +68,14 @@ async fn test_research_cluster_valid_sources() {
         "the run reports on its card, not the status line: {}",
         app.status
     );
+    // The run's card is the last message: the run writes nothing to the
+    // transcript outside it.
     let text = app.session.messages.last().unwrap().text_content();
-    assert!(text.contains("Clustering `foo`"), "{text}");
+    assert!(
+        text.starts_with("[research] Research Progress - `foo`"),
+        "{text}"
+    );
+    assert!(text.contains("Topic: concept extraction"), "{text}");
     assert!(!text.contains("overwriting CONCEPTS.md"), "{text}");
 }
 
@@ -194,7 +200,11 @@ async fn test_research_cluster_force_overwrites_existing_concepts() {
         "the run reports on its card, not the status line: {}",
         app.status
     );
+    // The run's card is the last message and says the run overwrites.
     let text = app.session.messages.last().unwrap().text_content();
+    assert!(
+        text.starts_with("[research] Research Progress - `forced`"),
+        "{text}"
+    );
     assert!(text.contains("(overwriting CONCEPTS.md)"), "{text}");
-    assert!(text.contains("Clustering `forced`"), "{text}");
 }

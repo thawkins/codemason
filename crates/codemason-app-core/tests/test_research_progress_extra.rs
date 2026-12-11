@@ -389,3 +389,48 @@ fn phase_token_roundtrip_all_variants() {
         assert_eq!(d.phase, phase, "phase {:?}", phase);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Card content: the command line and a markdown table
+// ---------------------------------------------------------------------------
+
+#[test]
+fn render_carries_the_command_line_that_started_the_run() {
+    let progress =
+        ResearchProgress::new("cmd", "topic").with_invocation("/research create cmd topic");
+    let rendered = progress.render();
+    assert!(
+        rendered.contains("Topic: topic\nCommand: `/research create cmd topic`\n"),
+        "{rendered}"
+    );
+}
+
+/// A table row in a step's detail stays at the margin so the transcript
+/// draws it as a markdown table; indented like the other continuation lines it
+/// would be a code block.
+#[test]
+fn render_keeps_a_detail_table_at_the_margin() {
+    let mut progress = ResearchProgress::new("tbl", "topic");
+    progress.apply(
+        SessionPhase::Web,
+        StepStatus::Started,
+        "queries=1\n\n| engine | captured |\n| --- | ---: |\n| a | 2 |\n\nafter",
+    );
+    let rendered = progress.render();
+    assert!(
+        rendered.contains("\n| engine | captured |\n| --- | ---: |\n| a | 2 |\n"),
+        "{rendered}"
+    );
+    // A line that is not a table row is still indented under its step.
+    assert!(rendered.contains("\n                after\n"), "{rendered}");
+}
+
+#[test]
+fn is_table_row_recognises_only_pipe_delimited_rows() {
+    use codemason_app_core::research_progress::is_table_row;
+    assert!(is_table_row("| a | b |"));
+    assert!(is_table_row("   | --- | ---: |"));
+    assert!(!is_table_row("|"));
+    assert!(!is_table_row("a | b"));
+    assert!(!is_table_row(""));
+}

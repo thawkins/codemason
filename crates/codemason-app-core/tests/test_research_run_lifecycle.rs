@@ -132,30 +132,25 @@ async fn test_continue_runs_and_reports_a_missing_item() {
         app.status
     );
 
-    let mut error_text = None;
+    // The failure is reported in the run's card only: no text is streamed
+    // into the transcript beside it.
+    let mut stray_text = None;
     let mut failure_report = false;
     for _ in 0..100 {
         match tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await {
-            Ok(Ok(Event::TextDelta { text, .. }))
-                if text.starts_with("From: /research continue") =>
-            {
-                error_text = Some(text);
-            }
+            Ok(Ok(Event::TextDelta { text, .. })) => stray_text = Some(text),
             Ok(Ok(Event::AgentNotice { message, .. })) if message.contains("ghost failed:") => {
                 failure_report = true;
+                break;
             }
             Ok(Ok(_)) | Ok(Err(_)) | Err(_) => {}
         }
-        if error_text.is_some() && failure_report {
-            break;
-        }
     }
-    let text = error_text.expect("continue publishes its outcome");
-    assert!(text.contains("**Error:**"), "{text}");
     assert!(
         failure_report,
         "the run's tracker is ended by a failure report"
     );
+    assert_eq!(stray_text, None, "the run writes outside its card");
 }
 
 #[test]

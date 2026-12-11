@@ -139,6 +139,27 @@ fn publish_run_failed(event_bus: &EventBus, session_id: &str, name: &str, error:
     });
 }
 
+/// Record the result of research run `name` in the run's own progress card.
+///
+/// A run reports everything in its card, so its result is one more
+/// finalize-phase step there rather than a separate message in the transcript.
+fn publish_run_result(event_bus: &EventBus, session_id: &str, name: &str, detail: &str) {
+    use crate::research_progress::{SessionPhase, encode_cluster_progress_event};
+    event_bus.publish(Event::AgentNotice {
+        session_id: session_id.to_string(),
+        message: encode_cluster_progress_event(name, name, SessionPhase::Finalize, "done", detail),
+    });
+}
+
+/// Record a setup step `detail` for research run `name` in the run's card.
+fn publish_run_step(event_bus: &EventBus, session_id: &str, name: &str, detail: &str) {
+    use crate::research_progress::{SessionPhase, encode_cluster_progress_event};
+    event_bus.publish(Event::AgentNotice {
+        session_id: session_id.to_string(),
+        message: encode_cluster_progress_event(name, name, SessionPhase::Setup, "done", detail),
+    });
+}
+
 /// Maximum number of hits `/research search` returns, matching
 /// `codemason research search`.
 const SEARCH_RESULT_LIMIT: usize = 25;
@@ -203,6 +224,22 @@ impl ResearchRunContext {
         )
     }
 
+    /// Record a finished run's result (`verb` is `Created`, `Continued` or
+    /// `Updated`) in run `name`'s card.
+    fn publish_result(&self, verb: &str, name: &str, outcome: &codemason_research::RunOutcome) {
+        publish_run_result(
+            &self.event_bus,
+            &self.session_id,
+            name,
+            &format!(
+                "{verb} `research/{}` with {} sources{}",
+                outcome.research_name,
+                outcome.sources.len(),
+                format_provider_calls(&outcome.provider_tool_calls),
+            ),
+        );
+    }
+
     /// The progress observer for run `name` researching `topic`.
     fn observer(&self, name: &str, topic: &str) -> Arc<dyn codemason_research::SessionObserver> {
         Arc::new(TuiResearchObserver {
@@ -211,14 +248,6 @@ impl ResearchRunContext {
             name: name.to_string(),
             topic: topic.to_string(),
         })
-    }
-
-    /// Publish a `From: /research <verb>` result block to the message window.
-    fn publish_text(&self, text: String) {
-        self.event_bus.publish(Event::TextDelta {
-            session_id: self.session_id.clone(),
-            text,
-        });
     }
 }
 
@@ -345,25 +374,24 @@ async fn run_cluster_extraction(
         .await
         .map_err(|e| format!("failed to write CONCEPTS.md: {e}"))?;
 
+    // The run's card is its only output: the result is the path written, and
+    // the concepts themselves are read from that file.
     publish_progress(
         SessionPhase::Finalize,
         "done",
-        format!("wrote CONCEPTS.md ({} bytes)", text.len()),
-    );
-    event_bus.publish(Event::TextDelta {
-        session_id,
-        text: format!(
-            "From: /research cluster\n\n[ok] Concept extraction finished for `{name}`. \
-             Wrote `{path}` ({} bytes).\n\n{text}",
-            text.len(),
-            path = path.display()
+        format!(
+            "concept extraction finished: wrote `{}` ({} bytes)",
+            path.display(),
+            text.len()
         ),
-    });
+    );
 
     Ok(path)
 }
 
-/// Render the `[ok]` line a successful `/research deck` run publishes.
+/// Render the `[ok]` line a successful `/research deck` run records as its
+/// closing stage's detail in the run's card. One line, because a deck stage
+/// row is drawn as one line.
 ///
 /// The per-status counts come from the written deck's own diff (FR-010), so this
 /// line can never disagree with the file on disk. FR-013's no-change case says
@@ -377,7 +405,7 @@ fn format_deck_success_line(
 ) -> String {
     if outcome.no_changes {
         return format!(
-            "From: /research deck\n\n[ok] Wrote `{path}` for `{name}` \
+            "[ok] Wrote `{path}` for `{name}` \
              ({} to {}): no changes detected between the two reports.{pptx}",
             pair.older_label(),
             pair.newer_label(),
@@ -386,7 +414,7 @@ fn format_deck_success_line(
         );
     }
     format!(
-        "From: /research deck\n\n[ok] Wrote `{path}` for `{name}` ({} to {}): \
+        "[ok] Wrote `{path}` for `{name}` ({} to {}): \
          NEW {}, ADDED {}, UPDATE {}, OLD {} - {} change(s) across {} element slide(s).{pptx}",
         pair.older_label(),
         pair.newer_label(),
@@ -414,14 +442,11 @@ fn format_deck_pptx_line(outcome: &codemason_research::deck::DeckOutcome) -> Str
     match &outcome.pptx {
         DeckPptxOutcome::Unavailable => String::new(),
         DeckPptxOutcome::Written { path, slides, .. } => {
-            format!(
-                "\n\n[ok] Also wrote `{}` ({slides} slides).",
-                path.display()
-            )
+            format!(" Also wrote `{}` ({slides} slides).", path.display())
         }
         DeckPptxOutcome::Failed { reason } => {
             format!(
-                "\n\n[warn] PowerPoint export skipped: {reason} (the markdown deck is unaffected)."
+                " [warn] PowerPoint export skipped: {reason} (the markdown deck is unaffected)."
             )
         }
     }
@@ -567,20 +592,15 @@ impl App {
                         format!("research: create '{name}' for topic: {topic}")
                     },
                 );
-                // Record the command line that ran, verbatim, so the message
-                // window says what produced the run whose card follows it. The
-                // card carries everything else the run reports (topic, phases,
-                // counts), and the status line carries nothing.
-                self.session.force_new_message = true;
-                self.append_assistant_text(&format!(
-                    "From: /research create\n```\n{invocation}\n```"
-                ));
                 // Seed the live progress tracker so the message window shows
-                // a log list of each phase as it runs. Each `/research
-                // create` gets its own tracker so older runs stay visible.
-                self.begin_research_progress(crate::research_progress::ResearchProgress::new(
-                    &name, &topic,
-                ));
+                // the run's card. Each `/research create` gets its own tracker
+                // so older runs stay visible. The card carries the command
+                // line that ran, verbatim, along with everything else the run
+                // reports, so nothing about the run is written outside it.
+                self.begin_research_progress(
+                    crate::research_progress::ResearchProgress::new(&name, &topic)
+                        .with_invocation(invocation.clone()),
+                );
                 // Use the shared `derive_title` so the TUI produces the same
                 // full-topic title as the CLI and HTTP server (not just the
                 // first word). The session derives the real topic from the
@@ -656,18 +676,8 @@ impl App {
                     )
                     .await;
                     match outcome {
-                        Ok(o) => ctx.publish_text(format!(
-                            "From: /research create\n\n\
-                             [ok] **Created `research/{name}`** with {} sources.{}\n\n\
-                             Tip: run `/research open {name}` to view the report.",
-                            o.sources.len(),
-                            format_provider_calls(&o.provider_tool_calls),
-                            name = o.research_name,
-                        )),
-                        Err(e) => {
-                            publish_run_failed(&ctx.event_bus, &ctx.session_id, &name, &e);
-                            ctx.publish_text(format!("From: /research create\n\n**Error:** {e}"));
-                        }
+                        Ok(o) => ctx.publish_result("Created", &name, &o),
+                        Err(e) => publish_run_failed(&ctx.event_bus, &ctx.session_id, &name, &e),
                     }
                 });
             }
@@ -812,15 +822,17 @@ impl App {
                     return;
                 };
                 self.push_log_no_agent(LogLevel::Info, format!("research: continue '{name}'"));
+                // The card's topic line says what is being resumed, so the run
+                // writes nothing to the transcript outside its card.
                 self.begin_research_progress(crate::research_progress::ResearchProgress::new(
-                    &name, "continue",
-                ));
-                self.append_assistant_text(&format!(
-                    "From: /research continue\n\n[note] **Resuming `{name}`**{}...",
-                    message
-                        .as_ref()
-                        .map(|m| format!(" with follow-up: {m}"))
-                        .unwrap_or_default()
+                    &name,
+                    format!(
+                        "continue{}",
+                        message
+                            .as_ref()
+                            .map(|m| format!(" with follow-up: {m}"))
+                            .unwrap_or_default()
+                    ),
                 ));
                 let ctx = self.research_run_context(&manager, &session_id);
                 tokio::spawn(async move {
@@ -858,18 +870,8 @@ impl App {
                     }
                     .await;
                     match run_result {
-                        Ok(o) => ctx.publish_text(format!(
-                            "From: /research continue\n\n\
-                             [ok] **Continued `research/{name}`** with {} sources.{}\n\n\
-                             Tip: run `/research open {name}` to view the report.",
-                            o.sources.len(),
-                            format_provider_calls(&o.provider_tool_calls),
-                            name = o.research_name,
-                        )),
-                        Err(e) => {
-                            publish_run_failed(&ctx.event_bus, &ctx.session_id, &name, &e);
-                            ctx.publish_text(format!("From: /research continue\n\n**Error:** {e}"));
-                        }
+                        Ok(o) => ctx.publish_result("Continued", &name, &o),
+                        Err(e) => publish_run_failed(&ctx.event_bus, &ctx.session_id, &name, &e),
                     }
                 });
             }
@@ -889,7 +891,6 @@ impl App {
                 let ctx = self.research_run_context(&manager, &session_id);
                 tokio::spawn(async move {
                     let _live = live;
-                    let mut replayed: Option<String> = None;
                     let run_result: Result<_, String> = async {
                         let item = ctx
                             .manager
@@ -903,7 +904,14 @@ impl App {
                                  front-end can be replayed"
                             )
                         })?;
-                        replayed = Some(recorded.clone());
+                        // Echo the replayed command line in the run's card so
+                        // it shows what was executed.
+                        publish_run_step(
+                            &ctx.event_bus,
+                            &ctx.session_id,
+                            &name,
+                            &format!("replaying `{recorded}`"),
+                        );
                         let mut req =
                             codemason_research::ResearchRunRequest::from_invocation(&recorded)
                                 .map_err(|e| format!("cannot replay research/{name}: {e}"))?;
@@ -926,28 +934,9 @@ impl App {
                         .await
                     }
                     .await;
-                    // Echo the replayed command line so the message window
-                    // shows what was executed.
-                    let echo = match replayed.as_deref() {
-                        Some(cmd) => format!("```\n{cmd}\n```\n\n"),
-                        None => String::new(),
-                    };
                     match run_result {
-                        Ok(o) => ctx.publish_text(format!(
-                            "From: /research update\n\n\
-                             {echo}\
-                             [ok] **Updated `research/{name}`** with {} sources.{}\n\n\
-                             Tip: run `/research open {name}` to view the refreshed report.",
-                            o.sources.len(),
-                            format_provider_calls(&o.provider_tool_calls),
-                            name = o.research_name,
-                        )),
-                        Err(e) => {
-                            publish_run_failed(&ctx.event_bus, &ctx.session_id, &name, &e);
-                            ctx.publish_text(format!(
-                                "From: /research update\n\n{echo}**Error:** {e}"
-                            ));
-                        }
+                        Ok(o) => ctx.publish_result("Updated", &name, &o),
+                        Err(e) => publish_run_failed(&ctx.event_bus, &ctx.session_id, &name, &e),
                     }
                 });
             }
@@ -1018,19 +1007,19 @@ impl App {
                         let Some(live) = self.claim_research_run("cluster", &name) else {
                             return;
                         };
+                        // The card's topic line says what the run does, so
+                        // it writes nothing to the transcript outside its card.
                         self.begin_research_progress(
-                            crate::research_progress::ResearchProgress::new(&name, &name)
-                                .completing_at_finalize(),
+                            crate::research_progress::ResearchProgress::new(
+                                &name,
+                                if force {
+                                    "concept extraction (overwriting CONCEPTS.md)"
+                                } else {
+                                    "concept extraction"
+                                },
+                            )
+                            .completing_at_finalize(),
                         );
-                        self.append_assistant_text(&format!(
-                            "From: /research cluster\n\n[note] **Clustering `{name}`**{}... \
-                             Watch the progress log below.",
-                            if force {
-                                " (overwriting CONCEPTS.md)"
-                            } else {
-                                ""
-                            }
-                        ));
 
                         let provider_registry = self.provider_registry.clone();
                         let storage = Some(self.storage.clone());
@@ -1053,18 +1042,10 @@ impl App {
                             )
                             .await
                             {
-                                // Success already published its result block
-                                // and final progress step.
+                                // Success already published its final
+                                // progress step, which carries the result.
                                 Ok(_) => {}
-                                Err(e) => {
-                                    publish_run_failed(&event_bus, &session_id, &name, &e);
-                                    event_bus.publish(Event::TextDelta {
-                                        session_id,
-                                        text: format!(
-                                            "From: /research cluster\n\n**Error:** `{name}`: {e}"
-                                        ),
-                                    });
-                                }
+                                Err(e) => publish_run_failed(&event_bus, &session_id, &name, &e),
                             }
                         });
                     }
@@ -1501,10 +1482,11 @@ impl App {
     ///
     /// The whole seven-step orchestration lives in [`ResearchManager::deck`], so
     /// this arm only resolves the session, spawns the future on the tokio
-    /// runtime, and reports the outcome: one [`Event::TextDelta`] carrying the
-    /// written path and the deck's own per-status counts on success (FR-010),
-    /// and on a refusal one `TextDelta` plus the terminal failure report that
-    /// ends the run's progress tracker and `[wait]` status.
+    /// runtime, and reports the outcome in the run's own card: the closing
+    /// stage's detail carries the written path and the deck's own per-status
+    /// counts on success (FR-010), and a refusal publishes the terminal failure
+    /// report that ends the run's progress tracker. Nothing is written to the
+    /// transcript outside the card.
     ///
     /// A refusal is never silent: every branch of [`ResearchError`] - a missing
     /// item (FR-018), an unusable report pair (FR-011/FR-012/FR-020), an
@@ -1578,30 +1560,17 @@ impl App {
                     // Close the run's stage list in the message window before the
                     // outcome lands, so the tracker never shows an export stage
                     // still in flight beside a finished deck.
+                    // The result is that closing stage's detail, so the run's
+                    // card is its only output.
                     codemason_research::deck_progress::DeckProgress::report(
                         &progress,
                         &codemason_research::deck_progress::DeckEvent::done(
                             codemason_research::deck_progress::DeckStage::Export,
-                            "deck run complete",
+                            format_deck_success_line(&name, &outcome.path, &outcome.pair, &outcome),
                         ),
                     );
-                    event_bus.publish(Event::TextDelta {
-                        session_id,
-                        text: format_deck_success_line(
-                            &name,
-                            &outcome.path,
-                            &outcome.pair,
-                            &outcome,
-                        ),
-                    });
                 }
-                Err(e) => {
-                    publish_run_failed(&event_bus, &session_id, &name, &e.to_string());
-                    event_bus.publish(Event::TextDelta {
-                        session_id,
-                        text: format!("From: /research deck\n\n**Error:** {e}"),
-                    });
-                }
+                Err(e) => publish_run_failed(&event_bus, &session_id, &name, &e.to_string()),
             }
         });
     }

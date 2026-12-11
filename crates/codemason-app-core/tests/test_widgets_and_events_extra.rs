@@ -1691,9 +1691,19 @@ async fn research_continue_reports_resume() {
     let mut app = app_with_session("sess-1");
     app.execute_slash_command("/research continue topic-a --message more")
         .await;
+    // The resume is reported on the run's card (its topic line names the
+    // follow-up), not as a separate message beside it.
     let text = joined_text(&app);
-    assert!(text.contains("Resuming"), "got: {text}");
+    assert!(
+        text.contains("[research] Research Progress - `topic-a`"),
+        "got: {text}"
+    );
+    assert!(
+        text.contains("Topic: continue with follow-up: "),
+        "got: {text}"
+    );
     assert!(text.contains("more"), "got: {text}");
+    assert!(!text.contains("Resuming"), "got: {text}");
 }
 
 #[tokio::test]
