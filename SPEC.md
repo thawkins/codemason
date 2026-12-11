@@ -4523,7 +4523,7 @@ in-memory strings; the implementation contains no `unsafe` code and no
 | `/research create ... --compression-model <provider:model>` | Model for compressing each researcher's findings |
 | `/research create ... --final-report-model <provider:model>` | Model for the final report synthesis |
 | `/research create ... --max-concurrent-research-units N` | Limit parallel researchers in supervisor/competitive modes |
-| `/research create ... --papers` | Include academically-classified backends (OpenAlex) in the search sweep. Scholarly engines are excluded by default; config `research.exclude_academic_engines` persists the exclusion |
+| `/research create ... --papers` | Include academically-classified backends (OpenAlex) in the search sweep. Scholarly engines are excluded by default, so config `research.exclude_academic_engines` has no further effect |
 | `/research create ... --oa-enable` / `--no-oa` | Force open-access recovery on/off for the run, overriding `research.open_access_recovery` |
 | `/research create ... --max-queries N` | Cap the number of search queries produced by the topic-decomposition step (default 20, or `research.max_queries`; `0` = unbounded, subject to the decomposer's hard upper bound of 20). Bounds the LLM request, the heuristic fallback, and the queries the gatherer searches |
 | `/research create ... --max-concepts N` | Cap the `## Concepts` list (default 5; `0` = unbounded); entries are ordered most-relevant-first before truncation |
