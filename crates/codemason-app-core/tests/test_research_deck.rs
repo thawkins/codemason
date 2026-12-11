@@ -77,19 +77,30 @@ fn text_deltas(events: &[Event]) -> String {
         .join("\n")
 }
 
-/// Every `AgentNotice` message published for this session, joined.
+/// The text of every progress line the run published for its card, joined.
+///
+/// The notices carry their detail JSON-encoded, so they are decoded first: a
+/// search for a path must see the path itself, not its JSON escape (a Windows
+/// path's `\` is `\\` on the wire).
 fn agent_notices(events: &[Event]) -> String {
     events
         .iter()
         .filter_map(|event| match event {
-            Event::AgentNotice { message, .. } => Some(message.as_str()),
+            Event::AgentNotice { message, .. } => {
+                codemason_app_core::deck_progress::decode_deck_progress_event(message)
+                    .map(|decoded| decoded.detail)
+                    .or_else(|| {
+                        codemason_app_core::research_progress::decode_progress_event(message)
+                            .map(|decoded| decoded.detail)
+                    })
+            }
             _ => None,
         })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-/// The run's card report: every `AgentNotice` it published, joined.
+/// The run's card report: the decoded detail of every notice it published.
 ///
 /// A deck run writes nothing to the transcript outside its card, so this
 /// first asserts that no `TextDelta` was published at all.
