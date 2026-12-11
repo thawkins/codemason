@@ -101,3 +101,67 @@ async fn test_research_index_entry_update_rebuilds_a_missing_cache() {
         .collect();
     assert_eq!(names, ["alpha", "beta"]);
 }
+
+/// The report file of `name` under `root`.
+fn report_path(root: &std::path::Path, name: &str) -> std::path::PathBuf {
+    std::fs::read_dir(root.join(name))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("RESEARCH"))
+        })
+        .unwrap()
+}
+
+/// A report edited by hand stays searchable after another item's update
+/// rewrites the cache: the edit is newer than its own entry.
+#[tokio::test]
+async fn test_research_index_manual_edit_survives_another_items_update() {
+    let tmp = crate::test_temp_dir().unwrap();
+    let manager = ResearchManager::new(tmp.path());
+    manager.create("alpha", "Alpha", "topic").await.unwrap();
+    manager.create("beta", "Beta", "topic").await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+    let alpha = report_path(tmp.path(), "alpha");
+    let mut body = std::fs::read_to_string(&alpha).unwrap();
+    body.push_str("\nzanzibarquokka\n");
+    std::fs::write(&alpha, body).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    manager.start_gathering("beta").await.unwrap();
+
+    let hits = manager.search("zanzibarquokka", 10).await.unwrap();
+    assert_eq!(hits.len(), 1, "the hand edit must be found");
+}
+
+/// An index update takes the file lock, so it waits for another process
+/// that holds it instead of interleaving its read-modify-write.
+#[tokio::test]
+async fn test_research_index_update_waits_for_the_file_lock() {
+    let tmp = crate::test_temp_dir().unwrap();
+    let manager = ResearchManager::new(tmp.path());
+    manager.create("alpha", "Alpha", "topic").await.unwrap();
+
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .open(tmp.path().join(".index.lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let task = tokio::spawn({
+        let manager = manager.clone();
+        async move { manager.start_gathering("alpha").await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(
+        !task.is_finished(),
+        "the update ran while the lock was held"
+    );
+    held.unlock().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}

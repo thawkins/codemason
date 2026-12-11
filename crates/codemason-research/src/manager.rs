@@ -176,6 +176,12 @@ pub struct SearchIndexEntry {
     /// document content without re-reading each file from disk.
     #[serde(default)]
     pub search_text: String,
+    /// When this entry was built from the report (UTC). A report modified
+    /// after it makes the cache stale. Entries are rebuilt one at a time, so
+    /// the cache-wide `generated_at` cannot vouch for an untouched entry.
+    /// `None` in a cache written before this field existed.
+    #[serde(default)]
+    pub indexed_at: Option<DateTime<Utc>>,
 }
 
 /// The top-level structure serialized to `research/.index.json`.
@@ -596,6 +602,11 @@ impl ResearchManager {
         // Staleness check (G-003): compare cache entry names against the
         // actual set of research item directories on disk. If the sets differ
         // (item added/deleted/renamed), the cache is stale.
+        let indexed_at: FxHashMap<&str, DateTime<Utc>> = cache
+            .entries
+            .iter()
+            .map(|e| (e.name.as_str(), e.indexed_at.unwrap_or(cache.generated_at)))
+            .collect();
         let mut disk_names: FxHashSet<String> = FxHashSet::default();
         let read_dir = match tokio::fs::read_dir(&self.research_root).await {
             Ok(d) => d,
@@ -624,8 +635,8 @@ impl ResearchManager {
                     Err(_) => continue,
                 };
             disk_names.insert(dir_name.clone());
-            // Also check mtime: if the report was modified after the
-            // cache was generated, the cache is stale (manual edit).
+            // Also check mtime: if the report was modified after its entry
+            // was built, the cache is stale (manual edit).
             if let Ok(meta) = tokio::fs::metadata(&research_md).await
                 && let Ok(mtime) = meta.modified()
                 && let Ok(mtime_dt) = mtime.duration_since(std::time::UNIX_EPOCH)
@@ -635,7 +646,11 @@ impl ResearchManager {
                     mtime_dt.subsec_nanos(),
                 )
                 .unwrap_or(Utc::now());
-                if mtime_utc > cache.generated_at {
+                let entry_built = indexed_at
+                    .get(dir_name.as_str())
+                    .copied()
+                    .unwrap_or(cache.generated_at);
+                if mtime_utc > entry_built {
                     tracing::debug!(
                         "research: .index.json stale (report newer than cache for {})",
                         dir_name
@@ -1290,6 +1305,7 @@ impl ResearchManager {
     pub async fn refresh_index(&self) -> Result<()> {
         let index_lock = self.index_write_lock();
         let _index_guard = index_lock.lock().await;
+        let _index_file_lock = self.lock_index_file().await?;
         self.rebuild_index().await
     }
 
@@ -1301,6 +1317,7 @@ impl ResearchManager {
     async fn refresh_index_entry(&self, name: &ResearchName) -> Result<()> {
         let index_lock = self.index_write_lock();
         let _index_guard = index_lock.lock().await;
+        let _index_file_lock = self.lock_index_file().await?;
         let cache_path = ResearchIo::cache_path(&self.research_root);
         let cached = tokio::fs::read_to_string(&cache_path)
             .await
@@ -1309,6 +1326,12 @@ impl ResearchManager {
         let Some(mut cache) = cached else {
             return self.rebuild_index().await;
         };
+        // An entry from an older cache has no build time of its own; it was
+        // built when that cache was, so record that before `generated_at`
+        // moves on.
+        for entry in &mut cache.entries {
+            entry.indexed_at.get_or_insert(cache.generated_at);
+        }
         cache.entries.retain(|entry| entry.name != name.as_str());
         if let Ok(path) = ResearchIo::find_research_md(&self.research_root, name).await
             && let Ok(item) = self.read_item_cached(&path).await
@@ -1332,6 +1355,8 @@ impl ResearchManager {
     /// Build one `.index.json` entry, reading the item's report for its
     /// summary and search text.
     async fn search_entry(&self, i: &ResearchItem) -> SearchIndexEntry {
+        // Taken before the read, so a write racing the read counts as newer.
+        let indexed_at = Utc::now();
         let research_md =
             ResearchIo::resolve_research_md(&self.research_root, &i.name, i.created_at)
                 .await
@@ -1370,6 +1395,7 @@ impl ResearchManager {
             created_at: i.created_at,
             modified_at: i.modified_at,
             search_text: body_after_fm,
+            indexed_at: Some(indexed_at),
         }
     }
 
@@ -1407,6 +1433,33 @@ impl ResearchManager {
         let cache_path = ResearchIo::cache_path(&self.research_root);
         ResearchIo::atomic_write(&cache_path, &cache_json).await?;
         Ok(())
+    }
+
+    /// Take the exclusive file lock on `research/.index.lock`, held across
+    /// an index update's cache read and both writes.
+    ///
+    /// The in-process lock below does not reach another process: the CLI and
+    /// the app or server can update one project at once, and each would read
+    /// the old cache, change its own entry and overwrite the other's. An
+    /// advisory OS lock serialises them; it is released when the returned
+    /// file is dropped.
+    async fn lock_index_file(&self) -> Result<std::fs::File> {
+        let path = self.research_root.join(".index.lock");
+        let locked = tokio::task::spawn_blocking(move || -> std::io::Result<std::fs::File> {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)?;
+            file.lock()?;
+            Ok(file)
+        })
+        .await
+        .map_err(|e| ResearchIoError::Io(std::io::Error::other(e)))?;
+        Ok(locked.map_err(ResearchIoError::Io)?)
     }
 
     /// The lock that serialises index rewrites under one research root. An
