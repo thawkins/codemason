@@ -1116,6 +1116,14 @@ impl MessagesView {
                     let total = self.offsets.last().copied().unwrap_or(0.0);
                     let max = (total - ui.available_height()).max(0.0);
                     scroll = scroll.vertical_scroll_offset((max - points).max(0.0));
+                } else if let Some(top) = ui
+                    .ctx()
+                    .data_mut(|d| d.remove_temp::<String>(scroll_to_research_id()))
+                    .and_then(|name| self.research_card_top(&name))
+                {
+                    // The research chip's request (R-39): the run's card at
+                    // the top of the view.
+                    scroll = scroll.vertical_scroll_offset(top);
                 } else if outcome.evicted_height > 0.0 && !self.at_bottom {
                     // Keep the same message at the top of the viewport while
                     // the user is scrolled up: the content above it shrank.
@@ -1887,6 +1895,24 @@ impl MessagesView {
     }
 
     /// Recompute the cumulative offsets from the entry heights.
+    /// Where the newest card of the research run `name` starts, in points
+    /// from the top of the content (R-39).
+    ///
+    /// # Returns
+    ///
+    /// The card's top, or `None` when no message holds that run's card.
+    fn research_card_top(&mut self, name: &str) -> Option<f32> {
+        let index = self.entries.iter().rposition(|entry| {
+            entry.blocks.iter().any(
+                |block| matches!(block, TranscriptBlock::ResearchRun { name: run, .. } if run == name),
+            )
+        })?;
+        if self.offsets_dirty {
+            self.rebuild_offsets();
+        }
+        self.offsets.get(index).copied()
+    }
+
     fn rebuild_offsets(&mut self) {
         self.offsets.clear();
         self.offsets.reserve(self.entries.len() + 1);
@@ -2761,6 +2787,24 @@ pub fn scroll_to_bottom(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(scroll_to_bottom_id(), true));
     // The prompt is drawn after the transcript, so the request this frame is
     // taken by the next one: ask for it.
+    ctx.request_repaint();
+}
+
+/// egui id of a pending request to show a research run's card.
+fn scroll_to_research_id() -> egui::Id {
+    egui::Id::unique("transcript_scroll_to_research")
+}
+
+/// Scroll the transcript to the card of the research run `name` (R-39): the
+/// status bar's research chip raises this after focusing the run's session,
+/// and the next [`MessagesView::show_messages`] takes it.
+///
+/// # Arguments
+///
+/// * `ctx` - the context whose memory holds the request.
+/// * `name` - the run's item name.
+pub fn scroll_to_research(ctx: &egui::Context, name: &str) {
+    ctx.data_mut(|d| d.insert_temp(scroll_to_research_id(), name.to_string()));
     ctx.request_repaint();
 }
 

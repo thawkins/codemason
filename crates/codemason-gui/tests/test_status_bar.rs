@@ -621,3 +621,70 @@ fn test_status_line_is_in_the_ribbon_not_the_status_bar() {
         "the status text is drawn once, in the ribbon"
     );
 }
+
+/// A running research tracker named `name`, owned by session `session`, in
+/// the web phase with a minute left.
+fn live_run(name: &str, session: &str) -> codemason_app_core::research_progress::ResearchProgress {
+    use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
+    let mut run = ResearchProgress::new(name, "a topic");
+    run.session_id = Some(session.to_string());
+    run.apply(SessionPhase::Setup, StepStatus::Done, "ready");
+    run.apply(
+        SessionPhase::Web,
+        StepStatus::Started,
+        "web_phase_start (web phase deadline: 90s)",
+    );
+    run
+}
+
+/// R-39: the chip names the newest live run's phase, the web phase's time
+/// left, and how many runs are going; nothing shows with none going.
+#[test]
+fn test_status_bar_research_chip_says_phase_and_count() {
+    use codemason_gui::panels::status_bar::research_chip;
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    assert!(research_chip(&app, std::time::Instant::now()).is_none());
+    app.research_progress.push(live_run("first", "a"));
+    let mut done = live_run("done", "a");
+    done.fail();
+    app.research_progress.push(done);
+    app.research_progress.push(live_run("second", "b"));
+    let chip = research_chip(&app, std::time::Instant::now()).expect("a chip");
+    assert!(chip.label.starts_with("Research: Web 1:"), "{}", chip.label);
+    assert!(chip.label.ends_with(" - 2 running"), "{}", chip.label);
+    assert_eq!(chip.name, "second");
+    assert_eq!(chip.session_id.as_deref(), Some("b"));
+}
+
+/// R-39: a click on the chip scrolls the transcript to the run's card.
+#[test]
+fn test_status_bar_research_chip_click_scrolls_to_the_card() {
+    let mut rig = rig(|_, app| {
+        app.session.session_id = Some("s".to_string());
+        let run = live_run("chip-run", "s");
+        app.session.force_new_message = true;
+        app.append_assistant_text(&run.render());
+        app.research_progress.push(run);
+        for line in 0..80 {
+            // One message per line, so the transcript is long.
+            app.session.force_new_message = true;
+            app.append_assistant_text(&format!("filler message {line}"));
+        }
+    });
+    rig.harness.run_steps(5);
+    let card = "Codemason Research Tool: chip-run";
+    assert!(
+        rig.harness.query_all_by_label(card).next().is_none(),
+        "the card starts scrolled out of view"
+    );
+    rig.harness.get_by_label_contains("Research: Web").click();
+    rig.harness.run_steps(5);
+    assert!(
+        rig.harness.query_all_by_label(card).next().is_some(),
+        "the click brought the card into view"
+    );
+}
