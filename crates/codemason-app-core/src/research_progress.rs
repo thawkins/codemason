@@ -78,6 +78,17 @@ pub struct ResearchProgress {
     /// Selected run options (mode/format/tier/depth/...), rendered once at
     /// the top of the log so users can verify the configuration at a glance.
     pub options: Option<String>,
+    /// The command line that started the run, rendered at the top of the log
+    /// so the run's card says what produced it instead of a separate message
+    /// in the transcript.
+    pub invocation: Option<String>,
+    /// Lines about the run that are not pipeline steps (a config warning, a
+    /// second command refused while it runs), rendered after the steps.
+    ///
+    /// Kept apart from [`Self::steps`] so they never touch the phase
+    /// bookkeeping: a note is not a phase state, and a note pushed between a
+    /// phase's start and its end must not stop the end updating that row.
+    pub notes: Vec<String>,
     /// Ordered log of steps emitted so far.
     pub steps: Vec<ResearchStep>,
     /// Total source count once the run completes.
@@ -144,6 +155,8 @@ impl ResearchProgress {
             name: name.into(),
             topic: topic.into(),
             options: None,
+            invocation: None,
+            notes: Vec::new(),
             steps: Vec::new(),
             total_sources: None,
             done: false,
@@ -159,6 +172,14 @@ impl ResearchProgress {
             completes_at_finalize: false,
             session_id: None,
         }
+    }
+
+    /// This tracker, recording `invocation` as the command that started it
+    /// (see [`Self::invocation`]).
+    #[must_use]
+    pub fn with_invocation(mut self, invocation: impl Into<String>) -> Self {
+        self.invocation = Some(invocation.into());
+        self
     }
 
     /// This tracker, ending at its finalize-phase `Done` step (see
@@ -299,6 +320,31 @@ impl ResearchProgress {
         });
     }
 
+    /// Add a line about the run that is not one of its pipeline events - a
+    /// config warning, or a second command refused while it runs - to its card.
+    ///
+    /// The line goes to [`Self::notes`] (a deck run's to its
+    /// [`DeckTracker::notes`], since its card renders stages), never among the
+    /// steps, so it changes no phase's state.
+    pub fn note(&mut self, status: StepStatus, detail: impl Into<String>) {
+        let line = format!("{} {}", status.icon(), detail.into());
+        match self.deck.as_mut() {
+            Some(deck) => deck.notes.push(line),
+            None => self.notes.push(line),
+        }
+    }
+
+    /// Render the run's card text: a deck run's stage list, or the step log.
+    ///
+    /// Both carry the run's command line ([`Self::invocation`]).
+    #[must_use]
+    pub fn render_card(&self) -> String {
+        match &self.deck {
+            Some(deck) => deck.render_with_command(&self.name, self.invocation.as_deref()),
+            None => self.render(),
+        }
+    }
+
     /// Mark the run complete with the final source count.
     pub fn finish(
         &mut self,
@@ -329,6 +375,9 @@ impl ResearchProgress {
         let mut out = String::new();
         out.push_str(&format!("[research] Research Progress - `{}`\n", self.name));
         out.push_str(&format!("Topic: {}\n", self.topic));
+        if let Some(invocation) = &self.invocation {
+            out.push_str(&format!("Command: `{invocation}`\n"));
+        }
         if let Some(options) = &self.options {
             out.push_str(&format!("Options: {options}\n"));
         }
@@ -347,10 +396,17 @@ impl ResearchProgress {
             out.push_str(lines[0]);
             out.push('\n');
             for line in lines.iter().skip(1) {
-                out.push_str(&continuation);
+                // A markdown table row stays at the margin: indented past
+                // three spaces it would read as a code block, not a table.
+                if !is_table_row(line) {
+                    out.push_str(&continuation);
+                }
                 out.push_str(line);
                 out.push('\n');
             }
+        }
+        for note in &self.notes {
+            out.push_str(&format!("  {note}\n"));
         }
         if self.done
             && let Some(total) = self.total_sources
@@ -398,6 +454,18 @@ impl ResearchProgress {
         }
         out
     }
+}
+
+/// Whether `line` is a row of a markdown table (`| a | b |`).
+///
+/// A step detail may carry a table (the web phase's per-engine counts); its
+/// rows are kept unindented in [`ResearchProgress::render`] so the transcript
+/// draws them as a table, and a surface drawing the log line by line uses this
+/// to find them.
+#[must_use]
+pub fn is_table_row(line: &str) -> bool {
+    let line = line.trim();
+    line.len() > 1 && line.starts_with('|') && line.ends_with('|')
 }
 
 /// JSON payload carried inside an [`Event::AgentNotice`] message.

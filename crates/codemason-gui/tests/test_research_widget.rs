@@ -276,7 +276,16 @@ fn test_research_widget_draws_one_group_and_no_rail_while_running() {
     let progress = searching();
     let harness = support_material::builder()
         .with_size(egui::vec2(600.0, 320.0))
-        .build_ui(move |ui| run_ui(ui, &palette, &progress));
+        .build_ui(move |ui| {
+            let mut markdown = egui_commonmark::CommonMarkCache::default();
+            run_ui(
+                ui,
+                &palette,
+                &progress,
+                &mut markdown,
+                std::path::Path::new("."),
+            );
+        });
     harness.get_by_role_and_label(Role::Group, &format!("{TOOL_LABEL} rust-async"));
     // A running card is its headline, its topic, the web phase's window and the
     // log it stands in for: the rail summarises what the run did, so it appears
@@ -294,7 +303,16 @@ fn test_research_widget_draws_no_log_until_it_is_opened() {
     let progress = finished();
     let harness = support_material::builder()
         .with_size(egui::vec2(600.0, 320.0))
-        .build_ui(move |ui| run_ui(ui, &palette, &progress));
+        .build_ui(move |ui| {
+            let mut markdown = egui_commonmark::CommonMarkCache::default();
+            run_ui(
+                ui,
+                &palette,
+                &progress,
+                &mut markdown,
+                std::path::Path::new("."),
+            );
+        });
     // The card is quiet: the two steps are behind one row.
     harness.get_by_role_and_label(Role::ListItem, "2 steps");
     assert!(harness.query_by_label_contains("workspace ready").is_none());
@@ -311,7 +329,16 @@ fn test_research_widget_draws_a_completed_run_as_complete() {
     let progress = finished();
     let harness = support_material::builder()
         .with_size(egui::vec2(600.0, 320.0))
-        .build_ui(move |ui| run_ui(ui, &palette, &progress));
+        .build_ui(move |ui| {
+            let mut markdown = egui_commonmark::CommonMarkCache::default();
+            run_ui(
+                ui,
+                &palette,
+                &progress,
+                &mut markdown,
+                std::path::Path::new("."),
+            );
+        });
     harness.get_by_label(COMPLETE_WORD);
     harness.get_by_label("4 sources");
     // No node is left turning on a finished card: every step is done, so the

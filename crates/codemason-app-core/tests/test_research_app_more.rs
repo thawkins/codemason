@@ -103,10 +103,18 @@ async fn research_invalid_flag_reports_error() {
     let mut app = app_with_session("s1");
     app.execute_slash_command("/research create mytopic topic --iterations notanumber")
         .await;
+    // The refusal is the run's own card, ended as failed with the reason.
     let text = joined_text(&app);
     assert!(
-        text.contains("Error") && text.contains("expected an integer"),
+        text.contains("[research] Research Progress - `mytopic`"),
         "got: {text}"
+    );
+    assert!(text.contains("expected an integer"), "got: {text}");
+    assert!(
+        app.research_progress
+            .iter()
+            .any(|p| p.name == "mytopic" && !p.is_running()),
+        "the refusal card is ended"
     );
 }
 

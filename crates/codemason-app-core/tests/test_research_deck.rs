@@ -4,8 +4,8 @@
 //! the orchestration on the tokio runtime and reports the outcome through the
 //! event bus. Every test therefore drives the public
 //! `execute_slash_command` entry point against a real item directory in a
-//! tempdir, drains the bus, and asserts on the `From: /research deck`
-//! `TextDelta` and the `AgentNotice` that follow.
+//! tempdir, drains the bus, and asserts on the `AgentNotice` progress reports
+//! that fill the run's card - the run's only output.
 //!
 //! cwd isolation: `App::handle_research_command` roots the manager at
 //! `cwd_path.join("research")`, so each test points `app.cwd_path` at its own
@@ -77,16 +77,37 @@ fn text_deltas(events: &[Event]) -> String {
         .join("\n")
 }
 
-/// Every `AgentNotice` message published for this session, joined.
+/// The text of every progress line the run published for its card, joined.
+///
+/// The notices carry their detail JSON-encoded, so they are decoded first: a
+/// search for a path must see the path itself, not its JSON escape (a Windows
+/// path's `\` is `\\` on the wire).
 fn agent_notices(events: &[Event]) -> String {
     events
         .iter()
         .filter_map(|event| match event {
-            Event::AgentNotice { message, .. } => Some(message.as_str()),
+            Event::AgentNotice { message, .. } => {
+                codemason_app_core::deck_progress::decode_deck_progress_event(message)
+                    .map(|decoded| decoded.detail)
+                    .or_else(|| {
+                        codemason_app_core::research_progress::decode_progress_event(message)
+                            .map(|decoded| decoded.detail)
+                    })
+            }
             _ => None,
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The run's card report: the decoded detail of every notice it published.
+///
+/// A deck run writes nothing to the transcript outside its card, so this
+/// first asserts that no `TextDelta` was published at all.
+fn card_report(events: &[Event]) -> String {
+    let stray = text_deltas(events);
+    assert!(stray.is_empty(), "the run wrote outside its card: {stray}");
+    agent_notices(events)
 }
 
 // -- FR-001: the arm runs the orchestration --------------------------------
@@ -107,7 +128,7 @@ async fn test_deck_command_writes_the_deck_and_reports_its_path() {
     let (dir, mut app) = fixture("write");
     app.execute_slash_command("/research deck deckspec").await;
     let events = drain(&app).await;
-    let text = text_deltas(&events);
+    let text = card_report(&events);
 
     let item_dir = root(&dir).join("deckspec");
     let decks: Vec<PathBuf> = std::fs::read_dir(&item_dir)
@@ -123,7 +144,7 @@ async fn test_deck_command_writes_the_deck_and_reports_its_path() {
     assert_eq!(decks.len(), 1, "exactly one deck must be written");
     let written = &decks[0];
 
-    assert!(text.starts_with("From: /research deck"), "got: {text}");
+    assert!(text.contains("[ok] Wrote"), "got: {text}");
     assert!(
         text.contains(&format!("`{}`", written.display())),
         "the report must name the written path: {text}"
@@ -136,7 +157,7 @@ async fn test_deck_command_writes_the_deck_and_reports_its_path() {
 async fn test_deck_command_reports_per_status_counts() {
     let (_dir, mut app) = fixture("counts");
     app.execute_slash_command("/research deck deckspec").await;
-    let text = text_deltas(&drain(&app).await);
+    let text = card_report(&drain(&app).await);
 
     // The fixture adds one Open Question and rewords one finding headline. A
     // finding's identity IS its headline (FR-009), so a reworded headline is a
@@ -155,7 +176,7 @@ async fn test_deck_command_reports_per_status_counts() {
 async fn test_deck_command_reports_the_covered_stamp_range() {
     let (_dir, mut app) = fixture("range");
     app.execute_slash_command("/research deck deckspec").await;
-    let text = text_deltas(&drain(&app).await);
+    let text = card_report(&drain(&app).await);
     assert!(
         text.contains("2025-01-10 to 2025-02-14"),
         "the range must name both reports: {text}"
@@ -167,15 +188,10 @@ async fn test_deck_command_publishes_one_success_block() {
     let (_dir, mut app) = fixture("notice");
     app.execute_slash_command("/research deck deckspec").await;
     let events = drain(&app).await;
-    let text = text_deltas(&events);
-    assert!(text.contains("[ok] Wrote"), "got: {text}");
+    let text = card_report(&events);
     assert!(text.contains("2 change(s)"), "got: {text}");
-    // The result is reported once, not echoed as a second notice bubble.
-    assert!(
-        !agent_notices(&events).contains("written"),
-        "got: {}",
-        agent_notices(&events)
-    );
+    // The result is reported once, as the closing stage's detail.
+    assert_eq!(text.matches("[ok] Wrote").count(), 1, "got: {text}");
 }
 
 #[tokio::test]
@@ -190,7 +206,7 @@ async fn test_deck_command_reports_no_changes_for_identical_reports() {
 
     app.execute_slash_command("/research deck same").await;
     let events = drain(&app).await;
-    let text = text_deltas(&events);
+    let text = card_report(&events);
     assert!(text.contains("no changes detected"), "got: {text}");
     assert!(
         !text.contains("NEW 0"),
@@ -205,7 +221,7 @@ async fn test_deck_command_elements_filter_narrows_the_counts() {
     let (dir, mut app) = fixture("elements");
     app.execute_slash_command("/research deck deckspec --elements concepts")
         .await;
-    let text = text_deltas(&drain(&app).await);
+    let text = card_report(&drain(&app).await);
 
     // Only the Concepts element is left, so the findings change and the
     // Executive Summary's `OLD` item are gone from the counts.
@@ -234,7 +250,7 @@ async fn test_deck_command_include_old_adds_unchanged_element_slides() {
     let (dir, mut app) = fixture("include-old");
     app.execute_slash_command("/research deck deckspec --include-old")
         .await;
-    let text = text_deltas(&drain(&app).await);
+    let text = card_report(&drain(&app).await);
     // Two changed elements plus the unchanged Executive Summary.
     assert!(text.contains("3 element slide(s)"), "got: {text}");
     let written = std::fs::read_dir(root(&dir).join("deckspec"))
@@ -257,7 +273,7 @@ async fn test_deck_command_out_flag_writes_to_the_named_path() {
     let out = dir.path().join("named-deck.md");
     app.execute_slash_command(&format!("/research deck deckspec --out {}", out.display()))
         .await;
-    let text = text_deltas(&drain(&app).await);
+    let text = card_report(&drain(&app).await);
     assert!(out.is_file(), "the named path must receive the deck");
     assert!(
         text.contains(&format!("`{}`", out.display())),
@@ -276,17 +292,11 @@ async fn test_deck_command_existing_deck_without_force_is_refused() {
     app.execute_slash_command(&format!("/research deck deckspec --out {}", out.display()))
         .await;
     let events = drain(&app).await;
-    let text = text_deltas(&events);
-    assert!(text.starts_with("From: /research deck"), "got: {text}");
-    assert!(text.contains("**Error:**"), "got: {text}");
+    let text = card_report(&events);
+    // The refusal ends the run: a terminal failure report names the reason
+    // in the run's card, so the progress tracker does not stay live.
+    assert!(text.contains("deckspec failed:"), "got: {text}");
     assert!(text.contains("--force"), "got: {text}");
-    // The refusal ends the run: a terminal failure report is published so
-    // the progress tracker and `[wait]` status do not stay live.
-    assert!(
-        agent_notices(&events).contains("deckspec failed:"),
-        "got: {}",
-        agent_notices(&events)
-    );
     // The refusal wrote nothing.
     assert_eq!(
         std::fs::read_to_string(&out).expect("the existing deck is readable"),
@@ -299,9 +309,8 @@ async fn test_deck_command_missing_item_is_refused() {
     let (_dir, mut app) = fixture("missing");
     app.execute_slash_command("/research deck nosuchitem").await;
     let events = drain(&app).await;
-    let text = text_deltas(&events);
-    assert!(text.contains("**Error:**"), "got: {text}");
-    assert!(text.contains("nosuchitem"), "got: {text}");
+    let text = card_report(&events);
+    assert!(text.contains("nosuchitem failed:"), "got: {text}");
 }
 
 #[tokio::test]
@@ -314,8 +323,8 @@ async fn test_deck_command_single_report_is_refused() {
     app.cwd_path = dir.path().to_path_buf();
 
     app.execute_slash_command("/research deck lonely").await;
-    let text = text_deltas(&drain(&app).await);
-    assert!(text.contains("**Error:**"), "got: {text}");
+    let text = card_report(&drain(&app).await);
+    assert!(text.contains("lonely failed:"), "got: {text}");
     // Nothing was written into the item directory.
     let names: Vec<String> = std::fs::read_dir(research_root.join("lonely"))
         .expect("the item directory is readable")

@@ -510,3 +510,27 @@ fn parse_create_defaults_url_cloak_off() {
         other => panic!("unexpected variant: {other:?}"),
     }
 }
+
+/// A run command that fails to parse still names its run, so the refusal can
+/// be reported on that run's card; the item name skips value-flag values.
+#[test]
+fn run_target_reads_the_item_of_an_unparsable_run_command() {
+    assert_eq!(
+        run_target("create topic rust --max-concepts nope"),
+        Some(("create", "topic".to_string()))
+    );
+    assert_eq!(
+        run_target("create --depth deep topic rust"),
+        Some(("create", "topic".to_string()))
+    );
+    assert_eq!(
+        run_target("deck --from 2025-13-40 item"),
+        Some(("deck", "item".to_string()))
+    );
+    assert_eq!(
+        run_target("continue --message more item"),
+        Some(("continue", "item".to_string()))
+    );
+    assert_eq!(run_target("list --all"), None, "list starts no run");
+    assert_eq!(run_target("create --depth deep"), None, "no item named");
+}

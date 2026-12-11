@@ -1785,10 +1785,13 @@ impl App {
             // The run's own progress card reports every phase, so nothing
             // here touches the status line: a second, coarser copy of the same
             // run in the window's corner said nothing the card did not.
+            // The notice belongs to the focused session, so it extends that
+            // session's run of this name and never another session's.
+            let owner = self.session.session_id.clone();
             let progress = if let Some(existing) = self
                 .research_progress
                 .iter_mut()
-                .find(|p| p.name == decoded.name)
+                .find(|p| p.name == decoded.name && p.session_id == owner)
             {
                 existing
             } else {
@@ -3805,10 +3808,11 @@ impl App {
     pub fn apply_deck_progress(&mut self, decoded: crate::deck_progress::DecodedDeckProgress) {
         use codemason_research::deck_progress::DeckStepStatus;
 
+        let owner = self.session.session_id.clone();
         let mut tracker = self
             .research_progress
             .iter_mut()
-            .find(|p| p.name == decoded.name && p.deck.is_some())
+            .find(|p| p.name == decoded.name && p.deck.is_some() && p.session_id == owner)
             .and_then(|p| p.deck.take())
             .unwrap_or_else(crate::deck_progress::DeckTracker::new);
         tracker.apply(&decoded.event());
@@ -3832,7 +3836,11 @@ impl App {
         // Store the tracker back on the run so the next report extends the same
         // stage list instead of starting over, creating the run's entry on
         // demand when the report arrived before the slash handler seeded one.
-        match self.research_progress.iter_mut().find(|p| p.name == name) {
+        match self
+            .research_progress
+            .iter_mut()
+            .find(|p| p.name == name && p.session_id == owner)
+        {
             Some(progress) => progress.deck = Some(tracker),
             None => {
                 let mut progress =
@@ -3860,8 +3868,16 @@ impl App {
     ) {
         let name = progress.name.clone();
         self.own_research_progress(&mut progress);
-        if self.research_progress.iter().any(|p| p.name == name) {
-            self.research_progress.retain(|p| p.name != name);
+        // Only this session's run of the name is retired: another session's
+        // run under the same name keeps its card.
+        let owner = progress.session_id.clone();
+        if self
+            .research_progress
+            .iter()
+            .any(|p| p.name == name && p.session_id == owner)
+        {
+            self.research_progress
+                .retain(|p| !(p.name == name && p.session_id == owner));
             let header_line = research_progress_header_line(&name);
             let retired = format!("{header_line} (earlier run)");
             let mut dirty: Vec<usize> = Vec::new();
@@ -3898,21 +3914,18 @@ impl App {
 
     /// Refresh the research progress message shown for topic `name`.
     pub fn refresh_research_progress_message(&mut self, name: &str) {
+        // The message is written into the focused session's transcript, so
+        // only that session's run of the name is rendered there.
+        let owner = self.session.session_id.clone();
         let Some(progress) = self
             .research_progress
             .iter()
-            .find(|p| p.name == name)
+            .find(|p| p.name == name && p.session_id == owner)
             .cloned()
         else {
             return;
         };
-        let rendered = match &progress.deck {
-            // A deck run has a fixed stage list rather than an append-only log;
-            // rendering it through the session tracker would print an empty
-            // "Topic:" header and no stages at all.
-            Some(deck) => self.prepare_transcript_text(&deck.render(&progress.name)),
-            None => self.prepare_transcript_text(&progress.render()),
-        };
+        let rendered = self.prepare_transcript_text(&progress.render_card());
         // Must match the first line emitted by `ResearchProgress::render`
         // ("[research] Research Progress - `{name}`") so the existing
         // message is replaced in place instead of duplicating per event.

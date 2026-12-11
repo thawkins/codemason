@@ -2032,7 +2032,9 @@ before turning it into a spec. The new iterative engine decomposes the topic
 into sub-questions, gathers sources for each one in parallel, verifies claims,
 detects missing links, and stops adaptively.
 
-Run any of these from the GUI prompt:
+Run any of these from the GUI prompt. Each run reports in one progress card in
+the transcript: the command line, the phases, the per-engine counts table, the
+result or the reason it failed (or was refused) are all inside the card.
 
 ```text
 /research create rust-async async/await idioms in stable Rust

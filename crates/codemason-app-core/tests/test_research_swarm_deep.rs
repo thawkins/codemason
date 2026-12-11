@@ -919,6 +919,98 @@ async fn research_create_seeds_a_progress_card_and_no_status_line() {
     );
 }
 
+/// A run writes nothing to the transcript outside its card: the command line
+/// that started it is the card's own `Command:` line, not a message before it.
+#[tokio::test]
+async fn research_create_writes_only_its_card() {
+    let mut app = app_with_session("s1");
+    app.execute_slash_command("/research create onlycard a topic about rust")
+        .await;
+    let assistant: Vec<String> = app
+        .session
+        .messages
+        .iter()
+        .filter(|m| m.role == codemason_agent::message::Role::Assistant)
+        .map(|m| m.text_content())
+        .collect();
+    assert_eq!(assistant.len(), 1, "only the run's card: {assistant:?}");
+    let card = &assistant[0];
+    assert!(
+        card.starts_with("[research] Research Progress - `onlycard`"),
+        "{card}"
+    );
+    assert!(
+        card.contains("Command: `/research create onlycard a topic about rust`"),
+        "the card carries the command line: {card}"
+    );
+}
+
+/// A create refused before it starts (an unusable name) is reported in a
+/// failed research card carrying the command line, not as a separate message.
+#[tokio::test]
+async fn research_create_refusal_is_a_failed_card() {
+    let mut app = app_with_session("s1");
+    app.execute_slash_command("/research create bad/name a topic")
+        .await;
+    let assistant: Vec<String> = app
+        .session
+        .messages
+        .iter()
+        .filter(|m| m.role == codemason_agent::message::Role::Assistant)
+        .map(|m| m.text_content())
+        .collect();
+    assert_eq!(assistant.len(), 1, "only the refusal card: {assistant:?}");
+    let card = &assistant[0];
+    assert!(
+        card.starts_with("[research] Research Progress - `bad/name`"),
+        "{card}"
+    );
+    assert!(card.contains("invalid research name `bad/name`"), "{card}");
+    assert!(
+        card.contains("Command: `/research create bad/name a topic`"),
+        "{card}"
+    );
+    assert!(
+        app.research_progress
+            .iter()
+            .any(|p| p.name == "bad/name" && !p.is_running()),
+        "the refusal card is ended"
+    );
+}
+
+/// A typed run command whose options do not parse is refused on that run's
+/// card, as a refusal after parsing is.
+#[tokio::test]
+async fn research_create_with_an_invalid_option_is_a_failed_card() {
+    let mut app = app_with_session("s1");
+    app.execute_slash_command("/research create topic rust --max-concepts nope")
+        .await;
+    let assistant: Vec<String> = app
+        .session
+        .messages
+        .iter()
+        .filter(|m| m.role == codemason_agent::message::Role::Assistant)
+        .map(|m| m.text_content())
+        .collect();
+    assert_eq!(assistant.len(), 1, "only the refusal card: {assistant:?}");
+    let card = &assistant[0];
+    assert!(
+        card.starts_with("[research] Research Progress - `topic`"),
+        "{card}"
+    );
+    assert!(card.contains("--max-concepts"), "{card}");
+    assert!(
+        card.contains("Command: `/research create topic rust --max-concepts nope`"),
+        "{card}"
+    );
+    assert!(
+        app.research_progress
+            .iter()
+            .any(|p| p.name == "topic" && !p.is_running()),
+        "the refusal card is ended"
+    );
+}
+
 #[tokio::test]
 async fn research_create_from_a_url_seeds_a_progress_card() {
     let mut app = app_with_session("s1");

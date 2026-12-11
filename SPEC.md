@@ -4589,9 +4589,38 @@ over its fixed stage list, so one run is one shape whichever command started it.
 Deferring the "Finished" log entry keys off `App::research_runs_launched` (a
 successful claim counted across the command), not off a `[wait]` status prefix,
 so a run that begins and ends inside one command still reads as a launch and a
-refused claim is not one. A command that never started a run - `list`, `help`, a
-refusal for an invalid or already-running name - keeps its status line, because
-a refusal has no card to land on.
+refused claim is not one. A command that never starts a run - `list`, `search`,
+`show`, `delete`, `config`, `help` - keeps its status line and its own report
+block.
+
+The card is also the run's **only output in the transcript**. Nothing about a
+run is written as a separate message beside it: the command line is the card's
+`Command:` line (`ResearchProgress::invocation`), a `continue` follow-up or a
+`cluster --force` is its topic line, an `update`'s replayed command is a setup
+step, and the run's result (the source count and search-request summary, the
+written `CONCEPTS.md` path, a deck's `[ok] Wrote ...` line) is its closing
+finalize step - a deck run's is the detail of its closing Export stage. A
+failure is the card's finalize-phase error. Every card carries the command line
+that started it, a deck card's included. A run **refused before it starts** (an
+invalid name or option - typed options that do not parse included, whose item
+`codemason_research::cli::run_target` recovers - a `cluster` precondition, the
+agent still executing a turn) is a card of its own, ended as failed with the
+reason and the command line. Refusal and warning lines are card notes
+(`ResearchProgress::notes`), never pipeline steps, so they change no phase's
+state. A run is looked up by name **and** the focused session, so a refusal, a
+warning or a card refresh never touches another session's run of the same name. A second command for a run that is still going is a `refused` line on that
+run's card, which is never ended or replaced, because a failed card under the
+live run's name would also catch that run's own progress. A `codemason.json`
+load warning is a line on the run's card. A deck card renders these lines after
+its stages (`DeckTracker::notes`); `ResearchProgress::note` adds one to either
+kind of card.
+
+The web phase's per-engine counts (considered, captured, excluded, one column
+per exclusion reason and per fetch-failure cause, and a totals row) are a
+**markdown table** in the width-sweep step's detail. `ResearchProgress::render`
+keeps table rows at the margin, since indented they would parse as a code block,
+and the card's step log draws a run of table rows with the transcript's markdown
+renderer, scrolling sideways when the table is wider than the card.
 
 ### 11.6 Iterative Research Loop (`researchext`)
 
