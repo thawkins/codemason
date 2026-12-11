@@ -590,56 +590,110 @@ pub async fn enrich_deck_with_progress(
         ),
     );
 
-    // Stage 1 (FR-023): one paragraph per finding.
-    // One report per finding, emitted before its call: a model call can take
-    // seconds, so the report names the finding being worked on *now*, and
-    // `completed` counts the findings already finished. The headline is capped so
-    // a very long one cannot flood a progress line; it names the finding, it does
-    // not reproduce it.
+    // Stage 1 (FR-023) writes one paragraph per finding and stage 2 (FR-024,
+    // FR-026) groups findings under concepts. Stage 2 reads none of stage 1's
+    // output, so the two run together, and stage 1's calls run
+    // `ENRICH_CONCURRENCY` at a time rather than one after another (R-20b).
+    let (summaries, grouped) = tokio::join!(
+        summarize_findings(model, &findings, progress),
+        group_concepts(
+            model,
+            concepts,
+            &findings,
+            &mut enrichment.concept_findings,
+            progress
+        ),
+    );
+    enrichment.used_model = !summaries.is_empty() || grouped;
+    enrichment.summaries.extend(summaries);
+    enrichment
+}
+
+/// Most finding-summary calls in flight at once: enough to overlap their
+/// latency, few enough not to trip a provider's rate limit.
+const ENRICH_CONCURRENCY: usize = 4;
+
+/// Stage 1 (FR-023): ask the model for one paragraph per finding.
+///
+/// One report per finding is emitted as its call starts, naming the finding
+/// being worked on; `completed` counts the findings already finished. A
+/// failed call or an unusable reply leaves that finding to the deterministic
+/// paragraph.
+///
+/// # Returns
+/// The model-written paragraphs, keyed by finding.
+async fn summarize_findings(
+    model: &dyn DeckModel,
+    findings: &[FindingRef<'_>],
+    progress: Option<&dyn DeckProgress>,
+) -> HashMap<String, String> {
     let total_findings = findings.len();
-    for (offset, finding) in findings.iter().enumerate() {
-        deck_progress::report(
-            progress,
-            DeckEvent::progress(
-                DeckStage::EnrichFindings,
-                offset,
-                total_findings,
-                progress_headline(&finding.item.text),
-            ),
-        );
-        match model
-            .summarize_finding(&finding.item.text, &finding.item.detail, SUMMARY_MAX_CHARS)
-            .await
-        {
-            Ok(reply) => {
-                if let Some(summary) = parse_summary_reply(&reply, SUMMARY_MAX_CHARS) {
-                    enrichment
-                        .summaries
-                        .insert(finding.item.key.clone(), summary);
-                    enrichment.used_model = true;
+    let finished = std::sync::atomic::AtomicUsize::new(0);
+    let finished = &finished;
+    let mut calls = Vec::with_capacity(total_findings);
+    for finding in findings {
+        calls.push(async move {
+            deck_progress::report(
+                progress,
+                DeckEvent::progress(
+                    DeckStage::EnrichFindings,
+                    finished.load(std::sync::atomic::Ordering::Relaxed),
+                    total_findings,
+                    progress_headline(&finding.item.text),
+                ),
+            );
+            let reply = model
+                .summarize_finding(&finding.item.text, &finding.item.detail, SUMMARY_MAX_CHARS)
+                .await;
+            finished.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            match reply {
+                Ok(reply) => parse_summary_reply(&reply, SUMMARY_MAX_CHARS)
+                    .map(|summary| (finding.item.key.clone(), summary)),
+                Err(error) => {
+                    tracing::debug!(
+                        error = %error,
+                        finding = %finding.item.text,
+                        "research deck: finding summary call failed; using the deterministic paragraph"
+                    );
+                    None
                 }
             }
-            Err(error) => {
-                tracing::debug!(
-                    error = %error,
-                    finding = %finding.item.text,
-                    "research deck: finding summary call failed; using the deterministic paragraph"
-                );
-            }
-        }
+        });
     }
+    use futures::StreamExt;
+    let summaries: HashMap<String, String> = futures::stream::iter(calls)
+        .buffer_unordered(ENRICH_CONCURRENCY)
+        .filter_map(std::future::ready)
+        .collect()
+        .await;
     deck_progress::report(
         progress,
         DeckEvent::done(
             DeckStage::EnrichFindings,
             format!(
                 "{} of {} finding paragraph(s) written by the model",
-                enrichment.summaries.len(),
+                summaries.len(),
                 total_findings
             ),
         ),
     );
+    summaries
+}
 
+/// Stage 2 (FR-024, FR-026): ask the model which findings belong to each
+/// concept, replacing the term-overlap grouping in `concept_findings` when
+/// the reply is usable.
+///
+/// # Returns
+/// `true` when the model's grouping was applied.
+async fn group_concepts(
+    model: &dyn DeckModel,
+    concepts: &[DeckItem],
+    findings: &[FindingRef<'_>],
+    concept_findings: &mut HashMap<String, Vec<String>>,
+    progress: Option<&dyn DeckProgress>,
+) -> bool {
+    let mut used_model = false;
     // Stage 2 (FR-024, FR-026): which findings belong to each concept.
     if !concepts.is_empty() && !findings.is_empty() {
         deck_progress::report(
@@ -664,16 +718,8 @@ pub async fn enrich_deck_with_progress(
             .await
         {
             Ok(reply) => {
-                if apply_relevance_reply(
-                    &reply,
-                    concepts,
-                    &findings,
-                    &mut enrichment.concept_findings,
-                )
-                .is_some()
-                {
-                    enrichment.used_model = true;
-                }
+                used_model =
+                    apply_relevance_reply(&reply, concepts, findings, concept_findings).is_some();
             }
             Err(error) => {
                 tracing::debug!(
@@ -686,7 +732,7 @@ pub async fn enrich_deck_with_progress(
             progress,
             DeckEvent::done(
                 DeckStage::EnrichConcepts,
-                format!("{} concept(s) grouped", enrichment.concept_findings.len()),
+                format!("{} concept(s) grouped", concept_findings.len()),
             ),
         );
     } else {
@@ -702,7 +748,7 @@ pub async fn enrich_deck_with_progress(
             ),
         );
     }
-    enrichment
+    used_model
 }
 
 /// A finding headline shortened for a progress line (FR-031).

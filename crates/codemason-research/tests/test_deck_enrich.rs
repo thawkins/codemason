@@ -696,3 +696,59 @@ fn test_render_keeps_a_headline_only_finding_as_a_bullet() {
         "a prose-less finding keeps the bullet form:\n{deck}"
     );
 }
+
+/// A model whose every call sleeps, recording the peak number of calls in
+/// flight across both enrichment stages.
+#[derive(Default)]
+struct SlowModel {
+    in_flight: std::sync::atomic::AtomicUsize,
+    peak: std::sync::atomic::AtomicUsize,
+}
+
+impl SlowModel {
+    async fn call(&self, reply: &str) -> anyhow::Result<String> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let now = self.in_flight.fetch_add(1, SeqCst) + 1;
+        self.peak.fetch_max(now, SeqCst);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        self.in_flight.fetch_sub(1, SeqCst);
+        Ok(reply.to_string())
+    }
+}
+
+#[async_trait]
+impl DeckModel for SlowModel {
+    async fn summarize_finding(
+        &self,
+        _headline: &str,
+        _blocks: &[String],
+        _max_chars: usize,
+    ) -> anyhow::Result<String> {
+        self.call("A model-written paragraph.").await
+    }
+
+    async fn rank_concept_findings(
+        &self,
+        _concepts: &[(String, String)],
+        _findings: &[(String, String)],
+    ) -> anyhow::Result<String> {
+        self.call("1: 1\n2: 2").await
+    }
+}
+
+/// R-20b: the per-finding paragraphs are written concurrently, and the
+/// concept grouping (which needs none of them) runs alongside them, instead
+/// of one call after another.
+#[tokio::test]
+async fn test_enrich_deck_runs_model_calls_concurrently() {
+    let newer = parse_ok(TWO_FINDINGS_REPORT);
+    let model = SlowModel::default();
+    let enrichment = enrich_deck(&newer, newer.clone(), Some(&model)).await;
+    assert!(enrichment.used_model);
+    assert_eq!(enrichment.summaries.len(), 2);
+    assert_eq!(
+        model.peak.load(std::sync::atomic::Ordering::SeqCst),
+        3,
+        "both finding summaries and the grouping call are in flight together"
+    );
+}
