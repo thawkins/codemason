@@ -539,6 +539,24 @@ fn parse_deck_elements_arg(
     Ok(selected)
 }
 
+/// A cancel handle that fires on the first Ctrl-C (R-20).
+///
+/// A research run is cancelled rather than killed, so the item is put back to
+/// the status it had and no `InProgress` is left on disk. Only the commands
+/// that run a research session install it: the handler replaces the default
+/// SIGINT exit for the rest of the process.
+fn cancel_on_ctrl_c() -> codemason_research::RunCancel {
+    let cancel = codemason_research::RunCancel::new();
+    let on_signal = cancel.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            cliprintln_err!("codemason-research: cancelling (Ctrl-C)...");
+            on_signal.cancel();
+        }
+    });
+    cancel
+}
+
 /// Dispatch `codemason research ...` sub-commands to the `codemason-research`
 /// crate. Emits a `codemason-research:` JSON line for each event so the
 /// output is machine-parseable even when the session produces many
@@ -952,7 +970,8 @@ pub async fn handle_research_command_with_model(
                 active_model,
                 Some(name.as_str()),
                 config.web.max_queries,
-            );
+            )
+            .with_cancel(cancel_on_ctrl_c());
             match session
                 .run(&name, &title, &config, Arc::new(CliObserver))
                 .await
@@ -1082,7 +1101,8 @@ pub async fn handle_research_command_with_model(
                         active_model.clone(),
                         Some(name.as_str()),
                         config.web.max_queries,
-                    );
+                    )
+                    .with_cancel(cancel_on_ctrl_c());
                     match session
                         .run(&name, &title, &config, Arc::new(CliObserver))
                         .await
@@ -1158,7 +1178,8 @@ pub async fn handle_research_command_with_model(
                 active_model,
                 Some(name.as_str()),
                 config.web.max_queries,
-            );
+            )
+            .with_cancel(cancel_on_ctrl_c());
             match session
                 .run(&name, &item.title, &config, Arc::new(CliObserver))
                 .await
