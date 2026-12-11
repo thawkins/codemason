@@ -848,7 +848,7 @@ async fn test_research_events_replay_a_finished_run() {
     let last_id = events
         .lines()
         .filter_map(|l| l.strip_prefix("id: "))
-        .last()
+        .next_back()
         .unwrap()
         .to_string();
 

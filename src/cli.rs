@@ -574,7 +574,7 @@ fn cancel_on_ctrl_c() -> codemason_research::RunCancel {
 /// # Errors
 ///
 /// Returns the read's I/O error.
-pub(crate) async fn read_answer_or_cancel<F>(
+async fn read_answer_or_cancel<F>(
     read: F,
     cancel: &codemason_research::RunCancel,
 ) -> std::io::Result<Option<String>>
