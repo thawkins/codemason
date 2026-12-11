@@ -3161,3 +3161,40 @@ fn verify_and_polish_marks_unsupported_citations_instead_of_aborting() {
     assert!(!synth.cite_check.passed);
     assert_eq!(synth.cite_check.failed_claims.len(), 2);
 }
+
+/// R-07: separate gather passes each number bodies from `web-01`, so two web
+/// sources can carry the same `body_path`. `write_document` numbers the files
+/// by position, so the concept-citation map must use that position too, not
+/// the colliding gatherer number.
+#[test]
+fn build_web_index_map_uses_written_file_positions() {
+    let make_web = |url: &str| Source::Web {
+        published_at: None,
+        url: url.to_string(),
+        title: url.to_string(),
+        captured_at: chrono::Utc::now(),
+        body_path: std::path::PathBuf::from("sources/web-01.md"),
+        body: "text".to_string(),
+        relevance: String::new(),
+        search_tool: String::new(),
+        search_engine: String::new(),
+        author: None,
+        content_type: None,
+        page_type: None,
+        media_type: "page".to_string(),
+        language: None,
+        oa_recovery: None,
+    };
+    let sources = vec![
+        Source::Spec {
+            spec_id: "alpha".to_string(),
+            captured_at: chrono::Utc::now(),
+            relevance: String::new(),
+        },
+        make_web("https://a.example"),
+        make_web("https://b.example"),
+    ];
+    let map = build_web_index_map(&sources);
+    assert_eq!(map.get(&1), Some(&2), "web-01 is the first web source");
+    assert_eq!(map.get(&2), Some(&3), "web-02 is the second web source");
+}

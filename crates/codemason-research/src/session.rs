@@ -4627,23 +4627,19 @@ pub struct RunOutcome {
 /// 1-based References Index position of each web source in `sources`, so
 /// filename-style citations (`web-NN`) emitted by the concept-extraction LLM
 /// can be rewritten to `[#N]` markers that resolve against `RESEARCH.md`.
+///
+/// The file number is the source's position among the web sources, the same
+/// numbering `ResearchManager::write_document` uses for the files it writes.
+/// The gatherer's own `body_path` is not used: each gather pass (gap fill,
+/// iterative, supervisor) numbers from `web-01`, so those paths collide.
 fn build_web_index_map(sources: &[Source]) -> rustc_hash::FxHashMap<usize, usize> {
-    static WEB_FILE_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let web_file_re =
-        // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
-        WEB_FILE_RE.get_or_init(|| regex::Regex::new(r"web-(\d+)\.md$").expect("valid regex"));
-    let mut map = rustc_hash::FxHashMap::default();
-    for (i, src) in sources.iter().enumerate() {
-        if let Source::Web { body_path, .. } = src {
-            let path_str = body_path.to_string_lossy();
-            if let Some(caps) = web_file_re.captures(&path_str)
-                && let Ok(file_no) = caps[1].parse::<usize>()
-            {
-                map.insert(file_no, i + 1);
-            }
-        }
-    }
-    map
+    sources
+        .iter()
+        .enumerate()
+        .filter(|(_, src)| matches!(src, Source::Web { .. }))
+        .enumerate()
+        .map(|(web_no, (i, _))| (web_no + 1, i + 1))
+        .collect()
 }
 
 /// Resolve the captured body text for one source, shared by the synthesis and
