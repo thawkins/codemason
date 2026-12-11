@@ -1094,13 +1094,16 @@ fn read_frontmatter_block(path: &std::path::Path) -> Option<String> {
         if reader.read_line(&mut text).ok()? == 0 {
             break;
         }
-        if text[start..].trim_end() == "---" {
+        let line = text[start..].trim();
+        if line == "---" {
             fences += 1;
             if fences == 2 {
                 break;
             }
-        } else if fences == 0 {
+        } else if fences == 0 && !line.is_empty() {
             // No frontmatter opens the report: nothing more to look for.
+            // Blank lines and indentation before the opening fence are
+            // allowed, as `ResearchIo::split_frontmatter` allows them.
             break;
         }
     }

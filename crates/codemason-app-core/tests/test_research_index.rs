@@ -277,3 +277,22 @@ fn test_research_index_reads_only_the_frontmatter() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].title, "Binary body");
 }
+
+/// R-29 review: a report whose frontmatter follows blank lines, or opens with
+/// an indented fence, is still listed, as `split_frontmatter` accepts it.
+#[test]
+fn test_research_index_accepts_leading_blank_lines() {
+    let scratch = Scratch::new("leading-blank");
+    let dir = scratch.research().join("leading-blank");
+    std::fs::create_dir_all(&dir).expect("research item dir");
+    std::fs::write(
+        dir.join("RESEARCH-2025-01-02.md"),
+        "\n\n  ---\nname: leading-blank\ntitle: Leading blank\ntopic: Leading blank\n\
+         status: complete\ncreated: 2025-01-01T00:00:00Z\nmodified: 2025-01-02T00:00:00Z\n\
+         ---\n\n# Leading blank\n",
+    )
+    .expect("report file");
+    let rows = scratch.rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].title, "Leading blank");
+}
