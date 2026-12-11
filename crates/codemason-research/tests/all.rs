@@ -142,6 +142,7 @@ mod test_research_config_event;
 mod test_research_config_fallbacks;
 
 mod test_research_concepts_overlap;
+mod test_research_corpus_offload;
 #[path = "test_research_create_synthesis.rs"]
 mod test_research_create_synthesis;
 #[path = "test_research_e2e.rs"]

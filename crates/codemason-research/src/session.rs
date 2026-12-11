@@ -1717,7 +1717,7 @@ impl ResearchSession {
 
         // Open a source vault for this supervisor run so every captured web
         // source is persisted with its original URL and timestamp (FR-003).
-        let vault = open_project_vault(project_root_for(self.manager.root()));
+        let vault = open_project_vault(project_root_for(self.manager.root())).await;
 
         // Run-scoped search controls shared by every researcher in this run:
         //
@@ -2809,7 +2809,8 @@ impl ResearchSession {
         // shifted the sources those positions point at. Gap-fill sources are
         // appended after the capped corpus, so earlier positions stay valid.
         state.sources = Self::select_synthesis_sources(config, std::mem::take(&mut state.sources));
-        let mut artifacts = Self::analyze_corpus(config, observer, state, router, router_observer);
+        let mut artifacts =
+            Self::analyze_corpus_off_worker(config, observer, state, router, router_observer).await;
         artifacts.gap_fetch = self
             .run_gap_fetch(config, observer, state, &artifacts, router, router_observer)
             .await;
@@ -2819,25 +2820,87 @@ impl ResearchSession {
         artifacts
     }
 
+    /// [`Self::analyze_corpus`] on the blocking pool (R-19).
+    ///
+    /// The corpus steps are synchronous scans over every source body (up to
+    /// 256 KiB each); on a tokio worker they stall every other task the
+    /// worker runs, such as progress events and parallel fetches. The
+    /// sources and a copy of the router move to the blocking thread and come
+    /// back with the results, so nothing is cloned but the router's small
+    /// manifest. A panic in the analysis is re-raised here, as it was when
+    /// the steps ran inline.
+    async fn analyze_corpus_off_worker(
+        config: &SessionConfig,
+        observer: &Arc<dyn SessionObserver>,
+        state: &mut RunState,
+        router: &mut TierRouter,
+        router_observer: &TierRouterToSessionObserver,
+    ) -> AnalysisArtifacts {
+        let contradiction = config.analysis.contradiction.clone();
+        let observer = Arc::clone(observer);
+        let sources = std::mem::take(&mut state.sources);
+        let topic = state.topic.clone();
+        let mut owned_router = router.clone();
+        let router_observer = router_observer.clone();
+        let joined = tokio::task::spawn_blocking(move || {
+            let artifacts = Self::analyze_corpus(
+                contradiction.as_ref(),
+                &observer,
+                &sources,
+                &topic,
+                &mut owned_router,
+                &router_observer,
+            );
+            (artifacts, sources, owned_router)
+        })
+        .await;
+        match joined {
+            Ok((artifacts, sources, owned_router)) => {
+                state.sources = sources;
+                *router = owned_router;
+                artifacts
+            }
+            Err(e) => match e.try_into_panic() {
+                Ok(payload) => std::panic::resume_unwind(payload),
+                // Only a runtime shutting down cancels a blocking task; the
+                // run is being torn down with it, so its results go unused.
+                Err(e) => {
+                    tracing::error!(error = %e, "research: corpus analysis task was cancelled");
+                    AnalysisArtifacts {
+                        contradiction_graph: None,
+                        loci: crate::locus::LocusSet::empty(),
+                        depth_investigation: Vec::new(),
+                        cross_locus_reconcile: crate::reconcile::CrossLocusReconcile::empty(),
+                        source_tensions: crate::reconcile::SourceTensions::empty(),
+                        evidence_digest: crate::digest::EvidenceDigest::empty(),
+                        corpus_critic: crate::corpus_critic::CorpusCriticReport::empty(),
+                        gap_fetch: GapFetchResult::empty(),
+                        triple_draft: crate::digest::TripleDraft::empty(),
+                    }
+                }
+            },
+        }
+    }
+
     /// Run the width-sweep through corpus-critic router steps over the
     /// gathered sources.
     ///
     /// # Arguments
-    /// * `config` - supplies the optional contradiction configuration.
+    /// * `contradiction` - the optional contradiction configuration.
     /// * `observer` - receives one analysis event per step that runs.
-    /// * `state` - supplies the sources and topic.
+    /// * `sources` / `topic` - the gathered corpus and the run's topic.
     /// * `router` / `router_observer` - the tier router and its event bridge.
     ///
     /// # Returns
     /// The analysis results, with an empty gap fetch and triple draft.
     fn analyze_corpus(
-        config: &SessionConfig,
+        contradiction: Option<&crate::contradiction::ContradictionConfig>,
         observer: &Arc<dyn SessionObserver>,
-        state: &RunState,
+        sources: &[Source],
+        topic: &str,
         router: &mut TierRouter,
         router_observer: &TierRouterToSessionObserver,
     ) -> AnalysisArtifacts {
-        let sources = &state.sources;
         // -- Synthesize -----------------------------------------------------
         // Advance the tier router to mark WidthSweep/DepthInvestigation-style
         // steps as completed. Full tier: we keep adversarial steps as
@@ -2849,7 +2912,7 @@ impl ResearchSession {
         // for the assembled document.
         let contradiction_graph: Option<ContradictionGraph> =
             router.run_step_if(RunStep::ContradictionGraph, router_observer, || {
-                let graph = match &config.analysis.contradiction {
+                let graph = match contradiction {
                     Some(cfg) => build_contradiction_graph_with(sources, cfg),
                     None => build_contradiction_graph(sources),
                 };
@@ -2932,7 +2995,7 @@ impl ResearchSession {
                     &source_tensions,
                     contradiction_graph.as_ref(),
                     None,
-                    &state.topic,
+                    topic,
                 );
                 observer.on_event(SessionEvent::Analysis(AnalysisEvent::CorpusCritic {
                     report: report.clone(),
@@ -4223,7 +4286,7 @@ impl ResearchSession {
                 // and every candidate found is then fetched to completion -
                 // fetches are never gated on or cancelled by the deadline.
                 // `--web-time 0` disables the deadline entirely.
-                let vault = open_project_vault(project_root);
+                let vault = open_project_vault(project_root).await;
                 let summarizer: Option<Arc<dyn crate::page_summarizer::PageSummarizer>> =
                     self.provider_registry.as_ref().and_then(|registry| {
                         let model_ref = config
@@ -4666,8 +4729,17 @@ fn researcher_web_settings(web: WebGatherer, config: &SessionConfig) -> WebGathe
 
 /// Open the project's shared source vault (R-17), or `None` with a warning
 /// when it cannot be opened: the run then searches the web as usual.
-fn open_project_vault(project_root: &std::path::Path) -> Option<Arc<SourceVault>> {
-    match SourceVault::open_project(project_root) {
+///
+/// Opening is a SQLite open, a migration and a prune of old files, all
+/// blocking I/O, so it runs on the blocking pool rather than the async
+/// worker (R-19).
+async fn open_project_vault(project_root: &std::path::Path) -> Option<Arc<SourceVault>> {
+    let project_root = project_root.to_path_buf();
+    let opened = tokio::task::spawn_blocking(move || SourceVault::open_project(&project_root))
+        .await
+        .map_err(|e| anyhow::anyhow!("vault open task failed: {e}"))
+        .and_then(|opened| opened.map_err(anyhow::Error::from));
+    match opened {
         Ok(vault) => Some(Arc::new(vault)),
         Err(e) => {
             tracing::warn!(
