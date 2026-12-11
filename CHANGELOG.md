@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Changed: a `/research` run (`create`, `continue`, `update`, `cluster`,
+  `deck`) writes nothing to the transcript outside its own progress card. The
+  `From: /research <verb>` messages that sat beside the card are gone: the
+  command line is the card's `Command:` line, a `continue` follow-up or a
+  `cluster --force` is its topic line, an `update`'s replayed command is a setup
+  step, and the result (`Created research/<name> with N sources`, the written
+  `CONCEPTS.md` path, a deck's `[ok] Wrote ...` line with its per-status counts)
+  is the card's closing step. A failure was already reported on the card, so the
+  duplicate `**Error:**` block is dropped, and `cluster` no longer prints the
+  whole `CONCEPTS.md` into the transcript - the card names the file instead.
+- Changed: a run refused before it starts - an invalid name or option, a
+  `cluster` precondition (missing folder, no or empty sources, `CONCEPTS.md`
+  already there without `--force`, no model selected), or the agent still
+  executing a turn - is now a research card of its own, ended as failed with the
+  reason and the command line. A second command for a run that is still going is
+  a `refused` line on that run's card, which is neither ended nor replaced, and a
+  `codemason.json` load warning is a line on the run's card. A deck card shows
+  these lines after its stages (`DeckTracker::notes`). Commands that never start
+  a run (`list`, `search`, `show`, `delete`, `config`, `help`) keep their own
+  report blocks.
+- Changed: the web phase's per-engine counts table (considered, captured,
+  excluded, the exclusion reasons and the fetch-failure causes) is a markdown
+  table instead of space-padded columns. The card's step log draws it with the
+  transcript's markdown renderer, scrolling sideways when it is wider than the
+  card, and `ResearchProgress::render` keeps table rows at the margin so they
+  parse as a table rather than a code block.
+
 ## [1.0.190] - 2026-12-11
 
 ### Added
