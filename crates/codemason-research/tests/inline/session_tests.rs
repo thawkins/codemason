@@ -3420,3 +3420,28 @@ async fn researcher_web_settings_requires_the_tier_threshold_from_the_vault() {
         "one vault match must not skip the search"
     );
 }
+
+/// R-16: a truncated but clean LLM synthesis is labelled with a warning, not
+/// as a failed synthesis replaced by the mechanical digest.
+#[test]
+fn fill_fallback_analysis_labels_a_truncated_llm_answer_as_a_warning() {
+    let mut analysis = AnalysisResult {
+        summary: "LLM summary.".to_string(),
+        findings: vec!["LLM finding".to_string()],
+        ..AnalysisResult::default()
+    };
+    ResearchSession::fill_fallback_analysis(
+        &mut analysis,
+        &[],
+        "topic",
+        SynthesizeOutcome::Llm,
+        Some("the answer stopped at its output-token limit"),
+    );
+    assert!(
+        analysis.summary.starts_with("_Warning: the answer stopped"),
+        "{}",
+        analysis.summary
+    );
+    assert!(!analysis.summary.contains("failed"), "{}", analysis.summary);
+    assert!(analysis.summary.contains("LLM summary."));
+}

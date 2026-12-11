@@ -3406,7 +3406,11 @@ impl ResearchSession {
         if analysis.top_implications.is_empty() && !had_llm_analysis {
             analysis.top_implications = default_top_implications(&analysis.findings, topic);
         }
-        if let Some(err) = synth_detail {
+        // A detail on an LLM synthesis is a warning about an answer that was
+        // used (an output-limit stop), not a failure: the LLM findings ship.
+        if had_llm_analysis && let Some(warning) = synth_detail {
+            analysis.summary = format!("_Warning: {warning}._\n\n{}", analysis.summary);
+        } else if let Some(err) = synth_detail {
             analysis.summary = format!(
                 "_Synthesis engine failed ({}): {} - the fallback mechanical digest is shown below._\n\n{}",
                 synth_outcome.as_str(),
