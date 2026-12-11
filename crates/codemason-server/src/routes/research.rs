@@ -64,24 +64,110 @@ pub fn research_routes() -> Router<AppState> {
         .route("/{name}/cancel", post(cancel_research))
 }
 
+/// SSE event name of a research session event.
+pub const RESEARCH_EVENT: &str = "research";
+/// SSE event name of the event that ends a finished or cancelled run.
+pub const DONE_EVENT: &str = "done";
+/// SSE event name of the event that ends a failed run.
+pub const FAILED_EVENT: &str = "failed";
+/// SSE event name of the notice that a subscriber missed live events.
+pub const LAGGED_EVENT: &str = "lagged";
+
+/// How many events a run keeps for subscribers that arrive late (R-22).
+pub const SSE_REPLAY_CAPACITY: usize = 1024;
+
+/// One event of a research run's SSE stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunEvent {
+    /// Position in the run's stream, from 1; sent as the SSE `id`.
+    pub id: u64,
+    /// SSE event name: [`RESEARCH_EVENT`], [`DONE_EVENT`] or [`FAILED_EVENT`].
+    pub kind: &'static str,
+    /// The event's JSON payload.
+    pub data: Arc<str>,
+}
+
+impl RunEvent {
+    /// Whether this event ends the run's stream.
+    #[must_use]
+    pub fn is_terminal(&self) -> bool {
+        self.kind == DONE_EVENT || self.kind == FAILED_EVENT
+    }
+}
+
+/// The events a run has published, newest last, capped at
+/// [`SSE_REPLAY_CAPACITY`].
+#[derive(Debug, Default)]
+struct RunLog {
+    last_id: u64,
+    events: std::collections::VecDeque<RunEvent>,
+}
+
 /// One live research run in [`AppState::research_runs`].
 #[derive(Debug, Clone)]
 pub struct ResearchRunEntry {
-    /// The run's SSE event channel.
-    pub events: tokio::sync::broadcast::Sender<SessionEvent>,
+    /// Live events for subscribers already connected.
+    events: tokio::sync::broadcast::Sender<RunEvent>,
+    /// The events published so far, replayed to a late subscriber (R-22).
+    log: Arc<std::sync::Mutex<RunLog>>,
     /// Stops the run (`POST /research/{name}/cancel`, R-20).
     pub cancel: codemason_research::RunCancel,
 }
 
 impl ResearchRunEntry {
-    /// An entry with a fresh event channel and an uncancelled handle.
+    /// An entry with an empty log and an uncancelled handle.
     #[must_use]
     pub fn new() -> Self {
         let (events, _rx) = tokio::sync::broadcast::channel(SSE_CHANNEL_CAPACITY);
         Self {
             events,
+            log: Arc::default(),
             cancel: codemason_research::RunCancel::new(),
         }
+    }
+
+    /// Lock the log; a panic while it was held leaves it usable.
+    fn lock_log(&self) -> std::sync::MutexGuard<'_, RunLog> {
+        self.log
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Record `data` as the next `kind` event and send it to live
+    /// subscribers. Returns the event.
+    pub fn publish(&self, kind: &'static str, data: String) -> RunEvent {
+        let mut log = self.lock_log();
+        log.last_id += 1;
+        let event = RunEvent {
+            id: log.last_id,
+            kind,
+            data: Arc::from(data),
+        };
+        if log.events.len() == SSE_REPLAY_CAPACITY {
+            log.events.pop_front();
+        }
+        log.events.push_back(event.clone());
+        // Sent under the log lock so a subscriber never sees an event both in
+        // its replay and live. No receiver just means nobody is listening.
+        let _ = self.events.send(event.clone()); // INTENTIONAL: no subscriber is not an error
+        event
+    }
+
+    /// The logged events after `last_id` (all of them for `None`) and a
+    /// receiver for the ones that follow, taken together so none is missed
+    /// or repeated.
+    pub fn subscribe(
+        &self,
+        last_id: Option<u64>,
+    ) -> (Vec<RunEvent>, tokio::sync::broadcast::Receiver<RunEvent>) {
+        let log = self.lock_log();
+        let replay = log
+            .events
+            .iter()
+            .filter(|event| last_id.is_none_or(|last| event.id > last))
+            .cloned()
+            .collect();
+        (replay, self.events.subscribe())
     }
 }
 
@@ -746,45 +832,18 @@ async fn create_research(
     .with_cancel(cancel);
 
     // Spawn the research run as a background task so the HTTP response
-    // returns immediately with 202 Accepted. The SSE sender is cloned so a
-    // failed run can still deliver a terminal RunStep event to subscribers -
-    // without it, the stream would simply close and look like a successful
-    // run that emitted no events.
+    // returns immediately with 202 Accepted. The run's stream always ends
+    // with a terminal event (`finish_background_run`), so a subscriber can
+    // tell a finished run from a dropped connection.
     let name_clone = req.name.clone();
     let title_clone = title.clone();
     let runs_registry = state.research_runs.clone();
-    let err_tx = observer.0.clone();
     tokio::spawn(async move {
-        match session
+        let entry = observer.0.clone();
+        let outcome = session
             .run(&name_clone, &title_clone, &config, Arc::new(observer))
-            .await
-        {
-            Ok(_outcome) => {
-                tracing::info!(
-                    name = %name_clone,
-                    "research: background run completed successfully"
-                );
-            }
-            Err(e) => {
-                tracing::error!(
-                    name = %name_clone,
-                    error = %e,
-                    "research: background run failed"
-                );
-                // Surface the failure to any SSE subscriber so the stream
-                // ends with an explicit terminal event. FUNC-037: a dropped
-                // terminal send is logged, not silently ignored.
-                if err_tx.send(terminal_step("run", &e)).is_err() {
-                    tracing::warn!(
-                        name = %name_clone,
-                        "research: no SSE subscriber received the failure event"
-                    );
-                }
-            }
-        }
-        // Clean up the run registry entry.
-        let mut runs = runs_registry.lock().await;
-        runs.remove(&name_clone);
+            .await;
+        finish_background_run(&entry, &runs_registry, &name_clone, "run", outcome).await;
     });
 
     // Return 202 Accepted with a Location header pointing to the SSE stream.
@@ -804,17 +863,17 @@ async fn create_research(
 }
 // -- SSE broadcast observer (shared by POST + PUT) ------------------------
 
-/// [`SessionObserver`] that fans research session events out over a
-/// tokio broadcast channel so SSE subscribers of
-/// `GET /research/{name}/events` receive live progress. Shared by the
-/// `POST /research` (create) and `PUT /research/{name}` (update) routes.
-struct BroadcastObserver(tokio::sync::broadcast::Sender<SessionEvent>);
+/// [`SessionObserver`] that records research session events in the run's
+/// replay log and fans them out to SSE subscribers of
+/// `GET /research/{name}/events`. Shared by the `POST /research` (create)
+/// and `PUT /research/{name}` (update) routes.
+struct BroadcastObserver(ResearchRunEntry);
 
 /// The result of registering a run: its observer and its cancel handle.
 type RegisteredRun = (BroadcastObserver, codemason_research::RunCancel);
 
 impl BroadcastObserver {
-    /// Register a fresh broadcast channel in the run registry, atomically.
+    /// Register a fresh run entry in the run registry, atomically.
     ///
     /// The check for an existing entry and the insert happen under a single
     /// lock acquisition, so two concurrent requests for the same name cannot
@@ -829,7 +888,7 @@ impl BroadcastObserver {
             return None;
         }
         let entry = ResearchRunEntry::new();
-        let registered = (Self(entry.events.clone()), entry.cancel.clone());
+        let registered = (Self(entry.clone()), entry.cancel.clone());
         runs.insert(name, entry);
         Some(registered)
     }
@@ -837,15 +896,53 @@ impl BroadcastObserver {
 
 impl SessionObserver for BroadcastObserver {
     fn on_event(&self, event: SessionEvent) {
-        // Best-effort send; if there are no subscribers the event is
-        // simply dropped (this is expected - the channel has no
-        // receivers when nobody is listening to the SSE stream).
-        // FUNC-066: log the drop so a lost terminal/failure event is visible
-        // rather than silently invisible when a client disconnects.
-        if let Err(e) = self.0.send(event) {
-            tracing::debug!(error = %e, "research SSE event dropped (no subscribers)");
-        }
+        let data = codemason_research::session_event_json(&event);
+        self.0.publish(RESEARCH_EVENT, data);
     }
+}
+
+/// End a background run's stream and free its name.
+///
+/// A failure still sends the `research` run step it always did; then the
+/// terminal event is published - `done` for a finished or cancelled run,
+/// `failed` otherwise - and the entry leaves the registry. Subscribers that
+/// arrive in between replay the log up to that terminal event.
+async fn finish_background_run(
+    entry: &ResearchRunEntry,
+    runs: &tokio::sync::Mutex<std::collections::HashMap<String, ResearchRunEntry>>,
+    name: &str,
+    step: &str,
+    outcome: Result<codemason_research::RunOutcome, codemason_research::ResearchError>,
+) {
+    let (kind, data) = match &outcome {
+        Ok(_) => {
+            tracing::info!(name, "research: background {step} completed successfully");
+            (
+                DONE_EVENT,
+                serde_json::json!({ "name": name, "outcome": "complete" }),
+            )
+        }
+        Err(e) => {
+            tracing::error!(name, error = %e, "research: background {step} ended with an error");
+            let event = terminal_step(step, e);
+            entry.publish(
+                RESEARCH_EVENT,
+                codemason_research::session_event_json(&event),
+            );
+            match e {
+                codemason_research::ResearchError::Cancelled => (
+                    DONE_EVENT,
+                    serde_json::json!({ "name": name, "outcome": "cancelled" }),
+                ),
+                _ => (
+                    FAILED_EVENT,
+                    serde_json::json!({ "name": name, "error": e.to_string() }),
+                ),
+            }
+        }
+    };
+    entry.publish(kind, data.to_string());
+    runs.lock().await.remove(name);
 }
 
 // -- PUT /research/{name} -------------------------------------------------
@@ -940,40 +1037,17 @@ async fn update_research(
     .with_cancel(cancel);
 
     // Spawn the replay as a background task so the HTTP response returns
-    // immediately with 202 Accepted. Failed runs still deliver a terminal
-    // RunStep event to SSE subscribers (same pattern as POST /research).
+    // immediately with 202 Accepted; its stream ends as POST /research's
+    // does.
     let name_clone = name.clone();
     let title_clone = item.title.clone();
     let runs_registry = state.research_runs.clone();
-    let err_tx = observer.0.clone();
     tokio::spawn(async move {
-        match session
+        let entry = observer.0.clone();
+        let outcome = session
             .run(&name_clone, &title_clone, &config, Arc::new(observer))
-            .await
-        {
-            Ok(_outcome) => {
-                tracing::info!(
-                    name = %name_clone,
-                    "research: background replay completed successfully"
-                );
-            }
-            Err(e) => {
-                tracing::error!(
-                    name = %name_clone,
-                    error = %e,
-                    "research: background replay failed"
-                );
-                // FUNC-037: log a dropped terminal send instead of ignoring it.
-                if err_tx.send(terminal_step("update", &e)).is_err() {
-                    tracing::warn!(
-                        name = %name_clone,
-                        "research: no SSE subscriber received the replay failure event"
-                    );
-                }
-            }
-        }
-        let mut runs = runs_registry.lock().await;
-        runs.remove(&name_clone);
+            .await;
+        finish_background_run(&entry, &runs_registry, &name_clone, "update", outcome).await;
     });
 
     // Return 202 Accepted with a Location header pointing to the SSE stream.
@@ -1124,78 +1198,109 @@ pub(crate) fn research_error_response(
 
 // -- GET /research/{name}/events ------------------------------------------
 //
-// SSE endpoint that streams live research events for a background research
-// run. The client connects to this URL after receiving a 202 Accepted from
-// POST /research. Events are forwarded from the broadcast channel registered
-// in AppState.research_runs.
-//
-// If the research run has already completed (or was never started), the
-// stream closes immediately after sending a terminal event.
+// SSE endpoint that streams a research run's events (R-22). A subscriber
+// first receives the run's logged events - all of them, or those after the
+// `Last-Event-ID` it sends when reconnecting - then the live ones. Every event
+// carries an `id`, and the stream always ends with a `done` or `failed`
+// event: for a live run when it ends, and at once for an item with no live
+// run. A subscriber too slow for the live channel gets a `lagged` event with
+// the number of events it missed.
 
 async fn research_events_stream(
     State(state): State<AppState>,
     Path(name): Path<String>,
+    headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
-    use tokio_stream::StreamExt;
-    use tokio_stream::wrappers::BroadcastStream;
-
-    // Look up the broadcast channel for this research run.
-    let tx = {
-        let runs = state.research_runs.lock().await;
-        runs.get(&name).map(|entry| entry.events.clone())
-    };
-
-    let Some(tx) = tx else {
-        // No active run - return 404 or check if the item exists on disk.
-        let manager = ResearchManager::new(research_root(&state));
-        match manager.show(&name).await {
-            Ok(item) => {
-                // Item exists but no active run - return its current status.
-                // `Json` already sets the content-type header.
-                return (
-                    StatusCode::OK,
-                    Json(serde_json::json!({
-                        "name": item.name,
-                        "status": item.status.as_str(),
-                        "message": "No active research run. The item has already completed or was not started via POST /research.",
-                    })),
-                )
-                    .into_response();
-            }
-            Err(_) => {
-                return error_response(
-                    StatusCode::NOT_FOUND,
-                    format!("no active research run for '{name}'"),
-                )
-                .into_response();
-            }
-        }
-    };
-
-    // Subscribe to the broadcast channel.
-    let rx = tx.subscribe();
-    let stream = BroadcastStream::new(rx).map(|result| match result {
-        Ok(event) => {
-            // Serialize the SessionEvent as pure JSON (no CLI prefix).
-            let json = codemason_research::session_event_json(&event);
-            Ok::<_, std::convert::Infallible>(
-                axum::response::sse::Event::default()
-                    .event("research")
-                    .data(json),
-            )
-        }
-        // The broadcast channel lagged behind or the sender was dropped.
-        // Emit a visible marker so clients know events were dropped rather
-        // than silently swallowing the error as an empty event.
-        Err(_) => Ok(axum::response::sse::Event::default()
-            .event("research")
-            .data("[LAGGED]")),
-    });
-
     use axum::response::sse::{KeepAlive, Sse};
-    Sse::new(stream)
+
+    let entry = {
+        let runs = state.research_runs.lock().await;
+        runs.get(&name).cloned()
+    };
+
+    let Some(entry) = entry else {
+        // No live run: an existing item gets a stream that ends at once with
+        // its status, so a client that came late still sees how it ended.
+        let manager = ResearchManager::new(research_root(&state));
+        return match manager.show(&name).await {
+            Ok(item) => {
+                let data = serde_json::json!({
+                    "name": item.name,
+                    "status": item.status.as_str(),
+                    "message": "No active research run. The item has already completed or was not started via POST /research.",
+                });
+                let done = RunEvent {
+                    id: 1,
+                    kind: DONE_EVENT,
+                    data: Arc::from(data.to_string()),
+                };
+                Sse::new(futures::stream::iter([Ok::<_, std::convert::Infallible>(
+                    sse_event(&done),
+                )]))
+                .into_response()
+            }
+            Err(_) => error_response(
+                StatusCode::NOT_FOUND,
+                format!("no active research run for '{name}'"),
+            )
+            .into_response(),
+        };
+    };
+
+    let (replay, rx) = entry.subscribe(last_event_id(&headers));
+    Sse::new(run_event_stream(replay, rx))
         .keep_alive(KeepAlive::default())
         .into_response()
+}
+
+/// The `Last-Event-ID` a reconnecting client sent, if it is a number.
+fn last_event_id(headers: &axum::http::HeaderMap) -> Option<u64> {
+    headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse().ok())
+}
+
+/// The SSE form of `event`: its id, name and JSON data.
+fn sse_event(event: &RunEvent) -> axum::response::sse::Event {
+    axum::response::sse::Event::default()
+        .id(event.id.to_string())
+        .event(event.kind)
+        .data(&*event.data)
+}
+
+/// A run's stream: `replay`, then what `rx` receives, ending after the
+/// terminal event. A lag becomes a `lagged` event carrying the count missed.
+fn run_event_stream(
+    replay: Vec<RunEvent>,
+    mut rx: tokio::sync::broadcast::Receiver<RunEvent>,
+) -> impl futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> {
+    async_stream::stream! {
+        for event in replay {
+            yield Ok(sse_event(&event));
+            if event.is_terminal() {
+                return;
+            }
+        }
+        loop {
+            match rx.recv().await {
+                Ok(event) => {
+                    yield Ok(sse_event(&event));
+                    if event.is_terminal() {
+                        return;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                    yield Ok(axum::response::sse::Event::default()
+                        .event(LAGGED_EVENT)
+                        .data(serde_json::json!({ "missed": missed }).to_string()));
+                }
+                // The run's entry is gone without a terminal event; nothing
+                // more will arrive.
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    }
 }
 
 #[cfg(test)]

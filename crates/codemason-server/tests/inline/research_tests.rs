@@ -244,3 +244,29 @@ fn terminal_step_reports_a_cancel_as_cancelled() {
         "failed"
     );
 }
+
+/// R-22: a subscriber that falls behind the live channel is told how many
+/// events it missed, as JSON, and the stream still ends on the terminal one.
+#[tokio::test]
+async fn run_event_stream_reports_a_lag_as_json() {
+    use futures::StreamExt;
+    let (tx, rx) = tokio::sync::broadcast::channel(2);
+    let event = |id, kind| super::RunEvent {
+        id,
+        kind,
+        data: std::sync::Arc::from("{}"),
+    };
+    for id in 1..=4 {
+        tx.send(event(id, super::RESEARCH_EVENT)).unwrap();
+    }
+    tx.send(event(5, super::DONE_EVENT)).unwrap();
+    let frames: Vec<String> = super::run_event_stream(Vec::new(), rx)
+        .map(|frame| format!("{:?}", frame.unwrap()))
+        .collect()
+        .await;
+    assert!(
+        frames[0].contains("lagged") && frames[0].contains("missed\\\":3"),
+        "{frames:?}"
+    );
+    assert!(frames.last().unwrap().contains("done"), "{frames:?}");
+}
