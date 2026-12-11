@@ -2,6 +2,41 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed: research config keys `research.models.*` and
+  `research.supervisor.max_concurrent_research_units` were dropped when config
+  files were merged; they now apply.
+- Fixed: one unsupported `[#N]` citation no longer aborts a research run after
+  all gathering and synthesis. The marker is shown as `[#N?]`, and the failed
+  check stays in the CORPA citation-check section.
+- Fixed: `--iterations` / `--depth deep` now research the critic's follow-up
+  queries in the next pass; before, iteration 2 found no work and stopped.
+- Fixed: a supervisor or competitive run whose synthesis fails falls back to the
+  mechanical summary and still writes the report, as tiered runs do.
+- Fixed: `--age`, scholarly exclusion, `--use-low-relevance`, the fetch timeout
+  and concurrency, search retries and open-access recovery now apply to the
+  iterative, supervisor and gap-fill passes, not only the single-pass gather.
+- Fixed: research sources are deduplicated by canonical URL (tracking
+  parameters, fragments and trailing slashes ignored; path case kept),
+  including the gap-fill merge.
+- Fixed: `--max-synthesis-sources` is applied before analysis, so CORPA
+  `[#N]` references point at the right sources.
+- Fixed: `web-NN` concept citations resolve to the correct source when several
+  gather passes ran.
+- Fixed: progress trackers are matched by run name and session, so same-named
+  runs in two sessions no longer share or retire each other's card.
+- Fixed: `/research delete` and `DELETE /research/{name}` refuse an item whose
+  run is still live (HTTP 409).
+- Fixed: `/research create`, the GUI create dialog and `POST /research` refuse a
+  run with no topic, URL or file (HTTP 400).
+- Fixed: `PUT /research/{name}` replays paths and topics that contain spaces or
+  quotes.
+- Fixed: the synthesis prompt's closing instruction no longer lists the report's
+  sections for other output formats.
+- Fixed: QUICKSTART and SPEC no longer claim `research.exclude_academic_engines`
+  changes a run.
+
 ## [1.0.190] - 2026-12-11
 
 ### Added
