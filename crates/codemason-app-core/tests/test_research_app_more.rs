@@ -49,32 +49,22 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 }
 
 // ---------------------------------------------------------------------------
-// Not-yet-implemented subcommands
+// Removed stubs (R-21)
 // ---------------------------------------------------------------------------
 
+/// `export` and `import` were stubs; they are unknown commands until they
+/// exist, rather than commands that say they do nothing.
 #[tokio::test]
-async fn research_resume_reports_not_implemented() {
-    let mut app = app_with_session("s1");
-    app.execute_slash_command("/research resume topic-a").await;
-    assert!(joined_text(&app).contains("not yet implemented in the TUI"));
-}
-
-#[tokio::test]
-async fn research_export_reports_not_implemented() {
-    let mut app = app_with_session("s1");
-    app.execute_slash_command("/research export topic-a").await;
-    let text = joined_text(&app);
-    assert!(text.contains("Exporting"), "got: {text}");
-    assert!(text.contains("not yet implemented"), "got: {text}");
-}
-
-#[tokio::test]
-async fn research_import_reports_not_implemented() {
-    let mut app = app_with_session("s1");
-    app.execute_slash_command("/research import some/path.json")
-        .await;
-    let text = joined_text(&app);
-    assert!(text.contains("Importing"), "got: {text}");
+async fn research_export_and_import_are_unknown() {
+    for command in [
+        "/research export topic-a",
+        "/research import some/path.json",
+    ] {
+        let mut app = app_with_session("s1");
+        app.execute_slash_command(command).await;
+        let text = joined_text(&app);
+        assert!(text.contains("unknown subcommand"), "{command}: {text}");
+    }
 }
 
 #[tokio::test]

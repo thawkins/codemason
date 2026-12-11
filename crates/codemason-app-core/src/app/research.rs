@@ -976,8 +976,11 @@ impl App {
                             title: Some(title.clone()),
                             ..Default::default()
                         };
-                        let config =
+                        let mut config =
                             codemason_research::build_session_config(&req, ctx.config.as_deref());
+                        // A run stopped after gathering picks up from its
+                        // checkpoint instead of fetching again (R-21).
+                        config.resume = true;
                         let session = ctx.build_session(&name, &config);
                         run_with_clarification(
                             &session,
@@ -1224,14 +1227,6 @@ impl App {
                     code_block("json", &body)
                 ));
             }
-            ResearchCliCommand::Resume { name, .. } => {
-                self.append_assistant_text(&format!(
-                    "From: /research resume\n\nResuming `{name}` is not yet implemented in the TUI."
-                ));
-            }
-            ResearchCliCommand::Export { name, .. } => {
-                self.append_assistant_text(&format!("From: /research export\n\nExporting `{name}` is not yet implemented in the TUI."));
-            }
             ResearchCliCommand::Deck {
                 name,
                 from,
@@ -1253,9 +1248,6 @@ impl App {
                 },
                 invocation,
             ),
-            ResearchCliCommand::Import { path, .. } => {
-                self.append_assistant_text(&format!("From: /research import\n\nImporting `{path}` is not yet implemented in the TUI."));
-            }
             ResearchCliCommand::Invalid(arg) => {
                 // A run command that names its item is refused on that run's
                 // card, as a refusal after parsing is; only a command with no

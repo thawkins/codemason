@@ -216,11 +216,6 @@ pub enum ResearchCliCommand {
         /// URL-safe research item name.
         name: String,
     },
-    /// `codemason research resume <name>`
-    Resume {
-        /// URL-safe research item name.
-        name: String,
-    },
     /// `codemason research continue <name> [--message <text>]`
     Continue {
         /// URL-safe research item name.
@@ -264,20 +259,6 @@ pub enum ResearchCliCommand {
         out: Option<String>,
         /// `--force` - overwrite an existing deck file (FR-017).
         force: bool,
-    },
-    /// `codemason research export <name> [--output <path>]`
-    Export {
-        /// URL-safe research item name.
-        name: String,
-        /// `--output <path>` destination file/directory.
-        output: Option<String>,
-    },
-    /// `codemason research import <path> [--name <name>]`
-    Import {
-        /// Source file or directory to import.
-        path: String,
-        /// Optional override for the item name.
-        name: Option<String>,
     },
     /// `codemason research config` - show effective research defaults.
     Config,
@@ -348,13 +329,12 @@ impl ResearchCliCommand {
             "open" => Self::parse_open(&args[1..]),
             "delete" => Self::parse_delete(&args[1..]),
             "archive" => Self::parse_archive(&args[1..]),
-            "resume" => Self::parse_resume(&args[1..]),
+            // `resume` is `continue` under its other name (R-21).
+            "resume" => Self::parse_continue(&args[1..]),
             "continue" => Self::parse_continue(&args[1..]),
             "update" => Self::parse_update(&args[1..]),
             "cluster" => Self::parse_cluster(&args[1..]),
             "deck" => Self::parse_deck(&args[1..]),
-            "export" => Self::parse_export(&args[1..]),
-            "import" => Self::parse_import(&args[1..]),
             "config" => Self::Config,
             "reindex" => Self::Reindex,
             "cancel" => Self::Cancel {
@@ -376,14 +356,11 @@ impl ResearchCliCommand {
             | Self::Delete { name, .. }
             | Self::Archive { name }
             | Self::Cancel { name }
-            | Self::Resume { name }
             | Self::Continue { name, .. }
             | Self::Update { name }
             | Self::Cluster { name, .. }
-            | Self::Deck { name, .. }
-            | Self::Export { name, .. } => name.is_empty().then_some("a research item name"),
+            | Self::Deck { name, .. } => name.is_empty().then_some("a research item name"),
             Self::Search { query, .. } => query.is_empty().then_some("a search query"),
-            Self::Import { path, .. } => path.is_empty().then_some("a path to import"),
             _ => None,
         };
         match missing {
@@ -402,13 +379,10 @@ impl ResearchCliCommand {
             Self::Search { .. } => "search",
             Self::Delete { .. } => "delete",
             Self::Archive { .. } => "archive",
-            Self::Resume { .. } => "resume",
             Self::Continue { .. } => "continue",
             Self::Update { .. } => "update",
             Self::Cluster { .. } => "cluster",
             Self::Deck { .. } => "deck",
-            Self::Export { .. } => "export",
-            Self::Import { .. } => "import",
             Self::Config => "config",
             Self::Reindex => "reindex",
             Self::Cancel { .. } => "cancel",
@@ -815,12 +789,6 @@ impl ResearchCliCommand {
         }
     }
 
-    fn parse_resume(rest: &[&str]) -> Self {
-        Self::Resume {
-            name: Self::first_positional(rest, &[]).unwrap_or_default(),
-        }
-    }
-
     /// Parse `continue <name> [message...]` or `continue <name> --message <text>`.
     ///
     /// Words after the name are the follow-up message, matching
@@ -954,42 +922,6 @@ impl ResearchCliCommand {
         }
     }
 
-    fn parse_export(rest: &[&str]) -> Self {
-        let mut output: Option<String> = None;
-        let mut i = 0;
-        while i < rest.len() {
-            if rest[i] == "--output" {
-                i += 1;
-                if let Some(v) = rest.get(i) {
-                    output = Some((*v).to_string());
-                }
-            }
-            i += 1;
-        }
-        Self::Export {
-            name: Self::first_positional(rest, &["--output"]).unwrap_or_default(),
-            output,
-        }
-    }
-
-    fn parse_import(rest: &[&str]) -> Self {
-        let mut name: Option<String> = None;
-        let mut i = 0;
-        while i < rest.len() {
-            if rest[i] == "--name" {
-                i += 1;
-                if let Some(v) = rest.get(i) {
-                    name = Some((*v).to_string());
-                }
-            }
-            i += 1;
-        }
-        Self::Import {
-            path: Self::first_positional(rest, &["--name"]).unwrap_or_default(),
-            name,
-        }
-    }
-
     /// Build the help message shown for `/research help`.
     ///
     /// The `--elements` help names the accepted element values from
@@ -1017,7 +949,7 @@ impl ResearchCliCommand {
   search <query> [--json]          Search research items
   delete <name> [--yes]            Delete a research item
   archive <name>                   Archive a research item
-  continue <name> [--message ...]  Continue a run with a follow-up
+  continue <name> [--message ...]  Continue a run (resume: same), with a follow-up
   update <name>                    Replay the recorded invocation for a run
   cancel <name>                    Stop a run in progress
   cluster <name> [--force]         Extract concept clusters for a run
@@ -1025,9 +957,6 @@ impl ResearchCliCommand {
   config                           Show the effective `research` settings
   reindex                          Rebuild the research index from disk
   help                             Show this help message
-  resume <name>                    (not yet implemented)
-  export <name> [--output path]    (not yet implemented)
-  import <path> [--name name]      (not yet implemented)
 
 Common create flags:
   --from-url <URL> (repeatable)                      Seed the run from URL(s)

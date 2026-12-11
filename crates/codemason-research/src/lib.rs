@@ -46,6 +46,7 @@ pub mod adaptive;
 pub mod analysis;
 pub mod brief;
 pub mod cancel;
+pub mod checkpoint;
 pub mod cite_checker;
 pub mod clarify;
 pub mod cli;

@@ -824,7 +824,17 @@ impl ResearchManager {
         name: &str,
         follow_up: Option<&str>,
     ) -> Result<ResearchState> {
-        let mut state = self.load_state(name).await?;
+        // A run never writes `state.json`, so an item a run created has none:
+        // its plan starts from the item's own topic (R-21).
+        let mut state = match self.load_state(name).await {
+            Ok(state) => state,
+            Err(ResearchError::Io(ResearchIoError::Io(e)))
+                if e.kind() == std::io::ErrorKind::NotFound =>
+            {
+                ResearchState::new(self.show(name).await?.topic)
+            }
+            Err(e) => return Err(e),
+        };
 
         if let Some(msg) = follow_up {
             state.plan.topic.push_str(&format!("\n\nFollow-up: {msg}"));

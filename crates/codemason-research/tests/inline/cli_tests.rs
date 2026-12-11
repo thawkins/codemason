@@ -226,26 +226,17 @@ fn parse_delete_requires_name() {
     }
 }
 
+/// R-21: the `export` and `import` stubs were removed until they exist.
 #[test]
-fn parse_export_with_output() {
-    match ResearchCliCommand::parse("export item --output /tmp/out") {
-        ResearchCliCommand::Export { name, output } => {
-            assert_eq!(name, "item");
-            assert_eq!(output.as_deref(), Some("/tmp/out"));
-        }
-        other => panic!("unexpected variant: {other:?}"),
-    }
-}
-
-#[test]
-fn parse_import_with_name_override() {
-    match ResearchCliCommand::parse("import /tmp/item.md --name renamed") {
-        ResearchCliCommand::Import { path, name } => {
-            assert_eq!(path, "/tmp/item.md");
-            assert_eq!(name.as_deref(), Some("renamed"));
-        }
-        other => panic!("unexpected variant: {other:?}"),
-    }
+fn parse_export_and_import_are_unknown() {
+    assert_eq!(
+        ResearchCliCommand::parse("export item --output /tmp/out"),
+        ResearchCliCommand::Unknown("export".to_string())
+    );
+    assert_eq!(
+        ResearchCliCommand::parse("import /tmp/item.md --name renamed"),
+        ResearchCliCommand::Unknown("import".to_string())
+    );
 }
 
 #[test]

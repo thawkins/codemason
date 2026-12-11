@@ -406,6 +406,10 @@ pub struct SessionConfig {
     /// When `true`, run the deterministic self-evaluation scorecard and append
     /// it to the assembled report (FR-008 / T-015).
     pub evaluate: bool,
+    /// When `true`, a fresh gather checkpoint for the same topic stands in
+    /// for gathering (R-21): `continue` sets it so a stopped run picks up at
+    /// analysis without fetching again.
+    pub resume: bool,
 }
 
 /// Topic and seed inputs for a research session.
@@ -2350,15 +2354,21 @@ impl ResearchSession {
                 .await;
         }
 
-        self.gather_sources(
-            &project_root,
-            config,
-            &observer,
-            &mut state,
-            &mut router,
-            &router_observer,
-        )
-        .await;
+        if !self
+            .resume_from_checkpoint(config, &observer, &mut state)
+            .await
+        {
+            self.gather_sources(
+                &project_root,
+                config,
+                &observer,
+                &mut state,
+                &mut router,
+                &router_observer,
+            )
+            .await;
+            self.write_gather_checkpoint(&state).await;
+        }
         let artifacts = self
             .run_analysis(config, &observer, &mut state, &mut router, &router_observer)
             .await;
@@ -2424,9 +2434,63 @@ impl ResearchSession {
         doc.item.set_title(&final_title);
         let provider_tool_calls = self.attach_provider_stats(&observer, &mut doc);
         let assembled = self.manager.write_document(&doc).await?;
+        crate::checkpoint::remove_checkpoint(self.manager.root(), &state.name).await;
         Self::close_router(&observer, &router, &router_observer);
         self.finish_run(name_str, &observer, state, assembled, provider_tool_calls)
             .await
+    }
+
+    /// Load the gathered sources from a fresh checkpoint for this topic when
+    /// the run is a resume (R-21). Returns `true` when gathering is skipped.
+    async fn resume_from_checkpoint(
+        &self,
+        config: &SessionConfig,
+        observer: &Arc<dyn SessionObserver>,
+        state: &mut RunState,
+    ) -> bool {
+        if !config.resume {
+            return false;
+        }
+        let Some(checkpoint) =
+            crate::checkpoint::read_checkpoint(self.manager.root(), &state.name).await
+        else {
+            return false;
+        };
+        if !checkpoint.resumes(&state.topic, chrono::Utc::now()) {
+            return false;
+        }
+        observer.on_event(SessionEvent::RunStep {
+            step: "gather".to_string(),
+            status: "resumed".to_string(),
+            detail: Some(format!(
+                "{} source(s) from the checkpoint of {}",
+                checkpoint.sources.len(),
+                checkpoint.created_at.format("%Y-%m-%d %H:%M UTC")
+            )),
+        });
+        state.sources = checkpoint.sources;
+        state.web_queries = checkpoint.web_queries;
+        state.excluded_count = checkpoint.excluded_count;
+        state.pdf_count = checkpoint.pdf_count;
+        state.youtube_count = checkpoint.youtube_count;
+        true
+    }
+
+    /// Record what the gather produced so a stopped run can resume after it
+    /// (R-21). A failed write is logged: it only costs a later re-gather.
+    async fn write_gather_checkpoint(&self, state: &RunState) {
+        let checkpoint = crate::checkpoint::GatherCheckpoint {
+            web_queries: state.web_queries.clone(),
+            excluded_count: state.excluded_count,
+            pdf_count: state.pdf_count,
+            youtube_count: state.youtube_count,
+            ..crate::checkpoint::GatherCheckpoint::new(&state.topic, state.sources.clone())
+        };
+        if let Err(e) =
+            crate::checkpoint::write_checkpoint(self.manager.root(), &state.name, &checkpoint).await
+        {
+            tracing::warn!(name = %state.name, error = %e, "research: checkpoint not written");
+        }
     }
 
     /// Emit the setup phase and the resolved-options snapshot.

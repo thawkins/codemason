@@ -160,6 +160,8 @@ mod test_research_invocation_replay;
 mod test_research_limits;
 #[path = "test_research_output_limit_args.rs"]
 mod test_research_output_limit_args;
+#[path = "test_research_resume.rs"]
+mod test_research_resume;
 #[path = "test_research_run_request.rs"]
 mod test_research_run_request;
 #[path = "test_scoreboard.rs"]

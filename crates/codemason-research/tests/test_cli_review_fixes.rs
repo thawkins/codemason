@@ -62,19 +62,19 @@ fn test_bare_research_shows_help() {
 #[test]
 fn test_verbs_without_a_name_are_usage_errors() {
     for verb in [
-        "show", "open", "delete", "archive", "resume", "continue", "update", "cluster", "deck",
-        "export",
+        "show", "open", "delete", "archive", "cancel", "continue", "update", "cluster", "deck",
     ] {
         let message = invalid_message(verb);
         assert_eq!(message, format!("`{verb}` requires a research item name"));
     }
+    // `resume` is `continue` under its other name (R-21).
+    assert_eq!(
+        invalid_message("resume"),
+        "`continue` requires a research item name"
+    );
     assert_eq!(
         invalid_message("search"),
         "`search` requires a search query"
-    );
-    assert_eq!(
-        invalid_message("import"),
-        "`import` requires a path to import"
     );
 }
 
@@ -135,7 +135,8 @@ fn test_help_uses_the_surface_prefix() {
         cli.starts_with("Available `codemason research` commands:"),
         "{cli}"
     );
-    assert!(cli.contains("(not yet implemented)"));
+    // R-21 removed the stubs the help used to list as not implemented.
+    assert!(!cli.contains("(not yet implemented)"), "{cli}");
 }
 
 #[test]

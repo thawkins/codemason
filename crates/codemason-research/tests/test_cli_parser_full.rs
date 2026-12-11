@@ -84,11 +84,10 @@ fn parse_open_delete_archive_resume() {
             name: "thing".to_string()
         }
     );
+    // R-21: `resume` is `continue` under its other name.
     assert_eq!(
         ResearchCliCommand::parse("resume thing"),
-        ResearchCliCommand::Resume {
-            name: "thing".to_string()
-        }
+        ResearchCliCommand::parse("continue thing")
     );
 }
 
@@ -123,20 +122,6 @@ fn parse_update_cluster_export_import() {
         ResearchCliCommand::Cluster {
             name: "thing".to_string(),
             force: true
-        }
-    );
-    assert_eq!(
-        ResearchCliCommand::parse("export thing --output /tmp/x.md"),
-        ResearchCliCommand::Export {
-            name: "thing".to_string(),
-            output: Some("/tmp/x.md".to_string())
-        }
-    );
-    assert_eq!(
-        ResearchCliCommand::parse("import /tmp/file.md --name renamed"),
-        ResearchCliCommand::Import {
-            path: "/tmp/file.md".to_string(),
-            name: Some("renamed".to_string())
         }
     );
 }

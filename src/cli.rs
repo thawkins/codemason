@@ -324,7 +324,9 @@ pub enum ResearchCommands {
         /// Research name
         name: String,
     },
-    /// Resume an in-progress research item, optionally with a follow-up message
+    /// Continue a stopped research item, optionally with a follow-up message;
+    /// a run stopped after gathering resumes from its checkpoint
+    #[command(alias = "resume")]
     Continue {
         /// Research name
         name: String,
@@ -1082,8 +1084,11 @@ pub async fn handle_research_command_with_model(
                     };
                     // Apply `codemason.json` here too, as `create` does.
                     let config_arc = Some(Arc::clone(&startup_config));
-                    let config =
+                    let mut config =
                         codemason_research::build_session_config(&req, config_arc.as_deref());
+                    // A run stopped after gathering picks up from its
+                    // checkpoint instead of fetching again (R-21).
+                    config.resume = true;
                     let tool_registry = Arc::new(codemason_agent::tool::create_default_registry());
                     let event_bus = Arc::new(EventBus::new(256));
                     let storage = research_storage.clone();
@@ -1365,12 +1370,6 @@ pub async fn handle_research_command_with_model(
             manager.refresh_index().await?;
             cliprintln!("Rebuilt research/INDEX.md and research/.index.json from disk.");
         }
-        ResearchCliCommand::Resume { name } => {
-            cliprintln!("codemason-research: resume '{name}' is not implemented in the CLI.");
-        }
-        ResearchCliCommand::Export { name, .. } => {
-            cliprintln!("codemason-research: export '{name}' is not implemented in the CLI.");
-        }
         ResearchCliCommand::Deck {
             name,
             from,
@@ -1503,9 +1502,6 @@ pub async fn handle_research_command_with_model(
                     )
                 }
             }
-        }
-        ResearchCliCommand::Import { path, .. } => {
-            cliprintln!("codemason-research: import '{path}' is not implemented in the CLI.");
         }
         ResearchCliCommand::Invalid(arg) => {
             cliprintln_err!("codemason-research: {arg}. Try `codemason research help`.");
