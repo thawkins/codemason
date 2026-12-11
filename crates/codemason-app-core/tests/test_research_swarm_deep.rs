@@ -708,11 +708,13 @@ fn apply_options_snapshot_only_for_setup_done() {
 
 #[test]
 fn apply_captured_requires_web_done() {
-    // A non-web phase with a "captured " detail is not folded into the counter.
+    // A non-web phase with a "captured " detail is not folded into the web
+    // counter; a local capture has its own counter and no log line (R-24).
     let mut p = ResearchProgress::new("n", "t");
     p.apply(SessionPhase::Local, StepStatus::Done, "captured src/lib.rs");
     assert_eq!(p.fetched_count, 0);
-    assert_eq!(p.steps.len(), 1);
+    assert_eq!(p.local_count, 1);
+    assert!(p.steps.is_empty());
 }
 
 #[test]

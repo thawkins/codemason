@@ -53,6 +53,10 @@ pub(super) const QUESTION_TIMEOUT_SECS: u64 = codemason_types::question::ANSWER_
 /// runs draw their card from the message text instead.
 pub(super) const MAX_FINISHED_RESEARCH_TRACKERS: usize = 16;
 
+/// The least time between two rewrites of a run's message within one phase
+/// (R-24).
+const RESEARCH_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// The exact first line of the progress message for run `name`.
 fn research_progress_header_line(name: &str) -> String {
     format!("{RESEARCH_PROGRESS_HEADER} - `{name}`")
@@ -1847,7 +1851,7 @@ impl App {
                 ); // The final progress event marks the run complete.
             }
             let name_for_refresh = decoded.name.clone();
-            self.refresh_research_progress_message(&name_for_refresh);
+            self.refresh_research_progress_throttled(&name_for_refresh);
             // A run may have just ended; its final card is saved by now.
             self.prune_finished_research_progress();
             return;
@@ -3958,20 +3962,49 @@ impl App {
         progress.session_id = self.session.session_id.clone();
     }
 
+    /// Refresh the run's message unless the update only moved a counter and
+    /// the message was rewritten under 250 ms ago (R-24).
+    ///
+    /// A gather reports every page and file; rewriting the whole message for
+    /// each one re-rendered it hundreds of times a second. A new or changed
+    /// log line and the run's end always refresh, so the message never
+    /// stops short of where the run is.
+    fn refresh_research_progress_throttled(&mut self, name: &str) {
+        let owner = self.session.session_id.clone();
+        let due = self
+            .research_progress
+            .iter()
+            .find(|p| p.name == name && p.session_id == owner)
+            .is_none_or(|p| {
+                !p.is_running()
+                    || p.last_refresh_log != Some(p.log_shape())
+                    || p.last_refresh
+                        .is_none_or(|at| at.elapsed() >= RESEARCH_REFRESH_INTERVAL)
+            });
+        if due {
+            self.refresh_research_progress_message(name);
+        }
+    }
+
     /// Refresh the research progress message shown for topic `name`.
     pub fn refresh_research_progress_message(&mut self, name: &str) {
         // The message is written into the focused session's transcript, so
         // only that session's run of the name is rendered there.
         let owner = self.session.session_id.clone();
-        let Some(progress) = self
+        let Some(tracker) = self
             .research_progress
-            .iter()
+            .iter_mut()
             .find(|p| p.name == name && p.session_id == owner)
-            .cloned()
         else {
             return;
         };
-        let rendered = self.prepare_transcript_text(&progress.render_card());
+        tracker.last_refresh = Some(std::time::Instant::now());
+        tracker.last_refresh_log = Some(tracker.log_shape());
+        tracker.message_refreshes += 1;
+        let cached_index = tracker.message_index;
+        // Rendered from a borrow: the tracker is not cloned per update.
+        let card = tracker.render_card();
+        let rendered = self.prepare_transcript_text(&card);
         // Must match the first line emitted by `ResearchProgress::render`
         // ("[research] Research Progress - `{name}`") so the existing
         // message is replaced in place instead of duplicating per event.
@@ -3982,31 +4015,38 @@ impl App {
         // starts with the header AND carries this run's name on its first
         // line, replacing it in place; otherwise we insert a new message.
         let header_line = research_progress_header_line(name);
+        let is_run_message = |msg: &Message| {
+            msg.role == Role::Assistant
+                && matches!(
+                    msg.parts.first(),
+                    Some(MessagePart::Text { text })
+                        if text.starts_with(HEADER)
+                            && text.lines().next() == Some(header_line.as_str())
+                )
+        };
+        // The cached position is checked before use: trimming and inserts
+        // move messages, and a scan finds the message again.
+        let index = cached_index
+            .filter(|&i| self.session.messages.get(i).is_some_and(&is_run_message))
+            .or_else(|| self.session.messages.iter().position(&is_run_message));
 
-        for (i, msg) in self.session.messages.iter_mut().enumerate() {
-            if msg.role != Role::Assistant {
-                continue;
-            }
-            if let Some(MessagePart::Text { text }) = msg.parts.first_mut()
-                && text.starts_with(HEADER)
-                && text
-                    .lines()
-                    .next()
-                    .map(|l| l == header_line)
-                    .unwrap_or(false)
+        if let Some(i) = index {
+            if let Some(msg) = self.session.messages.get_mut(i)
+                && let Some(MessagePart::Text { text }) = msg.parts.first_mut()
             {
                 *text = rendered;
                 msg.touch();
-                self.mark_message_dirty(i);
-                // Text arriving next (a result block, another run's output,
-                // streamed agent text) must not be appended into this
-                // message: the next refresh replaces its text wholesale and
-                // would erase it.
-                if i + 1 == self.session.messages.len() {
-                    self.session.force_new_message = true;
-                }
-                return;
             }
+            self.mark_message_dirty(i);
+            self.cache_research_message_index(name, &owner, Some(i));
+            // Text arriving next (a result block, another run's output,
+            // streamed agent text) must not be appended into this
+            // message: the next refresh replaces its text wholesale and
+            // would erase it.
+            if i + 1 == self.session.messages.len() {
+                self.session.force_new_message = true;
+            }
+            return;
         }
 
         if let Some(ref sid) = self.session.session_id {
@@ -4018,6 +4058,22 @@ impl App {
             // See above: keep later text out of the progress message.
             self.session.force_new_message = true;
             self.trim_messages_if_needed();
+        }
+    }
+
+    /// Remember where run `name`'s message is, for the next refresh.
+    fn cache_research_message_index(
+        &mut self,
+        name: &str,
+        owner: &Option<String>,
+        index: Option<usize>,
+    ) {
+        if let Some(tracker) = self
+            .research_progress
+            .iter_mut()
+            .find(|p| p.name == name && &p.session_id == owner)
+        {
+            tracker.message_index = index;
         }
     }
 
