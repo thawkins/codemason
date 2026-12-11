@@ -495,9 +495,10 @@ fn test_research_create_enumerated_options_open_on_the_value_the_run_uses() {
     // A closed set of values is a dropdown rather than a field to spell a value
     // into, and each one opens on the value `/research create` uses when the flag
     // is not given, so the field says what the run will do rather than naming
-    // nothing. `Choice::default_value` is that value, and the app-core test
-    // `test_a_choice_opens_on_the_value_the_run_uses_without_the_flag` proves it
-    // is the fallback the backend applies.
+    // nothing. `Choice::default_value_in` is that value, and the app-core tests
+    // `test_a_choice_opens_on_the_value_the_run_uses_without_the_flag` and
+    // `test_a_format_choice_opens_on_the_value_the_selected_mode_runs` prove it is
+    // the fallback the backend applies.
     for (label, expected) in [
         ("Depth", "standard"),
         ("Tier", "full"),
@@ -567,6 +568,89 @@ fn test_research_create_enumerated_options_open_on_the_value_the_run_uses() {
     assert!(
         text.contains("--depth deep"),
         "a value the reader picked is written: {text}"
+    );
+}
+
+#[test]
+fn test_research_create_competitive_mode_shows_the_format_the_run_will_produce() {
+    let scratch = Scratch::new("create-competitive-format");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_entry(&mut harness, "Create");
+    harness.get_by_label(NAME_LABEL).type_text("rust-async");
+    harness.run();
+    // A competitive run produces a comparison table unless a format is named, so
+    // that is the format the field opens on: the mode's own default, not a fixed
+    // `report` the run would not produce.
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Mode")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::MenuItem, "competitive")
+        .click();
+    harness.run();
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Format")
+            .accesskit_node()
+            .value(),
+        Some("comparison-table".to_string()),
+        "the format field follows the mode it is under"
+    );
+    harness.get_by_label(OK_CREATE).click();
+    harness.run();
+    let text = transcript_text(harness.state().app());
+    assert!(
+        text.contains("--mode competitive"),
+        "the mode the reader picked is written: {text}"
+    );
+    // Left on the value the mode produces, the format is the flag left out.
+    assert!(
+        !text.contains("--format"),
+        "the format the mode implies is left out of the command: {text}"
+    );
+}
+
+#[test]
+fn test_research_create_competitive_mode_keeps_an_explicit_report() {
+    let scratch = Scratch::new("create-competitive-report");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_entry(&mut harness, "Create");
+    harness.get_by_label(NAME_LABEL).type_text("rust-async");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Mode")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::MenuItem, "competitive")
+        .click();
+    harness.run();
+    // Under competitive mode `report` is a format to ask for, not the flag left
+    // out: omitting `--format` there means the comparison table, so a pick of
+    // `report` has to be written or the reader cannot get the report they chose.
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Format")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::MenuItem, "report")
+        .click();
+    harness.run();
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Format")
+            .accesskit_node()
+            .value(),
+        Some("report".to_string()),
+        "the field shows the format the reader picked"
+    );
+    harness.get_by_label(OK_CREATE).click();
+    harness.run();
+    let text = transcript_text(harness.state().app());
+    assert!(
+        text.contains("--format report"),
+        "an explicit report survives the mode's implied format: {text}"
     );
 }
 

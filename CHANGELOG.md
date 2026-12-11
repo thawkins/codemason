@@ -439,14 +439,19 @@
   a pick cannot be a typo, and the menu is built from `Choice::values` so the
   option list stays the one source of the dialog's contents. Each menu opens on
   the value `/research create` uses when the flag is not given - `standard`,
-  `full`, `tiered`, `report`, from the new `Choice::default_value`, which names
-  the same fallbacks `build_session_config` applies rather than the enums'
+  `full`, `tiered`, `report`, from the new `Choice::default_value_in`, which
+  names the same fallbacks `build_session_config` applies rather than the enums'
   `#[default]` (an omitted `--depth` runs at `standard`, not at
   `Depth::default()`'s `shallow`) - so the field says what the run will do
   instead of naming nothing. Holding that value writes nothing, so a field left
   on it leaves the option out exactly as a typed command does, picking another
   value writes it, and picking the run's own value again takes the pick back
-  instead of the dialog pinning a value nobody chose.
+  instead of the dialog pinning a value nobody chose. The Format menu follows the
+  Mode above it, because `--mode competitive` makes the backend produce a
+  `comparison-table` unless a format is named: the field opens on that table, and
+  a pick of `report` there is written as `--format report` rather than taken back
+  as the flag left out, which is the only way to ask a competitive run for a
+  report.
 
 - Changed: a `/research` run reports **only on its own progress card**, never on
   the window's status line. `create`, `update`, `continue`, `cluster`, `deck` and

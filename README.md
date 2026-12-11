@@ -430,12 +430,17 @@ per-project state lives in `.codemason/`. Start with
   valid research name and every field on every tab to be usable; the four
   options with a closed set of values (Depth, Tier, Mode, Format) are dropdowns
   over exactly those values, opened on the value the run uses when the flag is
-  not given - `standard`, `full`, `tiered`, `report` - so the field says what
-  will happen rather than naming nothing, and a field left on it writes nothing,
-  leaving the option out exactly as a typed command does while picking another
-  value writes it and picking the run's own value again takes the pick back; any
-  other blank field is the option left out too, so the run's configured default
-  applies exactly as it does to a typed command) and **List** (this project's
+  not given - `standard`, `full`, `tiered`, `report`, except that a competitive
+  mode produces a `comparison-table` unless a format is named, so the Format
+  dropdown follows the Mode it is under - so the field says what will happen
+  rather than naming nothing, and a field left on it writes nothing, leaving the
+  option out exactly as a typed command does, while picking another value writes
+  it and picking the run's own value again takes the pick back (a format the
+  mode's default makes a real choice, `report` under a competitive mode, is
+  written rather than left out, because omitting it there produces the
+  comparison table); any other blank field is the option left out too, so the
+  run's configured default applies exactly as it does to a typed command) and
+  **List** (this project's
   research items as a large Material dialog: a scrollable table of every item's
   name, title, status and the day it was last written, with an **Update** and a
   **View** button against each row - Update runs `/research update <name>`,

@@ -578,6 +578,46 @@ fn test_a_choice_opens_on_the_value_the_run_uses_without_the_flag() {
 }
 
 #[test]
+fn test_a_format_choice_opens_on_the_value_the_selected_mode_runs() {
+    // `--mode competitive` makes the backend produce a comparison table unless a
+    // format is named, so the format field's default is the mode's, not a fixed
+    // `report`. Reading a fixed one would show a format the run will not produce,
+    // and would take an explicit `--format report` back as if it were the flag
+    // left out - leaving no way to ask for a report of a competitive run.
+    let topic = "Rust async patterns";
+    let mut competitive = bare();
+    set(&mut competitive, "--mode", "competitive");
+    let opened_on = Choice::Format.default_value_in(&competitive);
+    assert_eq!(
+        opened_on, "comparison-table",
+        "the format field opens on the format a competitive run produces"
+    );
+    let mut request = ResearchRunRequest::new("rust-async", topic);
+    request.mode = Some("competitive".to_string());
+    let omitted = build_session_config(&request, None);
+    assert_eq!(
+        omitted.output.output_format.as_str(),
+        opened_on,
+        "the format the field opens on is the one an omitted --format runs"
+    );
+    // A named format still wins over what the mode implies, which is why the
+    // dialog has to write `report` here instead of leaving it to the mode.
+    request.output_format = Some("report".to_string());
+    let named = build_session_config(&request, None);
+    assert_eq!(
+        named.output.output_format.as_str(),
+        "report",
+        "an explicit --format report survives competitive mode"
+    );
+    // Only `--format` moves with the mode.
+    assert_eq!(
+        Choice::Depth.default_value_in(&competitive),
+        "standard",
+        "the mode moves the format default alone"
+    );
+}
+
+#[test]
 fn test_an_option_the_command_accepts_under_an_alias_is_accepted() {
     // The command's own parsers decide, so a dialog refuses only what the
     // typed command refuses: `tier` and `diss` are aliases it accepts.

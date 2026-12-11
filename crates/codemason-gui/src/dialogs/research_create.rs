@@ -24,11 +24,14 @@
 //! run's configured value applies exactly as it does when the flag is omitted,
 //! which is what makes the dialog agree with the command line it stands for. An
 //! enumerated option ([`Kind::Choice`]) is drawn as a dropdown over exactly the
-//! values the command accepts, opened on [`Choice::default_value`] - the value
-//! the run uses when the flag is not given - so the field says what will happen
-//! rather than that something will. That value writes nothing: the option stays
-//! out of the command while the field holds it, and picking it again after
-//! another value is how a pick is taken back.
+//! values the command accepts, opened on [`Choice::default_value_in`] - the value
+//! the run uses when the flag is not given, which for `--format` is the mode's,
+//! because `--mode competitive` produces a comparison table unless a format is
+//! named - so the field says what will happen rather than that something will.
+//! That value writes nothing: the option stays out of the command while the field
+//! holds it, and picking it again after another value is how a pick is taken back.
+//! A value the mode's default makes explicit (`report` under competitive mode) is
+//! written, because omitting the flag there produces the comparison table instead.
 //!
 //! A repeatable option (`--from-url`, `--from-file`) takes several values in
 //! one field, separated by commas: the dialog shows one field per flag, so a
@@ -211,17 +214,19 @@ fn tri_value(index: usize) -> Option<bool> {
 ///
 /// * `raw` - the value held for the option.
 /// * `choice` - the enumerated option.
+/// * `default` - the value the run uses when the flag is not given, as
+///   [`Choice::default_value_in`] reads it from the rest of the dialog.
 #[must_use]
-fn choice_index(raw: &str, choice: Choice) -> usize {
+fn choice_index(raw: &str, choice: Choice, default: &str) -> usize {
     let raw = raw.trim();
     if raw.is_empty() {
-        return default_choice_index(choice);
+        return default_choice_index(choice, default);
     }
     choice
         .values()
         .iter()
         .position(|value| *value == raw)
-        .unwrap_or_else(|| default_choice_index(choice))
+        .unwrap_or_else(|| default_choice_index(choice, default))
 }
 
 /// The index in [`Choice::values`] of the value the run uses when the flag is
@@ -230,12 +235,13 @@ fn choice_index(raw: &str, choice: Choice) -> usize {
 /// # Arguments
 ///
 /// * `choice` - the enumerated option.
+/// * `default` - the value the run uses when the flag is not given.
 #[must_use]
-fn default_choice_index(choice: Choice) -> usize {
+fn default_choice_index(choice: Choice, default: &str) -> usize {
     choice
         .values()
         .iter()
-        .position(|value| *value == choice.default_value())
+        .position(|value| *value == default)
         .unwrap_or(0)
 }
 
@@ -247,14 +253,13 @@ fn default_choice_index(choice: Choice) -> usize {
 ///
 /// * `choice` - the enumerated option.
 /// * `index` - the selected index in [`Choice::values`].
+/// * `default` - the value the run uses when the flag is not given, so a value
+///   the mode implies writes nothing while the same value typed under another
+///   mode is written.
 #[must_use]
-fn choice_value(choice: Choice, index: usize) -> &'static str {
+fn choice_value(choice: Choice, index: usize, default: &str) -> &'static str {
     let value = choice.values().get(index).copied().unwrap_or_default();
-    if value == choice.default_value() {
-        ""
-    } else {
-        value
-    }
+    if value == default { "" } else { value }
 }
 
 /// Draw the dialog while it is open.
@@ -416,7 +421,12 @@ fn draw_option(
         // instead of "something else".
         Kind::Choice(choice) => {
             let options = choice.values();
-            let mut index = choice_index(state.text(spec.flag), choice);
+            // Read per frame, because `--format`'s default is the mode's: `--mode
+            // competitive` produces a comparison table unless a format is named.
+            // `--mode` is drawn before `--format`, so picking a mode settles the
+            // format field in the same frame.
+            let default = choice.default_value_in(state);
+            let mut index = choice_index(state.text(spec.flag), choice, default);
             let chosen = select(
                 ui,
                 palette,
@@ -426,7 +436,7 @@ fn draw_option(
                 &mut index,
             );
             if chosen.changed() {
-                *state.text_mut(spec.flag) = choice_value(choice, index).to_string();
+                *state.text_mut(spec.flag) = choice_value(choice, index, default).to_string();
             }
             crate::dialogs::material_hint(ui, palette, spec.hint);
             false
