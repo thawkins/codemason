@@ -361,8 +361,10 @@ pub const TABS: &[RibbonTab] = &[
                     icon: Icon::Tasks,
                     action: RibbonAction::Menu(MenuAction::ResearchList),
                 },
+                // "Stop", like the run card's button: a "Cancel" here would
+                // share its accessible name with the Create dialog's Cancel.
                 RibbonItem {
-                    label: "Cancel",
+                    label: "Stop",
                     icon: Icon::Stop,
                     action: RibbonAction::Menu(MenuAction::ResearchCancel),
                 },
