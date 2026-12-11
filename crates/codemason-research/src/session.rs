@@ -2800,6 +2800,11 @@ impl ResearchSession {
         router: &mut TierRouter,
         router_observer: &TierRouterToSessionObserver,
     ) -> AnalysisArtifacts {
+        // Apply the `max_synthesis_sources` cap before any analysis: the
+        // artefacts store 1-based `[#N]` source positions, and capping later
+        // shifted the sources those positions point at. Gap-fill sources are
+        // appended after the capped corpus, so earlier positions stay valid.
+        state.sources = Self::select_synthesis_sources(config, std::mem::take(&mut state.sources));
         let mut artifacts = Self::analyze_corpus(config, observer, state, router, router_observer);
         artifacts.gap_fetch = self
             .run_gap_fetch(config, observer, state, &artifacts, router, router_observer)
@@ -3120,7 +3125,6 @@ impl ResearchSession {
         observer.on_event(SessionEvent::Phase {
             phase: SessionPhase::Synthesize,
         });
-        state.sources = Self::select_synthesis_sources(config, std::mem::take(&mut state.sources));
         // Decide which fallback path we'll take *before* calling the engine
         // so we can attribute the resulting summary correctly in the UI.
         // FR-013: resolve the final-report engine once, so the outcome is

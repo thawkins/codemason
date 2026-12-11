@@ -3265,3 +3265,49 @@ async fn iterative_pass_applies_run_web_settings() {
         "every sweep must exclude the scholarly engines; got {exclusions:?}"
     );
 }
+
+/// R-04: the analysis artefacts store 1-based `[#N]` source indices. The
+/// optional `max_synthesis_sources` cap used to run after analysis, dropping
+/// sources and shifting the positions those indices point at. The cap must
+/// apply before analysis so both see one source list.
+#[tokio::test]
+async fn run_analysis_applies_synthesis_cap_before_indexing_sources() {
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let research_root = tmp.path().join("research");
+    tokio::fs::create_dir_all(&research_root).await.unwrap();
+    let session = ResearchSession::new(
+        ResearchManager::new(&research_root),
+        None,
+        None,
+        Arc::new(crate::analysis::NoopAnalysisEngine),
+    );
+    let mut cfg = SessionConfig {
+        clarify: false,
+        ..SessionConfig::default()
+    };
+    cfg.analysis.max_synthesis_sources = Some(2);
+
+    let name = ResearchName::try_new("r04").unwrap();
+    let mut state = ResearchSession::new_run_state(name, "R04", &cfg);
+    state.sources = ["a", "b", "c"]
+        .iter()
+        .map(|id| Source::Spec {
+            spec_id: (*id).to_string(),
+            captured_at: chrono::Utc::now(),
+            relevance: String::new(),
+        })
+        .collect();
+    let observer: Arc<dyn SessionObserver> = Arc::new(NoopObserver);
+    let (mut router, router_observer) =
+        ResearchSession::init_router("r04", &cfg, &state, &observer);
+
+    session
+        .run_analysis(&cfg, &observer, &mut state, &mut router, &router_observer)
+        .await;
+
+    assert_eq!(
+        state.sources.len(),
+        2,
+        "the cap must already apply to the corpus the analysis indexed"
+    );
+}
