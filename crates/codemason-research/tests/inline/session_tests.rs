@@ -2614,12 +2614,11 @@ async fn h001_web_phase_timeout_keeps_partial_sources_and_proceeds() {
     let started = std::time::Instant::now();
     let outcome = session.run("h001timeout", "Test", &cfg, obs.clone()).await;
     assert!(outcome.is_ok(), "run should complete even with timeout");
-    // The 1 s search-stage deadline fired while the 2 s fetch was in
-    // flight: the run must have waited for the fetch (fetches are never
-    // cancelled on the phase deadline).
+    // The 1 s deadline fired while the 2 s fetch was in flight: the run
+    // must not have waited for it (the deadline is a hard limit).
     assert!(
-        started.elapsed() >= std::time::Duration::from_secs(2),
-        "the in-flight fetch must run to completion past the deadline, took {:?}",
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "the in-flight fetch must be dropped at the deadline, took {:?}",
         started.elapsed()
     );
     let events = obs.0.lock().unwrap();
@@ -2632,15 +2631,14 @@ async fn h001_web_phase_timeout_keeps_partial_sources_and_proceeds() {
         )),
         "expected RunStep web_deadline event, got {events:?}"
     );
-    // The slow fetch completed and its source was ingested - no fetch
-    // cancellation.
+    // The slow fetch was dropped, so its source was never ingested.
     let outcome = outcome.unwrap();
     assert!(
-        outcome.sources.iter().any(|s| matches!(
+        !outcome.sources.iter().any(|s| matches!(
             s,
             Source::Web { url, .. } if url.contains("slow.example")
         )),
-        "the in-flight slow fetch must be captured, got {:?}",
+        "the in-flight slow fetch must be dropped, got {:?}",
         outcome.sources
     );
 }

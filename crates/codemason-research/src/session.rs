@@ -58,10 +58,8 @@ struct GatherEventForwarder {
 /// holds, where `capped` URLs were dropped by the fetch budget; the reason
 /// columns always sum back to `excluded`. The `fetch` reason column is
 /// additionally broken down by fine-grained fetch-failure cause so the cause of
-/// each network-stage drop is visible. `cancelled` is structurally 0 - the
-/// fetch stage is not deadline-bounded and never cancels fetches on the phase
-/// deadline; it is rendered only if a future truncation site ever makes it
-/// non-zero.
+/// each network-stage drop is visible. `cancelled` counts candidates the
+/// phase deadline left unfetched or dropped in flight.
 fn format_width_sweep_detail(
     query_count: usize,
     engines: &[String],
