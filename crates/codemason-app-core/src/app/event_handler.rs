@@ -1785,10 +1785,11 @@ impl App {
             // The run's own progress card reports every phase, so nothing
             // here touches the status line: a second, coarser copy of the same
             // run in the window's corner said nothing the card did not.
+            let session_id = self.session.session_id.clone();
             let progress = if let Some(existing) = self
                 .research_progress
                 .iter_mut()
-                .find(|p| p.name == decoded.name)
+                .find(|p| p.name == decoded.name && p.session_id == session_id)
             {
                 existing
             } else {
@@ -3805,10 +3806,11 @@ impl App {
     pub fn apply_deck_progress(&mut self, decoded: crate::deck_progress::DecodedDeckProgress) {
         use codemason_research::deck_progress::DeckStepStatus;
 
+        let session_id = self.session.session_id.clone();
         let mut tracker = self
             .research_progress
             .iter_mut()
-            .find(|p| p.name == decoded.name && p.deck.is_some())
+            .find(|p| p.name == decoded.name && p.session_id == session_id && p.deck.is_some())
             .and_then(|p| p.deck.take())
             .unwrap_or_else(crate::deck_progress::DeckTracker::new);
         tracker.apply(&decoded.event());
@@ -3832,7 +3834,11 @@ impl App {
         // Store the tracker back on the run so the next report extends the same
         // stage list instead of starting over, creating the run's entry on
         // demand when the report arrived before the slash handler seeded one.
-        match self.research_progress.iter_mut().find(|p| p.name == name) {
+        match self
+            .research_progress
+            .iter_mut()
+            .find(|p| p.name == name && p.session_id == session_id)
+        {
             Some(progress) => progress.deck = Some(tracker),
             None => {
                 let mut progress =
@@ -3847,7 +3853,8 @@ impl App {
 
     /// Start tracking a new research run and render its progress message.
     ///
-    /// Progress events and message refreshes look a run up by name, so a
+    /// Progress events and message refreshes look a run up by name within the
+    /// current session (see [`Self::own_research_progress`]), so a
     /// second run under a name already tracked (`/research update` after a
     /// `create`, a `deck` after either) would otherwise extend the earlier
     /// run's tracker and overwrite its message. The earlier tracker is
@@ -3860,8 +3867,12 @@ impl App {
     ) {
         let name = progress.name.clone();
         self.own_research_progress(&mut progress);
-        if self.research_progress.iter().any(|p| p.name == name) {
-            self.research_progress.retain(|p| p.name != name);
+        let session_id = progress.session_id.clone();
+        let same_run = |p: &crate::research_progress::ResearchProgress| {
+            p.name == name && p.session_id == session_id
+        };
+        if self.research_progress.iter().any(same_run) {
+            self.research_progress.retain(|p| !same_run(p));
             let header_line = research_progress_header_line(&name);
             let retired = format!("{header_line} (earlier run)");
             let mut dirty: Vec<usize> = Vec::new();
@@ -3901,7 +3912,7 @@ impl App {
         let Some(progress) = self
             .research_progress
             .iter()
-            .find(|p| p.name == name)
+            .find(|p| p.name == name && p.session_id == self.session.session_id)
             .cloned()
         else {
             return;

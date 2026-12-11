@@ -236,3 +236,33 @@ async fn research_subcommands_with_all_flag_set_status_line() {
     app.execute_slash_command("/research show topic-a").await;
     assert!(app.status.contains("showing"), "got: {}", app.status);
 }
+
+/// R-10: trackers are app-wide but each belongs to one session. Starting a
+/// same-named run in session `s1` must leave session `s2`'s live tracker
+/// alone instead of retiring it by name.
+#[tokio::test]
+async fn begin_research_progress_keeps_another_sessions_same_named_run() {
+    let mut app = app_with_session("s1");
+    let mut other = codemason_app_core::research_progress::ResearchProgress::new("notes", "topic");
+    other.session_id = Some("s2".to_string());
+    app.research_progress.push(other);
+
+    app.begin_research_progress(
+        codemason_app_core::research_progress::ResearchProgress::new("notes", "topic"),
+    );
+
+    let owners: Vec<Option<&str>> = app
+        .research_progress
+        .iter()
+        .filter(|p| p.name == "notes")
+        .map(|p| p.session_id.as_deref())
+        .collect();
+    assert!(
+        owners.contains(&Some("s2")),
+        "s2's tracker must survive; got {owners:?}"
+    );
+    assert!(
+        owners.contains(&Some("s1")),
+        "s1's tracker is added; got {owners:?}"
+    );
+}
