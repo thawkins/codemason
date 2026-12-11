@@ -492,6 +492,11 @@ fn test_research_create_enumerated_options_open_on_the_value_the_run_uses() {
     open_entry(&mut harness, "Create");
     harness.get_by_label(NAME_LABEL).type_text("rust-async");
     harness.run();
+    // A create needs a topic; the run is refused without one.
+    harness.get_by_label(TOPIC_LABEL).click();
+    harness.run();
+    harness.get_by_label(TOPIC_LABEL).type_text("Rust async");
+    harness.run();
     // A closed set of values is a dropdown rather than a field to spell a value
     // into, and each one opens on the value `/research create` uses when the flag
     // is not given, so the field says what the run will do rather than naming
@@ -578,6 +583,11 @@ fn test_research_create_competitive_mode_shows_the_format_the_run_will_produce()
     open_entry(&mut harness, "Create");
     harness.get_by_label(NAME_LABEL).type_text("rust-async");
     harness.run();
+    // A create needs a topic; the run is refused without one.
+    harness.get_by_label(TOPIC_LABEL).click();
+    harness.run();
+    harness.get_by_label(TOPIC_LABEL).type_text("Rust async");
+    harness.run();
     // A competitive run produces a comparison table unless a format is named, so
     // that is the format the field opens on: the mode's own default, not a fixed
     // `report` the run would not produce.
@@ -617,6 +627,11 @@ fn test_research_create_competitive_mode_keeps_an_explicit_report() {
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
     harness.get_by_label(NAME_LABEL).type_text("rust-async");
+    harness.run();
+    // A create needs a topic; the run is refused without one.
+    harness.get_by_label(TOPIC_LABEL).click();
+    harness.run();
+    harness.get_by_label(TOPIC_LABEL).type_text("Rust async");
     harness.run();
     harness
         .get_by_role_and_label(Role::ComboBox, "Mode")

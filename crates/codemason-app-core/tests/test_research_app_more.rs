@@ -266,3 +266,26 @@ async fn begin_research_progress_keeps_another_sessions_same_named_run() {
         "s1's tracker is added; got {owners:?}"
     );
 }
+
+/// R-10b: a create with no topic, URL or file has nothing to research. The
+/// CLI already refused it; the slash command (and the GUI dialog, which
+/// dispatches through it) must refuse it too instead of starting a run.
+#[tokio::test]
+async fn research_create_without_topic_or_seed_is_refused() {
+    let dir = temp_dir("create-empty");
+    let mut app = app_with_session("s1");
+    app.cwd_path = dir;
+    app.execute_slash_command("/research create empty-topic")
+        .await;
+    assert!(
+        !app.research_progress
+            .iter()
+            .any(|p| p.name == "empty-topic"),
+        "no run may start without a topic"
+    );
+    assert!(
+        joined_text(&app).contains("needs a topic"),
+        "the refusal says what is missing; got: {}",
+        joined_text(&app)
+    );
+}

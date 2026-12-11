@@ -547,6 +547,15 @@ impl App {
                     ));
                     return;
                 }
+                if topic.trim().is_empty() && from_urls.is_empty() && from_files.is_empty() {
+                    self.status = "research: create needs a topic".to_string();
+                    self.append_assistant_text(
+                        "From: /research create\n\n**Error:** `/research create` needs a topic \
+                         to research: give one after the name, or seed the run with \
+                         `--from-url` or `--from-file`.",
+                    );
+                    return;
+                }
                 // A run reports in its own progress card in the message
                 // window, so it writes nothing to the status line: the card
                 // carries the name, topic, phases and counts, and a status

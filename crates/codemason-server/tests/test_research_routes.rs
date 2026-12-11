@@ -468,6 +468,27 @@ async fn test_research_post_accepts_output_limit_fields() {
     delete_test_item(&root, &name).await;
 }
 
+/// R-10b: a create with no topic, URL or file has nothing to research and
+/// is rejected with 400 rather than started.
+#[tokio::test]
+async fn test_research_post_without_topic_or_seed_returns_bad_request() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    let app = router(research_state("tok", &root));
+    let resp = app
+        .oneshot(auth_post(
+            "tok",
+            "/research",
+            &format!(r#"{{"name":"{name}","topic":"  "}}"#),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = body_string(resp).await;
+    assert!(body.contains("topic"), "{body}");
+}
+
 #[tokio::test]
 async fn test_research_post_duplicate_returns_conflict() {
     let _guard = FS_LOCK.lock().await;

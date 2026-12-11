@@ -555,6 +555,13 @@ async fn create_research(
     if let Err(e) = codemason_research::ResearchName::try_new(&req.name) {
         return error_response(StatusCode::BAD_REQUEST, e.to_string()).into_response();
     }
+    if req.topic.trim().is_empty() && req.from_urls.is_empty() && req.from_files.is_empty() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "a research run needs a topic, or a from_urls / from_files seed".to_string(),
+        )
+        .into_response();
+    }
     if manager.show(&req.name).await.is_ok() {
         return error_response(
             StatusCode::CONFLICT,
