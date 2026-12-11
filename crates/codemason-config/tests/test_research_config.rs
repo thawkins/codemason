@@ -352,3 +352,59 @@ fn research_config_output_limits_are_omitted_when_default() {
         "default output limits should not force the research block into the output"
     );
 }
+
+#[test]
+fn research_config_models_and_supervisor_survive_merge() {
+    let base = Config::default();
+    let overlay: Config = serde_json::from_str(
+        r#"{
+            "research": {
+                "models": {
+                    "research_model": "openai:gpt-research",
+                    "compression_model": "openai:gpt-compress",
+                    "final_report_model": "openai:gpt-final"
+                },
+                "supervisor": { "max_concurrent_research_units": 9 }
+            }
+        }"#,
+    )
+    .expect("overlay config should deserialize");
+
+    let merged = Config::merge(base, overlay);
+    let models = &merged.research.models;
+    assert_eq!(
+        models.research_model.as_deref(),
+        Some("openai:gpt-research")
+    );
+    assert_eq!(
+        models.compression_model.as_deref(),
+        Some("openai:gpt-compress")
+    );
+    assert_eq!(
+        models.final_report_model.as_deref(),
+        Some("openai:gpt-final")
+    );
+    assert_eq!(merged.research.supervisor.max_concurrent_research_units, 9);
+}
+
+#[test]
+fn research_config_models_partial_overlay_keeps_base_values() {
+    let base: Config = serde_json::from_str(
+        r#"{
+            "research": {
+                "models": { "research_model": "a:base", "final_report_model": "a:final" },
+                "supervisor": { "max_concurrent_research_units": 3 }
+            }
+        }"#,
+    )
+    .expect("base config should deserialize");
+    let overlay: Config =
+        serde_json::from_str(r#"{ "research": { "models": { "research_model": "b:project" } } }"#)
+            .expect("overlay config should deserialize");
+
+    let merged = Config::merge(base, overlay);
+    let models = &merged.research.models;
+    assert_eq!(models.research_model.as_deref(), Some("b:project"));
+    assert_eq!(models.final_report_model.as_deref(), Some("a:final"));
+    assert_eq!(merged.research.supervisor.max_concurrent_research_units, 3);
+}
