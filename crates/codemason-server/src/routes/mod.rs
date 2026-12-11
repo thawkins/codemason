@@ -112,6 +112,9 @@ pub struct AppState {
     /// Keyed by research name; each entry carries the run's SSE channel and
     /// its cancel handle.
     pub research_runs: Arc<tokio::sync::Mutex<HashMap<String, research::ResearchRunEntry>>>,
+    /// The last few finished runs, kept so a client that subscribes after a
+    /// run ended still receives its events and terminal outcome (R-22).
+    pub research_finished: Arc<tokio::sync::Mutex<research::FinishedRuns>>,
     /// Research vault root (`<working_dir>/research` in production).
     ///
     /// Explicit state rather than a process-global `cwd` lookup so a test can

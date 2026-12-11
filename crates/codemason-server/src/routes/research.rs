@@ -103,6 +103,57 @@ struct RunLog {
     events: std::collections::VecDeque<RunEvent>,
 }
 
+/// How many finished runs [`FinishedRuns`] keeps.
+pub const FINISHED_RUNS_CAPACITY: usize = 32;
+
+/// The most recently finished runs, oldest first, at most
+/// [`FINISHED_RUNS_CAPACITY`] (R-22).
+///
+/// A run can fail before it creates its item on disk (a provider check, a
+/// seed fetch). Its live entry is removed so the name is free for another
+/// run, so without this cache a client following the accepted request's
+/// `Location` would get `404` instead of the `failed` event.
+#[derive(Debug, Default)]
+pub struct FinishedRuns {
+    runs: std::collections::VecDeque<(String, ResearchRunEntry)>,
+}
+
+impl FinishedRuns {
+    /// An empty cache.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Keep `entry` as the finished run of `name`, replacing an earlier one
+    /// and dropping the oldest beyond the capacity.
+    pub fn insert(&mut self, name: &str, entry: ResearchRunEntry) {
+        self.runs.retain(|(n, _)| n != name);
+        self.runs.push_back((name.to_string(), entry));
+        while self.runs.len() > FINISHED_RUNS_CAPACITY {
+            self.runs.pop_front();
+        }
+    }
+
+    /// The finished run of `name`, if it is still kept.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&ResearchRunEntry> {
+        self.runs.iter().find(|(n, _)| n == name).map(|(_, e)| e)
+    }
+
+    /// How many finished runs are kept.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.runs.len()
+    }
+
+    /// Whether no finished run is kept.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.runs.is_empty()
+    }
+}
+
 /// One live research run in [`AppState::research_runs`].
 #[derive(Debug, Clone)]
 pub struct ResearchRunEntry {
@@ -838,12 +889,21 @@ async fn create_research(
     let name_clone = req.name.clone();
     let title_clone = title.clone();
     let runs_registry = state.research_runs.clone();
+    let finished_registry = state.research_finished.clone();
     tokio::spawn(async move {
         let entry = observer.0.clone();
         let outcome = session
             .run(&name_clone, &title_clone, &config, Arc::new(observer))
             .await;
-        finish_background_run(&entry, &runs_registry, &name_clone, "run", outcome).await;
+        finish_background_run(
+            &entry,
+            &runs_registry,
+            &finished_registry,
+            &name_clone,
+            "run",
+            outcome,
+        )
+        .await;
     });
 
     // Return 202 Accepted with a Location header pointing to the SSE stream.
@@ -910,6 +970,7 @@ impl SessionObserver for BroadcastObserver {
 async fn finish_background_run(
     entry: &ResearchRunEntry,
     runs: &tokio::sync::Mutex<std::collections::HashMap<String, ResearchRunEntry>>,
+    finished: &tokio::sync::Mutex<FinishedRuns>,
     name: &str,
     step: &str,
     outcome: Result<codemason_research::RunOutcome, codemason_research::ResearchError>,
@@ -942,6 +1003,8 @@ async fn finish_background_run(
         }
     };
     entry.publish(kind, data.to_string());
+    // Kept before the live entry goes, so a subscriber never finds neither.
+    finished.lock().await.insert(name, entry.clone());
     runs.lock().await.remove(name);
 }
 
@@ -1042,12 +1105,21 @@ async fn update_research(
     let name_clone = name.clone();
     let title_clone = item.title.clone();
     let runs_registry = state.research_runs.clone();
+    let finished_registry = state.research_finished.clone();
     tokio::spawn(async move {
         let entry = observer.0.clone();
         let outcome = session
             .run(&name_clone, &title_clone, &config, Arc::new(observer))
             .await;
-        finish_background_run(&entry, &runs_registry, &name_clone, "update", outcome).await;
+        finish_background_run(
+            &entry,
+            &runs_registry,
+            &finished_registry,
+            &name_clone,
+            "update",
+            outcome,
+        )
+        .await;
     });
 
     // Return 202 Accepted with a Location header pointing to the SSE stream.
@@ -1219,6 +1291,18 @@ async fn research_events_stream(
     };
 
     let Some(entry) = entry else {
+        // A recently finished run replays what it published, ending with its
+        // terminal event; a client already past that gets an empty stream.
+        let finished = state.research_finished.lock().await.get(&name).cloned();
+        if let Some(finished) = finished {
+            let (replay, _rx) = finished.subscribe(last_event_id(&headers));
+            return Sse::new(futures::stream::iter(
+                replay
+                    .into_iter()
+                    .map(|event| Ok::<_, std::convert::Infallible>(sse_event(&event))),
+            ))
+            .into_response();
+        }
         // No live run: an existing item gets a stream that ends at once with
         // its status, so a client that came late still sees how it ended.
         let manager = ResearchManager::new(research_root(&state));

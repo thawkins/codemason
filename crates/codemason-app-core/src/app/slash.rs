@@ -9030,6 +9030,9 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                         research_runs: std::sync::Arc::new(tokio::sync::Mutex::new(
                             std::collections::HashMap::new(),
                         )),
+                        research_finished: std::sync::Arc::new(tokio::sync::Mutex::new(
+                            codemason_server::routes::research::FinishedRuns::new(),
+                        )),
                         research_root: std::sync::Arc::new(self.cwd_path.join("research")),
                         worktree_root: std::sync::Arc::new(self.session_worktree_root()),
                     };

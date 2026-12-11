@@ -2421,6 +2421,9 @@ async fn serve(
         rate_limiter: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
         coordinator: Some(coordinator),
         research_runs: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        research_finished: Arc::new(tokio::sync::Mutex::new(
+            codemason_server::routes::research::FinishedRuns::new(),
+        )),
         research_root: Arc::new(crate::working_dir().join("research")),
         worktree_root: Arc::new(
             codemason_agent::project::worktree::default_worktree_root()

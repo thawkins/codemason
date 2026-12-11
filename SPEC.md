@@ -4693,8 +4693,11 @@ The research system is exposed via REST endpoints (all auth-protected):
   those after it. A subscriber too slow for the live channel receives
   `event: lagged` with `{"missed": n}`. The stream ends with `event: done`
   (`{"name", "outcome": "complete" | "cancelled"}`) or `event: failed`
-  (`{"name", "error"}`). When no run is live but the item is on disk, the
-  stream holds one `done` event carrying the item's status.
+  (`{"name", "error"}`). The last 32 finished runs keep their events, so a
+  client that subscribes after a run ended (even one that failed before
+  creating its item) still receives them and the terminal event. Otherwise,
+  when no run is live but the item is on disk, the stream holds one `done`
+  event carrying the item's status.
 - `POST /research/{name}/cancel` — stop the live run (R-20). Returns `202`, or
   `404` when no run of that name is in progress. The run returns its item to
   the status it had and ends its stream with `done` / `cancelled`.

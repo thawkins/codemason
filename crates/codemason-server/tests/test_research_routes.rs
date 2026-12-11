@@ -803,3 +803,84 @@ async fn test_research_events_finished_run_ends_with_done() {
     assert!(body.contains("event: done"), "{body}");
     delete_test_item(&root, &name).await;
 }
+
+/// R-22 review: a run that has ended still answers its events route with
+/// what it published, ending with its terminal event, after its live entry
+/// is gone; a client already past that event gets an empty stream.
+#[tokio::test]
+async fn test_research_events_replay_a_finished_run() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    let state = research_state("tok", &root);
+    let body = format!(r#"{{"name":"{name}","topic":"test topic for a finished run"}}"#);
+    let resp = router(state.clone())
+        .oneshot(auth_post("tok", "/research", &body))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    for _ in 0..200 {
+        if !state.research_runs.lock().await.contains_key(&name) {
+            break;
+        }
+        tokio::time::sleep(tokio::time::Duration::from_millis(25)).await;
+    }
+    assert!(
+        !state.research_runs.lock().await.contains_key(&name),
+        "the run ended"
+    );
+
+    let resp = router(state.clone())
+        .oneshot(auth_get("tok", &format!("/research/{name}/events")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let events = body_string(resp).await;
+    assert!(
+        events.contains("event: research"),
+        "the run's own events are replayed: {events}"
+    );
+    let terminal = events
+        .lines()
+        .filter(|l| *l == "event: done" || *l == "event: failed")
+        .count();
+    assert_eq!(terminal, 1, "{events}");
+    let last_id = events
+        .lines()
+        .filter_map(|l| l.strip_prefix("id: "))
+        .last()
+        .unwrap()
+        .to_string();
+
+    let mut request = auth_get("tok", &format!("/research/{name}/events"));
+    request
+        .headers_mut()
+        .insert("last-event-id", last_id.parse().unwrap());
+    let resp = router(state).oneshot(request).await.unwrap();
+    let rest = tokio::time::timeout(std::time::Duration::from_secs(5), body_string(resp))
+        .await
+        .expect("a client past the end gets a stream that ends");
+    assert!(!rest.contains("event:"), "{rest}");
+    delete_test_item(&root, &name).await;
+}
+
+/// R-22 review: the finished-run cache keeps the newest runs, one per name.
+#[test]
+fn test_research_finished_runs_are_bounded() {
+    use codemason_server::routes::research::{
+        FINISHED_RUNS_CAPACITY, FinishedRuns, ResearchRunEntry,
+    };
+    let mut finished = FinishedRuns::new();
+    for i in 0..FINISHED_RUNS_CAPACITY + 5 {
+        finished.insert(&format!("run-{i}"), ResearchRunEntry::new());
+    }
+    finished.insert("run-10", ResearchRunEntry::new());
+    assert_eq!(finished.len(), FINISHED_RUNS_CAPACITY);
+    assert!(finished.get("run-0").is_none(), "the oldest went first");
+    assert!(finished.get("run-10").is_some());
+    assert!(
+        finished
+            .get(&format!("run-{}", FINISHED_RUNS_CAPACITY + 4))
+            .is_some()
+    );
+}
