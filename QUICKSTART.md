@@ -2107,6 +2107,7 @@ cdmn research create --use-local --papers local-only "Project error handling"
 cdmn research create --url-cloak vendors "Managed vector db vendors"
 cdmn research create --max-age 30d llm-pricing "Current frontier model pricing"
 cdmn research list          # aligned table; add --json for machine-readable output
+cdmn research reindex       # rebuild research/INDEX.md after moving items by hand
 cdmn research open rust-async
 cdmn research search "async"
 cdmn research show rust-async

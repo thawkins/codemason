@@ -4540,7 +4540,8 @@ in-memory strings; the implementation contains no `unsafe` code and no
 | `/research create ... --use-low-relevance` | Retain low-relevance web sources |
 | `/research continue <name> [message]` | Add the follow-up to the item's plan and re-run the session on it |
 | `/research update <name>` | Replay the recorded invocation for a run and write a new dated report (`RESEARCH-<run date>.md`); the earlier run's report is kept |
-| `/research list` | List research items |
+| `/research list` | List research items (read-only: does not rewrite the index) |
+| `/research reindex` | Rebuild `research/INDEX.md` and `research/.index.json` from every item on disk, after items were moved or removed by hand; other commands update only the changed item's entry |
 | `/research open <name>` | Show the path to the item's report (the newest dated `RESEARCH-<date>.md`, or the legacy `RESEARCH.md`) |
 | `/research show <name> [--json]` | Show metadata and sources (each labelled with its own kind) |
 | `/research search <query> [--json]` | Search across every item's resolved report file |

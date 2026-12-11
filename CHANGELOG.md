@@ -37,8 +37,30 @@
 - Fixed: QUICKSTART and SPEC no longer claim `research.exclude_academic_engines`
   changes a run.
 
+### Added
+
+- Added: `/research reindex` and `cdmn research reindex` rebuild
+  `research/INDEX.md` and `research/.index.json` from disk.
+
 ### Changed
 
+- Changed: research runs are faster. Concept extraction runs alongside
+  synthesis, and pages are summarised inside their own fetch. Deck paragraphs
+  are written four at a time, and a page's head is fetched only when its date
+  is missing. Drafts and compressions that nothing reads are skipped.
+- Changed: the synthesis prompt fits the model's context window. Long sources
+  are excerpted around the topic, and an oversized corpus is split into
+  concurrent chunks.
+- Changed: the LLM client is reused across a run's calls. Rate limits,
+  overloads and dropped connections are retried twice. An answer cut off at the
+  output limit is flagged on the run, and token usage is counted.
+- Changed: each research mutation updates only its own index entry, and `list`
+  no longer writes `INDEX.md`; the app keeps one research manager per project.
+- Changed: runs share one source vault per project. Sources captured in the last
+  7 days can stand in for a search when the tier's threshold is met. Old
+  per-run vault directories, and sources older than 30 days, are pruned.
+- Changed: the corpus analysis steps and the vault open run off the async
+  worker.
 - Changed: a `/research` run (`create`, `continue`, `update`, `cluster`,
   `deck`) writes nothing to the transcript outside its own progress card. The
   `From: /research <verb>` messages that sat beside the card are gone: the
