@@ -210,6 +210,11 @@ export class CodemasonClient {
     return this.request<unknown>('GET', `/research/${encodeURIComponent(name)}/events`, true);
   }
 
+  /** POST /research/{name}/cancel - Stop a research run in progress */
+  async postResearchNameCancel(name: string): Promise<unknown> {
+    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/cancel`, true);
+  }
+
   /** GET /v1/models - OpenAI-compatible model list */
   async getV1Models(): Promise<unknown> {
     return this.request<unknown>('GET', `/v1/models`, true);
